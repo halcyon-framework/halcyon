@@ -1,0 +1,140 @@
+use crate::core::event::{Event, EventPhase};
+use crate::core::layout::Constraints;
+use crate::core::scene::SceneBuilder;
+use crate::core::text_engine::TextEngine;
+use crate::core::theme::Theme;
+use crate::core::widget_tree::WidgetTree;
+use crate::utils::id::WidgetId;
+use crate::utils::math::{RectF, Size};
+
+/// Context provided during layout phase
+pub struct LayoutCtx<'a> {
+    pub tree: &'a mut WidgetTree,
+    pub text_engine: &'a mut dyn TextEngine,
+    pub theme: &'a Theme,
+}
+
+impl<'a> LayoutCtx<'a> {
+    pub fn new(
+        tree: &'a mut WidgetTree,
+        text_engine: &'a mut dyn TextEngine,
+        theme: &'a Theme,
+    ) -> Self {
+        Self {
+            tree,
+            text_engine,
+            theme,
+        }
+    }
+}
+
+/// Context provided during paint phase
+pub struct PaintCtx<'a> {
+    pub tree: &'a WidgetTree,
+    pub scene: &'a mut SceneBuilder,
+    pub theme: &'a Theme,
+    pub text_engine: &'a mut dyn TextEngine,
+}
+
+impl<'a> PaintCtx<'a> {
+    pub fn new(
+        tree: &'a WidgetTree,
+        scene: &'a mut SceneBuilder,
+        theme: &'a Theme,
+        text_engine: &'a mut dyn TextEngine,
+    ) -> Self {
+        Self {
+            tree,
+            scene,
+            theme,
+            text_engine,
+        }
+    }
+}
+
+/// Context provided during event handling (RFC-HAL-009)
+/// Allows widgets to request pointer capture and keyboard focus
+pub struct EventCtx<'a> {
+    pub widget_id: WidgetId,
+    capture_requested: Option<crate::core::event::PointerButton>,
+    focus_requested: bool,
+    release_capture: bool,
+    _phantom: std::marker::PhantomData<&'a ()>,
+}
+
+impl<'a> EventCtx<'a> {
+    pub fn new(widget_id: WidgetId) -> Self {
+        Self {
+            widget_id,
+            capture_requested: None,
+            focus_requested: false,
+            release_capture: false,
+            _phantom: std::marker::PhantomData,
+        }
+    }
+
+    /// Request pointer capture for drag operations
+    pub fn capture_pointer(&mut self, button: crate::core::event::PointerButton) {
+        self.capture_requested = Some(button);
+    }
+
+    /// Release pointer capture
+    pub fn release_pointer(&mut self) {
+        self.release_capture = true;
+    }
+
+    /// Request keyboard focus
+    pub fn request_focus(&mut self) {
+        self.focus_requested = true;
+    }
+
+    /// Check if capture was requested
+    pub fn is_capture_requested(&self) -> Option<crate::core::event::PointerButton> {
+        self.capture_requested
+    }
+
+    /// Check if focus was requested
+    pub fn is_focus_requested(&self) -> bool {
+        self.focus_requested
+    }
+
+    /// Check if release was requested
+    pub fn is_release_requested(&self) -> bool {
+        self.release_capture
+    }
+}
+
+/// Core widget trait - all UI components implement this
+pub trait Widget {
+    /// Compute size given constraints
+    /// Returns the size this widget wants to be
+    /// children: NodeIds of this widget's children from the tree
+    fn layout(
+        &mut self,
+        ctx: &mut LayoutCtx,
+        constraints: Constraints,
+        children: &[crate::core::widget_tree::NodeId],
+    ) -> Size;
+
+    /// Paint this widget into the scene graph
+    /// Called after layout, with final rect position
+    /// children: NodeIds of this widget's children from the tree
+    fn paint(&self, ctx: &mut PaintCtx, rect: RectF, children: &[crate::core::widget_tree::NodeId]);
+
+    /// Handle an input event with phase-aware routing
+    /// Return true if event was handled and should stop propagation
+    /// Use ctx to request pointer capture or keyboard focus
+    fn handle_event(&mut self, ctx: &mut EventCtx, event: &Event, phase: EventPhase) -> bool {
+        let _ = (ctx, event, phase);
+        false
+    }
+
+    /// Get widget ID
+    fn id(&self) -> WidgetId;
+
+    /// Optional: called once when widget node is first inserted into the tree
+    fn on_mount(&mut self) {}
+
+    /// Optional: called once when widget node is removed from the tree
+    fn on_unmount(&mut self) {}
+}

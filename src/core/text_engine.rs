@@ -1,0 +1,45 @@
+use crate::core::scene::{Color, SceneBuilder};
+
+/// A single shaped glyph with position information
+#[derive(Debug, Clone)]
+pub struct Glyph {
+    /// Glyph ID from the font
+    pub id: u32,
+    /// X position relative to text origin
+    pub x: f32,
+    /// Y position relative to text origin
+    pub y: f32,
+    /// Horizontal advance to next glyph
+    pub advance: f32,
+}
+
+/// A shaped run of glyphs ready for rendering
+#[derive(Debug, Clone)]
+pub struct GlyphRun {
+    /// Shaped glyphs in logical order
+    pub glyphs: Vec<Glyph>,
+    /// Total width of the text run
+    pub width: f32,
+    /// Total height of the text run
+    pub height: f32,
+    /// Original text (needed for rendering)
+    pub text: String,
+    /// Font size used for shaping
+    pub font_size: f32,
+}
+
+/// Core text rendering abstraction
+/// Backends can implement this for different text engines (glyphon, cosmic-text, etc.)
+pub trait TextEngine {
+    /// Measure text dimensions without full shaping
+    /// Returns (width, height) in logical pixels
+    fn measure(&mut self, text: &str, font_size: f32) -> (f32, f32);
+
+    /// Shape text into positioned glyphs
+    /// Performs full layout, BiDi, shaping, etc.
+    fn shape(&mut self, text: &str, font_size: f32) -> GlyphRun;
+
+    /// Draw a shaped glyph run into the scene graph
+    /// x, y specify the baseline origin position
+    fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, builder: &mut SceneBuilder);
+}

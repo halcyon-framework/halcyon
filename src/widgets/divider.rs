@@ -1,0 +1,91 @@
+// RFC-HAL-011: Divider (Thin Line)
+
+use crate::core::event::{Event, EventPhase};
+use crate::core::layout::Constraints;
+use crate::core::scene::Color;
+use crate::core::widget::{EventCtx, LayoutCtx, PaintCtx, Widget};
+use crate::core::widget_tree::NodeId;
+use crate::utils::id::WidgetId;
+use crate::utils::math::{RectF, Size};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Orientation {
+    Horizontal,
+    Vertical,
+}
+
+/// Thin line divider
+pub struct Divider {
+    id: WidgetId,
+    pub orientation: Orientation,
+    pub thickness: f32,
+    pub color: Color,
+}
+
+impl Divider {
+    pub fn horizontal(thickness: f32) -> Self {
+        Self {
+            id: WidgetId::new(),
+            orientation: Orientation::Horizontal,
+            thickness,
+            color: Color::from_hex(0x505050),
+        }
+    }
+
+    pub fn vertical(thickness: f32) -> Self {
+        Self {
+            id: WidgetId::new(),
+            orientation: Orientation::Vertical,
+            thickness,
+            color: Color::from_hex(0x505050),
+        }
+    }
+
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+}
+
+impl Widget for Divider {
+    fn layout(
+        &mut self,
+        _ctx: &mut LayoutCtx,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> Size {
+        // RFC-HAL-011 Section 3.8: Layout based on orientation
+        match self.orientation {
+            Orientation::Horizontal => {
+                // height = thickness, width = max constraint
+                Size::new(
+                    constraints.max_width,
+                    self.thickness
+                        .clamp(constraints.min_height, constraints.max_height),
+                )
+            }
+            Orientation::Vertical => {
+                // width = thickness, height = max constraint
+                Size::new(
+                    self.thickness
+                        .clamp(constraints.min_width, constraints.max_width),
+                    constraints.max_height,
+                )
+            }
+        }
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
+        // RFC-HAL-011 Section 3.8: Draw single rect
+        ctx.scene.push_rect(rect, self.color, 1);
+    }
+
+    fn handle_event(&mut self, _ctx: &mut EventCtx, _event: &Event, _phase: EventPhase) -> bool {
+        // RFC-HAL-011: No events
+        false
+    }
+
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+}

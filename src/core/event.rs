@@ -1,0 +1,267 @@
+use crate::utils::id::WidgetId;
+use crate::utils::math::Point;
+
+// ============================================================================
+// RFC-HAL-009: Event Types
+// ============================================================================
+
+/// Modifier keys state
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub meta: bool,
+}
+
+/// Pointer button types
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerButton {
+    Primary,   // Left mouse button
+    Secondary, // Right mouse button
+    Auxiliary, // Middle mouse button
+}
+
+/// Pointer event kinds
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PointerEventKind {
+    Down,
+    Up,
+    Move,
+    Scroll { delta_x: f32, delta_y: f32 },
+    DoubleClick,
+}
+
+/// Pointer event with both global and local positions
+#[derive(Debug, Clone)]
+pub struct PointerEvent {
+    pub global_pos: (f32, f32), // root/window space
+    pub local_pos: (f32, f32),  // widget-local space
+    pub kind: PointerEventKind,
+    pub button: Option<PointerButton>, // for Down/Up/DoubleClick; None for Move/Scroll
+    pub modifiers: Modifiers,
+}
+
+/// Key codes (simplified for now, can be extended)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KeyCode {
+    Character(char),
+    Enter,
+    Tab,
+    Backspace,
+    Delete,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Escape,
+    Space,
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+}
+
+/// Keyboard event
+#[derive(Debug, Clone)]
+pub struct KeyEvent {
+    pub key_code: KeyCode,
+    pub is_down: bool,
+    pub is_repeat: bool,
+    pub modifiers: Modifiers,
+    pub text: Option<String>, // non-empty for text input chars
+}
+
+/// Focus events
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusEvent {
+    FocusGained,
+    FocusLost,
+}
+
+/// Window events
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WindowEvent {
+    Resized { width: u32, height: u32 },
+    CloseRequested,
+    ScaleFactorChanged { scale_factor: f32 },
+}
+
+/// All event types
+#[derive(Debug, Clone)]
+pub enum Event {
+    Pointer(PointerEvent),
+    Key(KeyEvent),
+    Focus(FocusEvent),
+    Window(WindowEvent),
+}
+
+// ============================================================================
+// RFC-HAL-009: Event Phases
+// ============================================================================
+
+/// Event propagation phase (Capture → Target → Bubble)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventPhase {
+    Capture, // Root to target
+    Target,  // At target widget
+    Bubble,  // Target to root
+}
+
+// ============================================================================
+// RFC-HAL-009: Hit-Testing
+// ============================================================================
+
+/// Hit test result
+#[derive(Debug, Clone)]
+pub struct HitTestResult {
+    pub widget_id: WidgetId,
+    pub local_pos: (f32, f32),
+}
+
+// ============================================================================
+// RFC-HAL-009: Focus Manager
+// ============================================================================
+
+/// Focus manager - tracks which widget has keyboard focus
+pub struct FocusManager {
+    focused: Option<WidgetId>,
+}
+
+impl FocusManager {
+    pub fn new() -> Self {
+        Self { focused: None }
+    }
+
+    pub fn focused(&self) -> Option<WidgetId> {
+        self.focused
+    }
+
+    pub fn set_focus(&mut self, new_focus: Option<WidgetId>) {
+        self.focused = new_focus;
+    }
+}
+
+impl Default for FocusManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ============================================================================
+// RFC-HAL-009: Pointer Capture
+// ============================================================================
+
+/// Pointer capture - for drag operations
+pub struct PointerCapture {
+    pub captured_widget: Option<WidgetId>,
+    pub button: Option<PointerButton>,
+}
+
+impl PointerCapture {
+    pub fn new() -> Self {
+        Self {
+            captured_widget: None,
+            button: None,
+        }
+    }
+
+    pub fn capture(&mut self, widget_id: WidgetId, button: PointerButton) {
+        self.captured_widget = Some(widget_id);
+        self.button = Some(button);
+    }
+
+    pub fn release(&mut self) {
+        self.captured_widget = None;
+        self.button = None;
+    }
+
+    pub fn is_captured_by(&self, widget_id: WidgetId) -> bool {
+        self.captured_widget == Some(widget_id)
+    }
+
+    pub fn is_captured(&self) -> bool {
+        self.captured_widget.is_some()
+    }
+}
+
+impl Default for PointerCapture {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ============================================================================
+// RFC-HAL-009: Double-Click Detection
+// ============================================================================
+
+use std::time::Instant;
+
+/// Click tracker for double-click detection
+pub struct ClickTracker {
+    last_click_time: Option<Instant>,
+    last_click_pos: Option<(f32, f32)>,
+    last_button: Option<PointerButton>,
+    threshold_time_ms: u128,
+    threshold_distance: f32,
+}
+
+impl ClickTracker {
+    pub fn new() -> Self {
+        Self {
+            last_click_time: None,
+            last_click_pos: None,
+            last_button: None,
+            threshold_time_ms: 250,
+            threshold_distance: 4.0,
+        }
+    }
+
+    /// Check if a Down event should be classified as DoubleClick
+    pub fn check_double_click(&mut self, button: PointerButton, pos: (f32, f32)) -> bool {
+        let now = Instant::now();
+
+        if let (Some(last_time), Some(last_pos), Some(last_btn)) =
+            (self.last_click_time, self.last_click_pos, self.last_button)
+        {
+            if last_btn == button {
+                let time_diff = now.duration_since(last_time).as_millis();
+                let dx = pos.0 - last_pos.0;
+                let dy = pos.1 - last_pos.1;
+                let distance = (dx * dx + dy * dy).sqrt();
+
+                if time_diff < self.threshold_time_ms && distance < self.threshold_distance {
+                    // Reset tracker after double-click
+                    self.last_click_time = None;
+                    self.last_click_pos = None;
+                    self.last_button = None;
+                    return true;
+                }
+            }
+        }
+
+        // Record this click
+        self.last_click_time = Some(now);
+        self.last_click_pos = Some(pos);
+        self.last_button = Some(button);
+        false
+    }
+}
+
+impl Default for ClickTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}

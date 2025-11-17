@@ -1,0 +1,247 @@
+use crate::utils::math::{Point, RectF};
+
+/// Color in RGBA format (0.0-1.0 range)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Color {
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub a: f32,
+}
+
+impl Color {
+    pub const fn new(r: f32, g: f32, b: f32, a: f32) -> Self {
+        Self { r, g, b, a }
+    }
+
+    pub const fn rgb(r: f32, g: f32, b: f32) -> Self {
+        Self { r, g, b, a: 1.0 }
+    }
+
+    pub const fn rgba(r: f32, g: f32, b: f32, a: f32) -> Self {
+        Self { r, g, b, a }
+    }
+
+    pub const fn from_hex(hex: u32) -> Self {
+        let r = ((hex >> 16) & 0xFF) as f32 / 255.0;
+        let g = ((hex >> 8) & 0xFF) as f32 / 255.0;
+        let b = (hex & 0xFF) as f32 / 255.0;
+        Self { r, g, b, a: 1.0 }
+    }
+
+    pub const WHITE: Color = Color::rgb(1.0, 1.0, 1.0);
+    pub const BLACK: Color = Color::rgb(0.0, 0.0, 0.0);
+    pub const TRANSPARENT: Color = Color::rgba(0.0, 0.0, 0.0, 0.0);
+}
+
+/// Z-order for scene nodes (higher = rendered later = on top)
+pub type ZIndex = u32;
+
+/// Scene node ID for scene graph
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SceneNodeId(pub usize);
+
+/// Scene graph node types
+#[derive(Debug, Clone)]
+pub enum SceneNode {
+    /// Solid filled rectangle
+    Rect(RectNode),
+    /// Rectangle with border
+    BorderRect(BorderRectNode),
+    /// Rectangle with rounded corners
+    RoundedRect(RoundedRectNode),
+    /// Text run with positioned glyphs
+    Text(TextNode),
+    /// Textured image quad
+    Image(ImageNode),
+    /// Clip region for children
+    Clip(ClipNode),
+    /// Offscreen layer for compositing
+    Layer(LayerNode),
+}
+
+/// Solid filled rectangle
+#[derive(Debug, Clone)]
+pub struct RectNode {
+    pub rect: RectF,
+    pub color: Color,
+    pub z_index: ZIndex,
+}
+
+/// Rectangle with border stroke
+#[derive(Debug, Clone)]
+pub struct BorderRectNode {
+    pub rect: RectF,
+    pub fill_color: Color,
+    pub border_color: Color,
+    pub border_width: f32,
+    pub z_index: ZIndex,
+}
+
+/// Rectangle with rounded corners
+#[derive(Debug, Clone)]
+pub struct RoundedRectNode {
+    pub rect: RectF,
+    pub color: Color,
+    pub radius: f32,
+    pub z_index: ZIndex,
+}
+
+/// Text run with layouted glyphs
+#[derive(Debug, Clone)]
+pub struct TextNode {
+    pub position: Point,
+    pub text: String,
+    pub font_size: f32,
+    pub color: Color,
+    pub z_index: ZIndex,
+}
+
+/// Textured image quad
+#[derive(Debug, Clone)]
+pub struct ImageNode {
+    pub rect: RectF,
+    pub texture_id: u64,
+    pub z_index: ZIndex,
+}
+
+/// Clip region - children are clipped to this rect
+#[derive(Debug, Clone)]
+pub struct ClipNode {
+    pub rect: RectF,
+    pub children: Vec<SceneNode>,
+    pub z_index: ZIndex,
+}
+
+/// Offscreen layer for effects (shadows, blur, etc.)
+#[derive(Debug, Clone)]
+pub struct LayerNode {
+    pub rect: RectF,
+    pub children: Vec<SceneNode>,
+    pub opacity: f32,
+    pub z_index: ZIndex,
+}
+
+/// Scene graph - tree of drawable primitives
+pub struct SceneGraph {
+    pub root: Vec<SceneNode>,
+}
+
+impl SceneGraph {
+    pub fn new() -> Self {
+        Self { root: Vec::new() }
+    }
+
+    pub fn clear(&mut self) {
+        self.root.clear();
+    }
+}
+
+impl Default for SceneGraph {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Builder for constructing scene graphs
+pub struct SceneBuilder {
+    nodes: Vec<SceneNode>,
+}
+
+impl SceneBuilder {
+    pub fn new() -> Self {
+        Self { nodes: Vec::new() }
+    }
+
+    pub fn push_rect(&mut self, rect: RectF, color: Color, z_index: ZIndex) {
+        self.nodes.push(SceneNode::Rect(RectNode {
+            rect,
+            color,
+            z_index,
+        }));
+    }
+
+    pub fn push_border_rect(
+        &mut self,
+        rect: RectF,
+        fill_color: Color,
+        border_color: Color,
+        border_width: f32,
+        z_index: ZIndex,
+    ) {
+        self.nodes.push(SceneNode::BorderRect(BorderRectNode {
+            rect,
+            fill_color,
+            border_color,
+            border_width,
+            z_index,
+        }));
+    }
+
+    pub fn push_rounded_rect(&mut self, rect: RectF, color: Color, radius: f32, z_index: ZIndex) {
+        self.nodes.push(SceneNode::RoundedRect(RoundedRectNode {
+            rect,
+            color,
+            radius,
+            z_index,
+        }));
+    }
+
+    pub fn push_text(
+        &mut self,
+        position: Point,
+        text: String,
+        font_size: f32,
+        color: Color,
+        z_index: ZIndex,
+    ) {
+        self.nodes.push(SceneNode::Text(TextNode {
+            position,
+            text,
+            font_size,
+            color,
+            z_index,
+        }));
+    }
+
+    pub fn push_image(&mut self, rect: RectF, texture_id: u64, z_index: ZIndex) {
+        self.nodes.push(SceneNode::Image(ImageNode {
+            rect,
+            texture_id,
+            z_index,
+        }));
+    }
+
+    pub fn push_clip(&mut self, rect: RectF, children: Vec<SceneNode>, z_index: ZIndex) {
+        self.nodes.push(SceneNode::Clip(ClipNode {
+            rect,
+            children,
+            z_index,
+        }));
+    }
+
+    pub fn push_layer(
+        &mut self,
+        rect: RectF,
+        children: Vec<SceneNode>,
+        opacity: f32,
+        z_index: ZIndex,
+    ) {
+        self.nodes.push(SceneNode::Layer(LayerNode {
+            rect,
+            children,
+            opacity,
+            z_index,
+        }));
+    }
+
+    pub fn build(self) -> SceneGraph {
+        SceneGraph { root: self.nodes }
+    }
+}
+
+impl Default for SceneBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}

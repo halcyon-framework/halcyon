@@ -1,0 +1,72 @@
+// RFC-HAL-011: Label (Text Display)
+
+use crate::core::event::{Event, EventPhase};
+use crate::core::layout::Constraints;
+use crate::core::scene::Color;
+use crate::core::widget::{EventCtx, LayoutCtx, PaintCtx, Widget};
+use crate::core::widget_tree::NodeId;
+use crate::utils::id::WidgetId;
+use crate::utils::math::{RectF, Size};
+
+/// Text label widget
+pub struct Label {
+    id: WidgetId,
+    pub text: String,
+    pub size: f32,
+    pub color: Color,
+}
+
+impl Label {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            id: WidgetId::new(),
+            text: text.into(),
+            size: 13.0,
+            color: Color::WHITE,
+        }
+    }
+
+    pub fn with_size(mut self, size: f32) -> Self {
+        self.size = size;
+        self
+    }
+
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+}
+
+impl Widget for Label {
+    fn layout(
+        &mut self,
+        ctx: &mut LayoutCtx,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> Size {
+        // RFC-HAL-011 Section 3.5: Use LayoutCtx text metrics to measure text
+        let (width, height) = ctx.text_engine.measure(&self.text, self.size);
+
+        // Constrain to bounds
+        let final_width = width.clamp(constraints.min_width, constraints.max_width);
+        let final_height = height.clamp(constraints.min_height, constraints.max_height);
+
+        Size::new(final_width, final_height)
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
+        // RFC-HAL-011 Section 3.5: Single text draw at rect.x/y + baseline
+        let run = ctx.text_engine.shape(&self.text, self.size);
+        ctx.text_engine
+            .draw(&run, rect.x, rect.y, self.color, ctx.scene);
+    }
+
+    fn handle_event(&mut self, _ctx: &mut EventCtx, _event: &Event, _phase: EventPhase) -> bool {
+        // RFC-HAL-011 Section 3.5: No event handling
+        false
+    }
+
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+}

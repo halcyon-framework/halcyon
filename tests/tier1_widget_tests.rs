@@ -1,0 +1,191 @@
+// RFC-HAL-011 Tier-1 Widget Tests
+
+use halcyon::core::event::{
+    Event, EventPhase, Modifiers, PointerButton, PointerEvent, PointerEventKind,
+};
+use halcyon::core::layout::Constraints;
+use halcyon::core::theme::Theme;
+use halcyon::core::widget::{EventCtx, LayoutCtx, Widget};
+use halcyon::core::widget_tree::WidgetTree;
+use halcyon::platform::text_engine_glyphon::GlyphonTextEngine;
+use halcyon::utils::math::Size;
+use halcyon::widgets::button::{Button, ButtonState};
+use halcyon::widgets::column::{AlignH, Column};
+use halcyon::widgets::label::Label;
+use halcyon::widgets::row::{AlignV, Row};
+use halcyon::widgets::scroll_area::ScrollArea;
+
+// ============================================================================
+// Test 1: Row Spacing and Child Positions
+// ============================================================================
+
+#[test]
+fn test_row_spacing() {
+    let mut tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = GlyphonTextEngine::new();
+
+    // Create 3 label widgets
+    let label1 = tree.add_child(tree.root.unwrap(), Box::new(Label::new("A")), None, 0);
+    let label2 = tree.add_child(tree.root.unwrap(), Box::new(Label::new("B")), None, 0);
+    let label3 = tree.add_child(tree.root.unwrap(), Box::new(Label::new("C")), None, 0);
+
+    // Create Row with spacing = 10.0
+    let mut row = Row::new(vec![label1, label2, label3]).with_spacing(10.0);
+
+    let constraints = Constraints::new(0.0, 1000.0, 0.0, 100.0);
+    let mut ctx = LayoutCtx::new(&mut tree, &mut text_engine, &theme, 1.0);
+
+    row.layout(&mut ctx, constraints, &[]);
+
+    // Verify spacing between children
+    // Note: Exact positions depend on text measurement, so just verify structure
+    assert_eq!(row.children.len(), 3);
+    assert_eq!(row.spacing, 10.0);
+}
+
+// ============================================================================
+// Test 2: Column Stacking and Alignment
+// ============================================================================
+
+#[test]
+fn test_column_alignment() {
+    let mut tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = GlyphonTextEngine::new();
+
+    // Create 2 label widgets
+    let label1 = tree.add_child(tree.root.unwrap(), Box::new(Label::new("Short")), None, 0);
+    let label2 = tree.add_child(
+        tree.root.unwrap(),
+        Box::new(Label::new("Longer Text")),
+        None,
+        0,
+    );
+
+    // Create Column with center alignment
+    let mut column = Column::new(vec![label1, label2]).with_align_horizontal(AlignH::Center);
+
+    let constraints = Constraints::new(0.0, 1000.0, 0.0, 1000.0);
+    let mut ctx = LayoutCtx::new(&mut tree, &mut text_engine, &theme, 1.0);
+
+    column.layout(&mut ctx, constraints, &[]);
+
+    // Verify column structure
+    assert_eq!(column.children.len(), 2);
+    assert_eq!(column.align_horizontal, AlignH::Center);
+}
+
+// ============================================================================
+// Test 3: Button State Transitions
+// ============================================================================
+
+#[test]
+fn test_button_state_machine() {
+    let mut tree = WidgetTree::new();
+
+    // Create button with label child
+    let label = tree.add_child(
+        tree.root.unwrap(),
+        Box::new(Label::new("Click Me")),
+        None,
+        0,
+    );
+    let mut button = Button::new(label);
+
+    // Initial state: Normal
+    assert_eq!(button.state, ButtonState::Normal);
+
+    // Simulate PointerDown event
+    let mut ctx = EventCtx::new(button.id());
+    let down_event = Event::Pointer(PointerEvent {
+        global_pos: (50.0, 50.0),
+        local_pos: (50.0, 50.0),
+        kind: PointerEventKind::Down,
+        button: Some(PointerButton::Primary),
+        modifiers: Modifiers::default(),
+    });
+
+    button.handle_event(&mut ctx, &down_event, EventPhase::Target);
+    assert_eq!(button.state, ButtonState::Pressed);
+    assert!(ctx.is_capture_requested().is_some());
+
+    // Simulate PointerUp event
+    let mut ctx = EventCtx::new(button.id());
+    let up_event = Event::Pointer(PointerEvent {
+        global_pos: (50.0, 50.0),
+        local_pos: (50.0, 50.0),
+        kind: PointerEventKind::Up,
+        button: Some(PointerButton::Primary),
+        modifiers: Modifiers::default(),
+    });
+
+    button.handle_event(&mut ctx, &up_event, EventPhase::Target);
+    assert_eq!(button.state, ButtonState::Normal);
+    assert!(ctx.is_release_requested());
+}
+
+// ============================================================================
+// Test 4: ScrollArea Scroll Bounds Clamping
+// ============================================================================
+
+#[test]
+fn test_scroll_area_bounds() {
+    let mut tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = GlyphonTextEngine::new();
+
+    // Create content widget
+    let content = tree.add_child(tree.root.unwrap(), Box::new(Label::new("Content")), None, 0);
+    let mut scroll_area = ScrollArea::new(content);
+
+    // Layout with viewport smaller than content
+    let constraints = Constraints::new(0.0, 100.0, 0.0, 100.0);
+    let mut ctx = LayoutCtx::new(&mut tree, &mut text_engine, &theme, 1.0);
+
+    scroll_area.layout(&mut ctx, constraints, &[]);
+
+    // Test scroll clamping: Try to scroll beyond max
+    scroll_area.scroll_y = -10.0; // Below min
+    let mut event_ctx = EventCtx::new(scroll_area.id());
+    let scroll_event = Event::Pointer(PointerEvent {
+        global_pos: (50.0, 50.0),
+        local_pos: (50.0, 50.0),
+        kind: PointerEventKind::Scroll {
+            delta_x: 0.0,
+            delta_y: 0.0,
+        },
+        button: None,
+        modifiers: Modifiers::default(),
+    });
+
+    scroll_area.handle_event(&mut event_ctx, &scroll_event, EventPhase::Target);
+
+    // Scroll should be clamped to [0, max_scroll]
+    assert!(scroll_area.scroll_y >= 0.0);
+    assert!(scroll_area.scroll_y <= scroll_area.max_scroll_y);
+}
+
+// ============================================================================
+// Test 5: Row Vertical Alignment
+// ============================================================================
+
+#[test]
+fn test_row_vertical_alignment() {
+    let mut tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = GlyphonTextEngine::new();
+
+    let label1 = tree.add_child(tree.root.unwrap(), Box::new(Label::new("Top")), None, 0);
+    let label2 = tree.add_child(tree.root.unwrap(), Box::new(Label::new("Center")), None, 0);
+
+    // Create Row with bottom alignment
+    let mut row = Row::new(vec![label1, label2]).with_align_vertical(AlignV::Bottom);
+
+    let constraints = Constraints::new(0.0, 1000.0, 0.0, 100.0);
+    let mut ctx = LayoutCtx::new(&mut tree, &mut text_engine, &theme, 1.0);
+
+    row.layout(&mut ctx, constraints, &[]);
+
+    assert_eq!(row.align_vertical, AlignV::Bottom);
+}

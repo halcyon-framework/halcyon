@@ -1,1 +1,29 @@
+pub mod core;
+pub mod platform;
+pub mod utils;
+pub mod widgets;
 
+pub mod prelude {
+    pub use crate::core::app::*;
+    pub use crate::core::event::*;
+    pub use crate::core::layout::*;
+    pub use crate::core::scene::*;
+    pub use crate::core::text_engine::*;
+    pub use crate::core::theme::*;
+    pub use crate::core::widget::*;
+    pub use crate::core::widget_tree::*;
+    pub use crate::platform::text_engine_glyphon::*;
+    pub use crate::platform::wgpu_renderer::*;
+    pub use crate::platform::window::*;
+    pub use crate::utils::id::*;
+    pub use crate::utils::math::*;
+    pub use crate::widgets::button::*;
+    pub use crate::widgets::column::*;
+    pub use crate::widgets::container::*;
+    pub use crate::widgets::divider::*;
+    pub use crate::widgets::label::*;
+    pub use crate::widgets::panel::*;
+    pub use crate::widgets::row::*;
+    pub use crate::widgets::scroll_area::*;
+    pub use crate::widgets::spacer::*;
+}
