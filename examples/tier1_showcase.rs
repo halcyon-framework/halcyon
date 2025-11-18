@@ -136,9 +136,17 @@ fn build_showcase_tree(theme: &Theme) -> WidgetTree {
     // ========================================
     // Section 2: Row with Buttons and Spacer
     // ========================================
+    // Create button_row first, then add buttons as its children
+    let button_row = tree.add_child(root, Box::new(Row::new(vec![]).with_spacing(10.0)), None, 0);
+
     // Button needs to own its label in tree hierarchy for proper hit-testing
-    // Create a temporary container node for button
-    let btn1_container = tree.add_child(root, Box::new(Container::new(NodeId(0), 0.0)), None, 0);
+    // Create buttons as children of button_row
+    let btn1_container = tree.add_child(
+        button_row,
+        Box::new(Container::new(NodeId(0), 0.0)),
+        None,
+        0,
+    );
     let btn1_label = tree.add_child(btn1_container, Box::new(Label::new("Click Me")), None, 0);
 
     // Now replace container with actual button
@@ -153,9 +161,14 @@ fn build_showcase_tree(theme: &Theme) -> WidgetTree {
     );
     let btn1 = btn1_container;
 
-    let spacer = tree.add_child(root, Box::new(Spacer::flex()), None, 0);
+    let spacer = tree.add_child(button_row, Box::new(Spacer::flex()), None, 0);
 
-    let btn2_container = tree.add_child(root, Box::new(Container::new(NodeId(0), 0.0)), None, 0);
+    let btn2_container = tree.add_child(
+        button_row,
+        Box::new(Container::new(NodeId(0), 0.0)),
+        None,
+        0,
+    );
     let btn2_label = tree.add_child(btn2_container, Box::new(Label::new("Another")), None, 0);
 
     let (container_widget, _, _) = tree.take_widget(btn2_container).unwrap();
@@ -169,11 +182,13 @@ fn build_showcase_tree(theme: &Theme) -> WidgetTree {
     );
     let btn2 = btn2_container;
 
-    let button_row = tree.add_child(
-        root,
+    // Now update button_row to have the correct children
+    let (row_widget, _, _) = tree.take_widget(button_row).unwrap();
+    drop(row_widget);
+    tree.restore_widget(
+        button_row,
         Box::new(Row::new(vec![btn1, spacer, btn2]).with_spacing(10.0)),
-        None,
-        0,
+        RectF::zero(),
     );
 
     let div2 = tree.add_child(root, Box::new(Divider::horizontal(1.0)), None, 0);
@@ -181,26 +196,11 @@ fn build_showcase_tree(theme: &Theme) -> WidgetTree {
     // ========================================
     // Section 3: Panel with Column
     // ========================================
-    let panel_label1 = tree.add_child(root, Box::new(Label::new("Inside Panel")), None, 0);
-
-    let panel_label2 = tree.add_child(
-        root,
-        Box::new(Label::new("With padding and border")),
-        None,
-        0,
-    );
-
-    let panel_column = tree.add_child(
-        root,
-        Box::new(Column::new(vec![panel_label1, panel_label2]).with_spacing(5.0)),
-        None,
-        0,
-    );
-
+    // Create panel first
     let panel = tree.add_child(
         root,
         Box::new(
-            Panel::new(panel_column)
+            Panel::new(NodeId(0))
                 .with_padding(20.0)
                 .with_border(Color::from_hex(0x5bc0ff), 2.0),
         ),
@@ -208,33 +208,112 @@ fn build_showcase_tree(theme: &Theme) -> WidgetTree {
         0,
     );
 
+    // Create column as child of panel
+    let panel_column = tree.add_child(
+        panel,
+        Box::new(Column::new(vec![]).with_spacing(5.0)),
+        None,
+        0,
+    );
+
+    // Add labels as children of panel_column
+    let panel_label1 = tree.add_child(panel_column, Box::new(Label::new("Inside Panel")), None, 0);
+
+    let panel_label2 = tree.add_child(
+        panel_column,
+        Box::new(Label::new("With padding and border")),
+        None,
+        0,
+    );
+
+    // Update panel_column to have the correct children
+    let (col_widget, _, _) = tree.take_widget(panel_column).unwrap();
+    drop(col_widget);
+    tree.restore_widget(
+        panel_column,
+        Box::new(Column::new(vec![panel_label1, panel_label2]).with_spacing(5.0)),
+        RectF::zero(),
+    );
+
+    // Update panel to have the correct child
+    let (panel_widget, _, _) = tree.take_widget(panel).unwrap();
+    drop(panel_widget);
+    tree.restore_widget(
+        panel,
+        Box::new(
+            Panel::new(panel_column)
+                .with_padding(20.0)
+                .with_border(Color::from_hex(0x5bc0ff), 2.0),
+        ),
+        RectF::zero(),
+    );
+
     let div3 = tree.add_child(root, Box::new(Divider::horizontal(1.0)), None, 0);
 
     // ========================================
     // Section 4: ScrollArea with 50 labels
     // ========================================
-    let mut scroll_labels = Vec::new();
-    for i in 0..50 {
-        let label = tree.add_child(root, Box::new(Label::new(&format!("Row #{}", i))), None, 0);
-        scroll_labels.push(label);
-    }
-
-    let scroll_column = tree.add_child(
+    // Create container first
+    let scroll_area_box = tree.add_child(
         root,
-        Box::new(Column::new(scroll_labels).with_spacing(2.0)),
+        Box::new(Container::new(NodeId(0), 0.0).with_height(350.0)),
         None,
         0,
     );
 
-    let scroll_area = tree.add_child(root, Box::new(ScrollArea::new(scroll_column)), None, 0);
-
-    // Wrap ScrollArea in fixed-height Container to demonstrate scrolling
-    // Without height constraint, ScrollArea expands to fit all content
-    let scroll_area_box = tree.add_child(
-        root,
-        Box::new(Container::new(scroll_area, 0.0).with_height(350.0)),
+    // Create scroll_area as child of container
+    let scroll_area = tree.add_child(
+        scroll_area_box,
+        Box::new(ScrollArea::new(NodeId(0))),
         None,
         0,
+    );
+
+    // Create scroll_column as child of scroll_area
+    let scroll_column = tree.add_child(
+        scroll_area,
+        Box::new(Column::new(vec![]).with_spacing(2.0)),
+        None,
+        0,
+    );
+
+    // Add labels as children of scroll_column
+    let mut scroll_labels = Vec::new();
+    for i in 0..50 {
+        let label = tree.add_child(
+            scroll_column,
+            Box::new(Label::new(&format!("Row #{}", i))),
+            None,
+            0,
+        );
+        scroll_labels.push(label);
+    }
+
+    // Update scroll_column to have the correct children
+    let (col_widget, _, _) = tree.take_widget(scroll_column).unwrap();
+    drop(col_widget);
+    tree.restore_widget(
+        scroll_column,
+        Box::new(Column::new(scroll_labels).with_spacing(2.0)),
+        RectF::zero(),
+    );
+
+    // Update scroll_area to have the correct child
+    let (scroll_widget, _, _) = tree.take_widget(scroll_area).unwrap();
+    drop(scroll_widget);
+    tree.restore_widget(
+        scroll_area,
+        Box::new(ScrollArea::new(scroll_column)),
+        RectF::zero(),
+    );
+
+    // Update container to have the correct child
+    let (container_widget, _, _) = tree.take_widget(scroll_area_box).unwrap();
+    drop(container_widget);
+    tree.restore_widget(
+        scroll_area_box,
+        Box::new(Container::new(scroll_area, 0.0).with_height(350.0)),
+        RectF::zero(),
     );
 
     let div4 = tree.add_child(root, Box::new(Divider::horizontal(1.0)), None, 0);
@@ -242,18 +321,29 @@ fn build_showcase_tree(theme: &Theme) -> WidgetTree {
     // ========================================
     // Section 5: Container with Label
     // ========================================
-    let container_label = tree.add_child(
+    // Create container first
+    let container = tree.add_child(
         root,
+        Box::new(Container::new(NodeId(0), 20.0).with_background(Color::from_hex(0x333333))),
+        None,
+        0,
+    );
+
+    // Add label as child of container
+    let container_label = tree.add_child(
+        container,
         Box::new(Label::new("Inside Container with padding")),
         None,
         0,
     );
 
-    let container = tree.add_child(
-        root,
+    // Update container to have the correct child
+    let (container_widget, _, _) = tree.take_widget(container).unwrap();
+    drop(container_widget);
+    tree.restore_widget(
+        container,
         Box::new(Container::new(container_label, 20.0).with_background(Color::from_hex(0x333333))),
-        None,
-        0,
+        RectF::zero(),
     );
 
     let div5 = tree.add_child(root, Box::new(Divider::horizontal(1.0)), None, 0);

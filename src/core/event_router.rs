@@ -12,6 +12,7 @@ pub struct EventRouter {
     pub focus_manager: FocusManager,
     pub pointer_capture: PointerCapture,
     pub click_tracker: ClickTracker,
+    hovered_widget: Option<WidgetId>,
 }
 
 impl EventRouter {
@@ -20,6 +21,7 @@ impl EventRouter {
             focus_manager: FocusManager::new(),
             pointer_capture: PointerCapture::new(),
             click_tracker: ClickTracker::new(),
+            hovered_widget: None,
         }
     }
 
@@ -42,8 +44,19 @@ impl EventRouter {
         // Otherwise, hit-test to find target
         let (global_x, global_y) = event.global_pos;
         if let Some(hit_result) = tree.hit_test(global_x, global_y) {
-            tracing::info!("Hit test found widget: {:?}", hit_result.widget_id);
             let target_id = hit_result.widget_id;
+
+            // Track hover state changes for Move events
+            if matches!(event.kind, PointerEventKind::Move) {
+                if self.hovered_widget != Some(target_id) {
+                    // Send hover exit to old widget
+                    if let Some(old_id) = self.hovered_widget {
+                        // TODO: Send PointerLeave event to old_id
+                    }
+                    // Update tracked hover
+                    self.hovered_widget = Some(target_id);
+                }
+            }
 
             // Create event with local position
             let mut local_event = event.clone();

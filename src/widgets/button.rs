@@ -139,8 +139,13 @@ impl Widget for Button {
                     true
                 }
                 PointerEventKind::Move => {
-                    // RFC-HAL-011: On PointerMove during capture → update state based on position
-                    // If capture is active, check if pointer is still inside
+                    // Handle hover state when not pressed
+                    if self.state != ButtonState::Pressed {
+                        self.state = ButtonState::Hovered;
+                        return false;
+                    }
+
+                    // During capture → update state based on position
                     let (local_x, local_y) = pe.local_pos;
                     let inside = local_x >= 0.0
                         && local_x <= self.bounds.width
