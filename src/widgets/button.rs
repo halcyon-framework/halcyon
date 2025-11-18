@@ -141,6 +141,11 @@ impl Widget for Button {
                 PointerEventKind::Move => {
                     // Handle hover state when not pressed
                     if self.state != ButtonState::Pressed {
+                        tracing::info!(
+                            "BUTTON {:?}: received Move event, setting to Hovered (phase={:?})",
+                            self.id.0,
+                            phase
+                        );
                         self.state = ButtonState::Hovered;
                         return false;
                     }
@@ -151,6 +156,15 @@ impl Widget for Button {
                         && local_x <= self.bounds.width
                         && local_y >= 0.0
                         && local_y <= self.bounds.height;
+
+                    tracing::debug!(
+                        "Button bounds check: local=({:.1}, {:.1}), bounds={:.1}x{:.1}, inside={}",
+                        local_x,
+                        local_y,
+                        self.bounds.width,
+                        self.bounds.height,
+                        inside
+                    );
 
                     if inside {
                         self.state = ButtonState::Pressed;

@@ -104,6 +104,14 @@ impl Widget for Column {
                 node.rect.y = y_offset;
                 node.rect.width = child_size.width;
                 node.rect.height = child_size.height;
+                tracing::debug!(
+                    "Column child {}: rect=({:.1}, {:.1}, {:.1}x{:.1})",
+                    i,
+                    x_offset,
+                    y_offset,
+                    child_size.width,
+                    child_size.height
+                );
             }
 
             y_offset += child_size.height + self.spacing;
@@ -122,6 +130,16 @@ impl Widget for Column {
                     rect.y + child_node.rect.y,
                     child_node.rect.width,
                     child_node.rect.height,
+                );
+                tracing::debug!(
+                    "PAINT: WidgetId({}) parent_abs=({:.1}, {:.1}) child_rel=({:.1}, {:.1}) child_abs=({:.1}, {:.1})",
+                    child_node.id.0,
+                    rect.x,
+                    rect.y,
+                    child_node.rect.x,
+                    child_node.rect.y,
+                    child_rect.x,
+                    child_rect.y
                 );
                 child_node.widget.paint(ctx, child_rect, &[]);
             }

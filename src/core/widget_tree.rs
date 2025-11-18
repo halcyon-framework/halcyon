@@ -283,6 +283,21 @@ impl WidgetTree {
         let abs_right = abs_x + node.rect.width;
         let abs_bottom = abs_y + node.rect.height;
 
+        tracing::debug!(
+            "HIT_TEST: WidgetId({}) parent_abs=({:.1}, {:.1}) rect_rel=({:.1}, {:.1}, {:.1}x{:.1}) abs=({:.1}, {:.1}, {:.1}x{:.1})",
+            node.id.0,
+            parent_abs_x,
+            parent_abs_y,
+            node.rect.x,
+            node.rect.y,
+            node.rect.width,
+            node.rect.height,
+            abs_x,
+            abs_y,
+            node.rect.width,
+            node.rect.height
+        );
+
         // Check if point is inside this node's absolute bounds
         if pointer_x < abs_x
             || pointer_x >= abs_right
@@ -327,6 +342,7 @@ impl WidgetTree {
         Some(HitTestResult {
             widget_id: node.id,
             local_pos: (local_x, local_y),
+            absolute_bounds: (abs_x, abs_y, node.rect.width, node.rect.height),
         })
     }
 }
