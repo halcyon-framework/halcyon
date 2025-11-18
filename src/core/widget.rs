@@ -132,6 +132,13 @@ pub trait Widget {
     /// Get widget ID
     fn id(&self) -> WidgetId;
 
+    /// Whether this widget should participate in hit-testing
+    /// Widgets like Label that are purely visual should return false
+    /// so clicks pass through to their parent (e.g., Button)
+    fn hit_testable(&self) -> bool {
+        true
+    }
+
     /// Optional: called once when widget node is first inserted into the tree
     fn on_mount(&mut self) {}
 

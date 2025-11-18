@@ -297,7 +297,12 @@ impl WidgetTree {
             }
         }
 
-        // No child hit, this node is the target
+        // No child hit - check if this node is hit-testable
+        if !node.widget.hit_testable() {
+            return None; // Skip non-hit-testable widgets
+        }
+
+        // This node is the target
         let local_x = x - node.rect.x;
         let local_y = y - node.rect.y;
 

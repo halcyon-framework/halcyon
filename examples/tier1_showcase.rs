@@ -1,6 +1,9 @@
 // RFC-HAL-011: Tier-1 Widget Showcase
 // Demonstrates all 9 tier-1 widgets with full interactivity
 
+use halcyon::core::event::Event as HalcyonEvent;
+use halcyon::core::event_router::EventRouter;
+use halcyon::platform::window::convert_window_event;
 use halcyon::prelude::*;
 use std::sync::Arc;
 use winit::event::{Event as WinitEvent, WindowEvent as WinitWindowEvent};
@@ -15,6 +18,7 @@ pub fn run_tier1_showcase() {
 
     let event_loop = create_event_loop();
     let window_obj = Window::new(&event_loop, "Tier-1 Showcase", 800, 600);
+    let scale_factor = window_obj.scale_factor;
     let window = Arc::new(window_obj.winit_window);
 
     let mut renderer = pollster::block_on(WgpuRenderer::new(window.clone(), 800, 600));
@@ -24,6 +28,9 @@ pub fn run_tier1_showcase() {
     let mut widget_tree = build_showcase_tree(&theme);
     let root = widget_tree.root.unwrap();
 
+    let mut event_router = EventRouter::new();
+    let mut last_cursor_pos = (0.0, 0.0);
+
     event_loop
         .run(move |event, elwt| {
             elwt.set_control_flow(ControlFlow::Wait);
@@ -31,32 +38,69 @@ pub fn run_tier1_showcase() {
             match event {
                 WinitEvent::WindowEvent {
                     event: win_event, ..
-                } => match win_event {
-                    WinitWindowEvent::CloseRequested => {
-                        elwt.exit();
-                    }
-                    WinitWindowEvent::Resized(size) => {
-                        renderer.resize(size.width, size.height);
-                    }
-                    WinitWindowEvent::RedrawRequested => {
-                        let constraints = Constraints::loose(Size::new(800.0, 600.0));
-
-                        {
-                            let text_engine = renderer.text_engine_mut();
-                            layout_tree(&mut widget_tree, root, constraints, &theme, text_engine);
+                } => {
+                    // Convert winit event to Halcyon event
+                    if let Some(halcyon_event) =
+                        convert_window_event(&win_event, scale_factor, last_cursor_pos)
+                    {
+                        match &halcyon_event {
+                            HalcyonEvent::Pointer(pointer_event) => {
+                                // Update cursor position for Move events
+                                if let halcyon::core::event::PointerEventKind::Move =
+                                    pointer_event.kind
+                                {
+                                    last_cursor_pos =
+                                        (pointer_event.global_pos.0, pointer_event.global_pos.1);
+                                }
+                                // Route pointer event through widget tree
+                                event_router
+                                    .route_pointer_event(&mut widget_tree, pointer_event.clone());
+                                // Request redraw after event
+                                window.request_redraw();
+                            }
+                            HalcyonEvent::Key(key_event) => {
+                                event_router.route_key_event(&mut widget_tree, key_event.clone());
+                                window.request_redraw();
+                            }
+                            _ => {}
                         }
-
-                        let scene = {
-                            let text_engine = renderer.text_engine_mut();
-                            paint_tree(&widget_tree, root, &theme, text_engine)
-                        };
-
-                        if let Err(e) = renderer.render(&scene) {
-                            tracing::error!("Render error: {:?}", e);
-                        }
                     }
-                    _ => {}
-                },
+
+                    // Handle window events
+                    match win_event {
+                        WinitWindowEvent::CloseRequested => {
+                            elwt.exit();
+                        }
+                        WinitWindowEvent::Resized(size) => {
+                            renderer.resize(size.width, size.height);
+                            window.request_redraw();
+                        }
+                        WinitWindowEvent::RedrawRequested => {
+                            let constraints = Constraints::loose(Size::new(800.0, 600.0));
+
+                            {
+                                let text_engine = renderer.text_engine_mut();
+                                layout_tree(
+                                    &mut widget_tree,
+                                    root,
+                                    constraints,
+                                    &theme,
+                                    text_engine,
+                                );
+                            }
+
+                            let scene = {
+                                let text_engine = renderer.text_engine_mut();
+                                paint_tree(&widget_tree, root, &theme, text_engine)
+                            };
+
+                            if let Err(e) = renderer.render(&scene) {
+                                tracing::error!("Render error: {:?}", e);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 WinitEvent::AboutToWait => {
                     window.request_redraw();
                 }
@@ -92,29 +136,38 @@ fn build_showcase_tree(theme: &Theme) -> WidgetTree {
     // ========================================
     // Section 2: Row with Buttons and Spacer
     // ========================================
-    let btn1_label = tree.add_child(dummy, Box::new(Label::new("Click Me")), None, 0);
+    // Button needs to own its label in tree hierarchy for proper hit-testing
+    // Create a temporary container node for button
+    let btn1_container = tree.add_child(dummy, Box::new(Container::new(NodeId(0), 0.0)), None, 0);
+    let btn1_label = tree.add_child(btn1_container, Box::new(Label::new("Click Me")), None, 0);
 
-    let btn1 = tree.add_child(
-        dummy,
+    // Now replace container with actual button
+    let (container_widget, _, _) = tree.take_widget(btn1_container).unwrap();
+    drop(container_widget);
+    tree.restore_widget(
+        btn1_container,
         Box::new(Button::new(btn1_label).on_click(|| {
             println!("Button clicked!");
         })),
-        None,
-        0,
+        RectF::zero(),
     );
+    let btn1 = btn1_container;
 
     let spacer = tree.add_child(dummy, Box::new(Spacer::flex()), None, 0);
 
-    let btn2_label = tree.add_child(dummy, Box::new(Label::new("Another")), None, 0);
+    let btn2_container = tree.add_child(dummy, Box::new(Container::new(NodeId(0), 0.0)), None, 0);
+    let btn2_label = tree.add_child(btn2_container, Box::new(Label::new("Another")), None, 0);
 
-    let btn2 = tree.add_child(
-        dummy,
+    let (container_widget, _, _) = tree.take_widget(btn2_container).unwrap();
+    drop(container_widget);
+    tree.restore_widget(
+        btn2_container,
         Box::new(Button::new(btn2_label).on_click(|| {
             println!("Another clicked!");
         })),
-        None,
-        0,
+        RectF::zero(),
     );
+    let btn2 = btn2_container;
 
     let button_row = tree.add_child(
         dummy,

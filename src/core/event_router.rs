@@ -26,8 +26,15 @@ impl EventRouter {
     /// Route a pointer event through the widget tree
     /// RFC-HAL-009 Section 6.1: Pointer Event Routing
     pub fn route_pointer_event(&mut self, tree: &mut WidgetTree, event: PointerEvent) {
+        tracing::info!(
+            "Routing pointer event: {:?} at {:?}",
+            event.kind,
+            event.global_pos
+        );
+
         // If pointer is captured, route directly to captured widget
         if let Some(captured_id) = self.pointer_capture.captured_widget {
+            tracing::info!("Pointer captured by widget {:?}", captured_id);
             self.route_to_widget(tree, captured_id, &Event::Pointer(event));
             return;
         }
@@ -35,14 +42,26 @@ impl EventRouter {
         // Otherwise, hit-test to find target
         let (global_x, global_y) = event.global_pos;
         if let Some(hit_result) = tree.hit_test(global_x, global_y) {
+            tracing::info!("Hit test found widget: {:?}", hit_result.widget_id);
             let target_id = hit_result.widget_id;
-
-            // Build event path from root to target
-            let event_path = self.build_event_path(tree, target_id);
 
             // Create event with local position
             let mut local_event = event.clone();
             local_event.local_pos = hit_result.local_pos;
+
+            // Scroll events are Target-only (no capture/bubble)
+            if matches!(event.kind, PointerEventKind::Scroll { .. }) {
+                self.dispatch_to_widget(
+                    tree,
+                    target_id,
+                    &Event::Pointer(local_event),
+                    EventPhase::Target,
+                );
+                return;
+            }
+
+            // Build event path from root to target for other pointer events
+            let event_path = self.build_event_path(tree, target_id);
 
             // Dispatch through phases
             self.dispatch_pointer_event(tree, &event_path, local_event);

@@ -73,4 +73,8 @@ impl Widget for Label {
     fn id(&self) -> WidgetId {
         self.id
     }
+
+    fn hit_testable(&self) -> bool {
+        false // Labels are non-interactive, clicks should pass through to parent
+    }
 }

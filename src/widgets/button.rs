@@ -131,6 +131,7 @@ impl Widget for Button {
             Event::Pointer(pe) => match pe.kind {
                 PointerEventKind::Down => {
                     // RFC-HAL-011: On PointerDown inside rect → Pressed + capture
+                    tracing::info!("Button received PointerDown at {:?}", pe.global_pos);
                     self.state = ButtonState::Pressed;
                     if let Some(button) = pe.button {
                         ctx.capture_pointer(button);
@@ -156,9 +157,11 @@ impl Widget for Button {
                 }
                 PointerEventKind::Up => {
                     // RFC-HAL-011: On PointerUp → release capture, fire on_click if still inside
+                    tracing::info!("Button received PointerUp, state={:?}", self.state);
                     ctx.release_pointer();
 
                     if self.state == ButtonState::Pressed {
+                        tracing::info!("Firing button callback");
                         // Fire callback
                         if let Some(callback) = &mut self.on_click {
                             callback();
