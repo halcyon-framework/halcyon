@@ -1,5 +1,6 @@
 // Minimal deterministic test for coordinate propagation
-// Tests: Column → Row → Button → Label
+// Tests: Column → Container (padding=20) → Row → Button → Label
+// Container positioned at y=100 in Column
 // No GUI - pure layout/paint/hit-test verification
 
 use halcyon::prelude::*;
@@ -11,11 +12,11 @@ fn main() {
         .init();
 
     println!("\n========================================");
-    println!("MINIMAL HIT-TEST COORDINATE VERIFICATION");
+    println!("EXTENDED HIT-TEST COORDINATE VERIFICATION");
     println!("========================================\n");
 
-    // Build minimal tree: Column → Row → Button → Label
-    let mut tree = build_minimal_tree();
+    // Build extended tree: Column → [Spacer, Container(padding=20) → Row → Button → Label]
+    let mut tree = build_extended_tree();
     let root = tree.root.unwrap();
 
     // Create minimal context for layout
@@ -50,9 +51,9 @@ fn main() {
 
     // Test several pointer positions
     let test_positions = vec![
-        (50.0, 10.0, "inside first button area"),
-        (50.0, 50.0, "below first button"),
-        (50.0, 80.0, "far below first button"),
+        (25.0, 125.0, "inside button (should be at abs y=120)"),
+        (25.0, 160.0, "below button, above bottom of container"),
+        (25.0, 200.0, "far below everything"),
     ];
 
     for (x, y, desc) in test_positions {
@@ -75,22 +76,47 @@ fn main() {
         println!();
     }
 
-    println!("--- VERIFICATION SUMMARY ---\n");
-    println!("Compare the absolute coordinates from:");
-    println!("  1. PAINT logs (child_abs values)");
-    println!("  2. HIT_TEST logs (abs values)");
-    println!("  3. Hit result absolute_bounds");
-    println!("\nThey should be IDENTICAL for the same WidgetId.\n");
+    println!("--- EXPECTED RESULTS ---\n");
+    println!("Layout relative positions:");
+    println!("  Root Column: (0, 0)");
+    println!("  First child (Spacer): (0, 0) with height 100");
+    println!("  Container: (0, 100) - positioned by Column after 100px spacer");
+    println!("  Row (inside Container): (20, 20) - offset by Container padding");
+    println!("  Button (inside Row): (0, 0) - relative to Row");
+    println!();
+    println!("Paint absolute positions:");
+    println!("  Container: (0, 100)");
+    println!("  Row: (0+20, 100+20) = (20, 120)");
+    println!("  Button: (20+0, 120+0) = (20, 120)");
+    println!();
+    println!("Hit-test expectations:");
+    println!("  (25, 125): Button at (20, 120) with height ~38 → inside (120 to 158) → HIT");
+    println!("  (25, 160): Below button (>158) → MISS");
+    println!("  (25, 200): Far below → MISS");
+    println!();
+    println!("--- VERIFICATION ---");
+    println!("Compare PAINT child_abs and HIT_TEST abs for same WidgetId - must match!\n");
 }
 
-fn build_minimal_tree() -> WidgetTree {
+fn build_extended_tree() -> WidgetTree {
     let mut tree = WidgetTree::new();
 
-    // Create root Column
+    // Create root Column placeholder
     let root = tree.create_root(Box::new(Label::new("placeholder")), None, 0);
 
-    // Create Row as child of Column
-    let row = tree.add_child(root, Box::new(Row::new(vec![]).with_spacing(10.0)), None, 0);
+    // Create first spacer (will position at y=0, height=100)
+    let spacer1 = tree.add_child(root, Box::new(Spacer::fixed(100.0)), None, 0);
+
+    // Create Container with padding=20
+    let container = tree.add_child(root, Box::new(Container::new(NodeId(0), 20.0)), None, 0);
+
+    // Create Row inside Container
+    let row = tree.add_child(
+        container,
+        Box::new(Row::new(vec![]).with_spacing(10.0)),
+        None,
+        0,
+    );
 
     // Create Button container (will be replaced)
     let button_container = tree.add_child(row, Box::new(Container::new(NodeId(0), 0.0)), None, 0);
@@ -98,9 +124,9 @@ fn build_minimal_tree() -> WidgetTree {
     // Create Label inside Button
     let button_label = tree.add_child(button_container, Box::new(Label::new("Click Me")), None, 0);
 
-    // Replace container with actual Button
-    let (container, _, _) = tree.take_widget(button_container).unwrap();
-    drop(container);
+    // Replace button_container with actual Button
+    let (temp_container, _, _) = tree.take_widget(button_container).unwrap();
+    drop(temp_container);
     tree.restore_widget(
         button_container,
         Box::new(Button::new(button_label).with_padding(8.0)),
@@ -117,12 +143,24 @@ fn build_minimal_tree() -> WidgetTree {
         RectF::zero(),
     );
 
-    // Replace root with actual Column
+    // Update Container to reference Row
+    let (container_widget, _, _) = tree.take_widget(container).unwrap();
+    drop(container_widget);
+    tree.restore_widget(
+        container,
+        Box::new(Container::new(row, 20.0)),
+        RectF::zero(),
+    );
+
+    // Create second spacer below container
+    let spacer2 = tree.add_child(root, Box::new(Spacer::fixed(50.0)), None, 0);
+
+    // Replace root with actual Column containing: spacer1, container, spacer2
     let (placeholder, _, _) = tree.take_widget(root).unwrap();
     drop(placeholder);
     tree.restore_widget(
         root,
-        Box::new(Column::new(vec![row]).with_spacing(20.0)),
+        Box::new(Column::new(vec![spacer1, container, spacer2]).with_spacing(0.0)),
         RectF::zero(),
     );
 
