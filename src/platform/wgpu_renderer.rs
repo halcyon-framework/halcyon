@@ -55,6 +55,7 @@ pub struct WgpuRenderer {
     height: u32,
     scale_factor: f32,
     scissor_stack: Vec<(u32, u32, u32, u32)>,
+    active_scissor: (u32, u32, u32, u32),
 }
 
 impl WgpuRenderer {
@@ -143,6 +144,7 @@ impl WgpuRenderer {
             height,
             scale_factor,
             scissor_stack: Vec::new(),
+            active_scissor: (0, 0, width, height),
         }
     }
 
@@ -229,6 +231,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         self.surface_config.width = width;
         self.surface_config.height = height;
         self.surface.configure(&self.device, &self.surface_config);
+        self.active_scissor = (0, 0, width, height);
     }
 
     pub fn render(&mut self, scene: &SceneGraph) -> Result<(), wgpu::SurfaceError> {
@@ -327,6 +330,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
             // Set initial scissor to full viewport
             render_pass.set_scissor_rect(0, 0, self.width, self.height);
+            self.active_scissor = (0, 0, self.width, self.height);
 
             // Process and render scene nodes with scissor support
             render_pass.set_pipeline(&self.rect_pipeline);
@@ -334,7 +338,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 self.process_node_with_scissor(node, &mut vertices, &mut indices, &mut render_pass);
             }
 
-            // Render text after rectangles
+            // Render text after rectangles with active scissor rect
+            render_pass.set_scissor_rect(
+                self.active_scissor.0,
+                self.active_scissor.1,
+                self.active_scissor.2,
+                self.active_scissor.3,
+            );
             self.text_renderer
                 .render(&self.text_atlas, &viewport, &mut render_pass)
                 .expect("Failed to render text");
@@ -389,13 +399,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 let w = w_f.min((self.width - x) as f32) as u32;
                 let h = h_f.min((self.height - y) as f32) as u32;
 
-                // Push current scissor to stack (get current viewport scissor)
-                let prev_scissor = (0, 0, self.width, self.height); // Simplified: assume full viewport
-                self.scissor_stack.push(prev_scissor);
+                // Push current scissor to stack
+                self.scissor_stack.push(self.active_scissor);
 
                 // Set new scissor rect (skip if invalid)
                 if w > 0 && h > 0 {
                     render_pass.set_scissor_rect(x, y, w, h);
+                    self.active_scissor = (x, y, w, h);
                 }
 
                 // Process children
@@ -406,6 +416,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 // Pop and restore previous scissor
                 if let Some((px, py, pw, ph)) = self.scissor_stack.pop() {
                     render_pass.set_scissor_rect(px, py, pw, ph);
+                    self.active_scissor = (px, py, pw, ph);
                 }
             }
             SceneNode::Layer(layer_node) => {
