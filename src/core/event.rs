@@ -129,6 +129,7 @@ pub enum EventPhase {
 pub struct HitTestResult {
     pub widget_id: WidgetId,
     pub local_pos: (f32, f32),
+    pub absolute_bounds: (f32, f32, f32, f32), // (x, y, width, height)
 }
 
 // ============================================================================

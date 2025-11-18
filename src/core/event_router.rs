@@ -28,12 +28,6 @@ impl EventRouter {
     /// Route a pointer event through the widget tree
     /// RFC-HAL-009 Section 6.1: Pointer Event Routing
     pub fn route_pointer_event(&mut self, tree: &mut WidgetTree, event: PointerEvent) {
-        tracing::info!(
-            "Routing pointer event: {:?} at {:?}",
-            event.kind,
-            event.global_pos
-        );
-
         // If pointer is captured, route directly to captured widget
         if let Some(captured_id) = self.pointer_capture.captured_widget {
             tracing::info!("Pointer captured by widget {:?}", captured_id);
@@ -49,10 +43,22 @@ impl EventRouter {
             // Track hover state changes for Move events
             if matches!(event.kind, PointerEventKind::Move) {
                 if self.hovered_widget != Some(target_id) {
-                    // Send hover exit to old widget
+                    // Log exit from old widget
                     if let Some(old_id) = self.hovered_widget {
-                        // TODO: Send PointerLeave event to old_id
+                        tracing::info!("MOUSE EXIT:  WidgetId({:?})", old_id.0);
                     }
+
+                    // Log enter to new widget with absolute bounds
+                    let (abs_x, abs_y, width, height) = hit_result.absolute_bounds;
+                    tracing::info!(
+                        "MOUSE ENTER: WidgetId({:?}) at absolute rect ({:.1}, {:.1}, {:.1}x{:.1})",
+                        target_id.0,
+                        abs_x,
+                        abs_y,
+                        width,
+                        height
+                    );
+
                     // Update tracked hover
                     self.hovered_widget = Some(target_id);
                 }
@@ -183,6 +189,13 @@ impl EventRouter {
 
         if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
             if let Some(node) = tree.node_mut(node_id) {
+                if matches!(event, Event::Pointer(_)) {
+                    tracing::info!(
+                        "DISPATCH: WidgetId({:?}) receiving event in {:?} phase",
+                        widget_id.0,
+                        phase
+                    );
+                }
                 let mut ctx = EventCtx::new(widget_id);
                 let handled = node.widget.handle_event(&mut ctx, event, phase);
 
