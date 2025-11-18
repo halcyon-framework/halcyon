@@ -179,7 +179,7 @@ fn build_showcase_tree(theme: &Theme) -> WidgetTree {
     // Without height constraint, ScrollArea expands to fit all content
     let scroll_area_box = tree.add_child(
         dummy,
-        Box::new(Container::new(scroll_area, 0.0).with_height(150.0)),
+        Box::new(Container::new(scroll_area, 0.0).with_height(350.0)),
         None,
         0,
     );
@@ -223,7 +223,7 @@ fn build_showcase_tree(theme: &Theme) -> WidgetTree {
                 container,
                 div5,
             ])
-            .with_spacing(10.0),
+            .with_spacing(20.0),
         ),
         None,
         0,

@@ -21,7 +21,7 @@ impl Label {
         Self {
             id: WidgetId::new(),
             text: text.into(),
-            size: 13.0,
+            size: 18.0,
             color: Color::WHITE,
         }
     }
