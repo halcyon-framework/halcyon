@@ -22,11 +22,8 @@ pub struct Button {
     pub padding: f32,
     pub state: ButtonState,
     pub on_click: Option<Box<dyn FnMut()>>,
-    // Theme colors
-    normal_bg: Color,
-    hovered_bg: Color,
-    pressed_bg: Color,
-    radius: f32,
+    // Internal state for hit-testing
+    bounds: Size,
 }
 
 impl Button {
@@ -37,22 +34,12 @@ impl Button {
             padding: 8.0,
             state: ButtonState::Normal,
             on_click: None,
-            normal_bg: Color::from_hex(0x5bc0ff),
-            hovered_bg: Color::from_hex(0x4aa0df),
-            pressed_bg: Color::from_hex(0x3a80bf),
-            radius: 6.0,
+            bounds: Size::zero(),
         }
     }
 
     pub fn with_padding(mut self, padding: f32) -> Self {
         self.padding = padding;
-        self
-    }
-
-    pub fn with_colors(mut self, normal: Color, hovered: Color, pressed: Color) -> Self {
-        self.normal_bg = normal;
-        self.hovered_bg = hovered;
-        self.pressed_bg = pressed;
         self
     }
 
@@ -96,23 +83,29 @@ impl Widget for Button {
             Size::zero()
         };
 
-        Size::new(
+        let final_size = Size::new(
             child_size.width + padding_2x,
             child_size.height + padding_2x,
-        )
+        );
+
+        // Store bounds for hit-testing in event handler
+        self.bounds = final_size;
+
+        final_size
     }
 
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
         // RFC-HAL-011 Section 3.6: Draw background based on state, then child
 
         let bg_color = match self.state {
-            ButtonState::Normal => self.normal_bg,
-            ButtonState::Hovered => self.hovered_bg,
-            ButtonState::Pressed => self.pressed_bg,
+            ButtonState::Normal => ctx.theme.button.background,
+            ButtonState::Hovered => ctx.theme.button.hover_background,
+            ButtonState::Pressed => ctx.theme.button.active_background,
         };
 
-        // Draw background with border radius
-        ctx.scene.push_rounded_rect(rect, bg_color, self.radius, 2);
+        // Draw background with border radius from theme
+        ctx.scene
+            .push_rounded_rect(rect, bg_color, ctx.theme.button.border_radius, 2);
 
         // Paint child (tree traversal handles this)
         if let Some(child_node) = ctx.tree.node(self.child) {
@@ -146,8 +139,19 @@ impl Widget for Button {
                 }
                 PointerEventKind::Move => {
                     // RFC-HAL-011: On PointerMove during capture → update state based on position
-                    // Note: RFC doesn't specify exact hit-test logic during capture
-                    // For now, just keep current state (could enhance with bounds checking)
+                    // If capture is active, check if pointer is still inside
+                    let (local_x, local_y) = pe.local_pos;
+                    let inside = local_x >= 0.0
+                        && local_x <= self.bounds.width
+                        && local_y >= 0.0
+                        && local_y <= self.bounds.height;
+
+                    if inside {
+                        self.state = ButtonState::Pressed;
+                    } else {
+                        self.state = ButtonState::Normal;
+                    }
+
                     false
                 }
                 PointerEventKind::Up => {

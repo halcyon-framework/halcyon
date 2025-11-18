@@ -93,8 +93,10 @@ impl Widget for ScrollArea {
         // - Paint content offset by -scroll_x, -scroll_y
         // - Paint scrollbars
 
-        // TODO: Implement proper clipping when scene graph supports it
-        // For now, paint content with scroll offset
+        // Apply viewport clipping
+        ctx.scene.begin_clip(rect);
+
+        // Paint content with scroll offset
         if let Some(content_node) = ctx.tree.node(self.content) {
             let content_rect = RectF::new(
                 rect.x - self.scroll_x,
@@ -105,7 +107,10 @@ impl Widget for ScrollArea {
             content_node.widget.paint(ctx, content_rect, &[]);
         }
 
-        // Paint scrollbars if enabled
+        // End clipping
+        ctx.scene.end_clip();
+
+        // Paint scrollbars if enabled (outside clip)
         if self.show_scrollbars {
             self.paint_scrollbars(ctx, rect);
         }
@@ -127,19 +132,9 @@ impl Widget for ScrollArea {
                     self.scroll_y = (self.scroll_y + delta_y).clamp(0.0, self.max_scroll_y);
                     true
                 }
-                PointerEventKind::Down => {
-                    // RFC-HAL-011: If clicking on scrollbar → capture for dragging
-                    // TODO: Implement scrollbar hit-testing and drag capture
-                    false
-                }
-                PointerEventKind::Move => {
-                    // RFC-HAL-011: If dragging scrollbar → update scroll offset
-                    // TODO: Implement scrollbar drag handling
-                    false
-                }
-                PointerEventKind::Up => {
-                    // RFC-HAL-011: Release capture
-                    // TODO: Implement scrollbar drag release
+                PointerEventKind::Down | PointerEventKind::Move | PointerEventKind::Up => {
+                    // RFC-HAL-011: Scrollbar dragging (PointerDown → capture, Move → drag, Up → release)
+                    // TODO(RFC-HAL-014 Advanced Input): Implement scrollbar hit-testing and drag interaction
                     false
                 }
                 _ => false,

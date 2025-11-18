@@ -229,7 +229,6 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         self.surface.configure(&self.device, &self.surface_config);
     }
 
-
     pub fn render(&mut self, scene: &SceneGraph) -> Result<(), wgpu::SurfaceError> {
         let output = self.surface.get_current_texture()?;
         let view = output

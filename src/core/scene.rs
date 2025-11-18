@@ -146,11 +146,33 @@ impl Default for SceneGraph {
 /// Builder for constructing scene graphs
 pub struct SceneBuilder {
     nodes: Vec<SceneNode>,
+    clip_stack: Vec<(RectF, usize)>, // (clip_rect, start_index)
 }
 
 impl SceneBuilder {
     pub fn new() -> Self {
-        Self { nodes: Vec::new() }
+        Self {
+            nodes: Vec::new(),
+            clip_stack: Vec::new(),
+        }
+    }
+
+    /// Begin a clipping region (stack-based)
+    pub fn begin_clip(&mut self, rect: RectF) {
+        let start_index = self.nodes.len();
+        self.clip_stack.push((rect, start_index));
+    }
+
+    /// End the current clipping region
+    pub fn end_clip(&mut self) {
+        if let Some((clip_rect, start_index)) = self.clip_stack.pop() {
+            let clipped_nodes = self.nodes.drain(start_index..).collect();
+            self.nodes.push(SceneNode::Clip(ClipNode {
+                rect: clip_rect,
+                children: clipped_nodes,
+                z_index: 1,
+            }));
+        }
     }
 
     pub fn push_rect(&mut self, rect: RectF, color: Color, z_index: ZIndex) {

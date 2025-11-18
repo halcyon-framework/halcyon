@@ -34,7 +34,7 @@ fn test_row_spacing() {
     let mut row = Row::new(vec![label1, label2, label3]).with_spacing(10.0);
 
     let constraints = Constraints::new(0.0, 1000.0, 0.0, 100.0);
-    let mut ctx = LayoutCtx::new(&mut tree, &mut text_engine, &theme, 1.0);
+    let mut ctx = LayoutCtx::new(&mut tree, &mut text_engine, &theme);
 
     row.layout(&mut ctx, constraints, &[]);
 
@@ -67,7 +67,7 @@ fn test_column_alignment() {
     let mut column = Column::new(vec![label1, label2]).with_align_horizontal(AlignH::Center);
 
     let constraints = Constraints::new(0.0, 1000.0, 0.0, 1000.0);
-    let mut ctx = LayoutCtx::new(&mut tree, &mut text_engine, &theme, 1.0);
+    let mut ctx = LayoutCtx::new(&mut tree, &mut text_engine, &theme);
 
     column.layout(&mut ctx, constraints, &[]);
 
@@ -141,7 +141,7 @@ fn test_scroll_area_bounds() {
 
     // Layout with viewport smaller than content
     let constraints = Constraints::new(0.0, 100.0, 0.0, 100.0);
-    let mut ctx = LayoutCtx::new(&mut tree, &mut text_engine, &theme, 1.0);
+    let mut ctx = LayoutCtx::new(&mut tree, &mut text_engine, &theme);
 
     scroll_area.layout(&mut ctx, constraints, &[]);
 
@@ -183,7 +183,7 @@ fn test_row_vertical_alignment() {
     let mut row = Row::new(vec![label1, label2]).with_align_vertical(AlignV::Bottom);
 
     let constraints = Constraints::new(0.0, 1000.0, 0.0, 100.0);
-    let mut ctx = LayoutCtx::new(&mut tree, &mut text_engine, &theme, 1.0);
+    let mut ctx = LayoutCtx::new(&mut tree, &mut text_engine, &theme);
 
     row.layout(&mut ctx, constraints, &[]);
 

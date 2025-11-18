@@ -39,11 +39,22 @@ impl TestWidget {
 }
 
 impl Widget for TestWidget {
-    fn layout(&mut self, _ctx: &mut LayoutCtx, constraints: Constraints) -> Size {
+    fn layout(
+        &mut self,
+        _ctx: &mut LayoutCtx,
+        constraints: Constraints,
+        _children: &[halcyon::core::widget_tree::NodeId],
+    ) -> Size {
         Size::new(constraints.max_width, constraints.max_height)
     }
 
-    fn paint(&self, _ctx: &mut PaintCtx, _rect: RectF) {}
+    fn paint(
+        &self,
+        _ctx: &mut PaintCtx,
+        _rect: RectF,
+        _children: &[halcyon::core::widget_tree::NodeId],
+    ) {
+    }
 
     fn handle_event(&mut self, ctx: &mut EventCtx, event: &Event, phase: EventPhase) -> bool {
         let event_desc = match event {

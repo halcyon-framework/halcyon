@@ -50,14 +50,7 @@ fn main() {
 
                         {
                             let text_engine = renderer.text_engine_mut();
-                            layout_tree(
-                                &mut widget_tree,
-                                root,
-                                constraints,
-                                &theme,
-                                1.0,
-                                text_engine,
-                            );
+                            layout_tree(&mut widget_tree, root, constraints, &theme, text_engine);
                         }
 
                         // Position the labels manually for now
@@ -80,7 +73,7 @@ fn main() {
 
                         let scene = {
                             let text_engine = renderer.text_engine_mut();
-                            paint_tree(&widget_tree, root, &theme, 1.0, text_engine)
+                            paint_tree(&widget_tree, root, &theme, text_engine)
                         };
 
                         if let Err(e) = renderer.render(&scene) {
