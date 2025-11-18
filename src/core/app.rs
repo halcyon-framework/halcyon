@@ -73,16 +73,8 @@ fn paint_node(node_id: NodeId, ctx: &mut PaintCtx) {
     };
 
     // Call paint with children slice
+    // Each widget is responsible for painting its own children
     if let Some(node) = ctx.tree.node(node_id) {
         node.widget.paint(ctx, rect, &children);
-    }
-
-    // Paint children in z-order
-    let mut sorted_children = children;
-    sorted_children
-        .sort_by_key(|&child_id| ctx.tree.node(child_id).map(|n| n.z_order).unwrap_or(0));
-
-    for child_id in sorted_children {
-        paint_node(child_id, ctx);
     }
 }

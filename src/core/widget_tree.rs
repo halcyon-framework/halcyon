@@ -263,15 +263,32 @@ impl WidgetTree {
     /// Returns the deepest widget that contains the point, along with local coordinates
     pub fn hit_test(&self, x: f32, y: f32) -> Option<HitTestResult> {
         let root_id = self.root?;
-        self.hit_test_node(root_id, x, y)
+        self.hit_test_node(root_id, x, y, 0.0, 0.0)
     }
 
     /// Recursive hit-test helper
-    fn hit_test_node(&self, node_id: NodeId, x: f32, y: f32) -> Option<HitTestResult> {
+    fn hit_test_node(
+        &self,
+        node_id: NodeId,
+        pointer_x: f32,
+        pointer_y: f32,
+        parent_abs_x: f32,
+        parent_abs_y: f32,
+    ) -> Option<HitTestResult> {
         let node = self.node(node_id)?;
 
-        // Check if point is inside this node's bounds
-        if !node.rect.contains_point(x, y) {
+        // Compute absolute position by adding parent absolute position to node's relative position
+        let abs_x = parent_abs_x + node.rect.x;
+        let abs_y = parent_abs_y + node.rect.y;
+        let abs_right = abs_x + node.rect.width;
+        let abs_bottom = abs_y + node.rect.height;
+
+        // Check if point is inside this node's absolute bounds
+        if pointer_x < abs_x
+            || pointer_x >= abs_right
+            || pointer_y < abs_y
+            || pointer_y >= abs_bottom
+        {
             return None;
         }
 
@@ -291,8 +308,9 @@ impl WidgetTree {
         children_with_z.sort_by(|a, b| b.1.cmp(&a.1));
 
         // Try children in reverse z-order (top-most first)
+        // Pass current node's absolute position as parent position for children
         for (child_id, _) in children_with_z {
-            if let Some(result) = self.hit_test_node(child_id, x, y) {
+            if let Some(result) = self.hit_test_node(child_id, pointer_x, pointer_y, abs_x, abs_y) {
                 return Some(result);
             }
         }
@@ -302,9 +320,9 @@ impl WidgetTree {
             return None; // Skip non-hit-testable widgets
         }
 
-        // This node is the target
-        let local_x = x - node.rect.x;
-        let local_y = y - node.rect.y;
+        // This node is the target - compute local coordinates relative to absolute position
+        let local_x = pointer_x - abs_x;
+        let local_y = pointer_y - abs_y;
 
         Some(HitTestResult {
             widget_id: node.id,
