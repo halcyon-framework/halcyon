@@ -250,13 +250,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
 
-        // Prepare viewport for text rendering (use physical pixels for DPI scaling)
+        // Prepare viewport for text rendering (logical pixels only, DPI disabled)
         let mut viewport = Viewport::new(&self.device, &self.cache);
         viewport.update(
             &self.queue,
             glyphon::Resolution {
-                width: (self.width as f32 * self.scale_factor) as u32,
-                height: (self.height as f32 * self.scale_factor) as u32,
+                width: self.width,
+                height: self.height,
             },
         );
 
@@ -388,16 +388,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 // Text is handled separately in collect_text_nodes
             }
             SceneNode::Clip(clip_node) => {
-                // Convert logical pixels to physical pixels and clamp to viewport
-                let x_f = (clip_node.rect.x * self.scale_factor).max(0.0);
-                let y_f = (clip_node.rect.y * self.scale_factor).max(0.0);
-                let w_f = (clip_node.rect.width * self.scale_factor).max(0.0);
-                let h_f = (clip_node.rect.height * self.scale_factor).max(0.0);
-
-                let x = x_f as u32;
-                let y = y_f as u32;
-                let w = w_f.min((self.width - x) as f32) as u32;
-                let h = h_f.min((self.height - y) as f32) as u32;
+                // Use logical pixels directly, no DPI scaling
+                let x = clip_node.rect.x.max(0.0) as u32;
+                let y = clip_node.rect.y.max(0.0) as u32;
+                let w = clip_node.rect.width.max(0.0).min((self.width - x) as f32) as u32;
+                let h = clip_node.rect.height.max(0.0).min((self.height - y) as f32) as u32;
 
                 // Push current scissor to stack
                 self.scissor_stack.push(self.active_scissor);
