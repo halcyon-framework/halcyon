@@ -25,10 +25,13 @@ fn test_row_spacing() {
     let theme = Theme::default();
     let mut text_engine = GlyphonTextEngine::new();
 
+    // Create root container
+    let root = tree.create_root(Box::new(Label::new("root")), None, 0);
+
     // Create 3 label widgets
-    let label1 = tree.add_child(tree.root.unwrap(), Box::new(Label::new("A")), None, 0);
-    let label2 = tree.add_child(tree.root.unwrap(), Box::new(Label::new("B")), None, 0);
-    let label3 = tree.add_child(tree.root.unwrap(), Box::new(Label::new("C")), None, 0);
+    let label1 = tree.add_child(root, Box::new(Label::new("A")), None, 0);
+    let label2 = tree.add_child(root, Box::new(Label::new("B")), None, 0);
+    let label3 = tree.add_child(root, Box::new(Label::new("C")), None, 0);
 
     // Create Row with spacing = 10.0
     let mut row = Row::new(vec![label1, label2, label3]).with_spacing(10.0);
@@ -54,14 +57,12 @@ fn test_column_alignment() {
     let theme = Theme::default();
     let mut text_engine = GlyphonTextEngine::new();
 
+    // Create root container
+    let root = tree.create_root(Box::new(Label::new("root")), None, 0);
+
     // Create 2 label widgets
-    let label1 = tree.add_child(tree.root.unwrap(), Box::new(Label::new("Short")), None, 0);
-    let label2 = tree.add_child(
-        tree.root.unwrap(),
-        Box::new(Label::new("Longer Text")),
-        None,
-        0,
-    );
+    let label1 = tree.add_child(root, Box::new(Label::new("Short")), None, 0);
+    let label2 = tree.add_child(root, Box::new(Label::new("Longer Text")), None, 0);
 
     // Create Column with center alignment
     let mut column = Column::new(vec![label1, label2]).with_align_horizontal(AlignH::Center);
@@ -84,13 +85,11 @@ fn test_column_alignment() {
 fn test_button_state_machine() {
     let mut tree = WidgetTree::new();
 
+    // Create root container
+    let root = tree.create_root(Box::new(Label::new("root")), None, 0);
+
     // Create button with label child
-    let label = tree.add_child(
-        tree.root.unwrap(),
-        Box::new(Label::new("Click Me")),
-        None,
-        0,
-    );
+    let label = tree.add_child(root, Box::new(Label::new("Click Me")), None, 0);
     let mut button = Button::new(label);
 
     // Initial state: Normal
@@ -135,8 +134,11 @@ fn test_scroll_area_bounds() {
     let theme = Theme::default();
     let mut text_engine = GlyphonTextEngine::new();
 
+    // Create root container
+    let root = tree.create_root(Box::new(Label::new("root")), None, 0);
+
     // Create content widget
-    let content = tree.add_child(tree.root.unwrap(), Box::new(Label::new("Content")), None, 0);
+    let content = tree.add_child(root, Box::new(Label::new("Content")), None, 0);
     let mut scroll_area = ScrollArea::new(content);
 
     // Layout with viewport smaller than content
@@ -176,8 +178,11 @@ fn test_row_vertical_alignment() {
     let theme = Theme::default();
     let mut text_engine = GlyphonTextEngine::new();
 
-    let label1 = tree.add_child(tree.root.unwrap(), Box::new(Label::new("Top")), None, 0);
-    let label2 = tree.add_child(tree.root.unwrap(), Box::new(Label::new("Center")), None, 0);
+    // Create root container
+    let root = tree.create_root(Box::new(Label::new("root")), None, 0);
+
+    let label1 = tree.add_child(root, Box::new(Label::new("Top")), None, 0);
+    let label2 = tree.add_child(root, Box::new(Label::new("Center")), None, 0);
 
     // Create Row with bottom alignment
     let mut row = Row::new(vec![label1, label2]).with_align_vertical(AlignV::Bottom);

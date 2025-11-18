@@ -28,12 +28,24 @@ pub struct GlyphRun {
     pub font_size: f32,
 }
 
+/// Font metrics for accurate layout calculations
+#[derive(Debug, Clone, Copy)]
+pub struct TextMetrics {
+    pub ascent: f32,
+    pub descent: f32,
+    pub line_height: f32,
+}
+
 /// Core text rendering abstraction
 /// Backends can implement this for different text engines (glyphon, cosmic-text, etc.)
 pub trait TextEngine {
     /// Measure text dimensions without full shaping
     /// Returns (width, height) in logical pixels
     fn measure(&mut self, text: &str, font_size: f32) -> (f32, f32);
+
+    /// Get font metrics for accurate layout calculations
+    /// Returns ascent, descent, and line_height in logical pixels
+    fn metrics(&mut self, text: &str, font_size: f32) -> TextMetrics;
 
     /// Shape text into positioned glyphs
     /// Performs full layout, BiDi, shaping, etc.

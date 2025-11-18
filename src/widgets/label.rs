@@ -45,7 +45,11 @@ impl Widget for Label {
         _children: &[NodeId],
     ) -> Size {
         // RFC-HAL-011 Section 3.5: Use LayoutCtx text metrics to measure text
-        let (width, height) = ctx.text_engine.measure(&self.text, self.size);
+        let (width, _) = ctx.text_engine.measure(&self.text, self.size);
+
+        // Get accurate font metrics for height
+        let metrics = ctx.text_engine.metrics(&self.text, self.size);
+        let height = metrics.line_height; // Use line_height for accurate spacing
 
         // Constrain to bounds
         let final_width = width.clamp(constraints.min_width, constraints.max_width);

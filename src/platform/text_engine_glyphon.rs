@@ -1,5 +1,5 @@
 use crate::core::scene::{Color, SceneBuilder};
-use crate::core::text_engine::{Glyph, GlyphRun, TextEngine};
+use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
 use crate::utils::math::Point;
 use glyphon::{Attrs, Buffer, FontSystem, Metrics, Shaping, SwashCache};
 
@@ -46,6 +46,21 @@ impl TextEngine for GlyphonTextEngine {
         let height = buffer.lines.len() as f32 * font_size * 1.2;
 
         (width, height)
+    }
+
+    fn metrics(&mut self, _text: &str, font_size: f32) -> TextMetrics {
+        // Glyphon Metrics uses font_size for both line_height and font_size
+        // Standard text metrics: ascent + descent = line_height
+        // For most fonts: ascent ≈ 0.8 * line_height, descent ≈ 0.2 * line_height
+        let line_height = font_size * 1.2; // Standard line height
+        let ascent = font_size; // From baseline to top
+        let descent = line_height - ascent; // From baseline to bottom
+
+        TextMetrics {
+            ascent,
+            descent,
+            line_height,
+        }
     }
 
     fn shape(&mut self, text: &str, font_size: f32) -> GlyphRun {
