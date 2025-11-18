@@ -175,6 +175,15 @@ fn build_showcase_tree(theme: &Theme) -> WidgetTree {
 
     let scroll_area = tree.add_child(dummy, Box::new(ScrollArea::new(scroll_column)), None, 0);
 
+    // Wrap ScrollArea in fixed-height Container to demonstrate scrolling
+    // Without height constraint, ScrollArea expands to fit all content
+    let scroll_area_box = tree.add_child(
+        dummy,
+        Box::new(Container::new(scroll_area, 0.0).with_height(150.0)),
+        None,
+        0,
+    );
+
     let div4 = tree.add_child(dummy, Box::new(Divider::horizontal(1.0)), None, 0);
 
     // ========================================
@@ -209,7 +218,7 @@ fn build_showcase_tree(theme: &Theme) -> WidgetTree {
                 div2,
                 panel,
                 div3,
-                scroll_area,
+                scroll_area_box,
                 div4,
                 container,
                 div5,
