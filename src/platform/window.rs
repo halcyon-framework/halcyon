@@ -36,8 +36,11 @@ impl Window {
     }
 
     pub fn inner_size(&self) -> (f32, f32) {
-        let size = self.winit_window.inner_size();
-        (size.width as f32, size.height as f32)
+        let size = self.winit_window.inner_size(); // PhysicalSize
+        (
+            size.width as f32 / self.scale_factor,
+            size.height as f32 / self.scale_factor,
+        )
     }
 
     pub fn update_cursor_pos(&mut self, x: f32, y: f32) {
@@ -60,10 +63,15 @@ pub fn convert_window_event(
     last_cursor_pos: (f32, f32),
 ) -> Option<Event> {
     match event {
-        WinitWindowEvent::Resized(size) => Some(Event::Window(WindowEvent::Resized {
-            width: size.width,
-            height: size.height,
-        })),
+        WinitWindowEvent::Resized(size) => {
+            let logical_width = (size.width as f32 / scale_factor).round() as u32;
+            let logical_height = (size.height as f32 / scale_factor).round() as u32;
+
+            Some(Event::Window(WindowEvent::Resized {
+                width: logical_width,
+                height: logical_height,
+            }))
+        }
 
         WinitWindowEvent::CloseRequested => Some(Event::Window(WindowEvent::CloseRequested)),
 

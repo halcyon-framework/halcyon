@@ -92,6 +92,14 @@ impl WgpuRenderer {
         let device = Arc::new(device);
         let queue = Arc::new(queue);
 
+        // width, height passed into new() are LOGICAL
+        let logical_width = width;
+        let logical_height = height;
+
+        // Compute PHYSICAL size for the surface
+        let physical_width = (logical_width as f32 * scale_factor).round() as u32;
+        let physical_height = (logical_height as f32 * scale_factor).round() as u32;
+
         let surface_caps = surface.get_capabilities(&adapter);
         let surface_format = surface_caps
             .formats
@@ -103,8 +111,8 @@ impl WgpuRenderer {
         let surface_config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: surface_format,
-            width,
-            height,
+            width: physical_width,
+            height: physical_height,
             present_mode: wgpu::PresentMode::AutoVsync,
             alpha_mode: surface_caps.alpha_modes[0],
             view_formats: vec![],
@@ -140,11 +148,11 @@ impl WgpuRenderer {
             text_atlas,
             text_renderer,
             text_engine,
-            width,
-            height,
+            width: logical_width,
+            height: logical_height,
             scale_factor,
             scissor_stack: Vec::new(),
-            active_scissor: (0, 0, width, height),
+            active_scissor: (0, 0, logical_width, logical_height),
         }
     }
 
@@ -226,11 +234,19 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
+        // width/height are LOGICAL
         self.width = width;
         self.height = height;
-        self.surface_config.width = width;
-        self.surface_config.height = height;
-        self.surface.configure(&self.device, &self.surface_config);
+
+        let physical_width = (width as f32 * self.scale_factor).round() as u32;
+        let physical_height = (height as f32 * self.scale_factor).round() as u32;
+
+        if physical_width > 0 && physical_height > 0 {
+            self.surface_config.width = physical_width;
+            self.surface_config.height = physical_height;
+            self.surface.configure(&self.device, &self.surface_config);
+        }
+
         self.active_scissor = (0, 0, width, height);
     }
 
@@ -540,7 +556,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // TODO: Implement text rendering with proper buffer management
 
     fn rect_to_ndc(&self, rect: &RectF) -> (f32, f32, f32, f32) {
-        // Convert pixel coordinates to NDC
+        // Convert logical pixel coordinates to NDC
+        // rect is in logical pixels, self.width/height are logical
+        // This is correct: logical / logical = normalized [0,1], then scaled to NDC [-1,1]
         let x0 = (rect.x / self.width as f32) * 2.0 - 1.0;
         let y0 = 1.0 - (rect.y / self.height as f32) * 2.0;
         let x1 = ((rect.x + rect.width) / self.width as f32) * 2.0 - 1.0;
@@ -550,5 +568,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
     pub fn text_engine_mut(&mut self) -> &mut GlyphonTextEngine {
         &mut self.text_engine
+    }
+
+    pub fn scale_factor(&self) -> f32 {
+        self.scale_factor
     }
 }
