@@ -88,4 +88,8 @@ impl Widget for Divider {
     fn id(&self) -> WidgetId {
         self.id
     }
+
+    fn hit_testable(&self) -> bool {
+        false
+    }
 }

@@ -1,5 +1,5 @@
-// RFC-HAL-011: Tier-1 Widget Showcase
-// Demonstrates all 9 tier-1 widgets with full interactivity
+// Minimal 2×3 Button Grid Showcase
+// Tests hit-testing with only Column + Row + Button
 
 use halcyon::core::event::Event as HalcyonEvent;
 use halcyon::core::event_router::EventRouter;
@@ -10,22 +10,18 @@ use winit::event::{Event as WinitEvent, WindowEvent as WinitWindowEvent};
 use winit::event_loop::ControlFlow;
 
 fn main() {
-    run_tier1_showcase();
-}
-
-pub fn run_tier1_showcase() {
     tracing_subscriber::fmt::init();
 
     let event_loop = create_event_loop();
-    let window_obj = Window::new(&event_loop, "Tier-1 Showcase", 800, 600);
+    let window_obj = Window::new(&event_loop, "Button Grid", 400, 300);
     let scale_factor = window_obj.scale_factor;
     let window = Arc::new(window_obj.winit_window);
 
-    let mut renderer = pollster::block_on(WgpuRenderer::new(window.clone(), 800, 600));
+    let mut renderer = pollster::block_on(WgpuRenderer::new(window.clone(), 400, 300));
 
     let theme = Theme::dark();
 
-    let mut widget_tree = build_showcase_tree(&theme);
+    let mut widget_tree = build_button_grid();
     let root = widget_tree.root.unwrap();
 
     let mut event_router = EventRouter::new();
@@ -39,23 +35,22 @@ pub fn run_tier1_showcase() {
                 WinitEvent::WindowEvent {
                     event: win_event, ..
                 } => {
+                    // Update cursor position BEFORE converting events
+                    if let WinitWindowEvent::CursorMoved { position, .. } = &win_event {
+                        last_cursor_pos = (
+                            position.x as f32 / scale_factor,
+                            position.y as f32 / scale_factor,
+                        );
+                    }
+
                     // Convert winit event to Halcyon event
                     if let Some(halcyon_event) =
                         convert_window_event(&win_event, scale_factor, last_cursor_pos)
                     {
                         match &halcyon_event {
                             HalcyonEvent::Pointer(pointer_event) => {
-                                // Update cursor position for Move events
-                                if let halcyon::core::event::PointerEventKind::Move =
-                                    pointer_event.kind
-                                {
-                                    last_cursor_pos =
-                                        (pointer_event.global_pos.0, pointer_event.global_pos.1);
-                                }
-                                // Route pointer event through widget tree
                                 event_router
                                     .route_pointer_event(&mut widget_tree, pointer_event.clone());
-                                // Request redraw after event
                                 window.request_redraw();
                             }
                             HalcyonEvent::Key(key_event) => {
@@ -76,7 +71,7 @@ pub fn run_tier1_showcase() {
                             window.request_redraw();
                         }
                         WinitWindowEvent::RedrawRequested => {
-                            let constraints = Constraints::loose(Size::new(800.0, 600.0));
+                            let constraints = Constraints::loose(Size::new(400.0, 300.0));
 
                             {
                                 let text_engine = renderer.text_engine_mut();
@@ -110,268 +105,129 @@ pub fn run_tier1_showcase() {
         .unwrap();
 }
 
-fn build_showcase_tree(theme: &Theme) -> WidgetTree {
+fn build_button_grid() -> WidgetTree {
     let mut tree = WidgetTree::new();
 
-    // Create root placeholder - will be replaced with Column at the end
-    // All widgets must be tree children of root for hit-testing to work
+    // Root placeholder - will be replaced with Column
     let root = tree.create_root(Box::new(Label::new("")), None, 0);
 
-    // ========================================
-    // Section 1: Title Label
-    // ========================================
-    let title_label = tree.add_child(
-        root,
-        Box::new(
-            Label::new("Tier-1 Showcase")
-                .with_size(28.0)
-                .with_color(theme.colors.primary),
-        ),
-        None,
-        0,
-    );
+    // Row 1: Button 1 and Button 2
+    let row1 = tree.add_child(root, Box::new(Row::new(vec![]).with_spacing(10.0)), None, 0);
 
-    let div1 = tree.add_child(root, Box::new(Divider::horizontal(1.0)), None, 0);
-
-    // ========================================
-    // Section 2: Row with Buttons and Spacer
-    // ========================================
-    // Create button_row first, then add buttons as its children
-    let button_row = tree.add_child(root, Box::new(Row::new(vec![]).with_spacing(10.0)), None, 0);
-
-    // Button needs to own its label in tree hierarchy for proper hit-testing
-    // Create buttons as children of button_row
-    let btn1_container = tree.add_child(
-        button_row,
-        Box::new(Container::new(NodeId(0), 0.0)),
-        None,
-        0,
-    );
-    let btn1_label = tree.add_child(btn1_container, Box::new(Label::new("Click Me")), None, 0);
-
-    // Now replace container with actual button
-    let (container_widget, _, _) = tree.take_widget(btn1_container).unwrap();
-    drop(container_widget);
+    let btn1_container = tree.add_child(row1, Box::new(Container::new(NodeId(0), 0.0)), None, 0);
+    let btn1_label = tree.add_child(btn1_container, Box::new(Label::new("Button 1")), None, 0);
+    let (temp, _, _) = tree.take_widget(btn1_container).unwrap();
+    drop(temp);
     tree.restore_widget(
         btn1_container,
-        Box::new(Button::new(btn1_label).on_click(|| {
-            println!("Button clicked!");
+        Box::new(Button::new(btn1_label).with_padding(12.0).on_click(|| {
+            println!("Button 1 clicked");
         })),
         RectF::zero(),
     );
     let btn1 = btn1_container;
 
-    let spacer = tree.add_child(button_row, Box::new(Spacer::flex()), None, 0);
-
-    let btn2_container = tree.add_child(
-        button_row,
-        Box::new(Container::new(NodeId(0), 0.0)),
-        None,
-        0,
-    );
-    let btn2_label = tree.add_child(btn2_container, Box::new(Label::new("Another")), None, 0);
-
-    let (container_widget, _, _) = tree.take_widget(btn2_container).unwrap();
-    drop(container_widget);
+    let btn2_container = tree.add_child(row1, Box::new(Container::new(NodeId(0), 0.0)), None, 0);
+    let btn2_label = tree.add_child(btn2_container, Box::new(Label::new("Button 2")), None, 0);
+    let (temp, _, _) = tree.take_widget(btn2_container).unwrap();
+    drop(temp);
     tree.restore_widget(
         btn2_container,
-        Box::new(Button::new(btn2_label).on_click(|| {
-            println!("Another clicked!");
+        Box::new(Button::new(btn2_label).with_padding(12.0).on_click(|| {
+            println!("Button 2 clicked");
         })),
         RectF::zero(),
     );
     let btn2 = btn2_container;
 
-    // Now update button_row to have the correct children
-    let (row_widget, _, _) = tree.take_widget(button_row).unwrap();
-    drop(row_widget);
+    let (temp, _, _) = tree.take_widget(row1).unwrap();
+    drop(temp);
     tree.restore_widget(
-        button_row,
-        Box::new(Row::new(vec![btn1, spacer, btn2]).with_spacing(10.0)),
+        row1,
+        Box::new(Row::new(vec![btn1, btn2]).with_spacing(10.0)),
         RectF::zero(),
     );
 
-    let div2 = tree.add_child(root, Box::new(Divider::horizontal(1.0)), None, 0);
+    // Row 2: Button 3 and Button 4
+    let row2 = tree.add_child(root, Box::new(Row::new(vec![]).with_spacing(10.0)), None, 0);
 
-    // ========================================
-    // Section 3: Panel with Column
-    // ========================================
-    // Create panel first
-    let panel = tree.add_child(
-        root,
-        Box::new(
-            Panel::new(NodeId(0))
-                .with_padding(20.0)
-                .with_border(Color::from_hex(0x5bc0ff), 2.0),
-        ),
-        None,
-        0,
-    );
-
-    // Create column as child of panel
-    let panel_column = tree.add_child(
-        panel,
-        Box::new(Column::new(vec![]).with_spacing(5.0)),
-        None,
-        0,
-    );
-
-    // Add labels as children of panel_column
-    let panel_label1 = tree.add_child(panel_column, Box::new(Label::new("Inside Panel")), None, 0);
-
-    let panel_label2 = tree.add_child(
-        panel_column,
-        Box::new(Label::new("With padding and border")),
-        None,
-        0,
-    );
-
-    // Update panel_column to have the correct children
-    let (col_widget, _, _) = tree.take_widget(panel_column).unwrap();
-    drop(col_widget);
+    let btn3_container = tree.add_child(row2, Box::new(Container::new(NodeId(0), 0.0)), None, 0);
+    let btn3_label = tree.add_child(btn3_container, Box::new(Label::new("Button 3")), None, 0);
+    let (temp, _, _) = tree.take_widget(btn3_container).unwrap();
+    drop(temp);
     tree.restore_widget(
-        panel_column,
-        Box::new(Column::new(vec![panel_label1, panel_label2]).with_spacing(5.0)),
+        btn3_container,
+        Box::new(Button::new(btn3_label).with_padding(12.0).on_click(|| {
+            println!("Button 3 clicked");
+        })),
+        RectF::zero(),
+    );
+    let btn3 = btn3_container;
+
+    let btn4_container = tree.add_child(row2, Box::new(Container::new(NodeId(0), 0.0)), None, 0);
+    let btn4_label = tree.add_child(btn4_container, Box::new(Label::new("Button 4")), None, 0);
+    let (temp, _, _) = tree.take_widget(btn4_container).unwrap();
+    drop(temp);
+    tree.restore_widget(
+        btn4_container,
+        Box::new(Button::new(btn4_label).with_padding(12.0).on_click(|| {
+            println!("Button 4 clicked");
+        })),
+        RectF::zero(),
+    );
+    let btn4 = btn4_container;
+
+    let (temp, _, _) = tree.take_widget(row2).unwrap();
+    drop(temp);
+    tree.restore_widget(
+        row2,
+        Box::new(Row::new(vec![btn3, btn4]).with_spacing(10.0)),
         RectF::zero(),
     );
 
-    // Update panel to have the correct child
-    let (panel_widget, _, _) = tree.take_widget(panel).unwrap();
-    drop(panel_widget);
+    // Row 3: Button 5 and Button 6
+    let row3 = tree.add_child(root, Box::new(Row::new(vec![]).with_spacing(10.0)), None, 0);
+
+    let btn5_container = tree.add_child(row3, Box::new(Container::new(NodeId(0), 0.0)), None, 0);
+    let btn5_label = tree.add_child(btn5_container, Box::new(Label::new("Button 5")), None, 0);
+    let (temp, _, _) = tree.take_widget(btn5_container).unwrap();
+    drop(temp);
     tree.restore_widget(
-        panel,
-        Box::new(
-            Panel::new(panel_column)
-                .with_padding(20.0)
-                .with_border(Color::from_hex(0x5bc0ff), 2.0),
-        ),
+        btn5_container,
+        Box::new(Button::new(btn5_label).with_padding(12.0).on_click(|| {
+            println!("Button 5 clicked");
+        })),
+        RectF::zero(),
+    );
+    let btn5 = btn5_container;
+
+    let btn6_container = tree.add_child(row3, Box::new(Container::new(NodeId(0), 0.0)), None, 0);
+    let btn6_label = tree.add_child(btn6_container, Box::new(Label::new("Button 6")), None, 0);
+    let (temp, _, _) = tree.take_widget(btn6_container).unwrap();
+    drop(temp);
+    tree.restore_widget(
+        btn6_container,
+        Box::new(Button::new(btn6_label).with_padding(12.0).on_click(|| {
+            println!("Button 6 clicked");
+        })),
+        RectF::zero(),
+    );
+    let btn6 = btn6_container;
+
+    let (temp, _, _) = tree.take_widget(row3).unwrap();
+    drop(temp);
+    tree.restore_widget(
+        row3,
+        Box::new(Row::new(vec![btn5, btn6]).with_spacing(10.0)),
         RectF::zero(),
     );
 
-    let div3 = tree.add_child(root, Box::new(Divider::horizontal(1.0)), None, 0);
-
-    // ========================================
-    // Section 4: ScrollArea with 50 labels
-    // ========================================
-    // Create container first
-    let scroll_area_box = tree.add_child(
-        root,
-        Box::new(Container::new(NodeId(0), 0.0).with_height(350.0)),
-        None,
-        0,
-    );
-
-    // Create scroll_area as child of container
-    let scroll_area = tree.add_child(
-        scroll_area_box,
-        Box::new(ScrollArea::new(NodeId(0))),
-        None,
-        0,
-    );
-
-    // Create scroll_column as child of scroll_area
-    let scroll_column = tree.add_child(
-        scroll_area,
-        Box::new(Column::new(vec![]).with_spacing(2.0)),
-        None,
-        0,
-    );
-
-    // Add labels as children of scroll_column
-    let mut scroll_labels = Vec::new();
-    for i in 0..50 {
-        let label = tree.add_child(
-            scroll_column,
-            Box::new(Label::new(&format!("Row #{}", i))),
-            None,
-            0,
-        );
-        scroll_labels.push(label);
-    }
-
-    // Update scroll_column to have the correct children
-    let (col_widget, _, _) = tree.take_widget(scroll_column).unwrap();
-    drop(col_widget);
-    tree.restore_widget(
-        scroll_column,
-        Box::new(Column::new(scroll_labels).with_spacing(2.0)),
-        RectF::zero(),
-    );
-
-    // Update scroll_area to have the correct child
-    let (scroll_widget, _, _) = tree.take_widget(scroll_area).unwrap();
-    drop(scroll_widget);
-    tree.restore_widget(
-        scroll_area,
-        Box::new(ScrollArea::new(scroll_column)),
-        RectF::zero(),
-    );
-
-    // Update container to have the correct child
-    let (container_widget, _, _) = tree.take_widget(scroll_area_box).unwrap();
-    drop(container_widget);
-    tree.restore_widget(
-        scroll_area_box,
-        Box::new(Container::new(scroll_area, 0.0).with_height(350.0)),
-        RectF::zero(),
-    );
-
-    let div4 = tree.add_child(root, Box::new(Divider::horizontal(1.0)), None, 0);
-
-    // ========================================
-    // Section 5: Container with Label
-    // ========================================
-    // Create container first
-    let container = tree.add_child(
-        root,
-        Box::new(Container::new(NodeId(0), 20.0).with_background(Color::from_hex(0x333333))),
-        None,
-        0,
-    );
-
-    // Add label as child of container
-    let container_label = tree.add_child(
-        container,
-        Box::new(Label::new("Inside Container with padding")),
-        None,
-        0,
-    );
-
-    // Update container to have the correct child
-    let (container_widget, _, _) = tree.take_widget(container).unwrap();
-    drop(container_widget);
-    tree.restore_widget(
-        container,
-        Box::new(Container::new(container_label, 20.0).with_background(Color::from_hex(0x333333))),
-        RectF::zero(),
-    );
-
-    let div5 = tree.add_child(root, Box::new(Divider::horizontal(1.0)), None, 0);
-
-    // ========================================
-    // Replace root placeholder with actual Column
-    // ========================================
-    // Now replace the placeholder root with the actual Column widget
-    // All widgets are tree children AND logical children for proper hit-testing
-    let (placeholder_widget, _, _) = tree.take_widget(root).unwrap();
-    drop(placeholder_widget);
+    // Replace root with Column containing all rows
+    let (temp, _, _) = tree.take_widget(root).unwrap();
+    drop(temp);
     tree.restore_widget(
         root,
-        Box::new(
-            Column::new(vec![
-                title_label,
-                div1,
-                button_row,
-                div2,
-                panel,
-                div3,
-                scroll_area_box,
-                div4,
-                container,
-                div5,
-            ])
-            .with_spacing(20.0),
-        ),
+        Box::new(Column::new(vec![row1, row2, row3]).with_spacing(10.0)),
         RectF::zero(),
     );
 

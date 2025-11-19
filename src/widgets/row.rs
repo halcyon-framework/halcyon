@@ -154,4 +154,8 @@ impl Widget for Row {
     fn id(&self) -> WidgetId {
         self.id
     }
+
+    fn hit_testable(&self) -> bool {
+        false
+    }
 }
