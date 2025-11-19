@@ -106,6 +106,9 @@ impl Widget for Container {
 
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
         // RFC-HAL-011 Section 3.1: If background exists, draw rounded rectangle
+        // SPEC Section 6: Widget must paint ONLY itself, NOT its children
+        // Children are painted by traversal in app::paint_node()
+
         if let Some(bg_color) = self.background {
             if self.radius > 0.0 {
                 ctx.scene.push_rounded_rect(rect, bg_color, self.radius, 1);
@@ -114,16 +117,8 @@ impl Widget for Container {
             }
         }
 
-        // Call child's paint
-        if let Some(child_node) = ctx.tree.node(self.child) {
-            let child_rect = RectF::new(
-                rect.x + self.padding,
-                rect.y + self.padding,
-                rect.width - self.padding * 2.0,
-                rect.height - self.padding * 2.0,
-            );
-            child_node.widget.paint(ctx, child_rect, &[]);
-        }
+        // Child will be painted automatically by traversal
+        // with absolute rect computed from its relative position (padding, padding)
     }
 
     fn id(&self) -> WidgetId {

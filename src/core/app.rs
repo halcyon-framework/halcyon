@@ -55,26 +55,38 @@ pub fn paint_tree(
     let mut scene_builder = SceneBuilder::new();
     let mut ctx = PaintCtx::new(tree, &mut scene_builder, theme, text_engine);
 
-    paint_node(root, &mut ctx);
+    // Start paint traversal from root with origin at (0, 0)
+    paint_node(root, &mut ctx, 0.0, 0.0);
 
     scene_builder.build()
 }
 
-fn paint_node(node_id: NodeId, ctx: &mut PaintCtx) {
-    // Extract data we need before calling paint to avoid borrow conflicts
-    let (rect, children) = {
-        let node = match ctx.tree.node(node_id) {
-            Some(n) => n,
-            None => return,
-        };
-        let rect = node.rect;
-        let children = ctx.tree.children(node_id);
-        (rect, children)
+/// THE HALCYON COORDINATE MODEL - SPEC Section 3
+/// This is THE ONLY place that computes absolute coordinates
+fn paint_node(node_id: NodeId, ctx: &mut PaintCtx, parent_abs_x: f32, parent_abs_y: f32) {
+    // Get node's relative rect and children
+    let node = match ctx.tree.node(node_id) {
+        Some(n) => n,
+        None => return,
     };
 
-    // Call paint with children slice
-    // Each widget is responsible for painting its own children
+    // SPEC Section 3: Compute absolute position from parent absolute + node relative
+    let abs_x = parent_abs_x + node.rect.x;
+    let abs_y = parent_abs_y + node.rect.y;
+    let abs_rect = RectF::new(abs_x, abs_y, node.rect.width, node.rect.height);
+
+    // Get children before calling widget.paint (to avoid borrow conflicts)
+    let children = ctx.tree.children(node_id);
+
+    // SPEC Section 6: Call widget.paint with ABSOLUTE rect
+    // Widget must paint ONLY itself, NOT its children
     if let Some(node) = ctx.tree.node(node_id) {
-        node.widget.paint(ctx, rect, &children);
+        node.widget.paint(ctx, abs_rect, &children);
+    }
+
+    // SPEC Section 3: Recursively paint children
+    // Pass current node's absolute position as parent position for children
+    for child_id in children {
+        paint_node(child_id, ctx, abs_x, abs_y);
     }
 }

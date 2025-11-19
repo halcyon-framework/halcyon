@@ -95,7 +95,9 @@ impl Widget for Button {
     }
 
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-011 Section 3.6: Draw background based on state, then child
+        // RFC-HAL-011 Section 3.6: Draw background based on state
+        // SPEC Section 6: Widget must paint ONLY itself, NOT its children
+        // Children are painted by traversal in app::paint_node()
 
         let bg_color = match self.state {
             ButtonState::Normal => ctx.theme.button.background,
@@ -104,19 +106,12 @@ impl Widget for Button {
         };
 
         // Draw background with border radius from theme
+        // rect is already absolute coordinates from paint_node()
         ctx.scene
             .push_rounded_rect(rect, bg_color, ctx.theme.button.border_radius, 2);
 
-        // Paint child (tree traversal handles this)
-        if let Some(child_node) = ctx.tree.node(self.child) {
-            let child_rect = RectF::new(
-                rect.x + self.padding,
-                rect.y + self.padding,
-                rect.width - self.padding * 2.0,
-                rect.height - self.padding * 2.0,
-            );
-            child_node.widget.paint(ctx, child_rect, &[]);
-        }
+        // Child will be painted automatically by traversal
+        // with absolute rect computed from its relative position (padding, padding)
     }
 
     fn handle_event(&mut self, ctx: &mut EventCtx, event: &Event, phase: EventPhase) -> bool {

@@ -88,29 +88,26 @@ impl Widget for ScrollArea {
     }
 
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-011 Section 3.9:
-        // - Apply clip (scene graph ClipNode)
-        // - Paint content offset by -scroll_x, -scroll_y
-        // - Paint scrollbars
+        // RFC-HAL-011 Section 3.9: Apply clipping and paint scrollbars
+        // SPEC Section 6: Widget must paint ONLY itself, NOT its children
+        // Children are painted by traversal in app::paint_node()
 
-        // Apply viewport clipping
+        // NOTE: Clipping is a special case - we need to apply the clip region
+        // but the child will be painted by traversal with its absolute rect
+        // The child's layout already positioned it at (-scroll_x, -scroll_y) relative to us
+        // So when paint_node() computes absolute coords, it will naturally be offset
+
+        // Apply viewport clipping for the child
         ctx.scene.begin_clip(rect);
 
-        // Paint content with scroll offset
-        if let Some(content_node) = ctx.tree.node(self.content) {
-            let content_rect = RectF::new(
-                rect.x - self.scroll_x,
-                rect.y - self.scroll_y,
-                self.content_size.width,
-                self.content_size.height,
-            );
-            content_node.widget.paint(ctx, content_rect, &[]);
-        }
+        // Child will be painted automatically by traversal
+        // Its absolute position will be: rect.x + (-scroll_x), rect.y + (-scroll_y)
+        // which gives the scrolling effect
 
-        // End clipping
+        // End clipping (we'll need to handle this differently - TODO)
         ctx.scene.end_clip();
 
-        // Paint scrollbars if enabled (outside clip)
+        // Paint scrollbars if enabled (outside clip, so we render them here)
         if self.show_scrollbars {
             self.paint_scrollbars(ctx, rect);
         }

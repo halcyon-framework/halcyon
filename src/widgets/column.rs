@@ -120,30 +120,14 @@ impl Widget for Column {
         Size::new(final_width, final_height)
     }
 
-    fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-011 Section 3.3: Column paints nothing itself; children paint in their positions
-        // Paint each logical child at its calculated position
-        for &child_id in &self.children {
-            if let Some(child_node) = ctx.tree.node(child_id) {
-                let child_rect = RectF::new(
-                    rect.x + child_node.rect.x,
-                    rect.y + child_node.rect.y,
-                    child_node.rect.width,
-                    child_node.rect.height,
-                );
-                tracing::debug!(
-                    "PAINT: WidgetId({}) parent_abs=({:.1}, {:.1}) child_rel=({:.1}, {:.1}) child_abs=({:.1}, {:.1})",
-                    child_node.id.0,
-                    rect.x,
-                    rect.y,
-                    child_node.rect.x,
-                    child_node.rect.y,
-                    child_rect.x,
-                    child_rect.y
-                );
-                child_node.widget.paint(ctx, child_rect, &[]);
-            }
-        }
+    fn paint(&self, _ctx: &mut PaintCtx, _rect: RectF, _children: &[NodeId]) {
+        // RFC-HAL-011 Section 3.3: Column paints nothing itself
+        // SPEC Section 6: Widget must paint ONLY itself, NOT its children
+        // Children are painted by traversal in app::paint_node()
+
+        // Column has no visual representation, so nothing to paint
+        // All children will be painted automatically by traversal
+        // with absolute rects computed from their relative positions
     }
 
     fn handle_event(&mut self, _ctx: &mut EventCtx, _event: &Event, _phase: EventPhase) -> bool {

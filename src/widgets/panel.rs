@@ -106,9 +106,15 @@ impl Widget for Panel {
     }
 
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-011 Section 3.4: Draw background, border, then child
+        // RFC-HAL-011 Section 3.4: Draw background, border
+        // SPEC Section 6: Widget must paint ONLY itself, NOT its children
+        // Children are painted by traversal in app::paint_node()
 
-        // Apply margin to get panel rect
+        // rect is already absolute coordinates from paint_node()
+        // If we need to position something inside our rect (like applying margin),
+        // we compute offsets RELATIVE TO rect
+
+        // Apply margin to get panel rect (RELATIVE to our rect)
         let panel_rect = RectF::new(
             rect.x + self.margin,
             rect.y + self.margin,
@@ -135,17 +141,9 @@ impl Widget for Panel {
             );
         }
 
-        // Paint child (tree traversal handles this automatically)
-        if let Some(child_node) = ctx.tree.node(self.child) {
-            let child_offset = self.margin + self.border_width + self.padding;
-            let child_rect = RectF::new(
-                rect.x + child_offset,
-                rect.y + child_offset,
-                rect.width - (self.margin + self.border_width + self.padding) * 2.0,
-                rect.height - (self.margin + self.border_width + self.padding) * 2.0,
-            );
-            child_node.widget.paint(ctx, child_rect, &[]);
-        }
+        // Child will be painted automatically by traversal
+        // with absolute rect computed from its relative position
+        // (child_offset, child_offset) as set in layout()
     }
 
     fn handle_event(&mut self, _ctx: &mut EventCtx, _event: &Event, _phase: EventPhase) -> bool {
