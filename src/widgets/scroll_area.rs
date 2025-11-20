@@ -125,13 +125,22 @@ impl Widget for ScrollArea {
         match event {
             Event::Pointer(pe) => match pe.kind {
                 PointerEventKind::Scroll { delta_x, delta_y } => {
-                    // Only handle in Bubble phase (we're parent of scrolled content)
-                    if phase != EventPhase::Bubble {
+                    // Handle in Target phase (ScrollArea is hit-testable target)
+                    if phase != EventPhase::Target {
                         return false;
                     }
+
+                    println!("SCROLL EVENT: dx={} dy={}", delta_x, delta_y);
+
                     // RFC-HAL-011: Modify scroll offsets and clamp to [0, max_scroll]
                     self.scroll_x = (self.scroll_x + delta_x).clamp(0.0, self.max_scroll_x);
                     self.scroll_y = (self.scroll_y + delta_y).clamp(0.0, self.max_scroll_y);
+
+                    println!(
+                        "SCROLL OFFSET: scroll_x={} scroll_y={} max_y={}",
+                        self.scroll_x, self.scroll_y, self.max_scroll_y
+                    );
+
                     true
                 }
                 PointerEventKind::Down | PointerEventKind::Move | PointerEventKind::Up => {
@@ -150,7 +159,7 @@ impl Widget for ScrollArea {
     }
 
     fn hit_testable(&self) -> bool {
-        false
+        true
     }
 
     fn clip_bounds(&self) -> Option<RectF> {
