@@ -119,17 +119,16 @@ impl Widget for ScrollArea {
         }
     }
 
-    fn handle_event(&mut self, ctx: &mut EventCtx, event: &Event, phase: EventPhase) -> bool {
+    fn handle_event(&mut self, _ctx: &mut EventCtx, event: &Event, phase: EventPhase) -> bool {
         // RFC-HAL-011 Section 3.9: Handle scroll events
-
-        // Only handle in Target phase
-        if phase != EventPhase::Target {
-            return false;
-        }
-
+        // Handle scroll in Bubble phase (events bubble up from content)
         match event {
             Event::Pointer(pe) => match pe.kind {
                 PointerEventKind::Scroll { delta_x, delta_y } => {
+                    // Only handle in Bubble phase (we're parent of scrolled content)
+                    if phase != EventPhase::Bubble {
+                        return false;
+                    }
                     // RFC-HAL-011: Modify scroll offsets and clamp to [0, max_scroll]
                     self.scroll_x = (self.scroll_x + delta_x).clamp(0.0, self.max_scroll_x);
                     self.scroll_y = (self.scroll_y + delta_y).clamp(0.0, self.max_scroll_y);

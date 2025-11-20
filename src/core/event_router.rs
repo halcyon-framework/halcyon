@@ -68,18 +68,7 @@ impl EventRouter {
             let mut local_event = event.clone();
             local_event.local_pos = hit_result.local_pos;
 
-            // Scroll events are Target-only (no capture/bubble)
-            if matches!(event.kind, PointerEventKind::Scroll { .. }) {
-                self.dispatch_to_widget(
-                    tree,
-                    target_id,
-                    &Event::Pointer(local_event),
-                    EventPhase::Target,
-                );
-                return;
-            }
-
-            // Build event path from root to target for other pointer events
+            // Build event path from root to target
             let event_path = self.build_event_path(tree, target_id);
 
             // Dispatch through phases
