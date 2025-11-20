@@ -266,13 +266,16 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
 
-        // Prepare viewport for text rendering (logical pixels only, DPI disabled)
+        // Prepare viewport for text rendering with PHYSICAL dimensions for crisp rasterization
+        let physical_width = (self.width as f32 * self.scale_factor).round() as u32;
+        let physical_height = (self.height as f32 * self.scale_factor).round() as u32;
+
         let mut viewport = Viewport::new(&self.device, &self.cache);
         viewport.update(
             &self.queue,
             glyphon::Resolution {
-                width: self.width,
-                height: self.height,
+                width: physical_width,
+                height: physical_height,
             },
         );
 
@@ -282,21 +285,19 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             self.collect_text_nodes(node, &mut text_buffers);
         }
 
-        // Prepare text areas for glyphon
-        let viewport_width = self.width as i32;
-        let viewport_height = self.height as i32;
+        // Prepare text areas for glyphon (positions and bounds in physical pixels)
         let text_areas: Vec<TextArea> = text_buffers
             .iter()
             .map(|(buffer, left, top, color)| TextArea {
                 buffer,
-                left: *left,
-                top: *top,
+                left: *left * self.scale_factor,
+                top: *top * self.scale_factor,
                 scale: 1.0,
                 bounds: TextBounds {
                     left: 0,
                     top: 0,
-                    right: viewport_width,
-                    bottom: viewport_height,
+                    right: physical_width as i32,
+                    bottom: physical_height as i32,
                 },
                 default_color: GlyphonColor::rgba(
                     (color.r * 255.0) as u8,
@@ -480,16 +481,17 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     ) {
         match node {
             SceneNode::Text(text_node) => {
+                // Scale font size to physical pixels for crisp rasterization
+                let physical_font_size = text_node.font_size * self.scale_factor;
                 let mut buffer = Buffer::new(
                     &mut self.font_system,
-                    Metrics::new(text_node.font_size, text_node.font_size),
+                    Metrics::new(physical_font_size, physical_font_size),
                 );
 
-                buffer.set_size(
-                    &mut self.font_system,
-                    Some(self.width as f32),
-                    Some(self.height as f32),
-                );
+                // Use physical dimensions for buffer size to match viewport
+                let phys_w = self.width as f32 * self.scale_factor;
+                let phys_h = self.height as f32 * self.scale_factor;
+                buffer.set_size(&mut self.font_system, Some(phys_w), Some(phys_h));
 
                 let attrs = Attrs::new().family(Family::SansSerif);
                 buffer.set_text(
