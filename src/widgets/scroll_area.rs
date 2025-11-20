@@ -17,7 +17,9 @@ pub struct ScrollArea {
     pub max_scroll_x: f32,
     pub max_scroll_y: f32,
     pub show_scrollbars: bool,
-    // Viewport and content sizes
+    // Configured viewport size (if set, enforces fixed viewport)
+    configured_viewport: Option<Size>,
+    // Actual viewport and content sizes after layout
     viewport_size: Size,
     content_size: Size,
 }
@@ -32,9 +34,17 @@ impl ScrollArea {
             max_scroll_x: 0.0,
             max_scroll_y: 0.0,
             show_scrollbars: true,
+            configured_viewport: None,
             viewport_size: Size::zero(),
             content_size: Size::zero(),
         }
+    }
+
+    /// Set fixed viewport size (width, height)
+    /// ScrollArea will always be this size, regardless of parent constraints
+    pub fn with_viewport_size(mut self, width: f32, height: f32) -> Self {
+        self.configured_viewport = Some(Size::new(width, height));
+        self
     }
 
     pub fn with_scrollbars(mut self, show: bool) -> Self {
@@ -51,20 +61,29 @@ impl Widget for ScrollArea {
         _children: &[NodeId],
     ) -> Size {
         // RFC-HAL-011 Section 3.9:
-        // 1. Determine viewport (constraints)
-        // 2. Layout content with infinite constraints
+        // 1. Determine viewport (configured or from constraints)
+        // 2. Layout content with constrained width, infinite height
         // 3. Compute max_scroll = content_size - viewport_size
-        // 4. Return viewport size
+        // 4. Return viewport size (NOT content size)
 
-        self.viewport_size = Size::new(constraints.max_width, constraints.max_height);
+        self.viewport_size = if let Some(config) = self.configured_viewport {
+            Size::new(
+                config.width.min(constraints.max_width),
+                config.height.min(constraints.max_height),
+            )
+        } else {
+            Size::new(constraints.max_width, constraints.max_height)
+        };
 
-        // Layout content with infinite constraints (content decides size)
-        let infinite_constraints = Constraints::new(0.0, f32::INFINITY, 0.0, f32::INFINITY);
+        // Content gets infinite vertical space to determine its natural size
+        // Width is constrained to viewport width so horizontal scrolling works correctly
+        let content_constraints =
+            Constraints::new(0.0, self.viewport_size.width, 0.0, f32::INFINITY);
 
-        self.content_size = if let Some((mut content_widget, content_children, content_rect)) =
+        self.content_size = if let Some((mut content_widget, content_children, _rect)) =
             ctx.tree.take_widget(self.content)
         {
-            let size = content_widget.layout(ctx, infinite_constraints, &content_children);
+            let size = content_widget.layout(ctx, content_constraints, &content_children);
 
             // Position content at -scroll_x, -scroll_y for scrolling effect
             let new_rect = RectF::new(-self.scroll_x, -self.scroll_y, size.width, size.height);

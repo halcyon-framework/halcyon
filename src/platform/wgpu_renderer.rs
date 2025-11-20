@@ -279,33 +279,38 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             },
         );
 
-        // Collect and prepare text for rendering
+        // Collect and prepare text for rendering with clip bounds tracking
         let mut text_buffers = Vec::new();
+        let initial_clip = RectF::new(0.0, 0.0, self.width as f32, self.height as f32);
         for node in &scene.root {
-            self.collect_text_nodes(node, &mut text_buffers);
+            self.collect_text_nodes(node, &mut text_buffers, initial_clip);
         }
 
         // Prepare text areas for glyphon (positions and bounds in physical pixels)
         let text_areas: Vec<TextArea> = text_buffers
             .iter()
-            .map(|(buffer, left, top, color)| TextArea {
-                buffer,
-                left: *left * self.scale_factor,
-                top: *top * self.scale_factor,
-                scale: 1.0,
-                bounds: TextBounds {
-                    left: 0,
-                    top: 0,
-                    right: physical_width as i32,
-                    bottom: physical_height as i32,
-                },
-                default_color: GlyphonColor::rgba(
-                    (color.r * 255.0) as u8,
-                    (color.g * 255.0) as u8,
-                    (color.b * 255.0) as u8,
-                    (color.a * 255.0) as u8,
-                ),
-                custom_glyphs: &[],
+            .map(|(buffer, left, top, color, clip_bounds)| {
+                let bounds = TextBounds {
+                    left: (clip_bounds.x * self.scale_factor).round() as i32,
+                    top: (clip_bounds.y * self.scale_factor).round() as i32,
+                    right: ((clip_bounds.x + clip_bounds.width) * self.scale_factor).round() as i32,
+                    bottom: ((clip_bounds.y + clip_bounds.height) * self.scale_factor).round()
+                        as i32,
+                };
+                TextArea {
+                    buffer,
+                    left: *left * self.scale_factor,
+                    top: *top * self.scale_factor,
+                    scale: 1.0,
+                    bounds,
+                    default_color: GlyphonColor::rgba(
+                        (color.r * 255.0) as u8,
+                        (color.g * 255.0) as u8,
+                        (color.b * 255.0) as u8,
+                        (color.a * 255.0) as u8,
+                    ),
+                    custom_glyphs: &[],
+                }
             })
             .collect();
 
@@ -487,7 +492,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     fn collect_text_nodes(
         &mut self,
         node: &SceneNode,
-        text_buffers: &mut Vec<(Buffer, f32, f32, Color)>,
+        text_buffers: &mut Vec<(Buffer, f32, f32, Color, RectF)>,
+        current_clip: RectF,
     ) {
         match node {
             SceneNode::Text(text_node) => {
@@ -517,16 +523,20 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     text_node.position.x,
                     text_node.position.y,
                     text_node.color,
+                    current_clip,
                 ));
             }
             SceneNode::Clip(clip_node) => {
+                let new_clip = current_clip
+                    .intersection(&clip_node.rect)
+                    .unwrap_or(RectF::zero());
                 for child in &clip_node.children {
-                    self.collect_text_nodes(child, text_buffers);
+                    self.collect_text_nodes(child, text_buffers, new_clip);
                 }
             }
             SceneNode::Layer(layer_node) => {
                 for child in &layer_node.children {
-                    self.collect_text_nodes(child, text_buffers);
+                    self.collect_text_nodes(child, text_buffers, current_clip);
                 }
             }
             _ => {}
