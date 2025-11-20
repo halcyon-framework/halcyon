@@ -7,7 +7,9 @@ fn main() {
     tracing_subscriber::fmt::init();
 
     let event_loop = create_event_loop();
-    let window = Arc::new(Window::new(&event_loop, "Halcyon Text Demo", 800, 600).winit_window);
+    let window_obj = Window::new(&event_loop, "Halcyon Text Demo", 800, 600);
+    let scale_factor = window_obj.scale_factor;
+    let window = Arc::new(window_obj.winit_window);
 
     let mut renderer = pollster::block_on(WgpuRenderer::new(window.clone(), 800, 600));
 
@@ -43,7 +45,10 @@ fn main() {
                         elwt.exit();
                     }
                     WinitWindowEvent::Resized(size) => {
-                        renderer.resize(size.width, size.height);
+                        // Convert physical → logical before passing to renderer
+                        let logical_width = (size.width as f32 / scale_factor).round() as u32;
+                        let logical_height = (size.height as f32 / scale_factor).round() as u32;
+                        renderer.resize(logical_width, logical_height);
                     }
                     WinitWindowEvent::RedrawRequested => {
                         let constraints = Constraints::loose(Size::new(800.0, 600.0));

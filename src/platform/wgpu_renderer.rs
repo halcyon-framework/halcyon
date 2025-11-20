@@ -152,7 +152,7 @@ impl WgpuRenderer {
             height: logical_height,
             scale_factor,
             scissor_stack: Vec::new(),
-            active_scissor: (0, 0, logical_width, logical_height),
+            active_scissor: (0, 0, physical_width, physical_height),
         }
     }
 
@@ -247,7 +247,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             self.surface.configure(&self.device, &self.surface_config);
         }
 
-        self.active_scissor = (0, 0, width, height);
+        self.active_scissor = (0, 0, physical_width, physical_height);
     }
 
     pub fn render(&mut self, scene: &SceneGraph) -> Result<(), wgpu::SurfaceError> {
@@ -345,9 +345,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 occlusion_query_set: None,
             });
 
-            // Set initial scissor to full viewport
-            render_pass.set_scissor_rect(0, 0, self.width, self.height);
-            self.active_scissor = (0, 0, self.width, self.height);
+            // Set initial scissor to full viewport (in PHYSICAL pixels)
+            let physical_width = (self.width as f32 * self.scale_factor).round() as u32;
+            let physical_height = (self.height as f32 * self.scale_factor).round() as u32;
+            render_pass.set_scissor_rect(0, 0, physical_width, physical_height);
+            self.active_scissor = (0, 0, physical_width, physical_height);
 
             // Process and render scene nodes with scissor support
             render_pass.set_pipeline(&self.rect_pipeline);
@@ -405,19 +407,27 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 // Text is handled separately in collect_text_nodes
             }
             SceneNode::Clip(clip_node) => {
-                // Use logical pixels directly, no DPI scaling
-                let x = clip_node.rect.x.max(0.0) as u32;
-                let y = clip_node.rect.y.max(0.0) as u32;
-                let w = clip_node.rect.width.max(0.0).min((self.width - x) as f32) as u32;
-                let h = clip_node.rect.height.max(0.0).min((self.height - y) as f32) as u32;
+                // Clamp in logical space first
+                let logical_x = clip_node.rect.x.max(0.0);
+                let logical_y = clip_node.rect.y.max(0.0);
+                let max_logical_w = (self.width as f32 - logical_x).max(0.0);
+                let max_logical_h = (self.height as f32 - logical_y).max(0.0);
+                let logical_w = clip_node.rect.width.max(0.0).min(max_logical_w);
+                let logical_h = clip_node.rect.height.max(0.0).min(max_logical_h);
+
+                // Convert to physical pixels for GPU
+                let sx = (logical_x * self.scale_factor).round() as u32;
+                let sy = (logical_y * self.scale_factor).round() as u32;
+                let sw = (logical_w * self.scale_factor).round() as u32;
+                let sh = (logical_h * self.scale_factor).round() as u32;
 
                 // Push current scissor to stack
                 self.scissor_stack.push(self.active_scissor);
 
-                // Set new scissor rect (skip if invalid)
-                if w > 0 && h > 0 {
-                    render_pass.set_scissor_rect(x, y, w, h);
-                    self.active_scissor = (x, y, w, h);
+                // Set new scissor rect in PHYSICAL pixels (skip if invalid)
+                if sw > 0 && sh > 0 {
+                    render_pass.set_scissor_rect(sx, sy, sw, sh);
+                    self.active_scissor = (sx, sy, sw, sh);
                 }
 
                 // Process children
