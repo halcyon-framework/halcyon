@@ -85,8 +85,9 @@ impl Widget for ScrollArea {
         {
             let size = content_widget.layout(ctx, content_constraints, &content_children);
 
-            // Position content at -scroll_x, -scroll_y for scrolling effect
-            let new_rect = RectF::new(-self.scroll_x, -self.scroll_y, size.width, size.height);
+            // RFC-HAL-030: Content rect at (0,0) relative to ScrollArea
+            // Scroll offsets applied by traversal, not layout
+            let new_rect = RectF::new(0.0, 0.0, size.width, size.height);
             ctx.tree
                 .restore_widget(self.content, content_widget, new_rect);
 
@@ -162,6 +163,11 @@ impl Widget for ScrollArea {
             self.viewport_size.width,
             self.viewport_size.height,
         ))
+    }
+
+    fn scroll_offset(&self) -> Option<(f32, f32)> {
+        // RFC-HAL-030: Traversal applies scroll offset when descending into content
+        Some((self.scroll_x, self.scroll_y))
     }
 }
 

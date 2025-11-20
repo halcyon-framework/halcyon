@@ -1,287 +1,487 @@
-**RFC-HAL-022: Halcyon — Accessibility & Localization Layer (Optional but Future-Proof)**
-**Author:** Daedalus
-**Date:** 2025-11-17
-**Status:** Draft
-**Scope:** Accessibility tree, keyboard-only operability, localization hooks, text measurement for multi-locale UI, optional but structured.
-**Purpose:** Provide a minimal blueprint so Halcyon can *eventually* support accessibility and localization without architectural disruption — but **without** implementing any of this now.
+# **RFC-HAL-030 — Coordinate Model (Authoritative)**
 
-This RFC exists so future work does not require redesigning core systems.
+**Status:** Stable
+**Supersedes:** All coordinate-related content in RFC-HAL-001…011
+**Enforced by:** Claude Code, Halcyon Core
+**Scope:** Layout → Paint → Scene → Renderer → Events → Hit-Test
 
----
-
-# 1. Philosophy
-
-Accessibility and localization are **non-core** for your trading stack today.
-But if Halcyon becomes a long-lived personal UI framework, it must remain *extendable* toward:
-
-* accessible tree representation
-* screen reader hooks
-* full keyboard navigation
-* internationalized text layout
-
-The goal is to define **hooks and structure**, not full implementations.
-
-Halcyon must not get bloated.
+This RFC defines the **only allowed coordinate model** for Halcyon.
+It overrides and replaces all older definitions.
 
 ---
 
-# 2. What This RFC Does NOT Do
+# ============================================================
 
-No screen reader bridges.
-No ARIA tree.
-No automatic translations.
-No bidi layout.
-No global i18n framework.
+# **LAYER A — THE HAMMER (NON-NEGOTIABLE LAWS)**
 
-We define interfaces so that **if you decide later**, nothing breaks.
+# ============================================================
+
+These laws override *all* other documentation.
+Claude Code must treat them as **absolute truth**.
+
+Short. Brutal. Final.
 
 ---
 
-# 3. Architectural Hooks (Zero Cost Until Used)
+## **1. Only three coordinate spaces exist. No others.**
 
-### 3.1 AccessibilityNode (Optional per-widget metadata)
+1. **Relative Logical Space**
+   Output of layout. Rect.x/y are **relative to parent**.
 
-Every widget may optionally expose an accessibility node:
+2. **Absolute Logical Space**
+   Computed **only during traversal** (paint + hit-test).
+   `abs = parent_abs + rect`.
 
-```rust
-pub struct AccessibilityNode {
-    pub role: AccessibilityRole,
-    pub label: Option<String>,
-    pub description: Option<String>,
-    pub value: Option<String>,
-    pub bounds: (f32, f32, f32, f32),
-    pub focusable: bool,
+3. **Physical Space**
+   Exists **only inside the renderer**.
+   Used for scissor rects, glyph rasterization, GPU operations.
+
+Nothing else is allowed.
+No “root UI”, no “window space”, no “widget local”, no hybrids.
+
+---
+
+## **2. Layout produces ONLY relative logical rects**
+
+Widgets MUST store:
+
+* `rect.x` and `rect.y` relative to parent
+* `rect.width` and `rect.height` in logical units
+
+Widgets must NOT store nor compute:
+
+* absolute coordinates
+* physical coordinates
+* DPI-scaled values
+* global positions
+
+---
+
+## **3. Absolute logical coordinates are computed ONLY by traversal**
+
+Only two functions are allowed to compute absolute coordinates:
+
+1. **paint_node()**
+2. **hit_test_node()**
+
+Both MUST compute:
+
+```
+abs_x = parent_abs_x + rect.x
+abs_y = parent_abs_y + rect.y
+```
+
+Widgets must NEVER do this.
+SceneNodes must NEVER do this.
+Renderer must NEVER do this.
+
+Traversal owns absolute space.
+
+---
+
+## **4. Widgets NEVER:**
+
+* compute absolute coordinates
+* compute physical coordinates
+* apply scroll offsets
+* apply clip rects
+* paint children
+* produce scissor rects
+* use scale_factor
+* read window size directly
+* read DPI or physical resolution
+* do “+ padding” in global/screen space
+* apply transformations
+
+Widgets operate ONLY in relative logical coordinates.
+
+---
+
+## **5. Clipping is applied ONLY by traversal**
+
+* Widgets must NOT clip.
+* ScrollArea must NOT call begin_clip / end_clip.
+* No widget may generate its own ClipNode.
+* Only traversal may push ClipNodes.
+
+Clips are axis-aligned rectangles in **absolute logical** space.
+
+---
+
+## **6. Scroll offsets are applied ONLY by traversal**
+
+ScrollArea stores:
+
+* `scroll_x`, `scroll_y`
+* `viewport_size`
+* `content_size`
+
+Traversal applies:
+
+```
+content_abs_x = parent_abs_x + rect.x - scroll_x
+content_abs_y = parent_abs_y + rect.y - scroll_y
+```
+
+Widgets do NOT offset their children.
+Widgets do NOT compute clipped child rects.
+
+---
+
+## **7. Logical → Physical conversion happens ONLY inside renderer**
+
+Allowed conversion operations:
+
+* logical → physical scissor
+* logical → physical text bounds
+* logical → physical glyph positions
+* logical → NDC (width/height)
+
+Widgets NEVER touch physical space.
+
+---
+
+## **8. Clip bounds propagate to BOTH rects and text**
+
+* Traversal creates ClipNodes with absolute logical bounds
+* Renderer converts those bounds to physical
+* Rects MUST respect scissor
+* Text MUST respect TextBounds derived from clip
+
+If rect clips but text doesn’t → it violates this RFC.
+
+---
+
+## **9. Event coordinates transform in exactly this order**
+
+1. **Physical (raw winit)**
+2. **Logical**
+   (`/ scale_factor`)
+3. **Absolute logical**
+4. **Local logical = absolute − widget_abs**
+
+Widgets receive ONLY local logical coordinates.
+
+---
+
+## **10. Hit-testing must mirror paint traversal EXACTLY**
+
+Absolute logical computation MUST be identical to paint.
+
+Clip boundaries MUST be respected.
+
+Scroll offsets MUST be respected.
+
+Same formula, same ordering, same rules.
+
+---
+
+## **11. No ad-hoc math anywhere**
+
+Forbidden:
+
+* rect.x + some_global_offset
+* mixing logical & physical
+* mixing relative & absolute
+* doing layout using physical
+* computing clip rects in widgets
+* pushing ClipNodes from widgets
+* widget-specific coordinate hacks
+
+---
+
+## **12. Renderer cannot infer logical coordinates**
+
+Renderer receives:
+
+* absolute logical positions from scene graph
+* logical clip rects
+* conversion rules
+* scale_factor
+
+Renderer must not:
+
+* recompute layout
+* interpret child-parent relationships
+* reorder clips
+* transform logical → logical
+* compute absolute logical
+
+Renderer = pure translation layer.
+
+---
+
+# ============================================================
+
+# **LAYER B — FORMAL STRUCTURED SPEC (PROFESSIONAL, COMPLETE)**
+
+# ============================================================
+
+This section expands Layer A into a full professional specification.
+Layer A always overrides ambiguities.
+
+---
+
+# **1. Coordinate Spaces**
+
+## **1.1 Relative Logical Space (layout space)**
+
+* Origin: top-left of widget’s parent
+* Units: logical pixels
+* Output of `layout()`
+* Stored in widget tree (`rect.x`, `rect.y`, `rect.w`, `rect.h`)
+
+## **1.2 Absolute Logical Space**
+
+* Origin: root widget’s top-left
+* Units: logical pixels
+* Computed during traversal (paint + hit-test)
+* Defines the scene graph nodes fed to renderer
+
+## **1.3 Physical Space (GPU space)**
+
+* Units: physical pixels
+* Only renderer uses it
+* Renderer receives logical values and converts them using `scale_factor`
+
+---
+
+# **2. Transform Graph**
+
+Allowed conversions:
+
+```
+physical → logical (platform layer only)
+logical → physical (renderer only)
+relative logical → absolute logical (paint + hit-test only)
+absolute logical → local logical (event routing only)
+```
+
+All other conversions forbidden.
+
+---
+
+# **3. Layout Model**
+
+### **3.1 Layout produces relative logical rects**
+
+Layout must:
+
+* not compute absolute
+* not apply DPI
+* not apply scroll
+* not apply clip
+* not read physical sizes
+* not access scale_factor
+
+### **3.2 Constraints**
+
+Constraints are always logical.
+
+### **3.3 ScrollArea layout**
+
+ScrollArea:
+
+* determines viewport_size
+* lays out content with width constrained to viewport width
+* content_size stored
+* no clip applied
+* no scroll applied
+* no child offset applied
+
+---
+
+# **4. Paint Traversal**
+
+Traversal is the **canonical owner** of:
+
+* absolute logical coords
+* scroll offsets
+* clip propagation
+* z-order
+* scene graph construction
+
+### **4.1 Absolute coordinate computation**
+
+```
+abs_x = parent_abs_x + rect.x
+abs_y = parent_abs_y + rect.y
+```
+
+Scroll offset applied when descending into content.
+
+### **4.2 Clip propagation**
+
+Traversal creates:
+
+```
+SceneNode::Clip { rect: abs_clip_rect, children: [...] }
+```
+
+### **4.3 Scroll propagation**
+
+When entering content node of ScrollArea:
+
+```
+content_abs_x -= scroll_x
+content_abs_y -= scroll_y
+```
+
+### **4.4 Scene Graph**
+
+Traversal builds a scene of:
+
+* Rects
+* Text
+* Clips
+* Layers
+
+All in **absolute logical** coordinates.
+
+---
+
+# **5. Renderer Model**
+
+Renderer receives a scene graph of **absolute logical** nodes.
+
+### **5.1 Logical → Physical Conversion**
+
+Renderer converts:
+
+* scissor rects
+* text bounds
+* glyph positions
+* NDC coordinates
+
+Only renderer may use scale_factor.
+
+### **5.2 Clip → Scissor**
+
+`SceneNode::Clip` → push scissor rectangle
+
+### **5.3 Text Bounds**
+
+Every text node must receive **clip bounds** propagated from traversal.
+
+Renderer resolves:
+
+```
+TextBounds {
+  left   = logical_left * scale_factor
+  top    = logical_top * scale_factor
+  right  = logical_right * scale_factor
+  bottom = logical_bottom * scale_factor
 }
 ```
 
-Role enum:
-
-```rust
-pub enum AccessibilityRole {
-    Container,
-    Button,
-    Text,
-    TextField,
-    Slider,
-    List,
-    Custom,
-}
-```
-
-Widget trait (strictly **optional**, default no-op):
-
-```rust
-fn accessibility(&self) -> Option<AccessibilityNode> {
-    None
-}
-```
-
-### 3.2 Accessibility Tree
-
-At frame-build time:
-
-```
-WidgetTree → AccessibilityTree (if enabled)
-```
-
-Stored separately, off the hot path.
-
-Halcyon only generates this if `settings.accessibility.enabled = true`.
+If this does not match clip, violation.
 
 ---
 
-# 4. Keyboard-Only Operability
+# **6. Hit-Testing Model**
 
-Halcyon already supports:
+Must mirror paint traversal exactly:
 
-* focus manager
-* tab order
-* key event bubbling
+* same absolute computation
+* same scroll offset logic
+* clip boundaries enforced
+* depth-first recursion
+* returns deepest hit
 
-Accessibility requires one more abstraction:
+Conversions:
 
-### 4.1 Focus Order Metadata
-
-Each widget can optionally specify:
-
-```rust
-fn focus_priority(&self) -> Option<u32> {
-    None
-}
 ```
-
-Halcyon uses these to compute stable tab order.
-
-If not specified, default ordering = widget tree order.
-
-### 4.2 Keyboard Activation Hook
-
-Widgets must implement:
-
-```rust
-fn activate_via_keyboard(&mut self) { /* default empty */ }
+physical → logical (platform)
+logical → absolute (unchanged)
+local = absolute − widget_abs
 ```
-
-This enables:
-
-* Space key activates Button
-* Enter triggers default action
-* ESC closes modal, etc.
 
 ---
 
-# 5. Localization (i18n) Minimal Hooks
+# **7. Event Routing Model**
 
-No global localization system is implemented.
-But Halcyon must allow **user-supplied text providers**.
+### **7.1 Physical → Logical**
 
-### 5.1 TextProvider Trait
-
-```rust
-pub trait TextProvider {
-    fn get(&self, key: &str) -> &str;
-}
-```
-
-App implements:
-
-```rust
-struct MyTextProvider { /* language maps */ }
-```
-
-Halcyon runtime stores:
-
-```rust
-runtime.text_provider: Box<dyn TextProvider>
-```
-
-Widgets ask for:
-
-```rust
-label(text_provider.get("login.button"))
-```
-
-### 5.2 Locale Switching
-
-If locale changes:
+Platform converts:
 
 ```
-runtime.text_provider = new_locale_provider;
-rebuild UI;
+logical = physical / scale_factor
 ```
 
-No magic. No runtime patching.
+### **7.2 Logical → Local**
+
+Routers subtract widget absolute coordinates computed from hit-testing.
+
+### **7.3 Widgets receive only local logical**
+
+Widgets must never see absolute or physical coordinates.
 
 ---
 
-# 6. Text Measurement for Locales
+# **8. DPI Model**
 
-Halcyon’s text system (RFC-HAL-007) must expose:
+### **8.1 Core NEVER sees DPI**
 
-```rust
-fn measure_text_localized(
-    &self,
-    content: &str,
-    locale: &Locale
-) -> TextMetrics;
-```
+Core is purely logical.
 
-Even if initially identical to normal text measurement, this hook ensures proper:
+### **8.2 Renderer ONLY uses scale_factor**
 
-* CJK width
-* RTL shaping
-* ligatures
-* fallback fonts
-
-without needing to redesign layout later.
+Renderer converts logical → physical.
 
 ---
 
-# 7. Optional RTL Hooks
+# **9. Clip & Scroll Invariants**
 
-RTL is not implemented, but we reserve the flags:
-
-```rust
-pub enum TextDirection {
-    Ltr,
-    Rtl,
-    Auto,
-}
-```
-
-Widget styles may contain:
-
-```rust
-text_direction: TextDirection,
-```
-
-This is harmless now but essential later if needed.
+1. Clip applies to rects **and** text
+2. Clip propagated as absolute logical
+3. Scroll offset applied only once in traversal
+4. Nested ScrollAreas allowed
+5. Widgets never manipulate scroll of parent
 
 ---
 
-# 8. Settings Integration
+# **10. Forbidden Operations (Formal)**
 
-In `settings.json`:
+Widgets may NOT:
 
-```json
-{
-  "accessibility": {
-    "enabled": false,
-    "high_contrast": false
-  },
-  "locale": "en-US"
-}
-```
+* compute absolute coords
+* compute physical coords
+* compute clip rects
+* offset children manually
+* clip manually
+* do any geometry in physical space
+* use DPI or scale_factor
+* read window size
+* paint children
+* apply transformations
+* generate ClipNodes
 
-Profile system from RFC-HAL-020 handles this automatically.
+Renderer may NOT:
 
----
+* compute absolute logical
+* interpret widget structure
+* reorder Clips
+* generate logical coords
 
-# 9. Performance Requirements
+LayoutCtx may NOT:
 
-* Accessibility tree generated **off main thread**
-* Localization lookup must be O(1)
-* Zero cost for apps not using accessibility/localization
-* No allocations inside frame loop
-
-All implemented lazily.
-
----
-
-# 10. Implementation Checklist (Claude Code)
-
-### Phase 1 (Stub)
-
-* [ ] Add `AccessibilityNode` struct
-* [ ] Add optional `Widget::accessibility()`
-* [ ] Add `TextProvider` trait
-* [ ] Add `Locale` struct (lightweight)
-* [ ] Add settings entries for `accessibility.enabled` and `locale`
-
-### Phase 2 (Enable Localized Labels)
-
-* [ ] Wire `TextProvider` into runtime
-* [ ] Widgets use text provider when label text is a key
-
-### Phase 3 (Focus/Keyboard Enhancements)
-
-* [ ] Add `focus_priority()`
-* [ ] Add `activate_via_keyboard()`
-
-### Phase 4 (Optional Future)
-
-* [ ] Build accessibility tree
-* [ ] Export tree through platform API
-* [ ] Basic screen-reader support (only if needed)
+* access renderer
+* use scale_factor
 
 ---
 
-# 11. Result
+# **11. Invariants**
 
-This RFC ensures that **if someday you want Halcyon to have accessibility and localization**, the architecture won’t block you.
+The following MUST hold at all times:
 
-But it does not burden you now.
-The system stays lightweight, fast, and code-first.
+1. All widget rects in tree = relative logical
+2. Scene graph = absolute logical
+3. GPU scissor = physical
+4. TextBounds = physical from logical clip
+5. Paint traversal = only producer of absolute & clip
+6. Event routing uses the same absolute model as paint
+7. No coordinate math exists outside these rules
 
-You have the hooks.
-You don’t have the baggage.
+---
+
+# **END OF RFC-HAL-030**

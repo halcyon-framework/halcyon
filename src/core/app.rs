@@ -104,10 +104,21 @@ fn paint_node(node_id: NodeId, ctx: &mut PaintCtx, parent_abs_x: f32, parent_abs
         ctx.scene.begin_clip(abs_clip);
     }
 
+    // RFC-HAL-030 Section 6: Apply scroll offset when descending into children
+    let (child_abs_x, child_abs_y) = if let Some(node) = ctx.tree.node(node_id) {
+        if let Some((scroll_x, scroll_y)) = node.widget.scroll_offset() {
+            (abs_x - scroll_x, abs_y - scroll_y)
+        } else {
+            (abs_x, abs_y)
+        }
+    } else {
+        (abs_x, abs_y)
+    };
+
     // SPEC Section 3: Recursively paint children
-    // Pass current node's absolute position as parent position for children
+    // Pass scroll-adjusted absolute position as parent position for children
     for child_id in children {
-        paint_node(child_id, ctx, abs_x, abs_y);
+        paint_node(child_id, ctx, child_abs_x, child_abs_y);
     }
 
     // End clipping if we started it

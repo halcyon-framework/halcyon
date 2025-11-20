@@ -146,6 +146,13 @@ pub trait Widget {
         None
     }
 
+    /// Return scroll offsets if this widget scrolls its children
+    /// Traversal applies these when descending into children
+    /// RFC-HAL-030: Scroll offsets applied ONLY by traversal, never in layout
+    fn scroll_offset(&self) -> Option<(f32, f32)> {
+        None
+    }
+
     /// Optional: called once when widget node is first inserted into the tree
     fn on_mount(&mut self) {}
 

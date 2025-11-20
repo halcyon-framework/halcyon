@@ -322,10 +322,20 @@ impl WidgetTree {
         // Sort by z-order descending (highest z first)
         children_with_z.sort_by(|a, b| b.1.cmp(&a.1));
 
+        // RFC-HAL-030 Section 6: Apply scroll offset when descending into children
+        let (child_abs_x, child_abs_y) =
+            if let Some((scroll_x, scroll_y)) = node.widget.scroll_offset() {
+                (abs_x - scroll_x, abs_y - scroll_y)
+            } else {
+                (abs_x, abs_y)
+            };
+
         // Try children in reverse z-order (top-most first)
-        // Pass current node's absolute position as parent position for children
+        // Pass scroll-adjusted absolute position as parent position for children
         for (child_id, _) in children_with_z {
-            if let Some(result) = self.hit_test_node(child_id, pointer_x, pointer_y, abs_x, abs_y) {
+            if let Some(result) =
+                self.hit_test_node(child_id, pointer_x, pointer_y, child_abs_x, child_abs_y)
+            {
                 return Some(result);
             }
         }
