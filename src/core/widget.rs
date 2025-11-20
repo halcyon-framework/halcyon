@@ -139,6 +139,13 @@ pub trait Widget {
         true
     }
 
+    /// Return clip bounds if this widget needs its children clipped
+    /// Bounds are relative to the widget's own coordinate space (0,0 = top-left)
+    /// Used by ScrollArea to clip scrolling content to viewport
+    fn clip_bounds(&self) -> Option<RectF> {
+        None
+    }
+
     /// Optional: called once when widget node is first inserted into the tree
     fn on_mount(&mut self) {}
 

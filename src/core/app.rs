@@ -78,15 +78,40 @@ fn paint_node(node_id: NodeId, ctx: &mut PaintCtx, parent_abs_x: f32, parent_abs
     // Get children before calling widget.paint (to avoid borrow conflicts)
     let children = ctx.tree.children(node_id);
 
+    // Check if widget needs clipping for its children
+    let clip_bounds = if let Some(node) = ctx.tree.node(node_id) {
+        node.widget.clip_bounds()
+    } else {
+        None
+    };
+
     // SPEC Section 6: Call widget.paint with ABSOLUTE rect
     // Widget must paint ONLY itself, NOT its children
     if let Some(node) = ctx.tree.node(node_id) {
         node.widget.paint(ctx, abs_rect, &children);
     }
 
+    // SPEC Section 5: Paint traversal applies clipping, not widgets
+    // If widget needs clipping, wrap children in a clip node
+    if let Some(clip_rect) = clip_bounds {
+        // Convert relative clip bounds to absolute coordinates
+        let abs_clip = RectF::new(
+            abs_x + clip_rect.x,
+            abs_y + clip_rect.y,
+            clip_rect.width,
+            clip_rect.height,
+        );
+        ctx.scene.begin_clip(abs_clip);
+    }
+
     // SPEC Section 3: Recursively paint children
     // Pass current node's absolute position as parent position for children
     for child_id in children {
         paint_node(child_id, ctx, abs_x, abs_y);
+    }
+
+    // End clipping if we started it
+    if clip_bounds.is_some() {
+        ctx.scene.end_clip();
     }
 }
