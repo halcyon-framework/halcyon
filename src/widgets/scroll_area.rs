@@ -7,6 +7,7 @@ use crate::core::widget::{EventCtx, LayoutCtx, PaintCtx, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
+use std::cell::Cell;
 
 /// Scrolling container for large content
 pub struct ScrollArea {
@@ -22,6 +23,9 @@ pub struct ScrollArea {
     // Actual viewport and content sizes after layout
     viewport_size: Size,
     content_size: Size,
+    // Smooth scrolling: interpolated values for rendering (Cell for interior mutability in paint)
+    smooth_scroll_x: Cell<f32>,
+    smooth_scroll_y: Cell<f32>,
 }
 
 impl ScrollArea {
@@ -37,6 +41,8 @@ impl ScrollArea {
             configured_viewport: None,
             viewport_size: Size::zero(),
             content_size: Size::zero(),
+            smooth_scroll_x: Cell::new(0.0),
+            smooth_scroll_y: Cell::new(0.0),
         }
     }
 
@@ -104,10 +110,23 @@ impl Widget for ScrollArea {
         self.scroll_x = self.scroll_x.clamp(0.0, self.max_scroll_x);
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll_y);
 
+        // Initialize smooth scroll to match target (no easing on first frame)
+        self.smooth_scroll_x.set(self.scroll_x);
+        self.smooth_scroll_y.set(self.scroll_y);
+
         self.viewport_size
     }
 
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
+        // Smooth scrolling: ease toward target scroll position
+        let k = 0.25; // smoothing factor
+        let smooth_x = self.smooth_scroll_x.get();
+        let smooth_y = self.smooth_scroll_y.get();
+        self.smooth_scroll_x
+            .set(smooth_x + (self.scroll_x - smooth_x) * k);
+        self.smooth_scroll_y
+            .set(smooth_y + (self.scroll_y - smooth_y) * k);
+
         // RFC-HAL-011 Section 3.9: Paint scrollbars only
         // SPEC Section 5: ScrollArea must NOT perform its own clipping
         // Clipping is applied by paint_node() via clip_bounds()
@@ -175,7 +194,8 @@ impl Widget for ScrollArea {
 
     fn scroll_offset(&self) -> Option<(f32, f32)> {
         // RFC-HAL-030: Traversal applies scroll offset when descending into content
-        Some((self.scroll_x, self.scroll_y))
+        // Use smooth values for rendering
+        Some((self.smooth_scroll_x.get(), self.smooth_scroll_y.get()))
     }
 }
 
