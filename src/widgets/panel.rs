@@ -1,7 +1,9 @@
 // RFC-HAL-011: Panel (Framed / Bordered Container)
 
 use crate::core::event::{Event, EventPhase};
-use crate::core::layout::Constraints;
+use crate::core::layout::{
+    Borders, Constraints, CornerRadius, Margins, Padding, compute_box_model, shrink_constraints,
+};
 use crate::core::scene::Color;
 use crate::core::widget::{EventCtx, LayoutCtx, PaintCtx, Widget};
 use crate::core::widget_tree::NodeId;
@@ -12,11 +14,10 @@ use crate::utils::math::{RectF, Size};
 pub struct Panel {
     id: WidgetId,
     pub child: NodeId,
-    pub margin: f32,
-    pub padding: f32,
-    pub border_color: Color,
-    pub border_width: f32,
-    pub radius: f32,
+    pub margin: Margins,
+    pub padding: Padding,
+    pub border: Borders,
+    pub radius: CornerRadius,
     pub background: Color,
 }
 
@@ -25,33 +26,31 @@ impl Panel {
         Self {
             id: WidgetId::new(),
             child,
-            margin: 0.0,
-            padding: 8.0,
-            border_color: Color::from_hex(0x505050),
-            border_width: 1.0,
-            radius: 6.0,
+            margin: Margins::zero(),
+            padding: Padding::all(8.0),
+            border: Borders::new(1.0, Color::from_hex(0x505050)),
+            radius: CornerRadius::all(6.0),
             background: Color::from_hex(0x2a2a2a),
         }
     }
 
     pub fn with_margin(mut self, margin: f32) -> Self {
-        self.margin = margin;
+        self.margin = Margins::all(margin);
         self
     }
 
     pub fn with_padding(mut self, padding: f32) -> Self {
-        self.padding = padding;
+        self.padding = Padding::all(padding);
         self
     }
 
     pub fn with_border(mut self, color: Color, width: f32) -> Self {
-        self.border_color = color;
-        self.border_width = width;
+        self.border = Borders::new(width, color);
         self
     }
 
     pub fn with_radius(mut self, radius: f32) -> Self {
-        self.radius = radius;
+        self.radius = CornerRadius::all(radius);
         self
     }
 
@@ -68,82 +67,64 @@ impl Widget for Panel {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> Size {
-        // RFC-HAL-011 Section 3.4: Apply margin (external), padding (internal), border width
-        let total_margin = self.margin * 2.0;
-        let total_padding = self.padding * 2.0;
-        let total_border = self.border_width * 2.0;
-        let total_extra = total_margin + total_padding + total_border;
-
-        // Reduce constraints for child
-        let child_constraints = Constraints::new(
-            (constraints.min_width - total_extra).max(0.0),
-            (constraints.max_width - total_extra).max(0.0),
-            (constraints.min_height - total_extra).max(0.0),
-            (constraints.max_height - total_extra).max(0.0),
-        );
+        // RFC-HAL-010: Use canonical box model
+        let child_constraints =
+            shrink_constraints(constraints, self.margin, self.border, self.padding);
 
         // Layout child
-        let child_size = if let Some((mut child_widget, child_children, child_rect)) =
-            ctx.tree.take_widget(self.child)
-        {
-            let size = child_widget.layout(ctx, child_constraints, &child_children);
+        let child_size =
+            if let Some((mut child_widget, child_children, _)) = ctx.tree.take_widget(self.child) {
+                let size = child_widget.layout(ctx, child_constraints, &child_children);
 
-            // Position child inside margin + border + padding
-            let child_offset = self.margin + self.border_width + self.padding;
-            let new_rect = RectF::new(child_offset, child_offset, size.width, size.height);
-            ctx.tree.restore_widget(self.child, child_widget, new_rect);
+                // RFC-HAL-010: Compute box model and position child
+                let box_model = compute_box_model(size, self.margin, self.border, self.padding);
+                let new_rect = RectF::new(
+                    box_model.content_offset.0,
+                    box_model.content_offset.1,
+                    size.width,
+                    size.height,
+                );
+                ctx.tree.restore_widget(self.child, child_widget, new_rect);
 
-            size
-        } else {
-            Size::zero()
-        };
+                size
+            } else {
+                Size::zero()
+            };
 
-        // Final size includes margin, padding, border
-        Size::new(
-            child_size.width + total_extra,
-            child_size.height + total_extra,
-        )
+        // RFC-HAL-010: Final size from box model
+        compute_box_model(child_size, self.margin, self.border, self.padding).size
     }
 
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-011 Section 3.4: Draw background, border
-        // SPEC Section 6: Widget must paint ONLY itself, NOT its children
-        // Children are painted by traversal in app::paint_node()
-
-        // rect is already absolute coordinates from paint_node()
-        // If we need to position something inside our rect (like applying margin),
-        // we compute offsets RELATIVE TO rect
-
-        // Apply margin to get panel rect (RELATIVE to our rect)
+        // RFC-HAL-010: Paint uses rect from traversal
+        // Apply margin inset to get visual panel rect
         let panel_rect = RectF::new(
-            rect.x + self.margin,
-            rect.y + self.margin,
-            rect.width - self.margin * 2.0,
-            rect.height - self.margin * 2.0,
+            rect.x + self.margin.left,
+            rect.y + self.margin.top,
+            rect.width - self.margin.horizontal(),
+            rect.height - self.margin.vertical(),
         );
 
         // Draw background
-        if self.radius > 0.0 {
+        let radius = self.radius.uniform();
+        if radius > 0.0 {
             ctx.scene
-                .push_rounded_rect(panel_rect, self.background, self.radius, 2);
+                .push_rounded_rect(panel_rect, self.background, radius, 2);
         } else {
             ctx.scene.push_rect(panel_rect, self.background, 2);
         }
 
         // Draw border
-        if self.border_width > 0.0 {
+        let border_width = self.border.width.left; // Use uniform border width
+        if border_width > 0.0 {
             ctx.scene.push_border_rect(
                 panel_rect,
                 Color::TRANSPARENT,
-                self.border_color,
-                self.border_width,
+                self.border.color,
+                border_width,
                 2,
             );
         }
-
-        // Child will be painted automatically by traversal
-        // with absolute rect computed from its relative position
-        // (child_offset, child_offset) as set in layout()
     }
 
     fn handle_event(&mut self, _ctx: &mut EventCtx, _event: &Event, _phase: EventPhase) -> bool {

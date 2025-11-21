@@ -1,3 +1,4 @@
+use crate::core::scene::Color;
 use crate::utils::math::Size;
 
 /// Layout constraints passed down the widget tree
@@ -227,6 +228,200 @@ impl EdgeInsets {
     pub const fn vertical(&self) -> f32 {
         self.top + self.bottom
     }
+}
+
+// ============================================================================
+// Box Model Types (RFC-HAL-010)
+// ============================================================================
+
+/// Margin (external spacing around widget)
+pub type Margins = EdgeInsets;
+
+/// Padding (internal spacing around content)
+pub type Padding = EdgeInsets;
+
+/// Border configuration
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Borders {
+    pub width: EdgeInsets,
+    pub color: Color,
+}
+
+impl Borders {
+    pub const fn new(width: f32, color: Color) -> Self {
+        Self {
+            width: EdgeInsets::all(width),
+            color,
+        }
+    }
+
+    pub const fn none() -> Self {
+        Self {
+            width: EdgeInsets::zero(),
+            color: Color::TRANSPARENT,
+        }
+    }
+
+    pub const fn uniform(width: f32, color: Color) -> Self {
+        Self {
+            width: EdgeInsets::all(width),
+            color,
+        }
+    }
+}
+
+impl Default for Borders {
+    fn default() -> Self {
+        Self::none()
+    }
+}
+
+/// Corner radius for rounded rectangles
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CornerRadius {
+    pub top_left: f32,
+    pub top_right: f32,
+    pub bottom_right: f32,
+    pub bottom_left: f32,
+}
+
+impl CornerRadius {
+    pub const fn new(top_left: f32, top_right: f32, bottom_right: f32, bottom_left: f32) -> Self {
+        Self {
+            top_left,
+            top_right,
+            bottom_right,
+            bottom_left,
+        }
+    }
+
+    pub const fn all(radius: f32) -> Self {
+        Self {
+            top_left: radius,
+            top_right: radius,
+            bottom_right: radius,
+            bottom_left: radius,
+        }
+    }
+
+    pub const fn zero() -> Self {
+        Self::all(0.0)
+    }
+
+    /// Get uniform radius (for simple cases)
+    pub fn uniform(&self) -> f32 {
+        self.top_left
+    }
+}
+
+impl Default for CornerRadius {
+    fn default() -> Self {
+        Self::zero()
+    }
+}
+
+/// Shadow configuration
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shadow {
+    pub offset_x: f32,
+    pub offset_y: f32,
+    pub blur_radius: f32,
+    pub spread_radius: f32,
+    pub color: Color,
+}
+
+impl Shadow {
+    pub const fn new(
+        offset_x: f32,
+        offset_y: f32,
+        blur_radius: f32,
+        spread_radius: f32,
+        color: Color,
+    ) -> Self {
+        Self {
+            offset_x,
+            offset_y,
+            blur_radius,
+            spread_radius,
+            color,
+        }
+    }
+
+    pub const fn none() -> Self {
+        Self {
+            offset_x: 0.0,
+            offset_y: 0.0,
+            blur_radius: 0.0,
+            spread_radius: 0.0,
+            color: Color::TRANSPARENT,
+        }
+    }
+}
+
+impl Default for Shadow {
+    fn default() -> Self {
+        Self::none()
+    }
+}
+
+/// Box model computation result
+#[derive(Debug, Clone, Copy)]
+pub struct BoxModelResult {
+    /// Final widget size including all box model components
+    pub size: Size,
+    /// Content origin relative to widget origin (logical coordinates)
+    pub content_offset: (f32, f32),
+}
+
+/// Compute box model dimensions and offsets
+///
+/// Returns the final widget size and the content offset within the widget.
+///
+/// Layout model:
+/// - content_offset = (margin.left + border.left + padding.left, margin.top + border.top + padding.top)
+/// - final_size = margin + border + padding + content + padding + border + margin
+pub fn compute_box_model(
+    content_size: Size,
+    margin: Margins,
+    border: Borders,
+    padding: Padding,
+) -> BoxModelResult {
+    // Content offset from widget origin
+    let content_x = margin.left + border.width.left + padding.left;
+    let content_y = margin.top + border.width.top + padding.top;
+
+    // Total horizontal space
+    let total_horizontal = margin.horizontal() + border.width.horizontal() + padding.horizontal();
+    // Total vertical space
+    let total_vertical = margin.vertical() + border.width.vertical() + padding.vertical();
+
+    BoxModelResult {
+        size: Size::new(
+            content_size.width + total_horizontal,
+            content_size.height + total_vertical,
+        ),
+        content_offset: (content_x, content_y),
+    }
+}
+
+/// Reduce constraints by box model insets
+///
+/// Used to compute available space for child content.
+pub fn shrink_constraints(
+    constraints: Constraints,
+    margin: Margins,
+    border: Borders,
+    padding: Padding,
+) -> Constraints {
+    let total_horizontal = margin.horizontal() + border.width.horizontal() + padding.horizontal();
+    let total_vertical = margin.vertical() + border.width.vertical() + padding.vertical();
+
+    Constraints::new(
+        (constraints.min_width - total_horizontal).max(0.0),
+        (constraints.max_width - total_horizontal).max(0.0),
+        (constraints.min_height - total_vertical).max(0.0),
+        (constraints.max_height - total_vertical).max(0.0),
+    )
 }
 
 #[cfg(test)]

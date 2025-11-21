@@ -1,8 +1,9 @@
 // RFC-HAL-011: Button (Interactive Control)
 
-use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
-use crate::core::layout::Constraints;
-use crate::core::scene::Color;
+use crate::core::event::{Event, EventPhase, PointerEventKind};
+use crate::core::layout::{
+    Borders, Constraints, Margins, Padding, compute_box_model, shrink_constraints,
+};
 use crate::core::widget::{EventCtx, LayoutCtx, PaintCtx, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
@@ -19,7 +20,7 @@ pub enum ButtonState {
 pub struct Button {
     id: WidgetId,
     pub child: NodeId,
-    pub padding: f32,
+    pub padding: Padding,
     pub state: ButtonState,
     pub on_click: Option<Box<dyn FnMut()>>,
     // Internal state for hit-testing
@@ -31,7 +32,7 @@ impl Button {
         Self {
             id: WidgetId::new(),
             child,
-            padding: 8.0,
+            padding: Padding::all(8.0),
             state: ButtonState::Normal,
             on_click: None,
             bounds: Size::zero(),
@@ -39,7 +40,7 @@ impl Button {
     }
 
     pub fn with_padding(mut self, padding: f32) -> Self {
-        self.padding = padding;
+        self.padding = Padding::all(padding);
         self
     }
 
@@ -59,23 +60,23 @@ impl Widget for Button {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> Size {
-        // RFC-HAL-011 Section 3.6: Layout child with loose constraints, add padding
+        // RFC-HAL-010: Use canonical box model
+        let child_constraints =
+            shrink_constraints(constraints, Margins::zero(), Borders::none(), self.padding);
 
-        let padding_2x = self.padding * 2.0;
-        let child_constraints = Constraints::new(
-            (constraints.min_width - padding_2x).max(0.0),
-            (constraints.max_width - padding_2x).max(0.0),
-            (constraints.min_height - padding_2x).max(0.0),
-            (constraints.max_height - padding_2x).max(0.0),
-        );
-
-        let child_size = if let Some((mut child_widget, child_children, child_rect)) =
+        let child_size = if let Some((mut child_widget, child_children, _)) =
             ctx.tree.take_widget(self.child)
         {
             let size = child_widget.layout(ctx, child_constraints, &child_children);
 
-            // Position child at padding offset
-            let new_rect = RectF::new(self.padding, self.padding, size.width, size.height);
+            // RFC-HAL-010: Compute box model and position child
+            let box_model = compute_box_model(size, Margins::zero(), Borders::none(), self.padding);
+            let new_rect = RectF::new(
+                box_model.content_offset.0,
+                box_model.content_offset.1,
+                size.width,
+                size.height,
+            );
             ctx.tree.restore_widget(self.child, child_widget, new_rect);
 
             size
@@ -83,15 +84,11 @@ impl Widget for Button {
             Size::zero()
         };
 
-        let final_size = Size::new(
-            child_size.width + padding_2x,
-            child_size.height + padding_2x,
-        );
-
-        // Store bounds for hit-testing in event handler
-        self.bounds = final_size;
-
-        final_size
+        // RFC-HAL-010: Final size from box model
+        let box_model =
+            compute_box_model(child_size, Margins::zero(), Borders::none(), self.padding);
+        self.bounds = box_model.size;
+        box_model.size
     }
 
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {

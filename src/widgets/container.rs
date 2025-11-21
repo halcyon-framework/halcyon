@@ -1,9 +1,10 @@
 // RFC-HAL-011: Container Widget
 
-use crate::core::event::{Event, EventPhase};
-use crate::core::layout::Constraints;
+use crate::core::layout::{
+    Borders, Constraints, CornerRadius, Margins, Padding, compute_box_model, shrink_constraints,
+};
 use crate::core::scene::Color;
-use crate::core::widget::{EventCtx, LayoutCtx, PaintCtx, Widget};
+use crate::core::widget::{LayoutCtx, PaintCtx, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -12,9 +13,9 @@ use crate::utils::math::{RectF, Size};
 pub struct Container {
     id: WidgetId,
     pub child: NodeId,
-    pub padding: f32,
+    pub padding: Padding,
     pub background: Option<Color>,
-    pub radius: f32,
+    pub radius: CornerRadius,
     pub fixed_width: Option<f32>,
     pub fixed_height: Option<f32>,
 }
@@ -24,9 +25,9 @@ impl Container {
         Self {
             id: WidgetId::new(),
             child,
-            padding,
+            padding: Padding::all(padding),
             background: None,
-            radius: 0.0,
+            radius: CornerRadius::zero(),
             fixed_width: None,
             fixed_height: None,
         }
@@ -38,7 +39,7 @@ impl Container {
     }
 
     pub fn with_radius(mut self, radius: f32) -> Self {
-        self.radius = radius;
+        self.radius = CornerRadius::all(radius);
         self
     }
 
@@ -60,9 +61,6 @@ impl Widget for Container {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> Size {
-        // RFC-HAL-011 Section 3.1: Apply padding on all sides
-        let padding_2x = self.padding * 2.0;
-
         // Apply fixed width/height if specified
         let mut effective_constraints = constraints;
         if let Some(width) = self.fixed_width {
@@ -74,22 +72,28 @@ impl Widget for Container {
             effective_constraints.max_height = height;
         }
 
-        // Reduce constraints by padding
-        let child_constraints = Constraints::new(
-            (effective_constraints.min_width - padding_2x).max(0.0),
-            (effective_constraints.max_width - padding_2x).max(0.0),
-            (effective_constraints.min_height - padding_2x).max(0.0),
-            (effective_constraints.max_height - padding_2x).max(0.0),
+        // RFC-HAL-010: Use canonical box model
+        let child_constraints = shrink_constraints(
+            effective_constraints,
+            Margins::zero(),
+            Borders::none(),
+            self.padding,
         );
 
         // Layout child with reduced constraints
-        let child_size = if let Some((mut child_widget, child_children, child_rect)) =
+        let child_size = if let Some((mut child_widget, child_children, _)) =
             ctx.tree.take_widget(self.child)
         {
             let size = child_widget.layout(ctx, child_constraints, &child_children);
 
-            // Update child rect with new size and position (offset by padding)
-            let new_rect = RectF::new(self.padding, self.padding, size.width, size.height);
+            // RFC-HAL-010: Compute box model and position child
+            let box_model = compute_box_model(size, Margins::zero(), Borders::none(), self.padding);
+            let new_rect = RectF::new(
+                box_model.content_offset.0,
+                box_model.content_offset.1,
+                size.width,
+                size.height,
+            );
             ctx.tree.restore_widget(self.child, child_widget, new_rect);
 
             size
@@ -97,28 +101,25 @@ impl Widget for Container {
             Size::zero()
         };
 
-        // Final size = child size + padding*2, or fixed dimensions if specified
+        // RFC-HAL-010: Final size from box model, or fixed dimensions if specified
+        let box_model =
+            compute_box_model(child_size, Margins::zero(), Borders::none(), self.padding);
         Size::new(
-            self.fixed_width.unwrap_or(child_size.width + padding_2x),
-            self.fixed_height.unwrap_or(child_size.height + padding_2x),
+            self.fixed_width.unwrap_or(box_model.size.width),
+            self.fixed_height.unwrap_or(box_model.size.height),
         )
     }
 
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-011 Section 3.1: If background exists, draw rounded rectangle
-        // SPEC Section 6: Widget must paint ONLY itself, NOT its children
-        // Children are painted by traversal in app::paint_node()
-
+        // RFC-HAL-010: Paint uses rect directly from traversal
         if let Some(bg_color) = self.background {
-            if self.radius > 0.0 {
-                ctx.scene.push_rounded_rect(rect, bg_color, self.radius, 1);
+            let radius = self.radius.uniform();
+            if radius > 0.0 {
+                ctx.scene.push_rounded_rect(rect, bg_color, radius, 1);
             } else {
                 ctx.scene.push_rect(rect, bg_color, 1);
             }
         }
-
-        // Child will be painted automatically by traversal
-        // with absolute rect computed from its relative position (padding, padding)
     }
 
     fn id(&self) -> WidgetId {
