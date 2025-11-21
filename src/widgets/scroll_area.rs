@@ -152,8 +152,9 @@ impl Widget for ScrollArea {
                     println!("SCROLL EVENT: dx={} dy={}", delta_x, delta_y);
 
                     // RFC-HAL-011: Modify scroll offsets and clamp to [0, max_scroll]
-                    self.scroll_x = (self.scroll_x + delta_x).clamp(0.0, self.max_scroll_x);
-                    self.scroll_y = (self.scroll_y + delta_y).clamp(0.0, self.max_scroll_y);
+                    // Classic scroll: negate delta (wheel down = content up)
+                    self.scroll_x = (self.scroll_x - delta_x).clamp(0.0, self.max_scroll_x);
+                    self.scroll_y = (self.scroll_y - delta_y).clamp(0.0, self.max_scroll_y);
 
                     println!(
                         "SCROLL OFFSET: scroll_x={} scroll_y={} max_y={}",
@@ -196,6 +197,10 @@ impl Widget for ScrollArea {
         // RFC-HAL-030: Traversal applies scroll offset when descending into content
         // Use smooth values for rendering
         Some((self.smooth_scroll_x.get(), self.smooth_scroll_y.get()))
+    }
+
+    fn wants_scroll(&self) -> bool {
+        true
     }
 }
 

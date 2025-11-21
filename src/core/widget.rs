@@ -153,6 +153,12 @@ pub trait Widget {
         None
     }
 
+    /// Whether this widget wants to receive scroll events
+    /// Used by event routing to bubble scroll events to the right target
+    fn wants_scroll(&self) -> bool {
+        false
+    }
+
     /// Optional: called once when widget node is first inserted into the tree
     fn on_mount(&mut self) {}
 

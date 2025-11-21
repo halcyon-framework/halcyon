@@ -128,6 +128,40 @@ impl EventRouter {
             return;
         }
 
+        // Special handling for scroll events: bubble to first widget that wants_scroll()
+        if matches!(event.kind, PointerEventKind::Scroll { .. }) {
+            // Search from target (end) to root (start) for a widget that wants scroll
+            for i in (0..event_path.len()).rev() {
+                let widget_id = event_path[i];
+                if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
+                    let wants_scroll = if let Some(node) = tree.node(node_id) {
+                        node.widget.wants_scroll()
+                    } else {
+                        false
+                    };
+
+                    if wants_scroll {
+                        // Dispatch scroll event to this widget as Target
+                        let mut local_event = event.clone();
+                        if let Some(node) = tree.node(node_id) {
+                            let abs = node.abs_rect;
+                            local_event.local_pos =
+                                (event.global_pos.0 - abs.x, event.global_pos.1 - abs.y);
+                        }
+                        self.dispatch_to_widget(
+                            tree,
+                            widget_id,
+                            &Event::Pointer(local_event),
+                            EventPhase::Target,
+                        );
+                        return;
+                    }
+                }
+            }
+            // No widget wants scroll, drop event
+            return;
+        }
+
         let target_idx = event_path.len() - 1;
 
         // ===== CAPTURE PHASE =====
