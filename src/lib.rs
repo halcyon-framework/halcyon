@@ -21,6 +21,7 @@ pub mod prelude {
     pub use crate::widgets::column::*;
     pub use crate::widgets::container::*;
     pub use crate::widgets::divider::*;
+    pub use crate::widgets::flex::*;
     pub use crate::widgets::label::*;
     pub use crate::widgets::panel::*;
     pub use crate::widgets::row::*;

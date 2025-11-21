@@ -1,0 +1,314 @@
+// Flex layout widgets (FlexRow / FlexColumn)
+
+use crate::core::layout::{
+    Alignment, Axis, Borders, Constraints, EdgeInsets, Justification, Margins, Padding,
+    compute_box_model, shrink_constraints,
+};
+use crate::core::scene::Color;
+use crate::core::widget::{LayoutCtx, PaintCtx, Widget};
+use crate::core::widget_tree::NodeId;
+use crate::utils::id::WidgetId;
+use crate::utils::math::{RectF, Size};
+
+/// Flex layout container
+pub struct Flex {
+    id: WidgetId,
+    axis: Axis,
+    padding: EdgeInsets,
+    spacing: f32,
+    align_items: Alignment,
+    justify_content: Justification,
+    background: Option<Color>,
+}
+
+/// FlexRow is a horizontal flex container
+pub type FlexRow = Flex;
+
+/// FlexColumn is a vertical flex container
+pub type FlexColumn = Flex;
+
+impl Flex {
+    /// Create a horizontal flex container
+    pub fn row() -> Self {
+        Self {
+            id: WidgetId::new(),
+            axis: Axis::Horizontal,
+            padding: EdgeInsets::zero(),
+            spacing: 0.0,
+            align_items: Alignment::Start,
+            justify_content: Justification::Start,
+            background: None,
+        }
+    }
+
+    /// Create a vertical flex container
+    pub fn column() -> Self {
+        Self {
+            id: WidgetId::new(),
+            axis: Axis::Vertical,
+            padding: EdgeInsets::zero(),
+            spacing: 0.0,
+            align_items: Alignment::Start,
+            justify_content: Justification::Start,
+            background: None,
+        }
+    }
+
+    pub fn with_padding(mut self, padding: EdgeInsets) -> Self {
+        self.padding = padding;
+        self
+    }
+
+    pub fn with_spacing(mut self, spacing: f32) -> Self {
+        self.spacing = spacing;
+        self
+    }
+
+    pub fn with_align_items(mut self, align: Alignment) -> Self {
+        self.align_items = align;
+        self
+    }
+
+    pub fn with_justify_content(mut self, justify: Justification) -> Self {
+        self.justify_content = justify;
+        self
+    }
+
+    pub fn with_background(mut self, color: Color) -> Self {
+        self.background = Some(color);
+        self
+    }
+}
+
+// Axis helper functions
+fn main_size(size: Size, axis: Axis) -> f32 {
+    match axis {
+        Axis::Horizontal => size.width,
+        Axis::Vertical => size.height,
+    }
+}
+
+fn cross_size(size: Size, axis: Axis) -> f32 {
+    match axis {
+        Axis::Horizontal => size.height,
+        Axis::Vertical => size.width,
+    }
+}
+
+fn main_max(constraints: &Constraints, axis: Axis) -> f32 {
+    match axis {
+        Axis::Horizontal => constraints.max_width,
+        Axis::Vertical => constraints.max_height,
+    }
+}
+
+fn cross_max(constraints: &Constraints, axis: Axis) -> f32 {
+    match axis {
+        Axis::Horizontal => constraints.max_height,
+        Axis::Vertical => constraints.max_width,
+    }
+}
+
+fn size_from_axes(main: f32, cross: f32, axis: Axis) -> Size {
+    match axis {
+        Axis::Horizontal => Size::new(main, cross),
+        Axis::Vertical => Size::new(cross, main),
+    }
+}
+
+/// Per-child flex item data
+struct FlexItem {
+    node: NodeId,
+    base_main: f32,
+    cross: f32,
+    final_main: f32,
+    grow: f32,
+    shrink: f32,
+}
+
+impl Widget for Flex {
+    fn layout(
+        &mut self,
+        ctx: &mut LayoutCtx,
+        constraints: Constraints,
+        children: &[NodeId],
+    ) -> Size {
+        // Box model setup
+        let margin = Margins::zero();
+        let border = Borders::none();
+        let padding = self.padding;
+
+        let content_constraints = shrink_constraints(constraints, margin, border, padding);
+
+        let main_max_space = main_max(&content_constraints, self.axis);
+        let cross_max_space = cross_max(&content_constraints, self.axis);
+
+        // Measure pass - get base sizes for each child
+        let mut items: Vec<FlexItem> = Vec::with_capacity(children.len());
+
+        for &child_id in children {
+            let flex = ctx.tree.get_flex(child_id);
+            let measured_size = ctx.layout_child(child_id, content_constraints);
+
+            let measured_main = main_size(measured_size, self.axis);
+            let measured_cross = cross_size(measured_size, self.axis);
+
+            let base_main = if flex.basis > 0.0 {
+                flex.basis
+            } else {
+                measured_main
+            };
+
+            items.push(FlexItem {
+                node: child_id,
+                base_main,
+                cross: measured_cross,
+                final_main: base_main,
+                grow: flex.grow,
+                shrink: flex.shrink,
+            });
+        }
+
+        // Calculate total spacing
+        let total_spacing = if items.len() > 1 {
+            self.spacing * (items.len() as f32 - 1.0)
+        } else {
+            0.0
+        };
+
+        // Calculate total base size
+        let total_base: f32 = items.iter().map(|it| it.base_main).sum::<f32>() + total_spacing;
+
+        // Distribute space
+        if total_base <= main_max_space {
+            // Free space - distribute to growing items
+            let free = (main_max_space - total_base).max(0.0);
+            let total_grow: f32 = items.iter().map(|it| it.grow).sum();
+
+            if total_grow > 0.0 {
+                for it in &mut items {
+                    let share = free * (it.grow / total_grow);
+                    it.final_main = it.base_main + share;
+                }
+            }
+        } else {
+            // Overflow - shrink items
+            let deficit = total_base - main_max_space;
+            let total_shrink_weight: f32 = items.iter().map(|it| it.base_main * it.shrink).sum();
+
+            if total_shrink_weight > 0.0 {
+                for it in &mut items {
+                    let weight = it.base_main * it.shrink;
+                    let shrink_amount = deficit * (weight / total_shrink_weight);
+                    it.final_main = (it.base_main - shrink_amount).max(0.0);
+                }
+            }
+        }
+
+        // Calculate total final main size
+        let total_final_main: f32 =
+            items.iter().map(|it| it.final_main).sum::<f32>() + total_spacing;
+
+        // Cross axis sizing
+        let max_child_cross = items.iter().map(|it| it.cross).fold(0.0, f32::max);
+        let cross_size_final = max_child_cross.min(cross_max_space);
+
+        // Main axis positioning based on justification
+        let space_left = (main_max_space - total_final_main).max(0.0);
+
+        let (mut cursor, gap) = match self.justify_content {
+            Justification::Start => (0.0, self.spacing),
+            Justification::End => (space_left, self.spacing),
+            Justification::Center => (space_left / 2.0, self.spacing),
+            Justification::SpaceBetween => {
+                let gap = if items.len() > 1 {
+                    space_left / (items.len() as f32 - 1.0)
+                } else {
+                    0.0
+                };
+                (0.0, gap)
+            }
+            Justification::SpaceAround => {
+                let gap = if !items.is_empty() {
+                    space_left / items.len() as f32
+                } else {
+                    0.0
+                };
+                (gap / 2.0, gap)
+            }
+            Justification::SpaceEvenly => {
+                let gap = if !items.is_empty() {
+                    space_left / (items.len() as f32 + 1.0)
+                } else {
+                    0.0
+                };
+                (gap, gap)
+            }
+        };
+
+        // Compute content offset from box model
+        let bm = compute_box_model(Size::zero(), margin, border, padding);
+        let (content_offset_x, content_offset_y) = bm.content_offset;
+
+        // Position each child
+        for it in &items {
+            // Cross axis alignment
+            let item_cross = if self.align_items == Alignment::Stretch {
+                cross_size_final
+            } else {
+                it.cross
+            };
+
+            let origin_cross = match self.align_items {
+                Alignment::Start => 0.0,
+                Alignment::End => (cross_size_final - item_cross).max(0.0),
+                Alignment::Center => ((cross_size_final - item_cross) / 2.0).max(0.0),
+                Alignment::Stretch => 0.0,
+            };
+
+            // Convert to (x, y, w, h) based on axis
+            let rect = match self.axis {
+                Axis::Horizontal => RectF::new(
+                    content_offset_x + cursor,
+                    content_offset_y + origin_cross,
+                    it.final_main,
+                    item_cross,
+                ),
+                Axis::Vertical => RectF::new(
+                    content_offset_x + origin_cross,
+                    content_offset_y + cursor,
+                    item_cross,
+                    it.final_main,
+                ),
+            };
+
+            ctx.set_child_rect(it.node, rect);
+            cursor += it.final_main + gap;
+        }
+
+        // Final container size
+        let final_main = if main_max_space.is_finite() {
+            main_max_space
+        } else {
+            total_final_main
+        };
+
+        let content_size = size_from_axes(final_main, cross_size_final, self.axis);
+
+        // Add box model back
+        let final_bm = compute_box_model(content_size, margin, border, padding);
+        constraints.constrain(final_bm.size)
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
+        // Paint background if set
+        if let Some(color) = self.background {
+            ctx.scene.push_rect(rect, color, 0);
+        }
+        // Children are painted by traversal
+    }
+
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+}

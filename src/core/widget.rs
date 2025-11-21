@@ -26,6 +26,34 @@ impl<'a> LayoutCtx<'a> {
             theme,
         }
     }
+
+    /// Layout a child widget with given constraints
+    /// Returns the size the child wants to be
+    pub fn layout_child(
+        &mut self,
+        child_id: crate::core::widget_tree::NodeId,
+        constraints: Constraints,
+    ) -> Size {
+        // Take widget out of tree
+        let (mut widget, children, rect) = match self.tree.take_widget(child_id) {
+            Some(data) => data,
+            None => return Size::zero(),
+        };
+
+        // Call layout on child
+        let size = widget.layout(self, constraints, &children);
+
+        // Restore widget with placeholder rect (Flex will set final rect)
+        let new_rect = RectF::new(rect.x, rect.y, size.width, size.height);
+        self.tree.restore_widget(child_id, widget, new_rect);
+
+        size
+    }
+
+    /// Set the rect for a child (called after Flex determines positions)
+    pub fn set_child_rect(&mut self, child_id: crate::core::widget_tree::NodeId, rect: RectF) {
+        self.tree.set_rect(child_id, rect);
+    }
 }
 
 /// Context provided during paint phase

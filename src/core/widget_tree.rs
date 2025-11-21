@@ -1,4 +1,5 @@
 use crate::core::event::HitTestResult;
+use crate::core::layout::FlexParams;
 use crate::core::widget::Widget;
 use crate::utils::id::WidgetId;
 use crate::utils::math::RectF;
@@ -27,6 +28,8 @@ pub struct WidgetNode {
     /// RFC-HAL-030: Absolute rect computed during layout (authoritative)
     pub abs_rect: RectF,
     pub z_order: i16,
+    /// Flex layout parameters for this node
+    pub flex: FlexParams,
 }
 
 impl WidgetNode {
@@ -46,6 +49,7 @@ impl WidgetNode {
             rect: RectF::zero(),
             abs_rect: RectF::zero(),
             z_order,
+            flex: FlexParams::default(),
         }
     }
 }
@@ -221,6 +225,18 @@ impl WidgetTree {
     /// Get rect of a node
     pub fn get_rect(&self, node_id: NodeId) -> Option<RectF> {
         self.node(node_id).map(|n| n.rect)
+    }
+
+    /// Set flex params for a node
+    pub fn set_flex(&mut self, node_id: NodeId, flex: FlexParams) {
+        if let Some(node) = self.node_mut(node_id) {
+            node.flex = flex;
+        }
+    }
+
+    /// Get flex params for a node
+    pub fn get_flex(&self, node_id: NodeId) -> FlexParams {
+        self.node(node_id).map(|n| n.flex).unwrap_or_default()
     }
 
     /// Find NodeId by WidgetId (for event routing)

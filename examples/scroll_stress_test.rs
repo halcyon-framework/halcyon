@@ -161,45 +161,41 @@ fn main() {
 fn build_button_grid() -> WidgetTree {
     let mut tree = WidgetTree::new();
 
-    // Calculate button width: (window_width - gutters) / buttons_per_row
-    let total_gutter = GUTTER * (BUTTONS_PER_ROW - 1) as f32;
-    let button_width = (WINDOW_WIDTH - total_gutter) / BUTTONS_PER_ROW as f32;
-
     // Create a placeholder root first
     let root = tree.create_root(Box::new(Label::new("")), None, 0);
 
     // Create ScrollArea - no fixed viewport, will use constraints
     let scroll_area = tree.add_child(root, Box::new(ScrollArea::new(NodeId(0))), None, 0);
 
-    // Create content column (holds all rows)
+    // Create content column using Flex for responsive layout
     let content_column = tree.add_child(
         scroll_area,
-        Box::new(Column::new(vec![]).with_spacing(GUTTER)),
+        Box::new(Flex::column().with_spacing(GUTTER)),
         None,
         0,
     );
 
     // Create rows with buttons
-    let mut row_ids = Vec::new();
     let mut button_count = 0;
 
     for row_idx in 0..NUM_ROWS {
-        // Create row
+        // Create row using FlexRow for responsive button sizing
         let row = tree.add_child(
             content_column,
-            Box::new(Row::new(vec![]).with_spacing(GUTTER)),
+            Box::new(Flex::row().with_spacing(GUTTER)),
             None,
             0,
         );
-
-        let mut container_ids = Vec::new();
 
         for col_idx in 0..BUTTONS_PER_ROW {
             button_count += 1;
             let button_num = button_count;
 
-            // Create container to hold button with fixed dimensions
+            // Create container to hold button with fixed height only
             let container = tree.add_child(row, Box::new(Container::new(NodeId(0), 0.0)), None, 0);
+
+            // Set flex to grow equally (responsive width)
+            tree.set_flex(container, FlexParams::flexible(1.0));
 
             // Create button with label child
             let button = tree.add_child(
@@ -235,42 +231,16 @@ fn build_button_grid() -> WidgetTree {
                 RectF::zero(),
             );
 
-            // Update container with button and fixed dimensions
+            // Update container with button and fixed height (width is flexible)
             let (temp, _, _) = tree.take_widget(container).unwrap();
             drop(temp);
             tree.restore_widget(
                 container,
-                Box::new(
-                    Container::new(button, 0.0)
-                        .with_width(button_width)
-                        .with_height(BUTTON_HEIGHT),
-                ),
+                Box::new(Container::new(button, 0.0).with_height(BUTTON_HEIGHT)),
                 RectF::zero(),
             );
-
-            container_ids.push(container);
         }
-
-        // Update row with children
-        let (temp, _, _) = tree.take_widget(row).unwrap();
-        drop(temp);
-        tree.restore_widget(
-            row,
-            Box::new(Row::new(container_ids).with_spacing(GUTTER)),
-            RectF::zero(),
-        );
-
-        row_ids.push(row);
     }
-
-    // Update content column with all rows
-    let (temp, _, _) = tree.take_widget(content_column).unwrap();
-    drop(temp);
-    tree.restore_widget(
-        content_column,
-        Box::new(Column::new(row_ids).with_spacing(GUTTER)),
-        RectF::zero(),
-    );
 
     // Update scroll_area with correct content NodeId
     let (temp, _, _) = tree.take_widget(scroll_area).unwrap();
