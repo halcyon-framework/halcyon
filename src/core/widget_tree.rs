@@ -24,6 +24,8 @@ pub struct WidgetNode {
     pub first_child: Option<NodeId>,
     pub next_sibling: Option<NodeId>,
     pub rect: RectF,
+    /// RFC-HAL-030: Absolute rect computed during layout (authoritative)
+    pub abs_rect: RectF,
     pub z_order: i16,
 }
 
@@ -42,6 +44,7 @@ impl WidgetNode {
             first_child: None,
             next_sibling: None,
             rect: RectF::zero(),
+            abs_rect: RectF::zero(),
             z_order,
         }
     }
@@ -256,53 +259,33 @@ impl WidgetTree {
     }
 
     // ========================================================================
-    // RFC-HAL-009: Hit-Testing
+    // RFC-HAL-009: Hit-Testing (using abs_rect from layout)
     // ========================================================================
 
     /// Hit-test a point against the widget tree
     /// Returns the deepest widget that contains the point, along with local coordinates
     pub fn hit_test(&self, x: f32, y: f32) -> Option<HitTestResult> {
         let root_id = self.root?;
-        self.hit_test_node(root_id, x, y, 0.0, 0.0)
+        self.hit_test_node(root_id, x, y)
     }
 
-    /// Recursive hit-test helper
+    /// Recursive hit-test helper - uses abs_rect computed during layout
     fn hit_test_node(
         &self,
         node_id: NodeId,
         pointer_x: f32,
         pointer_y: f32,
-        parent_abs_x: f32,
-        parent_abs_y: f32,
     ) -> Option<HitTestResult> {
         let node = self.node(node_id)?;
 
-        // Compute absolute position by adding parent absolute position to node's relative position
-        let abs_x = parent_abs_x + node.rect.x;
-        let abs_y = parent_abs_y + node.rect.y;
-        let abs_right = abs_x + node.rect.width;
-        let abs_bottom = abs_y + node.rect.height;
-
-        tracing::debug!(
-            "HIT_TEST: WidgetId({}) parent_abs=({:.1}, {:.1}) rect_rel=({:.1}, {:.1}, {:.1}x{:.1}) abs=({:.1}, {:.1}, {:.1}x{:.1})",
-            node.id.0,
-            parent_abs_x,
-            parent_abs_y,
-            node.rect.x,
-            node.rect.y,
-            node.rect.width,
-            node.rect.height,
-            abs_x,
-            abs_y,
-            node.rect.width,
-            node.rect.height
-        );
+        // RFC-HAL-030: Use abs_rect directly (authoritative from layout)
+        let abs_rect = node.abs_rect;
 
         // Check if point is inside this node's absolute bounds
-        if pointer_x < abs_x
-            || pointer_x >= abs_right
-            || pointer_y < abs_y
-            || pointer_y >= abs_bottom
+        if pointer_x < abs_rect.x
+            || pointer_x >= abs_rect.x + abs_rect.width
+            || pointer_y < abs_rect.y
+            || pointer_y >= abs_rect.y + abs_rect.height
         {
             return None;
         }
@@ -322,20 +305,10 @@ impl WidgetTree {
         // Sort by z-order descending (highest z first)
         children_with_z.sort_by(|a, b| b.1.cmp(&a.1));
 
-        // RFC-HAL-030 Section 6: Apply scroll offset when descending into children
-        let (child_abs_x, child_abs_y) =
-            if let Some((scroll_x, scroll_y)) = node.widget.scroll_offset() {
-                (abs_x - scroll_x, abs_y - scroll_y)
-            } else {
-                (abs_x, abs_y)
-            };
-
         // Try children in reverse z-order (top-most first)
-        // Pass scroll-adjusted absolute position as parent position for children
+        // Children already have their abs_rect computed with scroll offsets applied
         for (child_id, _) in children_with_z {
-            if let Some(result) =
-                self.hit_test_node(child_id, pointer_x, pointer_y, child_abs_x, child_abs_y)
-            {
+            if let Some(result) = self.hit_test_node(child_id, pointer_x, pointer_y) {
                 return Some(result);
             }
         }
@@ -345,14 +318,14 @@ impl WidgetTree {
             return None; // Skip non-hit-testable widgets
         }
 
-        // This node is the target - compute local coordinates relative to absolute position
-        let local_x = pointer_x - abs_x;
-        let local_y = pointer_y - abs_y;
+        // This node is the target - compute local coordinates
+        let local_x = pointer_x - abs_rect.x;
+        let local_y = pointer_y - abs_rect.y;
 
         Some(HitTestResult {
             widget_id: node.id,
             local_pos: (local_x, local_y),
-            absolute_bounds: (abs_x, abs_y, node.rect.width, node.rect.height),
+            absolute_bounds: (abs_rect.x, abs_rect.y, abs_rect.width, abs_rect.height),
         })
     }
 }
@@ -367,9 +340,8 @@ impl Default for WidgetTree {
 // DummyWidget - Temporary placeholder for take/restore pattern
 // ============================================================================
 
-use crate::core::event::{Event, EventPhase};
 use crate::core::layout::Constraints;
-use crate::core::widget::{EventCtx, LayoutCtx, PaintCtx};
+use crate::core::widget::{LayoutCtx, PaintCtx};
 use crate::utils::math::Size;
 
 /// Dummy widget used as temporary placeholder during take/restore

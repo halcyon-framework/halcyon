@@ -1,10 +1,11 @@
 // RFC-HAL-009: Event Routing Implementation
+// RFC-HAL-030: Uses abs_rect from layout for all coordinate calculations
 
 use crate::core::event::{
-    ClickTracker, Event, EventPhase, FocusManager, HitTestResult, KeyEvent, PointerCapture,
-    PointerEvent, PointerEventKind,
+    ClickTracker, Event, EventPhase, FocusManager, KeyEvent, PointerCapture, PointerEvent,
+    PointerEventKind,
 };
-use crate::core::widget_tree::{NodeId, WidgetTree};
+use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::WidgetId;
 
 /// Event router - coordinates event dispatch through the widget tree
@@ -31,14 +32,13 @@ impl EventRouter {
         // If pointer is captured, route directly to captured widget
         if let Some(captured_id) = self.pointer_capture.captured_widget {
             tracing::info!("Pointer captured by widget {:?}", captured_id);
-            // RFC-HAL-030: Compute local_pos for captured widget
+            // RFC-HAL-030: Use abs_rect from tree for local_pos computation
             let mut local_event = event.clone();
             if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
-                if let Some(abs_bounds) = self.compute_absolute_bounds(tree, node_id) {
-                    local_event.local_pos = (
-                        event.global_pos.0 - abs_bounds.0,
-                        event.global_pos.1 - abs_bounds.1,
-                    );
+                if let Some(node) = tree.node(node_id) {
+                    let abs = node.abs_rect;
+                    local_event.local_pos =
+                        (event.global_pos.0 - abs.x, event.global_pos.1 - abs.y);
                 }
             }
             self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
@@ -77,52 +77,9 @@ impl EventRouter {
             // Build event path from root to target
             let event_path = self.build_event_path(tree, target_id);
 
-            // RFC-HAL-030: Dispatch through phases, computing local_pos per-widget
+            // RFC-HAL-030: Dispatch through phases using abs_rect
             self.dispatch_pointer_event(tree, &event_path, event);
         }
-    }
-
-    /// Compute absolute bounds for a widget by walking up the tree
-    /// Returns (abs_x, abs_y, width, height)
-    fn compute_absolute_bounds(
-        &self,
-        tree: &WidgetTree,
-        node_id: NodeId,
-    ) -> Option<(f32, f32, f32, f32)> {
-        // Build path from root to this node
-        let mut path = Vec::new();
-        let mut current = Some(node_id);
-        while let Some(nid) = current {
-            path.push(nid);
-            current = tree.parent(nid);
-        }
-        path.reverse();
-
-        // Compute absolute position by traversing from root
-        let mut abs_x = 0.0_f32;
-        let mut abs_y = 0.0_f32;
-        let mut final_width = 0.0_f32;
-        let mut final_height = 0.0_f32;
-
-        for nid in path {
-            if let Some(node) = tree.node(nid) {
-                abs_x += node.rect.x;
-                abs_y += node.rect.y;
-                final_width = node.rect.width;
-                final_height = node.rect.height;
-
-                // Apply scroll offset if this node scrolls
-                if let Some((scroll_x, scroll_y)) = node.widget.scroll_offset() {
-                    // Only apply scroll offset to descendants, not this node itself
-                    if nid != node_id {
-                        abs_x -= scroll_x;
-                        abs_y -= scroll_y;
-                    }
-                }
-            }
-        }
-
-        Some((abs_x, abs_y, final_width, final_height))
     }
 
     /// Route a key event to the focused widget
@@ -160,7 +117,7 @@ impl EventRouter {
     }
 
     /// Dispatch pointer event through capture/target/bubble phases
-    /// RFC-HAL-030: Compute local_pos for each widget at dispatch time
+    /// RFC-HAL-030: Uses abs_rect from layout for local_pos computation
     fn dispatch_pointer_event(
         &mut self,
         tree: &mut WidgetTree,
@@ -177,14 +134,13 @@ impl EventRouter {
         // Root → parent of target
         for i in 0..target_idx {
             let widget_id = event_path[i];
-            // RFC-HAL-030: Compute local_pos for this widget
+            // RFC-HAL-030: Use abs_rect from tree
             let mut local_event = event.clone();
             if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
-                if let Some(abs_bounds) = self.compute_absolute_bounds(tree, node_id) {
-                    local_event.local_pos = (
-                        event.global_pos.0 - abs_bounds.0,
-                        event.global_pos.1 - abs_bounds.1,
-                    );
+                if let Some(node) = tree.node(node_id) {
+                    let abs = node.abs_rect;
+                    local_event.local_pos =
+                        (event.global_pos.0 - abs.x, event.global_pos.1 - abs.y);
                 }
             }
             if self.dispatch_to_widget(
@@ -199,14 +155,12 @@ impl EventRouter {
 
         // ===== TARGET PHASE =====
         let target_id = event_path[target_idx];
-        // RFC-HAL-030: Compute local_pos for target widget
+        // RFC-HAL-030: Use abs_rect from tree
         let mut local_event = event.clone();
         if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
-            if let Some(abs_bounds) = self.compute_absolute_bounds(tree, node_id) {
-                local_event.local_pos = (
-                    event.global_pos.0 - abs_bounds.0,
-                    event.global_pos.1 - abs_bounds.1,
-                );
+            if let Some(node) = tree.node(node_id) {
+                let abs = node.abs_rect;
+                local_event.local_pos = (event.global_pos.0 - abs.x, event.global_pos.1 - abs.y);
             }
         }
         if self.dispatch_to_widget(
@@ -223,14 +177,13 @@ impl EventRouter {
         if target_idx > 0 {
             for i in (0..target_idx).rev() {
                 let widget_id = event_path[i];
-                // RFC-HAL-030: Compute local_pos for this widget
+                // RFC-HAL-030: Use abs_rect from tree
                 let mut local_event = event.clone();
                 if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
-                    if let Some(abs_bounds) = self.compute_absolute_bounds(tree, node_id) {
-                        local_event.local_pos = (
-                            event.global_pos.0 - abs_bounds.0,
-                            event.global_pos.1 - abs_bounds.1,
-                        );
+                    if let Some(node) = tree.node(node_id) {
+                        let abs = node.abs_rect;
+                        local_event.local_pos =
+                            (event.global_pos.0 - abs.x, event.global_pos.1 - abs.y);
                     }
                 }
                 if self.dispatch_to_widget(
