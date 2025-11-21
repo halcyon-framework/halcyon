@@ -63,9 +63,7 @@ fn main() {
                             elwt.exit();
                         }
                         WinitWindowEvent::Resized(size) => {
-                            let logical_width = (size.width as f32 / scale_factor).round() as u32;
-                            let logical_height = (size.height as f32 / scale_factor).round() as u32;
-                            renderer.resize(logical_width, logical_height);
+                            renderer.resize(size.width, size.height);
                             window.request_redraw();
                         }
                         WinitWindowEvent::RedrawRequested => {
