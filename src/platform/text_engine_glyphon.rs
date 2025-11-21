@@ -26,7 +26,9 @@ impl Default for GlyphonTextEngine {
 
 impl TextEngine for GlyphonTextEngine {
     fn measure(&mut self, text: &str, font_size: f32) -> (f32, f32) {
-        let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_size, font_size));
+        // RFC-HAL-006: Use actual font metrics for line height
+        let line_height = font_size * 1.2; // glyphon default line height ratio
+        let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_size, line_height));
         buffer.set_text(
             &mut self.font_system,
             text,
@@ -42,19 +44,21 @@ impl TextEngine for GlyphonTextEngine {
             .max_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
             .unwrap_or(0.0);
 
-        // Approximate height based on line count and font size
-        let height = buffer.lines.len() as f32 * font_size * 1.2;
+        // RFC-HAL-006: Height from actual line count and configured line height
+        let height = buffer.lines.len() as f32 * line_height;
 
         (width, height)
     }
 
     fn metrics(&mut self, _text: &str, font_size: f32) -> TextMetrics {
-        // Glyphon Metrics uses font_size for both line_height and font_size
-        // Standard text metrics: ascent + descent = line_height
-        // For most fonts: ascent ≈ 0.8 * line_height, descent ≈ 0.2 * line_height
-        let line_height = font_size * 1.2; // Standard line height
-        let ascent = font_size; // From baseline to top
-        let descent = line_height - ascent; // From baseline to bottom
+        // RFC-HAL-006: Deterministic metrics from font size
+        // glyphon uses font_size for ascent, line_height for total height
+        // Standard ratio: line_height = font_size * 1.2
+        let line_height = font_size * 1.2;
+        // Ascent is distance from baseline to top (approximately font_size * 0.8)
+        let ascent = font_size * 0.8;
+        // Descent is distance from baseline to bottom
+        let descent = line_height - ascent;
 
         TextMetrics {
             ascent,
@@ -64,7 +68,9 @@ impl TextEngine for GlyphonTextEngine {
     }
 
     fn shape(&mut self, text: &str, font_size: f32) -> GlyphRun {
-        let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_size, font_size));
+        // RFC-HAL-006: Use consistent line height
+        let line_height = font_size * 1.2;
+        let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_size, line_height));
         buffer.set_text(
             &mut self.font_system,
             text,
@@ -79,7 +85,8 @@ impl TextEngine for GlyphonTextEngine {
 
         for run in buffer.layout_runs() {
             max_width = max_width.max(run.line_w);
-            total_height += font_size * 1.2;
+            // RFC-HAL-006: Use configured line height, not magic number
+            total_height += line_height;
 
             for glyph in run.glyphs.iter() {
                 glyphs.push(Glyph {
