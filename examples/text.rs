@@ -8,10 +8,15 @@ fn main() {
 
     let event_loop = create_event_loop();
     let window_obj = Window::new(&event_loop, "Halcyon Text Demo", 800, 600);
-    let scale_factor = window_obj.scale_factor;
     let window = Arc::new(window_obj.winit_window);
 
-    let mut renderer = pollster::block_on(WgpuRenderer::new(window.clone(), 800, 600));
+    // RFC-HAL-030: Pass physical size to renderer
+    let physical_size = window.inner_size();
+    let mut renderer = pollster::block_on(WgpuRenderer::new(
+        window.clone(),
+        physical_size.width,
+        physical_size.height,
+    ));
 
     let theme = Theme::dark();
 

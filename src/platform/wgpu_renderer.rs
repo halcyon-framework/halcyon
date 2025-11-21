@@ -59,7 +59,11 @@ pub struct WgpuRenderer {
 }
 
 impl WgpuRenderer {
-    pub async fn new(window: Arc<winit::window::Window>, width: u32, height: u32) -> Self {
+    pub async fn new(
+        window: Arc<winit::window::Window>,
+        physical_width: u32,
+        physical_height: u32,
+    ) -> Self {
         let scale_factor = window.scale_factor() as f32;
 
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
@@ -92,13 +96,10 @@ impl WgpuRenderer {
         let device = Arc::new(device);
         let queue = Arc::new(queue);
 
-        // width, height passed into new() are LOGICAL
-        let logical_width = width;
-        let logical_height = height;
-
-        // Compute PHYSICAL size for the surface
-        let physical_width = (logical_width as f32 * scale_factor).round() as u32;
-        let physical_height = (logical_height as f32 * scale_factor).round() as u32;
+        // RFC-HAL-030: width/height are PHYSICAL pixels from OS
+        // Derive logical size for NDC conversion
+        let logical_width = (physical_width as f32 / scale_factor).round() as u32;
+        let logical_height = (physical_height as f32 / scale_factor).round() as u32;
 
         let surface_caps = surface.get_capabilities(&adapter);
         let surface_format = surface_caps
@@ -233,13 +234,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         })
     }
 
-    pub fn resize(&mut self, width: u32, height: u32) {
-        // width/height are LOGICAL
-        self.width = width;
-        self.height = height;
-
-        let physical_width = (width as f32 * self.scale_factor).round() as u32;
-        let physical_height = (height as f32 * self.scale_factor).round() as u32;
+    pub fn resize(&mut self, physical_width: u32, physical_height: u32) {
+        // RFC-HAL-030: width/height are PHYSICAL pixels from OS
+        // Derive logical size for NDC conversion
+        self.width = (physical_width as f32 / self.scale_factor).round() as u32;
+        self.height = (physical_height as f32 / self.scale_factor).round() as u32;
 
         if physical_width > 0 && physical_height > 0 {
             self.surface_config.width = physical_width;
