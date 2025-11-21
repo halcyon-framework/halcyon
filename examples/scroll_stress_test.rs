@@ -179,10 +179,10 @@ fn build_button_grid() -> WidgetTree {
     let mut button_count = 0;
 
     for row_idx in 0..NUM_ROWS {
-        // Create row using FlexRow for responsive button sizing
+        // Create row using FlexRow with wrapping for responsive layout
         let row = tree.add_child(
             content_column,
-            Box::new(Flex::row().with_spacing(GUTTER)),
+            Box::new(Flex::row().with_spacing(GUTTER).with_wrap()),
             None,
             0,
         );

@@ -175,6 +175,13 @@ pub enum Axis {
     Vertical,
 }
 
+/// Flex wrapping mode
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlexWrap {
+    NoWrap,
+    Wrap,
+}
+
 /// Spacing/padding values
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EdgeInsets {

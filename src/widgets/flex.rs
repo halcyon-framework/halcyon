@@ -1,7 +1,7 @@
 // Flex layout widgets (FlexRow / FlexColumn)
 
 use crate::core::layout::{
-    Alignment, Axis, Borders, Constraints, EdgeInsets, Justification, Margins, Padding,
+    Alignment, Axis, Borders, Constraints, EdgeInsets, FlexWrap, Justification, Margins,
     compute_box_model, shrink_constraints,
 };
 use crate::core::scene::Color;
@@ -19,6 +19,7 @@ pub struct Flex {
     align_items: Alignment,
     justify_content: Justification,
     background: Option<Color>,
+    wrap: FlexWrap,
 }
 
 /// FlexRow is a horizontal flex container
@@ -38,6 +39,7 @@ impl Flex {
             align_items: Alignment::Start,
             justify_content: Justification::Start,
             background: None,
+            wrap: FlexWrap::NoWrap,
         }
     }
 
@@ -51,6 +53,7 @@ impl Flex {
             align_items: Alignment::Start,
             justify_content: Justification::Start,
             background: None,
+            wrap: FlexWrap::NoWrap,
         }
     }
 
@@ -76,6 +79,18 @@ impl Flex {
 
     pub fn with_background(mut self, color: Color) -> Self {
         self.background = Some(color);
+        self
+    }
+
+    /// Enable wrapping (multi-line flex)
+    pub fn with_wrap(mut self) -> Self {
+        self.wrap = FlexWrap::Wrap;
+        self
+    }
+
+    /// Explicitly force single-line behavior
+    pub fn without_wrap(mut self) -> Self {
+        self.wrap = FlexWrap::NoWrap;
         self
     }
 }
@@ -126,8 +141,9 @@ struct FlexItem {
     shrink: f32,
 }
 
-impl Widget for Flex {
-    fn layout(
+// Layout helper implementations
+impl Flex {
+    fn layout_no_wrap(
         &mut self,
         ctx: &mut LayoutCtx,
         constraints: Constraints,
@@ -298,6 +314,299 @@ impl Widget for Flex {
         // Add box model back
         let final_bm = compute_box_model(content_size, margin, border, padding);
         constraints.constrain(final_bm.size)
+    }
+
+    fn layout_wrap(
+        &mut self,
+        ctx: &mut LayoutCtx,
+        constraints: Constraints,
+        children: &[NodeId],
+    ) -> Size {
+        // Same box model setup as in layout_no_wrap
+        let margin = Margins::zero();
+        let border = Borders::none();
+        let padding = self.padding;
+
+        let content_constraints = shrink_constraints(constraints, margin, border, padding);
+
+        let main_max_space = main_max(&content_constraints, self.axis);
+        let cross_max_space = cross_max(&content_constraints, self.axis);
+
+        // ---------- 1) MEASURE ALL CHILDREN ----------
+        let mut measured_items: Vec<FlexItem> = Vec::with_capacity(children.len());
+
+        for &child_id in children {
+            let flex = ctx.tree.get_flex(child_id);
+            let measured_size = ctx.layout_child(child_id, content_constraints);
+
+            let measured_main = main_size(measured_size, self.axis);
+            let measured_cross = cross_size(measured_size, self.axis);
+
+            let base_main = if flex.basis > 0.0 {
+                flex.basis
+            } else {
+                measured_main
+            };
+
+            measured_items.push(FlexItem {
+                node: child_id,
+                base_main,
+                cross: measured_cross,
+                final_main: base_main,
+                grow: flex.grow,
+                shrink: flex.shrink,
+            });
+        }
+
+        // Early-out: no children
+        if measured_items.is_empty() {
+            let bm = compute_box_model(Size::zero(), margin, border, padding);
+            return constraints.constrain(bm.size);
+        }
+
+        // ---------- 2) GROUP INTO LINES ----------
+        struct FlexLine {
+            items: Vec<FlexItem>,
+            base_main_sum: f32,
+            cross_max: f32,
+        }
+
+        let mut lines: Vec<FlexLine> = Vec::new();
+        let mut current = FlexLine {
+            items: Vec::new(),
+            base_main_sum: 0.0,
+            cross_max: 0.0,
+        };
+
+        for item in measured_items.into_iter() {
+            let item_main = item.base_main;
+            let item_cross = item.cross;
+
+            // main size if we add this item to current line
+            let predicted = if current.items.is_empty() {
+                item_main
+            } else {
+                current.base_main_sum + self.spacing + item_main
+            };
+
+            let should_wrap = !current.items.is_empty()
+                && main_max_space.is_finite()
+                && predicted > main_max_space;
+
+            if should_wrap {
+                // close current line
+                lines.push(current);
+                current = FlexLine {
+                    items: Vec::new(),
+                    base_main_sum: 0.0,
+                    cross_max: 0.0,
+                };
+            }
+
+            if !current.items.is_empty() {
+                current.base_main_sum += self.spacing;
+            }
+            current.base_main_sum += item_main;
+            current.cross_max = current.cross_max.max(item_cross);
+            current.items.push(item);
+        }
+
+        if !current.items.is_empty() {
+            lines.push(current);
+        }
+
+        // ---------- 3) FLEX DISTRIBUTION PER LINE ----------
+        fn distribute_line(line: &mut FlexLine, main_limit: f32, spacing: f32) -> f32 {
+            let count = line.items.len();
+            if count == 0 {
+                return 0.0;
+            }
+
+            let total_spacing = if count > 1 {
+                spacing * (count as f32 - 1.0)
+            } else {
+                0.0
+            };
+
+            let base_sum: f32 = line.items.iter().map(|it| it.base_main).sum::<f32>();
+            let total_base = base_sum + total_spacing;
+
+            if !main_limit.is_finite() {
+                // unbounded main axis: keep base sizes
+                for it in &mut line.items {
+                    it.final_main = it.base_main;
+                }
+                return total_base;
+            }
+
+            if total_base <= main_limit {
+                // GROW
+                let free = (main_limit - total_base).max(0.0);
+                let total_grow: f32 = line.items.iter().map(|it| it.grow).sum();
+
+                if total_grow > 0.0 {
+                    for it in &mut line.items {
+                        let share = free * (it.grow / total_grow);
+                        it.final_main = it.base_main + share;
+                    }
+                } else {
+                    for it in &mut line.items {
+                        it.final_main = it.base_main;
+                    }
+                }
+            } else {
+                // SHRINK
+                let deficit = total_base - main_limit;
+                let total_shrink_weight: f32 =
+                    line.items.iter().map(|it| it.base_main * it.shrink).sum();
+
+                if total_shrink_weight > 0.0 {
+                    for it in &mut line.items {
+                        let weight = it.base_main * it.shrink;
+                        let shrink_amount = deficit * (weight / total_shrink_weight);
+                        it.final_main = (it.base_main - shrink_amount).max(0.0);
+                    }
+                } else {
+                    for it in &mut line.items {
+                        it.final_main = it.base_main;
+                    }
+                }
+            }
+
+            // return final total main for this line
+            line.items.iter().map(|it| it.final_main).sum::<f32>() + total_spacing
+        }
+
+        let mut container_cross_total = 0.0;
+        let num_lines = lines.len();
+        let mut line_final_mains: Vec<f32> = Vec::with_capacity(num_lines);
+
+        for (i, line) in lines.iter_mut().enumerate() {
+            let line_main = distribute_line(line, main_max_space, self.spacing);
+            line_final_mains.push(line_main);
+
+            container_cross_total += line.cross_max;
+            if i + 1 < num_lines {
+                // vertical/horizontal gap between lines
+                container_cross_total += self.spacing;
+            }
+        }
+
+        let cross_size_final = container_cross_total.min(cross_max_space);
+
+        // ---------- 4) POSITION CHILDREN ----------
+        let bm = compute_box_model(Size::zero(), margin, border, padding);
+        let (content_offset_x, content_offset_y) = bm.content_offset;
+
+        let mut cross_cursor = 0.0;
+
+        for (line_index, line) in lines.iter().enumerate() {
+            let line_main_total = line_final_mains[line_index];
+            let line_cross = line.cross_max;
+
+            let space_left = if main_max_space.is_finite() {
+                (main_max_space - line_main_total).max(0.0)
+            } else {
+                0.0
+            };
+
+            let (mut main_cursor, gap) = match self.justify_content {
+                Justification::Start => (0.0, self.spacing),
+                Justification::End => (space_left, self.spacing),
+                Justification::Center => (space_left / 2.0, self.spacing),
+                Justification::SpaceBetween => {
+                    let gap = if line.items.len() > 1 {
+                        space_left / (line.items.len() as f32 - 1.0)
+                    } else {
+                        0.0
+                    };
+                    (0.0, gap)
+                }
+                Justification::SpaceAround => {
+                    let gap = if !line.items.is_empty() {
+                        space_left / line.items.len() as f32
+                    } else {
+                        0.0
+                    };
+                    (gap / 2.0, gap)
+                }
+                Justification::SpaceEvenly => {
+                    let gap = if !line.items.is_empty() {
+                        space_left / (line.items.len() as f32 + 1.0)
+                    } else {
+                        0.0
+                    };
+                    (gap, gap)
+                }
+            };
+
+            for (idx, it) in line.items.iter().enumerate() {
+                let item_cross = if self.align_items == Alignment::Stretch {
+                    line_cross
+                } else {
+                    it.cross
+                };
+
+                let origin_cross = match self.align_items {
+                    Alignment::Start => 0.0,
+                    Alignment::End => (line_cross - item_cross).max(0.0),
+                    Alignment::Center => ((line_cross - item_cross) / 2.0).max(0.0),
+                    Alignment::Stretch => 0.0,
+                };
+
+                let rect = match self.axis {
+                    Axis::Horizontal => RectF::new(
+                        content_offset_x + main_cursor,
+                        content_offset_y + cross_cursor + origin_cross,
+                        it.final_main,
+                        item_cross,
+                    ),
+                    Axis::Vertical => RectF::new(
+                        content_offset_x + cross_cursor + origin_cross,
+                        content_offset_y + main_cursor,
+                        item_cross,
+                        it.final_main,
+                    ),
+                };
+
+                ctx.set_child_rect(it.node, rect);
+
+                main_cursor += it.final_main;
+                if idx + 1 < line.items.len() {
+                    main_cursor += gap;
+                }
+            }
+
+            cross_cursor += line_cross;
+            if line_index + 1 < lines.len() {
+                cross_cursor += self.spacing;
+            }
+        }
+
+        // ---------- 5) FINAL CONTAINER SIZE ----------
+        let final_main = if main_max_space.is_finite() {
+            main_max_space
+        } else {
+            line_final_mains.into_iter().fold(0.0, f32::max) // widest line
+        };
+
+        let content_size = size_from_axes(final_main, cross_size_final, self.axis);
+        let final_bm = compute_box_model(content_size, margin, border, padding);
+        constraints.constrain(final_bm.size)
+    }
+}
+
+impl Widget for Flex {
+    fn layout(
+        &mut self,
+        ctx: &mut LayoutCtx,
+        constraints: Constraints,
+        children: &[NodeId],
+    ) -> Size {
+        match self.wrap {
+            FlexWrap::NoWrap => self.layout_no_wrap(ctx, constraints, children),
+            FlexWrap::Wrap => self.layout_wrap(ctx, constraints, children),
+        }
     }
 
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
