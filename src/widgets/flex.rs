@@ -302,6 +302,13 @@ impl Flex {
             cursor += it.final_main + gap;
         }
 
+        // Second layout pass: re-layout children with tight constraints matching their final rect sizes
+        for it in &items {
+            if let Some(rect) = ctx.tree.get_rect(it.node) {
+                ctx.relayout_child_with_size(it.node, Size::new(rect.width, rect.height));
+            }
+        }
+
         // Final container size
         let final_main = if main_max_space.is_finite() {
             main_max_space
@@ -580,6 +587,15 @@ impl Flex {
             cross_cursor += line_cross;
             if line_index + 1 < lines.len() {
                 cross_cursor += self.spacing;
+            }
+        }
+
+        // Second layout pass: re-layout children with tight constraints matching their final rect sizes
+        for line in &lines {
+            for it in &line.items {
+                if let Some(rect) = ctx.tree.get_rect(it.node) {
+                    ctx.relayout_child_with_size(it.node, Size::new(rect.width, rect.height));
+                }
             }
         }
 

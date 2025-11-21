@@ -54,6 +54,34 @@ impl<'a> LayoutCtx<'a> {
     pub fn set_child_rect(&mut self, child_id: crate::core::widget_tree::NodeId, rect: RectF) {
         self.tree.set_rect(child_id, rect);
     }
+
+    /// Re-layout a child with tight constraints matching its final rect size
+    /// Used for two-pass layout: pass 1 measures, pass 2 re-layouts with final sizes
+    /// This preserves x/y position, only recomputes internal layout of child
+    pub fn relayout_child_with_size(
+        &mut self,
+        child_id: crate::core::widget_tree::NodeId,
+        size: crate::utils::math::Size,
+    ) {
+        // Get existing rect for position
+        let old_rect = match self.tree.get_rect(child_id) {
+            Some(r) => r,
+            None => return,
+        };
+
+        // Take widget out of tree
+        let (mut widget, children, _) = match self.tree.take_widget(child_id) {
+            Some(data) => data,
+            None => return,
+        };
+
+        // Re-layout with tight constraints
+        widget.layout(self, Constraints::tight(size), &children);
+
+        // Restore widget with same x/y, new width/height
+        let new_rect = RectF::new(old_rect.x, old_rect.y, size.width, size.height);
+        self.tree.restore_widget(child_id, widget, new_rect);
+    }
 }
 
 /// Context provided during paint phase
