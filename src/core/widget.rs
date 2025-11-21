@@ -121,6 +121,11 @@ pub trait Widget {
     /// children: NodeIds of this widget's children from the tree
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, children: &[crate::core::widget_tree::NodeId]);
 
+    /// Paint overlay elements after children have been painted
+    /// Used for elements that must render on top of children (e.g., scrollbars)
+    /// Default implementation does nothing
+    fn paint_overlay(&self, _ctx: &mut PaintCtx, _rect: RectF) {}
+
     /// Handle an input event with phase-aware routing
     /// Return true if event was handled and should stop propagation
     /// Use ctx to request pointer capture or keyboard focus

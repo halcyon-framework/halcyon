@@ -117,7 +117,7 @@ impl Widget for ScrollArea {
         self.viewport_size
     }
 
-    fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
+    fn paint(&self, _ctx: &mut PaintCtx, _rect: RectF, _children: &[NodeId]) {
         // Smooth scrolling: ease toward target scroll position
         let k = 0.25; // smoothing factor
         let smooth_x = self.smooth_scroll_x.get();
@@ -127,12 +127,15 @@ impl Widget for ScrollArea {
         self.smooth_scroll_y
             .set(smooth_y + (self.scroll_y - smooth_y) * k);
 
-        // RFC-HAL-011 Section 3.9: Paint scrollbars only
+        // RFC-HAL-011 Section 3.9: ScrollArea paints nothing in main paint pass
         // SPEC Section 5: ScrollArea must NOT perform its own clipping
         // Clipping is applied by paint_node() via clip_bounds()
         // Children are painted by traversal in app::paint_node()
+        // Scrollbars are painted in paint_overlay() to render on top of children
+    }
 
-        // Paint scrollbars if enabled
+    fn paint_overlay(&self, ctx: &mut PaintCtx, rect: RectF) {
+        // Paint scrollbars AFTER children so they render on top
         if self.show_scrollbars {
             self.paint_scrollbars(ctx, rect);
         }

@@ -97,11 +97,34 @@ fn main() {
                         }
                         WinitWindowEvent::Resized(size) => {
                             renderer.resize(size.width, size.height);
+
+                            // Recompute logical constraints from new physical size
+                            let scale = renderer.scale_factor();
+                            let logical_w = size.width as f32 / scale;
+                            let logical_h = size.height as f32 / scale;
+                            let constraints = Constraints::loose(Size::new(logical_w, logical_h));
+
+                            // Re-run layout with new constraints
+                            {
+                                let text_engine = renderer.text_engine_mut();
+                                layout_tree(
+                                    &mut widget_tree,
+                                    root,
+                                    constraints,
+                                    &theme,
+                                    text_engine,
+                                );
+                            }
+
                             window.request_redraw();
                         }
                         WinitWindowEvent::RedrawRequested => {
-                            let constraints =
-                                Constraints::loose(Size::new(WINDOW_WIDTH, WINDOW_HEIGHT));
+                            // Use actual window size for constraints
+                            let physical_size = window.inner_size();
+                            let scale = renderer.scale_factor();
+                            let logical_w = physical_size.width as f32 / scale;
+                            let logical_h = physical_size.height as f32 / scale;
+                            let constraints = Constraints::loose(Size::new(logical_w, logical_h));
 
                             {
                                 let text_engine = renderer.text_engine_mut();
@@ -145,13 +168,8 @@ fn build_button_grid() -> WidgetTree {
     // Create a placeholder root first
     let root = tree.create_root(Box::new(Label::new("")), None, 0);
 
-    // Create ScrollArea - full window size
-    let scroll_area = tree.add_child(
-        root,
-        Box::new(ScrollArea::new(NodeId(0)).with_viewport_size(WINDOW_WIDTH, WINDOW_HEIGHT)),
-        None,
-        0,
-    );
+    // Create ScrollArea - no fixed viewport, will use constraints
+    let scroll_area = tree.add_child(root, Box::new(ScrollArea::new(NodeId(0))), None, 0);
 
     // Create content column (holds all rows)
     let content_column = tree.add_child(
@@ -259,7 +277,7 @@ fn build_button_grid() -> WidgetTree {
     drop(temp);
     tree.restore_widget(
         scroll_area,
-        Box::new(ScrollArea::new(content_column).with_viewport_size(WINDOW_WIDTH, WINDOW_HEIGHT)),
+        Box::new(ScrollArea::new(content_column)),
         RectF::zero(),
     );
 

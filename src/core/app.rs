@@ -181,4 +181,9 @@ fn paint_node(node_id: NodeId, ctx: &mut PaintCtx) {
     if clip_bounds.is_some() {
         ctx.scene.end_clip();
     }
+
+    // Paint overlay elements (e.g., scrollbars) after children
+    if let Some(node) = ctx.tree.node(node_id) {
+        node.widget.paint_overlay(ctx, abs_rect);
+    }
 }

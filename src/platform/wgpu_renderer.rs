@@ -53,6 +53,8 @@ pub struct WgpuRenderer {
     text_engine: GlyphonTextEngine,
     width: u32,
     height: u32,
+    physical_width: u32,
+    physical_height: u32,
     scale_factor: f32,
     scissor_stack: Vec<(u32, u32, u32, u32)>,
     active_scissor: (u32, u32, u32, u32),
@@ -151,6 +153,8 @@ impl WgpuRenderer {
             text_engine,
             width: logical_width,
             height: logical_height,
+            physical_width,
+            physical_height,
             scale_factor,
             scissor_stack: Vec::new(),
             active_scissor: (0, 0, physical_width, physical_height),
@@ -235,8 +239,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     pub fn resize(&mut self, physical_width: u32, physical_height: u32) {
-        // RFC-HAL-030: width/height are PHYSICAL pixels from OS
-        // Derive logical size for NDC conversion
+        // RFC-HAL-030: Store both physical and logical dimensions
+        self.physical_width = physical_width;
+        self.physical_height = physical_height;
         self.width = (physical_width as f32 / self.scale_factor).round() as u32;
         self.height = (physical_height as f32 / self.scale_factor).round() as u32;
 
@@ -350,10 +355,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             });
 
             // Set initial scissor to full viewport (in PHYSICAL pixels)
-            let physical_width = (self.width as f32 * self.scale_factor).round() as u32;
-            let physical_height = (self.height as f32 * self.scale_factor).round() as u32;
-            render_pass.set_scissor_rect(0, 0, physical_width, physical_height);
-            self.active_scissor = (0, 0, physical_width, physical_height);
+            // Use stored physical dimensions to avoid rounding mismatches
+            render_pass.set_scissor_rect(0, 0, self.physical_width, self.physical_height);
+            self.active_scissor = (0, 0, self.physical_width, self.physical_height);
 
             // Process and render scene nodes with scissor support
             render_pass.set_pipeline(&self.rect_pipeline);
