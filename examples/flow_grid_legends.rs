@@ -1,4 +1,4 @@
-// FlowGrid Legends - Demonstrates Legend widget composability
+// FlowGrid Legends - Demonstrates fieldset-style Legend widget
 // Tests Legend widgets containing FlowGrids and nested Legends
 
 use halcyon::core::event::Event as HalcyonEvent;
@@ -21,7 +21,7 @@ fn main() {
     let event_loop = create_event_loop();
     let window_obj = Window::new(
         &event_loop,
-        "FlowGrid Legends - Groupbox Composability",
+        "FlowGrid Legends - Fieldset Composability",
         WINDOW_WIDTH as u32,
         WINDOW_HEIGHT as u32,
     );
@@ -44,9 +44,9 @@ fn main() {
     let mut last_cursor_pos = (0.0, 0.0);
 
     println!("=== FlowGrid Legends ===");
-    println!("Demonstrates Legend widget composability:");
+    println!("Demonstrates fieldset-style Legend widget:");
     println!("1. Simple Legend with FlowGrid");
-    println!("2. Legend with two FlowGrids side-by-side");
+    println!("2. Two Legends side-by-side");
     println!("3. Nested Legends");
     println!("Resize window to see responsive behavior");
     println!("=========================");
@@ -163,7 +163,7 @@ fn build_legends() -> WidgetTree {
     build_section1(&mut tree, main_column);
 
     // ========================================================================
-    // SECTION 2: Legend containing two FlowGrids side-by-side
+    // SECTION 2: Two Legends side-by-side
     // ========================================================================
     build_section2(&mut tree, main_column);
 
@@ -194,22 +194,15 @@ fn build_legends() -> WidgetTree {
 }
 
 fn build_section1(tree: &mut WidgetTree, parent: NodeId) {
-    // Create Legend placeholder first
-    let legend = tree.add_child(parent, Box::new(Legend::new(NodeId(0), NodeId(0))), None, 0);
-
-    // Create header label as child of legend
-    let header_label = tree.add_child(
-        legend,
-        Box::new(
-            Label::new("Section 1 - Simple Grid")
-                .with_size(16.0)
-                .with_color(Color::WHITE),
-        ),
+    // Create Legend placeholder
+    let legend = tree.add_child(
+        parent,
+        Box::new(Legend::new(NodeId(0), "Section 1 - Simple Grid")),
         None,
         0,
     );
 
-    // Create FlowGrid content as child of legend
+    // Create FlowGrid content
     let flow_grid = tree.add_child(
         legend,
         Box::new(FlowGrid::new(120.0).with_spacing(8.0)),
@@ -221,42 +214,25 @@ fn build_section1(tree: &mut WidgetTree, parent: NodeId) {
         add_grid_item(tree, flow_grid, &format!("Item {}", i), i);
     }
 
-    // Update Legend with correct header and content
+    // Update Legend with correct content
     let (temp, _, _) = tree.take_widget(legend).unwrap();
     drop(temp);
     tree.restore_widget(
         legend,
         Box::new(
-            Legend::new(header_label, flow_grid)
+            Legend::new(flow_grid, "Section 1 - Simple Grid")
                 .with_padding(12.0)
                 .with_background(Color::from_hex(0x2a2a2a))
-                .with_border(Color::from_hex(0x444444), 1.0)
-                .with_radius(6.0)
-                .with_spacing(8.0),
+                .with_border(1.0, Color::from_hex(0x444444)),
         ),
         RectF::zero(),
     );
 }
 
 fn build_section2(tree: &mut WidgetTree, parent: NodeId) {
-    // Create Legend placeholder first
-    let legend = tree.add_child(parent, Box::new(Legend::new(NodeId(0), NodeId(0))), None, 0);
-
-    // Create header label as child of legend
-    let header_label = tree.add_child(
-        legend,
-        Box::new(
-            Label::new("Section 2 - Two Grids")
-                .with_size(16.0)
-                .with_color(Color::WHITE),
-        ),
-        None,
-        0,
-    );
-
-    // Create horizontal Flex for two grids side by side
-    let h_flex = tree.add_child(
-        legend,
+    // Horizontal row for two legends side by side
+    let h_row = tree.add_child(
+        parent,
         Box::new(
             Flex::row()
                 .with_wrap()
@@ -267,20 +243,11 @@ fn build_section2(tree: &mut WidgetTree, parent: NodeId) {
         0,
     );
 
-    // FlowGrid A container
-    let container_a = tree.add_child(
-        h_flex,
-        Box::new(
-            Container::new(NodeId(0), 8.0)
-                .with_background(Color::from_hex(0x2a3a2a))
-                .with_radius(4.0),
-        ),
-        None,
-        0,
-    );
+    // Legend A
+    let legend_a = tree.add_child(h_row, Box::new(Legend::new(NodeId(0), "Grid A")), None, 0);
 
     let grid_a = tree.add_child(
-        container_a,
+        legend_a,
         Box::new(FlowGrid::new(80.0).with_spacing(4.0)),
         None,
         0,
@@ -290,21 +257,22 @@ fn build_section2(tree: &mut WidgetTree, parent: NodeId) {
         add_grid_item(tree, grid_a, &format!("A{}", i), 100 + i);
     }
 
-    // Update container_a with correct child
-    let (temp, _, _) = tree.take_widget(container_a).unwrap();
+    // Update Legend A
+    let (temp, _, _) = tree.take_widget(legend_a).unwrap();
     drop(temp);
     tree.restore_widget(
-        container_a,
+        legend_a,
         Box::new(
-            Container::new(grid_a, 8.0)
+            Legend::new(grid_a, "Grid A")
+                .with_padding(8.0)
                 .with_background(Color::from_hex(0x2a3a2a))
-                .with_radius(4.0),
+                .with_border(1.0, Color::from_hex(0x4a6a4a)),
         ),
         RectF::zero(),
     );
 
     tree.set_flex(
-        container_a,
+        legend_a,
         FlexParams {
             grow: 1.0,
             shrink: 1.0,
@@ -312,20 +280,11 @@ fn build_section2(tree: &mut WidgetTree, parent: NodeId) {
         },
     );
 
-    // FlowGrid B container
-    let container_b = tree.add_child(
-        h_flex,
-        Box::new(
-            Container::new(NodeId(0), 8.0)
-                .with_background(Color::from_hex(0x3a2a2a))
-                .with_radius(4.0),
-        ),
-        None,
-        0,
-    );
+    // Legend B
+    let legend_b = tree.add_child(h_row, Box::new(Legend::new(NodeId(0), "Grid B")), None, 0);
 
     let grid_b = tree.add_child(
-        container_b,
+        legend_b,
         Box::new(FlowGrid::new(80.0).with_spacing(4.0)),
         None,
         0,
@@ -335,57 +294,35 @@ fn build_section2(tree: &mut WidgetTree, parent: NodeId) {
         add_grid_item(tree, grid_b, &format!("B{}", i), 100 + i);
     }
 
-    // Update container_b with correct child
-    let (temp, _, _) = tree.take_widget(container_b).unwrap();
+    // Update Legend B
+    let (temp, _, _) = tree.take_widget(legend_b).unwrap();
     drop(temp);
     tree.restore_widget(
-        container_b,
+        legend_b,
         Box::new(
-            Container::new(grid_b, 8.0)
+            Legend::new(grid_b, "Grid B")
+                .with_padding(8.0)
                 .with_background(Color::from_hex(0x3a2a2a))
-                .with_radius(4.0),
+                .with_border(1.0, Color::from_hex(0x6a4a4a)),
         ),
         RectF::zero(),
     );
 
     tree.set_flex(
-        container_b,
+        legend_b,
         FlexParams {
             grow: 1.0,
             shrink: 1.0,
             basis: 200.0,
         },
     );
-
-    // Update Legend with correct header and content
-    let (temp, _, _) = tree.take_widget(legend).unwrap();
-    drop(temp);
-    tree.restore_widget(
-        legend,
-        Box::new(
-            Legend::new(header_label, h_flex)
-                .with_padding(12.0)
-                .with_background(Color::from_hex(0x252525))
-                .with_border(Color::from_hex(0x555555), 1.0)
-                .with_radius(6.0)
-                .with_spacing(8.0),
-        ),
-        RectF::zero(),
-    );
 }
 
 fn build_section3(tree: &mut WidgetTree, parent: NodeId) {
-    // Create outer Legend placeholder first
-    let outer_legend = tree.add_child(parent, Box::new(Legend::new(NodeId(0), NodeId(0))), None, 0);
-
-    // Create header label as child of outer legend
-    let header_label = tree.add_child(
-        outer_legend,
-        Box::new(
-            Label::new("Section 3 - Nested")
-                .with_size(16.0)
-                .with_color(Color::WHITE),
-        ),
+    // Outer Legend placeholder
+    let outer_legend = tree.add_child(
+        parent,
+        Box::new(Legend::new(NodeId(0), "Section 3 - Nested")),
         None,
         0,
     );
@@ -401,18 +338,7 @@ fn build_section3(tree: &mut WidgetTree, parent: NodeId) {
     // Inner Legend A
     let inner_legend_a = tree.add_child(
         v_stack,
-        Box::new(Legend::new(NodeId(0), NodeId(0))),
-        None,
-        0,
-    );
-
-    let inner_header_a = tree.add_child(
-        inner_legend_a,
-        Box::new(
-            Label::new("Inner Legend A")
-                .with_size(14.0)
-                .with_color(Color::from_hex(0xcccccc)),
-        ),
+        Box::new(Legend::new(NodeId(0), "Inner Legend A")),
         None,
         0,
     );
@@ -428,18 +354,16 @@ fn build_section3(tree: &mut WidgetTree, parent: NodeId) {
         add_grid_item(tree, inner_grid_a, &format!("{}", i), 200 + i);
     }
 
-    // Update inner legend A
+    // Update Inner Legend A
     let (temp, _, _) = tree.take_widget(inner_legend_a).unwrap();
     drop(temp);
     tree.restore_widget(
         inner_legend_a,
         Box::new(
-            Legend::new(inner_header_a, inner_grid_a)
+            Legend::new(inner_grid_a, "Inner Legend A")
                 .with_padding(8.0)
                 .with_background(Color::from_hex(0x2a2a3a))
-                .with_border(Color::from_hex(0x4444aa), 1.0)
-                .with_radius(4.0)
-                .with_spacing(6.0),
+                .with_border(1.0, Color::from_hex(0x4a4aaa)),
         ),
         RectF::zero(),
     );
@@ -447,18 +371,7 @@ fn build_section3(tree: &mut WidgetTree, parent: NodeId) {
     // Inner Legend B
     let inner_legend_b = tree.add_child(
         v_stack,
-        Box::new(Legend::new(NodeId(0), NodeId(0))),
-        None,
-        0,
-    );
-
-    let inner_header_b = tree.add_child(
-        inner_legend_b,
-        Box::new(
-            Label::new("Inner Legend B")
-                .with_size(14.0)
-                .with_color(Color::from_hex(0xcccccc)),
-        ),
+        Box::new(Legend::new(NodeId(0), "Inner Legend B")),
         None,
         0,
     );
@@ -474,34 +387,30 @@ fn build_section3(tree: &mut WidgetTree, parent: NodeId) {
         add_grid_item(tree, inner_grid_b, &format!("{}", i), 200 + i);
     }
 
-    // Update inner legend B
+    // Update Inner Legend B
     let (temp, _, _) = tree.take_widget(inner_legend_b).unwrap();
     drop(temp);
     tree.restore_widget(
         inner_legend_b,
         Box::new(
-            Legend::new(inner_header_b, inner_grid_b)
+            Legend::new(inner_grid_b, "Inner Legend B")
                 .with_padding(8.0)
                 .with_background(Color::from_hex(0x3a2a3a))
-                .with_border(Color::from_hex(0xaa44aa), 1.0)
-                .with_radius(4.0)
-                .with_spacing(6.0),
+                .with_border(1.0, Color::from_hex(0xaa4aaa)),
         ),
         RectF::zero(),
     );
 
-    // Update outer Legend with correct header and content
+    // Update outer Legend
     let (temp, _, _) = tree.take_widget(outer_legend).unwrap();
     drop(temp);
     tree.restore_widget(
         outer_legend,
         Box::new(
-            Legend::new(header_label, v_stack)
+            Legend::new(v_stack, "Section 3 - Nested")
                 .with_padding(12.0)
                 .with_background(Color::from_hex(0x222222))
-                .with_border(Color::from_hex(0x666666), 2.0)
-                .with_radius(8.0)
-                .with_spacing(8.0),
+                .with_border(2.0, Color::from_hex(0x666666)),
         ),
         RectF::zero(),
     );

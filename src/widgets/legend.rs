@@ -1,42 +1,44 @@
-// Legend Widget - Group box with header strip and content
+// Legend Widget - Fieldset-style group box with inline caption
 
-use crate::core::layout::{
-    Borders, Constraints, CornerRadius, Margins, Padding, compute_box_model, shrink_constraints,
-};
+use crate::core::layout::{Constraints, Padding};
 use crate::core::scene::Color;
 use crate::core::widget::{LayoutCtx, PaintCtx, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
 
-/// Legend widget - a group box with header and content
+/// Legend widget - fieldset-style container with inline caption
 ///
-/// Legend lays out two children vertically (header on top, content below)
-/// and draws a unified background + border around both.
+/// Legend wraps a single content child and displays a caption text
+/// inline with the top border (like HTML fieldset/legend).
 pub struct Legend {
     id: WidgetId,
-    pub header: NodeId,
     pub content: NodeId,
+    pub label: String,
     pub padding: Padding,
+    pub border_thickness: f32,
+    pub border_color: Color,
     pub background: Option<Color>,
-    pub border_color: Option<Color>,
-    pub border_width: f32,
-    pub radius: CornerRadius,
-    pub spacing: f32,
+    pub label_margin_left: f32,
+    pub label_gap: f32,
+    pub label_size: f32,
+    pub label_color: Color,
 }
 
 impl Legend {
-    pub fn new(header: NodeId, content: NodeId) -> Self {
+    pub fn new(content: NodeId, label: impl Into<String>) -> Self {
         Self {
             id: WidgetId::new(),
-            header,
             content,
+            label: label.into(),
             padding: Padding::all(8.0),
+            border_thickness: 1.0,
+            border_color: Color::from_hex(0xcccccc),
             background: None,
-            border_color: None,
-            border_width: 0.0,
-            radius: CornerRadius::zero(),
-            spacing: 8.0,
+            label_margin_left: 8.0,
+            label_gap: 6.0,
+            label_size: 14.0,
+            label_color: Color::WHITE,
         }
     }
 
@@ -45,24 +47,29 @@ impl Legend {
         self
     }
 
+    pub fn with_edge_padding(mut self, padding: Padding) -> Self {
+        self.padding = padding;
+        self
+    }
+
+    pub fn with_border(mut self, thickness: f32, color: Color) -> Self {
+        self.border_thickness = thickness;
+        self.border_color = color;
+        self
+    }
+
     pub fn with_background(mut self, color: Color) -> Self {
         self.background = Some(color);
         self
     }
 
-    pub fn with_border(mut self, color: Color, thickness: f32) -> Self {
-        self.border_color = Some(color);
-        self.border_width = thickness;
+    pub fn with_label_color(mut self, color: Color) -> Self {
+        self.label_color = color;
         self
     }
 
-    pub fn with_radius(mut self, radius: f32) -> Self {
-        self.radius = CornerRadius::all(radius);
-        self
-    }
-
-    pub fn with_spacing(mut self, spacing: f32) -> Self {
-        self.spacing = spacing;
+    pub fn with_label_size(mut self, size: f32) -> Self {
+        self.label_size = size;
         self
     }
 }
@@ -74,109 +81,106 @@ impl Widget for Legend {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> Size {
-        // Build borders struct
-        let borders = if self.border_width > 0.0 {
-            Borders::uniform(
-                self.border_width,
-                self.border_color.unwrap_or(Color::TRANSPARENT),
-            )
-        } else {
-            Borders::none()
-        };
+        // 1. Derive inner constraints (like Container)
+        let inner_constraints = Constraints::new(
+            0.0,
+            (constraints.max_width - self.padding.left - self.padding.right).max(0.0),
+            0.0,
+            (constraints.max_height - self.padding.top - self.padding.bottom).max(0.0),
+        );
 
-        // Compute available space for content
-        let content_constraints =
-            shrink_constraints(constraints, Margins::zero(), borders, self.padding);
-
-        // Layout header with full width available
-        let header_size = if let Some((mut header_widget, header_children, _)) =
-            ctx.tree.take_widget(self.header)
-        {
-            let size = header_widget.layout(ctx, content_constraints, &header_children);
-            // Position header at top of content area
-            let header_rect = RectF::new(
-                self.padding.left + borders.width.left,
-                self.padding.top + borders.width.top,
-                size.width,
-                size.height,
-            );
-            ctx.tree
-                .restore_widget(self.header, header_widget, header_rect);
-            size
-        } else {
-            Size::zero()
-        };
-
-        // Layout content below header
-        let content_size = if let Some((mut content_widget, content_children, _)) =
+        // 2. Layout content
+        let child_size = if let Some((mut content_widget, content_children, _)) =
             ctx.tree.take_widget(self.content)
         {
-            let size = content_widget.layout(ctx, content_constraints, &content_children);
-            // Position content below header with spacing
-            let content_rect = RectF::new(
-                self.padding.left + borders.width.left,
-                self.padding.top + borders.width.top + header_size.height + self.spacing,
-                size.width,
-                size.height,
-            );
+            let size = content_widget.layout(ctx, inner_constraints, &content_children);
+
+            // 3. Position content inside legend
+            let content_rect =
+                RectF::new(self.padding.left, self.padding.top, size.width, size.height);
             ctx.tree
                 .restore_widget(self.content, content_widget, content_rect);
+
             size
         } else {
             Size::zero()
         };
 
-        // Compute final size
-        let inner_width = header_size.width.max(content_size.width);
-        let inner_height = header_size.height + self.spacing + content_size.height;
+        // 4. Legend size = child size + padding
+        let size = Size::new(
+            child_size.width + self.padding.left + self.padding.right,
+            child_size.height + self.padding.top + self.padding.bottom,
+        );
 
-        let inner_size = Size::new(inner_width, inner_height);
-        let box_model = compute_box_model(inner_size, Margins::zero(), borders, self.padding);
-
-        constraints.constrain(box_model.size)
+        constraints.constrain(size)
     }
 
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
-        let radius = self.radius.uniform();
-
-        // Draw border first (as outer rect)
-        if self.border_width > 0.0 {
-            if let Some(border_color) = self.border_color {
-                if radius > 0.0 {
-                    ctx.scene.push_rounded_rect(rect, border_color, radius, 1);
-                } else {
-                    ctx.scene.push_rect(rect, border_color, 1);
-                }
-
-                // Draw background on top of border to create border effect
-                if let Some(bg_color) = self.background {
-                    let inner_rect = RectF::new(
-                        rect.x + self.border_width,
-                        rect.y + self.border_width,
-                        rect.width - self.border_width * 2.0,
-                        rect.height - self.border_width * 2.0,
-                    );
-                    let inner_radius = (radius - self.border_width).max(0.0);
-                    if inner_radius > 0.0 {
-                        ctx.scene
-                            .push_rounded_rect(inner_rect, bg_color, inner_radius, 2);
-                    } else {
-                        ctx.scene.push_rect(inner_rect, bg_color, 2);
-                    }
-                }
-            }
-        } else {
-            // No border, just draw background
-            if let Some(bg_color) = self.background {
-                if radius > 0.0 {
-                    ctx.scene.push_rounded_rect(rect, bg_color, radius, 1);
-                } else {
-                    ctx.scene.push_rect(rect, bg_color, 1);
-                }
-            }
+        // 1. Draw background if present
+        if let Some(bg_color) = self.background {
+            ctx.scene.push_rect(rect, bg_color, 1);
         }
 
-        // Children are painted by traversal
+        // 2. Measure label text
+        let (label_width, _) = ctx.text_engine.measure(&self.label, self.label_size);
+        let metrics = ctx.text_engine.metrics(&self.label, self.label_size);
+        let label_height = metrics.line_height;
+
+        // 3. Compute label position
+        let label_x = rect.x + self.label_margin_left + self.label_gap;
+        let label_y = rect.y - label_height / 2.0 + self.border_thickness;
+
+        // 4. Draw border with gap for label
+        let bt = self.border_thickness;
+
+        // Left segment of top border
+        let left_end = rect.x + self.label_margin_left;
+        if left_end > rect.x {
+            ctx.scene.push_rect(
+                RectF::new(rect.x, rect.y, left_end - rect.x, bt),
+                self.border_color,
+                2,
+            );
+        }
+
+        // Right segment of top border (after label)
+        let right_start = label_x + label_width + self.label_gap;
+        let right_end = rect.x + rect.width;
+        if right_start < right_end {
+            ctx.scene.push_rect(
+                RectF::new(right_start, rect.y, right_end - right_start, bt),
+                self.border_color,
+                2,
+            );
+        }
+
+        // Bottom border
+        ctx.scene.push_rect(
+            RectF::new(rect.x, rect.y + rect.height - bt, rect.width, bt),
+            self.border_color,
+            2,
+        );
+
+        // Left border
+        ctx.scene.push_rect(
+            RectF::new(rect.x, rect.y, bt, rect.height),
+            self.border_color,
+            2,
+        );
+
+        // Right border
+        ctx.scene.push_rect(
+            RectF::new(rect.x + rect.width - bt, rect.y, bt, rect.height),
+            self.border_color,
+            2,
+        );
+
+        // 5. Draw label text
+        let run = ctx.text_engine.shape(&self.label, self.label_size);
+        ctx.text_engine
+            .draw(&run, label_x, label_y, self.label_color, ctx.scene);
+
+        // Children are painted by tree traversal
     }
 
     fn id(&self) -> WidgetId {
