@@ -24,6 +24,7 @@ pub mod prelude {
     pub use crate::widgets::flex::*;
     pub use crate::widgets::flow_grid::*;
     pub use crate::widgets::label::*;
+    pub use crate::widgets::legend::*;
     pub use crate::widgets::panel::*;
     pub use crate::widgets::row::*;
     pub use crate::widgets::scroll_area::*;

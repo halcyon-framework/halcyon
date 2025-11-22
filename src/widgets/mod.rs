@@ -6,6 +6,7 @@ pub mod divider;
 pub mod flex;
 pub mod flow_grid;
 pub mod label;
+pub mod legend;
 pub mod panel;
 pub mod row;
 pub mod scroll_area;
