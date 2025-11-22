@@ -82,6 +82,34 @@ impl<'a> LayoutCtx<'a> {
         let new_rect = RectF::new(old_rect.x, old_rect.y, size.width, size.height);
         self.tree.restore_widget(child_id, widget, new_rect);
     }
+
+    /// Re-layout a child with custom constraints
+    /// Used for Flex v2 pass 2: tight width, loose height so child can compute own height
+    /// This preserves x/y position from the old rect
+    pub fn relayout_child_with_constraints(
+        &mut self,
+        child_id: crate::core::widget_tree::NodeId,
+        constraints: Constraints,
+    ) {
+        // Get existing rect for position
+        let old_rect = match self.tree.get_rect(child_id) {
+            Some(r) => r,
+            None => return,
+        };
+
+        // Take widget out of tree
+        let (mut widget, children, _) = match self.tree.take_widget(child_id) {
+            Some(data) => data,
+            None => return,
+        };
+
+        // Re-layout with provided constraints
+        let size = widget.layout(self, constraints, &children);
+
+        // Restore widget with same x/y, new computed size
+        let new_rect = RectF::new(old_rect.x, old_rect.y, size.width, size.height);
+        self.tree.restore_widget(child_id, widget, new_rect);
+    }
 }
 
 /// Context provided during paint phase

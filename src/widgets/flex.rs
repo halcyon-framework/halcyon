@@ -302,10 +302,12 @@ impl Flex {
             cursor += it.final_main + gap;
         }
 
-        // Second layout pass: re-layout children with tight constraints matching their final rect sizes
+        // Second layout pass: re-layout children with tight width, loose height
+        // This allows children with fixed height (e.g., Container.with_height(50)) to compute their own height
         for it in &items {
             if let Some(rect) = ctx.tree.get_rect(it.node) {
-                ctx.relayout_child_with_size(it.node, Size::new(rect.width, rect.height));
+                let constraints = Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY);
+                ctx.relayout_child_with_constraints(it.node, constraints);
             }
         }
 
@@ -590,11 +592,13 @@ impl Flex {
             }
         }
 
-        // Second layout pass: re-layout children with tight constraints matching their final rect sizes
+        // Second layout pass: re-layout children with tight width, loose height
+        // This allows children with fixed height (e.g., Container.with_height(50)) to compute their own height
         for line in &lines {
             for it in &line.items {
                 if let Some(rect) = ctx.tree.get_rect(it.node) {
-                    ctx.relayout_child_with_size(it.node, Size::new(rect.width, rect.height));
+                    let constraints = Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY);
+                    ctx.relayout_child_with_constraints(it.node, constraints);
                 }
             }
         }
