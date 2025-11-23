@@ -11,3 +11,4 @@ pub mod panel;
 pub mod row;
 pub mod scroll_area;
 pub mod spacer;
+pub mod text_block;

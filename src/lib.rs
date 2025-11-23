@@ -9,6 +9,7 @@ pub mod prelude {
     pub use crate::core::layout::*;
     pub use crate::core::scene::*;
     pub use crate::core::text_engine::*;
+    pub use crate::core::text_linebreaker::*;
     pub use crate::core::theme::*;
     pub use crate::core::widget::*;
     pub use crate::core::widget_tree::*;
@@ -29,4 +30,5 @@ pub mod prelude {
     pub use crate::widgets::row::*;
     pub use crate::widgets::scroll_area::*;
     pub use crate::widgets::spacer::*;
+    pub use crate::widgets::text_block::*;
 }

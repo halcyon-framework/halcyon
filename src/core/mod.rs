@@ -4,6 +4,7 @@ pub mod event_router;
 pub mod layout;
 pub mod scene;
 pub mod text_engine;
+pub mod text_linebreaker;
 pub mod theme;
 pub mod widget;
 pub mod widget_tree;
