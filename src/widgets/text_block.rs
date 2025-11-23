@@ -20,7 +20,7 @@ pub struct TextBlock {
     // Internal cache
     lines: Vec<LineModel>,
     cached_width: f32,
-    cache_valid: bool,
+    cached_size: Size,
 }
 
 impl TextBlock {
@@ -34,13 +34,13 @@ impl TextBlock {
             wrap: true,
             lines: Vec::new(),
             cached_width: -1.0,
-            cache_valid: false,
+            cached_size: Size::zero(),
         }
     }
 
     pub fn with_size(mut self, size: f32) -> Self {
         self.font_size = size;
-        self.cache_valid = false;
+        self.invalidate_cache();
         self
     }
 
@@ -56,14 +56,14 @@ impl TextBlock {
 
     pub fn with_wrap(mut self, wrap: bool) -> Self {
         self.wrap = wrap;
-        self.cache_valid = false;
+        self.invalidate_cache();
         self
     }
 
     /// Set the text content
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.text = text.into();
-        self.cache_valid = false;
+        self.invalidate_cache();
     }
 
     /// Get the text content
@@ -73,73 +73,48 @@ impl TextBlock {
 
     /// Invalidate cache (call after external changes)
     pub fn invalidate(&mut self) {
-        self.cache_valid = false;
+        self.invalidate_cache();
     }
-}
 
-impl Widget for TextBlock {
-    fn layout(
-        &mut self,
-        ctx: &mut LayoutCtx,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> Size {
-        let max_width = constraints.max_width;
+    /// Internal cache invalidation
+    fn invalidate_cache(&mut self) {
+        self.cached_width = -1.0;
+        self.lines.clear();
+        self.cached_size = Size::zero();
+    }
 
-        // Check if we need to recompute lines
-        let needs_recompute =
-            !self.cache_valid || (self.wrap && (self.cached_width - max_width).abs() > 0.001);
+    /// Measure and cache text layout
+    /// All line-breaking and shaping happens here
+    fn measure(&mut self, ctx: &mut LayoutCtx, constraints: Constraints) {
+        let max_width = if self.wrap {
+            constraints.max_width
+        } else {
+            f32::INFINITY
+        };
 
-        if needs_recompute {
-            if self.wrap {
-                // Wrap mode: break lines at max_width
-                self.lines = LineBreaker::break_lines(
-                    &self.text,
-                    max_width,
-                    self.font_size,
-                    ctx.text_engine,
-                );
-                self.cached_width = max_width;
-            } else {
-                // No wrap: single line (or split by newlines only)
-                self.lines = Vec::new();
-                let metrics = ctx.text_engine.metrics(&self.text, self.font_size);
-
-                // Still split by newlines for non-wrap mode
-                let mut start = 0;
-                for (i, c) in self.text.char_indices() {
-                    if c == '\n' {
-                        let line_text = &self.text[start..i];
-                        let run = ctx.text_engine.shape(line_text, self.font_size);
-                        let width = run.width;
-                        self.lines.push(LineModel {
-                            start,
-                            end: i,
-                            run,
-                            width,
-                            line_height: metrics.line_height,
-                        });
-                        start = i + 1;
-                    }
-                }
-                // Final line
-                let line_text = &self.text[start..];
-                let run = ctx.text_engine.shape(line_text, self.font_size);
-                let width = run.width;
-                self.lines.push(LineModel {
-                    start,
-                    end: self.text.len(),
-                    run,
-                    width,
-                    line_height: metrics.line_height,
-                });
-
-                self.cached_width = f32::INFINITY;
-            }
-            self.cache_valid = true;
+        // Check if we need to recompute
+        if self.cached_width >= 0.0 && (self.cached_width - max_width).abs() < 0.001 {
+            return; // Cache is valid
         }
 
-        // Compute size from lines
+        // Clear and recompute
+        self.lines.clear();
+
+        if self.wrap {
+            // Wrap mode: use LineBreaker
+            self.lines =
+                LineBreaker::break_lines(&self.text, max_width, self.font_size, ctx.text_engine);
+        } else {
+            // No wrap: split by newlines only, use LineBreaker with INFINITY width
+            self.lines = LineBreaker::break_lines(
+                &self.text,
+                f32::INFINITY,
+                self.font_size,
+                ctx.text_engine,
+            );
+        }
+
+        // Compute and cache size
         let width = self
             .lines
             .iter()
@@ -151,7 +126,20 @@ impl Widget for TextBlock {
         let final_width = width.clamp(constraints.min_width, constraints.max_width);
         let final_height = height.clamp(constraints.min_height, constraints.max_height);
 
-        Size::new(final_width, final_height)
+        self.cached_size = Size::new(final_width, final_height);
+        self.cached_width = max_width;
+    }
+}
+
+impl Widget for TextBlock {
+    fn layout(
+        &mut self,
+        ctx: &mut LayoutCtx,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> Size {
+        self.measure(ctx, constraints);
+        self.cached_size
     }
 
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
