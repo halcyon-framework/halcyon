@@ -1,6 +1,6 @@
 // RFC-HAL-031: Multi-line Text Layout - LineBreaker
 
-use crate::core::text_engine::{GlyphRun, TextEngine, TextMetrics};
+use crate::core::text_engine::{GlyphRun, TextEngine};
 
 /// A single line of text with layout information
 #[derive(Debug, Clone)]
@@ -41,6 +41,8 @@ impl LineBreaker {
     /// 2. For each paragraph, split into tokens (words + whitespace)
     /// 3. Greedy packing: add tokens until width exceeds max_width
     /// 4. If single token > max_width, break by characters
+    ///
+    /// Each line gets its own metrics from the shaped run.
     pub fn break_lines(
         text: &str,
         max_width: f32,
@@ -48,11 +50,11 @@ impl LineBreaker {
         text_engine: &mut dyn TextEngine,
     ) -> Vec<LineModel> {
         let mut lines = Vec::new();
-        let metrics = text_engine.metrics(text, font_size);
 
         // Handle empty text
         if text.is_empty() {
             let run = text_engine.shape("", font_size);
+            let metrics = text_engine.metrics("", font_size);
             lines.push(LineModel {
                 start: 0,
                 end: 0,
@@ -75,7 +77,6 @@ impl LineBreaker {
                     max_width,
                     font_size,
                     text_engine,
-                    &metrics,
                     &mut lines,
                 );
                 paragraph_start = i + 1;
@@ -91,7 +92,6 @@ impl LineBreaker {
                 max_width,
                 font_size,
                 text_engine,
-                &metrics,
                 &mut lines,
             );
         }
@@ -106,7 +106,6 @@ impl LineBreaker {
         max_width: f32,
         font_size: f32,
         text_engine: &mut dyn TextEngine,
-        metrics: &TextMetrics,
         lines: &mut Vec<LineModel>,
     ) {
         let paragraph = &text[para_start..para_end];
@@ -114,6 +113,7 @@ impl LineBreaker {
         // Handle empty paragraph
         if paragraph.is_empty() {
             let run = text_engine.shape("", font_size);
+            let metrics = text_engine.metrics("", font_size);
             lines.push(LineModel {
                 start: para_start,
                 end: para_end,
@@ -136,10 +136,11 @@ impl LineBreaker {
 
             // Check if adding this token would exceed max_width
             if !line_tokens.is_empty() && line_width + token_width > max_width {
-                // Emit current line
+                // Emit current line with per-line metrics
                 let line_text: String = line_tokens.concat();
                 let line_end = line_start + line_text.len();
                 let run = text_engine.shape(&line_text, font_size);
+                let metrics = text_engine.metrics(&line_text, font_size);
                 let width = run.width;
 
                 lines.push(LineModel {
@@ -164,7 +165,6 @@ impl LineBreaker {
                     max_width,
                     font_size,
                     text_engine,
-                    metrics,
                     lines,
                 );
                 line_start += token.len();
@@ -175,10 +175,11 @@ impl LineBreaker {
             line_width += token_width;
         }
 
-        // Emit remaining tokens
+        // Emit remaining tokens with per-line metrics
         if !line_tokens.is_empty() {
             let line_text: String = line_tokens.concat();
             let run = text_engine.shape(&line_text, font_size);
+            let metrics = text_engine.metrics(&line_text, font_size);
             let width = run.width;
 
             lines.push(LineModel {
@@ -198,7 +199,6 @@ impl LineBreaker {
         max_width: f32,
         font_size: f32,
         text_engine: &mut dyn TextEngine,
-        metrics: &TextMetrics,
         lines: &mut Vec<LineModel>,
     ) {
         // Break by characters
@@ -211,8 +211,9 @@ impl LineBreaker {
             let char_width = text_engine.measure(char_str, font_size).0;
 
             if !current_chars.is_empty() && current_width + char_width > max_width {
-                // Emit current characters
+                // Emit current characters with per-line metrics
                 let run = text_engine.shape(&current_chars, font_size);
+                let metrics = text_engine.metrics(&current_chars, font_size);
                 let width = run.width;
 
                 lines.push(LineModel {
@@ -232,9 +233,10 @@ impl LineBreaker {
             current_width += char_width;
         }
 
-        // Emit remaining characters
+        // Emit remaining characters with per-line metrics
         if !current_chars.is_empty() {
             let run = text_engine.shape(&current_chars, font_size);
+            let metrics = text_engine.metrics(&current_chars, font_size);
             let width = run.width;
 
             lines.push(LineModel {

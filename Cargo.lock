@@ -633,6 +633,7 @@ dependencies = [
  "pollster",
  "tracing",
  "tracing-subscriber",
+ "ttf-parser 0.25.1",
  "wgpu",
  "winit",
 ]

@@ -1,92 +1,176 @@
 use crate::core::scene::{Color, SceneBuilder};
 use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
 use crate::utils::math::Point;
-use glyphon::{Attrs, Buffer, FontSystem, Metrics, Shaping, SwashCache};
+use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+
+/// Key for shape cache lookups
+#[derive(Clone)]
+struct ShapeKey {
+    text: String,
+    font_size_bits: u32, // f32 bits for exact comparison
+}
+
+impl PartialEq for ShapeKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text && self.font_size_bits == other.font_size_bits
+    }
+}
+
+impl Eq for ShapeKey {}
+
+impl Hash for ShapeKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.text.hash(state);
+        self.font_size_bits.hash(state);
+    }
+}
+
+impl ShapeKey {
+    fn new(text: &str, font_size: f32) -> Self {
+        Self {
+            text: text.to_string(),
+            font_size_bits: font_size.to_bits(),
+        }
+    }
+}
+
+/// Cached shaping result
+struct ShapeCacheEntry {
+    run: GlyphRun,
+    metrics: TextMetrics,
+}
 
 /// Glyphon-based text engine implementation
+/// All shaping and metric computation is cached by ShapeCache.
+/// measure() and metrics() are derived from the same shaping pipeline.
+/// draw() uses top-left origin; baseline may be introduced in future RFC.
 pub struct GlyphonTextEngine {
     font_system: FontSystem,
     swash_cache: SwashCache,
+    shape_cache: HashMap<ShapeKey, ShapeCacheEntry>,
+    /// Cached font metrics (ascent, descent, line_gap) per font_size
+    font_metrics_cache: HashMap<u32, TextMetrics>,
+    /// Cached raw font data for metric extraction
+    font_data: Option<Vec<u8>>,
 }
 
 impl GlyphonTextEngine {
     pub fn new() -> Self {
-        Self {
+        let mut engine = Self {
             font_system: FontSystem::new(),
             swash_cache: SwashCache::new(),
+            shape_cache: HashMap::new(),
+            font_metrics_cache: HashMap::new(),
+            font_data: None,
+        };
+        engine.load_font_data();
+        engine
+    }
+
+    /// Load raw font data for metric extraction
+    fn load_font_data(&mut self) {
+        let db = self.font_system.db();
+        if let Some(face_info) = db.faces().next() {
+            if let Some((source, _index)) = db.face_source(face_info.id) {
+                // Extract bytes from fontdb Source
+                use glyphon::fontdb::Source;
+                match source {
+                    Source::Binary(arc) => {
+                        self.font_data = Some(arc.as_ref().as_ref().to_vec());
+                    }
+                    Source::File(path) => {
+                        if let Ok(data) = std::fs::read(path) {
+                            self.font_data = Some(data);
+                        }
+                    }
+                    Source::SharedFile(path, _) => {
+                        if let Ok(data) = std::fs::read(path) {
+                            self.font_data = Some(data);
+                        }
+                    }
+                }
+            }
         }
     }
-}
 
-impl Default for GlyphonTextEngine {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+    /// Get real font metrics from TTF data
+    fn get_font_metrics(&mut self, font_size: f32) -> TextMetrics {
+        let size_bits = font_size.to_bits();
 
-impl TextEngine for GlyphonTextEngine {
-    fn measure(&mut self, text: &str, font_size: f32) -> (f32, f32) {
-        // RFC-HAL-006: Use actual font metrics for line height
-        let line_height = font_size * 1.2; // glyphon default line height ratio
-        let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_size, line_height));
-        buffer.set_text(
-            &mut self.font_system,
-            text,
-            &Attrs::new(),
-            Shaping::Advanced,
-        );
-        buffer.shape_until_scroll(&mut self.font_system, false);
+        if let Some(metrics) = self.font_metrics_cache.get(&size_bits) {
+            return *metrics;
+        }
 
-        // Calculate width from layout runs
-        let width = buffer
-            .layout_runs()
-            .map(|run| run.line_w)
-            .max_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
-            .unwrap_or(0.0);
+        // Try to extract real metrics from font data
+        let (ascent, descent, line_gap) = if let Some(ref font_data) = self.font_data {
+            if let Ok(face) = ttf_parser::Face::parse(font_data, 0) {
+                let units_per_em = face.units_per_em() as f32;
+                let scale = font_size / units_per_em;
 
-        // RFC-HAL-006: Height from actual line count and configured line height
-        let height = buffer.lines.len() as f32 * line_height;
+                let ascent = face.ascender() as f32 * scale;
+                let descent = (-face.descender() as f32) * scale; // descender is negative
+                let line_gap = face.line_gap() as f32 * scale;
 
-        (width, height)
-    }
+                (ascent, descent, line_gap)
+            } else {
+                // Fallback if parsing fails
+                Self::synthetic_metrics(font_size)
+            }
+        } else {
+            // Fallback if no font data
+            Self::synthetic_metrics(font_size)
+        };
 
-    fn metrics(&mut self, _text: &str, font_size: f32) -> TextMetrics {
-        // RFC-HAL-006: Deterministic metrics from font size
-        // glyphon uses font_size for ascent, line_height for total height
-        // Standard ratio: line_height = font_size * 1.2
-        let line_height = font_size * 1.2;
-        // Ascent is distance from baseline to top (approximately font_size * 0.8)
-        let ascent = font_size * 0.8;
-        // Descent is distance from baseline to bottom
-        let descent = line_height - ascent;
+        let line_height = ascent + descent + line_gap;
 
-        TextMetrics {
+        let metrics = TextMetrics {
             ascent,
             descent,
+            line_gap,
             line_height,
-        }
+        };
+
+        self.font_metrics_cache.insert(size_bits, metrics);
+        metrics
     }
 
-    fn shape(&mut self, text: &str, font_size: f32) -> GlyphRun {
-        // RFC-HAL-006: Use consistent line height
-        let line_height = font_size * 1.2;
+    /// Synthetic metrics fallback
+    fn synthetic_metrics(font_size: f32) -> (f32, f32, f32) {
+        let ascent = font_size * 0.8;
+        let descent = font_size * 0.2;
+        let line_gap = font_size * 0.2;
+        (ascent, descent, line_gap)
+    }
+
+    /// Internal shaping function - all shaping goes through here
+    fn shape_internal(&mut self, text: &str, font_size: f32) -> (GlyphRun, TextMetrics) {
+        let key = ShapeKey::new(text, font_size);
+
+        // Check cache first
+        if let Some(entry) = self.shape_cache.get(&key) {
+            return (entry.run.clone(), entry.metrics);
+        }
+
+        // Get real font metrics
+        let font_metrics = self.get_font_metrics(font_size);
+        let line_height = font_metrics.line_height;
+
+        // Create buffer and shape
         let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_size, line_height));
-        buffer.set_text(
-            &mut self.font_system,
-            text,
-            &Attrs::new(),
-            Shaping::Advanced,
-        );
+        let attrs = Attrs::new().family(Family::SansSerif);
+        buffer.set_text(&mut self.font_system, text, &attrs, Shaping::Advanced);
         buffer.shape_until_scroll(&mut self.font_system, false);
 
+        // Extract glyphs and compute dimensions
         let mut glyphs = Vec::new();
         let mut max_width = 0.0f32;
-        let mut total_height = 0.0f32;
+        let mut line_count = 0;
 
         for run in buffer.layout_runs() {
             max_width = max_width.max(run.line_w);
-            // RFC-HAL-006: Use configured line height, not magic number
-            total_height += line_height;
+            line_count += 1;
 
             for glyph in run.glyphs.iter() {
                 glyphs.push(Glyph {
@@ -98,20 +182,57 @@ impl TextEngine for GlyphonTextEngine {
             }
         }
 
-        GlyphRun {
+        // Ensure at least one line for empty text
+        if line_count == 0 {
+            line_count = 1;
+        }
+
+        let total_height = line_count as f32 * line_height;
+
+        let run = GlyphRun {
             glyphs,
             width: max_width,
             height: total_height,
             text: text.to_string(),
             font_size,
-        }
+        };
+
+        // Cache the result
+        let entry = ShapeCacheEntry {
+            run: run.clone(),
+            metrics: font_metrics,
+        };
+        self.shape_cache.insert(key, entry);
+
+        (run, font_metrics)
+    }
+}
+
+impl Default for GlyphonTextEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TextEngine for GlyphonTextEngine {
+    fn measure(&mut self, text: &str, font_size: f32) -> (f32, f32) {
+        let (run, _) = self.shape_internal(text, font_size);
+        (run.width, run.height)
+    }
+
+    fn metrics(&mut self, _text: &str, font_size: f32) -> TextMetrics {
+        // Get real font metrics (not text-dependent for basic metrics)
+        self.get_font_metrics(font_size)
+    }
+
+    fn shape(&mut self, text: &str, font_size: f32) -> GlyphRun {
+        let (run, _) = self.shape_internal(text, font_size);
+        run
     }
 
     fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, builder: &mut SceneBuilder) {
-        // For now, we'll use a simple text rendering approach
-        // The actual glyph-level rendering will be implemented when we extend the renderer
-
         // Push a text node to the scene builder
+        // Uses top-left origin as documented
         builder.push_text(Point::new(x, y), run.text.clone(), run.font_size, color, 0);
     }
 }

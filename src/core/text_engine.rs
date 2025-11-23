@@ -33,6 +33,7 @@ pub struct GlyphRun {
 pub struct TextMetrics {
     pub ascent: f32,
     pub descent: f32,
+    pub line_gap: f32,
     pub line_height: f32,
 }
 
