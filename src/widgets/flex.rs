@@ -486,22 +486,15 @@ impl Flex {
             line.items.iter().map(|it| it.final_main).sum::<f32>() + total_spacing
         }
 
-        let mut container_cross_total = 0.0;
         let num_lines = lines.len();
         let mut line_final_mains: Vec<f32> = Vec::with_capacity(num_lines);
 
-        for (i, line) in lines.iter_mut().enumerate() {
+        for line in lines.iter_mut() {
             let line_main = distribute_line(line, main_max_space, self.spacing);
             line_final_mains.push(line_main);
-
-            container_cross_total += line.cross_max;
-            if i + 1 < num_lines {
-                // vertical/horizontal gap between lines
-                container_cross_total += self.spacing;
-            }
         }
 
-        let cross_size_final = container_cross_total.min(cross_max_space);
+        // Note: cross_size_final will be computed after second pass with updated heights
 
         // ---------- 4) POSITION CHILDREN ----------
         let bm = compute_box_model(Size::zero(), margin, border, padding);
@@ -600,6 +593,121 @@ impl Flex {
                     let constraints = Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY);
                     ctx.relayout_child_with_constraints(it.node, constraints);
                 }
+            }
+        }
+
+        // ---------- 4.5) UPDATE LINE HEIGHTS AFTER SECOND PASS ----------
+        // Children may have changed height after relayout, so recompute line cross_max
+        // and update child positions accordingly
+        let mut updated_cross_total = 0.0;
+        let mut line_cross_heights: Vec<f32> = Vec::with_capacity(lines.len());
+
+        for line in &lines {
+            let mut line_cross_max = 0.0f32;
+            for it in &line.items {
+                if let Some(rect) = ctx.tree.get_rect(it.node) {
+                    let child_cross = cross_size(Size::new(rect.width, rect.height), self.axis);
+                    line_cross_max = line_cross_max.max(child_cross);
+                }
+            }
+            line_cross_heights.push(line_cross_max);
+            updated_cross_total += line_cross_max;
+        }
+
+        // Add spacing between lines
+        if lines.len() > 1 {
+            updated_cross_total += self.spacing * (lines.len() as f32 - 1.0);
+        }
+
+        let cross_size_final = updated_cross_total.min(cross_max_space);
+
+        // Re-position children with updated line heights
+        let mut cross_cursor = 0.0;
+        for (line_index, line) in lines.iter().enumerate() {
+            let line_cross = line_cross_heights[line_index];
+            let line_main_total = line_final_mains[line_index];
+
+            let space_left = if main_max_space.is_finite() {
+                (main_max_space - line_main_total).max(0.0)
+            } else {
+                0.0
+            };
+
+            let (mut main_cursor, gap) = match self.justify_content {
+                Justification::Start => (0.0, self.spacing),
+                Justification::End => (space_left, self.spacing),
+                Justification::Center => (space_left / 2.0, self.spacing),
+                Justification::SpaceBetween => {
+                    let gap = if line.items.len() > 1 {
+                        space_left / (line.items.len() as f32 - 1.0)
+                    } else {
+                        0.0
+                    };
+                    (0.0, gap)
+                }
+                Justification::SpaceAround => {
+                    let gap = if !line.items.is_empty() {
+                        space_left / line.items.len() as f32
+                    } else {
+                        0.0
+                    };
+                    (gap / 2.0, gap)
+                }
+                Justification::SpaceEvenly => {
+                    let gap = if !line.items.is_empty() {
+                        space_left / (line.items.len() as f32 + 1.0)
+                    } else {
+                        0.0
+                    };
+                    (gap, gap)
+                }
+            };
+
+            for (idx, it) in line.items.iter().enumerate() {
+                if let Some(old_rect) = ctx.tree.get_rect(it.node) {
+                    let item_cross = if self.align_items == Alignment::Stretch {
+                        line_cross
+                    } else {
+                        cross_size(Size::new(old_rect.width, old_rect.height), self.axis)
+                    };
+
+                    let origin_cross = match self.align_items {
+                        Alignment::Start => 0.0,
+                        Alignment::End => (line_cross - item_cross).max(0.0),
+                        Alignment::Center => ((line_cross - item_cross) / 2.0).max(0.0),
+                        Alignment::Stretch => 0.0,
+                    };
+
+                    let rect = match self.axis {
+                        Axis::Horizontal => RectF::new(
+                            content_offset_x + main_cursor,
+                            content_offset_y + cross_cursor + origin_cross,
+                            old_rect.width,
+                            item_cross,
+                        ),
+                        Axis::Vertical => RectF::new(
+                            content_offset_x + cross_cursor + origin_cross,
+                            content_offset_y + main_cursor,
+                            item_cross,
+                            old_rect.height,
+                        ),
+                    };
+
+                    ctx.set_child_rect(it.node, rect);
+
+                    main_cursor += match self.axis {
+                        Axis::Horizontal => old_rect.width,
+                        Axis::Vertical => old_rect.height,
+                    };
+                    if idx + 1 < line.items.len() {
+                        main_cursor += gap;
+                    }
+                }
+            }
+
+            cross_cursor += line_cross;
+            if line_index + 1 < lines.len() {
+                cross_cursor += self.spacing;
             }
         }
 

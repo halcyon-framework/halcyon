@@ -282,7 +282,87 @@ impl WidgetTree {
     /// Returns the deepest widget that contains the point, along with local coordinates
     pub fn hit_test(&self, x: f32, y: f32) -> Option<HitTestResult> {
         let root_id = self.root?;
-        self.hit_test_node(root_id, x, y)
+        let mut path: Vec<(NodeId, RectF)> = Vec::new();
+        let result = self.hit_test_node_with_path(root_id, x, y, &mut path);
+
+        // Log the hit path for debugging
+        if let Some(ref hit) = result {
+            println!("\nHIT @ ({:.1}, {:.1})", x, y);
+            for (node_id, rect) in &path {
+                if let Some(node) = self.node(*node_id) {
+                    let name = std::any::type_name_of_val(&*node.widget);
+                    let short_name = name.rsplit("::").next().unwrap_or(name);
+                    println!(
+                        "  {:?} [{}] rect=({:.1}, {:.1}, {:.1}, {:.1})",
+                        node_id, short_name, rect.x, rect.y, rect.width, rect.height
+                    );
+                }
+            }
+            println!("  -> HIT WidgetId({:?})", hit.widget_id.0);
+        }
+
+        result
+    }
+
+    /// Hit-test with path tracking for debugging
+    fn hit_test_node_with_path(
+        &self,
+        node_id: NodeId,
+        pointer_x: f32,
+        pointer_y: f32,
+        path: &mut Vec<(NodeId, RectF)>,
+    ) -> Option<HitTestResult> {
+        let node = self.node(node_id)?;
+        let abs_rect = node.abs_rect;
+
+        // Check if point is inside this node's absolute bounds
+        if pointer_x < abs_rect.x
+            || pointer_x >= abs_rect.x + abs_rect.width
+            || pointer_y < abs_rect.y
+            || pointer_y >= abs_rect.y + abs_rect.height
+        {
+            return None;
+        }
+
+        // Add to path
+        path.push((node_id, abs_rect));
+
+        // Collect children and sort by z-order
+        let mut children_with_z: Vec<(NodeId, i16)> = Vec::new();
+        let mut current_child = node.first_child;
+        while let Some(child_id) = current_child {
+            if let Some(child_node) = self.node(child_id) {
+                children_with_z.push((child_id, child_node.z_order));
+                current_child = child_node.next_sibling;
+            } else {
+                break;
+            }
+        }
+        children_with_z.sort_by(|a, b| b.1.cmp(&a.1));
+
+        // Try children
+        for (child_id, _) in children_with_z {
+            if let Some(result) = self.hit_test_node_with_path(child_id, pointer_x, pointer_y, path)
+            {
+                return Some(result);
+            }
+        }
+
+        // No child hit - check if this node is hit-testable
+        if !node.widget.hit_testable() {
+            path.pop(); // Remove from path since we're not the target
+            return None;
+        }
+
+        // This node is the target
+        let local_x = pointer_x - abs_rect.x;
+        let local_y = pointer_y - abs_rect.y;
+
+        Some(HitTestResult {
+            widget_id: node.id,
+            local_pos: (local_x, local_y),
+            absolute_bounds: (abs_rect.x, abs_rect.y, abs_rect.width, abs_rect.height),
+        })
     }
 
     /// Recursive hit-test helper - uses abs_rect computed during layout

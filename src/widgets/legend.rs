@@ -81,38 +81,56 @@ impl Widget for Legend {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> Size {
-        // 1. Derive inner constraints (like Container)
+        // 1. Measure label text to account for its height
+        let metrics = ctx.text_engine.metrics(&self.label, self.label_size);
+        let label_height = metrics.line_height;
+
+        // 2. Compute header height: border + padding_top + label + gap
+        // This must match exactly what paint() draws
+        let header_height =
+            self.border_thickness + self.padding.top + label_height + self.label_gap;
+
+        // 3. Derive inner constraints for content (below the header)
+        let content_max_height =
+            (constraints.max_height - header_height - self.padding.bottom).max(0.0);
+
         let inner_constraints = Constraints::new(
             0.0,
             (constraints.max_width - self.padding.left - self.padding.right).max(0.0),
             0.0,
-            (constraints.max_height - self.padding.top - self.padding.bottom).max(0.0),
+            content_max_height,
         );
 
-        // 2. Layout content
-        let child_size = if let Some((mut content_widget, content_children, _)) =
-            ctx.tree.take_widget(self.content)
+        // 4. Layout content
+        if let Some((mut content_widget, content_children, _)) = ctx.tree.take_widget(self.content)
         {
             let size = content_widget.layout(ctx, inner_constraints, &content_children);
 
-            // 3. Position content inside legend
+            // 5. Position content below header
             let content_rect =
-                RectF::new(self.padding.left, self.padding.top, size.width, size.height);
+                RectF::new(self.padding.left, header_height, size.width, size.height);
             ctx.tree
                 .restore_widget(self.content, content_widget, content_rect);
+        }
 
-            size
+        // 6. Read back the actual content rect from tree (authoritative)
+        let content_bottom = if let Some(content_rect) = ctx.tree.get_rect(self.content) {
+            content_rect.y + content_rect.height
         } else {
-            Size::zero()
+            header_height
         };
 
-        // 4. Legend size = child size + padding
-        let size = Size::new(
-            child_size.width + self.padding.left + self.padding.right,
-            child_size.height + self.padding.top + self.padding.bottom,
-        );
+        // 7. Legend size derived from actual content position
+        let content_width = if let Some(content_rect) = ctx.tree.get_rect(self.content) {
+            content_rect.width
+        } else {
+            0.0
+        };
 
-        constraints.constrain(size)
+        let width = content_width + self.padding.left + self.padding.right;
+        let height = content_bottom + self.padding.bottom;
+
+        constraints.constrain(Size::new(width, height))
     }
 
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
@@ -121,34 +139,35 @@ impl Widget for Legend {
             ctx.scene.push_rect(rect, bg_color, 1);
         }
 
-        // 2. Measure label text
+        // 2. Measure label text width
         let (label_width, _) = ctx.text_engine.measure(&self.label, self.label_size);
-        let metrics = ctx.text_engine.metrics(&self.label, self.label_size);
-        let label_height = metrics.line_height;
 
-        // 3. Compute label position
+        // 3. Compute label position (below border, with padding)
+        // Must match layout: label_y = border_thickness + padding.top
         let label_x = rect.x + self.label_margin_left + self.label_gap;
-        let label_y = rect.y - label_height / 2.0 + self.border_thickness;
+        let label_y = rect.y + self.border_thickness + self.padding.top;
 
-        // 4. Draw border with gap for label
+        // 4. Draw border with gap for label at the top edge
         let bt = self.border_thickness;
 
+        // For fieldset appearance: draw top border with gap around label area
+        // The gap is at the very top of the rect, label is drawn below it
+        let gap_start = rect.x + self.label_margin_left;
+        let gap_end = label_x + label_width + self.label_gap;
+
         // Left segment of top border
-        let left_end = rect.x + self.label_margin_left;
-        if left_end > rect.x {
+        if gap_start > rect.x {
             ctx.scene.push_rect(
-                RectF::new(rect.x, rect.y, left_end - rect.x, bt),
+                RectF::new(rect.x, rect.y, gap_start - rect.x, bt),
                 self.border_color,
                 2,
             );
         }
 
-        // Right segment of top border (after label)
-        let right_start = label_x + label_width + self.label_gap;
-        let right_end = rect.x + rect.width;
-        if right_start < right_end {
+        // Right segment of top border (after gap)
+        if gap_end < rect.x + rect.width {
             ctx.scene.push_rect(
-                RectF::new(right_start, rect.y, right_end - right_start, bt),
+                RectF::new(gap_end, rect.y, rect.x + rect.width - gap_end, bt),
                 self.border_color,
                 2,
             );
