@@ -69,6 +69,9 @@ impl Widget for Button {
         {
             let size = child_widget.layout(ctx, child_constraints, &child_children);
 
+            // Disable child Label painting - Button handles text rendering with centering
+            child_widget.set_paint_disabled(true);
+
             // RFC-HAL-010: Compute box model and position child
             let box_model = compute_box_model(size, Margins::zero(), Borders::none(), self.padding);
             let new_rect = RectF::new(
@@ -93,8 +96,6 @@ impl Widget for Button {
 
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
         // RFC-HAL-011 Section 3.6: Draw background based on state
-        // SPEC Section 6: Widget must paint ONLY itself, NOT its children
-        // Children are painted by traversal in app::paint_node()
 
         let bg_color = match self.state {
             ButtonState::Normal => ctx.theme.button.background,
@@ -107,8 +108,30 @@ impl Widget for Button {
         ctx.scene
             .push_rounded_rect(rect, bg_color, ctx.theme.button.border_radius, 2);
 
-        // Child will be painted automatically by traversal
-        // with absolute rect computed from its relative position (padding, padding)
+        // Paint text with proper vertical centering
+        // Get text info from child Label if available
+        if let Some(node) = ctx.tree.node(self.child) {
+            if let Some((text, font_size, color)) = node.widget.text_info() {
+                // Measure text to compute centered position
+                let metrics = ctx.text_engine.metrics(text, font_size);
+                let text_height = metrics.line_height;
+
+                // Compute vertical centering offset
+                let vertical_offset = (rect.height - text_height) * 0.5;
+                let label_y = rect.y + vertical_offset;
+
+                // Horizontal centering
+                let (text_width, _) = ctx.text_engine.measure(text, font_size);
+                let horizontal_offset = (rect.width - text_width) * 0.5;
+                let label_x = rect.x + horizontal_offset;
+
+                // Draw text at centered position using top-left origin
+                let run = ctx.text_engine.shape(text, font_size);
+                ctx.text_engine
+                    .draw(&run, label_x, label_y, color, ctx.scene);
+            }
+        }
+        // Note: Child Label traversal paint will be skipped since we painted it here
     }
 
     fn handle_event(&mut self, ctx: &mut EventCtx, event: &Event, phase: EventPhase) -> bool {

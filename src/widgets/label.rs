@@ -14,6 +14,7 @@ pub struct Label {
     pub text: String,
     pub size: f32,
     pub color: Color,
+    paint_disabled: bool,
 }
 
 impl Label {
@@ -23,6 +24,7 @@ impl Label {
             text: text.into(),
             size: 18.0,
             color: Color::WHITE,
+            paint_disabled: false,
         }
     }
 
@@ -59,7 +61,12 @@ impl Widget for Label {
     }
 
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-011 Section 3.5: Single text draw at rect.x/y + baseline
+        // Skip if parent (e.g., Button) handles text rendering
+        if self.paint_disabled {
+            return;
+        }
+
+        // RFC-HAL-011 Section 3.5: Single text draw at rect.x/y (top-left origin)
         let run = ctx.text_engine.shape(&self.text, self.size);
         ctx.text_engine
             .draw(&run, rect.x, rect.y, self.color, ctx.scene);
@@ -76,5 +83,13 @@ impl Widget for Label {
 
     fn hit_testable(&self) -> bool {
         false
+    }
+
+    fn text_info(&self) -> Option<(&str, f32, crate::core::scene::Color)> {
+        Some((&self.text, self.size, self.color))
+    }
+
+    fn set_paint_disabled(&mut self, disabled: bool) {
+        self.paint_disabled = disabled;
     }
 }

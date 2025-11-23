@@ -253,4 +253,15 @@ pub trait Widget {
 
     /// Optional: called once when widget node is removed from the tree
     fn on_unmount(&mut self) {}
+
+    /// Return text info if this widget displays text
+    /// Returns (text, font_size, color) for widgets like Label
+    /// Used by Button to paint text with proper centering
+    fn text_info(&self) -> Option<(&str, f32, crate::core::scene::Color)> {
+        None
+    }
+
+    /// Disable painting for this widget (used when parent handles rendering)
+    /// Default implementation does nothing; Label overrides to skip paint
+    fn set_paint_disabled(&mut self, _disabled: bool) {}
 }
