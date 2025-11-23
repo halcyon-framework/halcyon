@@ -52,6 +52,7 @@ pub trait TextEngine {
     fn shape(&mut self, text: &str, font_size: f32) -> GlyphRun;
 
     /// Draw a shaped glyph run into the scene graph
-    /// x, y specify the baseline origin position
+    /// x, y specify the top-left origin position (not baseline).
+    /// Baseline-origin semantics will be introduced in the typography overhaul.
     fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, builder: &mut SceneBuilder);
 }
