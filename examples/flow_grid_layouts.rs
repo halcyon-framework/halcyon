@@ -3,7 +3,7 @@
 
 use halcyon::core::event::Event as HalcyonEvent;
 use halcyon::core::event_router::EventRouter;
-use halcyon::core::layout::FlexParams;
+use halcyon::core::layout::{FlexParams, Justification};
 use halcyon::platform::window::convert_window_event;
 use halcyon::prelude::*;
 use std::sync::Arc;
@@ -241,7 +241,7 @@ fn build_layouts() -> WidgetTree {
             Flex::row()
                 .with_wrap()
                 .with_spacing(4.0)
-                .with_align_items(Alignment::Start),
+                .with_justify_content(Justification::Center),
         ),
         None,
         0,
