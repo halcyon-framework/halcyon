@@ -1,5 +1,5 @@
 // RFC-HAL-009: Event Routing Implementation
-// RFC-HAL-030: Uses abs_rect from layout for all coordinate calculations
+// RFC-HAL-024: Uses abs_rect from layout for all coordinate calculations
 
 use crate::core::event::{
     ClickTracker, Event, EventPhase, FocusManager, KeyEvent, PointerCapture, PointerEvent,
@@ -32,7 +32,7 @@ impl EventRouter {
         // If pointer is captured, route directly to captured widget
         if let Some(captured_id) = self.pointer_capture.captured_widget {
             tracing::info!("Pointer captured by widget {:?}", captured_id);
-            // RFC-HAL-030: Use abs_rect from tree for local_pos computation
+            // RFC-HAL-024: Use abs_rect from tree for local_pos computation
             let mut local_event = event.clone();
             if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
                 if let Some(node) = tree.node(node_id) {
@@ -77,7 +77,7 @@ impl EventRouter {
             // Build event path from root to target
             let event_path = self.build_event_path(tree, target_id);
 
-            // RFC-HAL-030: Dispatch through phases using abs_rect
+            // RFC-HAL-024: Dispatch through phases using abs_rect
             self.dispatch_pointer_event(tree, &event_path, event);
         }
     }
@@ -117,7 +117,7 @@ impl EventRouter {
     }
 
     /// Dispatch pointer event through capture/target/bubble phases
-    /// RFC-HAL-030: Uses abs_rect from layout for local_pos computation
+    /// RFC-HAL-024: Uses abs_rect from layout for local_pos computation
     fn dispatch_pointer_event(
         &mut self,
         tree: &mut WidgetTree,
@@ -168,7 +168,7 @@ impl EventRouter {
         // Root → parent of target
         for i in 0..target_idx {
             let widget_id = event_path[i];
-            // RFC-HAL-030: Use abs_rect from tree
+            // RFC-HAL-024: Use abs_rect from tree
             let mut local_event = event.clone();
             if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
                 if let Some(node) = tree.node(node_id) {
@@ -189,7 +189,7 @@ impl EventRouter {
 
         // ===== TARGET PHASE =====
         let target_id = event_path[target_idx];
-        // RFC-HAL-030: Use abs_rect from tree
+        // RFC-HAL-024: Use abs_rect from tree
         let mut local_event = event.clone();
         if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
             if let Some(node) = tree.node(node_id) {
@@ -211,7 +211,7 @@ impl EventRouter {
         if target_idx > 0 {
             for i in (0..target_idx).rev() {
                 let widget_id = event_path[i];
-                // RFC-HAL-030: Use abs_rect from tree
+                // RFC-HAL-024: Use abs_rect from tree
                 let mut local_event = event.clone();
                 if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
                     if let Some(node) = tree.node(node_id) {

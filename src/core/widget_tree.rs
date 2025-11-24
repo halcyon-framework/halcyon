@@ -25,7 +25,7 @@ pub struct WidgetNode {
     pub first_child: Option<NodeId>,
     pub next_sibling: Option<NodeId>,
     pub rect: RectF,
-    /// RFC-HAL-030: Absolute rect computed during layout (authoritative)
+    /// RFC-HAL-024: Absolute rect computed during layout (authoritative)
     pub abs_rect: RectF,
     pub z_order: i16,
     /// Flex layout parameters for this node
@@ -374,7 +374,7 @@ impl WidgetTree {
     ) -> Option<HitTestResult> {
         let node = self.node(node_id)?;
 
-        // RFC-HAL-030: Use abs_rect directly (authoritative from layout)
+        // RFC-HAL-024: Use abs_rect directly (authoritative from layout)
         let abs_rect = node.abs_rect;
 
         // Check if point is inside this node's absolute bounds

@@ -1,4 +1,4 @@
-// RFC-HAL-031: Multi-line Text Layout - TextBlock Widget
+// RFC-HAL-025: Multi-line Text Layout - TextBlock Widget
 
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::Constraints;

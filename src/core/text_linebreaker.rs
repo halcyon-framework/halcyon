@@ -1,4 +1,4 @@
-// RFC-HAL-031: Multi-line Text Layout - LineBreaker
+// RFC-HAL-025: Multi-line Text Layout - LineBreaker
 
 use crate::core::text_engine::{GlyphRun, TextEngine};
 

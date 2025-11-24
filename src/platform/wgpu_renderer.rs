@@ -98,7 +98,7 @@ impl WgpuRenderer {
         let device = Arc::new(device);
         let queue = Arc::new(queue);
 
-        // RFC-HAL-030: width/height are PHYSICAL pixels from OS
+        // RFC-HAL-024: width/height are PHYSICAL pixels from OS
         // Derive logical size for NDC conversion
         let logical_width = (physical_width as f32 / scale_factor).round() as u32;
         let logical_height = (physical_height as f32 / scale_factor).round() as u32;
@@ -239,7 +239,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     pub fn resize(&mut self, physical_width: u32, physical_height: u32) {
-        // RFC-HAL-030: Store both physical and logical dimensions
+        // RFC-HAL-024: Store both physical and logical dimensions
         self.physical_width = physical_width;
         self.physical_height = physical_height;
         self.width = (physical_width as f32 / self.scale_factor).round() as u32;

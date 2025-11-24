@@ -42,7 +42,7 @@ fn layout_node(
     // Update rect with new size (relative to parent)
     let new_rect = RectF::new(rect.x, rect.y, size.width, size.height);
 
-    // RFC-HAL-030: Compute absolute rect from parent absolute + node relative
+    // RFC-HAL-024: Compute absolute rect from parent absolute + node relative
     let abs_rect = RectF::new(
         parent_abs_x + rect.x,
         parent_abs_y + rect.y,
@@ -58,7 +58,7 @@ fn layout_node(
         node.abs_rect = abs_rect;
     }
 
-    // RFC-HAL-030: Compute child absolute position with scroll offset
+    // RFC-HAL-024: Compute child absolute position with scroll offset
     let (child_abs_x, child_abs_y) = if let Some(node) = tree.node(node_id) {
         if let Some((scroll_x, scroll_y)) = node.widget.scroll_offset() {
             // Scroll moves content upward: subtract scroll offset
@@ -124,14 +124,14 @@ pub fn paint_tree(
     let mut scene_builder = SceneBuilder::new();
     let mut ctx = PaintCtx::new(tree, &mut scene_builder, theme, text_engine);
 
-    // RFC-HAL-030: Paint uses abs_rect from layout (no parent position needed)
+    // RFC-HAL-024: Paint uses abs_rect from layout (no parent position needed)
     paint_node(root, &mut ctx);
 
     scene_builder.build()
 }
 
 /// THE HALCYON COORDINATE MODEL - SPEC Section 3
-/// RFC-HAL-030: Uses abs_rect from layout (authoritative)
+/// RFC-HAL-024: Uses abs_rect from layout (authoritative)
 fn paint_node(node_id: NodeId, ctx: &mut PaintCtx) {
     // Get node
     let node = match ctx.tree.node(node_id) {
@@ -139,7 +139,7 @@ fn paint_node(node_id: NodeId, ctx: &mut PaintCtx) {
         None => return,
     };
 
-    // RFC-HAL-030: Use abs_rect directly from layout (authoritative)
+    // RFC-HAL-024: Use abs_rect directly from layout (authoritative)
     let abs_rect = node.abs_rect;
 
     // Get children before calling widget.paint (to avoid borrow conflicts)
