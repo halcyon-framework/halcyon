@@ -1,0 +1,254 @@
+# **RFC-HAL-108: GPU Path Rendering Primer**
+
+**Author:** Daedalus
+**Date:** 2025-11-24
+**Status:** Draft
+**Scope:** Conceptual boundaries for future vector primitives
+**Purpose:** Define what Halcyon *may* support regarding shapes, paths, and GPU vector rendering — without implementing full path rendering.
+
+---
+
+## 1. Problem Statement
+
+Halcyon is a desktop UI framework.
+Trading UI requires crisp geometry:
+
+* rulers
+* cursors
+* markers
+* arrows
+* keylines
+* separator lines
+* simple shapes (rounded rects, circles)
+
+But **full vector/path rendering** (Bezier curves, SVG, arbitrary strokes) is dangerous:
+
+* huge shader complexity
+* massive CPU/GPU cost
+* batching fragmentation
+* high R&D burden
+* unnecessary for trading UIs
+
+We must define *exactly what is allowed*, so Halcyon does not accidentally evolve into Skia, Cairo, or Pathfinder.
+
+This RFC establishes the "safe vector subset."
+
+---
+
+## 2. Goals
+
+1. Define a **minimal vector primitive model** for Halcyon.
+2. Specify future-proof GPU shape support without committing to full path rendering.
+3. Enable required trading shapes (crosshairs, arrows, simple curves).
+4. Avoid the Skia vortex (too big, too complex).
+5. Keep batching simple and efficient.
+
+---
+
+## 3. Non-Goals
+
+* No SVG support
+* No bezier editor
+* No arbitrary shape stroking
+* No miter joins / bevel joins / stroke expansions
+* No tessellators
+* No path boolean operations
+* No gradient meshes
+
+Halcyon is not a vector art library.
+
+---
+
+## 4. Allowed Shape Primitives
+
+Halcyon may support **ONLY these shapes**:
+
+### 4.1 Rect
+
+CPU: trivial
+GPU: one quad
+Shader: solid or gradient
+
+### 4.2 Rounded Rect
+
+Already defined in clipping RFC.
+Rounded corners only.
+Uniform radius or per-corner config.
+
+### 4.3 Line Segment
+
+* 1px or n-px thick
+* Antialiasing via shader
+* Axis-aligned or arbitrary angle
+
+### 4.4 Polyline (limited)
+
+A simple sequence of segments:
+
+* No joints except round/bevel
+* No self-intersections
+* No thickness > N
+
+Used for:
+
+* chart trendlines
+* drawing tools
+
+Implementation can be GPU quad strip, not full path tessellation.
+
+### 4.5 Circle / Ellipse
+
+Shader-based distance field:
+
+* Cheap
+* Scalable
+* Works with batching
+
+### 4.6 Simple Arc (no bezier)
+
+Just a circle segment:
+
+* For cursors
+* Chart markers
+* Radial elements
+
+Arcs are drawn as masked circle fragments.
+
+---
+
+## 5. Forbidden Shapes (Forever)
+
+These features are explicitly banned:
+
+* Bézier curves (quadratic or cubic)
+* Arbitrary paths
+* SVG path parsing
+* Path boolean ops
+* Complex stroking
+* Polygon fills
+* Tessellation pipelines
+* MSDF text
+* GPU-accelerated drawing languages
+
+If someone wants these, they must integrate Skia externally.
+Halcyon remains simple.
+
+---
+
+## 6. Rendering Model
+
+### 6.1 Fragment-based Distance Field Shapes
+
+Complex shapes (circle, ellipse, arc) rendered via:
+
+* analytic distance
+* smooth step AA
+* cheap shader ops
+
+Advantages:
+
+* No geometry expansion
+* No tessellation
+* One pipeline
+* Fully batchable
+
+### 6.2 Quad-based Polyline
+
+For polylines:
+
+* CPU produces quad strips
+* GPU handles endcaps + AA
+* Minimal math
+* Stable performance
+
+### 6.3 Stroke Thickness Rules
+
+Max guaranteed performance thickness: **<= 4px**
+Higher thickness allowed, but AA precision decreases.
+
+---
+
+## 7. Integration With Existing Pipelines
+
+### 7.1 Scene Graph Nodes
+
+Introduce new node types:
+
+* `CircleNode`
+* `EllipseNode`
+* `LineNode`
+* `PolylineNode`
+
+These map to existing `PrimitiveNode` categories.
+
+### 7.2 Batching
+
+Batch key for shapes includes only:
+
+* pipeline_id
+* texture_id (none)
+* clip_hash
+* shape_type_id
+
+Vector shapes batch extremely well.
+
+### 7.3 WGSL Additions
+
+* Distance-field helpers
+* Polyline shader
+* AA smoothing
+
+No multi-pass.
+
+---
+
+## 8. Performance Considerations
+
+* All primitives are **O(1) per fragment**, zero tessellation cost.
+* No CPU triangulation.
+* GPU does all shape logic via analytic math.
+* Perfect for data-heavy UIs where shapes update on every frame.
+
+Worst-case cost:
+20,000 polylines × 4 segments each = fine at 240 FPS on any modern GPU.
+
+---
+
+## 9. Use Cases for Halcyon
+
+### Required for Trading UIs
+
+* Candle outlines
+* VWAP lines
+* Trendlines
+* Fib arcs
+* Indicators
+* Markers
+* Selection rectangles
+
+### Required for UI
+
+* Scrollbar corners
+* Rounded panels
+* Focus ring
+* Toggle circles
+* Dial widgets
+* Pie chart slices (future?)
+
+This RFC gives permission to support these without expanding scope.
+
+---
+
+## 10. Claude Code Instructions
+
+When implementing at later stages, Claude must:
+
+1. Introduce new vector node types (CircleNode, LineNode, etc.).
+2. Add analytic shape WGSL functions.
+3. Add new pipelines or merge into unified shape pipeline.
+4. Add batched rendering support.
+5. Add helper constructors for widgets to use.
+6. Add minimal example in `/examples/shape_primitives.rs`.
+
+Absolutely no tessellation or SVG.
+No bezier stroking.

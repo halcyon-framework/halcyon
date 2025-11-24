@@ -1,0 +1,326 @@
+# **RFC-HAL-114 — GPU Resource Lifetime Management**
+
+**Author:** Daedalus
+**Date:** 2025-11-24
+**Status:** Draft
+**Scope:** Renderer, GPU memory, WGPU internals
+**Purpose:** Define *strict, predictable, crash-proof* lifetimes for all GPU resources: textures, buffers, pipelines, atlases, bind groups, and shader modules. Prevent leaks, stalls, and device-lost spirals during long-running trading sessions.
+
+---
+
+# **1. Problem Statement**
+
+A trading UI runs **10–16 hours per day**, often with:
+
+* Live charts
+* Rapid redraws (120–240 FPS)
+* Continuous glyph uploads
+* Dynamic buffers updated per-frame
+* Window resizes
+* Device-lost events (Windows laptops, NVIDIA drivers)
+* WGPU surface reconfigurations
+
+Without a **formal lifetime model**, Halcyon risks:
+
+* memory leaks,
+* zombie resources that never deallocate,
+* shader/pipeline invalidation on resize,
+* atlas fragmentation over time,
+* device-lost → permanent soft-lock,
+* corrupted scene state after swapchain recreation.
+
+Trading UI cannot tolerate that.
+
+We need a deterministic contract for **creation**, **retention**, **invalidation**, and **recreation** of every GPU resource.
+
+---
+
+# **2. Design Overview**
+
+Halcyon’s GPU system adopts **four lifecycle tiers**:
+
+```
+Tier 0: Permanent (device lifetime)
+Tier 1: Surface-bound (swapchain dependent)
+Tier 2: Frame-bound (transient)
+Tier 3: Ephemeral (per-draw call, auto-discard)
+```
+
+Everything in the renderer **must** belong to exactly one tier.
+
+This RFC defines:
+
+* which resource goes where,
+* when it is created,
+* when it is destroyed,
+* when it must be recreated,
+* what happens on device-lost,
+* how to guarantee safety.
+
+---
+
+# **3. Lifetime Tiers**
+
+## **Tier 0 — Permanent (Device Lifetime)**
+
+Created once when WGPU device is created. Destroyed only when device is dropped.
+
+### Examples
+
+* Shader modules
+* Pipeline layouts
+* Bind group layouts
+* Static geometry buffers (quad mesh)
+* Static lookup tables
+* Glyph atlas metadata (not texture!)
+
+### Rules
+
+1. Never recreated on resize.
+2. Never tied to a specific surface.
+3. Safe across device-lost (recreated only when device is recreated).
+4. These objects must not reference swapchain textures.
+
+---
+
+## **Tier 1 — Surface-Bound (Swapchain Dependent)**
+
+Destroyed and recreated whenever:
+
+* window is resized,
+* surface is lost,
+* present mode changes.
+
+### Examples
+
+* Swapchain texture views
+* Depth/stencil buffer
+* Multisampled render targets (MSAA)
+* Framebuffer-sized uniform buffers
+* Glyph atlas texture (optional, depending on implementation)
+
+### Rules
+
+1. Must be wrapped in `RendererSurfaces` struct.
+2. Whenever `wgpu::Surface::configure()` is called → destroy and recreate all Tier 1.
+3. No persistent GPU reference outside `Renderer`.
+4. Must support "temporary null" state when the surface is unavailable.
+
+---
+
+## **Tier 2 — Frame-Bound (Transient Resources)**
+
+Allocated per-frame; discarded at end of frame.
+
+### Examples
+
+* Staging buffers (for glyph uploads)
+* CPU→GPU transfer buffers
+* Per-frame uniform buffers
+* Intermediate batch buffers before merge
+
+### Rules
+
+1. Recreated every frame.
+2. Must not leak outside render loop.
+3. Allocated from a per-frame allocator (arena or `Vec::clear()`-based pool).
+4. Never stored in any widget or scene object.
+
+---
+
+## **Tier 3 — Ephemeral (Per-Draw Call)**
+
+### Examples
+
+* Temporary bind groups created inside a pass
+* Push constants (if supported)
+* Compute dispatch scratch buffers
+
+### Rules
+
+1. Exist only during a single `RenderPass`.
+2. Not stored anywhere.
+3. Automatically discarded after encoder submission.
+
+---
+
+# **4. Device-Lost Handling Contract**
+
+A device-lost event is not hypothetical. NVIDIA + Windows + WGPU = common.
+
+We must guarantee:
+
+```
+device-lost → full recovery → no crash → no memory leak
+```
+
+### Requirements
+
+* Device lost resets everything from Tier 0 to Tier 3.
+* Renderer must reinitialize fully.
+* App remains alive; only frame is lost.
+
+### Steps
+
+1. Release all GPU resources.
+2. Recreate device + queue.
+3. Recreate all Tier 0 items (shaders, layouts).
+4. Recreate all Tier 1 items (swapchain-bound textures).
+5. Resume normal rendering.
+
+UI state must be **fully decoupled** from GPU state, so app widgets survive device resets.
+
+---
+
+# **5. Resize Handling Contract**
+
+A resize triggers:
+
+```
+surface.configure()
+→ destroy Tier 1
+→ rebuild Tier 1
+→ preserve Tier 0
+```
+
+### Correct sequence
+
+1. Stop rendering.
+2. Drop swapchain-dependent resources.
+3. Recreate surface + textures + views.
+4. Restart rendering.
+
+This prevents:
+
+* validation errors,
+* stale texture views,
+* mismatched formats,
+* GPU memory fragmentation.
+
+---
+
+# **6. Atlas & Cache Lifetimes**
+
+### Glyph Atlas (texture)
+
+Tier 1 — surface-dependent.
+
+* On resize: atlas texture recreated
+* Cache metadata (glyph → UV) persists
+* Old GPU texture is discarded
+
+### Glyph Pipeline Objects
+
+Tier 0 — device-dependent.
+
+* Only recreated on device reset.
+
+---
+
+# **7. Renderer Data Structures**
+
+Renderer must maintain a strict struct layout:
+
+```
+Renderer {
+    device: Arc<wgpu::Device>,
+    queue: Arc<wgpu::Queue>,
+
+    tier0: RendererDeviceGlobals,
+    tier1: RendererSurfaces,
+    frame: RendererFrameState,
+}
+```
+
+### `RendererDeviceGlobals` (Tier 0)
+
+```
+shaders
+pipeline_layouts
+pipelines
+bind_group_layouts
+quad_mesh
+```
+
+### `RendererSurfaces` (Tier 1)
+
+```
+swapchain_format
+framebuffer_view
+depth_view
+msaa_target
+glyph_atlas_texture
+```
+
+### `RendererFrameState` (Tier 2)
+
+```
+staging_buffers
+per_frame_uniforms
+batch_scratch
+encoder
+```
+
+---
+
+# **8. Required Invariants**
+
+### Invariant 1
+
+No GPU resource is ever stored inside a Widget or Scene Node.
+
+### Invariant 2
+
+Renderer never leaks a GPU object across frames unless documented.
+
+### Invariant 3
+
+Window resize must never crash or freeze renderer.
+
+### Invariant 4
+
+Device-lost must not cascade into undefined state.
+
+### Invariant 5
+
+Timed expiration (for old batches / glyphs) must be explicit and safe.
+
+---
+
+# **9. Implementation Checklist**
+
+### Device-Dependent (Tier 0)
+
+* [ ] Create `RendererDeviceGlobals`
+* [ ] Move all shader creation there
+* [ ] Move pipeline layouts & pipelines there
+* [ ] Move static geometry buffers there
+* [ ] Recreate on device-lost
+
+### Surface-Bound (Tier 1)
+
+* [ ] Add `RendererSurfaces`
+* [ ] Recreate on resize or present mode change
+* [ ] Provide `recreate_surfaces(new_size, present_mode)` API
+
+### Frame-Bound (Tier 2)
+
+* [ ] Implement `RendererFrameState`
+* [ ] Reset pools every frame
+* [ ] Ensure no persistent leak
+
+### Ephemeral (Tier 3)
+
+* [ ] Define per-draw scratch behavior
+* [ ] Disallow storing these resources
+
+### Device-Lost Handling
+
+* [ ] Implement `try_render_frame()` wrapper
+* [ ] Catch device-lost → rebuild renderer
+
+---
+
+# **10. End**
+
+This RFC makes Halcyon's GPU layer **predictable, leak-free, and resilient**, capable of powering long-running high-frequency trading UIs without stalls, crashes, or silent corruption.
