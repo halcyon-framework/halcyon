@@ -11,6 +11,7 @@ fn main() {
 
     let event_loop = create_event_loop();
     let window_obj = Window::new(&event_loop, "TextBlock Showcase", 800, 600);
+    let scale_factor = window_obj.scale_factor;
     let window = Arc::new(window_obj.winit_window);
 
     let physical_size = window.inner_size();
@@ -19,6 +20,10 @@ fn main() {
         physical_size.width,
         physical_size.height,
     ));
+
+    // Track current logical size for constraints
+    let mut logical_width = physical_size.width as f32 / scale_factor;
+    let mut logical_height = physical_size.height as f32 / scale_factor;
 
     let theme = Theme::dark();
 
@@ -38,10 +43,15 @@ fn main() {
                     }
                     WinitWindowEvent::Resized(size) => {
                         renderer.resize(size.width, size.height);
+                        // Update logical size for constraints
+                        logical_width = size.width as f32 / scale_factor;
+                        logical_height = size.height as f32 / scale_factor;
                         window.request_redraw();
                     }
                     WinitWindowEvent::RedrawRequested => {
-                        let constraints = Constraints::loose(Size::new(800.0, 600.0));
+                        // Use current window size for constraints
+                        let constraints =
+                            Constraints::loose(Size::new(logical_width, logical_height));
 
                         {
                             let text_engine = renderer.text_engine_mut();

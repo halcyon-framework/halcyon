@@ -114,20 +114,25 @@ impl Widget for TextBlock {
     }
 
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
-        let mut y = rect.y;
+        let container_width = rect.width;
+        let mut cumulative_y = 0.0;
 
         for line in &self.lines {
-            // Compute x based on alignment
-            let x = match self.align {
-                TextAlign::Left => rect.x,
-                TextAlign::Center => rect.x + (rect.width - line.width) * 0.5,
-                TextAlign::Right => rect.x + rect.width - line.width,
+            // Compute x offset based on alignment using rect.width only
+            let x_offset = match self.align {
+                TextAlign::Left => 0.0,
+                TextAlign::Center => (container_width - line.width) * 0.5,
+                TextAlign::Right => container_width - line.width,
             };
 
-            // Draw the shaped run
-            ctx.text_engine.draw(&line.run, x, y, self.color, ctx.scene);
+            let line_x = rect.x + x_offset;
+            let line_y = rect.y + cumulative_y;
 
-            y += line.line_height;
+            // Draw the cached shaped run
+            ctx.text_engine
+                .draw(&line.run, line_x, line_y, self.color, ctx.scene);
+
+            cumulative_y += line.line_height;
         }
     }
 
