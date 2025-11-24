@@ -1,4 +1,4 @@
-# **RFC-HAL-105: Reactive Signals Layer**
+# **RFC-HAL-031: Reactive Signals Layer**
 
 **Author:** Daedalus
 **Date:** 2025-11-24
@@ -13,7 +13,7 @@
 Halcyon already has:
 
 * A state model (RFC-HAL-007)
-* Caching/diffing and dirty flags (RFC-HAL-015, RFC-HAL-100)
+* Caching/diffing and dirty flags (RFC-HAL-015, RFC-HAL-026)
 * A retained widget tree (RFC-HAL-010)
 
 What’s missing is a **clean way to connect data changes to UI invalidation** without:
@@ -241,7 +241,7 @@ Implementation notes:
 widget_tree.mark_node_dirty(node_id);
 ```
 
-This ties directly into RFC-HAL-100 (dirty layout/paint invalidation).
+This ties directly into RFC-HAL-026 (dirty layout/paint invalidation).
 
 ### 5.3 Subscribing from Widgets
 
@@ -279,7 +279,7 @@ let value = ctx.watch(self.price_signal);
 
 ---
 
-## 6. Integration with Dirty Flags (RFC-HAL-100)
+## 6. Integration with Dirty Flags (RFC-HAL-026)
 
 ### 6.1 When Signal Changes
 

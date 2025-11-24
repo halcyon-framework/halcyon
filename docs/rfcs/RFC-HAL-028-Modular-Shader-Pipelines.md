@@ -1,11 +1,11 @@
-# **RFC-HAL-102: Modular Shader Pipelines**
+# **RFC-HAL-028: Modular Shader Pipelines**
 
 **Author:** Daedalus
 **Date:** 2025-11-24
 **Status:** Draft
 **Scope:** Renderer Architecture
 **Purpose:** Define a modular, state-driven shader pipeline system to replace the ad-hoc, monolithic WGPU shader setup.
-**Prerequisites:** RFC-HAL-005 (Scene Graph), RFC-HAL-100 (Dirty Flags), RFC-HAL-101 (Scene Graph Batching)
+**Prerequisites:** RFC-HAL-005 (Scene Graph), RFC-HAL-026 (Dirty Flags), RFC-HAL-027 (Scene Graph Batching)
 
 ---
 
@@ -49,7 +49,7 @@ This RFC defines the **canonical shader pipeline architecture** — every drawab
 
 * No custom DSL
 * No runtime shader generation
-* No caching system yet (handled in RFC-HAL-103)
+* No caching system yet (handled in RFC-HAL-029)
 
 ---
 
@@ -290,4 +290,4 @@ Halcyon becomes much easier to tweak visually.
 
 ---
 
-## End of RFC-HAL-102
+## End of RFC-HAL-028

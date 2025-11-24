@@ -1,4 +1,4 @@
-# RFC-HAL-107: Input Fusion Layer
+# RFC-HAL-033: Input Fusion Layer
 
 **Author:** Daedalus
 **Date:** 2025-11-24
@@ -8,7 +8,7 @@
 * RFC-HAL-004 – WGPU / Winit Integration
 * RFC-HAL-009 – Event Routing & Hit-Testing
 * RFC-HAL-014 – Advanced Input
-* RFC-HAL-030 – Coordinate Model
+* RFC-HAL-024 – Coordinate Model
 
 ---
 

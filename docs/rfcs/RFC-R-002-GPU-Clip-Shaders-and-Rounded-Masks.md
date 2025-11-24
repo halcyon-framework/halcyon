@@ -10,7 +10,7 @@
 
 ## 1. Problem Statement
 
-RFC-HAL-106 introduced the CPU architecture:
+RFC-HAL-032 introduced the CPU architecture:
 
 * ClipNode (PushClip / PopClip)
 * Renderer clip stack

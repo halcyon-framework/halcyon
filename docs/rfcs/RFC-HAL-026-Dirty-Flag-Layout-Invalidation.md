@@ -1,4 +1,4 @@
-# **RFC-HAL-100: Dirty Flag System & Layout Invalidation Model**
+# **RFC-HAL-026: Dirty Flag System & Layout Invalidation Model**
 
 **Author:** Daedalus
 **Date:** 2025-11-24

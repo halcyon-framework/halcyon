@@ -1,4 +1,4 @@
-# RFC-HAL-113: Scene Diff Compression (GPU Partial Updates)
+# RFC-HAL-039: Scene Diff Compression (GPU Partial Updates)
 
 **Author:** Daedalus
 **Date:** 2025-11-24
@@ -66,9 +66,9 @@ Scene Diff Compression is the bridge.
 3. Compatible with:
 
     * RFC-HAL-005 (Scene Graph),
-    * RFC-HAL-101 (SceneGraph Batching),
-    * RFC-HAL-104 (Present Mode / Frame Pacing),
-    * RFC-HAL-103 (Glyph Atlas Cache).
+    * RFC-HAL-027 (SceneGraph Batching),
+    * RFC-HAL-030 (Present Mode / Frame Pacing),
+    * RFC-HAL-029 (Glyph Atlas Cache).
 
 ### 3.2 Performance
 
@@ -78,7 +78,7 @@ Scene Diff Compression is the bridge.
 
 ### 3.3 Safety / Simplicity
 
-1. No partial updates to **in-flight** GPU resources (tied to RFC-HAL-114).
+1. No partial updates to **in-flight** GPU resources (tied to RFC-HAL-040).
 2. Clear invariants: when diffing is too complex → fallback to full rebuild.
 3. No speculative “smart” reordering that can break visual ordering or hit-testing.
 
@@ -109,9 +109,9 @@ Scene Diff Compression sits in:
 
 ## 5. Scene & Batch Model
 
-### 5.1 Scene Flattening (recap from RFC-HAL-101)
+### 5.1 Scene Flattening (recap from RFC-HAL-027)
 
-From RFC-HAL-101, after batching we have:
+From RFC-HAL-027, after batching we have:
 
 ```rust
 /// Logical identity of a batch in a frame
@@ -356,13 +356,13 @@ impl GpuState {
 * No writes to buffers that are used by an in-flight frame:
 
     * either double-buffer frame data,
-    * or synchronize with fences (see RFC-HAL-114).
+    * or synchronize with fences (see RFC-HAL-040).
 
 ---
 
 ## 9. Interaction with Other RFCs
 
-### 9.1 RFC-HAL-101 — SceneGraph Batching
+### 9.1 RFC-HAL-027 — SceneGraph Batching
 
 * Batching is responsible for:
 
@@ -372,7 +372,7 @@ impl GpuState {
 
     * if batching rules change → expect more `FullRebuild` fallsbacks.
 
-### 9.2 RFC-HAL-103 — Glyph Atlas Cache
+### 9.2 RFC-HAL-029 — Glyph Atlas Cache
 
 * Text batches depend on textures (glyph atlas).
 * If atlas re-packs or resizes:
@@ -381,7 +381,7 @@ impl GpuState {
     * often forcing **FullRebuild** for the frame.
 * This RFC does not try to be smart about atlas changes; it simply detects structure mismatch and rebuilds.
 
-### 9.3 RFC-HAL-104 — Present Mode / Frame Pacing
+### 9.3 RFC-HAL-030 — Present Mode / Frame Pacing
 
 * Diff compression must not stall the GPU:
 
@@ -391,9 +391,9 @@ impl GpuState {
     * when to perform diff,
     * whether to skip frames under high load (frame pacing).
 
-### 9.4 RFC-HAL-114 — GPU Resource Lifetime Management
+### 9.4 RFC-HAL-040 — GPU Resource Lifetime Management
 
-* This RFC depends on RFC-HAL-114 to define:
+* This RFC depends on RFC-HAL-040 to define:
 
     * how many frame buffers exist,
     * when it’s safe to overwrite them,
@@ -427,7 +427,7 @@ This section is **explicitly for Claude Code** when implementing.
 
 ### 11.1 Types & Structs
 
-* [ ] Add `DrawBatchKey`, `DrawBatchId`, `BufferRange`, `DrawBatch` to `renderer::batcher` (if not already defined by RFC-HAL-101).
+* [ ] Add `DrawBatchKey`, `DrawBatchId`, `BufferRange`, `DrawBatch` to `renderer::batcher` (if not already defined by RFC-HAL-027).
 * [ ] Add `FrameBatches` and `GpuFrameState` to `renderer::batcher` or `renderer::gpu_state` (whichever is central for frame data).
 * [ ] Add `GpuUpdate` enum to `renderer::gpu_state` (GPU-facing layer).
 
@@ -507,4 +507,4 @@ For now, **strict correctness** and **stable foundation** matter more than maxim
 
 ---
 
-End of RFC-HAL-113.
+End of RFC-HAL-039.

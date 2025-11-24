@@ -1,4 +1,4 @@
-# **RFC-HAL-109: Widget Diff Optimizer**
+# **RFC-HAL-035: Widget Diff Optimizer**
 
 **Author:** Daedalus
 **Date:** 2025-11-24
@@ -8,8 +8,8 @@
 * RFC-HAL-001 – Core Architecture
 * RFC-HAL-010 – Widget System
 * RFC-HAL-015 – Caching & Diffing
-* RFC-HAL-100 – Dirty-Flag Layout Invalidation
-* RFC-HAL-101 – SceneGraph Batching
+* RFC-HAL-026 – Dirty-Flag Layout Invalidation
+* RFC-HAL-027 – SceneGraph Batching
 
 ---
 
@@ -34,7 +34,7 @@ The diff optimizer is **the final layer** that ties together all dirty-flag stra
 Current behavior:
 
 * Changes at one node may cause too many children or ancestors to recompute.
-* Dirty flags exist (RFC-HAL-100) but lack a **precision diff pass**.
+* Dirty flags exist (RFC-HAL-026) but lack a **precision diff pass**.
 * Widgets opt into diffing on a per-widget basis, but the engine doesn’t unify them.
 * Re-layout often cascades further than required.
 * Re-painting always walks entire subtree even if nothing changed.
@@ -112,7 +112,7 @@ This produces a minimal set of nodes that actually need to run layout/paint.
 
 ---
 
-## 6. Integration with SceneGraph Batching (RFC-HAL-101)
+## 6. Integration with SceneGraph Batching (RFC-HAL-027)
 
 The diff optimizer directly enables batching:
 
@@ -124,7 +124,7 @@ This prevents “batch invalidation storms.”
 
 ---
 
-## 7. Integration with Clip Stack Rework (RFC-HAL-102)
+## 7. Integration with Clip Stack Rework (RFC-HAL-028)
 
 Clipping interacts tightly with diffing:
 
@@ -135,7 +135,7 @@ The diff pass must compute clip fingerprints early and treat them as part of pai
 
 ---
 
-## 8. Integration with Glyph Atlas (RFC-HAL-103)
+## 8. Integration with Glyph Atlas (RFC-HAL-029)
 
 * Text widgets compute `TextDirty` by comparing:
 

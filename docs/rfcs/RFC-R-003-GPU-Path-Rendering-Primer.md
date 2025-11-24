@@ -1,4 +1,4 @@
-# **RFC-HAL-108: GPU Path Rendering Primer**
+# **RFC-R-003: GPU Path Rendering Primer**
 
 **Author:** Daedalus
 **Date:** 2025-11-24

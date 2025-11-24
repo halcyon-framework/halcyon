@@ -1,4 +1,4 @@
-# **RFC-HAL-112 — Focus Model & Input Routing Hierarchy**
+# **RFC-HAL-038 — Focus Model & Input Routing Hierarchy**
 
 **Author:** Daedalus
 **Date:** 2025-11-24
@@ -15,9 +15,9 @@ This RFC defines a **formal focus model** and its integration with the **input r
 We already have:
 
 * Event routing and phases (RFC-HAL-009)
-* Widget identity & lifecycle (RFC-HAL-111)
+* Widget identity & lifecycle (RFC-HAL-037)
 * TextField & advanced input planned (RFC-HAL-013, 014)
-* Dirty flags, diffing, caching (015, 100, 109)
+* Dirty flags, diffing, caching (015, 026, 035)
 
 What’s missing:
 
@@ -428,7 +428,7 @@ This RFC is a **hard dependency**:
     * selection,
     * navigation keys.
 
-### 10.2. RFC-HAL-107 (Input Fusion Layer)
+### 10.2. RFC-HAL-033 (Input Fusion Layer)
 
 Input fusion (combining mouse/keyboard/shortcuts) will depend on:
 
@@ -436,7 +436,7 @@ Input fusion (combining mouse/keyboard/shortcuts) will depend on:
 * focused widget,
 * the bubble path in the focus tree.
 
-### 10.3. RFC-HAL-110 (Input Coalescing)
+### 10.3. RFC-HAL-036 (Input Coalescing)
 
 Coalesced input still routes to:
 
@@ -607,7 +607,7 @@ No code, just exact steps and targets.
 This RFC gives Halcyon a **real focus system**:
 
 * single-source-of-truth FocusManager,
-* WidgetId-based identity from RFC-HAL-111,
+* WidgetId-based identity from RFC-HAL-037,
 * scope-aware navigation, modals included,
 * predictable keyboard routing and Tab/Shift+Tab behavior.
 

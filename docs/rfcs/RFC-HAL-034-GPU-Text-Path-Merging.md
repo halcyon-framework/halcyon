@@ -1,4 +1,4 @@
-# RFC-HAL-108: GPU Text Path Merging
+# RFC-HAL-034: GPU Text Path Merging
 
 **Author:** Daedalus
 **Date:** 2025-11-24
@@ -7,8 +7,8 @@
 
 * RFC-HAL-005 – Scene Graph
 * RFC-HAL-006 – Text & Font System
-* RFC-HAL-101 – SceneGraph Batching
-* RFC-HAL-103 – Glyph Atlas Cache
+* RFC-HAL-027 – SceneGraph Batching
+* RFC-HAL-029 – Glyph Atlas Cache
 
 ---
 
@@ -17,7 +17,7 @@
 Define how Halcyon **merges multiple text draws** into **minimal GPU paths**:
 
 * Reduce the number of text draw calls and state changes.
-* Exploit the glyph atlas (RFC-HAL-103) to batch text with shared resources.
+* Exploit the glyph atlas (RFC-HAL-029) to batch text with shared resources.
 * Keep **widget semantics intact** (no change in layout, hit-testing, or visual output).
 
 This RFC is **renderer-facing**. Widgets keep emitting normal `TextNode`s; the batching/merging happens in the scene → GPU path.
@@ -52,13 +52,13 @@ We need a **path merging strategy** that:
 * Rules for merging `TextNode` → `TextBatchNode`.
 * Integration with:
 
-    * Glyph atlas (RFC-HAL-103).
-    * SceneGraph batching (RFC-HAL-101).
+    * Glyph atlas (RFC-HAL-029).
+    * SceneGraph batching (RFC-HAL-027).
 * Clear constraints when **NOT** to merge.
 
 ### Out of scope
 
-* Changing text layout itself (that’s RFC-HAL-031).
+* Changing text layout itself (that's RFC-HAL-025).
 * Per-glyph subpixel tuning, hinting, etc.
 * Localization/i18n (RFC-HAL-023).
 * Signed distance field (SDF) fonts (future RFC if needed).
@@ -171,14 +171,14 @@ Two `TextNode`s `A` and `B` are mergeable into the same batch if:
 
 4. **Same clip stack fingerprint:**
 
-    * Whatever representation RFC-HAL-102 uses to express current clip stack, we treat it as part of the batch key:
+    * Whatever representation RFC-HAL-028 uses to express current clip stack, we treat it as part of the batch key:
 
       ```rust
       pub struct TextBatchKey {
           pub font_size: f32,
           pub color: Color,
           pub z: i32,
-          pub clip_id: ClipStackId, // derived from RFC-HAL-102
+          pub clip_id: ClipStackId, // derived from RFC-HAL-028
       }
       ```
 
@@ -249,7 +249,7 @@ Important: we preserve **ordering constraints**:
 * We **never** move text across non-text nodes that share the same z-layer and clip. If the renderer expects strict ordering, we either:
 
     * keep batches local (per “run” of compatible nodes); or
-    * enforce that all nodes in a given z-lane are reorderable (if we decide that in RFC-HAL-101).
+    * enforce that all nodes in a given z-lane are reorderable (if we decide that in RFC-HAL-027).
 
 For safety, initial implementation: **local batching only**:
 
@@ -287,7 +287,7 @@ match node {
 
 `draw_text_batch()` will:
 
-* Use the glyph atlas (RFC-HAL-103) to ensure all chars are resident.
+* Use the glyph atlas (RFC-HAL-029) to ensure all chars are resident.
 * Build **one vertex buffer** (or streaming buffer) concatenating all glyphs for this batch.
 * Issue **one draw call** per batch (per `TextBatchKey`, per clip, per z).
 

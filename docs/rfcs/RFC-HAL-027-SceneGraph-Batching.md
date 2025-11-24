@@ -1,4 +1,4 @@
-# **RFC-HAL-101: Scene Graph Batching & Draw-Call Minimization**
+# **RFC-HAL-027: Scene Graph Batching & Draw-Call Minimization**
 
 **Author:** Daedalus
 **Date:** 2025-11-24

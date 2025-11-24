@@ -1,4 +1,4 @@
-# RFC-HAL-031 — Multi-line Text Layout (TextBlock)
+# RFC-HAL-025 — Multi-line Text Layout (TextBlock)
 
 ## 1. Purpose
 

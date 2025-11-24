@@ -1,4 +1,4 @@
-# RFC-HAL-106: Hit-Test Acceleration
+# RFC-HAL-032: Hit-Test Acceleration
 
 **Author:** Daedalus
 **Date:** 2025-11-24
@@ -18,7 +18,7 @@ Current hit-testing is **tree-walk + rect.contains(point)**:
 
 We already have:
 
-* A clean coordinate model (RFC-HAL-030): absolute logical rects per node.
+* A clean coordinate model (RFC-HAL-024): absolute logical rects per node.
 * Stable event routing semantics (RFC-HAL-009): capture → target → bubble.
 * A `hit_testable()` flag on widgets.
 

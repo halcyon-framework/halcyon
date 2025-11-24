@@ -1,4 +1,4 @@
-# **RFC-HAL-030 — Coordinate Model (Authoritative)**
+# **RFC-HAL-024 — Coordinate Model (Authoritative)**
 
 **Status:** Stable
 **Supersedes:** All coordinate-related content in RFC-HAL-001…011
@@ -484,4 +484,4 @@ The following MUST hold at all times:
 
 ---
 
-# **END OF RFC-HAL-030**
+# **END OF RFC-HAL-024**

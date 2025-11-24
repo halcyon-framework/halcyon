@@ -1,4 +1,4 @@
-# **RFC-HAL-111 — Persistent Widget Identity & Lifecycle Model**
+# **RFC-HAL-037 — Persistent Widget Identity & Lifecycle Model**
 
 **Author:** Daedalus
 **Date:** 2025-11-24
@@ -17,8 +17,8 @@ We already have:
 * a retained `WidgetTree`,
 * a `Widget` trait,
 * `WidgetId` / `NodeId` concepts in practice,
-* diffing/caching plans (RFC-HAL-015, 100, 109),
-* upcoming focus & input hierarchy (RFC-HAL-112).
+* diffing/caching plans (RFC-HAL-015, 026, 035),
+* upcoming focus & input hierarchy (RFC-HAL-038).
 
 What’s missing is a **clear contract**:
 
@@ -52,7 +52,7 @@ Without a formal identity model, we get:
 
 3. **Broken diffing**
 
-    * RFC-HAL-109 (Widget Diff Optimizer) can’t know if:
+    * RFC-HAL-035 (Widget Diff Optimizer) can't know if:
 
         * a node moved
         * a node was removed & re-added
@@ -102,8 +102,8 @@ We distinguish between:
 * Used for:
 
     * state storage keyed by widget
-    * focus model (RFC-HAL-112)
-    * diffing / caching (RFC-HAL-015, 100, 109)
+    * focus model (RFC-HAL-038)
+    * diffing / caching (RFC-HAL-015, 026, 035)
     * external references (e.g. “scroll this widget into view”)
 
 **Rule:**
@@ -268,7 +268,7 @@ Widget-level diffing relies on stable identity:
 * layout invalidation records
 * diff results
 
-### 7.2. RFC-HAL-112 (Focus & Input Routing)
+### 7.2. RFC-HAL-038 (Focus & Input Routing)
 
 Focus model stores a `WidgetId` as:
 
@@ -395,7 +395,7 @@ Debugging hooks:
     * Use `WidgetId` where “logical target widget” is tracked.
     * Keep `NodeId` for geometric traversal / hit-testing only.
 
-7. (When RFC-HAL-112 is implemented)
+7. (When RFC-HAL-038 is implemented)
 
     * Focus registry keyed by `WidgetId`.
     * On `on_unmount()`, clear focus if it points at that widget.

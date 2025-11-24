@@ -1,4 +1,4 @@
-# **RFC-HAL-110 — High-Frequency Input Coalescing (Pointer & Scroll Events)**
+# **RFC-HAL-036 — High-Frequency Input Coalescing (Pointer & Scroll Events)**
 
 **Author:** Daedalus
 **Date:** 2025-11-24

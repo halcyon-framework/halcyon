@@ -1,4 +1,4 @@
-# **RFC-HAL-115 — Unified Timing / Animation Clock**
+# **RFC-HAL-041 — Unified Timing / Animation Clock**
 
 **Author:** Daedalus
 **Date:** 2025-11-24
@@ -140,11 +140,11 @@ No more direct timestamp calls.
 * Double-click & triple-click windows
 * Continuous pointer repeat
 
-## **6.2 Input Coalescing (RFC-HAL-110)**
+## **6.2 Input Coalescing (RFC-HAL-036)**
 
 Uses `dt` to merge high-frequency events.
 
-## **6.3 Frame Pacing (RFC-HAL-104)**
+## **6.3 Frame Pacing (RFC-HAL-030)**
 
 Ensures stable frame rhythm.
 
@@ -268,7 +268,7 @@ Scroll inertia must be stable across frame spikes.
 
 * [ ] Update all `Event` structs to store internal timestamps
 * [ ] Replace all timestamp logic with `clock.t`
-* [ ] Integrate with Input Coalescing (RFC-HAL-110)
+* [ ] Integrate with Input Coalescing (RFC-HAL-036)
 
 ### Animation
 

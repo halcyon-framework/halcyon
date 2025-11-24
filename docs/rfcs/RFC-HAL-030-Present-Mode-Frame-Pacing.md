@@ -1,4 +1,4 @@
-# **RFC-HAL-104: Present Mode & Frame Pacing**
+# **RFC-HAL-030: Present Mode & Frame Pacing**
 
 **Author:** Daedalus
 **Date:** 2025-11-24

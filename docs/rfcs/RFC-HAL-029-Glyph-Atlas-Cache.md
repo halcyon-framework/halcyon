@@ -1,4 +1,4 @@
-# **RFC-HAL-103: Glyph Atlas Cache**
+# **RFC-HAL-029: Glyph Atlas Cache**
 
 **Author:** Daedalus
 **Date:** 2025-11-24
@@ -229,7 +229,7 @@ Introduce new node:
 TextQuadNode
 ```
 
-### 9.3 Batching System (RFC-HAL-101)
+### 9.3 Batching System (RFC-HAL-027)
 
 TextQuads now batch under:
 
@@ -328,6 +328,6 @@ One pipeline per font size.
 
 ## End
 
-RFC-HAL-103 defines the fundamental subsystem enabling Halcyon to render text **at scale**, without per-frame CPU overhead, using a stable GPU atlas with batched quads.
+RFC-HAL-029 defines the fundamental subsystem enabling Halcyon to render text **at scale**, without per-frame CPU overhead, using a stable GPU atlas with batched quads.
 
-This RFC must be implemented **after RFC-100/101/102** and before Present Mode and Signals.
+This RFC must be implemented **after RFC-026/027/028** and before Present Mode and Signals.

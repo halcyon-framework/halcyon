@@ -1,4 +1,4 @@
-# **RFC-HAL-114 — GPU Resource Lifetime Management**
+# **RFC-HAL-040 — GPU Resource Lifetime Management**
 
 **Author:** Daedalus
 **Date:** 2025-11-24
