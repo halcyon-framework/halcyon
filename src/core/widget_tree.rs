@@ -17,6 +17,7 @@ pub enum WidgetKey {
 }
 
 /// A node in the widget tree
+/// RFC-HAL-024: Stores ONLY relative logical coordinates (rect)
 pub struct WidgetNode {
     pub id: WidgetId,
     pub key: Option<WidgetKey>,
@@ -24,9 +25,7 @@ pub struct WidgetNode {
     pub parent: Option<NodeId>,
     pub first_child: Option<NodeId>,
     pub next_sibling: Option<NodeId>,
-    pub rect: RectF,
-    /// RFC-HAL-024: Absolute rect computed during layout (authoritative)
-    pub abs_rect: RectF,
+    pub rect: RectF, // Relative to parent, in logical pixels
     pub z_order: i16,
     /// Flex layout parameters for this node
     pub flex: FlexParams,
@@ -47,7 +46,6 @@ impl WidgetNode {
             first_child: None,
             next_sibling: None,
             rect: RectF::zero(),
-            abs_rect: RectF::zero(),
             z_order,
             flex: FlexParams::default(),
         }
@@ -275,15 +273,68 @@ impl WidgetTree {
     }
 
     // ========================================================================
-    // RFC-HAL-009: Hit-Testing (using abs_rect from layout)
+    // RFC-HAL-024: Absolute Coordinate Computation
+    // ========================================================================
+
+    /// Compute absolute bounds for a widget by walking up to root
+    /// This mirrors the traversal logic in paint/hit-test
+    pub fn compute_absolute_bounds(&self, widget_id: WidgetId) -> Option<RectF> {
+        let node_id = self.find_node_by_widget_id(widget_id)?;
+
+        // Walk up to root, collecting relative rects and scroll offsets
+        let mut path_to_root = Vec::new();
+        let mut current_id = Some(node_id);
+
+        while let Some(id) = current_id {
+            if let Some(node) = self.node(id) {
+                path_to_root.push((id, node.rect, node.parent));
+                current_id = node.parent;
+            } else {
+                break;
+            }
+        }
+
+        // Reverse to go root -> target
+        path_to_root.reverse();
+
+        // Compute absolute coordinates by accumulating offsets
+        let mut abs_x = 0.0;
+        let mut abs_y = 0.0;
+
+        for (i, (id, rect, _parent)) in path_to_root.iter().enumerate() {
+            // Current widget's absolute position
+            abs_x += rect.x;
+            abs_y += rect.y;
+
+            // If this is not the target widget, apply scroll offset for next level
+            if i < path_to_root.len() - 1 {
+                if let Some(node) = self.node(*id) {
+                    if let Some((scroll_x, scroll_y)) = node.widget.scroll_offset() {
+                        abs_x -= scroll_x;
+                        abs_y -= scroll_y;
+                    }
+                }
+            }
+        }
+
+        // Get the target widget's rect
+        let node = self.node(node_id)?;
+        Some(RectF::new(abs_x, abs_y, node.rect.width, node.rect.height))
+    }
+
+    // ========================================================================
+    // RFC-HAL-009: Hit-Testing
     // ========================================================================
 
     /// Hit-test a point against the widget tree
     /// Returns the deepest widget that contains the point, along with local coordinates
+    /// RFC-HAL-024: Computes absolute coordinates during hit-test traversal
     pub fn hit_test(&self, x: f32, y: f32) -> Option<HitTestResult> {
         let root_id = self.root?;
+        let root_abs_x = 0.0;
+        let root_abs_y = 0.0;
         let mut path: Vec<(NodeId, RectF)> = Vec::new();
-        let result = self.hit_test_node_with_path(root_id, x, y, &mut path);
+        let result = self.hit_test_node_with_path(root_id, x, y, root_abs_x, root_abs_y, &mut path);
 
         // Log the hit path for debugging
         if let Some(ref hit) = result {
@@ -305,15 +356,26 @@ impl WidgetTree {
     }
 
     /// Hit-test with path tracking for debugging
+    /// RFC-HAL-024: Computes absolute rect during traversal
     fn hit_test_node_with_path(
         &self,
         node_id: NodeId,
         pointer_x: f32,
         pointer_y: f32,
+        parent_abs_x: f32,
+        parent_abs_y: f32,
         path: &mut Vec<(NodeId, RectF)>,
     ) -> Option<HitTestResult> {
         let node = self.node(node_id)?;
-        let abs_rect = node.abs_rect;
+
+        // RFC-HAL-024: Compute absolute rect from parent_abs + relative rect
+        let rect = node.rect;
+        let abs_rect = RectF::new(
+            parent_abs_x + rect.x,
+            parent_abs_y + rect.y,
+            rect.width,
+            rect.height,
+        );
 
         // Check if point is inside this node's absolute bounds
         if pointer_x < abs_rect.x
@@ -340,10 +402,25 @@ impl WidgetTree {
         }
         children_with_z.sort_by(|a, b| b.1.cmp(&a.1));
 
-        // Try children
+        // RFC-HAL-024: Apply scroll offset for children coordinate space
+        let (child_parent_abs_x, child_parent_abs_y) =
+            if let Some((scroll_x, scroll_y)) = node.widget.scroll_offset() {
+                // Scroll moves content: subtract scroll offset from absolute position
+                (abs_rect.x - scroll_x, abs_rect.y - scroll_y)
+            } else {
+                (abs_rect.x, abs_rect.y)
+            };
+
+        // Try children with computed parent absolute coordinates
         for (child_id, _) in children_with_z {
-            if let Some(result) = self.hit_test_node_with_path(child_id, pointer_x, pointer_y, path)
-            {
+            if let Some(result) = self.hit_test_node_with_path(
+                child_id,
+                pointer_x,
+                pointer_y,
+                child_parent_abs_x,
+                child_parent_abs_y,
+                path,
+            ) {
                 return Some(result);
             }
         }
@@ -365,17 +442,26 @@ impl WidgetTree {
         })
     }
 
-    /// Recursive hit-test helper - uses abs_rect computed during layout
+    /// Recursive hit-test helper
+    /// RFC-HAL-024: Computes absolute rect during hit-test traversal, mirrors paint
     fn hit_test_node(
         &self,
         node_id: NodeId,
         pointer_x: f32,
         pointer_y: f32,
+        parent_abs_x: f32,
+        parent_abs_y: f32,
     ) -> Option<HitTestResult> {
         let node = self.node(node_id)?;
 
-        // RFC-HAL-024: Use abs_rect directly (authoritative from layout)
-        let abs_rect = node.abs_rect;
+        // RFC-HAL-024: Compute absolute rect from parent_abs + relative rect
+        let rect = node.rect;
+        let abs_rect = RectF::new(
+            parent_abs_x + rect.x,
+            parent_abs_y + rect.y,
+            rect.width,
+            rect.height,
+        );
 
         // Check if point is inside this node's absolute bounds
         if pointer_x < abs_rect.x
@@ -401,10 +487,24 @@ impl WidgetTree {
         // Sort by z-order descending (highest z first)
         children_with_z.sort_by(|a, b| b.1.cmp(&a.1));
 
-        // Try children in reverse z-order (top-most first)
-        // Children already have their abs_rect computed with scroll offsets applied
+        // RFC-HAL-024: Apply scroll offset for children coordinate space
+        let (child_parent_abs_x, child_parent_abs_y) =
+            if let Some((scroll_x, scroll_y)) = node.widget.scroll_offset() {
+                // Scroll moves content: subtract scroll offset from absolute position
+                (abs_rect.x - scroll_x, abs_rect.y - scroll_y)
+            } else {
+                (abs_rect.x, abs_rect.y)
+            };
+
+        // Try children in reverse z-order (top-most first) with computed parent absolute
         for (child_id, _) in children_with_z {
-            if let Some(result) = self.hit_test_node(child_id, pointer_x, pointer_y) {
+            if let Some(result) = self.hit_test_node(
+                child_id,
+                pointer_x,
+                pointer_y,
+                child_parent_abs_x,
+                child_parent_abs_y,
+            ) {
                 return Some(result);
             }
         }

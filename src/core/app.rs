@@ -7,6 +7,7 @@ use crate::core::widget_tree::{NodeId, WidgetTree};
 use crate::utils::math::{RectF, Size};
 
 /// Perform layout on the entire widget tree
+/// RFC-HAL-024: Layout computes ONLY relative coordinates
 pub fn layout_tree(
     tree: &mut WidgetTree,
     root: NodeId,
@@ -14,18 +15,16 @@ pub fn layout_tree(
     theme: &Theme,
     text_engine: &mut dyn TextEngine,
 ) -> Size {
-    // Root starts at absolute (0, 0) with no parent scroll
-    layout_node(tree, root, constraints, theme, text_engine, 0.0, 0.0)
+    layout_node(tree, root, constraints, theme, text_engine)
 }
 
+/// RFC-HAL-024: Layout computes ONLY relative coordinates, no absolutes
 fn layout_node(
     tree: &mut WidgetTree,
     node_id: NodeId,
     constraints: Constraints,
     theme: &Theme,
     text_engine: &mut dyn TextEngine,
-    parent_abs_x: f32,
-    parent_abs_y: f32,
 ) -> Size {
     // Take/restore pattern: temporarily extract widget from tree
     let (mut widget, children, rect) = match tree.take_widget(node_id) {
@@ -42,76 +41,10 @@ fn layout_node(
     // Update rect with new size (relative to parent)
     let new_rect = RectF::new(rect.x, rect.y, size.width, size.height);
 
-    // RFC-HAL-024: Compute absolute rect from parent absolute + node relative
-    let abs_rect = RectF::new(
-        parent_abs_x + rect.x,
-        parent_abs_y + rect.y,
-        size.width,
-        size.height,
-    );
-
     // Restore widget back into tree
     tree.restore_widget(node_id, widget, new_rect);
 
-    // Set abs_rect on the node
-    if let Some(node) = tree.node_mut(node_id) {
-        node.abs_rect = abs_rect;
-    }
-
-    // RFC-HAL-024: Compute child absolute position with scroll offset
-    let (child_abs_x, child_abs_y) = if let Some(node) = tree.node(node_id) {
-        if let Some((scroll_x, scroll_y)) = node.widget.scroll_offset() {
-            // Scroll moves content upward: subtract scroll offset
-            (abs_rect.x - scroll_x, abs_rect.y - scroll_y)
-        } else {
-            (abs_rect.x, abs_rect.y)
-        }
-    } else {
-        (abs_rect.x, abs_rect.y)
-    };
-
-    // Now recursively layout children with updated parent absolute position
-    // Note: children were already laid out by widget.layout(), but we need to
-    // update their abs_rect. We do this by re-visiting them.
-    for child_id in tree.children(node_id) {
-        update_abs_rect(tree, child_id, child_abs_x, child_abs_y);
-    }
-
     size
-}
-
-/// Update abs_rect for a node and its children (post-layout pass)
-fn update_abs_rect(tree: &mut WidgetTree, node_id: NodeId, parent_abs_x: f32, parent_abs_y: f32) {
-    // Get node's relative rect and compute absolute
-    let (abs_rect, scroll_offset) = if let Some(node) = tree.node(node_id) {
-        let abs_rect = RectF::new(
-            parent_abs_x + node.rect.x,
-            parent_abs_y + node.rect.y,
-            node.rect.width,
-            node.rect.height,
-        );
-        let scroll_offset = node.widget.scroll_offset();
-        (abs_rect, scroll_offset)
-    } else {
-        return;
-    };
-
-    // Set abs_rect on the node
-    if let Some(node) = tree.node_mut(node_id) {
-        node.abs_rect = abs_rect;
-    }
-
-    // Compute child absolute position with scroll offset
-    let (child_abs_x, child_abs_y) = if let Some((scroll_x, scroll_y)) = scroll_offset {
-        (abs_rect.x - scroll_x, abs_rect.y - scroll_y)
-    } else {
-        (abs_rect.x, abs_rect.y)
-    };
-
-    // Recursively update children
-    for child_id in tree.children(node_id) {
-        update_abs_rect(tree, child_id, child_abs_x, child_abs_y);
-    }
 }
 
 /// Paint the entire widget tree into a scene graph
@@ -124,23 +57,32 @@ pub fn paint_tree(
     let mut scene_builder = SceneBuilder::new();
     let mut ctx = PaintCtx::new(tree, &mut scene_builder, theme, text_engine);
 
-    // RFC-HAL-024: Paint uses abs_rect from layout (no parent position needed)
-    paint_node(root, &mut ctx);
+    // RFC-HAL-024: Paint traversal computes absolute coordinates starting from (0,0)
+    let root_abs_x = 0.0;
+    let root_abs_y = 0.0;
+    paint_node(root, &mut ctx, root_abs_x, root_abs_y);
 
     scene_builder.build()
 }
 
-/// THE HALCYON COORDINATE MODEL - SPEC Section 3
-/// RFC-HAL-024: Uses abs_rect from layout (authoritative)
-fn paint_node(node_id: NodeId, ctx: &mut PaintCtx) {
+/// THE HALCYON COORDINATE MODEL - RFC-HAL-024
+/// Paint traversal: computes absolute coordinates from relative rect + parent absolute
+/// This is the ONLY place (along with hit-test) where absolute coordinates are computed
+fn paint_node(node_id: NodeId, ctx: &mut PaintCtx, parent_abs_x: f32, parent_abs_y: f32) {
     // Get node
     let node = match ctx.tree.node(node_id) {
         Some(n) => n,
         None => return,
     };
 
-    // RFC-HAL-024: Use abs_rect directly from layout (authoritative)
-    let abs_rect = node.abs_rect;
+    // RFC-HAL-024: Compute absolute rect from parent_abs + relative rect during traversal
+    let rect = node.rect;
+    let abs_rect = RectF::new(
+        parent_abs_x + rect.x,
+        parent_abs_y + rect.y,
+        rect.width,
+        rect.height,
+    );
 
     // Get children before calling widget.paint (to avoid borrow conflicts)
     let children = ctx.tree.children(node_id);
@@ -171,10 +113,21 @@ fn paint_node(node_id: NodeId, ctx: &mut PaintCtx) {
         ctx.scene.begin_clip(abs_clip);
     }
 
-    // SPEC Section 3: Recursively paint children
-    // Children already have their abs_rect computed with scroll offsets applied
+    // RFC-HAL-024: Apply scroll offset for children coordinate space
+    let (child_parent_abs_x, child_parent_abs_y) = if let Some(node) = ctx.tree.node(node_id) {
+        if let Some((scroll_x, scroll_y)) = node.widget.scroll_offset() {
+            // Scroll moves content: subtract scroll offset from absolute position
+            (abs_rect.x - scroll_x, abs_rect.y - scroll_y)
+        } else {
+            (abs_rect.x, abs_rect.y)
+        }
+    } else {
+        (abs_rect.x, abs_rect.y)
+    };
+
+    // SPEC Section 3: Recursively paint children with computed parent absolute
     for child_id in children {
-        paint_node(child_id, ctx);
+        paint_node(child_id, ctx, child_parent_abs_x, child_parent_abs_y);
     }
 
     // End clipping if we started it

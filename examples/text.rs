@@ -10,7 +10,7 @@ fn main() {
     let window_obj = Window::new(&event_loop, "Halcyon Text Demo", 800, 600);
     let window = Arc::new(window_obj.winit_window);
 
-    // RFC-HAL-030: Pass physical size to renderer
+    // RFC-HAL-024: Pass physical size to renderer
     let physical_size = window.inner_size();
     let mut renderer = pollster::block_on(WgpuRenderer::new(
         window.clone(),

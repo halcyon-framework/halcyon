@@ -17,7 +17,7 @@ fn main() {
     let scale_factor = window_obj.scale_factor;
     let window = Arc::new(window_obj.winit_window);
 
-    // RFC-HAL-030: Pass physical size to renderer
+    // RFC-HAL-024: Pass physical size to renderer
     let physical_size = window.inner_size();
     let mut renderer = pollster::block_on(WgpuRenderer::new(
         window.clone(),

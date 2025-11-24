@@ -1,4 +1,4 @@
-// RFC-HAL-031: TextBlock Multi-line Text Showcase
+// RFC-HAL-025: TextBlock Multi-line Text Showcase
 // Demonstrates text wrapping, paragraphs, and alignment
 
 use halcyon::prelude::*;
