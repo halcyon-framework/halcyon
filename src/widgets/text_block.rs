@@ -82,53 +82,6 @@ impl TextBlock {
         self.lines.clear();
         self.cached_size = Size::zero();
     }
-
-    /// Measure and cache text layout
-    /// All line-breaking and shaping happens here
-    fn measure(&mut self, ctx: &mut LayoutCtx, constraints: Constraints) {
-        let max_width = if self.wrap {
-            constraints.max_width
-        } else {
-            f32::INFINITY
-        };
-
-        // Check if we need to recompute
-        if self.cached_width >= 0.0 && (self.cached_width - max_width).abs() < 0.001 {
-            return; // Cache is valid
-        }
-
-        // Clear and recompute
-        self.lines.clear();
-
-        if self.wrap {
-            // Wrap mode: use LineBreaker
-            self.lines =
-                LineBreaker::break_lines(&self.text, max_width, self.font_size, ctx.text_engine);
-        } else {
-            // No wrap: split by newlines only, use LineBreaker with INFINITY width
-            self.lines = LineBreaker::break_lines(
-                &self.text,
-                f32::INFINITY,
-                self.font_size,
-                ctx.text_engine,
-            );
-        }
-
-        // Compute and cache size
-        let width = self
-            .lines
-            .iter()
-            .map(|l| l.width)
-            .fold(0.0f32, |a, b| a.max(b));
-        let height: f32 = self.lines.iter().map(|l| l.line_height).sum();
-
-        // Constrain to bounds
-        let final_width = width.clamp(constraints.min_width, constraints.max_width);
-        let final_height = height.clamp(constraints.min_height, constraints.max_height);
-
-        self.cached_size = Size::new(final_width, final_height);
-        self.cached_width = max_width;
-    }
 }
 
 impl Widget for TextBlock {
@@ -138,7 +91,25 @@ impl Widget for TextBlock {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> Size {
-        self.measure(ctx, constraints);
+        let max_width = constraints.max_width;
+
+        // Detect cache invalidation: width changed OR cache empty
+        if self.cached_width != max_width || self.lines.is_empty() {
+            // Re-run line breaking
+            self.lines = LineBreaker::break_lines(
+                &self.text,
+                if self.wrap { max_width } else { f32::INFINITY },
+                self.font_size,
+                ctx.text_engine,
+            );
+
+            // Compute total height from real line metrics
+            let total_height: f32 = self.lines.iter().map(|l| l.line_height).sum();
+
+            self.cached_width = max_width;
+            self.cached_size = Size::new(max_width, total_height);
+        }
+
         self.cached_size
     }
 
