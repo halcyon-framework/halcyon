@@ -2,6 +2,7 @@ pub mod core;
 pub mod platform;
 pub mod utils;
 pub mod widgets;
+pub mod renderer;
 
 pub mod prelude {
     pub use crate::core::app::*;
@@ -14,7 +15,7 @@ pub mod prelude {
     pub use crate::core::widget::*;
     pub use crate::core::widget_tree::*;
     pub use crate::platform::text_engine_glyphon::*;
-    pub use crate::platform::wgpu_renderer::*;
+    pub use crate::renderer::wgpu_renderer::*;
     pub use crate::platform::window::*;
     pub use crate::utils::id::*;
     pub use crate::utils::math::*;
