@@ -149,16 +149,19 @@ pub struct EventCtx<'a> {
     capture_requested: Option<crate::core::event::PointerButton>,
     focus_requested: bool,
     release_capture: bool,
+    /// RFC-HAL-026: Raw pointer to tree for layout invalidation from event handlers
+    tree: *mut WidgetTree,
     _phantom: std::marker::PhantomData<&'a ()>,
 }
 
 impl<'a> EventCtx<'a> {
-    pub fn new(widget_id: WidgetId) -> Self {
+    pub fn new(widget_id: WidgetId, tree: *mut WidgetTree) -> Self {
         Self {
             widget_id,
             capture_requested: None,
             focus_requested: false,
             release_capture: false,
+            tree,
             _phantom: std::marker::PhantomData,
         }
     }
@@ -191,6 +194,17 @@ impl<'a> EventCtx<'a> {
     /// Check if release was requested
     pub fn is_release_requested(&self) -> bool {
         self.release_capture
+    }
+
+    /// RFC-HAL-026: Mark this widget as needing layout from event handler
+    /// Propagates dirty flag up to ancestors
+    pub fn invalidate_layout(&mut self) {
+        // Safety: tree pointer is valid for duration of event dispatch
+        unsafe {
+            if let Some(tree) = self.tree.as_mut() {
+                tree.mark_layout_dirty_by_widget_id(self.widget_id);
+            }
+        }
     }
 }
 

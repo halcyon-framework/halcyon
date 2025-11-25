@@ -33,12 +33,14 @@ impl EventRouter {
         // If pointer is captured, route directly to captured widget
         if let Some(captured_id) = self.pointer_capture.captured_widget {
             tracing::info!("Pointer captured by widget {:?}", captured_id);
-            // RFC-HAL-024: Must hit-test to get current absolute bounds
-            // Captured widget should still receive events even if pointer outside bounds
-            let local_event = event.clone();
-            // For captured widgets, we need the bounds - do a hit-test at capture position
-            // or use last known position. For now, keep event global (widget handles it)
-            // This is a simplification - proper implementation would track capture bounds
+            // RFC-HAL-024: Compute absolute bounds for captured widget to get correct local_pos
+            let mut local_event = event.clone();
+            if let Some(abs_rect) = tree.compute_absolute_bounds(captured_id) {
+                local_event.local_pos = (
+                    event.global_pos.0 - abs_rect.x,
+                    event.global_pos.1 - abs_rect.y,
+                );
+            }
             self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
             return;
         }
@@ -235,6 +237,9 @@ impl EventRouter {
     ) -> bool {
         use crate::core::widget::EventCtx;
 
+        // RFC-HAL-026: Get tree pointer before mutable borrow of node
+        let tree_ptr = tree as *mut WidgetTree;
+
         if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
             if let Some(node) = tree.node_mut(node_id) {
                 if matches!(event, Event::Pointer(_)) {
@@ -244,7 +249,7 @@ impl EventRouter {
                         phase
                     );
                 }
-                let mut ctx = EventCtx::new(widget_id);
+                let mut ctx = EventCtx::new(widget_id, tree_ptr);
                 let handled = node.widget.handle_event(&mut ctx, event, phase);
 
                 // Process capture/focus requests from widget
