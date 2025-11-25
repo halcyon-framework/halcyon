@@ -51,6 +51,41 @@ const PIXELS_PER_LINE: f32 = 20.0;
 /// Maximum click count before reset
 const MAX_CLICK_COUNT: u8 = 3;
 
+/// RFC-HAL-036: Time threshold for scroll burst detection (milliseconds)
+const SCROLL_FLUSH_THRESHOLD_MS: u128 = 6;
+
+// ============================================================================
+// RFC-HAL-036: Input Coalescing Types
+// ============================================================================
+
+/// RFC-HAL-036: Pending pointer move for coalescing high-frequency events
+#[derive(Debug, Clone)]
+struct PendingPointer {
+    /// Latest position (replaces old)
+    pos: Point,
+    /// Accumulated delta (summed)
+    delta: (f32, f32),
+    /// Most recent timestamp
+    time: Instant,
+    /// Device type
+    device: PointerDevice,
+    /// Current button states
+    buttons: PointerButtonsState,
+}
+
+/// RFC-HAL-036: Pending scroll for coalescing scroll bursts
+#[derive(Debug, Clone)]
+struct PendingScroll {
+    /// Accumulated delta in pixels
+    delta: (f32, f32),
+    /// Most recent timestamp
+    time: Instant,
+    /// Pointer position
+    pos: Point,
+    /// Scroll source (Wheel/Touchpad)
+    source: ScrollSource,
+}
+
 // ============================================================================
 // Pointer Fusion State
 // ============================================================================
@@ -331,6 +366,12 @@ pub struct InputFusion {
     scroll_state: ScrollFusionState,
     shortcut_state: ShortcutFusionState,
     last_time: Instant,
+
+    // RFC-HAL-036: Coalescing state
+    /// Pending pointer move to coalesce
+    pending_pointer: Option<PendingPointer>,
+    /// Pending scroll to coalesce
+    pending_scroll: Option<PendingScroll>,
 }
 
 impl Default for InputFusion {
@@ -347,6 +388,9 @@ impl InputFusion {
             scroll_state: ScrollFusionState::new(),
             shortcut_state: ShortcutFusionState::new(),
             last_time: Instant::now(),
+            // RFC-HAL-036: Initialize coalescing state
+            pending_pointer: None,
+            pending_scroll: None,
         }
     }
 
@@ -366,6 +410,72 @@ impl InputFusion {
         self.scroll_state.set_scale_factor(scale);
     }
 
+    // ========================================================================
+    // RFC-HAL-036: Coalescing API
+    // ========================================================================
+
+    /// RFC-HAL-036: Flush any pending coalesced events
+    ///
+    /// Emits pending pointer move and scroll events. Called automatically
+    /// before non-coalescable events (button press/release, keys, etc.)
+    pub fn flush(&mut self, out: &mut Vec<FusedInputEvent>) {
+        // Flush pending pointer move
+        if let Some(pending) = self.pending_pointer.take() {
+            out.push(FusedInputEvent::PointerMove {
+                time: pending.time,
+                pos: pending.pos,
+                delta: pending.delta,
+                device: pending.device,
+                buttons: pending.buttons,
+            });
+        }
+
+        // Flush pending scroll
+        if let Some(pending) = self.pending_scroll.take() {
+            out.push(FusedInputEvent::Scroll {
+                time: pending.time,
+                pos: pending.pos,
+                delta: pending.delta,
+                source: pending.source,
+            });
+        }
+    }
+
+    /// RFC-HAL-036: Check if scroll should be flushed due to time threshold
+    fn should_flush_scroll(&self, now: Instant) -> bool {
+        if let Some(ref pending) = self.pending_scroll {
+            let elapsed = now.duration_since(pending.time).as_millis();
+            elapsed >= SCROLL_FLUSH_THRESHOLD_MS
+        } else {
+            false
+        }
+    }
+
+    /// RFC-HAL-036: Flush only pending pointer move
+    fn flush_pending_pointer(&mut self, out: &mut Vec<FusedInputEvent>) {
+        if let Some(pending) = self.pending_pointer.take() {
+            out.push(FusedInputEvent::PointerMove {
+                time: pending.time,
+                pos: pending.pos,
+                delta: pending.delta,
+                device: pending.device,
+                buttons: pending.buttons,
+            });
+        }
+    }
+
+    /// RFC-HAL-036: Flush only pending scroll
+    fn flush_pending_scroll(&mut self, out: &mut Vec<FusedInputEvent>) {
+        if let Some(pending) = self.pending_scroll.take() {
+            out.push(FusedInputEvent::Scroll {
+                time: pending.time,
+                pos: pending.pos,
+                delta: pending.delta,
+                source: pending.source,
+            });
+        }
+    }
+
     /// Process a raw input event, producing zero or more fused events
     pub fn process_raw(&mut self, raw: RawInputEvent, out: &mut Vec<FusedInputEvent>) {
         match raw {
@@ -375,6 +485,8 @@ impl InputFusion {
                 position,
                 delta,
             } => {
+                // RFC-HAL-036: Flush pending scroll (cross-type flush)
+                self.flush_pending_scroll(out);
                 self.process_pointer_moved(time, device, position, delta, out);
             }
             RawInputEvent::PointerButton {
@@ -384,6 +496,8 @@ impl InputFusion {
                 state,
                 position,
             } => {
+                // RFC-HAL-036: Flush all pending events before button press/release
+                self.flush(out);
                 self.process_pointer_button(time, device, button, state.into(), position, out);
             }
             RawInputEvent::PointerWheel {
@@ -392,6 +506,8 @@ impl InputFusion {
                 delta,
                 position,
             } => {
+                // RFC-HAL-036: Flush pending pointer (cross-type flush)
+                self.flush_pending_pointer(out);
                 self.process_pointer_wheel(time, device, delta, position, out);
             }
             RawInputEvent::Key {
@@ -401,6 +517,8 @@ impl InputFusion {
                 repeat,
                 modifiers,
             } => {
+                // RFC-HAL-036: Flush all pending events before key events
+                self.flush(out);
                 self.process_key(time, key_code, state, repeat, modifiers, out);
             }
             RawInputEvent::TextInput {
@@ -408,6 +526,8 @@ impl InputFusion {
                 text,
                 modifiers,
             } => {
+                // RFC-HAL-036: Flush all pending events before text input
+                self.flush(out);
                 out.push(FusedInputEvent::TextInput {
                     time,
                     text,
@@ -415,6 +535,8 @@ impl InputFusion {
                 });
             }
             RawInputEvent::FocusChanged { time, focused } => {
+                // RFC-HAL-036: Flush all pending events before focus change
+                self.flush(out);
                 // Cancel any active drag on focus loss
                 if !focused {
                     self.cancel_active_drag(time, out);
@@ -438,7 +560,7 @@ impl InputFusion {
 
         // Check for drag start/update
         if let Some(ref mut drag) = self.pointer_state.active_drag {
-            // Drag already active - emit update
+            // Drag already active - emit update (DragUpdate not coalesced in Phase 1)
             out.push(FusedInputEvent::DragUpdate {
                 time,
                 origin: drag.origin,
@@ -449,12 +571,16 @@ impl InputFusion {
             drag.last_pos = position;
         } else {
             // Check if any button press should start a drag
+            let mut drag_started = false;
             for (idx, drag_state) in self.pointer_state.drag_state.iter().enumerate() {
                 if let (Some(press_pos), Some(_press_time)) =
                     (drag_state.press_pos, drag_state.press_time)
                 {
                     let distance = position.distance(press_pos);
                     if distance >= DRAG_DISTANCE_THRESHOLD {
+                        // RFC-HAL-036: Flush pending pointer before drag start
+                        self.flush_pending_pointer(out);
+
                         // Start drag
                         let button = match idx {
                             0 => PointerButton::Primary,
@@ -484,16 +610,41 @@ impl InputFusion {
 
                         // Clear drag state for this button
                         self.pointer_state.drag_state[idx] = ButtonDragState::default();
+                        drag_started = true;
                         break;
                     }
                 }
             }
 
-            // Always emit pointer move
-            out.push(FusedInputEvent::PointerMove {
-                time,
+            // RFC-HAL-036: Coalesce pointer move instead of emitting immediately
+            if !drag_started {
+                self.coalesce_pointer_move(time, device, position, delta);
+            }
+        }
+    }
+
+    /// RFC-HAL-036: Coalesce pointer move event
+    fn coalesce_pointer_move(
+        &mut self,
+        time: Instant,
+        device: PointerDevice,
+        position: Point,
+        delta: (f32, f32),
+    ) {
+        if let Some(ref mut pending) = self.pending_pointer {
+            // Merge with existing pending: pos replaces, delta accumulates, time updates
+            pending.pos = position;
+            pending.delta.0 += delta.0;
+            pending.delta.1 += delta.1;
+            pending.time = time;
+            pending.device = device;
+            pending.buttons = self.pointer_state.buttons;
+        } else {
+            // Store new pending
+            self.pending_pointer = Some(PendingPointer {
                 pos: position,
                 delta,
+                time,
                 device,
                 buttons: self.pointer_state.buttons,
             });
@@ -578,12 +729,51 @@ impl InputFusion {
             PointerDevice::Touchpad => ScrollSource::Touchpad,
         };
 
-        out.push(FusedInputEvent::Scroll {
-            time,
-            pos: position,
-            delta: (dx, dy),
-            source,
-        });
+        // RFC-HAL-036: Coalesce scroll events
+        self.coalesce_scroll(time, position, (dx, dy), source, out);
+    }
+
+    /// RFC-HAL-036: Coalesce scroll event
+    fn coalesce_scroll(
+        &mut self,
+        time: Instant,
+        pos: Point,
+        delta: (f32, f32),
+        source: ScrollSource,
+        out: &mut Vec<FusedInputEvent>,
+    ) {
+        // Check if we should flush due to time threshold before merging
+        if self.should_flush_scroll(time) {
+            self.flush_pending_scroll(out);
+        }
+
+        if let Some(ref mut pending) = self.pending_scroll {
+            // Only merge if same source type
+            if pending.source == source {
+                // Merge: accumulate delta, update time and position
+                pending.delta.0 += delta.0;
+                pending.delta.1 += delta.1;
+                pending.time = time;
+                pending.pos = pos;
+            } else {
+                // Different source - flush pending and store new
+                self.flush_pending_scroll(out);
+                self.pending_scroll = Some(PendingScroll {
+                    delta,
+                    time,
+                    pos,
+                    source,
+                });
+            }
+        } else {
+            // Store new pending
+            self.pending_scroll = Some(PendingScroll {
+                delta,
+                time,
+                pos,
+                source,
+            });
+        }
     }
 
     fn process_key(
@@ -805,12 +995,215 @@ mod tests {
             &mut out,
         );
 
+        // RFC-HAL-036: Scroll is coalesced, need to flush to get event
+        fusion.flush(&mut out);
+
         assert_eq!(out.len(), 1);
         if let FusedInputEvent::Scroll { delta, .. } = &out[0] {
             assert_eq!(delta.1, 20.0); // 1 line * 20 pixels/line
         } else {
             panic!("Expected Scroll event");
         }
+    }
+
+    // ========================================================================
+    // RFC-HAL-036: Input Coalescing Tests
+    // ========================================================================
+
+    #[test]
+    fn test_pointer_move_coalescing() {
+        // RFC-HAL-036: Feed 10 PointerMoved, expect 1 FusedInputEvent::PointerMove
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+
+        let time = Instant::now();
+
+        // Feed 10 pointer move events
+        for i in 0..10 {
+            fusion.process_raw(
+                RawInputEvent::PointerMoved {
+                    time,
+                    device: PointerDevice::Mouse,
+                    position: Point::new(100.0 + i as f32, 100.0 + i as f32),
+                    delta: (1.0, 1.0),
+                },
+                &mut out,
+            );
+        }
+
+        // No events emitted yet (all coalesced)
+        assert_eq!(
+            out.len(),
+            0,
+            "Events should be coalesced, not emitted immediately"
+        );
+
+        // Flush to emit coalesced event
+        fusion.flush(&mut out);
+
+        // Expect exactly 1 PointerMove
+        assert_eq!(out.len(), 1, "Expected exactly 1 coalesced PointerMove");
+        if let FusedInputEvent::PointerMove { pos, delta, .. } = &out[0] {
+            // Position should be last (109, 109)
+            assert_eq!(pos.x, 109.0);
+            assert_eq!(pos.y, 109.0);
+            // Delta should be sum (10, 10)
+            assert_eq!(delta.0, 10.0);
+            assert_eq!(delta.1, 10.0);
+        } else {
+            panic!("Expected PointerMove event");
+        }
+    }
+
+    #[test]
+    fn test_scroll_coalescing() {
+        // RFC-HAL-036: Feed 5 scroll events, expect 1 Scroll with summed delta
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+
+        let time = Instant::now();
+
+        // Feed 5 scroll events
+        for _ in 0..5 {
+            fusion.process_raw(
+                RawInputEvent::PointerWheel {
+                    time,
+                    device: PointerDevice::Mouse,
+                    delta: WheelDelta::Pixels(0.0, 10.0),
+                    position: Point::new(100.0, 100.0),
+                },
+                &mut out,
+            );
+        }
+
+        // No events emitted yet (all coalesced)
+        assert_eq!(out.len(), 0, "Scroll events should be coalesced");
+
+        // Flush to emit coalesced event
+        fusion.flush(&mut out);
+
+        // Expect exactly 1 Scroll
+        assert_eq!(out.len(), 1, "Expected exactly 1 coalesced Scroll");
+        if let FusedInputEvent::Scroll { delta, .. } = &out[0] {
+            // Delta should be sum: 5 * 10 = 50
+            assert_eq!(delta.1, 50.0);
+        } else {
+            panic!("Expected Scroll event");
+        }
+    }
+
+    #[test]
+    fn test_flush_on_interaction() {
+        // RFC-HAL-036: Moves → Down should flush coalesced move before Down
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+
+        let time = Instant::now();
+
+        // Feed some pointer moves
+        for i in 0..3 {
+            fusion.process_raw(
+                RawInputEvent::PointerMoved {
+                    time,
+                    device: PointerDevice::Mouse,
+                    position: Point::new(100.0 + i as f32, 100.0),
+                    delta: (1.0, 0.0),
+                },
+                &mut out,
+            );
+        }
+
+        // No events yet (coalesced)
+        assert_eq!(out.len(), 0);
+
+        // Now button down - should flush pending moves first
+        fusion.process_raw(
+            RawInputEvent::PointerButton {
+                time,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                state: RawButtonState::Pressed,
+                position: Point::new(102.0, 100.0),
+            },
+            &mut out,
+        );
+
+        // Should have: 1 coalesced PointerMove + 1 PointerDown
+        assert_eq!(out.len(), 2, "Expected PointerMove then PointerDown");
+        assert!(matches!(out[0], FusedInputEvent::PointerMove { .. }));
+        assert!(matches!(out[1], FusedInputEvent::PointerDown { .. }));
+
+        // Verify coalesced move has correct delta
+        if let FusedInputEvent::PointerMove { delta, .. } = &out[0] {
+            assert_eq!(delta.0, 3.0); // Sum of 3 moves with delta 1.0 each
+        }
+    }
+
+    #[test]
+    fn test_drag_boundary_coalescing() {
+        // RFC-HAL-036: Moves before DragStart must coalesce
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+
+        let time = Instant::now();
+
+        // Press button
+        fusion.process_raw(
+            RawInputEvent::PointerButton {
+                time,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                state: RawButtonState::Pressed,
+                position: Point::new(100.0, 100.0),
+            },
+            &mut out,
+        );
+        out.clear();
+
+        // Small moves that don't trigger drag
+        for i in 0..2 {
+            fusion.process_raw(
+                RawInputEvent::PointerMoved {
+                    time,
+                    device: PointerDevice::Mouse,
+                    position: Point::new(101.0 + i as f32, 100.0),
+                    delta: (1.0, 0.0),
+                },
+                &mut out,
+            );
+        }
+
+        // No events yet (moves coalesced, drag threshold not reached)
+        assert_eq!(out.len(), 0, "Small moves should be coalesced");
+
+        // Move beyond drag threshold (>4px from press)
+        fusion.process_raw(
+            RawInputEvent::PointerMoved {
+                time,
+                device: PointerDevice::Mouse,
+                position: Point::new(110.0, 100.0),
+                delta: (8.0, 0.0),
+            },
+            &mut out,
+        );
+
+        // Should have: coalesced PointerMove (from before threshold), DragStart, DragUpdate
+        let has_pointer_move = out
+            .iter()
+            .any(|e| matches!(e, FusedInputEvent::PointerMove { .. }));
+        let has_drag_start = out
+            .iter()
+            .any(|e| matches!(e, FusedInputEvent::DragStart { .. }));
+        let has_drag_update = out
+            .iter()
+            .any(|e| matches!(e, FusedInputEvent::DragUpdate { .. }));
+
+        assert!(
+            has_pointer_move,
+            "Should flush coalesced moves before drag start"
+        );
+        assert!(has_drag_start, "Should emit DragStart");
+        assert!(has_drag_update, "Should emit DragUpdate");
     }
 
     #[test]
