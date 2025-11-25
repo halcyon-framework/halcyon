@@ -57,6 +57,8 @@ fn main() {
                     }
                     WinitWindowEvent::Resized(size) => {
                         renderer.resize(size.width, size.height);
+                        // RFC-HAL-026: Window resize triggers full layout reflow
+                        widget_tree.mark_subtree_dirty(root);
                     }
                     WinitWindowEvent::RedrawRequested => {
                         let constraints = Constraints::loose(Size::new(1280.0, 720.0));

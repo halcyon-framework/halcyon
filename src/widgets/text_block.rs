@@ -60,10 +60,12 @@ impl TextBlock {
         self
     }
 
-    /// Set the text content
-    pub fn set_text(&mut self, text: impl Into<String>) {
+    /// Set the text content (runtime mutation)
+    /// RFC-HAL-026: Requires LayoutCtx to propagate layout invalidation
+    pub fn set_text(&mut self, text: impl Into<String>, ctx: &mut LayoutCtx) {
         self.text = text.into();
         self.invalidate_cache();
+        ctx.invalidate_layout(self.id);
     }
 
     /// Get the text content

@@ -16,10 +16,6 @@ pub fn layout_tree(
     theme: &Theme,
     text_engine: &mut dyn TextEngine,
 ) -> Size {
-    // RFC-HAL-026: Safety net - force root dirty every frame (temporary)
-    // This ensures correct rendering while incremental layout stabilizes
-    tree.mark_layout_dirty(root);
-
     layout_node(tree, root, constraints, theme, text_engine)
 }
 
