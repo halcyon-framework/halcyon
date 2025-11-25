@@ -7,6 +7,7 @@ use halcyon::core::input_fusion::{InputFusion, KeyChord};
 use halcyon::platform::window::{HalcyonEvent, convert_modifiers, convert_window_event};
 use halcyon::prelude::*;
 use std::sync::Arc;
+use std::time::Instant;
 use winit::event::{Event as WinitEvent, WindowEvent as WinitWindowEvent};
 use winit::event_loop::ControlFlow;
 
@@ -182,7 +183,9 @@ fn main() {
                         WinitWindowEvent::RedrawRequested => {
                             let constraints = Constraints::loose(Size::new(500.0, 400.0));
 
-                            // RFC-HAL-036: Frame-end flush - emit coalesced events before render
+                            // RFC-HAL-036 Phase 6: Update momentum and flush coalesced events
+                            let now = Instant::now();
+                            input_fusion.update_momentum(now, &mut fused_events);
                             input_fusion.flush(&mut fused_events);
                             for fused in fused_events.drain(..) {
                                 event_router.route_input_event(&mut widget_tree, fused);

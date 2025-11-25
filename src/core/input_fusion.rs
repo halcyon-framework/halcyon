@@ -58,6 +58,38 @@ const MAX_CLICK_COUNT: u8 = 3;
 const SCROLL_FLUSH_THRESHOLD_MS: u128 = 6;
 
 // ============================================================================
+// RFC-HAL-036 Phase 6: Scroll Momentum Constants
+// ============================================================================
+
+/// Minimum velocity (px/sec) below which momentum stops
+const MOMENTUM_MIN_SPEED: f32 = 5.0;
+
+/// Exponential decay factor per second (0.0 = instant stop, 1.0 = no decay)
+/// Lower values = faster deceleration
+const MOMENTUM_DECAY_PER_SECOND: f32 = 0.05;
+
+/// Base gain for converting scroll delta to initial velocity
+const BASE_MOMENTUM_GAIN: f32 = 8.0;
+
+/// Mouse wheel momentum gain multiplier (shorter, snappier)
+const MOUSE_MOMENTUM_GAIN: f32 = 0.8;
+
+/// Touchpad momentum gain multiplier (longer coast)
+const TOUCHPAD_MOMENTUM_GAIN: f32 = 2.5;
+
+/// Touchpad flick detection: minimum delta magnitude (pixels)
+const TOUCHPAD_FLICK_DELTA_THRESHOLD: f32 = 30.0;
+
+/// Touchpad flick detection: maximum time window (milliseconds)
+const TOUCHPAD_FLICK_TIME_THRESHOLD_MS: u128 = 50;
+
+/// Touchpad flick gain multiplier (extra boost for flicks)
+const TOUCHPAD_FLICK_GAIN: f32 = 1.8;
+
+/// Minimum time gap (ms) after last physical scroll before starting momentum
+const MOMENTUM_BURST_GAP_MS: u128 = 20;
+
+// ============================================================================
 // RFC-HAL-036: Input Coalescing Types
 // ============================================================================
 
@@ -104,6 +136,49 @@ struct PendingDragUpdate {
     button: PointerButton,
     /// Most recent timestamp
     time: Instant,
+}
+
+/// RFC-HAL-036 Phase 6: Last physical scroll record for seeding momentum
+#[derive(Debug, Clone)]
+struct LastPhysicalScroll {
+    /// Delta of the last flushed physical scroll
+    delta: (f32, f32),
+    /// Time when the scroll was flushed
+    time: Instant,
+    /// Device that produced the scroll
+    device: PointerDevice,
+    /// Position where the scroll occurred
+    pos: Point,
+}
+
+/// RFC-HAL-036 Phase 6: Scroll momentum state
+#[derive(Debug, Clone)]
+struct MomentumState {
+    /// Current velocity X (pixels per second)
+    vx: f32,
+    /// Current velocity Y (pixels per second)
+    vy: f32,
+    /// Whether momentum is currently active
+    active: bool,
+    /// Device that originated the momentum
+    source_device: PointerDevice,
+    /// Position for synthetic scroll events
+    pos: Point,
+    /// Last time momentum was updated
+    last_time: Instant,
+}
+
+impl Default for MomentumState {
+    fn default() -> Self {
+        Self {
+            vx: 0.0,
+            vy: 0.0,
+            active: false,
+            source_device: PointerDevice::Mouse,
+            pos: Point::zero(),
+            last_time: Instant::now(),
+        }
+    }
 }
 
 // ============================================================================
@@ -426,6 +501,12 @@ pub struct InputFusion {
     pending_scroll: Option<PendingScroll>,
     /// RFC-HAL-036 Phase 3: Pending drag update to coalesce
     pending_drag_update: Option<PendingDragUpdate>,
+
+    // RFC-HAL-036 Phase 6: Scroll momentum state
+    /// Last physical scroll for seeding momentum
+    last_physical_scroll: Option<LastPhysicalScroll>,
+    /// Current momentum state
+    momentum: MomentumState,
 }
 
 impl Default for InputFusion {
@@ -446,6 +527,9 @@ impl InputFusion {
             pending_pointer: None,
             pending_scroll: None,
             pending_drag_update: None,
+            // RFC-HAL-036 Phase 6: Initialize momentum state
+            last_physical_scroll: None,
+            momentum: MomentumState::default(),
         }
     }
 
@@ -487,6 +571,18 @@ impl InputFusion {
 
         // Flush pending scroll
         if let Some(pending) = self.pending_scroll.take() {
+            // RFC-HAL-036 Phase 6: Record for momentum seeding
+            let device = match pending.source {
+                ScrollSource::Wheel => PointerDevice::Mouse,
+                ScrollSource::Touchpad => PointerDevice::Touchpad,
+            };
+            self.last_physical_scroll = Some(LastPhysicalScroll {
+                delta: pending.delta,
+                time: pending.time,
+                device,
+                pos: pending.pos,
+            });
+
             out.push(FusedInputEvent::Scroll {
                 time: pending.time,
                 pos: pending.pos,
@@ -505,6 +601,134 @@ impl InputFusion {
                 button: pending.button,
             });
         }
+    }
+
+    /// RFC-HAL-036 Phase 6: Update scroll momentum and emit synthetic scroll events
+    ///
+    /// Call this once per frame, before `flush()`, to advance momentum simulation.
+    /// Synthetic scroll events are pushed to `out` and should be routed like physical scrolls.
+    pub fn update_momentum(&mut self, now: Instant, out: &mut Vec<FusedInputEvent>) {
+        // Try to start momentum if we have a recent physical scroll and no new scroll is pending
+        if !self.momentum.active {
+            if let Some(ref last) = self.last_physical_scroll {
+                // Check if enough time has passed (burst gap) and no new scroll pending
+                let gap = now.duration_since(last.time).as_millis();
+                if gap >= MOMENTUM_BURST_GAP_MS && self.pending_scroll.is_none() {
+                    // Check if delta is significant enough
+                    let delta_mag =
+                        (last.delta.0 * last.delta.0 + last.delta.1 * last.delta.1).sqrt();
+                    if delta_mag > 1.0 {
+                        // Start momentum
+                        self.start_momentum(last.delta, last.device, last.pos, last.time, now);
+                    }
+                }
+            }
+        }
+
+        // If momentum not active, nothing to do
+        if !self.momentum.active {
+            return;
+        }
+
+        // Compute time delta
+        let dt = now.duration_since(self.momentum.last_time).as_secs_f32();
+        if dt <= 0.0 {
+            return;
+        }
+
+        // Compute scroll delta for this frame
+        let delta_x = self.momentum.vx * dt;
+        let delta_y = self.momentum.vy * dt;
+
+        // Check if velocity is below threshold
+        let speed =
+            (self.momentum.vx * self.momentum.vx + self.momentum.vy * self.momentum.vy).sqrt();
+        if speed < MOMENTUM_MIN_SPEED {
+            self.stop_momentum();
+            return;
+        }
+
+        // Emit synthetic scroll event
+        let source = match self.momentum.source_device {
+            PointerDevice::Mouse => ScrollSource::Wheel,
+            PointerDevice::Touchpad => ScrollSource::Touchpad,
+        };
+        out.push(FusedInputEvent::Scroll {
+            time: now,
+            pos: self.momentum.pos,
+            delta: (delta_x, delta_y),
+            source,
+        });
+
+        // Apply deceleration (exponential decay)
+        let decay = MOMENTUM_DECAY_PER_SECOND.powf(dt);
+        self.momentum.vx *= decay;
+        self.momentum.vy *= decay;
+
+        // Update last time
+        self.momentum.last_time = now;
+    }
+
+    /// RFC-HAL-036 Phase 6: Start momentum from physical scroll
+    fn start_momentum(
+        &mut self,
+        delta: (f32, f32),
+        device: PointerDevice,
+        pos: Point,
+        scroll_time: Instant,
+        now: Instant,
+    ) {
+        // Compute time since scroll for flick detection
+        let dt_ms = now.duration_since(scroll_time).as_millis();
+
+        // Base velocity from delta
+        let mut vx = delta.0 * BASE_MOMENTUM_GAIN;
+        let mut vy = delta.1 * BASE_MOMENTUM_GAIN;
+
+        // Apply device-specific gain
+        match device {
+            PointerDevice::Mouse => {
+                vx *= MOUSE_MOMENTUM_GAIN;
+                vy *= MOUSE_MOMENTUM_GAIN;
+            }
+            PointerDevice::Touchpad => {
+                // Check for flick (large delta in short time)
+                let delta_mag = (delta.0 * delta.0 + delta.1 * delta.1).sqrt();
+                if delta_mag > TOUCHPAD_FLICK_DELTA_THRESHOLD
+                    && dt_ms < TOUCHPAD_FLICK_TIME_THRESHOLD_MS
+                {
+                    // Flick detected - extra boost
+                    vx *= TOUCHPAD_MOMENTUM_GAIN * TOUCHPAD_FLICK_GAIN;
+                    vy *= TOUCHPAD_MOMENTUM_GAIN * TOUCHPAD_FLICK_GAIN;
+                } else {
+                    vx *= TOUCHPAD_MOMENTUM_GAIN;
+                    vy *= TOUCHPAD_MOMENTUM_GAIN;
+                }
+            }
+        }
+
+        self.momentum.vx = vx;
+        self.momentum.vy = vy;
+        self.momentum.active = true;
+        self.momentum.source_device = device;
+        self.momentum.pos = pos;
+        // Use scroll_time as base, not now, so first update_momentum call has a real dt
+        self.momentum.last_time = scroll_time;
+
+        // Clear last physical scroll so we don't re-trigger
+        self.last_physical_scroll = None;
+    }
+
+    /// RFC-HAL-036 Phase 6: Stop momentum
+    fn stop_momentum(&mut self) {
+        self.momentum.active = false;
+        self.momentum.vx = 0.0;
+        self.momentum.vy = 0.0;
+    }
+
+    /// RFC-HAL-036 Phase 6: Check if momentum is currently active
+    pub fn is_momentum_active(&self) -> bool {
+        self.momentum.active
     }
 
     /// RFC-HAL-036: Check if scroll should be flushed due to time threshold
@@ -533,6 +757,18 @@ impl InputFusion {
     /// RFC-HAL-036: Flush only pending scroll
     fn flush_pending_scroll(&mut self, out: &mut Vec<FusedInputEvent>) {
         if let Some(pending) = self.pending_scroll.take() {
+            // RFC-HAL-036 Phase 6: Record for momentum seeding
+            let device = match pending.source {
+                ScrollSource::Wheel => PointerDevice::Mouse,
+                ScrollSource::Touchpad => PointerDevice::Touchpad,
+            };
+            self.last_physical_scroll = Some(LastPhysicalScroll {
+                delta: pending.delta,
+                time: pending.time,
+                device,
+                pos: pending.pos,
+            });
+
             out.push(FusedInputEvent::Scroll {
                 time: pending.time,
                 pos: pending.pos,
@@ -616,9 +852,11 @@ impl InputFusion {
             RawInputEvent::FocusChanged { time, focused } => {
                 // RFC-HAL-036: Flush all pending events before focus change
                 self.flush(out);
-                // Cancel any active drag on focus loss
+                // Cancel any active drag and momentum on focus loss
                 if !focused {
                     self.cancel_active_drag(time, out);
+                    // RFC-HAL-036 Phase 6: Stop momentum on focus loss
+                    self.stop_momentum();
                 }
                 out.push(FusedInputEvent::FocusChanged { time, focused });
             }
@@ -837,6 +1075,11 @@ impl InputFusion {
         position: Point,
         out: &mut Vec<FusedInputEvent>,
     ) {
+        // RFC-HAL-036 Phase 6: Cancel any active momentum on new physical scroll
+        if self.momentum.active {
+            self.stop_momentum();
+        }
+
         // RFC-HAL-036 Phase 4: Pass device for device-aware normalization
         let (dx, dy) = self.scroll_state.normalize_delta(delta, device);
         let source = match device {
@@ -1601,6 +1844,250 @@ mod tests {
         assert!(
             drag_start_idx.unwrap() < drag_update_idx.unwrap(),
             "DragStart must come before DragUpdate"
+        );
+    }
+
+    // ========================================================================
+    // RFC-HAL-036 Phase 6: Scroll Momentum Tests
+    // ========================================================================
+
+    #[test]
+    fn test_scroll_momentum_basic() {
+        // RFC-HAL-036 Phase 6: Momentum emits synthetic scrolls over time
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+
+        let start = Instant::now();
+
+        // Feed a scroll event
+        fusion.process_raw(
+            RawInputEvent::PointerWheel {
+                time: start,
+                device: PointerDevice::Mouse,
+                delta: WheelDelta::Pixels(0.0, 50.0),
+                position: Point::new(100.0, 100.0),
+            },
+            &mut out,
+        );
+
+        // Flush to seed last_physical_scroll
+        fusion.flush(&mut out);
+        out.clear();
+
+        // Advance time past burst gap and call update_momentum
+        let t1 = start + std::time::Duration::from_millis(30);
+        fusion.update_momentum(t1, &mut out);
+
+        // Should have started momentum and emitted a scroll
+        assert!(fusion.is_momentum_active(), "Momentum should be active");
+        assert!(!out.is_empty(), "Should emit synthetic scroll");
+
+        // Verify it's a scroll event
+        assert!(matches!(out[0], FusedInputEvent::Scroll { .. }));
+
+        // Continue advancing and collecting events
+        out.clear();
+        let mut total_events = 0;
+        let mut t = t1;
+        for _ in 0..20 {
+            t += std::time::Duration::from_millis(16); // ~60fps
+            fusion.update_momentum(t, &mut out);
+            total_events += out.len();
+            out.clear();
+        }
+
+        // Should have emitted multiple events before stopping
+        assert!(total_events > 0, "Should emit multiple momentum scrolls");
+
+        // Eventually momentum should stop
+        for _ in 0..100 {
+            t += std::time::Duration::from_millis(16);
+            fusion.update_momentum(t, &mut out);
+        }
+        assert!(
+            !fusion.is_momentum_active(),
+            "Momentum should stop eventually"
+        );
+    }
+
+    #[test]
+    fn test_scroll_momentum_cancel_on_new_scroll() {
+        // RFC-HAL-036 Phase 6: New physical scroll cancels momentum
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+
+        let start = Instant::now();
+
+        // Start momentum
+        fusion.process_raw(
+            RawInputEvent::PointerWheel {
+                time: start,
+                device: PointerDevice::Mouse,
+                delta: WheelDelta::Pixels(0.0, 50.0),
+                position: Point::new(100.0, 100.0),
+            },
+            &mut out,
+        );
+        fusion.flush(&mut out);
+        out.clear();
+
+        let t1 = start + std::time::Duration::from_millis(30);
+        fusion.update_momentum(t1, &mut out);
+        assert!(fusion.is_momentum_active(), "Momentum should be active");
+        out.clear();
+
+        // New scroll arrives - should cancel momentum
+        let t2 = t1 + std::time::Duration::from_millis(50);
+        fusion.process_raw(
+            RawInputEvent::PointerWheel {
+                time: t2,
+                device: PointerDevice::Mouse,
+                delta: WheelDelta::Pixels(0.0, 10.0),
+                position: Point::new(100.0, 100.0),
+            },
+            &mut out,
+        );
+
+        assert!(
+            !fusion.is_momentum_active(),
+            "Momentum should be cancelled on new scroll"
+        );
+
+        // Subsequent momentum updates should produce nothing (until new momentum starts)
+        out.clear();
+        let t3 = t2 + std::time::Duration::from_millis(16);
+        fusion.update_momentum(t3, &mut out);
+
+        // May or may not start new momentum depending on burst gap
+        // Key assertion: old momentum was cancelled
+    }
+
+    #[test]
+    fn test_momentum_stops_on_focus_loss() {
+        // RFC-HAL-036 Phase 6: Focus loss cancels momentum
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+
+        let start = Instant::now();
+
+        // Start momentum
+        fusion.process_raw(
+            RawInputEvent::PointerWheel {
+                time: start,
+                device: PointerDevice::Mouse,
+                delta: WheelDelta::Pixels(0.0, 50.0),
+                position: Point::new(100.0, 100.0),
+            },
+            &mut out,
+        );
+        fusion.flush(&mut out);
+        out.clear();
+
+        let t1 = start + std::time::Duration::from_millis(30);
+        fusion.update_momentum(t1, &mut out);
+        assert!(fusion.is_momentum_active(), "Momentum should be active");
+        out.clear();
+
+        // Focus loss
+        let t2 = t1 + std::time::Duration::from_millis(50);
+        fusion.process_raw(
+            RawInputEvent::FocusChanged {
+                time: t2,
+                focused: false,
+            },
+            &mut out,
+        );
+
+        assert!(
+            !fusion.is_momentum_active(),
+            "Momentum should stop on focus loss"
+        );
+
+        // Subsequent momentum updates should produce nothing
+        out.clear();
+        let t3 = t2 + std::time::Duration::from_millis(16);
+        fusion.update_momentum(t3, &mut out);
+        assert!(out.is_empty(), "No synthetic scrolls after focus loss");
+    }
+
+    #[test]
+    fn test_touchpad_momentum_gain() {
+        // RFC-HAL-036 Phase 6: Touchpad should have different gain than mouse
+        let mut mouse_fusion = InputFusion::new();
+        let mut touchpad_fusion = InputFusion::new();
+        let mut mouse_out = Vec::new();
+        let mut touchpad_out = Vec::new();
+
+        let start = Instant::now();
+        let delta = WheelDelta::Pixels(0.0, 50.0);
+
+        // Mouse scroll
+        mouse_fusion.process_raw(
+            RawInputEvent::PointerWheel {
+                time: start,
+                device: PointerDevice::Mouse,
+                delta,
+                position: Point::new(100.0, 100.0),
+            },
+            &mut mouse_out,
+        );
+        mouse_fusion.flush(&mut mouse_out);
+        mouse_out.clear();
+
+        // Touchpad scroll (same delta)
+        touchpad_fusion.process_raw(
+            RawInputEvent::PointerWheel {
+                time: start,
+                device: PointerDevice::Touchpad,
+                delta,
+                position: Point::new(100.0, 100.0),
+            },
+            &mut touchpad_out,
+        );
+        touchpad_fusion.flush(&mut touchpad_out);
+        touchpad_out.clear();
+
+        // Start momentum for both
+        let t1 = start + std::time::Duration::from_millis(30);
+        mouse_fusion.update_momentum(t1, &mut mouse_out);
+        touchpad_fusion.update_momentum(t1, &mut touchpad_out);
+
+        // Both should be active
+        assert!(mouse_fusion.is_momentum_active());
+        assert!(touchpad_fusion.is_momentum_active());
+
+        // Collect total scroll over time
+        let mut mouse_total = 0.0f32;
+        let mut touchpad_total = 0.0f32;
+        let mut t = t1;
+
+        for _ in 0..50 {
+            t += std::time::Duration::from_millis(16);
+
+            mouse_out.clear();
+            touchpad_out.clear();
+
+            mouse_fusion.update_momentum(t, &mut mouse_out);
+            touchpad_fusion.update_momentum(t, &mut touchpad_out);
+
+            for e in &mouse_out {
+                if let FusedInputEvent::Scroll { delta, .. } = e {
+                    mouse_total += delta.1.abs();
+                }
+            }
+            for e in &touchpad_out {
+                if let FusedInputEvent::Scroll { delta, .. } = e {
+                    touchpad_total += delta.1.abs();
+                }
+            }
+        }
+
+        // Touchpad should have scrolled more (higher gain)
+        assert!(
+            touchpad_total > mouse_total,
+            "Touchpad momentum should produce more scroll than mouse: touchpad={}, mouse={}",
+            touchpad_total,
+            mouse_total
         );
     }
 }
