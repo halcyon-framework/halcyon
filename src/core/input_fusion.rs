@@ -17,7 +17,7 @@ use std::time::Instant;
 // ============================================================================
 
 /// RFC-HAL-036 Phase 5: Fast double-click window (milliseconds)
-const DOUBLE_CLICK_THRESHOLD_MS: u128 = 220;
+const DOUBLE_CLICK_THRESHOLD_MS: u128 = 100;
 
 // ============================================================================
 // Internal Types
