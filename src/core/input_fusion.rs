@@ -16,8 +16,8 @@ use std::time::Instant;
 // Configuration Constants
 // ============================================================================
 
-/// Time threshold for multi-click detection (milliseconds)
-const CLICK_TIME_THRESHOLD_MS: u128 = 250;
+/// RFC-HAL-036 Phase 5: Fast double-click window (milliseconds)
+const DOUBLE_CLICK_THRESHOLD_MS: u128 = 220;
 
 // ============================================================================
 // Internal Types
@@ -198,7 +198,7 @@ impl PointerFusionState {
         {
             let time_diff = time.duration_since(last_time).as_millis();
             let distance = pos.distance(last_pos);
-            time_diff < CLICK_TIME_THRESHOLD_MS && distance < CLICK_DISTANCE_THRESHOLD
+            time_diff <= DOUBLE_CLICK_THRESHOLD_MS && distance < CLICK_DISTANCE_THRESHOLD
         } else {
             false
         };
