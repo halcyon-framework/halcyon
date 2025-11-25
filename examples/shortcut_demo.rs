@@ -182,6 +182,12 @@ fn main() {
                         WinitWindowEvent::RedrawRequested => {
                             let constraints = Constraints::loose(Size::new(500.0, 400.0));
 
+                            // RFC-HAL-036: Frame-end flush - emit coalesced events before render
+                            input_fusion.flush(&mut fused_events);
+                            for fused in fused_events.drain(..) {
+                                event_router.route_input_event(&mut widget_tree, fused);
+                            }
+
                             {
                                 let text_engine = renderer.text_engine_mut();
                                 layout_tree(&mut widget_tree, root, constraints, &theme, text_engine);
