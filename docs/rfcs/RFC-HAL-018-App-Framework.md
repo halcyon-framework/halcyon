@@ -1,4 +1,4 @@
-**RFC-HAL-017: Halcyon App Framework
+**RFC-HAL-018: Halcyon App Framework
 (Screens, Navigation, Modals, App Context, Global Shortcuts)**
 
 **Author:** Daedalus
@@ -401,7 +401,7 @@ For Claude Code when integrating:
 ### Input
 
 * [ ] Event routing rules matching the RFC
-* [ ] Integrate focus + shortcuts with HAL-004
+* [ ] Integrate focus + shortcuts with HAL-009
 
 ### UX
 

@@ -1,4 +1,4 @@
-**RFC-HAL-002: Halcyon — Module & File Layout + Core Skeleton**
+**RFC-HAL-003: Halcyon — Module & File Layout + Core Skeleton**
 
 **Author:** Daedalus
 **Date:** 2025-11-16
@@ -633,19 +633,19 @@ You now have:
 
 Next logical steps:
 
-1. **RFC-HAL-003: Layout Engine & Flexbox Containers**
+1. **RFC-HAL-008: Layout Engine & Flexbox Containers**
 
     * Define `Row`, `Column`, flex properties.
     * Define `LayoutCtx` responsibilities.
     * Describe exact layout algorithm you want.
 
-2. **RFC-HAL-004: Event Routing & Hit-Testing**
+2. **RFC-HAL-009: Event Routing & Hit-Testing**
 
     * Hit tree, capture/target/bubble.
     * Focus model, tab order.
     * Interaction fit for trading widgets.
 
-3. **RFC-HAL-005: WGPU/Winit Integration**
+3. **RFC-HAL-004: WGPU/Winit Integration**
 
     * Exact wgpu + winit versions.
     * Swapchain, frame loop, timing model.

@@ -334,7 +334,7 @@ TextField scrolls horizontally automatically.
 
 ### Measuring text:
 
-Use font subsystem (RFC-HAL-007) for:
+Use font subsystem (RFC-HAL-006) for:
 
 ```rust
 measure_text(&str, size) -> f32

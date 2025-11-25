@@ -251,7 +251,7 @@ When a node is **moved** (not torn down):
 
 ## 7. Interaction with Other RFCs
 
-### 7.1. RFC-HAL-015 / 100 / 109 (Caching & Diffing)
+### 7.1. RFC-HAL-015 (Caching & Diffing)
 
 Widget-level diffing relies on stable identity:
 

@@ -1,4 +1,4 @@
-**RFC-HAL-015: Halcyon — Window & Docking System**
+**RFC-HAL-016: Halcyon — Window & Docking System**
 **Author:** Daedalus
 **Date:** 2025-11-17
 **Status:** Draft
@@ -7,11 +7,11 @@
 
 Depends on:
 
-* HAL-002 (modules & skeleton)
-* HAL-004 (event routing & hit-testing)
-* HAL-006 (scene graph, layers)
-* HAL-008 (state/model wiring)
-* HAL-014 (caching/diffing)
+* HAL-003 (modules & skeleton)
+* HAL-009 (event routing & hit-testing)
+* HAL-005 (scene graph, layers)
+* HAL-007 (state/model wiring)
+* HAL-015 (caching/diffing)
 
 ---
 
@@ -374,7 +374,7 @@ On shutdown or explicit “save layout”:
 
 ### 6.2 Event Routing
 
-Workspace uses HAL-004 mechanisms:
+Workspace uses HAL-009 mechanisms:
 
 * Hit-testing:
 
@@ -482,7 +482,7 @@ Concrete tasks:
 
     * In `Workspace::handle_event`:
 
-        * Use global/local positions from HAL-004.
+        * Use global/local positions from HAL-009.
         * Hit-test:
 
             * floating windows (title bar, tabs, splitters, content)

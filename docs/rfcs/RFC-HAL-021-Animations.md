@@ -1,4 +1,4 @@
-**RFC-HAL-020: Halcyon — Animations & Transitions Engine**
+**RFC-HAL-021: Halcyon — Animations & Transitions Engine**
 **Author:** Daedalus
 **Date:** 2025-11-17
 **Status:** Draft

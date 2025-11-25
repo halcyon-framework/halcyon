@@ -1,10 +1,10 @@
-**RFC-HAL-013: Halcyon — Advanced Input Model (Trading-Critical Gestures & High-Precision Interaction Layer)**
+**RFC-HAL-014: Halcyon — Advanced Input Model (Trading-Critical Gestures & High-Precision Interaction Layer)**
 **Author:** Daedalus
 **Date:** 2025-11-17
 **Status:** Draft
 **Scope:** Defines advanced input semantics required for trading-grade components: charts, DOM/ladder, blotters, selection tools, price-level interactions, rubber-band tools, and extremely high-frequency pointer events.
-**Purpose:** Extend HAL-004 (Event Routing & Hit-Testing) with domain-specific gestures and interaction guarantees essential for serious trading systems.
-**Dependencies:** HAL-004 (routing), HAL-009 (widget system), HAL-010 (basic widgets), HAL-011 (TextField focus rules).
+**Purpose:** Extend HAL-009 (Event Routing & Hit-Testing) with domain-specific gestures and interaction guarantees essential for serious trading systems.
+**Dependencies:** HAL-009 (routing), HAL-010 (widget system), HAL-011 (basic widgets), HAL-013 (TextField focus rules).
 
 This RFC is about **interaction richness**, not rendering, not layout.
 
@@ -90,7 +90,7 @@ Widget
 
 Recognizers translate raw pointer events into high-level events.
 
-This is the power layer on top of HAL-004.
+This is the power layer on top of HAL-009.
 
 ---
 
@@ -336,7 +336,7 @@ Region recognition inside a widget must always be correct.
 * BoxSelectRecognizer
 * RegionRecognizer
 
-### 13.3 Integrate with Event Routing (HAL-004)
+### 13.3 Integrate with Event Routing (HAL-009)
 
 * Recognizers wrap raw pointer events
 * Emitted gestures propagate like normal events

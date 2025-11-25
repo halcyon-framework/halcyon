@@ -1,4 +1,4 @@
-**RFC-HAL-009: Halcyon — Widget System & Composition Model**
+**RFC-HAL-010: Halcyon — Widget System & Composition Model**
 **Author:** Daedalus
 **Date:** 2025-11-17
 **Status:** Draft
@@ -55,10 +55,10 @@ The widget system must:
 
 5. Integrate with:
 
-    * **Layout** (RFC-HAL-003),
-    * **Event Routing** (RFC-HAL-004),
-    * **Scene Graph** (RFC-HAL-006),
-    * **State Model** (RFC-HAL-008).
+    * **Layout** (RFC-HAL-008),
+    * **Event Routing** (RFC-HAL-009),
+    * **Scene Graph** (RFC-HAL-005),
+    * **State Model** (RFC-HAL-007).
 
 6. Be **predictable** and **explicit**:
 
@@ -443,7 +443,7 @@ There is **no “update props” hook** at trait level; props are updated by app
 
 ## 8. Layout + WidgetTree Integration
 
-Layout pass (from RFC-HAL-003) is refined:
+Layout pass (from RFC-HAL-008) is refined:
 
 * It operates **top-down** using `WidgetTree`.
 
@@ -518,9 +518,9 @@ Widgets themselves typically use builder with their own rect offset.
 
 ---
 
-## 10. Event Routing + WidgetTree (Tie-In to RFC-004)
+## 10. Event Routing + WidgetTree (Tie-In to RFC-HAL-009)
 
-Event routing (from RFC-HAL-004) uses `WidgetTree`:
+Event routing (from RFC-HAL-009) uses `WidgetTree`:
 
 * Hit-test works by walking nodes and using `node.rect`.
 * Routing uses parent/child links and NodeId path:

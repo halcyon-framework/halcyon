@@ -1,4 +1,4 @@
-**RFC-HAL-010: Halcyon — Tier-1 Built-In Widgets (Container, Row/Column, Panel, Label, Button, Spacer, Divider, ScrollArea)**
+**RFC-HAL-011: Halcyon — Tier-1 Built-In Widgets (Container, Row/Column, Panel, Label, Button, Spacer, Divider, ScrollArea)**
 **Author:** Daedalus
 **Date:** 2025-11-17
 **Status:** Draft
@@ -7,12 +7,12 @@
 
 This RFC assumes the machinery from:
 
-* RFC-HAL-002 (module layout)
-* RFC-HAL-003 (layout)
-* RFC-HAL-004 (event routing)
-* RFC-HAL-006 (scene graph 2.0)
-* RFC-HAL-008 (state model)
-* RFC-HAL-009 (widget composition/tree)
+* RFC-HAL-003 (module layout)
+* RFC-HAL-008 (layout)
+* RFC-HAL-009 (event routing)
+* RFC-HAL-005 (scene graph 2.0)
+* RFC-HAL-007 (state model)
+* RFC-HAL-010 (widget composition/tree)
 
 ---
 
@@ -128,7 +128,7 @@ pub struct Row {
 ### Notes:
 
 * No wrapping.
-* For full flexbox, RFC-HAL-003 extends this.
+* For full flexbox, RFC-HAL-008 extends this.
 
 ---
 
@@ -403,12 +403,12 @@ Later RFCs define a full builder infrastructure.
 
 # 5. Integration with WidgetTree
 
-All widgets follow RFC-HAL-009 composition:
+All widgets follow RFC-HAL-010 composition:
 
 * Row/Column have child NodeIds.
 * Container/Panel have one child.
 * ScrollArea has exactly one content child.
-* Dynamic additions handled by DynamicChildren (RFC-HAL-009) later in ListView/Table.
+* Dynamic additions handled by DynamicChildren (RFC-HAL-010) later in ListView/Table.
 
 ---
 

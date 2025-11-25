@@ -111,7 +111,7 @@ pub struct TextNode {
     pub text: String,         // the actual string
     pub font_size: f32,
     pub color: Color,
-    pub z: i32,               // z-layer (RFC-HAL-005/101)
+    pub z: i32,               // z-layer (RFC-HAL-005)
 }
 ```
 

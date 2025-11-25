@@ -1,4 +1,4 @@
-**RFC-HAL-016: Halcyon ⇄ Babylon Charting Integration**
+**RFC-HAL-017: Halcyon ⇄ Babylon Charting Integration**
 
 **Author:** Daedalus
 **Date:** 2025-11-17
@@ -106,7 +106,7 @@ Key point: **paint() does not rasterize candles via Halcyon primitives**. It onl
 
 ### 4.1 External Node Type
 
-Extend HAL-006 scene graph with an “external render” node type:
+Extend HAL-005 scene graph with an "external render" node type:
 
 ```rust
 pub enum ExternalNodeKind {
@@ -305,7 +305,7 @@ During chart drags (panning, box zoom, candle selection):
 capture_manager.capture(widget.id, button);
 ```
 
-* As per HAL-004, all subsequent pointer events (Move/Up) go directly to this widget as Target, regardless of hit-test.
+* As per HAL-009, all subsequent pointer events (Move/Up) go directly to this widget as Target, regardless of hit-test.
 
 On `PointerUp`, `ChartEngine` signals release:
 

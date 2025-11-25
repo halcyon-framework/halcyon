@@ -1,4 +1,4 @@
-**RFC-HAL-022: Halcyon — Accessibility & Localization Layer (Optional but Future-Proof)**
+**RFC-HAL-023: Halcyon — Accessibility & Localization Layer (Optional but Future-Proof)**
 **Author:** Daedalus
 **Date:** 2025-11-17
 **Status:** Draft

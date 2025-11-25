@@ -1,4 +1,4 @@
-**RFC-HAL-014: Halcyon — High-Performance Caching & Diffing Layer**
+**RFC-HAL-015: Halcyon — High-Performance Caching & Diffing Layer**
 **Author:** Daedalus
 **Date:** 2025-11-17
 **Status:** Draft
@@ -7,9 +7,9 @@
 
 Depends on:
 
-* HAL-006 (Scene Graph 2.0: layers, z-order, clipping, batching)
-* HAL-008 (State Model & View-Model Discipline)
-* HAL-005/013 (event loop & advanced input)
+* HAL-005 (Scene Graph 2.0: layers, z-order, clipping, batching)
+* HAL-007 (State Model & View-Model Discipline)
+* HAL-004/014 (event loop & advanced input)
 
 ---
 

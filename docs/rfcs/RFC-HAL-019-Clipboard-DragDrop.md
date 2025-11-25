@@ -1,4 +1,4 @@
-**RFC-HAL-018: Halcyon — Clipboard, Drag & Drop, and OS Integration**
+**RFC-HAL-019: Halcyon — Clipboard, Drag & Drop, and OS Integration**
 **Author:** Daedalus
 **Date:** 2025-11-17
 **Status:** Draft
@@ -68,7 +68,7 @@ ctx.clipboard.set("BTCUSDT");
 * `Ctrl+C` → copy selection
 * `Ctrl+X` → cut selection
 * `Ctrl+V` → paste clipboard contents
-* Implemented fully in RFC-HAL-011 (TextField) using this clipboard API.
+* Implemented fully in RFC-HAL-013 (TextField) using this clipboard API.
 
 ### Other widgets
 
@@ -144,7 +144,7 @@ Internal drag & drop = drag within Halcyon:
 * Dragging a selection box
 * Dragging markers/annotations
 
-**We reuse HAL-004 Pointer Capture:**
+**We reuse HAL-009 Pointer Capture:**
 
 1. Widget receives `PointerDown` → captures pointer.
 2. Widget receives all `PointerMove`s → updates drag state.

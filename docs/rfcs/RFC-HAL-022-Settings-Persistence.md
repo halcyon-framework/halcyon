@@ -1,4 +1,4 @@
-**RFC-HAL-021: Halcyon — Settings, Persistence & Configuration Layer**
+**RFC-HAL-022: Halcyon — Settings, Persistence & Configuration Layer**
 **Author:** Daedalus
 **Date:** 2025-11-17
 **Status:** Draft

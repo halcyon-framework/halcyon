@@ -11,7 +11,7 @@
 
 # **1. Purpose**
 
-The scene graph in RFC-HAL-002 was a minimal skeleton.
+The scene graph in RFC-HAL-003 was a minimal skeleton.
 This RFC upgrades it into a **true GPU-ready rendering tree**, capable of:
 
 * Massive batching (100k+ primitives)

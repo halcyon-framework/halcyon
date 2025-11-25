@@ -1,4 +1,4 @@
-**RFC-HAL-019: Halcyon — Global Action System & Command Palette**
+**RFC-HAL-020: Halcyon — Global Action System & Command Palette**
 **Author:** Daedalus
 **Date:** 2025-11-17
 **Status:** Draft
@@ -105,7 +105,7 @@ Alt+X
 
 # 4. Action Execution Order
 
-When a key event arrives (HAL-004):
+When a key event arrives (HAL-009):
 
 1. Focused widget receives it (Target phase).
 2. If widget marks it handled → STOP.
@@ -354,7 +354,7 @@ Palette search is O(N) where N = number of actions (tiny, typically < 200).
 
 * [ ] Add `ActionId`, `Action`, `ActionRegistry`
 * [ ] Add `Shortcut` struct, parsing, comparison
-* [ ] Integrate shortcut checking into HAL-004 event system
+* [ ] Integrate shortcut checking into HAL-009 event system
 * [ ] Add global action dispatch inside AppRunner
 
 ### Palette UI
