@@ -3,17 +3,17 @@
 // RFC-HAL-033: Input Fusion integration
 
 use crate::core::event::{
-    ClickTracker, Event, EventPhase, FocusEvent, FocusManager, FusedInputEvent, KeyEvent,
-    Modifiers, PointerCapture, PointerEvent, PointerEventKind,
+    Event, EventPhase, FocusEvent, FocusManager, FusedInputEvent, KeyEvent, Modifiers,
+    PointerCapture, PointerEvent, PointerEventKind,
 };
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::WidgetId;
 
 /// Event router - coordinates event dispatch through the widget tree
+/// RFC-HAL-033 Phase 2: Click tracking removed - handled by InputFusion
 pub struct EventRouter {
     pub focus_manager: FocusManager,
     pub pointer_capture: PointerCapture,
-    pub click_tracker: ClickTracker,
     hovered_widget: Option<WidgetId>,
 }
 
@@ -22,7 +22,6 @@ impl EventRouter {
         Self {
             focus_manager: FocusManager::new(),
             pointer_capture: PointerCapture::new(),
-            click_tracker: ClickTracker::new(),
             hovered_widget: None,
         }
     }
@@ -30,6 +29,10 @@ impl EventRouter {
     /// Route a pointer event through the widget tree
     /// RFC-HAL-009 Section 6.1: Pointer Event Routing
     /// RFC-HAL-024: Uses absolute bounds from hit-test, not stored node fields
+    #[deprecated(
+        since = "0.1.3",
+        note = "Use route_input_event with FusedInputEvent instead"
+    )]
     pub fn route_pointer_event(&mut self, tree: &mut WidgetTree, event: PointerEvent) {
         // If pointer is captured, route directly to captured widget
         if let Some(captured_id) = self.pointer_capture.captured_widget {
@@ -85,6 +88,10 @@ impl EventRouter {
 
     /// Route a key event to the focused widget
     /// RFC-HAL-009 Section 6.2: Keyboard Event Routing
+    #[deprecated(
+        since = "0.1.3",
+        note = "Use route_input_event with FusedInputEvent instead"
+    )]
     pub fn route_key_event(&mut self, tree: &mut WidgetTree, event: KeyEvent) {
         if let Some(focused_id) = self.focus_manager.focused() {
             self.route_to_widget(tree, focused_id, &Event::Key(event));
@@ -289,6 +296,7 @@ impl Default for EventRouter {
 impl EventRouter {
     /// Route a fused input event through the widget tree
     /// RFC-HAL-033: Converts FusedInputEvent to existing Event types for widget dispatch
+    #[allow(deprecated)] // Uses deprecated route_pointer_event/route_key_event internally during transition
     pub fn route_input_event(&mut self, tree: &mut WidgetTree, event: FusedInputEvent) {
         match event {
             FusedInputEvent::PointerMove { pos, .. } => {
@@ -421,20 +429,13 @@ impl EventRouter {
                 self.route_key_event(tree, key_event);
             }
 
-            FusedInputEvent::TextInput { text, .. } => {
-                // Route text input to focused widget
-                // For now, we synthesize a key event with text
+            FusedInputEvent::TextInput {
+                text, modifiers, ..
+            } => {
+                // RFC-HAL-033 Phase 2: Route text input directly without synthetic KeyEvent
                 if let Some(focused_id) = self.focus_manager.focused() {
-                    // Create a synthetic key event with text
-                    // Widgets that handle text will look at the text field
-                    let key_event = KeyEvent {
-                        key_code: crate::core::event::KeyCode::Character(' '), // placeholder
-                        is_down: true,
-                        is_repeat: false,
-                        modifiers: Modifiers::default(),
-                        text: Some(text),
-                    };
-                    self.route_to_widget(tree, focused_id, &Event::Key(key_event));
+                    let text_event = crate::core::event::TextInputEvent { text, modifiers };
+                    self.route_to_widget(tree, focused_id, &Event::Text(text_event));
                 }
             }
 

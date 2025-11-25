@@ -106,6 +106,17 @@ pub enum Event {
     Key(KeyEvent),
     Focus(FocusEvent),
     Window(WindowEvent),
+    /// RFC-HAL-033 Phase 2: Direct text input event (no synthetic KeyEvent)
+    Text(TextInputEvent),
+}
+
+/// RFC-HAL-033 Phase 2: Text input event (internal routing, not synthesized from KeyEvent)
+#[derive(Debug, Clone)]
+pub struct TextInputEvent {
+    /// The text that was entered
+    pub text: String,
+    /// Keyboard modifiers at time of input
+    pub modifiers: Modifiers,
 }
 
 // ============================================================================
@@ -349,6 +360,7 @@ pub enum RawInputEvent {
     TextInput {
         time: Instant,
         text: String,
+        modifiers: Modifiers,
     },
     FocusChanged {
         time: Instant,
@@ -466,6 +478,7 @@ pub enum FusedInputEvent {
     TextInput {
         time: Instant,
         text: String,
+        modifiers: Modifiers,
     },
     Shortcut {
         time: Instant,

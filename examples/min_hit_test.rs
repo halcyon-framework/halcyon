@@ -197,6 +197,7 @@ impl halcyon::core::text_engine::TextEngine for StubTextEngine {
         halcyon::core::text_engine::TextMetrics {
             ascent: font_size * 0.8,
             descent: font_size * 0.2,
+            line_gap: 0.0,
             line_height: font_size * 1.2,
         }
     }

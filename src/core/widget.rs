@@ -193,6 +193,20 @@ pub struct EventCtx<'a> {
     /// RFC-HAL-026: Raw pointer to tree for layout invalidation from event handlers
     tree: *mut WidgetTree,
     _phantom: std::marker::PhantomData<&'a ()>,
+
+    // RFC-HAL-033 Phase 2: Fused event fields (internal, not exposed to widgets yet)
+    /// Global cursor/pointer position
+    fused_global_pos: Option<crate::utils::math::Point>,
+    /// Local position relative to widget bounds
+    fused_local_pos: Option<crate::utils::math::Point>,
+    /// Pointer movement delta
+    fused_delta: Option<(f32, f32)>,
+    /// Click count for multi-click detection
+    fused_click_count: Option<u32>,
+    /// Current pointer button states
+    fused_buttons: Option<crate::core::event::PointerButtonsState>,
+    /// Current keyboard modifiers
+    fused_modifiers: Option<crate::core::event::Modifiers>,
 }
 
 impl<'a> EventCtx<'a> {
@@ -204,6 +218,40 @@ impl<'a> EventCtx<'a> {
             release_capture: false,
             tree,
             _phantom: std::marker::PhantomData,
+            // RFC-HAL-033 Phase 2: Initialize fused fields
+            fused_global_pos: None,
+            fused_local_pos: None,
+            fused_delta: None,
+            fused_click_count: None,
+            fused_buttons: None,
+            fused_modifiers: None,
+        }
+    }
+
+    /// RFC-HAL-033 Phase 2: Create EventCtx with fused event data populated
+    pub(crate) fn with_fused_data(
+        widget_id: WidgetId,
+        tree: *mut WidgetTree,
+        global_pos: Option<crate::utils::math::Point>,
+        local_pos: Option<crate::utils::math::Point>,
+        delta: Option<(f32, f32)>,
+        click_count: Option<u32>,
+        buttons: Option<crate::core::event::PointerButtonsState>,
+        modifiers: Option<crate::core::event::Modifiers>,
+    ) -> Self {
+        Self {
+            widget_id,
+            capture_requested: None,
+            focus_requested: false,
+            release_capture: false,
+            tree,
+            _phantom: std::marker::PhantomData,
+            fused_global_pos: global_pos,
+            fused_local_pos: local_pos,
+            fused_delta: delta,
+            fused_click_count: click_count,
+            fused_buttons: buttons,
+            fused_modifiers: modifiers,
         }
     }
 

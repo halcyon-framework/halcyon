@@ -62,6 +62,7 @@ impl Widget for TestWidget {
             Event::Key(ke) => format!("Key({:?})", ke.key_code),
             Event::Focus(fe) => format!("Focus({:?})", fe),
             Event::Window(we) => format!("Window({:?})", we),
+            Event::Text(te) => format!("Text({:?})", te.text),
         };
 
         self.events_received

@@ -194,11 +194,23 @@ impl KeyboardFusionState {
 // ============================================================================
 
 /// Scroll fusion state - handles wheel delta normalization
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ScrollFusionState {
     // Reserved for future accumulation of sub-pixel deltas
     _residual_x: f32,
     _residual_y: f32,
+    /// RFC-HAL-033 Phase 2: Device scale factor for proper DPI-aware scroll normalization
+    scale_factor: f32,
+}
+
+impl Default for ScrollFusionState {
+    fn default() -> Self {
+        Self {
+            _residual_x: 0.0,
+            _residual_y: 0.0,
+            scale_factor: 1.0,
+        }
+    }
 }
 
 impl ScrollFusionState {
@@ -206,10 +218,19 @@ impl ScrollFusionState {
         Self::default()
     }
 
+    /// Set the device scale factor for DPI-aware scroll normalization
+    pub fn set_scale_factor(&mut self, scale: f32) {
+        self.scale_factor = scale;
+    }
+
     /// Normalize wheel delta to logical pixels
+    /// RFC-HAL-033 Phase 2: Multiplies by scale_factor for consistent behavior across DPI settings
     fn normalize_delta(&self, delta: WheelDelta) -> (f32, f32) {
         match delta {
-            WheelDelta::Lines(x, y) => (x * PIXELS_PER_LINE, y * PIXELS_PER_LINE),
+            WheelDelta::Lines(x, y) => {
+                let px_per_line = PIXELS_PER_LINE * self.scale_factor;
+                (x * px_per_line, y * px_per_line)
+            }
             WheelDelta::Pixels(x, y) => (x, y),
         }
     }
@@ -339,6 +360,12 @@ impl InputFusion {
         self.shortcut_state.unregister(id);
     }
 
+    /// RFC-HAL-033 Phase 2: Set device scale factor for DPI-aware scroll normalization
+    /// Call this when scale factor changes (e.g., window moved to different display)
+    pub fn set_scale_factor(&mut self, scale: f32) {
+        self.scroll_state.set_scale_factor(scale);
+    }
+
     /// Process a raw input event, producing zero or more fused events
     pub fn process_raw(&mut self, raw: RawInputEvent, out: &mut Vec<FusedInputEvent>) {
         match raw {
@@ -376,8 +403,16 @@ impl InputFusion {
             } => {
                 self.process_key(time, key_code, state, repeat, modifiers, out);
             }
-            RawInputEvent::TextInput { time, text } => {
-                out.push(FusedInputEvent::TextInput { time, text });
+            RawInputEvent::TextInput {
+                time,
+                text,
+                modifiers,
+            } => {
+                out.push(FusedInputEvent::TextInput {
+                    time,
+                    text,
+                    modifiers,
+                });
             }
             RawInputEvent::FocusChanged { time, focused } => {
                 // Cancel any active drag on focus loss

@@ -96,7 +96,7 @@ fn test_button_state_machine() {
     assert_eq!(button.state, ButtonState::Normal);
 
     // Simulate PointerDown event
-    let mut ctx = EventCtx::new(button.id());
+    let mut ctx = EventCtx::new(button.id(), std::ptr::null_mut());
     let down_event = Event::Pointer(PointerEvent {
         global_pos: (50.0, 50.0),
         local_pos: (50.0, 50.0),
@@ -110,7 +110,7 @@ fn test_button_state_machine() {
     assert!(ctx.is_capture_requested().is_some());
 
     // Simulate PointerUp event
-    let mut ctx = EventCtx::new(button.id());
+    let mut ctx = EventCtx::new(button.id(), std::ptr::null_mut());
     let up_event = Event::Pointer(PointerEvent {
         global_pos: (50.0, 50.0),
         local_pos: (50.0, 50.0),
@@ -149,7 +149,7 @@ fn test_scroll_area_bounds() {
 
     // Test scroll clamping: Try to scroll beyond max
     scroll_area.scroll_y = -10.0; // Below min
-    let mut event_ctx = EventCtx::new(scroll_area.id());
+    let mut event_ctx = EventCtx::new(scroll_area.id(), std::ptr::null_mut());
     let scroll_event = Event::Pointer(PointerEvent {
         global_pos: (50.0, 50.0),
         local_pos: (50.0, 50.0),
