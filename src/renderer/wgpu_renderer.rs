@@ -8,7 +8,6 @@ use glyphon::{
     TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
 };
 use std::sync::Arc;
-use wgpu::util::DeviceExt;
 
 /// Vertex for rectangle rendering
 #[repr(C)]
@@ -39,6 +38,25 @@ impl RectVertex {
     }
 }
 
+/// RFC-HAL-039: GPU buffer update strategy for a frame.
+enum GpuUpdate {
+    /// Allocate (or reallocate) buffers and upload entire contents.
+    FullRebuild {
+        vertices: Vec<RectVertex>,
+        indices: Vec<u16>,
+    },
+    /// Reuse existing buffers and overwrite a contiguous range.
+    ///
+    /// v1 uses offset = 0 and covers the whole range, but the shape allows
+    /// per-batch deltas later.
+    OverwriteRange {
+        vertex_offset: u32,
+        vertices: Vec<RectVertex>,
+        index_offset: u32,
+        indices: Vec<u16>,
+    },
+}
+
 /// WGPU-based renderer
 pub struct WgpuRenderer {
     device: Arc<wgpu::Device>,
@@ -58,6 +76,17 @@ pub struct WgpuRenderer {
     physical_height: u32,
     scale_factor: f32,
     batcher: Batcher,
+
+    // RFC-HAL-039: Persistent batched geometry buffers (rect pipeline)
+    vertex_buffer: Option<wgpu::Buffer>,
+    index_buffer: Option<wgpu::Buffer>,
+
+    // Capacities in elements (not bytes)
+    vertex_capacity: u32,
+    index_capacity: u32,
+
+    // Last frame's batch layout, for RFC-039 diffing
+    last_batches: Option<FrameBatches>,
 }
 
 impl WgpuRenderer {
@@ -157,6 +186,11 @@ impl WgpuRenderer {
             physical_height,
             scale_factor,
             batcher: Batcher::new(),
+            vertex_buffer: None,
+            index_buffer: None,
+            vertex_capacity: 0,
+            index_capacity: 0,
+            last_batches: None,
         }
     }
 
@@ -271,6 +305,15 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // Build vertex/index buffers from flattened primitives
         let (vertices, indices) = self.build_buffers_from_primitives(&frame_batches);
 
+        // RFC-HAL-039: update GPU buffers using last frame layout.
+        let update = self.build_gpu_update(
+            self.last_batches.as_ref(),
+            &frame_batches,
+            vertices,
+            indices,
+        );
+        self.apply_gpu_update(update);
+
         // Prepare viewport for text rendering with PHYSICAL dimensions for crisp rasterization
         let physical_width = (self.width as f32 * self.scale_factor).round() as u32;
         let physical_height = (self.height as f32 * self.scale_factor).round() as u32;
@@ -334,33 +377,6 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 .expect("Failed to prepare text");
         }
 
-        // Create GPU buffers once for entire frame
-        let vertex_buffer = if !vertices.is_empty() {
-            Some(
-                self.device
-                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("Batched Vertex Buffer"),
-                        contents: bytemuck::cast_slice(&vertices),
-                        usage: wgpu::BufferUsages::VERTEX,
-                    }),
-            )
-        } else {
-            None
-        };
-
-        let index_buffer = if !indices.is_empty() {
-            Some(
-                self.device
-                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("Batched Index Buffer"),
-                        contents: bytemuck::cast_slice(&indices),
-                        usage: wgpu::BufferUsages::INDEX,
-                    }),
-            )
-        } else {
-            None
-        };
-
         {
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Render Pass"),
@@ -382,8 +398,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 occlusion_query_set: None,
             });
 
-            // RFC-HAL-027: Render batches
-            if let (Some(vb), Some(ib)) = (&vertex_buffer, &index_buffer) {
+            // RFC-HAL-027 + RFC-HAL-039: Render batches using persistent buffers
+            if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer) {
                 render_pass.set_pipeline(&self.rect_pipeline);
                 render_pass.set_vertex_buffer(0, vb.slice(..));
                 render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
@@ -415,6 +431,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
         self.queue.submit(std::iter::once(encoder.finish()));
         output.present();
+
+        // RFC-HAL-039: remember this frame's batch layout for next diff.
+        self.last_batches = Some(frame_batches);
 
         Ok(())
     }
@@ -485,6 +504,152 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 (sx, sy, sw, sh)
             }
             None => (0, 0, self.physical_width, self.physical_height),
+        }
+    }
+
+    /// RFC-HAL-039: Decide whether we can reuse GPU buffers or must rebuild.
+    ///
+    /// Strategy v1 ("full_overwrite_same_layout"):
+    /// - If there is no previous frame: FullRebuild.
+    /// - If batch count or any batch key differs: FullRebuild.
+    /// - If vertex/index counts per batch differ: FullRebuild.
+    /// - Otherwise: OverwriteRange starting at 0.
+    fn build_gpu_update(
+        &self,
+        prev: Option<&FrameBatches>,
+        curr: &FrameBatches,
+        vertices: Vec<RectVertex>,
+        indices: Vec<u16>,
+    ) -> GpuUpdate {
+        // No previous layout: full rebuild.
+        let Some(prev_batches) = prev else {
+            return GpuUpdate::FullRebuild { vertices, indices };
+        };
+
+        // Quick structural checks.
+        if prev_batches.batches.len() != curr.batches.len() {
+            return GpuUpdate::FullRebuild { vertices, indices };
+        }
+
+        if prev_batches.total_vertices != curr.total_vertices
+            || prev_batches.total_indices != curr.total_indices
+        {
+            return GpuUpdate::FullRebuild { vertices, indices };
+        }
+
+        // Per-batch compatibility.
+        for (prev_batch, curr_batch) in prev_batches.batches.iter().zip(curr.batches.iter()) {
+            // Batch key must be identical.
+            if prev_batch.key != curr_batch.key {
+                return GpuUpdate::FullRebuild { vertices, indices };
+            }
+
+            // Geometry span must match.
+            if prev_batch.vertex_range.count != curr_batch.vertex_range.count
+                || prev_batch.index_range.count != curr_batch.index_range.count
+            {
+                return GpuUpdate::FullRebuild { vertices, indices };
+            }
+        }
+
+        // Layout is identical: we can reuse buffers and overwrite in-place.
+        GpuUpdate::OverwriteRange {
+            vertex_offset: 0,
+            vertices,
+            index_offset: 0,
+            indices,
+        }
+    }
+
+    /// RFC-HAL-039: Apply a GPU update to persistent buffers.
+    ///
+    /// - FullRebuild: (re)allocate buffers sized exactly to the data.
+    /// - OverwriteRange: write into existing buffers via queue.write_buffer.
+    fn apply_gpu_update(&mut self, update: GpuUpdate) {
+        match update {
+            GpuUpdate::FullRebuild { vertices, indices } => {
+                let vertex_count = vertices.len() as u32;
+                let index_count = indices.len() as u32;
+
+                // If there is nothing to draw, drop buffers and return.
+                if vertex_count == 0 || index_count == 0 {
+                    self.vertex_buffer = None;
+                    self.index_buffer = None;
+                    self.vertex_capacity = 0;
+                    self.index_capacity = 0;
+                    return;
+                }
+
+                let vertex_size = std::mem::size_of::<RectVertex>() as u64;
+                let index_size = std::mem::size_of::<u16>() as u64;
+
+                let vertex_buffer_size = vertex_size * vertex_count as u64;
+                let index_buffer_size = index_size * index_count as u64;
+
+                self.vertex_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Batched Rect Vertex Buffer"),
+                    size: vertex_buffer_size,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+
+                self.index_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Batched Rect Index Buffer"),
+                    size: index_buffer_size,
+                    usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+
+                if let Some(ref vb) = self.vertex_buffer {
+                    self.queue
+                        .write_buffer(vb, 0, bytemuck::cast_slice(&vertices));
+                }
+                if let Some(ref ib) = self.index_buffer {
+                    self.queue
+                        .write_buffer(ib, 0, bytemuck::cast_slice(&indices));
+                }
+
+                self.vertex_capacity = vertex_count;
+                self.index_capacity = index_count;
+            }
+
+            GpuUpdate::OverwriteRange {
+                vertex_offset,
+                vertices,
+                index_offset,
+                indices,
+            } => {
+                // If there are no buffers yet or capacity is insufficient, fall back.
+                let vertex_count = vertices.len() as u32;
+                let index_count = indices.len() as u32;
+
+                let need_vertex = vertex_offset + vertex_count;
+                let need_index = index_offset + index_count;
+
+                let can_reuse = matches!(
+                    (&self.vertex_buffer, &self.index_buffer),
+                    (Some(_), Some(_))
+                ) && need_vertex <= self.vertex_capacity
+                    && need_index <= self.index_capacity;
+
+                if !can_reuse {
+                    // Fallback: treat as full rebuild.
+                    return self.apply_gpu_update(GpuUpdate::FullRebuild { vertices, indices });
+                }
+
+                if let Some(ref vb) = self.vertex_buffer {
+                    let byte_offset =
+                        vertex_offset as u64 * std::mem::size_of::<RectVertex>() as u64;
+                    self.queue
+                        .write_buffer(vb, byte_offset, bytemuck::cast_slice(&vertices));
+                }
+
+                if let Some(ref ib) = self.index_buffer {
+                    let byte_offset = index_offset as u64 * std::mem::size_of::<u16>() as u64;
+                    self.queue
+                        .write_buffer(ib, byte_offset, bytemuck::cast_slice(&indices));
+                }
+            }
         }
     }
 
