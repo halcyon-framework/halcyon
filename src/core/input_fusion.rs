@@ -275,13 +275,22 @@ impl ShortcutFusionState {
     }
 
     /// Find matching shortcut for key + modifiers
+    /// Note: Character keys are compared case-insensitively to handle Shift+key combinations
     fn find_match(
         &self,
         key: KeyCode,
         modifiers: Modifiers,
     ) -> Option<(ShortcutId, ShortcutScope)> {
         for entry in &self.shortcuts {
-            if entry.chord.key == key && entry.chord.modifiers == modifiers {
+            let keys_match = match (&entry.chord.key, &key) {
+                // Compare characters case-insensitively (Shift+p gives 'P', but shortcut may register 'p')
+                (KeyCode::Character(a), KeyCode::Character(b)) => {
+                    a.to_ascii_lowercase() == b.to_ascii_lowercase()
+                }
+                // All other keys compare exactly
+                (a, b) => a == b,
+            };
+            if keys_match && entry.chord.modifiers == modifiers {
                 return Some((entry.id, entry.scope));
             }
         }

@@ -62,6 +62,16 @@ impl Window {
 // RFC-HAL-033: HalcyonEvent - Unified event wrapper for window and raw input
 // ============================================================================
 
+/// Convert winit ModifiersState to Halcyon Modifiers
+pub fn convert_modifiers(modifiers: &winit::keyboard::ModifiersState) -> Modifiers {
+    Modifiers {
+        ctrl: modifiers.control_key(),
+        alt: modifiers.alt_key(),
+        shift: modifiers.shift_key(),
+        meta: modifiers.super_key(),
+    }
+}
+
 /// Unified event type from platform adapter
 #[derive(Debug, Clone)]
 pub enum HalcyonEvent {
@@ -74,10 +84,14 @@ pub enum HalcyonEvent {
 /// Convert winit events to HalcyonEvent (RFC-HAL-033)
 /// Returns HalcyonEvent::Window for window lifecycle events,
 /// and HalcyonEvent::RawInput for pointer/keyboard/focus events.
+///
+/// The `current_modifiers` parameter should be updated by tracking
+/// `WindowEvent::ModifiersChanged` events in your event loop.
 pub fn convert_window_event(
     event: &WinitWindowEvent,
     scale_factor: f32,
     last_cursor_pos: (f32, f32),
+    current_modifiers: Modifiers,
 ) -> Option<HalcyonEvent> {
     let time = Instant::now();
 
@@ -208,7 +222,7 @@ pub fn convert_window_event(
                 key_code,
                 state: key_state,
                 repeat: event.repeat,
-                modifiers: Modifiers::default(), // TODO: Extract from winit
+                modifiers: current_modifiers,
             }))
         }
 

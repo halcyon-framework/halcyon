@@ -1,10 +1,11 @@
 // FlowGrid Layouts - Demonstrates horizontal section arrangements
 // Tests FlowGrids appearing side-by-side using Flex row + wrap
 
+use halcyon::core::event::Modifiers;
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::input_fusion::InputFusion;
 use halcyon::core::layout::{FlexParams, Justification};
-use halcyon::platform::window::{HalcyonEvent, convert_window_event};
+use halcyon::platform::window::{HalcyonEvent, convert_modifiers, convert_window_event};
 use halcyon::prelude::*;
 use std::sync::Arc;
 use winit::event::{Event as WinitEvent, WindowEvent as WinitWindowEvent};
@@ -45,6 +46,7 @@ fn main() {
     let mut input_fusion = InputFusion::new();
     let mut fused_events = Vec::new();
     let mut last_cursor_pos = (0.0, 0.0);
+    let mut current_modifiers = Modifiers::default();
 
     println!("=== FlowGrid Layouts ===");
     println!("Demonstrates horizontal FlowGrid arrangements:");
@@ -64,6 +66,11 @@ fn main() {
                 WinitEvent::WindowEvent {
                     event: win_event, ..
                 } => {
+                    // Track modifier key state
+                    if let WinitWindowEvent::ModifiersChanged(mods) = &win_event {
+                        current_modifiers = convert_modifiers(&mods.state());
+                    }
+
                     // Update cursor position for delta calculation
                     if let WinitWindowEvent::CursorMoved { position, .. } = &win_event {
                         let new_pos = (
@@ -71,9 +78,12 @@ fn main() {
                             position.y as f32 / scale_factor,
                         );
                         // Convert event first, then update position
-                        if let Some(halcyon_event) =
-                            convert_window_event(&win_event, scale_factor, last_cursor_pos)
-                        {
+                        if let Some(halcyon_event) = convert_window_event(
+                            &win_event,
+                            scale_factor,
+                            last_cursor_pos,
+                            current_modifiers,
+                        ) {
                             match halcyon_event {
                                 HalcyonEvent::RawInput(raw) => {
                                     input_fusion.process_raw(raw, &mut fused_events);
@@ -86,9 +96,12 @@ fn main() {
                             }
                         }
                         last_cursor_pos = new_pos;
-                    } else if let Some(halcyon_event) =
-                        convert_window_event(&win_event, scale_factor, last_cursor_pos)
-                    {
+                    } else if let Some(halcyon_event) = convert_window_event(
+                        &win_event,
+                        scale_factor,
+                        last_cursor_pos,
+                        current_modifiers,
+                    ) {
                         match halcyon_event {
                             HalcyonEvent::RawInput(raw) => {
                                 input_fusion.process_raw(raw, &mut fused_events);
