@@ -86,6 +86,23 @@ struct PendingScroll {
     source: ScrollSource,
 }
 
+/// RFC-HAL-036 Phase 3: Pending drag update for coalescing high-frequency drag events
+#[derive(Debug, Clone)]
+struct PendingDragUpdate {
+    /// Drag origin (unchanged throughout drag)
+    origin: Point,
+    /// Last emitted drag position (for delta calculation if needed)
+    last_pos: Point,
+    /// Latest position in coalesced batch
+    pos: Point,
+    /// Accumulated delta since last emitted DragUpdate
+    delta: (f32, f32),
+    /// Drag button
+    button: PointerButton,
+    /// Most recent timestamp
+    time: Instant,
+}
+
 // ============================================================================
 // Pointer Fusion State
 // ============================================================================
@@ -379,10 +396,9 @@ impl ShortcutFusionState {
 //   - Focus                   (window context change)
 //   - Frame-end               (caller calls flush() before render)
 //
-// Flush pending_drag_update on (Phase 2):
+// Flush pending_drag_update on (Phase 3):
 //   - Any non-drag event      (DragEnd, button release, key, etc.)
 //   - Frame-end               (caller calls flush() before render)
-//   - Time threshold (2ms)    (ensure drag responsiveness)
 // ----------------------------------------------------------------------------
 
 /// Main input fusion engine - converts raw events to fused events
@@ -399,6 +415,8 @@ pub struct InputFusion {
     pending_pointer: Option<PendingPointer>,
     /// Pending scroll to coalesce
     pending_scroll: Option<PendingScroll>,
+    /// RFC-HAL-036 Phase 3: Pending drag update to coalesce
+    pending_drag_update: Option<PendingDragUpdate>,
 }
 
 impl Default for InputFusion {
@@ -418,6 +436,7 @@ impl InputFusion {
             // RFC-HAL-036: Initialize coalescing state
             pending_pointer: None,
             pending_scroll: None,
+            pending_drag_update: None,
         }
     }
 
@@ -466,6 +485,17 @@ impl InputFusion {
                 source: pending.source,
             });
         }
+
+        // RFC-HAL-036 Phase 3: Flush pending drag update
+        if let Some(pending) = self.pending_drag_update.take() {
+            out.push(FusedInputEvent::DragUpdate {
+                time: pending.time,
+                origin: pending.origin,
+                current: pending.pos,
+                delta: pending.delta,
+                button: pending.button,
+            });
+        }
     }
 
     /// RFC-HAL-036: Check if scroll should be flushed due to time threshold
@@ -499,6 +529,19 @@ impl InputFusion {
                 pos: pending.pos,
                 delta: pending.delta,
                 source: pending.source,
+            });
+        }
+    }
+
+    /// RFC-HAL-036 Phase 3: Flush only pending drag update
+    fn flush_pending_drag_update(&mut self, out: &mut Vec<FusedInputEvent>) {
+        if let Some(pending) = self.pending_drag_update.take() {
+            out.push(FusedInputEvent::DragUpdate {
+                time: pending.time,
+                origin: pending.origin,
+                current: pending.pos,
+                delta: pending.delta,
+                button: pending.button,
             });
         }
     }
@@ -586,16 +629,16 @@ impl InputFusion {
         self.pointer_state.device = device;
 
         // Check for drag start/update
-        if let Some(ref mut drag) = self.pointer_state.active_drag {
-            // Drag already active - emit update (DragUpdate not coalesced in Phase 1)
-            out.push(FusedInputEvent::DragUpdate {
-                time,
-                origin: drag.origin,
-                current: position,
-                delta,
-                button: drag.button,
-            });
-            drag.last_pos = position;
+        if let Some(ref drag) = self.pointer_state.active_drag {
+            // RFC-HAL-036 Phase 3: Coalesce drag updates instead of immediate emit
+            // Extract values before calling method to avoid borrow conflict
+            let origin = drag.origin;
+            let button = drag.button;
+            self.coalesce_drag_update(time, origin, position, delta, button);
+            // Update last_pos after coalescing
+            if let Some(ref mut drag) = self.pointer_state.active_drag {
+                drag.last_pos = position;
+            }
         } else {
             // Check if any button press should start a drag
             let mut drag_started = false;
@@ -675,6 +718,34 @@ impl InputFusion {
                 time,
                 device,
                 buttons: self.pointer_state.buttons,
+            });
+        }
+    }
+
+    /// RFC-HAL-036 Phase 3: Coalesce drag update event
+    fn coalesce_drag_update(
+        &mut self,
+        time: Instant,
+        origin: Point,
+        pos: Point,
+        delta: (f32, f32),
+        button: PointerButton,
+    ) {
+        if let Some(ref mut pending) = self.pending_drag_update {
+            // Merge with existing pending: pos replaces, delta accumulates, time updates
+            pending.pos = pos;
+            pending.delta.0 += delta.0;
+            pending.delta.1 += delta.1;
+            pending.time = time;
+        } else {
+            // Store new pending
+            self.pending_drag_update = Some(PendingDragUpdate {
+                origin,
+                last_pos: origin,
+                pos,
+                delta,
+                button,
+                time,
             });
         }
     }
@@ -1281,5 +1352,238 @@ mod tests {
                 false
             }
         }));
+    }
+
+    // ========================================================================
+    // RFC-HAL-036 Phase 3: Drag Update Coalescing Tests
+    // ========================================================================
+
+    #[test]
+    fn test_drag_update_coalescing_basic() {
+        // RFC-HAL-036 Phase 3: Feed drag updates, expect coalescing
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+
+        let time = Instant::now();
+
+        // Press button at (100, 100)
+        fusion.process_raw(
+            RawInputEvent::PointerButton {
+                time,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                state: RawButtonState::Pressed,
+                position: Point::new(100.0, 100.0),
+            },
+            &mut out,
+        );
+        out.clear();
+
+        // Move beyond threshold to start drag
+        fusion.process_raw(
+            RawInputEvent::PointerMoved {
+                time,
+                device: PointerDevice::Mouse,
+                position: Point::new(110.0, 100.0),
+                delta: (10.0, 0.0),
+            },
+            &mut out,
+        );
+
+        // Should have DragStart + first DragUpdate (immediate, not coalesced)
+        assert!(
+            out.iter()
+                .any(|e| matches!(e, FusedInputEvent::DragStart { .. })),
+            "Expected DragStart"
+        );
+        assert!(
+            out.iter()
+                .any(|e| matches!(e, FusedInputEvent::DragUpdate { .. })),
+            "Expected initial DragUpdate"
+        );
+        out.clear();
+
+        // Send 10 small drag moves while drag is active
+        for i in 0..10 {
+            fusion.process_raw(
+                RawInputEvent::PointerMoved {
+                    time,
+                    device: PointerDevice::Mouse,
+                    position: Point::new(111.0 + i as f32, 100.0),
+                    delta: (1.0, 0.0),
+                },
+                &mut out,
+            );
+        }
+
+        // No DragUpdate events yet (all coalesced)
+        assert_eq!(
+            out.len(),
+            0,
+            "DragUpdate events should be coalesced, not emitted immediately"
+        );
+
+        // Flush to emit coalesced event
+        fusion.flush(&mut out);
+
+        // Expect exactly 1 coalesced DragUpdate
+        assert_eq!(out.len(), 1, "Expected exactly 1 coalesced DragUpdate");
+        if let FusedInputEvent::DragUpdate { current, delta, .. } = &out[0] {
+            // Position should be last (120, 100)
+            assert_eq!(current.x, 120.0);
+            assert_eq!(current.y, 100.0);
+            // Delta should be sum (10, 0)
+            assert_eq!(delta.0, 10.0);
+            assert_eq!(delta.1, 0.0);
+        } else {
+            panic!("Expected DragUpdate event");
+        }
+    }
+
+    #[test]
+    fn test_drag_flush_on_button_up() {
+        // RFC-HAL-036 Phase 3: Button release must flush pending drag then emit DragEnd
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+
+        let time = Instant::now();
+
+        // Start drag
+        fusion.process_raw(
+            RawInputEvent::PointerButton {
+                time,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                state: RawButtonState::Pressed,
+                position: Point::new(100.0, 100.0),
+            },
+            &mut out,
+        );
+
+        fusion.process_raw(
+            RawInputEvent::PointerMoved {
+                time,
+                device: PointerDevice::Mouse,
+                position: Point::new(110.0, 100.0),
+                delta: (10.0, 0.0),
+            },
+            &mut out,
+        );
+        out.clear();
+
+        // Send some drag moves (coalesced)
+        for i in 0..5 {
+            fusion.process_raw(
+                RawInputEvent::PointerMoved {
+                    time,
+                    device: PointerDevice::Mouse,
+                    position: Point::new(111.0 + i as f32, 100.0),
+                    delta: (1.0, 0.0),
+                },
+                &mut out,
+            );
+        }
+
+        // No events yet
+        assert_eq!(out.len(), 0, "Drag updates should be coalesced");
+
+        // Release button
+        fusion.process_raw(
+            RawInputEvent::PointerButton {
+                time,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                state: RawButtonState::Released,
+                position: Point::new(115.0, 100.0),
+            },
+            &mut out,
+        );
+
+        // Should have: coalesced DragUpdate, DragEnd, PointerUp
+        let drag_update_count = out
+            .iter()
+            .filter(|e| matches!(e, FusedInputEvent::DragUpdate { .. }))
+            .count();
+        let has_drag_end = out
+            .iter()
+            .any(|e| matches!(e, FusedInputEvent::DragEnd { .. }));
+        let has_pointer_up = out
+            .iter()
+            .any(|e| matches!(e, FusedInputEvent::PointerUp { .. }));
+
+        assert_eq!(
+            drag_update_count, 1,
+            "Should have exactly 1 coalesced DragUpdate before DragEnd"
+        );
+        assert!(has_drag_end, "Should have DragEnd");
+        assert!(has_pointer_up, "Should have PointerUp");
+
+        // Verify ordering: DragUpdate should come before DragEnd
+        let drag_update_idx = out
+            .iter()
+            .position(|e| matches!(e, FusedInputEvent::DragUpdate { .. }))
+            .unwrap();
+        let drag_end_idx = out
+            .iter()
+            .position(|e| matches!(e, FusedInputEvent::DragEnd { .. }))
+            .unwrap();
+        assert!(
+            drag_update_idx < drag_end_idx,
+            "DragUpdate must come before DragEnd"
+        );
+
+        // No pending drag state after
+        assert!(
+            fusion.pending_drag_update.is_none(),
+            "No pending drag should remain"
+        );
+    }
+
+    #[test]
+    fn test_drag_start_order_preserved() {
+        // RFC-HAL-036 Phase 3: Regression - DragStart before DragUpdate order must be preserved
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+
+        let time = Instant::now();
+
+        // Press button
+        fusion.process_raw(
+            RawInputEvent::PointerButton {
+                time,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                state: RawButtonState::Pressed,
+                position: Point::new(100.0, 100.0),
+            },
+            &mut out,
+        );
+        out.clear();
+
+        // Move beyond threshold
+        fusion.process_raw(
+            RawInputEvent::PointerMoved {
+                time,
+                device: PointerDevice::Mouse,
+                position: Point::new(110.0, 110.0),
+                delta: (10.0, 10.0),
+            },
+            &mut out,
+        );
+
+        // Find positions
+        let drag_start_idx = out
+            .iter()
+            .position(|e| matches!(e, FusedInputEvent::DragStart { .. }));
+        let drag_update_idx = out
+            .iter()
+            .position(|e| matches!(e, FusedInputEvent::DragUpdate { .. }));
+
+        assert!(drag_start_idx.is_some(), "Must have DragStart");
+        assert!(drag_update_idx.is_some(), "Must have DragUpdate");
+        assert!(
+            drag_start_idx.unwrap() < drag_update_idx.unwrap(),
+            "DragStart must come before DragUpdate"
+        );
     }
 }
