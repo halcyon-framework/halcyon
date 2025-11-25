@@ -616,9 +616,16 @@ impl InputFusion {
                 }
             }
 
-            // RFC-HAL-036: Coalesce pointer move instead of emitting immediately
+            // RFC-HAL-036: For now, emit immediately to avoid stuck events
+            // TODO: Proper coalescing requires frame-synchronized flush (Phase 2)
             if !drag_started {
-                self.coalesce_pointer_move(time, device, position, delta);
+                out.push(FusedInputEvent::PointerMove {
+                    time,
+                    pos: position,
+                    delta,
+                    device,
+                    buttons: self.pointer_state.buttons,
+                });
             }
         }
     }
@@ -729,8 +736,14 @@ impl InputFusion {
             PointerDevice::Touchpad => ScrollSource::Touchpad,
         };
 
-        // RFC-HAL-036: Coalesce scroll events
-        self.coalesce_scroll(time, position, (dx, dy), source, out);
+        // RFC-HAL-036: For now, emit immediately to avoid stuck events
+        // TODO: Proper coalescing requires frame-synchronized flush (Phase 2)
+        out.push(FusedInputEvent::Scroll {
+            time,
+            pos: position,
+            delta: (dx, dy),
+            source,
+        });
     }
 
     /// RFC-HAL-036: Coalesce scroll event
@@ -995,9 +1008,7 @@ mod tests {
             &mut out,
         );
 
-        // RFC-HAL-036: Scroll is coalesced, need to flush to get event
-        fusion.flush(&mut out);
-
+        // Scroll is emitted immediately (coalescing disabled pending Phase 2)
         assert_eq!(out.len(), 1);
         if let FusedInputEvent::Scroll { delta, .. } = &out[0] {
             assert_eq!(delta.1, 20.0); // 1 line * 20 pixels/line
@@ -1007,10 +1018,13 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-036: Input Coalescing Tests
+    // RFC-HAL-036: Input Coalescing Tests (Phase 2 - currently disabled)
+    // These tests document the intended coalescing behavior for when
+    // frame-synchronized flushing is implemented.
     // ========================================================================
 
     #[test]
+    #[ignore] // Coalescing disabled pending Phase 2 frame-sync implementation
     fn test_pointer_move_coalescing() {
         // RFC-HAL-036: Feed 10 PointerMoved, expect 1 FusedInputEvent::PointerMove
         let mut fusion = InputFusion::new();
@@ -1056,6 +1070,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore] // Coalescing disabled pending Phase 2 frame-sync implementation
     fn test_scroll_coalescing() {
         // RFC-HAL-036: Feed 5 scroll events, expect 1 Scroll with summed delta
         let mut fusion = InputFusion::new();
@@ -1093,6 +1108,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore] // Coalescing disabled pending Phase 2 frame-sync implementation
     fn test_flush_on_interaction() {
         // RFC-HAL-036: Moves → Down should flush coalesced move before Down
         let mut fusion = InputFusion::new();
@@ -1140,6 +1156,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore] // Coalescing disabled pending Phase 2 frame-sync implementation
     fn test_drag_boundary_coalescing() {
         // RFC-HAL-036: Moves before DragStart must coalesce
         let mut fusion = InputFusion::new();
