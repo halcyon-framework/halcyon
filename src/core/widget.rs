@@ -29,11 +29,23 @@ impl<'a> LayoutCtx<'a> {
 
     /// Layout a child widget with given constraints
     /// Returns the size the child wants to be
+    /// RFC-HAL-026: Honors dirty flags - skips re-layout if child is clean and constraints unchanged
     pub fn layout_child(
         &mut self,
         child_id: crate::core::widget_tree::NodeId,
         constraints: Constraints,
     ) -> Size {
+        // RFC-HAL-026: Check if we can skip layout (clean widget with same constraints)
+        if let Some(node) = self.tree.node(child_id) {
+            if !node.dirty_layout {
+                if let Some(last) = node.last_constraints {
+                    if constraints == last {
+                        return node.cached_size;
+                    }
+                }
+            }
+        }
+
         // Take widget out of tree
         let (mut widget, children, rect) = match self.tree.take_widget(child_id) {
             Some(data) => data,
@@ -47,6 +59,13 @@ impl<'a> LayoutCtx<'a> {
         let new_rect = RectF::new(rect.x, rect.y, size.width, size.height);
         self.tree.restore_widget(child_id, widget, new_rect);
 
+        // RFC-HAL-026: Update cached values and clear dirty flag
+        if let Some(node) = self.tree.node_mut(child_id) {
+            node.cached_size = size;
+            node.last_constraints = Some(constraints);
+            node.dirty_layout = false;
+        }
+
         size
     }
 
@@ -58,6 +77,7 @@ impl<'a> LayoutCtx<'a> {
     /// Re-layout a child with tight constraints matching its final rect size
     /// Used for two-pass layout: pass 1 measures, pass 2 re-layouts with final sizes
     /// This preserves x/y position, only recomputes internal layout of child
+    /// RFC-HAL-026: Updates cache after relayout
     pub fn relayout_child_with_size(
         &mut self,
         child_id: crate::core::widget_tree::NodeId,
@@ -76,16 +96,25 @@ impl<'a> LayoutCtx<'a> {
         };
 
         // Re-layout with tight constraints
-        widget.layout(self, Constraints::tight(size), &children);
+        let constraints = Constraints::tight(size);
+        widget.layout(self, constraints, &children);
 
         // Restore widget with same x/y, new width/height
         let new_rect = RectF::new(old_rect.x, old_rect.y, size.width, size.height);
         self.tree.restore_widget(child_id, widget, new_rect);
+
+        // RFC-HAL-026: Update cached values and clear dirty flag
+        if let Some(node) = self.tree.node_mut(child_id) {
+            node.cached_size = size;
+            node.last_constraints = Some(constraints);
+            node.dirty_layout = false;
+        }
     }
 
     /// Re-layout a child with custom constraints
     /// Used for Flex v2 pass 2: tight width, loose height so child can compute own height
     /// This preserves x/y position from the old rect
+    /// RFC-HAL-026: Updates cache after relayout
     pub fn relayout_child_with_constraints(
         &mut self,
         child_id: crate::core::widget_tree::NodeId,
@@ -109,6 +138,13 @@ impl<'a> LayoutCtx<'a> {
         // Restore widget with same x/y, new computed size
         let new_rect = RectF::new(old_rect.x, old_rect.y, size.width, size.height);
         self.tree.restore_widget(child_id, widget, new_rect);
+
+        // RFC-HAL-026: Update cached values and clear dirty flag
+        if let Some(node) = self.tree.node_mut(child_id) {
+            node.cached_size = size;
+            node.last_constraints = Some(constraints);
+            node.dirty_layout = false;
+        }
     }
 
     /// RFC-HAL-026: Mark this widget as needing layout, propagating up to ancestors

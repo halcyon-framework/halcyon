@@ -55,6 +55,7 @@ impl Widget for Row {
         }
 
         // RFC-HAL-011 Section 3.2: Query each child's intrinsic width with loose constraints
+        // RFC-HAL-026: Use layout_child which honors dirty flags
         let loose_constraints = Constraints::new(0.0, f32::INFINITY, 0.0, constraints.max_height);
 
         let mut child_sizes = Vec::with_capacity(self.children.len());
@@ -62,15 +63,8 @@ impl Widget for Row {
         let mut max_height = 0.0_f32;
 
         for &child_id in &self.children {
-            let child_size = if let Some((mut child_widget, child_children, child_rect)) =
-                ctx.tree.take_widget(child_id)
-            {
-                let size = child_widget.layout(ctx, loose_constraints, &child_children);
-                ctx.tree.restore_widget(child_id, child_widget, child_rect);
-                size
-            } else {
-                Size::zero()
-            };
+            // RFC-HAL-026: Use layout_child to honor dirty flags
+            let child_size = ctx.layout_child(child_id, loose_constraints);
 
             child_sizes.push(child_size);
             total_width += child_size.width;
@@ -99,20 +93,19 @@ impl Widget for Row {
             };
 
             // Update child rect with final position
-            if let Some(node) = ctx.tree.node_mut(child_id) {
-                node.rect.x = x_offset;
-                node.rect.y = y_offset;
-                node.rect.width = child_size.width;
-                node.rect.height = child_size.height;
-                tracing::debug!(
-                    "Row child {}: rect=({:.1}, {:.1}, {:.1}x{:.1})",
-                    i,
-                    x_offset,
-                    y_offset,
-                    child_size.width,
-                    child_size.height
-                );
-            }
+            // RFC-HAL-026: Size is already set by layout_child, only set position
+            ctx.set_child_rect(
+                child_id,
+                RectF::new(x_offset, y_offset, child_size.width, child_size.height),
+            );
+            tracing::debug!(
+                "Row child {}: rect=({:.1}, {:.1}, {:.1}x{:.1})",
+                i,
+                x_offset,
+                y_offset,
+                child_size.width,
+                child_size.height
+            );
 
             x_offset += child_size.width + self.spacing;
         }
