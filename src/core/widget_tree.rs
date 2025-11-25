@@ -1,8 +1,11 @@
 use crate::core::event::HitTestResult;
+use crate::core::hit_test::{
+    HIT_TEST_ACCEL_THRESHOLD, HIT_TEST_CELL_HEIGHT, HIT_TEST_CELL_WIDTH, HitTestGrid,
+};
 use crate::core::layout::{Constraints, FlexParams};
 use crate::core::widget::{Widget, WidgetContentKey};
 use crate::utils::id::WidgetId;
-use crate::utils::math::{RectF, Size};
+use crate::utils::math::{Point, RectF, Size};
 use std::any::Any;
 use std::collections::HashMap;
 
@@ -110,6 +113,10 @@ pub struct WidgetTree {
     next_widget_id: u64,
     next_node_id: usize,
     free_list: Vec<usize>,
+    /// RFC-HAL-032: Optional hit-test acceleration grid
+    hit_test_grid: Option<HitTestGrid>,
+    /// RFC-HAL-032: Flattened list of hit-testable nodes for the current frame
+    hit_test_nodes: Vec<(NodeId, RectF)>,
 }
 
 impl WidgetTree {
@@ -121,6 +128,8 @@ impl WidgetTree {
             next_widget_id: 1,
             next_node_id: 0,
             free_list: Vec::new(),
+            hit_test_grid: None,
+            hit_test_nodes: Vec::new(),
         }
     }
 
@@ -445,6 +454,113 @@ impl WidgetTree {
     }
 
     // ========================================================================
+    // RFC-HAL-032: Hit-Test Acceleration
+    // ========================================================================
+
+    /// Count total nodes in the tree (excluding free slots).
+    pub fn node_count(&self) -> usize {
+        self.nodes.iter().filter(|slot| slot.is_some()).count()
+    }
+
+    /// Rebuild the hit-test acceleration grid for a given viewport.
+    ///
+    /// RFC-HAL-032: Must be called once per frame after layout, before events.
+    /// If node_count < HIT_TEST_ACCEL_THRESHOLD, the grid is not built and
+    /// hit-testing falls back to the naive DFS path.
+    pub fn rebuild_hit_test_grid(&mut self, viewport: RectF) {
+        let count = self.node_count();
+
+        // Below threshold, disable grid and use DFS
+        if count < HIT_TEST_ACCEL_THRESHOLD {
+            self.hit_test_grid = None;
+            self.hit_test_nodes.clear();
+            return;
+        }
+
+        // Collect hit-testable nodes with their absolute rects into self.hit_test_nodes
+        self.hit_test_nodes.clear();
+        if let Some(root_id) = self.root {
+            // Use a temporary vec since we can't pass &mut self.hit_test_nodes while borrowing self
+            let mut temp_nodes: Vec<(NodeId, RectF)> = Vec::with_capacity(count);
+            Self::collect_hit_test_nodes_recursive_static(
+                &self.nodes,
+                root_id,
+                0.0,
+                0.0,
+                &mut temp_nodes,
+            );
+            self.hit_test_nodes = temp_nodes;
+        }
+
+        if self.hit_test_nodes.is_empty() {
+            self.hit_test_grid = None;
+            return;
+        }
+
+        // Create or rebuild grid
+        let grid = self.hit_test_grid.get_or_insert_with(|| {
+            HitTestGrid::new(viewport, HIT_TEST_CELL_WIDTH, HIT_TEST_CELL_HEIGHT)
+        });
+        grid.rebuild(viewport, &self.hit_test_nodes);
+    }
+
+    /// Recursively collect (NodeId, abs_rect) pairs for hit-testable nodes.
+    ///
+    /// Traverses in paint order (back to front within z-order groups).
+    /// RFC-HAL-024: Computes absolute coordinates during traversal.
+    /// Static version to avoid borrow conflicts with self.hit_test_nodes.
+    fn collect_hit_test_nodes_recursive_static(
+        nodes: &[Option<WidgetNode>],
+        node_id: NodeId,
+        parent_abs_x: f32,
+        parent_abs_y: f32,
+        out: &mut Vec<(NodeId, RectF)>,
+    ) {
+        let node = match nodes.get(node_id.0).and_then(|n| n.as_ref()) {
+            Some(n) => n,
+            None => return,
+        };
+
+        // RFC-HAL-024: Compute absolute rect from parent_abs + relative rect
+        let rect = node.rect;
+        let abs_rect = RectF::new(
+            parent_abs_x + rect.x,
+            parent_abs_y + rect.y,
+            rect.width,
+            rect.height,
+        );
+
+        // Only add hit-testable nodes to the grid
+        if node.widget.hit_testable() {
+            out.push((node_id, abs_rect));
+        }
+
+        // RFC-HAL-024: Apply scroll offset for children coordinate space
+        let (child_parent_abs_x, child_parent_abs_y) =
+            if let Some((scroll_x, scroll_y)) = node.widget.scroll_offset() {
+                (abs_rect.x - scroll_x, abs_rect.y - scroll_y)
+            } else {
+                (abs_rect.x, abs_rect.y)
+            };
+
+        // Recurse into children (in insertion order, which is paint order)
+        let mut child_id = node.first_child;
+        while let Some(cid) = child_id {
+            Self::collect_hit_test_nodes_recursive_static(
+                nodes,
+                cid,
+                child_parent_abs_x,
+                child_parent_abs_y,
+                out,
+            );
+            child_id = nodes
+                .get(cid.0)
+                .and_then(|n| n.as_ref())
+                .and_then(|n| n.next_sibling);
+        }
+    }
+
+    // ========================================================================
     // RFC-HAL-011: Take/Restore Pattern for Layout/Paint
     // ========================================================================
 
@@ -526,13 +642,81 @@ impl WidgetTree {
 
     // ========================================================================
     // RFC-HAL-009: Hit-Testing
+    // RFC-HAL-032: Grid-accelerated hit-testing
     // ========================================================================
 
     /// Hit-test a point against the widget tree
     /// Returns the deepest widget that contains the point, along with local coordinates
     /// RFC-HAL-024: Computes absolute coordinates during hit-test traversal
+    /// RFC-HAL-032: Uses grid acceleration - bucket scan replaces full DFS
     pub fn hit_test(&self, x: f32, y: f32) -> Option<HitTestResult> {
         let root_id = self.root?;
+
+        // RFC-HAL-032: If we have a grid AND node count is above threshold, use accelerated path
+        if let Some(ref grid) = self.hit_test_grid {
+            let point = Point::new(x, y);
+            let bucket = grid.query(point);
+
+            if bucket.is_empty() {
+                // Definitely nothing under this point
+                return None;
+            }
+
+            // Scan bucket in reverse: last inserted == topmost in paint order
+            for candidate in bucket.iter().rev() {
+                let abs_rect = candidate.abs_rect;
+
+                // Simple rect contain check in ABSOLUTE logical coords
+                if x < abs_rect.x
+                    || y < abs_rect.y
+                    || x >= abs_rect.x + abs_rect.width
+                    || y >= abs_rect.y + abs_rect.height
+                {
+                    continue;
+                }
+
+                // Check widget hit_testable flag; if not, skip
+                let node = match self.node(candidate.node_id) {
+                    Some(n) => n,
+                    None => continue,
+                };
+                if !node.widget.hit_testable() {
+                    continue;
+                }
+
+                // Found a hit! Build path for debugging
+                let mut path: Vec<(NodeId, RectF)> = Vec::new();
+                self.build_path_to_root(candidate.node_id, abs_rect, &mut path);
+
+                // Log the hit path for debugging
+                println!("\nHIT @ ({:.1}, {:.1}) [grid-accelerated]", x, y);
+                for (nid, rect) in &path {
+                    if let Some(n) = self.node(*nid) {
+                        let name = std::any::type_name_of_val(&*n.widget);
+                        let short_name = name.rsplit("::").next().unwrap_or(name);
+                        println!(
+                            "  {:?} [{}] rect=({:.1}, {:.1}, {:.1}, {:.1})",
+                            nid, short_name, rect.x, rect.y, rect.width, rect.height
+                        );
+                    }
+                }
+                println!("  -> HIT WidgetId({:?})", node.id.0);
+
+                // local_pos is relative to the leaf rect
+                let local_x = x - abs_rect.x;
+                let local_y = y - abs_rect.y;
+
+                return Some(HitTestResult {
+                    widget_id: node.id,
+                    local_pos: (local_x, local_y),
+                    absolute_bounds: (abs_rect.x, abs_rect.y, abs_rect.width, abs_rect.height),
+                });
+            }
+
+            // All grid candidates were filtered out, fall back to DFS for safety
+        }
+
+        // Fallback: original DFS path (for small trees or edge cases)
         let root_abs_x = 0.0;
         let root_abs_y = 0.0;
         let mut path: Vec<(NodeId, RectF)> = Vec::new();
@@ -540,7 +724,7 @@ impl WidgetTree {
 
         // Log the hit path for debugging
         if let Some(ref hit) = result {
-            println!("\nHIT @ ({:.1}, {:.1})", x, y);
+            println!("\nHIT @ ({:.1}, {:.1}) [DFS fallback]", x, y);
             for (node_id, rect) in &path {
                 if let Some(node) = self.node(*node_id) {
                     let name = std::any::type_name_of_val(&*node.widget);
@@ -555,6 +739,47 @@ impl WidgetTree {
         }
 
         result
+    }
+
+    /// Build path from node to root by walking parent links.
+    /// Path is returned in root-to-leaf order.
+    fn build_path_to_root(
+        &self,
+        node_id: NodeId,
+        leaf_abs_rect: RectF,
+        path: &mut Vec<(NodeId, RectF)>,
+    ) {
+        let mut current_id = Some(node_id);
+        let mut current_abs = leaf_abs_rect;
+
+        while let Some(cid) = current_id {
+            path.push((cid, current_abs));
+
+            let n = match self.node(cid) {
+                Some(n) => n,
+                None => break,
+            };
+
+            current_id = n.parent;
+
+            if let Some(parent_id) = current_id {
+                if let Some(parent_node) = self.node(parent_id) {
+                    // Compute parent's absolute rect by subtracting child's relative offset
+                    let r = n.rect;
+                    current_abs = RectF::new(
+                        current_abs.x - r.x,
+                        current_abs.y - r.y,
+                        parent_node.rect.width,
+                        parent_node.rect.height,
+                    );
+                } else {
+                    break;
+                }
+            }
+        }
+
+        // Path is leaf → root; reverse to get root → leaf
+        path.reverse();
     }
 
     /// Hit-test with path tracking for debugging

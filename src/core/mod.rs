@@ -1,6 +1,7 @@
 pub mod app;
 pub mod event;
 pub mod event_router;
+pub mod hit_test;
 pub mod layout;
 pub mod scene;
 pub mod text_engine;
