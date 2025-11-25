@@ -1,0 +1,631 @@
+//! RFC-HAL-027: Scene Graph Batching & Draw-Call Minimization
+//!
+//! This module provides deterministic batching of scene graph primitives to minimize
+//! GPU draw calls while maintaining correct Z-order and clip semantics.
+
+use crate::core::scene::{Color, SceneNode, ZIndex};
+use crate::utils::math::RectF;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+/// Unique identifier for a draw batch within a frame
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DrawBatchId(pub u32);
+
+/// Pipeline types supported by the renderer
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum PipelineId {
+    Rect = 1,
+    Text = 2,
+    Line = 3,
+    Image = 4,
+}
+
+/// Key that determines batch compatibility
+///
+/// Two primitives can be batched together iff they have identical batch keys.
+/// Batch keys capture all GPU state that would require a pipeline/bind group switch.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DrawBatchKey {
+    /// Pipeline type (rect, text, line, image)
+    pub pipeline: PipelineId,
+    /// Hash of the current clip stack state
+    pub clip_hash: u64,
+    /// Optional texture ID for text/image batches
+    pub texture_id: Option<u64>,
+    /// Z-layer for ordering (batches cannot cross Z boundaries)
+    pub z_layer: ZIndex,
+}
+
+impl DrawBatchKey {
+    pub fn new(
+        pipeline: PipelineId,
+        clip_hash: u64,
+        texture_id: Option<u64>,
+        z_layer: ZIndex,
+    ) -> Self {
+        Self {
+            pipeline,
+            clip_hash,
+            texture_id,
+            z_layer,
+        }
+    }
+
+    /// Create a key for solid rectangles
+    pub fn rect(clip_hash: u64, z_layer: ZIndex) -> Self {
+        Self::new(PipelineId::Rect, clip_hash, None, z_layer)
+    }
+
+    /// Create a key for text rendering
+    pub fn text(clip_hash: u64, texture_id: u64, z_layer: ZIndex) -> Self {
+        Self::new(PipelineId::Text, clip_hash, Some(texture_id), z_layer)
+    }
+
+    /// Create a key for images
+    pub fn image(clip_hash: u64, texture_id: u64, z_layer: ZIndex) -> Self {
+        Self::new(PipelineId::Image, clip_hash, Some(texture_id), z_layer)
+    }
+}
+
+/// Range within a vertex/index buffer
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BufferRange {
+    /// Start offset in elements (not bytes)
+    pub start: u32,
+    /// Number of elements
+    pub count: u32,
+}
+
+impl BufferRange {
+    pub fn new(start: u32, count: u32) -> Self {
+        Self { start, count }
+    }
+
+    pub fn end(&self) -> u32 {
+        self.start + self.count
+    }
+}
+
+/// A single draw batch - represents one GPU draw call
+#[derive(Debug, Clone)]
+pub struct DrawBatch {
+    /// Unique ID for this batch
+    pub id: DrawBatchId,
+    /// Key determining batch properties
+    pub key: DrawBatchKey,
+    /// Range of vertices in the vertex buffer
+    pub vertex_range: BufferRange,
+    /// Range of indices in the index buffer
+    pub index_range: BufferRange,
+    /// Clip rectangle in logical pixels (None = full viewport)
+    pub clip_rect: Option<RectF>,
+}
+
+impl DrawBatch {
+    pub fn new(
+        id: DrawBatchId,
+        key: DrawBatchKey,
+        vertex_range: BufferRange,
+        index_range: BufferRange,
+        clip_rect: Option<RectF>,
+    ) -> Self {
+        Self {
+            id,
+            key,
+            vertex_range,
+            index_range,
+            clip_rect,
+        }
+    }
+}
+
+/// Flattened primitive ready for batching
+#[derive(Debug, Clone)]
+pub struct FlatPrimitive {
+    /// Batch key for this primitive
+    pub key: DrawBatchKey,
+    /// Primitive data
+    pub data: PrimitiveData,
+    /// Clip rectangle (None = no clipping)
+    pub clip_rect: Option<RectF>,
+}
+
+/// Primitive vertex/index data
+#[derive(Debug, Clone)]
+pub enum PrimitiveData {
+    /// Rectangle: 4 vertices, 6 indices
+    Rect { rect: RectF, color: Color },
+    /// Border rectangle: fill + stroke
+    BorderRect {
+        rect: RectF,
+        fill_color: Color,
+        border_color: Color,
+        border_width: f32,
+    },
+    /// Rounded rectangle
+    RoundedRect {
+        rect: RectF,
+        color: Color,
+        radius: f32,
+    },
+    /// Text placeholder (text handled separately by glyphon)
+    Text {
+        position: crate::utils::math::Point,
+        text: String,
+        font_size: f32,
+        color: Color,
+    },
+    /// Image quad
+    Image { rect: RectF, texture_id: u64 },
+}
+
+/// Collection of batches for a single frame
+#[derive(Debug, Default)]
+pub struct FrameBatches {
+    /// Ordered list of batches (render in order)
+    pub batches: Vec<DrawBatch>,
+    /// Total vertex count across all batches
+    pub total_vertices: u32,
+    /// Total index count across all batches
+    pub total_indices: u32,
+}
+
+impl FrameBatches {
+    pub fn new() -> Self {
+        Self {
+            batches: Vec::new(),
+            total_vertices: 0,
+            total_indices: 0,
+        }
+    }
+
+    pub fn batch_count(&self) -> usize {
+        self.batches.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.batches.is_empty()
+    }
+}
+
+/// Batcher: accumulates primitives and produces optimized draw batches
+pub struct Batcher {
+    /// Flattened primitives collected during scene traversal
+    primitives: Vec<FlatPrimitive>,
+    /// Current clip stack (for computing clip hashes)
+    clip_stack: Vec<RectF>,
+    /// Current clip hash
+    current_clip_hash: u64,
+    /// Next batch ID
+    next_batch_id: u32,
+}
+
+impl Batcher {
+    pub fn new() -> Self {
+        Self {
+            primitives: Vec::new(),
+            clip_stack: Vec::new(),
+            current_clip_hash: 0,
+            next_batch_id: 0,
+        }
+    }
+
+    /// Clear state for a new frame
+    pub fn begin_frame(&mut self) {
+        self.primitives.clear();
+        self.clip_stack.clear();
+        self.current_clip_hash = 0;
+        self.next_batch_id = 0;
+    }
+
+    /// Push a clip region onto the stack
+    pub fn push_clip(&mut self, rect: RectF) {
+        // Intersect with current clip if any
+        let effective_clip = if let Some(current) = self.current_clip() {
+            current.intersection(&rect).unwrap_or(RectF::zero())
+        } else {
+            rect
+        };
+        self.clip_stack.push(effective_clip);
+        self.update_clip_hash();
+    }
+
+    /// Pop the top clip region from the stack
+    pub fn pop_clip(&mut self) {
+        self.clip_stack.pop();
+        self.update_clip_hash();
+    }
+
+    /// Get current clip rectangle (None if no clipping active)
+    pub fn current_clip(&self) -> Option<RectF> {
+        self.clip_stack.last().copied()
+    }
+
+    /// Get current clip hash
+    pub fn clip_hash(&self) -> u64 {
+        self.current_clip_hash
+    }
+
+    fn update_clip_hash(&mut self) {
+        let mut hasher = DefaultHasher::new();
+        self.clip_stack.len().hash(&mut hasher);
+        for clip in &self.clip_stack {
+            // Hash the clip rect components
+            clip.x.to_bits().hash(&mut hasher);
+            clip.y.to_bits().hash(&mut hasher);
+            clip.width.to_bits().hash(&mut hasher);
+            clip.height.to_bits().hash(&mut hasher);
+        }
+        self.current_clip_hash = hasher.finish();
+    }
+
+    /// Add a rectangle primitive
+    pub fn add_rect(&mut self, rect: RectF, color: Color, z_index: ZIndex) {
+        let key = DrawBatchKey::rect(self.current_clip_hash, z_index);
+        self.primitives.push(FlatPrimitive {
+            key,
+            data: PrimitiveData::Rect { rect, color },
+            clip_rect: self.current_clip(),
+        });
+    }
+
+    /// Add a border rectangle primitive
+    pub fn add_border_rect(
+        &mut self,
+        rect: RectF,
+        fill_color: Color,
+        border_color: Color,
+        border_width: f32,
+        z_index: ZIndex,
+    ) {
+        let key = DrawBatchKey::rect(self.current_clip_hash, z_index);
+        self.primitives.push(FlatPrimitive {
+            key,
+            data: PrimitiveData::BorderRect {
+                rect,
+                fill_color,
+                border_color,
+                border_width,
+            },
+            clip_rect: self.current_clip(),
+        });
+    }
+
+    /// Add a rounded rectangle primitive
+    pub fn add_rounded_rect(&mut self, rect: RectF, color: Color, radius: f32, z_index: ZIndex) {
+        let key = DrawBatchKey::rect(self.current_clip_hash, z_index);
+        self.primitives.push(FlatPrimitive {
+            key,
+            data: PrimitiveData::RoundedRect {
+                rect,
+                color,
+                radius,
+            },
+            clip_rect: self.current_clip(),
+        });
+    }
+
+    /// Add a text primitive (placeholder - actual text rendering via glyphon)
+    pub fn add_text(
+        &mut self,
+        position: crate::utils::math::Point,
+        text: String,
+        font_size: f32,
+        color: Color,
+        z_index: ZIndex,
+    ) {
+        // Text uses a fixed texture_id of 0 for now (glyph atlas)
+        let key = DrawBatchKey::text(self.current_clip_hash, 0, z_index);
+        self.primitives.push(FlatPrimitive {
+            key,
+            data: PrimitiveData::Text {
+                position,
+                text,
+                font_size,
+                color,
+            },
+            clip_rect: self.current_clip(),
+        });
+    }
+
+    /// Add an image primitive
+    pub fn add_image(&mut self, rect: RectF, texture_id: u64, z_index: ZIndex) {
+        let key = DrawBatchKey::image(self.current_clip_hash, texture_id, z_index);
+        self.primitives.push(FlatPrimitive {
+            key,
+            data: PrimitiveData::Image { rect, texture_id },
+            clip_rect: self.current_clip(),
+        });
+    }
+
+    /// Flatten a scene graph into primitives
+    pub fn flatten_scene(&mut self, nodes: &[SceneNode]) {
+        for node in nodes {
+            self.flatten_node(node);
+        }
+    }
+
+    fn flatten_node(&mut self, node: &SceneNode) {
+        match node {
+            SceneNode::Rect(rect_node) => {
+                self.add_rect(rect_node.rect, rect_node.color, rect_node.z_index);
+            }
+            SceneNode::BorderRect(border_node) => {
+                self.add_border_rect(
+                    border_node.rect,
+                    border_node.fill_color,
+                    border_node.border_color,
+                    border_node.border_width,
+                    border_node.z_index,
+                );
+            }
+            SceneNode::RoundedRect(rounded_node) => {
+                self.add_rounded_rect(
+                    rounded_node.rect,
+                    rounded_node.color,
+                    rounded_node.radius,
+                    rounded_node.z_index,
+                );
+            }
+            SceneNode::Text(text_node) => {
+                self.add_text(
+                    text_node.position,
+                    text_node.text.clone(),
+                    text_node.font_size,
+                    text_node.color,
+                    text_node.z_index,
+                );
+            }
+            SceneNode::Image(image_node) => {
+                self.add_image(image_node.rect, image_node.texture_id, image_node.z_index);
+            }
+            SceneNode::Clip(clip_node) => {
+                self.push_clip(clip_node.rect);
+                for child in &clip_node.children {
+                    self.flatten_node(child);
+                }
+                self.pop_clip();
+            }
+            SceneNode::Layer(layer_node) => {
+                // Layers are processed like normal groups for now
+                // Future: offscreen rendering support
+                for child in &layer_node.children {
+                    self.flatten_node(child);
+                }
+            }
+        }
+    }
+
+    /// Build batches from accumulated primitives
+    ///
+    /// Algorithm:
+    /// 1. Iterate primitives in order (preserving Z-order from tree traversal)
+    /// 2. Start a new batch when key changes
+    /// 3. Merge consecutive compatible primitives
+    pub fn build_batches(&mut self) -> FrameBatches {
+        if self.primitives.is_empty() {
+            return FrameBatches::new();
+        }
+
+        let mut frame = FrameBatches::new();
+        let mut current_batch: Option<BatchBuilder> = None;
+        let mut vertex_offset: u32 = 0;
+        let mut index_offset: u32 = 0;
+
+        for prim in &self.primitives {
+            // Check if we can extend the current batch
+            let can_extend = current_batch.as_ref().map_or(false, |b| b.key == prim.key);
+
+            if !can_extend {
+                // Finalize current batch if any
+                if let Some(builder) = current_batch.take() {
+                    if let Some(batch) = builder.finalize(DrawBatchId(self.next_batch_id)) {
+                        self.next_batch_id += 1;
+                        frame.batches.push(batch);
+                    }
+                }
+
+                // Start new batch
+                current_batch = Some(BatchBuilder::new(
+                    prim.key.clone(),
+                    prim.clip_rect,
+                    vertex_offset,
+                    index_offset,
+                ));
+            }
+
+            // Add primitive to current batch
+            if let Some(ref mut builder) = current_batch {
+                let (v_count, i_count) = primitive_vertex_index_count(&prim.data);
+                builder.add_primitive(v_count, i_count);
+                vertex_offset += v_count;
+                index_offset += i_count;
+            }
+        }
+
+        // Finalize last batch
+        if let Some(builder) = current_batch {
+            if let Some(batch) = builder.finalize(DrawBatchId(self.next_batch_id)) {
+                frame.batches.push(batch);
+            }
+        }
+
+        frame.total_vertices = vertex_offset;
+        frame.total_indices = index_offset;
+
+        frame
+    }
+
+    /// Get collected primitives (for vertex generation)
+    pub fn primitives(&self) -> &[FlatPrimitive] {
+        &self.primitives
+    }
+}
+
+impl Default for Batcher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Helper for building a single batch
+struct BatchBuilder {
+    key: DrawBatchKey,
+    clip_rect: Option<RectF>,
+    vertex_start: u32,
+    index_start: u32,
+    vertex_count: u32,
+    index_count: u32,
+}
+
+impl BatchBuilder {
+    fn new(
+        key: DrawBatchKey,
+        clip_rect: Option<RectF>,
+        vertex_start: u32,
+        index_start: u32,
+    ) -> Self {
+        Self {
+            key,
+            clip_rect,
+            vertex_start,
+            index_start,
+            vertex_count: 0,
+            index_count: 0,
+        }
+    }
+
+    fn add_primitive(&mut self, vertex_count: u32, index_count: u32) {
+        self.vertex_count += vertex_count;
+        self.index_count += index_count;
+    }
+
+    fn finalize(self, id: DrawBatchId) -> Option<DrawBatch> {
+        if self.vertex_count == 0 {
+            return None;
+        }
+
+        Some(DrawBatch::new(
+            id,
+            self.key,
+            BufferRange::new(self.vertex_start, self.vertex_count),
+            BufferRange::new(self.index_start, self.index_count),
+            self.clip_rect,
+        ))
+    }
+}
+
+/// Calculate vertex and index count for a primitive
+fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
+    match data {
+        PrimitiveData::Rect { .. } => (4, 6), // Quad: 4 vertices, 2 triangles
+        PrimitiveData::BorderRect { .. } => (4, 6), // Same as rect (border rendered as separate pass in future)
+        PrimitiveData::RoundedRect { .. } => (4, 6), // Same for now (SDF shader would handle corners)
+        PrimitiveData::Text { .. } => (0, 0),        // Text handled separately
+        PrimitiveData::Image { .. } => (4, 6),       // Same as rect
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_batch_key_equality() {
+        let key1 = DrawBatchKey::rect(123, 0);
+        let key2 = DrawBatchKey::rect(123, 0);
+        let key3 = DrawBatchKey::rect(456, 0);
+
+        assert_eq!(key1, key2);
+        assert_ne!(key1, key3);
+    }
+
+    #[test]
+    fn test_buffer_range() {
+        let range = BufferRange::new(10, 20);
+        assert_eq!(range.start, 10);
+        assert_eq!(range.count, 20);
+        assert_eq!(range.end(), 30);
+    }
+
+    #[test]
+    fn test_batcher_clip_stack() {
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        assert!(batcher.current_clip().is_none());
+
+        let clip1 = RectF::new(0.0, 0.0, 100.0, 100.0);
+        batcher.push_clip(clip1);
+        assert_eq!(batcher.current_clip(), Some(clip1));
+
+        let clip2 = RectF::new(25.0, 25.0, 50.0, 50.0);
+        batcher.push_clip(clip2);
+        // Should be intersection
+        let expected = clip1.intersection(&clip2).unwrap();
+        assert_eq!(batcher.current_clip(), Some(expected));
+
+        batcher.pop_clip();
+        assert_eq!(batcher.current_clip(), Some(clip1));
+
+        batcher.pop_clip();
+        assert!(batcher.current_clip().is_none());
+    }
+
+    #[test]
+    fn test_batcher_batching() {
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Add multiple rects with same z-index and no clipping
+        batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+        batcher.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+        batcher.add_rect(RectF::new(20.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+
+        let batches = batcher.build_batches();
+
+        // All 3 rects should be in one batch
+        assert_eq!(batches.batch_count(), 1);
+        assert_eq!(batches.total_vertices, 12); // 3 rects * 4 vertices
+        assert_eq!(batches.total_indices, 18); // 3 rects * 6 indices
+    }
+
+    #[test]
+    fn test_batcher_clip_breaks_batch() {
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Add rect without clip
+        batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+
+        // Push clip and add rect
+        batcher.push_clip(RectF::new(0.0, 0.0, 50.0, 50.0));
+        batcher.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+        batcher.pop_clip();
+
+        // Add another rect without clip
+        batcher.add_rect(RectF::new(20.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+
+        let batches = batcher.build_batches();
+
+        // Should be 3 batches: unclipped, clipped, unclipped
+        assert_eq!(batches.batch_count(), 3);
+    }
+
+    #[test]
+    fn test_batcher_z_order_breaks_batch() {
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+        batcher.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 1); // Different z
+        batcher.add_rect(RectF::new(20.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+
+        let batches = batcher.build_batches();
+
+        // Should be 3 batches due to z-index changes
+        assert_eq!(batches.batch_count(), 3);
+    }
+}
