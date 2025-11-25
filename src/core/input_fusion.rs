@@ -45,8 +45,11 @@ const CLICK_DISTANCE_THRESHOLD: f32 = 4.0;
 /// Distance threshold for drag recognition (logical pixels)
 const DRAG_DISTANCE_THRESHOLD: f32 = 4.0;
 
-/// Logical pixels per line for wheel scroll normalization
-const PIXELS_PER_LINE: f32 = 20.0;
+/// RFC-HAL-036 Phase 4: Device-aware scroll normalization constants
+/// Mouse wheel uses higher gain for responsive scrolling
+const MOUSE_WHEEL_PIXELS_PER_LINE: f32 = 56.0;
+/// Touchpad uses raw/minimal gain for fine-grained control
+const TOUCHPAD_PIXELS_PER_LINE: f32 = 1.0;
 
 /// Maximum click count before reset
 const MAX_CLICK_COUNT: u8 = 3;
@@ -277,10 +280,16 @@ impl ScrollFusionState {
 
     /// Normalize wheel delta to logical pixels
     /// RFC-HAL-033 Phase 2: Multiplies by scale_factor for consistent behavior across DPI settings
-    fn normalize_delta(&self, delta: WheelDelta) -> (f32, f32) {
+    /// RFC-HAL-036 Phase 4: Device-aware normalization for responsive scroll
+    fn normalize_delta(&self, delta: WheelDelta, device: PointerDevice) -> (f32, f32) {
         match delta {
             WheelDelta::Lines(x, y) => {
-                let px_per_line = PIXELS_PER_LINE * self.scale_factor;
+                // Use device-appropriate pixels-per-line constant
+                let base_px_per_line = match device {
+                    PointerDevice::Mouse => MOUSE_WHEEL_PIXELS_PER_LINE,
+                    PointerDevice::Touchpad => TOUCHPAD_PIXELS_PER_LINE,
+                };
+                let px_per_line = base_px_per_line * self.scale_factor;
                 (x * px_per_line, y * px_per_line)
             }
             WheelDelta::Pixels(x, y) => (x, y),
@@ -759,6 +768,12 @@ impl InputFusion {
         position: Point,
         out: &mut Vec<FusedInputEvent>,
     ) {
+        // RFC-HAL-036 Phase 4: Hard-flush all coalesced batches before any button event
+        // This ensures crisp click/double-click detection without delay
+        self.flush_pending_pointer(out);
+        self.flush_pending_scroll(out);
+        self.flush_pending_drag_update(out);
+
         self.pointer_state.current_pos = position;
         self.pointer_state.device = device;
         let idx = PointerFusionState::button_index(button);
@@ -822,7 +837,8 @@ impl InputFusion {
         position: Point,
         out: &mut Vec<FusedInputEvent>,
     ) {
-        let (dx, dy) = self.scroll_state.normalize_delta(delta);
+        // RFC-HAL-036 Phase 4: Pass device for device-aware normalization
+        let (dx, dy) = self.scroll_state.normalize_delta(delta, device);
         let source = match device {
             PointerDevice::Mouse => ScrollSource::Wheel,
             PointerDevice::Touchpad => ScrollSource::Touchpad,
@@ -1099,7 +1115,8 @@ mod tests {
         fusion.flush(&mut out);
         assert_eq!(out.len(), 1);
         if let FusedInputEvent::Scroll { delta, .. } = &out[0] {
-            assert_eq!(delta.1, 20.0); // 1 line * 20 pixels/line
+            // RFC-HAL-036 Phase 4: Mouse wheel uses 56.0 px/line for responsive scroll
+            assert_eq!(delta.1, 56.0); // 1 line * 56 pixels/line (mouse wheel)
         } else {
             panic!("Expected Scroll event");
         }
