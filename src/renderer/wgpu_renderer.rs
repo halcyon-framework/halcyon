@@ -1,5 +1,6 @@
 use crate::core::scene::{Color, SceneGraph, SceneNode};
 use crate::platform::text_engine_glyphon::GlyphonTextEngine;
+use crate::renderer::batcher::{Batcher, FrameBatches, PipelineId, PrimitiveData};
 use crate::utils::math::RectF;
 use bytemuck::{Pod, Zeroable};
 use glyphon::{
@@ -56,8 +57,7 @@ pub struct WgpuRenderer {
     physical_width: u32,
     physical_height: u32,
     scale_factor: f32,
-    scissor_stack: Vec<(u32, u32, u32, u32)>,
-    active_scissor: (u32, u32, u32, u32),
+    batcher: Batcher,
 }
 
 impl WgpuRenderer {
@@ -156,8 +156,7 @@ impl WgpuRenderer {
             physical_width,
             physical_height,
             scale_factor,
-            scissor_stack: Vec::new(),
-            active_scissor: (0, 0, physical_width, physical_height),
+            batcher: Batcher::new(),
         }
     }
 
@@ -250,8 +249,6 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             self.surface_config.height = physical_height;
             self.surface.configure(&self.device, &self.surface_config);
         }
-
-        self.active_scissor = (0, 0, physical_width, physical_height);
     }
 
     pub fn render(&mut self, scene: &SceneGraph) -> Result<(), wgpu::SurfaceError> {
@@ -266,9 +263,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 label: Some("Render Encoder"),
             });
 
-        // Collect rectangles (will be rendered during render pass with scissor support)
-        let mut vertices = Vec::new();
-        let mut indices = Vec::new();
+        // RFC-HAL-027: Flatten scene and build batches
+        self.batcher.begin_frame();
+        self.batcher.flatten_scene(&scene.root);
+        let frame_batches = self.batcher.build_batches();
+
+        // Build vertex/index buffers from flattened primitives
+        let (vertices, indices) = self.build_buffers_from_primitives(&frame_batches);
 
         // Prepare viewport for text rendering with PHYSICAL dimensions for crisp rasterization
         let physical_width = (self.width as f32 * self.scale_factor).round() as u32;
@@ -333,6 +334,33 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 .expect("Failed to prepare text");
         }
 
+        // Create GPU buffers once for entire frame
+        let vertex_buffer = if !vertices.is_empty() {
+            Some(
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("Batched Vertex Buffer"),
+                        contents: bytemuck::cast_slice(&vertices),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    }),
+            )
+        } else {
+            None
+        };
+
+        let index_buffer = if !indices.is_empty() {
+            Some(
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("Batched Index Buffer"),
+                        contents: bytemuck::cast_slice(&indices),
+                        usage: wgpu::BufferUsages::INDEX,
+                    }),
+            )
+        } else {
+            None
+        };
+
         {
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Render Pass"),
@@ -354,24 +382,29 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 occlusion_query_set: None,
             });
 
-            // Set initial scissor to full viewport (in PHYSICAL pixels)
-            // Use stored physical dimensions to avoid rounding mismatches
-            render_pass.set_scissor_rect(0, 0, self.physical_width, self.physical_height);
-            self.active_scissor = (0, 0, self.physical_width, self.physical_height);
+            // RFC-HAL-027: Render batches
+            if let (Some(vb), Some(ib)) = (&vertex_buffer, &index_buffer) {
+                render_pass.set_pipeline(&self.rect_pipeline);
+                render_pass.set_vertex_buffer(0, vb.slice(..));
+                render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
 
-            // Process and render scene nodes with scissor support
-            render_pass.set_pipeline(&self.rect_pipeline);
-            for node in &scene.root {
-                self.process_node_with_scissor(node, &mut vertices, &mut indices, &mut render_pass);
+                for batch in &frame_batches.batches {
+                    // Only render rect pipeline batches (text handled separately)
+                    if batch.key.pipeline != PipelineId::Rect {
+                        continue;
+                    }
+
+                    let (sx, sy, sw, sh) = self.clip_rect_to_scissor(batch.clip_rect.as_ref());
+                    render_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                    let start = batch.index_range.start;
+                    let end = batch.index_range.end();
+                    render_pass.draw_indexed(start..end, 0, 0..1);
+                }
             }
 
-            // Render text after rectangles with active scissor rect
-            render_pass.set_scissor_rect(
-                self.active_scissor.0,
-                self.active_scissor.1,
-                self.active_scissor.2,
-                self.active_scissor.3,
-            );
+            // Render text after rectangles
+            render_pass.set_scissor_rect(0, 0, self.physical_width, self.physical_height);
             self.text_renderer
                 .render(&self.text_atlas, &viewport, &mut render_pass)
                 .expect("Failed to render text");
@@ -386,110 +419,73 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         Ok(())
     }
 
-    fn process_node_with_scissor(
-        &mut self,
-        node: &SceneNode,
-        vertices: &mut Vec<RectVertex>,
-        indices: &mut Vec<u16>,
-        render_pass: &mut wgpu::RenderPass,
-    ) {
-        match node {
-            SceneNode::Rect(rect_node) => {
-                self.add_rect(&rect_node.rect, &rect_node.color, vertices, indices);
-                self.flush_rects(vertices, indices, render_pass);
-            }
-            SceneNode::BorderRect(border_node) => {
-                self.add_rect(
-                    &border_node.rect,
-                    &border_node.fill_color,
-                    vertices,
-                    indices,
-                );
-                self.flush_rects(vertices, indices, render_pass);
-            }
-            SceneNode::RoundedRect(rounded_node) => {
-                self.add_rect(&rounded_node.rect, &rounded_node.color, vertices, indices);
-                self.flush_rects(vertices, indices, render_pass);
-            }
-            SceneNode::Text(_text_node) => {
-                // Text is handled separately in collect_text_nodes
-            }
-            SceneNode::Clip(clip_node) => {
-                // Clamp in logical space first
-                let logical_x = clip_node.rect.x.max(0.0);
-                let logical_y = clip_node.rect.y.max(0.0);
-                let max_logical_w = (self.width as f32 - logical_x).max(0.0);
-                let max_logical_h = (self.height as f32 - logical_y).max(0.0);
-                let logical_w = clip_node.rect.width.max(0.0).min(max_logical_w);
-                let logical_h = clip_node.rect.height.max(0.0).min(max_logical_h);
+    /// RFC-HAL-027: Build vertex and index buffers from flattened primitives.
+    ///
+    /// Uses FrameBatches totals to pre-allocate buffers so geometry layout matches
+    /// the batch index ranges exactly. Geometry order strictly follows the
+    /// flattened primitive order produced by the batcher.
+    fn build_buffers_from_primitives(
+        &self,
+        frame_batches: &FrameBatches,
+    ) -> (Vec<RectVertex>, Vec<u16>) {
+        let mut vertices = Vec::with_capacity(frame_batches.total_vertices as usize);
+        let mut indices = Vec::with_capacity(frame_batches.total_indices as usize);
 
-                // Convert to physical pixels for GPU
-                let sx = (logical_x * self.scale_factor).round() as u32;
-                let sy = (logical_y * self.scale_factor).round() as u32;
-                let sw = (logical_w * self.scale_factor).round() as u32;
-                let sh = (logical_h * self.scale_factor).round() as u32;
-
-                // Push current scissor to stack
-                self.scissor_stack.push(self.active_scissor);
-
-                // Set new scissor rect in PHYSICAL pixels (skip if invalid)
-                if sw > 0 && sh > 0 {
-                    render_pass.set_scissor_rect(sx, sy, sw, sh);
-                    self.active_scissor = (sx, sy, sw, sh);
+        for prim in self.batcher.primitives() {
+            match &prim.data {
+                PrimitiveData::Rect { rect, color } => {
+                    self.add_rect(rect, color, &mut vertices, &mut indices);
                 }
-
-                // Process children
-                for child in &clip_node.children {
-                    self.process_node_with_scissor(child, vertices, indices, render_pass);
+                PrimitiveData::BorderRect {
+                    rect, fill_color, ..
+                } => {
+                    // Render fill only for now; border path will be added by
+                    // dedicated border pipeline in a later RFC.
+                    self.add_rect(rect, fill_color, &mut vertices, &mut indices);
                 }
-
-                // Pop and restore previous scissor
-                if let Some((px, py, pw, ph)) = self.scissor_stack.pop() {
-                    render_pass.set_scissor_rect(px, py, pw, ph);
-                    self.active_scissor = (px, py, pw, ph);
+                PrimitiveData::RoundedRect { rect, color, .. } => {
+                    // For now rounded rects are rendered as plain rects;
+                    // SDF corner handling will come with the path/clip RFCs.
+                    self.add_rect(rect, color, &mut vertices, &mut indices);
+                }
+                PrimitiveData::Text { .. } => {
+                    // Text is handled entirely by glyphon.
+                }
+                PrimitiveData::Image { .. } => {
+                    // Image rendering will be wired once image pipelines land.
                 }
             }
-            SceneNode::Layer(layer_node) => {
-                for child in &layer_node.children {
-                    self.process_node_with_scissor(child, vertices, indices, render_pass);
-                }
-            }
-            _ => {}
         }
+
+        (vertices, indices)
     }
 
-    fn flush_rects(
-        &self,
-        vertices: &mut Vec<RectVertex>,
-        indices: &mut Vec<u16>,
-        render_pass: &mut wgpu::RenderPass,
-    ) {
-        if vertices.is_empty() {
-            return;
+    /// Convert an optional logical clip rect into a physical scissor rect.
+    ///
+    /// The clip is first clamped in logical coordinates against the current
+    /// logical viewport (width/height), then converted to physical pixels
+    /// using the current scale_factor.
+    fn clip_rect_to_scissor(&self, clip: Option<&RectF>) -> (u32, u32, u32, u32) {
+        match clip {
+            Some(rect) => {
+                // Clamp in logical space first
+                let logical_x = rect.x.max(0.0);
+                let logical_y = rect.y.max(0.0);
+                let max_logical_w = (self.width as f32 - logical_x).max(0.0);
+                let max_logical_h = (self.height as f32 - logical_y).max(0.0);
+                let logical_w = rect.width.max(0.0).min(max_logical_w);
+                let logical_h = rect.height.max(0.0).min(max_logical_h);
+
+                // Convert to physical pixels for GPU
+                let sx = (logical_x * self.scale_factor).round().max(0.0) as u32;
+                let sy = (logical_y * self.scale_factor).round().max(0.0) as u32;
+                let sw = (logical_w * self.scale_factor).round().max(1.0) as u32;
+                let sh = (logical_h * self.scale_factor).round().max(1.0) as u32;
+
+                (sx, sy, sw, sh)
+            }
+            None => (0, 0, self.physical_width, self.physical_height),
         }
-
-        let vertex_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Vertex Buffer"),
-                contents: bytemuck::cast_slice(vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-
-        let index_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Index Buffer"),
-                contents: bytemuck::cast_slice(indices),
-                usage: wgpu::BufferUsages::INDEX,
-            });
-
-        render_pass.set_vertex_buffer(0, vertex_buffer.slice(..));
-        render_pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-        render_pass.draw_indexed(0..indices.len() as u32, 0, 0..1);
-
-        vertices.clear();
-        indices.clear();
     }
 
     fn collect_text_nodes(
