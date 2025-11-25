@@ -110,6 +110,12 @@ impl<'a> LayoutCtx<'a> {
         let new_rect = RectF::new(old_rect.x, old_rect.y, size.width, size.height);
         self.tree.restore_widget(child_id, widget, new_rect);
     }
+
+    /// RFC-HAL-026: Mark this widget as needing layout, propagating up to ancestors
+    /// Widgets call this via `ctx.invalidate_layout(self.id())` when internal state changes
+    pub fn invalidate_layout(&mut self, widget_id: crate::utils::id::WidgetId) {
+        self.tree.mark_layout_dirty_by_widget_id(widget_id);
+    }
 }
 
 /// Context provided during paint phase

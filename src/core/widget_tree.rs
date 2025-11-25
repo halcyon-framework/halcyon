@@ -1,8 +1,8 @@
 use crate::core::event::HitTestResult;
-use crate::core::layout::FlexParams;
+use crate::core::layout::{Constraints, FlexParams};
 use crate::core::widget::Widget;
 use crate::utils::id::WidgetId;
-use crate::utils::math::RectF;
+use crate::utils::math::{RectF, Size};
 use std::collections::HashMap;
 
 /// Node ID for internal tree indexing
@@ -18,6 +18,7 @@ pub enum WidgetKey {
 
 /// A node in the widget tree
 /// RFC-HAL-024: Stores ONLY relative logical coordinates (rect)
+/// RFC-HAL-026: Stores dirty flags for layout invalidation
 pub struct WidgetNode {
     pub id: WidgetId,
     pub key: Option<WidgetKey>,
@@ -29,6 +30,13 @@ pub struct WidgetNode {
     pub z_order: i16,
     /// Flex layout parameters for this node
     pub flex: FlexParams,
+    // RFC-HAL-026: Dirty flag fields for layout invalidation
+    /// Whether this widget needs layout recomputation
+    pub dirty_layout: bool,
+    /// Constraints from last layout pass (for change detection)
+    pub last_constraints: Option<Constraints>,
+    /// Cached size from last layout pass
+    pub cached_size: Size,
 }
 
 impl WidgetNode {
@@ -48,6 +56,10 @@ impl WidgetNode {
             rect: RectF::zero(),
             z_order,
             flex: FlexParams::default(),
+            // RFC-HAL-026: Initialize dirty flags
+            dirty_layout: true,        // New nodes always need initial layout
+            last_constraints: None,    // No constraints yet
+            cached_size: Size::zero(), // No cached size yet
         }
     }
 }
@@ -240,6 +252,79 @@ impl WidgetTree {
     /// Find NodeId by WidgetId (for event routing)
     pub fn find_node_by_widget_id(&self, widget_id: WidgetId) -> Option<NodeId> {
         self.id_to_node.get(&widget_id).copied()
+    }
+
+    // ========================================================================
+    // RFC-HAL-026: Dirty Flag Layout Invalidation
+    // ========================================================================
+
+    /// Mark a node as needing layout, propagating dirty flag up to ancestors
+    /// RFC-HAL-026 Rule 4: Upward propagation stops at already-dirty ancestor or root
+    pub fn mark_layout_dirty(&mut self, node_id: NodeId) {
+        // Get the node and mark it dirty, capturing parent for propagation
+        let parent_id = match self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
+            None => return,
+            Some(node) => {
+                if node.dirty_layout {
+                    // Already dirty → stop, no propagation needed
+                    return;
+                }
+                node.dirty_layout = true;
+                node.parent
+            }
+        };
+
+        // Propagate upwards until we hit an already-dirty ancestor or root
+        let mut current = parent_id;
+        while let Some(parent_node_id) = current {
+            let next_parent = match self
+                .nodes
+                .get_mut(parent_node_id.0)
+                .and_then(|n| n.as_mut())
+            {
+                None => break,
+                Some(parent) => {
+                    if parent.dirty_layout {
+                        // Already dirty → stop propagation
+                        break;
+                    }
+                    parent.dirty_layout = true;
+                    parent.parent
+                }
+            };
+            current = next_parent;
+        }
+    }
+
+    /// Mark a node and all descendants as needing layout (downward only)
+    /// RFC-HAL-026: Used for window resize / global invalidation
+    pub fn mark_subtree_dirty(&mut self, node_id: NodeId) {
+        let mut stack = vec![node_id];
+
+        while let Some(id) = stack.pop() {
+            if let Some(node) = self.nodes.get_mut(id.0).and_then(|n| n.as_mut()) {
+                node.dirty_layout = true;
+
+                // Queue children for processing
+                let mut child_id = node.first_child;
+                while let Some(cid) = child_id {
+                    stack.push(cid);
+                    // Get next sibling
+                    child_id = self
+                        .nodes
+                        .get(cid.0)
+                        .and_then(|n| n.as_ref())
+                        .and_then(|n| n.next_sibling);
+                }
+            }
+        }
+    }
+
+    /// Mark layout dirty by WidgetId (convenience for widgets that know their id)
+    pub fn mark_layout_dirty_by_widget_id(&mut self, widget_id: WidgetId) {
+        if let Some(node_id) = self.find_node_by_widget_id(widget_id) {
+            self.mark_layout_dirty(node_id);
+        }
     }
 
     // ========================================================================
@@ -536,9 +621,7 @@ impl Default for WidgetTree {
 // DummyWidget - Temporary placeholder for take/restore pattern
 // ============================================================================
 
-use crate::core::layout::Constraints;
 use crate::core::widget::{LayoutCtx, PaintCtx};
-use crate::utils::math::Size;
 
 /// Dummy widget used as temporary placeholder during take/restore
 struct DummyWidget;

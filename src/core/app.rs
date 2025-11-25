@@ -8,6 +8,7 @@ use crate::utils::math::{RectF, Size};
 
 /// Perform layout on the entire widget tree
 /// RFC-HAL-024: Layout computes ONLY relative coordinates
+/// RFC-HAL-026: Honors dirty flags for incremental layout
 pub fn layout_tree(
     tree: &mut WidgetTree,
     root: NodeId,
@@ -15,10 +16,15 @@ pub fn layout_tree(
     theme: &Theme,
     text_engine: &mut dyn TextEngine,
 ) -> Size {
+    // RFC-HAL-026: Safety net - force root dirty every frame (temporary)
+    // This ensures correct rendering while incremental layout stabilizes
+    tree.mark_layout_dirty(root);
+
     layout_node(tree, root, constraints, theme, text_engine)
 }
 
 /// RFC-HAL-024: Layout computes ONLY relative coordinates, no absolutes
+/// RFC-HAL-026: Skips layout for clean widgets with unchanged constraints
 fn layout_node(
     tree: &mut WidgetTree,
     node_id: NodeId,
@@ -26,6 +32,26 @@ fn layout_node(
     theme: &Theme,
     text_engine: &mut dyn TextEngine,
 ) -> Size {
+    // RFC-HAL-026: Check if we can skip layout (clean widget with same constraints)
+    {
+        if let Some(node) = tree.node(node_id) {
+            if !node.dirty_layout {
+                if let Some(last) = node.last_constraints {
+                    if constraints == last {
+                        return node.cached_size;
+                    }
+                }
+            }
+        }
+    }
+
+    // RFC-HAL-026: Remember size before layout for change detection
+    let size_before = tree
+        .node(node_id)
+        .map(|n| n.cached_size)
+        .unwrap_or(Size::zero());
+    let parent_id = tree.node(node_id).and_then(|n| n.parent);
+
     // Take/restore pattern: temporarily extract widget from tree
     let (mut widget, children, rect) = match tree.take_widget(node_id) {
         Some(data) => data,
@@ -43,6 +69,20 @@ fn layout_node(
 
     // Restore widget back into tree
     tree.restore_widget(node_id, widget, new_rect);
+
+    // RFC-HAL-026: Update cached values and clear dirty flag
+    if let Some(node) = tree.node_mut(node_id) {
+        node.cached_size = size;
+        node.last_constraints = Some(constraints);
+        node.dirty_layout = false;
+    }
+
+    // RFC-HAL-026: Size change propagation - mark parent dirty if size changed
+    if size != size_before {
+        if let Some(pid) = parent_id {
+            tree.mark_layout_dirty(pid);
+        }
+    }
 
     size
 }

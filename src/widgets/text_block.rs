@@ -77,6 +77,11 @@ impl TextBlock {
     }
 
     /// Internal cache invalidation
+    ///
+    /// RFC-HAL-026: When used with runtime state changes (after widget is mounted),
+    /// callers must also call `ctx.invalidate_layout(self.id())` to propagate layout
+    /// dirtiness up the tree. Builder-time methods (with_size, with_wrap, etc.) do not
+    /// need this since the widget is not yet in the tree.
     fn invalidate_cache(&mut self) {
         self.cached_width = -1.0;
         self.lines.clear();
