@@ -37,40 +37,58 @@ fn main() {
             match event {
                 WinitEvent::WindowEvent {
                     event: win_event, ..
-                } => match win_event {
-                    WinitWindowEvent::CloseRequested => {
-                        elwt.exit();
+                } => {
+                    // Track focus state for macOS
+                    if let WinitWindowEvent::Focused(focused) = &win_event {
+                        renderer.set_focused(*focused);
+                        if *focused {
+                            window.request_redraw();
+                        }
                     }
-                    WinitWindowEvent::Resized(size) => {
-                        renderer.resize(size.width, size.height);
-                        // Update logical size for constraints
-                        logical_width = size.width as f32 / scale_factor;
-                        logical_height = size.height as f32 / scale_factor;
+
+                    match win_event {
+                        WinitWindowEvent::CloseRequested => {
+                            elwt.exit();
+                        }
+                        WinitWindowEvent::Resized(size) => {
+                            renderer.resize(size.width, size.height);
+                            // Update logical size for constraints
+                            logical_width = size.width as f32 / scale_factor;
+                            logical_height = size.height as f32 / scale_factor;
+                            window.request_redraw();
+                        }
+                        WinitWindowEvent::RedrawRequested => {
+                            // Use current window size for constraints
+                            let constraints =
+                                Constraints::loose(Size::new(logical_width, logical_height));
+
+                            {
+                                let text_engine = renderer.text_engine_mut();
+                                layout_tree(
+                                    &mut widget_tree,
+                                    root,
+                                    constraints,
+                                    &theme,
+                                    text_engine,
+                                );
+                            }
+
+                            let scene = {
+                                let text_engine = renderer.text_engine_mut();
+                                paint_tree(&widget_tree, root, &theme, text_engine)
+                            };
+
+                            if let Err(e) = renderer.render(&scene) {
+                                tracing::error!("Render error: {:?}", e);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                WinitEvent::AboutToWait => {
+                    if renderer.is_focused() {
                         window.request_redraw();
                     }
-                    WinitWindowEvent::RedrawRequested => {
-                        // Use current window size for constraints
-                        let constraints =
-                            Constraints::loose(Size::new(logical_width, logical_height));
-
-                        {
-                            let text_engine = renderer.text_engine_mut();
-                            layout_tree(&mut widget_tree, root, constraints, &theme, text_engine);
-                        }
-
-                        let scene = {
-                            let text_engine = renderer.text_engine_mut();
-                            paint_tree(&widget_tree, root, &theme, text_engine)
-                        };
-
-                        if let Err(e) = renderer.render(&scene) {
-                            tracing::error!("Render error: {:?}", e);
-                        }
-                    }
-                    _ => {}
-                },
-                WinitEvent::AboutToWait => {
-                    window.request_redraw();
                 }
                 _ => {}
             }

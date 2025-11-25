@@ -87,6 +87,9 @@ pub struct WgpuRenderer {
 
     // Last frame's batch layout, for RFC-039 diffing
     last_batches: Option<FrameBatches>,
+
+    // Window focus state - skip rendering when unfocused to avoid macOS 1s throttle
+    window_focused: bool,
 }
 
 impl WgpuRenderer {
@@ -191,6 +194,7 @@ impl WgpuRenderer {
             vertex_capacity: 0,
             index_capacity: 0,
             last_batches: None,
+            window_focused: true,
         }
     }
 
@@ -285,7 +289,23 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
+    /// Set window focus state. When unfocused, render() returns early to avoid
+    /// macOS/Metal blocking for 1 second on get_current_texture().
+    pub fn set_focused(&mut self, focused: bool) {
+        self.window_focused = focused;
+    }
+
+    /// Returns whether the window is currently focused.
+    pub fn is_focused(&self) -> bool {
+        self.window_focused
+    }
+
     pub fn render(&mut self, scene: &SceneGraph) -> Result<(), wgpu::SurfaceError> {
+        // Skip rendering when unfocused to avoid macOS 1-second throttle
+        if !self.window_focused {
+            return Ok(());
+        }
+
         let output = self.surface.get_current_texture()?;
         let view = output
             .texture

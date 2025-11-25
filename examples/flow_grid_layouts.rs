@@ -66,6 +66,15 @@ fn main() {
                 WinitEvent::WindowEvent {
                     event: win_event, ..
                 } => {
+                    // Track focus state in renderer to skip rendering when unfocused
+                    // (avoids macOS/Metal 1-second throttle on get_current_texture)
+                    if let WinitWindowEvent::Focused(focused) = &win_event {
+                        renderer.set_focused(*focused);
+                        if *focused {
+                            window.request_redraw();
+                        }
+                    }
+
                     // Track modifier key state
                     if let WinitWindowEvent::ModifiersChanged(mods) = &win_event {
                         current_modifiers = convert_modifiers(&mods.state());
@@ -170,7 +179,9 @@ fn main() {
                     }
                 }
                 WinitEvent::AboutToWait => {
-                    window.request_redraw();
+                    if renderer.is_focused() {
+                        window.request_redraw();
+                    }
                 }
                 _ => {}
             }
