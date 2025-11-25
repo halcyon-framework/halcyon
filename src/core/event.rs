@@ -6,7 +6,7 @@ use crate::utils::math::Point;
 // ============================================================================
 
 /// Modifier keys state
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers {
     pub ctrl: bool,
     pub alt: bool,
@@ -265,4 +265,221 @@ impl Default for ClickTracker {
     fn default() -> Self {
         Self::new()
     }
+}
+
+// ============================================================================
+// RFC-HAL-033: Raw Input Types
+// ============================================================================
+
+/// Device type for pointer input
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PointerDevice {
+    Mouse,
+    Touchpad,
+}
+
+impl Default for PointerDevice {
+    fn default() -> Self {
+        Self::Mouse
+    }
+}
+
+/// Button state for raw input events (pressed vs released)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RawButtonState {
+    Pressed,
+    Released,
+}
+
+/// Key state for raw input events
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyState {
+    Down,
+    Up,
+}
+
+/// Wheel delta for scroll events
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WheelDelta {
+    Lines(f32, f32),
+    Pixels(f32, f32),
+}
+
+/// Unique identifier for registered shortcuts
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ShortcutId(pub u32);
+
+/// Scope for shortcut matching
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShortcutScope {
+    Global,
+    FocusedWidget,
+    WidgetTree(WidgetId),
+}
+
+/// Raw input event from platform layer (pre-fusion)
+#[derive(Debug, Clone)]
+pub enum RawInputEvent {
+    PointerMoved {
+        time: Instant,
+        device: PointerDevice,
+        position: Point,
+        delta: (f32, f32),
+    },
+    PointerButton {
+        time: Instant,
+        device: PointerDevice,
+        button: PointerButton,
+        state: RawButtonState,
+        position: Point,
+    },
+    PointerWheel {
+        time: Instant,
+        device: PointerDevice,
+        delta: WheelDelta,
+        position: Point,
+    },
+    Key {
+        time: Instant,
+        key_code: KeyCode,
+        state: KeyState,
+        repeat: bool,
+        modifiers: Modifiers,
+    },
+    TextInput {
+        time: Instant,
+        text: String,
+    },
+    FocusChanged {
+        time: Instant,
+        focused: bool,
+    },
+}
+
+// ============================================================================
+// RFC-HAL-033: Fused Event Types
+// ============================================================================
+
+/// Source of scroll events
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollSource {
+    Wheel,
+    Touchpad,
+}
+
+/// Current state of pointer buttons
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PointerButtonsState {
+    pub primary: bool,
+    pub secondary: bool,
+    pub auxiliary: bool,
+}
+
+impl PointerButtonsState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set(&mut self, button: PointerButton, pressed: bool) {
+        match button {
+            PointerButton::Primary => self.primary = pressed,
+            PointerButton::Secondary => self.secondary = pressed,
+            PointerButton::Auxiliary => self.auxiliary = pressed,
+        }
+    }
+
+    pub fn is_pressed(&self, button: PointerButton) -> bool {
+        match button {
+            PointerButton::Primary => self.primary,
+            PointerButton::Secondary => self.secondary,
+            PointerButton::Auxiliary => self.auxiliary,
+        }
+    }
+
+    pub fn any_pressed(&self) -> bool {
+        self.primary || self.secondary || self.auxiliary
+    }
+}
+
+/// Fused input events (post-fusion, ready for routing)
+#[derive(Debug, Clone)]
+pub enum FusedInputEvent {
+    // Pointer events
+    PointerMove {
+        time: Instant,
+        pos: Point,
+        delta: (f32, f32),
+        device: PointerDevice,
+        buttons: PointerButtonsState,
+    },
+    PointerDown {
+        time: Instant,
+        pos: Point,
+        device: PointerDevice,
+        button: PointerButton,
+        click_count: u8, // 1=single, 2=double, 3=triple
+    },
+    PointerUp {
+        time: Instant,
+        pos: Point,
+        device: PointerDevice,
+        button: PointerButton,
+    },
+    DragStart {
+        time: Instant,
+        origin: Point,
+        button: PointerButton,
+    },
+    DragUpdate {
+        time: Instant,
+        origin: Point,
+        current: Point,
+        delta: (f32, f32),
+        button: PointerButton,
+    },
+    DragEnd {
+        time: Instant,
+        origin: Point,
+        current: Point,
+        button: PointerButton,
+        cancelled: bool,
+    },
+    Scroll {
+        time: Instant,
+        pos: Point,
+        delta: (f32, f32), // logical pixels, normalized
+        source: ScrollSource,
+    },
+
+    // Keyboard / shortcuts
+    KeyDown {
+        time: Instant,
+        key_code: KeyCode,
+        modifiers: Modifiers,
+        repeat: bool,
+    },
+    KeyUp {
+        time: Instant,
+        key_code: KeyCode,
+        modifiers: Modifiers,
+    },
+    TextInput {
+        time: Instant,
+        text: String,
+    },
+    Shortcut {
+        time: Instant,
+        id: ShortcutId,
+        scope: ShortcutScope,
+    },
+
+    // Focus + synthetic
+    FocusChanged {
+        time: Instant,
+        focused: bool,
+    },
+    Tick {
+        time: Instant,
+        dt: std::time::Duration,
+    },
 }

@@ -1,0 +1,819 @@
+// RFC-HAL-033: Input Fusion Engine
+//
+// Converts raw platform input events into fused, high-level events suitable for widget routing.
+// Handles multi-click detection, drag recognition, scroll normalization, and shortcut matching.
+
+use crate::core::event::{
+    FusedInputEvent, KeyCode, KeyState, Modifiers, PointerButton, PointerButtonsState,
+    PointerDevice, RawButtonState, RawInputEvent, ScrollSource, ShortcutId, ShortcutScope,
+    WheelDelta,
+};
+use crate::utils::math::Point;
+use std::collections::HashSet;
+use std::time::Instant;
+
+// ============================================================================
+// Configuration Constants
+// ============================================================================
+
+/// Time threshold for multi-click detection (milliseconds)
+const CLICK_TIME_THRESHOLD_MS: u128 = 250;
+
+// ============================================================================
+// Internal Types
+// ============================================================================
+
+/// Internal button state for fusion processing
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ButtonState {
+    Pressed,
+    Released,
+}
+
+impl From<RawButtonState> for ButtonState {
+    fn from(state: RawButtonState) -> Self {
+        match state {
+            RawButtonState::Pressed => ButtonState::Pressed,
+            RawButtonState::Released => ButtonState::Released,
+        }
+    }
+}
+
+/// Distance threshold for multi-click detection (logical pixels)
+const CLICK_DISTANCE_THRESHOLD: f32 = 4.0;
+
+/// Distance threshold for drag recognition (logical pixels)
+const DRAG_DISTANCE_THRESHOLD: f32 = 4.0;
+
+/// Logical pixels per line for wheel scroll normalization
+const PIXELS_PER_LINE: f32 = 20.0;
+
+/// Maximum click count before reset
+const MAX_CLICK_COUNT: u8 = 3;
+
+// ============================================================================
+// Pointer Fusion State
+// ============================================================================
+
+/// State for tracking active drag operation
+#[derive(Debug, Clone)]
+struct ActiveDrag {
+    button: PointerButton,
+    origin: Point,
+    last_pos: Point,
+}
+
+/// Per-button click tracking state
+#[derive(Debug, Clone)]
+struct ButtonClickState {
+    last_click_time: Option<Instant>,
+    last_click_pos: Option<Point>,
+    click_count: u8,
+}
+
+impl Default for ButtonClickState {
+    fn default() -> Self {
+        Self {
+            last_click_time: None,
+            last_click_pos: None,
+            click_count: 0,
+        }
+    }
+}
+
+/// Per-button state including potential drag
+#[derive(Debug, Clone, Default)]
+struct ButtonDragState {
+    /// Press position for potential drag start
+    press_pos: Option<Point>,
+    /// Press time for potential drag start
+    press_time: Option<Instant>,
+}
+
+/// Pointer fusion state - tracks position, buttons, clicks, and drags
+#[derive(Debug)]
+pub struct PointerFusionState {
+    /// Current pointer position
+    current_pos: Point,
+    /// Current button states
+    buttons: PointerButtonsState,
+    /// Click tracking per button
+    click_state: [ButtonClickState; 3], // Primary, Secondary, Auxiliary
+    /// Drag tracking per button
+    drag_state: [ButtonDragState; 3],
+    /// Active drag if any
+    active_drag: Option<ActiveDrag>,
+    /// Current device type
+    device: PointerDevice,
+}
+
+impl Default for PointerFusionState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PointerFusionState {
+    pub fn new() -> Self {
+        Self {
+            current_pos: Point::zero(),
+            buttons: PointerButtonsState::default(),
+            click_state: Default::default(),
+            drag_state: Default::default(),
+            active_drag: None,
+            device: PointerDevice::Mouse,
+        }
+    }
+
+    fn button_index(button: PointerButton) -> usize {
+        match button {
+            PointerButton::Primary => 0,
+            PointerButton::Secondary => 1,
+            PointerButton::Auxiliary => 2,
+        }
+    }
+
+    /// Check and update click count, returns click count for this press
+    fn check_click(&mut self, button: PointerButton, pos: Point, time: Instant) -> u8 {
+        let idx = Self::button_index(button);
+        let state = &mut self.click_state[idx];
+
+        let is_multi_click = if let (Some(last_time), Some(last_pos)) =
+            (state.last_click_time, state.last_click_pos)
+        {
+            let time_diff = time.duration_since(last_time).as_millis();
+            let distance = pos.distance(last_pos);
+            time_diff < CLICK_TIME_THRESHOLD_MS && distance < CLICK_DISTANCE_THRESHOLD
+        } else {
+            false
+        };
+
+        if is_multi_click {
+            state.click_count = (state.click_count % MAX_CLICK_COUNT) + 1;
+        } else {
+            state.click_count = 1;
+        }
+
+        state.last_click_time = Some(time);
+        state.last_click_pos = Some(pos);
+
+        state.click_count
+    }
+}
+
+// ============================================================================
+// Keyboard Fusion State
+// ============================================================================
+
+/// Keyboard fusion state - tracks pressed keys and modifiers
+#[derive(Debug)]
+pub struct KeyboardFusionState {
+    /// Currently pressed keys
+    pressed_keys: HashSet<KeyCode>,
+    /// Current modifier state
+    modifiers: Modifiers,
+}
+
+impl Default for KeyboardFusionState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl KeyboardFusionState {
+    pub fn new() -> Self {
+        Self {
+            pressed_keys: HashSet::new(),
+            modifiers: Modifiers::default(),
+        }
+    }
+}
+
+// ============================================================================
+// Scroll Fusion State
+// ============================================================================
+
+/// Scroll fusion state - handles wheel delta normalization
+#[derive(Debug, Default)]
+pub struct ScrollFusionState {
+    // Reserved for future accumulation of sub-pixel deltas
+    _residual_x: f32,
+    _residual_y: f32,
+}
+
+impl ScrollFusionState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Normalize wheel delta to logical pixels
+    fn normalize_delta(&self, delta: WheelDelta) -> (f32, f32) {
+        match delta {
+            WheelDelta::Lines(x, y) => (x * PIXELS_PER_LINE, y * PIXELS_PER_LINE),
+            WheelDelta::Pixels(x, y) => (x, y),
+        }
+    }
+}
+
+// ============================================================================
+// Shortcut Fusion State
+// ============================================================================
+
+/// A key chord (single key + modifiers) for shortcut matching
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct KeyChord {
+    pub key: KeyCode,
+    pub modifiers: Modifiers,
+}
+
+impl KeyChord {
+    pub fn new(key: KeyCode, modifiers: Modifiers) -> Self {
+        Self { key, modifiers }
+    }
+}
+
+/// Registered shortcut entry
+#[derive(Debug, Clone)]
+struct ShortcutEntry {
+    id: ShortcutId,
+    scope: ShortcutScope,
+    chord: KeyChord,
+}
+
+/// Shortcut fusion state - manages registered shortcuts
+#[derive(Debug)]
+pub struct ShortcutFusionState {
+    shortcuts: Vec<ShortcutEntry>,
+    next_id: u32,
+}
+
+impl Default for ShortcutFusionState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ShortcutFusionState {
+    pub fn new() -> Self {
+        Self {
+            shortcuts: Vec::new(),
+            next_id: 1,
+        }
+    }
+
+    /// Register a new shortcut, returns its ID
+    pub fn register(&mut self, scope: ShortcutScope, chord: KeyChord) -> ShortcutId {
+        let id = ShortcutId(self.next_id);
+        self.next_id += 1;
+        self.shortcuts.push(ShortcutEntry { id, scope, chord });
+        id
+    }
+
+    /// Unregister a shortcut by ID
+    pub fn unregister(&mut self, id: ShortcutId) {
+        self.shortcuts.retain(|e| e.id != id);
+    }
+
+    /// Find matching shortcut for key + modifiers
+    fn find_match(
+        &self,
+        key: KeyCode,
+        modifiers: Modifiers,
+    ) -> Option<(ShortcutId, ShortcutScope)> {
+        for entry in &self.shortcuts {
+            if entry.chord.key == key && entry.chord.modifiers == modifiers {
+                return Some((entry.id, entry.scope));
+            }
+        }
+        None
+    }
+}
+
+// ============================================================================
+// Input Fusion Engine
+// ============================================================================
+
+/// Main input fusion engine - converts raw events to fused events
+#[derive(Debug)]
+pub struct InputFusion {
+    pointer_state: PointerFusionState,
+    keyboard_state: KeyboardFusionState,
+    scroll_state: ScrollFusionState,
+    shortcut_state: ShortcutFusionState,
+    last_time: Instant,
+}
+
+impl Default for InputFusion {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl InputFusion {
+    pub fn new() -> Self {
+        Self {
+            pointer_state: PointerFusionState::new(),
+            keyboard_state: KeyboardFusionState::new(),
+            scroll_state: ScrollFusionState::new(),
+            shortcut_state: ShortcutFusionState::new(),
+            last_time: Instant::now(),
+        }
+    }
+
+    /// Register a keyboard shortcut
+    pub fn register_shortcut(&mut self, scope: ShortcutScope, chord: KeyChord) -> ShortcutId {
+        self.shortcut_state.register(scope, chord)
+    }
+
+    /// Unregister a keyboard shortcut
+    pub fn unregister_shortcut(&mut self, id: ShortcutId) {
+        self.shortcut_state.unregister(id);
+    }
+
+    /// Process a raw input event, producing zero or more fused events
+    pub fn process_raw(&mut self, raw: RawInputEvent, out: &mut Vec<FusedInputEvent>) {
+        match raw {
+            RawInputEvent::PointerMoved {
+                time,
+                device,
+                position,
+                delta,
+            } => {
+                self.process_pointer_moved(time, device, position, delta, out);
+            }
+            RawInputEvent::PointerButton {
+                time,
+                device,
+                button,
+                state,
+                position,
+            } => {
+                self.process_pointer_button(time, device, button, state.into(), position, out);
+            }
+            RawInputEvent::PointerWheel {
+                time,
+                device,
+                delta,
+                position,
+            } => {
+                self.process_pointer_wheel(time, device, delta, position, out);
+            }
+            RawInputEvent::Key {
+                time,
+                key_code,
+                state,
+                repeat,
+                modifiers,
+            } => {
+                self.process_key(time, key_code, state, repeat, modifiers, out);
+            }
+            RawInputEvent::TextInput { time, text } => {
+                out.push(FusedInputEvent::TextInput { time, text });
+            }
+            RawInputEvent::FocusChanged { time, focused } => {
+                // Cancel any active drag on focus loss
+                if !focused {
+                    self.cancel_active_drag(time, out);
+                }
+                out.push(FusedInputEvent::FocusChanged { time, focused });
+            }
+        }
+        self.last_time = Instant::now();
+    }
+
+    fn process_pointer_moved(
+        &mut self,
+        time: Instant,
+        device: PointerDevice,
+        position: Point,
+        delta: (f32, f32),
+        out: &mut Vec<FusedInputEvent>,
+    ) {
+        self.pointer_state.current_pos = position;
+        self.pointer_state.device = device;
+
+        // Check for drag start/update
+        if let Some(ref mut drag) = self.pointer_state.active_drag {
+            // Drag already active - emit update
+            out.push(FusedInputEvent::DragUpdate {
+                time,
+                origin: drag.origin,
+                current: position,
+                delta,
+                button: drag.button,
+            });
+            drag.last_pos = position;
+        } else {
+            // Check if any button press should start a drag
+            for (idx, drag_state) in self.pointer_state.drag_state.iter().enumerate() {
+                if let (Some(press_pos), Some(_press_time)) =
+                    (drag_state.press_pos, drag_state.press_time)
+                {
+                    let distance = position.distance(press_pos);
+                    if distance >= DRAG_DISTANCE_THRESHOLD {
+                        // Start drag
+                        let button = match idx {
+                            0 => PointerButton::Primary,
+                            1 => PointerButton::Secondary,
+                            _ => PointerButton::Auxiliary,
+                        };
+
+                        out.push(FusedInputEvent::DragStart {
+                            time,
+                            origin: press_pos,
+                            button,
+                        });
+
+                        out.push(FusedInputEvent::DragUpdate {
+                            time,
+                            origin: press_pos,
+                            current: position,
+                            delta,
+                            button,
+                        });
+
+                        self.pointer_state.active_drag = Some(ActiveDrag {
+                            button,
+                            origin: press_pos,
+                            last_pos: position,
+                        });
+
+                        // Clear drag state for this button
+                        self.pointer_state.drag_state[idx] = ButtonDragState::default();
+                        break;
+                    }
+                }
+            }
+
+            // Always emit pointer move
+            out.push(FusedInputEvent::PointerMove {
+                time,
+                pos: position,
+                delta,
+                device,
+                buttons: self.pointer_state.buttons,
+            });
+        }
+    }
+
+    fn process_pointer_button(
+        &mut self,
+        time: Instant,
+        device: PointerDevice,
+        button: PointerButton,
+        state: ButtonState,
+        position: Point,
+        out: &mut Vec<FusedInputEvent>,
+    ) {
+        self.pointer_state.current_pos = position;
+        self.pointer_state.device = device;
+        let idx = PointerFusionState::button_index(button);
+
+        match state {
+            ButtonState::Pressed => {
+                self.pointer_state.buttons.set(button, true);
+
+                // Record for potential drag
+                self.pointer_state.drag_state[idx] = ButtonDragState {
+                    press_pos: Some(position),
+                    press_time: Some(time),
+                };
+
+                // Check click count
+                let click_count = self.pointer_state.check_click(button, position, time);
+
+                out.push(FusedInputEvent::PointerDown {
+                    time,
+                    pos: position,
+                    device,
+                    button,
+                    click_count,
+                });
+            }
+            ButtonState::Released => {
+                self.pointer_state.buttons.set(button, false);
+
+                // Clear drag state for this button
+                self.pointer_state.drag_state[idx] = ButtonDragState::default();
+
+                // If active drag exists for this button, end it
+                if let Some(ref drag) = self.pointer_state.active_drag {
+                    if drag.button == button {
+                        out.push(FusedInputEvent::DragEnd {
+                            time,
+                            origin: drag.origin,
+                            current: position,
+                            button,
+                            cancelled: false,
+                        });
+                        self.pointer_state.active_drag = None;
+                    }
+                }
+
+                out.push(FusedInputEvent::PointerUp {
+                    time,
+                    pos: position,
+                    device,
+                    button,
+                });
+            }
+        }
+    }
+
+    fn process_pointer_wheel(
+        &mut self,
+        time: Instant,
+        device: PointerDevice,
+        delta: WheelDelta,
+        position: Point,
+        out: &mut Vec<FusedInputEvent>,
+    ) {
+        let (dx, dy) = self.scroll_state.normalize_delta(delta);
+        let source = match device {
+            PointerDevice::Mouse => ScrollSource::Wheel,
+            PointerDevice::Touchpad => ScrollSource::Touchpad,
+        };
+
+        out.push(FusedInputEvent::Scroll {
+            time,
+            pos: position,
+            delta: (dx, dy),
+            source,
+        });
+    }
+
+    fn process_key(
+        &mut self,
+        time: Instant,
+        key_code: KeyCode,
+        state: KeyState,
+        repeat: bool,
+        modifiers: Modifiers,
+        out: &mut Vec<FusedInputEvent>,
+    ) {
+        self.keyboard_state.modifiers = modifiers;
+
+        match state {
+            KeyState::Down => {
+                self.keyboard_state.pressed_keys.insert(key_code);
+
+                out.push(FusedInputEvent::KeyDown {
+                    time,
+                    key_code,
+                    modifiers,
+                    repeat,
+                });
+
+                // Check for shortcut match (only on non-repeat)
+                if !repeat {
+                    if let Some((id, scope)) = self.shortcut_state.find_match(key_code, modifiers) {
+                        out.push(FusedInputEvent::Shortcut { time, id, scope });
+                    }
+                }
+            }
+            KeyState::Up => {
+                self.keyboard_state.pressed_keys.remove(&key_code);
+
+                out.push(FusedInputEvent::KeyUp {
+                    time,
+                    key_code,
+                    modifiers,
+                });
+            }
+        }
+    }
+
+    fn cancel_active_drag(&mut self, time: Instant, out: &mut Vec<FusedInputEvent>) {
+        if let Some(drag) = self.pointer_state.active_drag.take() {
+            out.push(FusedInputEvent::DragEnd {
+                time,
+                origin: drag.origin,
+                current: drag.last_pos,
+                button: drag.button,
+                cancelled: true,
+            });
+        }
+    }
+
+    /// Cancel any active drag operation (e.g., on ESC or capture loss)
+    pub fn cancel_drag(&mut self, out: &mut Vec<FusedInputEvent>) {
+        self.cancel_active_drag(Instant::now(), out);
+    }
+
+    /// Get current pointer position
+    pub fn pointer_position(&self) -> Point {
+        self.pointer_state.current_pos
+    }
+
+    /// Get current button state
+    pub fn button_state(&self) -> PointerButtonsState {
+        self.pointer_state.buttons
+    }
+
+    /// Check if a drag is currently active
+    pub fn is_dragging(&self) -> bool {
+        self.pointer_state.active_drag.is_some()
+    }
+
+    /// Get current modifier state
+    pub fn modifiers(&self) -> Modifiers {
+        self.keyboard_state.modifiers
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_single_click() {
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+
+        let time = Instant::now();
+        fusion.process_raw(
+            RawInputEvent::PointerButton {
+                time,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                state: RawButtonState::Pressed,
+                position: Point::new(100.0, 100.0),
+            },
+            &mut out,
+        );
+
+        assert_eq!(out.len(), 1);
+        if let FusedInputEvent::PointerDown { click_count, .. } = &out[0] {
+            assert_eq!(*click_count, 1);
+        } else {
+            panic!("Expected PointerDown event");
+        }
+    }
+
+    #[test]
+    fn test_double_click() {
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+
+        let time = Instant::now();
+
+        // First click
+        fusion.process_raw(
+            RawInputEvent::PointerButton {
+                time,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                state: RawButtonState::Pressed,
+                position: Point::new(100.0, 100.0),
+            },
+            &mut out,
+        );
+        fusion.process_raw(
+            RawInputEvent::PointerButton {
+                time,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                state: RawButtonState::Released,
+                position: Point::new(100.0, 100.0),
+            },
+            &mut out,
+        );
+
+        out.clear();
+
+        // Second click (same position, immediately after)
+        fusion.process_raw(
+            RawInputEvent::PointerButton {
+                time,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                state: RawButtonState::Pressed,
+                position: Point::new(101.0, 101.0),
+            },
+            &mut out,
+        );
+
+        assert!(!out.is_empty());
+        if let FusedInputEvent::PointerDown { click_count, .. } = &out[0] {
+            assert_eq!(*click_count, 2);
+        } else {
+            panic!("Expected PointerDown event");
+        }
+    }
+
+    #[test]
+    fn test_drag_detection() {
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+
+        let time = Instant::now();
+
+        // Press
+        fusion.process_raw(
+            RawInputEvent::PointerButton {
+                time,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                state: RawButtonState::Pressed,
+                position: Point::new(100.0, 100.0),
+            },
+            &mut out,
+        );
+        out.clear();
+
+        // Move beyond threshold
+        fusion.process_raw(
+            RawInputEvent::PointerMoved {
+                time,
+                device: PointerDevice::Mouse,
+                position: Point::new(110.0, 110.0),
+                delta: (10.0, 10.0),
+            },
+            &mut out,
+        );
+
+        // Should have DragStart, DragUpdate, and PointerMove
+        assert!(
+            out.iter()
+                .any(|e| matches!(e, FusedInputEvent::DragStart { .. }))
+        );
+        assert!(
+            out.iter()
+                .any(|e| matches!(e, FusedInputEvent::DragUpdate { .. }))
+        );
+    }
+
+    #[test]
+    fn test_scroll_normalization() {
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+
+        let time = Instant::now();
+
+        // Line-based scroll
+        fusion.process_raw(
+            RawInputEvent::PointerWheel {
+                time,
+                device: PointerDevice::Mouse,
+                delta: WheelDelta::Lines(0.0, 1.0),
+                position: Point::new(100.0, 100.0),
+            },
+            &mut out,
+        );
+
+        assert_eq!(out.len(), 1);
+        if let FusedInputEvent::Scroll { delta, .. } = &out[0] {
+            assert_eq!(delta.1, 20.0); // 1 line * 20 pixels/line
+        } else {
+            panic!("Expected Scroll event");
+        }
+    }
+
+    #[test]
+    fn test_shortcut_matching() {
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+
+        // Register Ctrl+S shortcut
+        let shortcut_id = fusion.register_shortcut(
+            ShortcutScope::Global,
+            KeyChord::new(
+                KeyCode::Character('s'),
+                Modifiers {
+                    ctrl: true,
+                    ..Default::default()
+                },
+            ),
+        );
+
+        let time = Instant::now();
+
+        // Press Ctrl+S
+        fusion.process_raw(
+            RawInputEvent::Key {
+                time,
+                key_code: KeyCode::Character('s'),
+                state: KeyState::Down,
+                repeat: false,
+                modifiers: Modifiers {
+                    ctrl: true,
+                    ..Default::default()
+                },
+            },
+            &mut out,
+        );
+
+        // Should have KeyDown and Shortcut events
+        assert!(
+            out.iter()
+                .any(|e| matches!(e, FusedInputEvent::KeyDown { .. }))
+        );
+        assert!(out.iter().any(|e| {
+            if let FusedInputEvent::Shortcut { id, .. } = e {
+                *id == shortcut_id
+            } else {
+                false
+            }
+        }));
+    }
+}

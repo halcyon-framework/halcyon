@@ -1,0 +1,234 @@
+// RFC-HAL-033: Shortcut Demo Example
+// Demonstrates keyboard shortcut registration and detection
+
+use halcyon::core::event::{FusedInputEvent, KeyCode, Modifiers, ShortcutScope};
+use halcyon::core::event_router::EventRouter;
+use halcyon::core::input_fusion::{InputFusion, KeyChord};
+use halcyon::platform::window::{HalcyonEvent, convert_window_event};
+use halcyon::prelude::*;
+use std::sync::Arc;
+use winit::event::{Event as WinitEvent, WindowEvent as WinitWindowEvent};
+use winit::event_loop::ControlFlow;
+
+fn main() {
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .init();
+
+    let event_loop = create_event_loop();
+    let window_obj = Window::new(&event_loop, "Shortcut Demo", 500, 400);
+    let scale_factor = window_obj.scale_factor;
+    let window = Arc::new(window_obj.winit_window);
+
+    let physical_size = window.inner_size();
+    let mut renderer = pollster::block_on(WgpuRenderer::new(
+        window.clone(),
+        physical_size.width,
+        physical_size.height,
+    ));
+
+    let theme = Theme::dark();
+
+    let mut widget_tree = build_demo_widget();
+    let root = widget_tree.root.unwrap();
+
+    let mut event_router = EventRouter::new();
+    let mut input_fusion = InputFusion::new();
+    let mut fused_events = Vec::new();
+    let mut last_cursor_pos = (0.0, 0.0);
+
+    // Register shortcuts
+    let ctrl_s_id = input_fusion.register_shortcut(
+        ShortcutScope::Global,
+        KeyChord::new(
+            KeyCode::Character('s'),
+            Modifiers {
+                ctrl: true,
+                ..Default::default()
+            },
+        ),
+    );
+
+    let ctrl_shift_p_id = input_fusion.register_shortcut(
+        ShortcutScope::Global,
+        KeyChord::new(
+            KeyCode::Character('p'),
+            Modifiers {
+                ctrl: true,
+                shift: true,
+                ..Default::default()
+            },
+        ),
+    );
+
+    let ctrl_n_id = input_fusion.register_shortcut(
+        ShortcutScope::Global,
+        KeyChord::new(
+            KeyCode::Character('n'),
+            Modifiers {
+                ctrl: true,
+                ..Default::default()
+            },
+        ),
+    );
+
+    let ctrl_o_id = input_fusion.register_shortcut(
+        ShortcutScope::Global,
+        KeyChord::new(
+            KeyCode::Character('o'),
+            Modifiers {
+                ctrl: true,
+                ..Default::default()
+            },
+        ),
+    );
+
+    println!("=== Shortcut Demo ===");
+    println!("Registered shortcuts:");
+    println!("  Ctrl+S (id={:?}) - Save", ctrl_s_id);
+    println!(
+        "  Ctrl+Shift+P (id={:?}) - Command Palette",
+        ctrl_shift_p_id
+    );
+    println!("  Ctrl+N (id={:?}) - New", ctrl_n_id);
+    println!("  Ctrl+O (id={:?}) - Open", ctrl_o_id);
+    println!();
+    println!("Press shortcuts to see them fire. Press Escape to exit.");
+    println!("=====================");
+
+    event_loop
+        .run(move |event, elwt| {
+            elwt.set_control_flow(ControlFlow::Wait);
+
+            match event {
+                WinitEvent::WindowEvent {
+                    event: win_event, ..
+                } => {
+                    if let WinitWindowEvent::CursorMoved { position, .. } = &win_event {
+                        let new_pos = (
+                            position.x as f32 / scale_factor,
+                            position.y as f32 / scale_factor,
+                        );
+                        if let Some(HalcyonEvent::RawInput(raw)) =
+                            convert_window_event(&win_event, scale_factor, last_cursor_pos)
+                        {
+                            input_fusion.process_raw(raw, &mut fused_events);
+                            for fused in fused_events.drain(..) {
+                                event_router.route_input_event(&mut widget_tree, fused);
+                            }
+                        }
+                        last_cursor_pos = new_pos;
+                    } else if let Some(halcyon_event) =
+                        convert_window_event(&win_event, scale_factor, last_cursor_pos)
+                    {
+                        match halcyon_event {
+                            HalcyonEvent::RawInput(raw) => {
+                                input_fusion.process_raw(raw, &mut fused_events);
+                                for fused in fused_events.drain(..) {
+                                    // Handle shortcut events
+                                    if let FusedInputEvent::Shortcut { id, .. } = &fused {
+                                        if *id == ctrl_s_id {
+                                            println!("[SHORTCUT] Ctrl+S fired - SAVE action!");
+                                        } else if *id == ctrl_shift_p_id {
+                                            println!(
+                                                "[SHORTCUT] Ctrl+Shift+P fired - COMMAND PALETTE action!"
+                                            );
+                                        } else if *id == ctrl_n_id {
+                                            println!("[SHORTCUT] Ctrl+N fired - NEW action!");
+                                        } else if *id == ctrl_o_id {
+                                            println!("[SHORTCUT] Ctrl+O fired - OPEN action!");
+                                        }
+                                    }
+
+                                    // Exit on Escape
+                                    if let FusedInputEvent::KeyDown { key_code, .. } = &fused {
+                                        if matches!(key_code, KeyCode::Escape) {
+                                            println!("Escape pressed, exiting...");
+                                            elwt.exit();
+                                            return;
+                                        }
+                                    }
+
+                                    event_router.route_input_event(&mut widget_tree, fused);
+                                }
+                                window.request_redraw();
+                            }
+                            HalcyonEvent::Window(_) => {}
+                        }
+                    }
+
+                    match win_event {
+                        WinitWindowEvent::CloseRequested => {
+                            elwt.exit();
+                        }
+                        WinitWindowEvent::Resized(size) => {
+                            renderer.resize(size.width, size.height);
+                            window.request_redraw();
+                        }
+                        WinitWindowEvent::RedrawRequested => {
+                            let constraints = Constraints::loose(Size::new(500.0, 400.0));
+
+                            {
+                                let text_engine = renderer.text_engine_mut();
+                                layout_tree(&mut widget_tree, root, constraints, &theme, text_engine);
+                            }
+
+                            let scene = {
+                                let text_engine = renderer.text_engine_mut();
+                                paint_tree(&widget_tree, root, &theme, text_engine)
+                            };
+
+                            if let Err(e) = renderer.render(&scene) {
+                                tracing::error!("Render error: {:?}", e);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                WinitEvent::AboutToWait => {
+                    window.request_redraw();
+                }
+                _ => {}
+            }
+        })
+        .unwrap();
+}
+
+fn build_demo_widget() -> WidgetTree {
+    let mut tree = WidgetTree::new();
+
+    // Create a simple column with shortcut info
+    let col = Box::new(Column::new(vec![]).with_spacing(10.0));
+    let root = tree.create_root(col, None, 0);
+
+    // Add labels for each shortcut
+    let label1 = tree.add_child(root, Box::new(Label::new("Shortcuts Demo")), None, 0);
+    let label2 = tree.add_child(root, Box::new(Label::new("")), None, 1);
+    let label3 = tree.add_child(root, Box::new(Label::new("Ctrl+S: Save")), None, 2);
+    let label4 = tree.add_child(
+        root,
+        Box::new(Label::new("Ctrl+Shift+P: Command Palette")),
+        None,
+        3,
+    );
+    let label5 = tree.add_child(root, Box::new(Label::new("Ctrl+N: New")), None, 4);
+    let label6 = tree.add_child(root, Box::new(Label::new("Ctrl+O: Open")), None, 5);
+    let label7 = tree.add_child(root, Box::new(Label::new("")), None, 6);
+    let label8 = tree.add_child(root, Box::new(Label::new("Press Escape to exit")), None, 7);
+
+    // Update column with children
+    let (temp, _, _) = tree.take_widget(root).unwrap();
+    drop(temp);
+    tree.restore_widget(
+        root,
+        Box::new(
+            Column::new(vec![
+                label1, label2, label3, label4, label5, label6, label7, label8,
+            ])
+            .with_spacing(8.0),
+        ),
+        RectF::zero(),
+    );
+
+    tree
+}

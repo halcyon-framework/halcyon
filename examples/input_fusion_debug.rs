@@ -1,0 +1,251 @@
+// RFC-HAL-033: Input Fusion Debug Example
+// Logs all FusedInputEvent values to stdout for debugging
+
+use halcyon::core::event::FusedInputEvent;
+use halcyon::core::event_router::EventRouter;
+use halcyon::core::input_fusion::InputFusion;
+use halcyon::platform::window::{HalcyonEvent, convert_window_event};
+use halcyon::prelude::*;
+use std::sync::Arc;
+use winit::event::{Event as WinitEvent, WindowEvent as WinitWindowEvent};
+use winit::event_loop::ControlFlow;
+
+fn main() {
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .init();
+
+    let event_loop = create_event_loop();
+    let window_obj = Window::new(&event_loop, "Input Fusion Debug", 400, 300);
+    let scale_factor = window_obj.scale_factor;
+    let window = Arc::new(window_obj.winit_window);
+
+    let physical_size = window.inner_size();
+    let mut renderer = pollster::block_on(WgpuRenderer::new(
+        window.clone(),
+        physical_size.width,
+        physical_size.height,
+    ));
+
+    let theme = Theme::dark();
+
+    // Create minimal widget tree with a single label
+    let mut widget_tree = build_debug_widget();
+    let root = widget_tree.root.unwrap();
+
+    let mut event_router = EventRouter::new();
+    let mut input_fusion = InputFusion::new();
+    let mut fused_events = Vec::new();
+    let mut last_cursor_pos = (0.0, 0.0);
+
+    println!("=== Input Fusion Debug ===");
+    println!("Move mouse, click, scroll, and press keys to see fused events");
+    println!("Press Escape to exit");
+    println!("==========================");
+
+    event_loop
+        .run(move |event, elwt| {
+            elwt.set_control_flow(ControlFlow::Wait);
+
+            match event {
+                WinitEvent::WindowEvent {
+                    event: win_event, ..
+                } => {
+                    // Track cursor position
+                    if let WinitWindowEvent::CursorMoved { position, .. } = &win_event {
+                        let new_pos = (
+                            position.x as f32 / scale_factor,
+                            position.y as f32 / scale_factor,
+                        );
+                        if let Some(halcyon_event) =
+                            convert_window_event(&win_event, scale_factor, last_cursor_pos)
+                        {
+                            if let HalcyonEvent::RawInput(raw) = halcyon_event {
+                                input_fusion.process_raw(raw, &mut fused_events);
+                                for fused in fused_events.drain(..) {
+                                    log_fused_event(&fused);
+                                    event_router.route_input_event(&mut widget_tree, fused);
+                                }
+                                window.request_redraw();
+                            }
+                        }
+                        last_cursor_pos = new_pos;
+                    } else if let Some(halcyon_event) =
+                        convert_window_event(&win_event, scale_factor, last_cursor_pos)
+                    {
+                        match halcyon_event {
+                            HalcyonEvent::RawInput(raw) => {
+                                input_fusion.process_raw(raw, &mut fused_events);
+                                for fused in fused_events.drain(..) {
+                                    log_fused_event(&fused);
+
+                                    // Exit on Escape
+                                    if let FusedInputEvent::KeyDown { key_code, .. } = &fused {
+                                        if matches!(key_code, KeyCode::Escape) {
+                                            elwt.exit();
+                                            return;
+                                        }
+                                    }
+
+                                    event_router.route_input_event(&mut widget_tree, fused);
+                                }
+                                window.request_redraw();
+                            }
+                            HalcyonEvent::Window(_) => {}
+                        }
+                    }
+
+                    match win_event {
+                        WinitWindowEvent::CloseRequested => {
+                            elwt.exit();
+                        }
+                        WinitWindowEvent::Resized(size) => {
+                            renderer.resize(size.width, size.height);
+                            window.request_redraw();
+                        }
+                        WinitWindowEvent::RedrawRequested => {
+                            let constraints = Constraints::loose(Size::new(400.0, 300.0));
+
+                            {
+                                let text_engine = renderer.text_engine_mut();
+                                layout_tree(
+                                    &mut widget_tree,
+                                    root,
+                                    constraints,
+                                    &theme,
+                                    text_engine,
+                                );
+                            }
+
+                            let scene = {
+                                let text_engine = renderer.text_engine_mut();
+                                paint_tree(&widget_tree, root, &theme, text_engine)
+                            };
+
+                            if let Err(e) = renderer.render(&scene) {
+                                tracing::error!("Render error: {:?}", e);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                WinitEvent::AboutToWait => {
+                    window.request_redraw();
+                }
+                _ => {}
+            }
+        })
+        .unwrap();
+}
+
+fn log_fused_event(event: &FusedInputEvent) {
+    match event {
+        FusedInputEvent::PointerMove {
+            pos,
+            delta,
+            buttons,
+            ..
+        } => {
+            if buttons.any_pressed() {
+                println!(
+                    "[PointerMove] pos=({:.1}, {:.1}) delta=({:.1}, {:.1}) buttons={:?}",
+                    pos.x, pos.y, delta.0, delta.1, buttons
+                );
+            }
+        }
+        FusedInputEvent::PointerDown {
+            pos,
+            button,
+            click_count,
+            ..
+        } => {
+            println!(
+                "[PointerDown] pos=({:.1}, {:.1}) button={:?} click_count={}",
+                pos.x, pos.y, button, click_count
+            );
+        }
+        FusedInputEvent::PointerUp { pos, button, .. } => {
+            println!(
+                "[PointerUp] pos=({:.1}, {:.1}) button={:?}",
+                pos.x, pos.y, button
+            );
+        }
+        FusedInputEvent::DragStart { origin, button, .. } => {
+            println!(
+                "[DragStart] origin=({:.1}, {:.1}) button={:?}",
+                origin.x, origin.y, button
+            );
+        }
+        FusedInputEvent::DragUpdate {
+            origin,
+            current,
+            delta,
+            button,
+            ..
+        } => {
+            println!(
+                "[DragUpdate] origin=({:.1}, {:.1}) current=({:.1}, {:.1}) delta=({:.1}, {:.1}) button={:?}",
+                origin.x, origin.y, current.x, current.y, delta.0, delta.1, button
+            );
+        }
+        FusedInputEvent::DragEnd {
+            origin,
+            current,
+            button,
+            cancelled,
+            ..
+        } => {
+            println!(
+                "[DragEnd] origin=({:.1}, {:.1}) current=({:.1}, {:.1}) button={:?} cancelled={}",
+                origin.x, origin.y, current.x, current.y, button, cancelled
+            );
+        }
+        FusedInputEvent::Scroll {
+            pos, delta, source, ..
+        } => {
+            println!(
+                "[Scroll] pos=({:.1}, {:.1}) delta=({:.1}, {:.1}) source={:?}",
+                pos.x, pos.y, delta.0, delta.1, source
+            );
+        }
+        FusedInputEvent::KeyDown {
+            key_code,
+            modifiers,
+            repeat,
+            ..
+        } => {
+            println!(
+                "[KeyDown] key={:?} modifiers={:?} repeat={}",
+                key_code, modifiers, repeat
+            );
+        }
+        FusedInputEvent::KeyUp {
+            key_code,
+            modifiers,
+            ..
+        } => {
+            println!("[KeyUp] key={:?} modifiers={:?}", key_code, modifiers);
+        }
+        FusedInputEvent::TextInput { text, .. } => {
+            println!("[TextInput] text={:?}", text);
+        }
+        FusedInputEvent::Shortcut { id, scope, .. } => {
+            println!("[Shortcut] id={:?} scope={:?}", id, scope);
+        }
+        FusedInputEvent::FocusChanged { focused, .. } => {
+            println!("[FocusChanged] focused={}", focused);
+        }
+        FusedInputEvent::Tick { dt, .. } => {
+            println!("[Tick] dt={:?}", dt);
+        }
+    }
+}
+
+fn build_debug_widget() -> WidgetTree {
+    let mut tree = WidgetTree::new();
+
+    let label = Box::new(Label::new("Input Fusion Debug - See console for events"));
+    tree.create_root(label, None, 0);
+
+    tree
+}

@@ -1,9 +1,10 @@
 // RFC-HAL-009: Event Routing Implementation
 // RFC-HAL-024: Computes absolute bounds on-demand during event dispatch
+// RFC-HAL-033: Input Fusion integration
 
 use crate::core::event::{
-    ClickTracker, Event, EventPhase, FocusManager, KeyEvent, PointerCapture, PointerEvent,
-    PointerEventKind,
+    ClickTracker, Event, EventPhase, FocusEvent, FocusManager, FusedInputEvent, KeyEvent,
+    Modifiers, PointerCapture, PointerEvent, PointerEventKind,
 };
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::WidgetId;
@@ -278,5 +279,193 @@ impl EventRouter {
 impl Default for EventRouter {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+// ============================================================================
+// RFC-HAL-033: Fused Input Event Routing
+// ============================================================================
+
+impl EventRouter {
+    /// Route a fused input event through the widget tree
+    /// RFC-HAL-033: Converts FusedInputEvent to existing Event types for widget dispatch
+    pub fn route_input_event(&mut self, tree: &mut WidgetTree, event: FusedInputEvent) {
+        match event {
+            FusedInputEvent::PointerMove { pos, .. } => {
+                let pointer_event = PointerEvent {
+                    global_pos: (pos.x, pos.y),
+                    local_pos: (pos.x, pos.y),
+                    kind: PointerEventKind::Move,
+                    button: None,
+                    modifiers: Modifiers::default(),
+                };
+                self.route_pointer_event(tree, pointer_event);
+            }
+
+            FusedInputEvent::PointerDown {
+                pos,
+                button,
+                click_count,
+                ..
+            } => {
+                // Use click_count to determine if we should emit DoubleClick
+                let kind = if click_count >= 2 {
+                    PointerEventKind::DoubleClick
+                } else {
+                    PointerEventKind::Down
+                };
+
+                let pointer_event = PointerEvent {
+                    global_pos: (pos.x, pos.y),
+                    local_pos: (pos.x, pos.y),
+                    kind,
+                    button: Some(button),
+                    modifiers: Modifiers::default(),
+                };
+                self.route_pointer_event(tree, pointer_event);
+            }
+
+            FusedInputEvent::PointerUp { pos, button, .. } => {
+                let pointer_event = PointerEvent {
+                    global_pos: (pos.x, pos.y),
+                    local_pos: (pos.x, pos.y),
+                    kind: PointerEventKind::Up,
+                    button: Some(button),
+                    modifiers: Modifiers::default(),
+                };
+                self.route_pointer_event(tree, pointer_event);
+            }
+
+            FusedInputEvent::DragStart { .. } => {
+                // DragStart is handled implicitly via pointer capture in widgets
+                // Widgets request capture on PointerDown and receive Move events while captured
+            }
+
+            FusedInputEvent::DragUpdate { current, .. } => {
+                // Route as a move event - widget with capture will receive it
+                let pointer_event = PointerEvent {
+                    global_pos: (current.x, current.y),
+                    local_pos: (current.x, current.y),
+                    kind: PointerEventKind::Move,
+                    button: None,
+                    modifiers: Modifiers::default(),
+                };
+                self.route_pointer_event(tree, pointer_event);
+            }
+
+            FusedInputEvent::DragEnd {
+                current,
+                button,
+                cancelled,
+                ..
+            } => {
+                // If cancelled, we may want to notify the captured widget
+                // For now, just route as pointer up
+                if !cancelled {
+                    let pointer_event = PointerEvent {
+                        global_pos: (current.x, current.y),
+                        local_pos: (current.x, current.y),
+                        kind: PointerEventKind::Up,
+                        button: Some(button),
+                        modifiers: Modifiers::default(),
+                    };
+                    self.route_pointer_event(tree, pointer_event);
+                } else {
+                    // On cancelled drag, release capture without generating up event
+                    self.pointer_capture.release();
+                }
+            }
+
+            FusedInputEvent::Scroll { pos, delta, .. } => {
+                let pointer_event = PointerEvent {
+                    global_pos: (pos.x, pos.y),
+                    local_pos: (pos.x, pos.y),
+                    kind: PointerEventKind::Scroll {
+                        delta_x: delta.0,
+                        delta_y: delta.1,
+                    },
+                    button: None,
+                    modifiers: Modifiers::default(),
+                };
+                self.route_pointer_event(tree, pointer_event);
+            }
+
+            FusedInputEvent::KeyDown {
+                key_code,
+                modifiers,
+                repeat,
+                ..
+            } => {
+                let key_event = KeyEvent {
+                    key_code,
+                    is_down: true,
+                    is_repeat: repeat,
+                    modifiers,
+                    text: None,
+                };
+                self.route_key_event(tree, key_event);
+            }
+
+            FusedInputEvent::KeyUp {
+                key_code,
+                modifiers,
+                ..
+            } => {
+                let key_event = KeyEvent {
+                    key_code,
+                    is_down: false,
+                    is_repeat: false,
+                    modifiers,
+                    text: None,
+                };
+                self.route_key_event(tree, key_event);
+            }
+
+            FusedInputEvent::TextInput { text, .. } => {
+                // Route text input to focused widget
+                // For now, we synthesize a key event with text
+                if let Some(focused_id) = self.focus_manager.focused() {
+                    // Create a synthetic key event with text
+                    // Widgets that handle text will look at the text field
+                    let key_event = KeyEvent {
+                        key_code: crate::core::event::KeyCode::Character(' '), // placeholder
+                        is_down: true,
+                        is_repeat: false,
+                        modifiers: Modifiers::default(),
+                        text: Some(text),
+                    };
+                    self.route_to_widget(tree, focused_id, &Event::Key(key_event));
+                }
+            }
+
+            FusedInputEvent::Shortcut { .. } => {
+                // Shortcut events are handled at fusion level
+                // For now, log and ignore - can be extended later
+                tracing::debug!("Shortcut event received (not routed to widgets yet)");
+            }
+
+            FusedInputEvent::FocusChanged { focused, .. } => {
+                let focus_event = if focused {
+                    FocusEvent::FocusGained
+                } else {
+                    FocusEvent::FocusLost
+                };
+
+                // Route focus event to currently focused widget
+                if let Some(focused_id) = self.focus_manager.focused() {
+                    self.route_to_widget(tree, focused_id, &Event::Focus(focus_event));
+                }
+
+                // If focus lost, clear focused widget
+                if !focused {
+                    self.focus_manager.set_focus(None);
+                }
+            }
+
+            FusedInputEvent::Tick { .. } => {
+                // Tick events are not routed to widgets currently
+                // Can be used for animations in the future
+            }
+        }
     }
 }

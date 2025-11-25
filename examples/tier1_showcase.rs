@@ -1,9 +1,9 @@
 // Minimal 2×3 Button Grid Showcase
 // Tests hit-testing with only Column + Row + Button
 
-use halcyon::core::event::Event as HalcyonEvent;
 use halcyon::core::event_router::EventRouter;
-use halcyon::platform::window::convert_window_event;
+use halcyon::core::input_fusion::InputFusion;
+use halcyon::platform::window::{HalcyonEvent, convert_window_event};
 use halcyon::prelude::*;
 use std::sync::Arc;
 use winit::event::{Event as WinitEvent, WindowEvent as WinitWindowEvent};
@@ -31,6 +31,8 @@ fn main() {
     let root = widget_tree.root.unwrap();
 
     let mut event_router = EventRouter::new();
+    let mut input_fusion = InputFusion::new();
+    let mut fused_events = Vec::new();
     let mut last_cursor_pos = (0.0, 0.0);
 
     event_loop
@@ -41,29 +43,40 @@ fn main() {
                 WinitEvent::WindowEvent {
                     event: win_event, ..
                 } => {
-                    // Update cursor position BEFORE converting events
+                    // Update cursor position for delta calculation
                     if let WinitWindowEvent::CursorMoved { position, .. } = &win_event {
-                        last_cursor_pos = (
+                        let new_pos = (
                             position.x as f32 / scale_factor,
                             position.y as f32 / scale_factor,
                         );
-                    }
-
-                    // Convert winit event to Halcyon event
-                    if let Some(halcyon_event) =
+                        // Convert event first, then update position
+                        if let Some(halcyon_event) =
+                            convert_window_event(&win_event, scale_factor, last_cursor_pos)
+                        {
+                            match halcyon_event {
+                                HalcyonEvent::RawInput(raw) => {
+                                    input_fusion.process_raw(raw, &mut fused_events);
+                                    for fused in fused_events.drain(..) {
+                                        event_router.route_input_event(&mut widget_tree, fused);
+                                    }
+                                    window.request_redraw();
+                                }
+                                HalcyonEvent::Window(_) => {}
+                            }
+                        }
+                        last_cursor_pos = new_pos;
+                    } else if let Some(halcyon_event) =
                         convert_window_event(&win_event, scale_factor, last_cursor_pos)
                     {
-                        match &halcyon_event {
-                            HalcyonEvent::Pointer(pointer_event) => {
-                                event_router
-                                    .route_pointer_event(&mut widget_tree, pointer_event.clone());
+                        match halcyon_event {
+                            HalcyonEvent::RawInput(raw) => {
+                                input_fusion.process_raw(raw, &mut fused_events);
+                                for fused in fused_events.drain(..) {
+                                    event_router.route_input_event(&mut widget_tree, fused);
+                                }
                                 window.request_redraw();
                             }
-                            HalcyonEvent::Key(key_event) => {
-                                event_router.route_key_event(&mut widget_tree, key_event.clone());
-                                window.request_redraw();
-                            }
-                            _ => {}
+                            HalcyonEvent::Window(_) => {}
                         }
                     }
 
