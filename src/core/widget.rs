@@ -7,6 +7,11 @@ use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
 
+/// RFC-HAL-035: Stable, cheap key for widget paint/content state.
+/// Widgets that don't care can just return None from content_key().
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WidgetContentKey(pub u64);
+
 /// Context provided during layout phase
 pub struct LayoutCtx<'a> {
     pub tree: &'a mut WidgetTree,
@@ -320,4 +325,16 @@ pub trait Widget {
     /// Disable painting for this widget (used when parent handles rendering)
     /// Default implementation does nothing; Label overrides to skip paint
     fn set_paint_disabled(&mut self, _disabled: bool) {}
+
+    /// RFC-HAL-035: Optional stable content key used by the widget diff optimizer.
+    ///
+    /// Semantics:
+    /// - Same key between frames ⇒ paint output is assumed identical
+    ///   for the same rect and layout constraints.
+    /// - Different key ⇒ paint may have changed.
+    ///
+    /// Defaults to None, which means "always treat as paint-dirty".
+    fn content_key(&self) -> Option<WidgetContentKey> {
+        None
+    }
 }

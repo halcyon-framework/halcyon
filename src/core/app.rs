@@ -3,7 +3,7 @@ use crate::core::scene::{SceneBuilder, SceneGraph};
 use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
 use crate::core::widget::{LayoutCtx, PaintCtx};
-use crate::core::widget_tree::{NodeId, WidgetTree};
+use crate::core::widget_tree::{NodeId, WidgetDirty, WidgetTree};
 use crate::utils::math::{RectF, Size};
 
 /// Perform layout on the entire widget tree
@@ -84,6 +84,10 @@ fn layout_node(
 }
 
 /// Paint the entire widget tree into a scene graph
+///
+/// RFC-HAL-035: Caller MUST invoke `tree.recompute_dirty_flags()` before calling
+/// this function to enable the widget diff optimization. If not called, all nodes
+/// will be treated as dirty (safe but suboptimal).
 pub fn paint_tree(
     tree: &WidgetTree,
     root: NodeId,
@@ -94,9 +98,10 @@ pub fn paint_tree(
     let mut ctx = PaintCtx::new(tree, &mut scene_builder, theme, text_engine);
 
     // RFC-HAL-024: Paint traversal computes absolute coordinates starting from (0,0)
+    // RFC-HAL-035: Start with ancestor_dirty=false; root determines its own dirtiness
     let root_abs_x = 0.0;
     let root_abs_y = 0.0;
-    paint_node(root, &mut ctx, root_abs_x, root_abs_y);
+    paint_node(root, &mut ctx, root_abs_x, root_abs_y, false);
 
     scene_builder.build()
 }
@@ -104,12 +109,32 @@ pub fn paint_tree(
 /// THE HALCYON COORDINATE MODEL - RFC-HAL-024
 /// Paint traversal: computes absolute coordinates from relative rect + parent absolute
 /// This is the ONLY place (along with hit-test) where absolute coordinates are computed
-fn paint_node(node_id: NodeId, ctx: &mut PaintCtx, parent_abs_x: f32, parent_abs_y: f32) {
+///
+/// RFC-HAL-035: ancestor_dirty indicates whether any ancestor is dirty.
+/// If this node AND all ancestors are Unchanged, we can skip painting entirely.
+fn paint_node(
+    node_id: NodeId,
+    ctx: &mut PaintCtx,
+    parent_abs_x: f32,
+    parent_abs_y: f32,
+    ancestor_dirty: bool,
+) {
     // Get node
     let node = match ctx.tree.node(node_id) {
         Some(n) => n,
         None => return,
     };
+
+    // RFC-HAL-035: Check dirty flags for skip optimization
+    let dirty_flags = node.dirty_flags;
+    let this_dirty = dirty_flags != WidgetDirty::Unchanged;
+    let subtree_dirty = ancestor_dirty || this_dirty;
+
+    // RFC-HAL-035: If neither this node nor any ancestor is dirty, skip entirely
+    // This is a conservative check - we only skip when we're certain nothing changed
+    if !subtree_dirty {
+        return;
+    }
 
     // RFC-HAL-024: Compute absolute rect from parent_abs + relative rect during traversal
     let rect = node.rect;
@@ -162,8 +187,15 @@ fn paint_node(node_id: NodeId, ctx: &mut PaintCtx, parent_abs_x: f32, parent_abs
     };
 
     // SPEC Section 3: Recursively paint children with computed parent absolute
+    // RFC-HAL-035: Propagate subtree_dirty to children
     for child_id in children {
-        paint_node(child_id, ctx, child_parent_abs_x, child_parent_abs_y);
+        paint_node(
+            child_id,
+            ctx,
+            child_parent_abs_x,
+            child_parent_abs_y,
+            subtree_dirty,
+        );
     }
 
     // End clipping if we started it

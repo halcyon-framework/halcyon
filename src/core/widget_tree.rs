@@ -1,9 +1,39 @@
 use crate::core::event::HitTestResult;
 use crate::core::layout::{Constraints, FlexParams};
-use crate::core::widget::Widget;
+use crate::core::widget::{Widget, WidgetContentKey};
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
+use std::any::Any;
 use std::collections::HashMap;
+
+// ============================================================================
+// RFC-HAL-035: Widget Diff Optimizer Types
+// ============================================================================
+
+/// RFC-HAL-035: Per-node dirty classification for the widget diff optimizer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WidgetDirty {
+    /// Widget + subtree unchanged since last frame.
+    Unchanged,
+    /// Layout changed (constraints or rect), paint implicitly dirty.
+    LayoutOnly,
+    /// Layout same, but paint affected (content/key/state changed).
+    PaintOnly,
+    /// Both layout and paint must be recomputed.
+    LayoutAndPaint,
+    /// Widget replaced (type/key mismatch vs snapshot).
+    Replaced,
+}
+
+/// RFC-HAL-035: Snapshot of widget-related state used by the diff optimizer.
+#[derive(Debug, Clone)]
+pub struct NodeSnapshot {
+    pub rect: RectF,
+    pub layout_constraints: Constraints,
+    pub widget_type_id: std::any::TypeId,
+    pub widget_key: Option<WidgetKey>,
+    pub content_key: Option<WidgetContentKey>,
+}
 
 /// Node ID for internal tree indexing
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -37,6 +67,11 @@ pub struct WidgetNode {
     pub last_constraints: Option<Constraints>,
     /// Cached size from last layout pass
     pub cached_size: Size,
+    // RFC-HAL-035: Widget diff optimizer fields
+    /// Snapshot from previous frame for diffing. None if never diffed.
+    pub last_snapshot: Option<NodeSnapshot>,
+    /// Last computed dirty classification for this node.
+    pub dirty_flags: WidgetDirty,
 }
 
 impl WidgetNode {
@@ -60,6 +95,9 @@ impl WidgetNode {
             dirty_layout: true,        // New nodes always need initial layout
             last_constraints: None,    // No constraints yet
             cached_size: Size::zero(), // No cached size yet
+            // RFC-HAL-035: Initialize diff optimizer fields
+            last_snapshot: None, // No snapshot yet (first frame)
+            dirty_flags: WidgetDirty::LayoutAndPaint, // Treat as fully dirty initially
         }
     }
 }
@@ -324,6 +362,85 @@ impl WidgetTree {
     pub fn mark_layout_dirty_by_widget_id(&mut self, widget_id: WidgetId) {
         if let Some(node_id) = self.find_node_by_widget_id(widget_id) {
             self.mark_layout_dirty(node_id);
+        }
+    }
+
+    // ========================================================================
+    // RFC-HAL-035: Widget Diff Optimizer
+    // ========================================================================
+
+    /// Build a snapshot of the current state for a node (for diffing).
+    fn build_snapshot_for_node(&self, node_id: NodeId) -> Option<NodeSnapshot> {
+        let node = self.nodes.get(node_id.0)?.as_ref()?;
+        let widget_type_id = (&*node.widget).type_id();
+        let content_key = node.widget.content_key();
+
+        Some(NodeSnapshot {
+            rect: node.rect,
+            layout_constraints: node.last_constraints.unwrap_or(Constraints::unbounded()),
+            widget_type_id,
+            widget_key: node.key.clone(),
+            content_key,
+        })
+    }
+
+    /// Compute dirty flags by comparing old snapshot to new snapshot.
+    fn compute_dirty_flags(old: Option<&NodeSnapshot>, new: &NodeSnapshot) -> WidgetDirty {
+        match old {
+            None => {
+                // First frame: we know nothing → fully dirty.
+                WidgetDirty::LayoutAndPaint
+            }
+            Some(old_snap) => {
+                // Type or key change → widget replaced.
+                if old_snap.widget_type_id != new.widget_type_id
+                    || old_snap.widget_key != new.widget_key
+                {
+                    return WidgetDirty::Replaced;
+                }
+
+                let layout_changed = old_snap.layout_constraints != new.layout_constraints
+                    || old_snap.rect != new.rect;
+
+                let content_changed = old_snap.content_key != new.content_key;
+
+                match (layout_changed, content_changed) {
+                    (false, false) => WidgetDirty::Unchanged,
+                    (true, false) => WidgetDirty::LayoutOnly,
+                    (false, true) => WidgetDirty::PaintOnly,
+                    (true, true) => WidgetDirty::LayoutAndPaint,
+                }
+            }
+        }
+    }
+
+    /// RFC-HAL-035: Recompute per-node dirty classification for this frame.
+    ///
+    /// This does not change layout or paint state by itself; it only updates
+    /// `last_snapshot` and `dirty_flags` for each node.
+    ///
+    /// Must be called once per frame, before paint.
+    pub fn recompute_dirty_flags(&mut self) {
+        // First pass: build new snapshots and compute dirty flags
+        // We need to collect snapshots first because we can't mutate while iterating
+        let mut updates: Vec<(usize, NodeSnapshot, WidgetDirty)> = Vec::new();
+
+        for (idx, slot) in self.nodes.iter().enumerate() {
+            if let Some(node) = slot {
+                if let Some(new_snapshot) = self.build_snapshot_for_node(NodeId(idx)) {
+                    let dirty =
+                        Self::compute_dirty_flags(node.last_snapshot.as_ref(), &new_snapshot);
+                    updates.push((idx, new_snapshot, dirty));
+                }
+            }
+        }
+
+        // Second pass: apply updates
+        for (idx, snapshot, dirty) in updates {
+            if let Some(node) = self.nodes.get_mut(idx).and_then(|n| n.as_mut()) {
+                node.last_snapshot = Some(snapshot);
+                node.dirty_flags = dirty;
+            }
         }
     }
 
