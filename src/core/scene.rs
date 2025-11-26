@@ -102,14 +102,11 @@ impl SceneSwapchain {
 
     /// Get the latest committed frame for rendering.
     ///
-    /// Returns `Some(SceneFrameRef)` if a valid frame is available,
-    /// `None` if no frame has been published yet or only frame 0 exists.
+    /// Returns `Some(SceneFrameRef)` if a frame is available,
+    /// `None` if no frame has been published yet.
     ///
     /// Lock-free - uses atomic load with Acquire ordering to synchronize
     /// with the writer's Release store.
-    ///
-    /// Renderer reads from slot `(frame_id - 1) % 3` to avoid touching
-    /// the slot currently being written.
     pub fn latest(&self) -> Option<SceneFrameRef<'_>> {
         // Nothing published yet
         if !self.has_frame.load(Ordering::Acquire) {
@@ -118,19 +115,20 @@ impl SceneSwapchain {
 
         // Acquire to synchronize with publish()'s Release store.
         let id = self.latest_frame_id.load(Ordering::Acquire);
-        if id == 0 {
-            // First frame (id=0) has no "previous" slot to read from safely.
-            // Return None; first visible frame will be id=1.
-            return None;
-        }
 
-        // Renderer always uses previous frame's slot to avoid
-        // touching the slot currently being written.
-        let prev_id = id.wrapping_sub(1);
-        let idx = (prev_id % 3) as usize;
+        let idx = if id == 0 {
+            // First frame: render directly from slot 0.
+            // Writer has already stored into slot 0 before publishing id=0.
+            0
+        } else {
+            // For all subsequent frames, read from previous frame's slot
+            // to avoid touching the slot currently being written.
+            let prev_id = id.wrapping_sub(1);
+            (prev_id % 3) as usize
+        };
 
-        // Safety: Renderer only reads from this slot, and writer uses a different slot.
-        // The slot contains a valid frame because we already published frame (prev_id).
+        // Safety: Renderer only reads from this slot, and writer uses a different slot
+        // (except for id=0 where writer has finished before setting has_frame).
         unsafe {
             let slot = &*self.slots[idx].get();
             if let Some(frame) = slot {
