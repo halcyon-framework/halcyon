@@ -5,6 +5,7 @@ pub mod hit_test;
 pub mod input_fusion;
 pub mod layout;
 pub mod scene;
+pub mod scheduler;
 pub mod text_engine;
 pub mod text_linebreaker;
 pub mod theme;

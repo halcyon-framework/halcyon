@@ -3,6 +3,7 @@ use crate::core::event_router::EventRouter;
 use crate::core::input_fusion::InputFusion;
 use crate::core::layout::Constraints;
 use crate::core::scene::{SceneBuilder, SceneFrame, SceneGraph, SceneSwapchain};
+use crate::core::scheduler::HighFreqScheduler;
 use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
 use crate::core::widget::{LayoutCtx, PaintCtx};
@@ -518,6 +519,8 @@ pub fn run_ui_loop<F>(
     let mut ticker = EngineTicker::new(Instant::now());
     let mut input_fusion = InputFusion::new();
     let mut event_router = EventRouter::new();
+    // RFC-HAL-046: High-frequency scheduler for animations/charts
+    let mut scheduler = HighFreqScheduler::default_120hz();
     let mut frame_id: u64 = 0;
     let mut fused_events = Vec::new();
 
@@ -553,20 +556,23 @@ pub fn run_ui_loop<F>(
         // 3. Begin frame timing
         let frame_time = ticker.begin_frame(now);
 
-        // 4. Process input fusion (momentum, flush coalesced events)
+        // 4. RFC-HAL-046: Run high-frequency scheduler (animations, charts)
+        scheduler.run(&frame_time);
+
+        // 5. Process input fusion (momentum, flush coalesced events)
         input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
 
-        // 5. Route fused events to widgets
+        // 6. Route fused events to widgets
         for event in fused_events.drain(..) {
             event_router.route_input_event(&mut widget_tree, event);
         }
 
-        // 6. Check throttling - just continue, ticker handles pacing
+        // 7. Check throttling - just continue, ticker handles pacing
         if ticker.should_throttle(now) {
             continue;
         }
 
-        // 7. Build scene
+        // 8. Build scene
         let scene = build_scene(
             &mut widget_tree,
             root,
@@ -575,7 +581,7 @@ pub fn run_ui_loop<F>(
             text_engine.as_mut(),
         );
 
-        // 8. Create and publish SceneFrame to swapchain (RFC-HAL-045)
+        // 9. Create and publish SceneFrame to swapchain (RFC-HAL-045)
         let frame = SceneFrame::new(now, frame_id, scene);
         frame_id += 1;
 
@@ -583,7 +589,7 @@ pub fn run_ui_loop<F>(
         // Non-blocking - always succeeds, overwrites oldest slot
         scene_swapchain.publish(frame);
 
-        // 9. Mark rendered
+        // 10. Mark rendered
         ticker.mark_rendered(now);
 
         // Brief yield to avoid busy-spinning

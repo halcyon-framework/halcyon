@@ -9,6 +9,7 @@ pub mod prelude {
     pub use crate::core::event::*;
     pub use crate::core::layout::*;
     pub use crate::core::scene::*;
+    pub use crate::core::scheduler::*;
     pub use crate::core::text_engine::*;
     pub use crate::core::text_linebreaker::*;
     pub use crate::core::theme::*;
