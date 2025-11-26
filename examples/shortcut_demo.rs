@@ -9,7 +9,7 @@ use halcyon::platform::window::{HalcyonEvent, convert_modifiers, convert_window_
 use halcyon::prelude::*;
 use std::sync::Arc;
 use std::time::Instant;
-use winit::event::{Event as WinitEvent, WindowEvent as WinitWindowEvent};
+use winit::event::{Event as WinitEvent, StartCause, WindowEvent as WinitWindowEvent};
 use winit::event_loop::ControlFlow;
 
 fn main() {
@@ -206,6 +206,10 @@ fn main() {
                         }
                         _ => {}
                     }
+                }
+                WinitEvent::NewEvents(StartCause::Init) => {
+                    // Request initial redraw immediately on startup to avoid white flash
+                    window.request_redraw();
                 }
                 WinitEvent::AboutToWait => {
                     if renderer.is_focused() {
