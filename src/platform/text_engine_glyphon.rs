@@ -2,6 +2,7 @@ use crate::core::scene::{Color, SceneBuilder};
 use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
 use crate::renderer::glyph_atlas::GlyphMetrics;
 use crate::utils::math::Point;
+use glyphon::fontdb;
 use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -159,18 +160,17 @@ impl GlyphonTextEngine {
     ///
     /// Returns (bitmap_data, metrics) or None if rasterization fails.
     /// The bitmap is in R8 format (grayscale alpha).
+    ///
+    /// IMPORTANT: font_id must be the exact font ID from glyphon's shaping step
+    /// to ensure we rasterize the same glyph that was shaped.
     pub fn rasterize_glyph(
         &mut self,
         glyph_id: u32,
+        font_id: fontdb::ID,
         font_size: f32,
         scale_factor: f32,
     ) -> Option<(Vec<u8>, GlyphMetrics)> {
-        // Get font face info
-        let db = self.font_system.db();
-        let face_info = db.faces().next()?;
-        let font_id = face_info.id;
-
-        // Build cache key for swash
+        // Build cache key for swash using the font_id from glyphon shaping
         let physical_size = font_size * scale_factor;
         let (cache_key, _, _) = glyphon::CacheKey::new(
             font_id,
@@ -188,7 +188,7 @@ impl GlyphonTextEngine {
         // Convert SwashContent to R8 format
         let (width, height) = (image.placement.width as u32, image.placement.height as u32);
 
-        let bitmap = match image.content {
+        let mut bitmap = match image.content {
             glyphon::SwashContent::Mask => {
                 // Already grayscale - use directly
                 image.data.clone()
@@ -213,6 +213,15 @@ impl GlyphonTextEngine {
                 grayscale
             }
         };
+
+        // Apply gamma correction for better edge smoothing
+        // gamma > 1.0 = thinner/crisper strokes, gamma < 1.0 = fatter/softer strokes
+        let gamma: f32 = 1.2;
+        for px in &mut bitmap {
+            let a = *px as f32 / 255.0;
+            let a = a.powf(gamma);
+            *px = (a * 255.0).clamp(0.0, 255.0) as u8;
+        }
 
         // Get advance from font metrics
         let advance = if let Some(ref font_data) = self.font_data {

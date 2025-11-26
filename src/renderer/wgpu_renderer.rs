@@ -4,7 +4,7 @@ use crate::renderer::batcher::{Batcher, FrameBatches, PipelineId, PrimitiveData}
 use crate::renderer::glyph_atlas::{GlyphAtlas, GlyphKey};
 use crate::utils::math::RectF;
 use bytemuck::{Pod, Zeroable};
-use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping};
+use glyphon::{Attrs, Buffer, Family, Metrics, Shaping};
 use std::sync::Arc;
 
 /// Vertex for rectangle rendering
@@ -104,7 +104,6 @@ pub struct WgpuRenderer {
     surface: wgpu::Surface<'static>,
     surface_config: wgpu::SurfaceConfiguration,
     rect_pipeline: wgpu::RenderPipeline,
-    font_system: FontSystem,
     text_engine: GlyphonTextEngine,
     width: u32,
     height: u32,
@@ -215,7 +214,6 @@ impl WgpuRenderer {
         let text_bind_group =
             Self::create_text_bind_group(&device, &text_bind_group_layout, &glyph_atlas);
 
-        let font_system = FontSystem::new();
         let text_engine = GlyphonTextEngine::new();
 
         Self {
@@ -224,7 +222,6 @@ impl WgpuRenderer {
             surface,
             surface_config,
             rect_pipeline,
-            font_system,
             text_engine,
             width: logical_width,
             height: logical_height,
@@ -831,105 +828,151 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     ) {
         match node {
             SceneNode::Text(text_node) => {
-                // Shape text using glyphon
+                // PHASE 1: Shape text using glyphon (using text_engine's font_system)
+                // Collect glyph info into a Vec to avoid borrow conflicts during rasterization
                 let physical_font_size = text_node.font_size * self.scale_factor;
-                let mut buffer = Buffer::new(
-                    &mut self.font_system,
-                    Metrics::new(physical_font_size, physical_font_size),
-                );
-
                 let phys_w = self.width as f32 * self.scale_factor;
                 let phys_h = self.height as f32 * self.scale_factor;
-                buffer.set_size(&mut self.font_system, Some(phys_w), Some(phys_h));
 
-                let attrs = Attrs::new().family(Family::SansSerif);
-                buffer.set_text(
-                    &mut self.font_system,
-                    &text_node.text,
-                    &attrs,
-                    Shaping::Advanced,
-                );
-                buffer.shape_until_scroll(&mut self.font_system, false);
+                // Temporary struct to hold glyph info from shaping
+                struct ShapedGlyph {
+                    glyph_id: u32,
+                    font_id: glyphon::fontdb::ID,
+                    x: f32,
+                    y: f32,
+                }
 
-                // Get font ID for glyph keys
-                let font_id = self.text_engine.primary_font_id();
+                let shaped_glyphs: Vec<ShapedGlyph> = {
+                    let font_system = self.text_engine.font_system_mut();
+                    let mut buffer = Buffer::new(
+                        font_system,
+                        Metrics::new(physical_font_size, physical_font_size),
+                    );
 
-                // Process each layout run and glyph
-                for run in buffer.layout_runs() {
-                    for glyph in run.glyphs.iter() {
-                        let glyph_id = glyph.glyph_id as u32;
+                    buffer.set_size(font_system, Some(phys_w), Some(phys_h));
 
-                        // Build glyph key
-                        let key = GlyphKey::new(
-                            font_id,
-                            text_node.font_size,
-                            glyph_id,
-                            self.scale_factor,
+                    let attrs = Attrs::new().family(Family::SansSerif);
+                    buffer.set_text(font_system, &text_node.text, &attrs, Shaping::Advanced);
+                    buffer.shape_until_scroll(font_system, false);
+
+                    // Collect all glyph info - using EXACT glyph_id and font_id from glyphon
+                    buffer
+                        .layout_runs()
+                        .flat_map(|run| run.glyphs.iter())
+                        .map(|glyph| {
+                            // DEBUG TRACE A: Text shaping step
+                            #[cfg(debug_assertions)]
+                            println!(
+                                "SHAPE: glyphon_id={} font_id={:?}",
+                                glyph.glyph_id, glyph.font_id
+                            );
+                            ShapedGlyph {
+                                glyph_id: glyph.glyph_id as u32,
+                                font_id: glyph.font_id,
+                                x: glyph.x,
+                                y: glyph.y,
+                            }
+                        })
+                        .collect()
+                };
+                // Buffer dropped here, font_system borrow released
+
+                // PHASE 2: Process each glyph (rasterize if needed, build quads)
+                for shaped in shaped_glyphs {
+                    // Build glyph key using font_id from glyphon shaping
+                    // Convert fontdb::ID to u64 for the key
+                    // fontdb::ID is 64 bits, transmute directly
+                    let font_id_u64 =
+                        unsafe { std::mem::transmute::<glyphon::fontdb::ID, u64>(shaped.font_id) };
+                    let key = GlyphKey::new(
+                        font_id_u64,
+                        text_node.font_size,
+                        shaped.glyph_id,
+                        self.scale_factor,
+                    );
+
+                    // Check atlas cache first
+                    // DEBUG TRACE C: Atlas lookup
+                    let atlas_hit = self.glyph_atlas.get(&key).is_some();
+                    #[cfg(debug_assertions)]
+                    println!(
+                        "ATLAS: lookup glyph_id={} font_id={} -> hit={}",
+                        shaped.glyph_id, font_id_u64, atlas_hit
+                    );
+
+                    let atlas_entry = if let Some(entry) = self.glyph_atlas.get(&key) {
+                        entry
+                    } else {
+                        // DEBUG TRACE B: Rasterization path
+                        #[cfg(debug_assertions)]
+                        println!(
+                            "RASTER: glyphon_id={} font_id={:?} -> rasterizing same id",
+                            shaped.glyph_id, shaped.font_id
                         );
 
-                        // Check atlas cache first
-                        let atlas_entry = if let Some(entry) = self.glyph_atlas.get(&key) {
-                            entry
-                        } else {
-                            // Rasterize glyph and add to atlas
-                            if let Some((bitmap, metrics)) = self.text_engine.rasterize_glyph(
-                                glyph_id,
-                                text_node.font_size,
-                                self.scale_factor,
-                            ) {
-                                #[cfg(debug_assertions)]
-                                {
-                                    let count = self.rasterization_count.get();
-                                    self.rasterization_count.set(count + 1);
-                                }
-
-                                if let Some(entry) = self.glyph_atlas.insert_glyph(
-                                    key,
-                                    &bitmap,
-                                    metrics,
-                                    &self.device,
-                                    &self.queue,
-                                ) {
-                                    // Recreate bind group since atlas texture may have changed
-                                    self.text_bind_group = Self::create_text_bind_group(
-                                        &self.device,
-                                        &self.text_bind_group_layout,
-                                        &self.glyph_atlas,
-                                    );
-                                    entry
-                                } else {
-                                    continue; // Skip this glyph if atlas insertion failed
-                                }
-                            } else {
-                                continue; // Skip if rasterization failed
+                        // Rasterize glyph using the SAME font_id from glyphon
+                        if let Some((bitmap, metrics)) = self.text_engine.rasterize_glyph(
+                            shaped.glyph_id,
+                            shaped.font_id,
+                            text_node.font_size,
+                            self.scale_factor,
+                        ) {
+                            #[cfg(debug_assertions)]
+                            {
+                                let count = self.rasterization_count.get();
+                                self.rasterization_count.set(count + 1);
                             }
-                        };
 
-                        // Skip empty glyphs (spaces)
-                        if atlas_entry.size.width == 0.0 || atlas_entry.size.height == 0.0 {
-                            continue;
+                            if let Some(entry) = self.glyph_atlas.insert_glyph(
+                                key,
+                                &bitmap,
+                                metrics,
+                                &self.device,
+                                &self.queue,
+                            ) {
+                                // Recreate bind group since atlas texture may have changed
+                                self.text_bind_group = Self::create_text_bind_group(
+                                    &self.device,
+                                    &self.text_bind_group_layout,
+                                    &self.glyph_atlas,
+                                );
+                                entry
+                            } else {
+                                continue; // Skip this glyph if atlas insertion failed
+                            }
+                        } else {
+                            continue; // Skip if rasterization failed
                         }
+                    };
 
-                        // Compute glyph position in logical pixels
-                        // glyph.x/y are in physical pixels, convert back to logical
-                        let glyph_x = text_node.position.x + glyph.x / self.scale_factor;
-                        let glyph_y = text_node.position.y + glyph.y / self.scale_factor;
-
-                        // Apply bearing offsets (in physical pixels, convert to logical)
-                        let pos_x = glyph_x + atlas_entry.bearing_x / self.scale_factor;
-                        let pos_y = glyph_y - atlas_entry.bearing_y / self.scale_factor;
-
-                        // Glyph size in logical pixels
-                        let glyph_w = atlas_entry.size.width / self.scale_factor;
-                        let glyph_h = atlas_entry.size.height / self.scale_factor;
-
-                        // Create text quad
-                        text_quads.push(TextQuad {
-                            pos: RectF::new(pos_x, pos_y, glyph_w, glyph_h),
-                            uv: atlas_entry.uv_rect,
-                            color: text_node.color,
-                        });
+                    // Skip empty glyphs (spaces)
+                    if atlas_entry.size.width == 0.0 || atlas_entry.size.height == 0.0 {
+                        continue;
                     }
+
+                    // Compute glyph position in logical pixels
+                    // glyph.x/y are in physical pixels, convert back to logical
+                    let glyph_x = text_node.position.x + shaped.x / self.scale_factor;
+                    let glyph_y = text_node.position.y + shaped.y / self.scale_factor;
+
+                    // Apply bearing offsets (in physical pixels, convert to logical)
+                    // bearing_x: offset from pen to left edge (negative = left of pen)
+                    // bearing_y: offset from pen to top edge (negative = above baseline)
+                    // In screen coords (Y down), we ADD bearing_y to move the bitmap
+                    // to the correct position relative to baseline
+                    let pos_x = glyph_x + atlas_entry.bearing_x / self.scale_factor;
+                    let pos_y = glyph_y + atlas_entry.bearing_y / self.scale_factor;
+
+                    // Glyph size in logical pixels
+                    let glyph_w = atlas_entry.size.width / self.scale_factor;
+                    let glyph_h = atlas_entry.size.height / self.scale_factor;
+
+                    // Create text quad
+                    text_quads.push(TextQuad {
+                        pos: RectF::new(pos_x, pos_y, glyph_w, glyph_h),
+                        uv: atlas_entry.uv_rect,
+                        color: text_node.color,
+                    });
                 }
             }
             SceneNode::Clip(clip_node) => {
@@ -955,7 +998,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let mut indices = Vec::with_capacity(text_quads.len() * 6);
 
         for quad in text_quads {
-            let (x0, y0, x1, y1) = self.rect_to_ndc(&quad.pos);
+            // Snap Y position to pixel center for sharper text rendering
+            let mut rect = quad.pos;
+            rect.y = rect.y.floor() + 0.5;
+
+            let (x0, y0, x1, y1) = self.rect_to_ndc(&rect);
             let base = vertices.len() as u16;
             let color_array = [quad.color.r, quad.color.g, quad.color.b, quad.color.a];
 

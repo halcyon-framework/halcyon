@@ -406,12 +406,17 @@ impl GlyphAtlas {
         }
 
         // Compute UV coordinates (normalized 0..1)
-        let uv_rect = RectF::new(
-            x as f32 / self.width as f32,
-            y as f32 / self.height as f32,
-            w as f32 / self.width as f32,
-            h as f32 / self.height as f32,
-        );
+        // Shrink UVs inward by half a texel to prevent bleeding from neighbor pixels
+        let inset_px = 0.5_f32;
+        let tex_w = self.width as f32;
+        let tex_h = self.height as f32;
+
+        let u0 = (x as f32 + inset_px) / tex_w;
+        let v0 = (y as f32 + inset_px) / tex_h;
+        let u1 = (x as f32 + w as f32 - inset_px) / tex_w;
+        let v1 = (y as f32 + h as f32 - inset_px) / tex_h;
+
+        let uv_rect = RectF::new(u0, v0, u1 - u0, v1 - v0);
 
         let entry = AtlasEntry {
             uv_rect,
@@ -473,12 +478,17 @@ impl GlyphAtlas {
 
                 // Update entry with new UV coords
                 if let Some(old_entry) = old_entries.get(&key) {
-                    let new_uv_rect = RectF::new(
-                        new_x as f32 / new_width as f32,
-                        new_y as f32 / new_height as f32,
-                        w as f32 / new_width as f32,
-                        h as f32 / new_height as f32,
-                    );
+                    // Apply same UV inset as insert_glyph
+                    let inset_px = 0.5_f32;
+                    let tex_w = new_width as f32;
+                    let tex_h = new_height as f32;
+
+                    let u0 = (new_x as f32 + inset_px) / tex_w;
+                    let v0 = (new_y as f32 + inset_px) / tex_h;
+                    let u1 = (new_x as f32 + w as f32 - inset_px) / tex_w;
+                    let v1 = (new_y as f32 + h as f32 - inset_px) / tex_h;
+
+                    let new_uv_rect = RectF::new(u0, v0, u1 - u0, v1 - v0);
                     let new_entry = AtlasEntry {
                         uv_rect: new_uv_rect,
                         ..*old_entry
