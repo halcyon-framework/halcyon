@@ -39,6 +39,10 @@ pub enum EngineActivity {
     Idle,
 }
 
+/// RFC-HAL-043 Phase 3: Target frame interval when idle (~30 FPS).
+/// Render is throttled to this rate when engine is idle to save CPU/GPU.
+const IDLE_FRAME_INTERVAL: Duration = Duration::from_millis(33);
+
 /// Per-frame time snapshot used by all engine subsystems.
 /// RFC-HAL-042: Single source of truth for frame timing.
 /// RFC-HAL-043: Extended with frame reason.
@@ -55,7 +59,7 @@ pub struct FrameTime {
 }
 
 /// RFC-HAL-042: Centralized frame timing for the engine.
-/// RFC-HAL-043: Extended with frame reason and activity tracking.
+/// RFC-HAL-043: Extended with frame reason, activity, and throttling.
 /// Ensures all subsystems use the same `now` and `dt`.
 pub struct EngineTicker {
     last_frame_time: Instant,
@@ -66,6 +70,8 @@ pub struct EngineTicker {
     last_frame_reason: FrameReason,
     /// RFC-HAL-043 Phase 2: Current engine activity state
     activity: EngineActivity,
+    /// RFC-HAL-043 Phase 3: Last time we actually rendered (for throttling)
+    last_render_time: Instant,
 }
 
 impl EngineTicker {
@@ -77,6 +83,7 @@ impl EngineTicker {
             pending_reason: FrameReason::Forced,
             last_frame_reason: FrameReason::Forced,
             activity: EngineActivity::Active, // Start active, settle to idle if no work
+            last_render_time: start,
         }
     }
 
@@ -103,10 +110,27 @@ impl EngineTicker {
         self.activity
     }
 
+    /// RFC-HAL-043 Phase 3: Check if rendering should be throttled this frame.
+    /// Returns true if we should skip rendering (idle + interval not met).
+    /// Returns false if we should render (active, or enough time passed).
+    pub fn should_throttle(&self, now: Instant) -> bool {
+        // Always render when active
+        if self.activity != EngineActivity::Idle {
+            return false;
+        }
+        // When idle, render only if enough time has passed since last render
+        if now.duration_since(self.last_render_time) >= IDLE_FRAME_INTERVAL {
+            return false;
+        }
+        // Idle and interval not met: throttle
+        true
+    }
+
     /// Begin a new frame. Returns timing info for all subsystems.
     /// Call this once at the start of each frame.
     /// RFC-HAL-043: Includes the pending reason and resets it to Forced.
     /// RFC-HAL-043 Phase 2: Updates activity state based on Forced→Forced detection.
+    /// RFC-HAL-043 Phase 3: Updates last_render_time when not throttled.
     pub fn begin_frame(&mut self, now: Instant) -> FrameTime {
         let dt = now.saturating_duration_since(self.last_frame_time);
         self.last_frame_time = now;
@@ -120,6 +144,12 @@ impl EngineTicker {
             self.activity = EngineActivity::Idle;
         } else {
             self.activity = EngineActivity::Active;
+        }
+
+        // RFC-HAL-043 Phase 3: Update render timestamp when not throttled
+        // Must check AFTER activity is updated so should_throttle sees correct state
+        if !self.should_throttle(now) {
+            self.last_render_time = now;
         }
 
         // Store this frame's reason for next frame's comparison
