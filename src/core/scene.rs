@@ -1,4 +1,34 @@
 use crate::utils::math::{Point, RectF};
+use std::time::Instant;
+
+// ============================================================================
+// RFC-HAL-044: SceneFrame - UI Thread to Platform Thread Transfer
+// ============================================================================
+
+/// RFC-HAL-044: A complete frame produced by the UI thread, ready for rendering.
+///
+/// This struct is sent from the UI thread to the platform thread via a channel.
+/// It contains only CPU-side data - no GPU handles or wgpu types.
+#[derive(Debug)]
+pub struct SceneFrame {
+    /// When this frame was built (for latency tracking)
+    pub build_time: Instant,
+    /// Monotonic frame counter (for ordering and debugging)
+    pub frame_id: u64,
+    /// The scene graph to render
+    pub scene: SceneGraph,
+}
+
+impl SceneFrame {
+    /// Create a new scene frame
+    pub fn new(build_time: Instant, frame_id: u64, scene: SceneGraph) -> Self {
+        Self {
+            build_time,
+            frame_id,
+            scene,
+        }
+    }
+}
 
 /// Color in RGBA format (0.0-1.0 range)
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -123,6 +153,7 @@ pub struct LayerNode {
 }
 
 /// Scene graph - tree of drawable primitives
+#[derive(Debug)]
 pub struct SceneGraph {
     pub root: Vec<SceneNode>,
 }

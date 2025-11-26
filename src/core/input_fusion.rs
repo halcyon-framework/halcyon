@@ -1879,8 +1879,11 @@ mod tests {
     #[test]
     fn test_scroll_momentum_basic() {
         // RFC-HAL-036 Phase 6: Momentum emits synthetic scrolls over time
+        use crate::core::app::EngineTicker;
+
         let mut fusion = InputFusion::new();
         let mut out = Vec::new();
+        let mut ticker = EngineTicker::new(Instant::now());
 
         let start = Instant::now();
 
@@ -1901,7 +1904,7 @@ mod tests {
 
         // Advance time past burst gap and call update_momentum
         let t1 = start + std::time::Duration::from_millis(30);
-        fusion.update_momentum(t1, &mut out);
+        fusion.update_momentum(t1, &mut ticker, &mut out);
 
         // Should have started momentum and emitted a scroll
         assert!(fusion.is_momentum_active(), "Momentum should be active");
@@ -1916,7 +1919,7 @@ mod tests {
         let mut t = t1;
         for _ in 0..20 {
             t += std::time::Duration::from_millis(16); // ~60fps
-            fusion.update_momentum(t, &mut out);
+            fusion.update_momentum(t, &mut ticker, &mut out);
             total_events += out.len();
             out.clear();
         }
@@ -1927,7 +1930,7 @@ mod tests {
         // Eventually momentum should stop
         for _ in 0..100 {
             t += std::time::Duration::from_millis(16);
-            fusion.update_momentum(t, &mut out);
+            fusion.update_momentum(t, &mut ticker, &mut out);
         }
         assert!(
             !fusion.is_momentum_active(),
@@ -1938,8 +1941,11 @@ mod tests {
     #[test]
     fn test_scroll_momentum_cancel_on_new_scroll() {
         // RFC-HAL-036 Phase 6: New physical scroll cancels momentum
+        use crate::core::app::EngineTicker;
+
         let mut fusion = InputFusion::new();
         let mut out = Vec::new();
+        let mut ticker = EngineTicker::new(Instant::now());
 
         let start = Instant::now();
 
@@ -1957,7 +1963,7 @@ mod tests {
         out.clear();
 
         let t1 = start + std::time::Duration::from_millis(30);
-        fusion.update_momentum(t1, &mut out);
+        fusion.update_momentum(t1, &mut ticker, &mut out);
         assert!(fusion.is_momentum_active(), "Momentum should be active");
         out.clear();
 
@@ -1981,7 +1987,7 @@ mod tests {
         // Subsequent momentum updates should produce nothing (until new momentum starts)
         out.clear();
         let t3 = t2 + std::time::Duration::from_millis(16);
-        fusion.update_momentum(t3, &mut out);
+        fusion.update_momentum(t3, &mut ticker, &mut out);
 
         // May or may not start new momentum depending on burst gap
         // Key assertion: old momentum was cancelled
@@ -1990,8 +1996,11 @@ mod tests {
     #[test]
     fn test_momentum_stops_on_focus_loss() {
         // RFC-HAL-036 Phase 6: Focus loss cancels momentum
+        use crate::core::app::EngineTicker;
+
         let mut fusion = InputFusion::new();
         let mut out = Vec::new();
+        let mut ticker = EngineTicker::new(Instant::now());
 
         let start = Instant::now();
 
@@ -2009,7 +2018,7 @@ mod tests {
         out.clear();
 
         let t1 = start + std::time::Duration::from_millis(30);
-        fusion.update_momentum(t1, &mut out);
+        fusion.update_momentum(t1, &mut ticker, &mut out);
         assert!(fusion.is_momentum_active(), "Momentum should be active");
         out.clear();
 
@@ -2031,17 +2040,21 @@ mod tests {
         // Subsequent momentum updates should produce nothing
         out.clear();
         let t3 = t2 + std::time::Duration::from_millis(16);
-        fusion.update_momentum(t3, &mut out);
+        fusion.update_momentum(t3, &mut ticker, &mut out);
         assert!(out.is_empty(), "No synthetic scrolls after focus loss");
     }
 
     #[test]
     fn test_touchpad_momentum_gain() {
         // RFC-HAL-036 Phase 6: Touchpad should have different gain than mouse
+        use crate::core::app::EngineTicker;
+
         let mut mouse_fusion = InputFusion::new();
         let mut touchpad_fusion = InputFusion::new();
         let mut mouse_out = Vec::new();
         let mut touchpad_out = Vec::new();
+        let mut mouse_ticker = EngineTicker::new(Instant::now());
+        let mut touchpad_ticker = EngineTicker::new(Instant::now());
 
         let start = Instant::now();
         let delta = WheelDelta::Pixels(0.0, 50.0);
@@ -2074,8 +2087,8 @@ mod tests {
 
         // Start momentum for both
         let t1 = start + std::time::Duration::from_millis(30);
-        mouse_fusion.update_momentum(t1, &mut mouse_out);
-        touchpad_fusion.update_momentum(t1, &mut touchpad_out);
+        mouse_fusion.update_momentum(t1, &mut mouse_ticker, &mut mouse_out);
+        touchpad_fusion.update_momentum(t1, &mut touchpad_ticker, &mut touchpad_out);
 
         // Both should be active
         assert!(mouse_fusion.is_momentum_active());
@@ -2092,8 +2105,8 @@ mod tests {
             mouse_out.clear();
             touchpad_out.clear();
 
-            mouse_fusion.update_momentum(t, &mut mouse_out);
-            touchpad_fusion.update_momentum(t, &mut touchpad_out);
+            mouse_fusion.update_momentum(t, &mut mouse_ticker, &mut mouse_out);
+            touchpad_fusion.update_momentum(t, &mut touchpad_ticker, &mut touchpad_out);
 
             for e in &mouse_out {
                 if let FusedInputEvent::Scroll { delta, .. } = e {
