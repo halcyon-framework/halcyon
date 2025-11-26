@@ -132,7 +132,7 @@ fn main() {
 
                             // RFC-HAL-042: Canonical frame timing and input processing
                             let frame_time = ticker.begin_frame(Instant::now());
-                            input_fusion.process_frame(&frame_time, &mut fused_events);
+                            input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
                             for fused in fused_events.drain(..) {
                                 log_fused_event(&fused);
                                 event_router.route_input_event(&mut widget_tree, fused);

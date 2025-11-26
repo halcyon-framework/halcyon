@@ -3,7 +3,7 @@
 // Converts raw platform input events into fused, high-level events suitable for widget routing.
 // Handles multi-click detection, drag recognition, scroll normalization, and shortcut matching.
 
-use crate::core::app::FrameTime;
+use crate::core::app::{EngineTicker, FrameReason, FrameTime};
 use crate::core::event::{
     FusedInputEvent, KeyCode, KeyState, Modifiers, PointerButton, PointerButtonsState,
     PointerDevice, RawButtonState, RawInputEvent, ScrollSource, ShortcutId, ShortcutScope,
@@ -608,8 +608,14 @@ impl InputFusion {
     /// - Advances momentum at `frame_time.now`.
     /// - Flushes all coalesced batches (pointer, scroll, drag, momentum).
     /// - Pushes fused events into `out` in correct order.
-    pub fn process_frame(&mut self, frame_time: &FrameTime, out: &mut Vec<FusedInputEvent>) {
-        self.update_momentum(frame_time.now, out);
+    /// RFC-HAL-043: Takes ticker to notify Animation reason when momentum is active.
+    pub fn process_frame(
+        &mut self,
+        frame_time: &FrameTime,
+        ticker: &mut EngineTicker,
+        out: &mut Vec<FusedInputEvent>,
+    ) {
+        self.update_momentum(frame_time.now, ticker, out);
         self.flush(out);
     }
 
@@ -617,7 +623,13 @@ impl InputFusion {
     ///
     /// Call this once per frame, before `flush()`, to advance momentum simulation.
     /// Synthetic scroll events are pushed to `out` and should be routed like physical scrolls.
-    pub fn update_momentum(&mut self, now: Instant, out: &mut Vec<FusedInputEvent>) {
+    /// RFC-HAL-043: Notifies ticker with Animation reason when momentum is active.
+    pub fn update_momentum(
+        &mut self,
+        now: Instant,
+        ticker: &mut EngineTicker,
+        out: &mut Vec<FusedInputEvent>,
+    ) {
         // Try to start momentum if we have a recent physical scroll and no new scroll is pending
         if !self.momentum.active {
             if let Some(ref last) = self.last_physical_scroll {
@@ -639,6 +651,9 @@ impl InputFusion {
         if !self.momentum.active {
             return;
         }
+
+        // RFC-HAL-043: Momentum is an animation - prevent throttling while active
+        ticker.notify_reason(FrameReason::Animation);
 
         // Compute time delta
         let dt = now.duration_since(self.momentum.last_time).as_secs_f32();
