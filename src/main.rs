@@ -1,11 +1,14 @@
-// RFC-HAL-044: Threaded UI Architecture Demo
+// RFC-HAL-044/045: Threaded UI Architecture Demo
 //
 // This demonstrates the separation of:
 // - UI thread: owns widget tree, layout, event routing, scene construction
 // - Platform thread: owns winit event loop, GPU device, renders scenes
+//
+// RFC-HAL-045: Scene handoff via triple-buffer swapchain (SceneSwapchain)
 
 use halcyon::core::app::{UiThreadConfig, spawn_ui_thread};
 use halcyon::core::event::Modifiers;
+use halcyon::core::scene::SceneSwapchain;
 use halcyon::platform::text_engine_glyphon::GlyphonTextEngine;
 use halcyon::platform::window::{HalcyonEvent, convert_modifiers, convert_window_event};
 use halcyon::prelude::*;
@@ -36,12 +39,12 @@ fn main() {
     ));
 
     // ========================================================================
-    // RFC-HAL-044: Channel Setup
+    // RFC-HAL-044/045: Channel and Swapchain Setup
     // ========================================================================
     // Input channel: unbounded (platform never blocks on send)
     let (input_tx, input_rx) = mpsc::channel::<RawInputEvent>();
-    // Scene channel: bounded capacity=2 for drop-oldest triple-buffering
-    let (scene_tx, scene_rx) = mpsc::sync_channel::<SceneFrame>(2);
+    // RFC-HAL-045: Scene swapchain (triple-buffer, non-blocking)
+    let scene_swapchain = SceneSwapchain::new();
 
     // ========================================================================
     // RFC-HAL-044: UI Thread Configuration (Send-able)
@@ -59,7 +62,7 @@ fn main() {
     };
 
     // ========================================================================
-    // RFC-HAL-044: Spawn UI Thread with Builder Closure
+    // RFC-HAL-044/045: Spawn UI Thread with Builder Closure
     // ========================================================================
     // Widget tree is built INSIDE the UI thread - widgets don't need Send
     let _ui_thread = spawn_ui_thread(
@@ -77,7 +80,7 @@ fn main() {
             let root = widget_tree.create_root(title_label, None, 0);
 
             let subtitle_label = Box::new(
-                Label::new("RFC-044: Threaded UI Architecture")
+                Label::new("RFC-045: Triple-Buffer Scene Streaming")
                     .with_size(18.0)
                     .with_color(Color::from_hex(0xff4d4f)),
             );
@@ -110,15 +113,14 @@ fn main() {
             (widget_tree, root)
         },
         input_rx,
-        scene_tx,
+        scene_swapchain.clone(),
     );
 
     // ========================================================================
-    // RFC-HAL-044: Platform Thread (winit event loop)
+    // RFC-HAL-044/045: Platform Thread (winit event loop)
     // ========================================================================
     let mut last_cursor_pos = (0.0, 0.0);
     let mut current_modifiers = Modifiers::default();
-    let mut latest_frame: Option<SceneFrame> = None;
 
     event_loop
         .run(move |event, elwt| {
@@ -188,13 +190,8 @@ fn main() {
                             window.request_redraw();
                         }
                         WinitWindowEvent::RedrawRequested => {
-                            // RFC-HAL-044: Drain scene channel, keep most recent frame
-                            while let Ok(frame) = scene_rx.try_recv() {
-                                latest_frame = Some(frame);
-                            }
-
-                            // Render the latest frame if available
-                            if let Some(ref frame) = latest_frame {
+                            // RFC-HAL-045: Get latest frame from swapchain
+                            if let Some(frame) = scene_swapchain.latest() {
                                 if let Err(e) = renderer.render(&frame.scene) {
                                     tracing::error!("Render error: {:?}", e);
                                 }

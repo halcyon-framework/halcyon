@@ -2,13 +2,14 @@ use crate::core::event::RawInputEvent;
 use crate::core::event_router::EventRouter;
 use crate::core::input_fusion::InputFusion;
 use crate::core::layout::Constraints;
-use crate::core::scene::{SceneBuilder, SceneFrame, SceneGraph};
+use crate::core::scene::{SceneBuilder, SceneFrame, SceneGraph, SceneSwapchain};
 use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
 use crate::core::widget::{LayoutCtx, PaintCtx};
 use crate::core::widget_tree::{NodeId, WidgetDirty, WidgetTree};
 use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::utils::math::{RectF, Size};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -460,17 +461,17 @@ pub struct UiThreadConfig {
     pub initial_constraints: Constraints,
 }
 
-/// RFC-HAL-044: Spawn a UI thread that runs the engine loop.
+/// RFC-HAL-044/045: Spawn a UI thread that runs the engine loop.
 ///
 /// The widget tree is built inside the UI thread via the `builder` closure,
 /// so widgets don't need to implement Send. Only the configuration and
-/// channels cross the thread boundary.
+/// swapchain cross the thread boundary.
 ///
 /// # Arguments
 /// - `config`: Send-able configuration (theme, text engine, constraints)
 /// - `builder`: Closure that builds the widget tree inside the UI thread
 /// - `input_rx`: Receiver for raw input events from platform thread
-/// - `scene_tx`: Sender for scene frames to platform thread (bounded, drop-oldest)
+/// - `scene_swapchain`: Triple-buffer swapchain for scene frames (RFC-HAL-045)
 ///
 /// # Returns
 /// A `JoinHandle` for the spawned UI thread.
@@ -478,17 +479,17 @@ pub fn spawn_ui_thread<F>(
     config: UiThreadConfig,
     builder: F,
     input_rx: Receiver<RawInputEvent>,
-    scene_tx: std::sync::mpsc::SyncSender<SceneFrame>,
+    scene_swapchain: Arc<SceneSwapchain>,
 ) -> std::thread::JoinHandle<()>
 where
     F: FnOnce() -> (WidgetTree, NodeId) + Send + 'static,
 {
     std::thread::spawn(move || {
-        run_ui_loop(config, builder, input_rx, scene_tx);
+        run_ui_loop(config, builder, input_rx, scene_swapchain);
     })
 }
 
-/// RFC-HAL-044: Run the UI thread loop (called from within the UI thread).
+/// RFC-HAL-044/045: Run the UI thread loop (called from within the UI thread).
 ///
 /// This is an infinite loop that:
 /// 1. Drains all available `RawInputEvent` from `input_rx`
@@ -496,14 +497,14 @@ where
 /// 3. Processes frame timing via ticker
 /// 4. Processes input fusion and routes events
 /// 5. Builds scene if not throttled
-/// 6. Sends `SceneFrame` to platform thread (drop-oldest on full)
+/// 6. Publishes `SceneFrame` to triple-buffer swapchain (RFC-HAL-045)
 ///
 /// The loop exits when the input channel is disconnected.
 pub fn run_ui_loop<F>(
     config: UiThreadConfig,
     builder: F,
     input_rx: Receiver<RawInputEvent>,
-    scene_tx: std::sync::mpsc::SyncSender<SceneFrame>,
+    scene_swapchain: Arc<SceneSwapchain>,
 ) where
     F: FnOnce() -> (WidgetTree, NodeId),
 {
@@ -574,25 +575,13 @@ pub fn run_ui_loop<F>(
             text_engine.as_mut(),
         );
 
-        // 8. Create and send SceneFrame (drop-oldest on full)
+        // 8. Create and publish SceneFrame to swapchain (RFC-HAL-045)
         let frame = SceneFrame::new(now, frame_id, scene);
         frame_id += 1;
 
-        // RFC-HAL-044: Send frame with bounded channel semantics
-        // With sync_channel, try_send fails immediately if full rather than blocking.
-        // If full, we drop the current frame - platform thread drains and keeps newest anyway.
-        match scene_tx.try_send(frame) {
-            Ok(()) => {}
-            Err(std::sync::mpsc::TrySendError::Full(_)) => {
-                // Channel full - platform thread is behind, frame dropped
-                // Platform drains all frames and keeps most recent, so this is fine
-                tracing::trace!("Scene channel full, frame {} dropped", frame_id - 1);
-            }
-            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
-                tracing::info!("UI thread: scene channel disconnected, exiting");
-                return;
-            }
-        }
+        // RFC-HAL-045: Publish to triple-buffer swapchain
+        // Non-blocking - always succeeds, overwrites oldest slot
+        scene_swapchain.publish(frame);
 
         // 9. Mark rendered
         ticker.mark_rendered(now);

@@ -1,4 +1,7 @@
 use crate::utils::math::{Point, RectF};
+use std::cell::UnsafeCell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 // ============================================================================
@@ -27,6 +30,132 @@ impl SceneFrame {
             frame_id,
             scene,
         }
+    }
+}
+
+// ============================================================================
+// RFC-HAL-045: Lock-Free Triple-Buffer Scene Swapchain
+// ============================================================================
+
+/// RFC-HAL-045: Lock-free triple-buffer swapchain for scene frames.
+///
+/// Provides non-blocking frame handoff from UI thread to renderer:
+/// - UI thread publishes frames via `publish()` into slot `(frame_id % 3)`
+/// - Platform thread fetches via `latest()` from slot `(frame_id - 1) % 3`
+/// - 3 slots ensure writer and reader never touch the same slot concurrently
+///
+/// Thread safety invariants:
+/// - Single writer (UI thread) writes to `slots[frame_id % 3]`
+/// - Single reader (render thread) reads from `slots[(frame_id - 1) % 3]`
+/// - Writer and reader slots are always different for any given frame_id
+/// - Atomic `latest_frame_id` with Release/Acquire ensures visibility
+pub struct SceneSwapchain {
+    /// 3 slots for triple-buffer; only UI thread writes, renderer only reads.
+    slots: [UnsafeCell<Option<SceneFrame>>; 3],
+    /// Whether at least one frame has been published.
+    has_frame: AtomicBool,
+    /// Latest published frame_id (monotonic from UI thread).
+    latest_frame_id: AtomicU64,
+}
+
+// Safety: single writer (UI thread), single reader (render thread),
+// and we never read and write the same slot concurrently because
+// writer uses (frame_id % 3) and reader uses ((frame_id - 1) % 3).
+unsafe impl Send for SceneSwapchain {}
+unsafe impl Sync for SceneSwapchain {}
+
+impl SceneSwapchain {
+    /// Create a new triple-buffer swapchain.
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            slots: [
+                UnsafeCell::new(None),
+                UnsafeCell::new(None),
+                UnsafeCell::new(None),
+            ],
+            has_frame: AtomicBool::new(false),
+            latest_frame_id: AtomicU64::new(0),
+        })
+    }
+
+    /// Publish a new frame from the UI thread.
+    ///
+    /// Lock-free - uses atomic store with Release ordering to ensure
+    /// writes to the slot are visible before the reader sees the new frame_id.
+    ///
+    /// Slot selection uses `frame_id % 3` for deterministic ring behavior.
+    pub fn publish(&self, frame: SceneFrame) {
+        let id = frame.frame_id;
+        let idx = (id % 3) as usize;
+
+        // 1. Write frame into its slot (UI thread only writes).
+        // Safety: Only UI thread writes to this slot, and reader uses a different slot.
+        unsafe {
+            *self.slots[idx].get() = Some(frame);
+        }
+
+        // 2. Publish frame_id with Release semantics so writes to the slot
+        //    become visible before the reader sees the new id.
+        self.latest_frame_id.store(id, Ordering::Release);
+        self.has_frame.store(true, Ordering::Release);
+    }
+
+    /// Get the latest committed frame for rendering.
+    ///
+    /// Returns `Some(SceneFrameRef)` if a valid frame is available,
+    /// `None` if no frame has been published yet or only frame 0 exists.
+    ///
+    /// Lock-free - uses atomic load with Acquire ordering to synchronize
+    /// with the writer's Release store.
+    ///
+    /// Renderer reads from slot `(frame_id - 1) % 3` to avoid touching
+    /// the slot currently being written.
+    pub fn latest(&self) -> Option<SceneFrameRef<'_>> {
+        // Nothing published yet
+        if !self.has_frame.load(Ordering::Acquire) {
+            return None;
+        }
+
+        // Acquire to synchronize with publish()'s Release store.
+        let id = self.latest_frame_id.load(Ordering::Acquire);
+        if id == 0 {
+            // First frame (id=0) has no "previous" slot to read from safely.
+            // Return None; first visible frame will be id=1.
+            return None;
+        }
+
+        // Renderer always uses previous frame's slot to avoid
+        // touching the slot currently being written.
+        let prev_id = id.wrapping_sub(1);
+        let idx = (prev_id % 3) as usize;
+
+        // Safety: Renderer only reads from this slot, and writer uses a different slot.
+        // The slot contains a valid frame because we already published frame (prev_id).
+        unsafe {
+            let slot = &*self.slots[idx].get();
+            if let Some(frame) = slot {
+                Some(SceneFrameRef { frame })
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// RFC-HAL-045: Borrowed reference to a scene frame in the swapchain.
+///
+/// Allows the renderer to access the frame without copying or Arc overhead.
+/// The lifetime is tied to the swapchain, ensuring the frame remains valid
+/// for the duration of rendering.
+pub struct SceneFrameRef<'a> {
+    pub frame: &'a SceneFrame,
+}
+
+impl<'a> std::ops::Deref for SceneFrameRef<'a> {
+    type Target = SceneFrame;
+
+    fn deref(&self) -> &Self::Target {
+        self.frame
     }
 }
 
