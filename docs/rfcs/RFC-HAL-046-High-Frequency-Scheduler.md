@@ -1,6 +1,6 @@
 # **RFC-HAL-046: Unified High-Frequency Scheduler (Charts, Animations, Low-Latency Systems)**
 
-**Status:** Draft
+**Status:** Implemented
 **Author:** JC / Daedalus
 **Depends on:**
 
@@ -90,13 +90,21 @@ Runs inside UI thread, before layout/scene build:
 ```
 EngineTick {
     now = Instant::now()
-    drain_input()
-    scheduler.run(now)         // <-- RFC-046
-    timers.tick(now)
+    frame_time = ticker.begin_frame(now)
+    scheduler.run(&frame_time)  // <-- RFC-046
+    input_fusion.process_frame()
+    route_events()
     layout/scene/update
     push_scene_to_ring()
 }
 ```
+
+UHFS MUST run immediately after frame timing is computed (`begin_frame`) and
+BEFORE input fusion and layout. This guarantees:
+
+* deterministic virtual-time progression
+* stable simulation even if frame rate jitters
+* input fusion does not retroactively affect UHFS steps
 
 ### **5.2 Fixed Timestep**
 
@@ -131,6 +139,12 @@ pub struct VirtualTime(f64); // seconds
 ```
 
 Incremented by FIXED_DT each simulation tick.
+
+**Monotonicity Guarantee:**
+
+Virtual time MUST be strictly monotonic and MUST advance exactly by `FIXED_DT`
+per simulation step. Implementations MUST NOT use real frame dt to advance
+simulation time.
 
 Widgets and chart systems use virtual time for:
 
@@ -198,6 +212,13 @@ pub struct HFContext<'a> {
 }
 ```
 
+### **7.4 EventBus Allocation**
+
+> **NOTE:** The event bus MAY use a dynamically sized buffer (e.g., `Vec`) during the
+> initial RFC-046 implementation. Future revisions (e.g., RFC-05x) SHOULD move to
+> a fixed-capacity or preallocated buffer to guarantee zero-allocation behavior
+> in the scheduling hot path.
+
 ---
 
 ## **8. Integration with Scene Rendering**
@@ -218,15 +239,26 @@ input → simulation → layout → scene → GPU
 
 ---
 
-## **9. Throttling Behavior**
+## **9. Overload Handling**
 
-If scheduler is overloaded (accumulator > 2 × dt):
+The scheduler MUST enforce an upper bound on catch-up simulation steps.
+Implementations SHOULD expose a `max_catchup_steps` parameter (default: 4).
 
-* drop oldest sim steps
-* emit a diagnostic counter
-* preserve responsiveness over correctness
+When the accumulator corresponds to more than `max_catchup_steps` fixed steps,
+only `max_catchup_steps` are executed and the remainder are counted as dropped
+steps. This preserves UI responsiveness under load while maintaining a stable
+simulation rate.
 
-Charts must handle this gracefully.
+Behavior:
+
+* Compute pending steps: `steps = floor(accumulator / FIXED_DT)`
+* If `steps > max_catchup_steps`:
+  * `dropped_steps += steps - max_catchup_steps`
+  * `steps = max_catchup_steps`
+* Execute exactly `steps` simulation ticks
+* Emit `dropped_steps` counter for diagnostics
+
+Charts must handle dropped steps gracefully (e.g., interpolate or skip).
 
 ---
 
