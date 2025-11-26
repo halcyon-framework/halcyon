@@ -10,10 +10,38 @@ use std::time::{Duration, Instant};
 
 // ============================================================================
 // RFC-HAL-042: Frame Loop & Engine Ticker
+// RFC-HAL-043: Frame Timers, Throttling, Idle Frames (Phase 1: API surface)
 // ============================================================================
+
+/// RFC-HAL-043: Reason why the current frame was triggered.
+/// Used for throttling decisions and debugging.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FrameReason {
+    /// Frame triggered by user input (mouse, keyboard, etc.)
+    Input,
+    /// Frame triggered by an active animation
+    Animation,
+    /// Frame triggered by a timer expiration
+    Timer,
+    /// Frame triggered unconditionally (default, startup, resize, etc.)
+    #[default]
+    Forced,
+}
+
+/// RFC-HAL-043 Phase 2: Engine activity state for idle detection.
+/// Tracks whether the engine has meaningful work or is idle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EngineActivity {
+    /// Engine has active input, animations, or timers
+    #[default]
+    Active,
+    /// Engine is idle (consecutive Forced frames, no activity)
+    Idle,
+}
 
 /// Per-frame time snapshot used by all engine subsystems.
 /// RFC-HAL-042: Single source of truth for frame timing.
+/// RFC-HAL-043: Extended with frame reason.
 #[derive(Debug, Clone, Copy)]
 pub struct FrameTime {
     /// Current frame timestamp
@@ -22,13 +50,22 @@ pub struct FrameTime {
     pub dt: Duration,
     /// Monotonic frame counter
     pub frame_index: u64,
+    /// RFC-HAL-043: Why this frame was triggered
+    pub reason: FrameReason,
 }
 
 /// RFC-HAL-042: Centralized frame timing for the engine.
+/// RFC-HAL-043: Extended with frame reason and activity tracking.
 /// Ensures all subsystems use the same `now` and `dt`.
 pub struct EngineTicker {
     last_frame_time: Instant,
     frame_index: u64,
+    /// RFC-HAL-043: Pending reason for the next frame
+    pending_reason: FrameReason,
+    /// RFC-HAL-043 Phase 2: Previous frame's reason (for Forced→Forced detection)
+    last_frame_reason: FrameReason,
+    /// RFC-HAL-043 Phase 2: Current engine activity state
+    activity: EngineActivity,
 }
 
 impl EngineTicker {
@@ -37,20 +74,63 @@ impl EngineTicker {
         Self {
             last_frame_time: start,
             frame_index: 0,
+            pending_reason: FrameReason::Forced,
+            last_frame_reason: FrameReason::Forced,
+            activity: EngineActivity::Active, // Start active, settle to idle if no work
         }
+    }
+
+    /// RFC-HAL-043: Notify the ticker of why the next frame should run.
+    /// Sets the reason that will be attached to the next FrameTime.
+    /// Multiple calls before begin_frame() will overwrite; last reason wins.
+    /// RFC-HAL-043 Phase 2: Non-Forced reasons immediately mark engine as Active.
+    pub fn notify_reason(&mut self, reason: FrameReason) {
+        self.pending_reason = reason;
+        // Any explicit reason (Input/Animation/Timer) marks us active
+        if reason != FrameReason::Forced {
+            self.activity = EngineActivity::Active;
+        }
+    }
+
+    /// RFC-HAL-043 Phase 2: Returns true if the engine is currently idle.
+    /// Idle means consecutive Forced frames with no input/animation/timer activity.
+    pub fn is_idle(&self) -> bool {
+        self.activity == EngineActivity::Idle
+    }
+
+    /// RFC-HAL-043 Phase 2: Returns the current engine activity state.
+    pub fn activity(&self) -> EngineActivity {
+        self.activity
     }
 
     /// Begin a new frame. Returns timing info for all subsystems.
     /// Call this once at the start of each frame.
+    /// RFC-HAL-043: Includes the pending reason and resets it to Forced.
+    /// RFC-HAL-043 Phase 2: Updates activity state based on Forced→Forced detection.
     pub fn begin_frame(&mut self, now: Instant) -> FrameTime {
         let dt = now.saturating_duration_since(self.last_frame_time);
         self.last_frame_time = now;
         let frame_index = self.frame_index;
         self.frame_index += 1;
+        let reason = self.pending_reason;
+
+        // RFC-HAL-043 Phase 2: Update activity state
+        // Idle only when both current and previous frame were Forced (no real work)
+        if reason == FrameReason::Forced && self.last_frame_reason == FrameReason::Forced {
+            self.activity = EngineActivity::Idle;
+        } else {
+            self.activity = EngineActivity::Active;
+        }
+
+        // Store this frame's reason for next frame's comparison
+        self.last_frame_reason = reason;
+        self.pending_reason = FrameReason::Forced;
+
         FrameTime {
             now,
             dt,
             frame_index,
+            reason,
         }
     }
 }
