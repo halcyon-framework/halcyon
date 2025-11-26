@@ -254,6 +254,37 @@ pub struct TextNode {
     pub z_index: ZIndex,
 }
 
+// ============================================================================
+// RFC-HAL-029: Text Quad Types for Atlas-Based Rendering
+// ============================================================================
+
+/// A single text quad referencing the glyph atlas.
+///
+/// This is the GPU-level primitive for text rendering. Each glyph
+/// becomes one TextQuad with UV coordinates into the glyph atlas.
+#[derive(Debug, Clone, Copy)]
+pub struct TextQuad {
+    /// Position rectangle in logical pixels
+    pub pos: RectF,
+    /// UV rectangle in atlas space (0..1)
+    pub uv: RectF,
+    /// Text color
+    pub color: Color,
+}
+
+/// A batch of text quads sharing the same font size/atlas.
+///
+/// Used internally by the renderer to minimize draw calls.
+#[derive(Debug, Clone)]
+pub struct TextQuadBatch {
+    /// Font size (determines which atlas to use)
+    pub font_size: f32,
+    /// Scale factor for physical pixel rendering
+    pub scale_factor: f32,
+    /// All quads in this batch
+    pub quads: Vec<TextQuad>,
+}
+
 /// Textured image quad
 #[derive(Debug, Clone)]
 pub struct ImageNode {

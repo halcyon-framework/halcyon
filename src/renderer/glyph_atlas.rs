@@ -1,0 +1,592 @@
+//! RFC-HAL-029: Glyph Atlas Cache
+//!
+//! Provides GPU-resident glyph storage to eliminate redundant rasterization
+//! and enable batched text rendering.
+
+use crate::utils::math::{RectF, Size};
+use std::collections::HashMap;
+
+/// wgpu requires bytes_per_row to be a multiple of 256 for texture uploads.
+const WGPU_COPY_BYTES_PER_ROW_ALIGNMENT: u32 = 256;
+
+/// Align a value to the next multiple of 256.
+#[inline]
+fn align_to_copy_row(x: u32) -> u32 {
+    ((x + WGPU_COPY_BYTES_PER_ROW_ALIGNMENT - 1) / WGPU_COPY_BYTES_PER_ROW_ALIGNMENT)
+        * WGPU_COPY_BYTES_PER_ROW_ALIGNMENT
+}
+
+// ============================================================================
+// GlyphKey - Unique identifier for cached glyphs
+// ============================================================================
+
+/// Unique key for a glyph in the atlas.
+///
+/// Two glyphs with the same key are guaranteed to produce identical bitmaps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GlyphKey {
+    /// Font face identifier (0 for default)
+    pub font_id: u64,
+    /// Font size in logical pixels (scaled by 100 for precision)
+    pub font_size_scaled: u32,
+    /// Glyph ID from the font
+    pub glyph_id: u32,
+    /// DPI scaling factor (scaled by 100)
+    pub dpi_scaled: u16,
+}
+
+impl GlyphKey {
+    pub fn new(font_id: u64, font_size: f32, glyph_id: u32, dpi: f32) -> Self {
+        Self {
+            font_id,
+            font_size_scaled: (font_size * 100.0) as u32,
+            glyph_id,
+            dpi_scaled: (dpi * 100.0) as u16,
+        }
+    }
+}
+
+// ============================================================================
+// GlyphMetrics - Metrics from rasterization
+// ============================================================================
+
+/// Metrics for a rasterized glyph.
+#[derive(Debug, Clone, Copy)]
+pub struct GlyphMetrics {
+    /// Horizontal advance to next glyph
+    pub advance: f32,
+    /// Horizontal bearing (offset from origin to left edge of bitmap)
+    pub bearing_x: f32,
+    /// Vertical bearing (offset from baseline to top edge of bitmap)
+    pub bearing_y: f32,
+    /// Width of the glyph bitmap in pixels
+    pub width: u32,
+    /// Height of the glyph bitmap in pixels
+    pub height: u32,
+}
+
+// ============================================================================
+// AtlasEntry - Cached glyph data
+// ============================================================================
+
+/// Entry for a cached glyph in the atlas.
+#[derive(Debug, Clone, Copy)]
+pub struct AtlasEntry {
+    /// UV rectangle in atlas space (0..1)
+    pub uv_rect: RectF,
+    /// Horizontal advance to next glyph
+    pub advance: f32,
+    /// Horizontal bearing
+    pub bearing_x: f32,
+    /// Vertical bearing
+    pub bearing_y: f32,
+    /// Size of the glyph in pixels
+    pub size: Size,
+}
+
+// ============================================================================
+// SkylinePacker - Simple bin packing for atlas allocation
+// ============================================================================
+
+/// A simple skyline-based bin packer for atlas allocation.
+///
+/// Uses a bottom-left skyline algorithm which is simpler than guillotine
+/// but still efficient for typical glyph sizes.
+pub struct SkylinePacker {
+    /// Width of the atlas in pixels
+    width: u32,
+    /// Height of the atlas in pixels
+    height: u32,
+    /// Skyline segments: (x, y, width) - y is the height at position x
+    skyline: Vec<(u32, u32, u32)>,
+}
+
+impl SkylinePacker {
+    pub fn new(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            // Start with a single segment covering the entire width at y=0
+            skyline: vec![(0, 0, width)],
+        }
+    }
+
+    /// Reset the packer for a new atlas size
+    pub fn reset(&mut self, width: u32, height: u32) {
+        self.width = width;
+        self.height = height;
+        self.skyline.clear();
+        self.skyline.push((0, 0, width));
+    }
+
+    /// Attempt to allocate a rectangle of the given size.
+    /// Returns (x, y) position if successful, None if no space.
+    pub fn alloc(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
+        if w == 0 || h == 0 {
+            return Some((0, 0));
+        }
+
+        // Add 1px padding to prevent bleeding
+        let padded_w = w + 1;
+        let padded_h = h + 1;
+
+        // Find the best position (lowest y that fits)
+        let mut best_idx = None;
+        let mut best_y = u32::MAX;
+        let mut best_x = 0;
+
+        for (i, &(x, _y, _seg_w)) in self.skyline.iter().enumerate() {
+            // Check if this glyph can start at this segment
+            if x + padded_w > self.width {
+                continue;
+            }
+
+            // Find the maximum y across all segments this rect would span
+            let max_y = self.find_min_y(i, padded_w);
+
+            if max_y + padded_h <= self.height && max_y < best_y {
+                best_y = max_y;
+                best_x = x;
+                best_idx = Some(i);
+            }
+        }
+
+        let _idx = best_idx?;
+
+        // Update the skyline
+        self.add_rect(best_x, best_y, padded_w, padded_h);
+
+        Some((best_x, best_y))
+    }
+
+    /// Find the minimum Y where a rect of given width can be placed starting at segment idx
+    fn find_min_y(&self, start_idx: usize, width: u32) -> u32 {
+        let start_x = self.skyline[start_idx].0;
+        let end_x = start_x + width;
+        let mut max_y = 0;
+
+        for &(x, y, seg_w) in &self.skyline {
+            // Check if this segment overlaps with our rect
+            if x < end_x && x + seg_w > start_x {
+                max_y = max_y.max(y);
+            }
+        }
+
+        max_y
+    }
+
+    /// Add a rectangle to the skyline
+    fn add_rect(&mut self, x: u32, y: u32, w: u32, h: u32) {
+        let new_y = y + h;
+        let rect_right = x + w;
+
+        // Remove segments covered by this rect and add new segment
+        let mut new_skyline = Vec::new();
+        let mut i = 0;
+
+        while i < self.skyline.len() {
+            let (seg_x, seg_y, seg_w) = self.skyline[i];
+            let seg_right = seg_x + seg_w;
+
+            if seg_right <= x || seg_x >= rect_right {
+                // Segment doesn't overlap - keep it
+                new_skyline.push((seg_x, seg_y, seg_w));
+            } else {
+                // Segment overlaps with rect
+                if seg_x < x {
+                    // Left part of segment remains
+                    new_skyline.push((seg_x, seg_y, x - seg_x));
+                }
+                if seg_right > rect_right {
+                    // Right part of segment remains
+                    new_skyline.push((rect_right, seg_y, seg_right - rect_right));
+                }
+            }
+            i += 1;
+        }
+
+        // Add the new segment for the top of our rect
+        new_skyline.push((x, new_y, w));
+
+        // Sort by x position
+        new_skyline.sort_by_key(|&(x, _, _)| x);
+
+        // Merge adjacent segments with same height
+        self.skyline.clear();
+        for (seg_x, seg_y, seg_w) in new_skyline {
+            if let Some(last) = self.skyline.last_mut() {
+                if last.0 + last.2 == seg_x && last.1 == seg_y {
+                    last.2 += seg_w;
+                    continue;
+                }
+            }
+            self.skyline.push((seg_x, seg_y, seg_w));
+        }
+    }
+}
+
+// ============================================================================
+// GlyphAtlas - GPU-resident glyph storage
+// ============================================================================
+
+/// GPU-resident glyph atlas for text rendering.
+///
+/// Stores rasterized glyph bitmaps in a GPU texture and provides
+/// UV coordinates for rendering text as textured quads.
+pub struct GlyphAtlas {
+    /// GPU texture holding glyph bitmaps (R8 format)
+    pub texture: wgpu::Texture,
+    /// Texture view for shader binding
+    pub view: wgpu::TextureView,
+    /// Sampler for texture filtering
+    pub sampler: wgpu::Sampler,
+    /// Bin packer for allocation
+    packer: SkylinePacker,
+    /// Cached glyph entries
+    entries: HashMap<GlyphKey, AtlasEntry>,
+    /// Current atlas width
+    width: u32,
+    /// Current atlas height
+    height: u32,
+    /// CPU-side bitmap data for repacking on grow
+    cpu_data: Vec<u8>,
+    /// Locations of glyphs in cpu_data for repacking: (key, x, y, w, h)
+    glyph_locations: Vec<(GlyphKey, u32, u32, u32, u32)>,
+}
+
+impl GlyphAtlas {
+    /// Maximum atlas dimension (8192x8192)
+    pub const MAX_SIZE: u32 = 8192;
+
+    /// Create a new glyph atlas with the given initial size.
+    pub fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+        let (texture, view) = Self::create_texture(device, width, height);
+
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Glyph Atlas Sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+
+        Self {
+            texture,
+            view,
+            sampler,
+            packer: SkylinePacker::new(width, height),
+            entries: HashMap::new(),
+            width,
+            height,
+            cpu_data: vec![0; (width * height) as usize],
+            glyph_locations: Vec::new(),
+        }
+    }
+
+    fn create_texture(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+    ) -> (wgpu::Texture, wgpu::TextureView) {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Glyph Atlas Texture"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+        (texture, view)
+    }
+
+    /// Get an existing glyph entry from the cache.
+    pub fn get(&self, key: &GlyphKey) -> Option<AtlasEntry> {
+        self.entries.get(key).copied()
+    }
+
+    /// Check if a glyph is already cached.
+    pub fn contains(&self, key: &GlyphKey) -> bool {
+        self.entries.contains_key(key)
+    }
+
+    /// Insert a glyph into the atlas.
+    ///
+    /// Returns the atlas entry with UV coordinates.
+    /// If the atlas is full, it will attempt to grow.
+    pub fn insert_glyph(
+        &mut self,
+        key: GlyphKey,
+        bitmap: &[u8],
+        metrics: GlyphMetrics,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Option<AtlasEntry> {
+        // Check if already cached
+        if let Some(entry) = self.entries.get(&key) {
+            return Some(*entry);
+        }
+
+        let w = metrics.width;
+        let h = metrics.height;
+
+        // Try to allocate space
+        let (x, y) = match self.packer.alloc(w, h) {
+            Some(pos) => pos,
+            None => {
+                // Try to grow the atlas
+                if !self.grow(device, queue) {
+                    tracing::error!("Glyph atlas full and cannot grow further");
+                    return None;
+                }
+                // Try allocation again
+                self.packer.alloc(w, h)?
+            }
+        };
+
+        // Upload bitmap to GPU
+        if w > 0 && h > 0 {
+            // GPU row pitch must be 256-byte aligned for write_texture
+            let row_pitch = align_to_copy_row(w);
+            let mut padded = vec![0u8; (row_pitch * h) as usize];
+
+            for row in 0..h {
+                let src_start = (row * w) as usize;
+                let src_end = src_start + w as usize;
+                let dst_start = (row * row_pitch) as usize;
+                if src_end <= bitmap.len() {
+                    padded[dst_start..dst_start + w as usize]
+                        .copy_from_slice(&bitmap[src_start..src_end]);
+                }
+            }
+
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x, y, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &padded,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row_pitch),
+                    rows_per_image: Some(h),
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+
+            // Store in CPU data for potential repacking (use real w, not row_pitch)
+            for row in 0..h {
+                let src_start = (row * w) as usize;
+                let src_end = src_start + w as usize;
+                let dst_start = ((y + row) * self.width + x) as usize;
+                if src_end <= bitmap.len() && dst_start + w as usize <= self.cpu_data.len() {
+                    self.cpu_data[dst_start..dst_start + w as usize]
+                        .copy_from_slice(&bitmap[src_start..src_end]);
+                }
+            }
+
+            self.glyph_locations.push((key, x, y, w, h));
+        }
+
+        // Compute UV coordinates (normalized 0..1)
+        let uv_rect = RectF::new(
+            x as f32 / self.width as f32,
+            y as f32 / self.height as f32,
+            w as f32 / self.width as f32,
+            h as f32 / self.height as f32,
+        );
+
+        let entry = AtlasEntry {
+            uv_rect,
+            advance: metrics.advance,
+            bearing_x: metrics.bearing_x,
+            bearing_y: metrics.bearing_y,
+            size: Size::new(w as f32, h as f32),
+        };
+
+        self.entries.insert(key, entry);
+        Some(entry)
+    }
+
+    /// Attempt to grow the atlas by doubling dimensions.
+    ///
+    /// Returns true if growth succeeded, false if already at max size.
+    fn grow(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> bool {
+        let new_width = (self.width * 2).min(Self::MAX_SIZE);
+        let new_height = (self.height * 2).min(Self::MAX_SIZE);
+
+        if new_width == self.width && new_height == self.height {
+            // Already at max size
+            return false;
+        }
+
+        tracing::info!(
+            "Growing glyph atlas from {}x{} to {}x{}",
+            self.width,
+            self.height,
+            new_width,
+            new_height
+        );
+
+        // Create new texture
+        let (new_texture, new_view) = Self::create_texture(device, new_width, new_height);
+
+        // Create new CPU buffer
+        let mut new_cpu_data = vec![0u8; (new_width * new_height) as usize];
+
+        // Reset packer and re-insert all glyphs
+        self.packer.reset(new_width, new_height);
+        let old_entries = std::mem::take(&mut self.entries);
+        let old_locations = std::mem::take(&mut self.glyph_locations);
+
+        // Re-pack all glyphs
+        for (key, old_x, old_y, w, h) in old_locations {
+            if let Some((new_x, new_y)) = self.packer.alloc(w, h) {
+                // Copy from old CPU data to new CPU data
+                for row in 0..h {
+                    let src_start = ((old_y + row) * self.width + old_x) as usize;
+                    let dst_start = ((new_y + row) * new_width + new_x) as usize;
+                    if src_start + w as usize <= self.cpu_data.len()
+                        && dst_start + w as usize <= new_cpu_data.len()
+                    {
+                        new_cpu_data[dst_start..dst_start + w as usize]
+                            .copy_from_slice(&self.cpu_data[src_start..src_start + w as usize]);
+                    }
+                }
+
+                // Update entry with new UV coords
+                if let Some(old_entry) = old_entries.get(&key) {
+                    let new_uv_rect = RectF::new(
+                        new_x as f32 / new_width as f32,
+                        new_y as f32 / new_height as f32,
+                        w as f32 / new_width as f32,
+                        h as f32 / new_height as f32,
+                    );
+                    let new_entry = AtlasEntry {
+                        uv_rect: new_uv_rect,
+                        ..*old_entry
+                    };
+                    self.entries.insert(key, new_entry);
+                    self.glyph_locations.push((key, new_x, new_y, w, h));
+                }
+            }
+        }
+
+        // Upload entire new CPU data to GPU
+        // Note: atlas dimensions are always powers of 2 >= 1024, so new_width is always
+        // a multiple of 256 and no padding is needed here.
+        debug_assert!(
+            new_width % WGPU_COPY_BYTES_PER_ROW_ALIGNMENT == 0,
+            "Atlas width must be aligned to 256 bytes"
+        );
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &new_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &new_cpu_data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(new_width),
+                rows_per_image: Some(new_height),
+            },
+            wgpu::Extent3d {
+                width: new_width,
+                height: new_height,
+                depth_or_array_layers: 1,
+            },
+        );
+
+        // Update state
+        self.texture = new_texture;
+        self.view = new_view;
+        self.width = new_width;
+        self.height = new_height;
+        self.cpu_data = new_cpu_data;
+
+        true
+    }
+
+    /// Get the current atlas dimensions.
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// Get the number of cached glyphs.
+    pub fn glyph_count(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_glyph_key_equality() {
+        let k1 = GlyphKey::new(0, 16.0, 65, 1.0);
+        let k2 = GlyphKey::new(0, 16.0, 65, 1.0);
+        let k3 = GlyphKey::new(0, 16.0, 66, 1.0);
+
+        assert_eq!(k1, k2);
+        assert_ne!(k1, k3);
+    }
+
+    #[test]
+    fn test_skyline_packer_basic() {
+        let mut packer = SkylinePacker::new(256, 256);
+
+        // Allocate some rects
+        let pos1 = packer.alloc(32, 32);
+        assert!(pos1.is_some());
+        let (x1, y1) = pos1.unwrap();
+        assert_eq!((x1, y1), (0, 0));
+
+        let pos2 = packer.alloc(32, 32);
+        assert!(pos2.is_some());
+        let (x2, y2) = pos2.unwrap();
+        // Should be next to or below first rect
+        assert!(x2 == 33 || y2 == 33);
+    }
+
+    #[test]
+    fn test_skyline_packer_fills() {
+        let mut packer = SkylinePacker::new(64, 64);
+
+        // Fill with small rects
+        let mut count = 0;
+        while packer.alloc(8, 8).is_some() {
+            count += 1;
+            if count > 100 {
+                break; // Prevent infinite loop in case of bug
+            }
+        }
+
+        // With 1px padding, 9x9 effective size
+        // 64/9 = 7 per row, 7 rows = 49 glyphs approximately
+        assert!(
+            count >= 30,
+            "Should fit at least 30 8x8 glyphs, got {}",
+            count
+        );
+    }
+}

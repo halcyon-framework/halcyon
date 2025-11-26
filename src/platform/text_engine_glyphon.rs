@@ -1,5 +1,6 @@
 use crate::core::scene::{Color, SceneBuilder};
 use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
+use crate::renderer::glyph_atlas::GlyphMetrics;
 use crate::utils::math::Point;
 use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache};
 use std::collections::HashMap;
@@ -142,6 +143,102 @@ impl GlyphonTextEngine {
         let descent = font_size * 0.2;
         let line_gap = font_size * 0.2;
         (ascent, descent, line_gap)
+    }
+
+    /// Get a mutable reference to the font system (for glyphon Buffer creation)
+    pub fn font_system_mut(&mut self) -> &mut FontSystem {
+        &mut self.font_system
+    }
+
+    /// Get the primary font ID (0 for now, until multi-font support)
+    pub fn primary_font_id(&self) -> u64 {
+        0
+    }
+
+    /// Rasterize a single glyph to a bitmap.
+    ///
+    /// Returns (bitmap_data, metrics) or None if rasterization fails.
+    /// The bitmap is in R8 format (grayscale alpha).
+    pub fn rasterize_glyph(
+        &mut self,
+        glyph_id: u32,
+        font_size: f32,
+        scale_factor: f32,
+    ) -> Option<(Vec<u8>, GlyphMetrics)> {
+        // Get font face info
+        let db = self.font_system.db();
+        let face_info = db.faces().next()?;
+        let font_id = face_info.id;
+
+        // Build cache key for swash
+        let physical_size = font_size * scale_factor;
+        let (cache_key, _, _) = glyphon::CacheKey::new(
+            font_id,
+            glyph_id as u16,
+            physical_size,
+            (0.0, 0.0),
+            glyphon::cosmic_text::CacheKeyFlags::empty(),
+        );
+
+        // Rasterize using swash cache
+        let image = self
+            .swash_cache
+            .get_image_uncached(&mut self.font_system, cache_key)?;
+
+        // Convert SwashContent to R8 format
+        let (width, height) = (image.placement.width as u32, image.placement.height as u32);
+
+        let bitmap = match image.content {
+            glyphon::SwashContent::Mask => {
+                // Already grayscale - use directly
+                image.data.clone()
+            }
+            glyphon::SwashContent::Color => {
+                // Convert RGBA to grayscale alpha
+                let mut grayscale = Vec::with_capacity((width * height) as usize);
+                for chunk in image.data.chunks(4) {
+                    // Use alpha channel as the mask
+                    grayscale.push(chunk.get(3).copied().unwrap_or(255));
+                }
+                grayscale
+            }
+            glyphon::SwashContent::SubpixelMask => {
+                // Convert RGB subpixel to grayscale
+                let mut grayscale = Vec::with_capacity((width * height) as usize);
+                for chunk in image.data.chunks(3) {
+                    // Average RGB channels
+                    let avg = (chunk[0] as u32 + chunk[1] as u32 + chunk[2] as u32) / 3;
+                    grayscale.push(avg as u8);
+                }
+                grayscale
+            }
+        };
+
+        // Get advance from font metrics
+        let advance = if let Some(ref font_data) = self.font_data {
+            if let Ok(face) = ttf_parser::Face::parse(font_data, 0) {
+                let units_per_em = face.units_per_em() as f32;
+                let scale = physical_size / units_per_em;
+                let glyph = ttf_parser::GlyphId(glyph_id as u16);
+                face.glyph_hor_advance(glyph)
+                    .map(|a| a as f32 * scale)
+                    .unwrap_or(physical_size * 0.5)
+            } else {
+                physical_size * 0.5
+            }
+        } else {
+            physical_size * 0.5
+        };
+
+        let metrics = GlyphMetrics {
+            advance,
+            bearing_x: image.placement.left as f32,
+            bearing_y: image.placement.top as f32,
+            width,
+            height,
+        };
+
+        Some((bitmap, metrics))
     }
 
     /// Internal shaping function - all shaping goes through here

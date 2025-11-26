@@ -1,12 +1,10 @@
-use crate::core::scene::{Color, SceneGraph, SceneNode};
+use crate::core::scene::{Color, SceneGraph, SceneNode, TextQuad};
 use crate::platform::text_engine_glyphon::GlyphonTextEngine;
 use crate::renderer::batcher::{Batcher, FrameBatches, PipelineId, PrimitiveData};
+use crate::renderer::glyph_atlas::{GlyphAtlas, GlyphKey};
 use crate::utils::math::RectF;
 use bytemuck::{Pod, Zeroable};
-use glyphon::{
-    Attrs, Buffer, Cache, Color as GlyphonColor, Family, FontSystem, Metrics, Shaping, SwashCache,
-    TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
-};
+use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping};
 use std::sync::Arc;
 
 /// Vertex for rectangle rendering
@@ -32,6 +30,48 @@ impl RectVertex {
                     offset: 8,
                     shader_location: 1,
                     format: wgpu::VertexFormat::Float32x4,
+                },
+            ],
+        }
+    }
+}
+
+// ============================================================================
+// RFC-HAL-029: Text Vertex for Atlas-Based Rendering
+// ============================================================================
+
+/// Vertex for text quad rendering (uses atlas texture)
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct TextVertex {
+    /// Position in NDC
+    position: [f32; 2],
+    /// UV coordinates in atlas space (0..1)
+    uv: [f32; 2],
+    /// Color as packed RGBA (r, g, b, a)
+    color: [f32; 4],
+}
+
+impl TextVertex {
+    fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<TextVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                wgpu::VertexAttribute {
+                    offset: 0,
+                    shader_location: 0,
+                    format: wgpu::VertexFormat::Float32x2, // position
+                },
+                wgpu::VertexAttribute {
+                    offset: 8,
+                    shader_location: 1,
+                    format: wgpu::VertexFormat::Float32x2, // uv
+                },
+                wgpu::VertexAttribute {
+                    offset: 16,
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Float32x4, // color
                 },
             ],
         }
@@ -65,10 +105,6 @@ pub struct WgpuRenderer {
     surface_config: wgpu::SurfaceConfiguration,
     rect_pipeline: wgpu::RenderPipeline,
     font_system: FontSystem,
-    swash_cache: SwashCache,
-    cache: Cache,
-    text_atlas: TextAtlas,
-    text_renderer: TextRenderer,
     text_engine: GlyphonTextEngine,
     width: u32,
     height: u32,
@@ -90,6 +126,20 @@ pub struct WgpuRenderer {
 
     // Window focus state - skip rendering when unfocused to avoid macOS 1s throttle
     window_focused: bool,
+
+    // RFC-HAL-029: Glyph atlas and text rendering pipeline
+    glyph_atlas: GlyphAtlas,
+    text_pipeline: wgpu::RenderPipeline,
+    text_bind_group_layout: wgpu::BindGroupLayout,
+    text_bind_group: wgpu::BindGroup,
+    text_vertex_buffer: Option<wgpu::Buffer>,
+    text_index_buffer: Option<wgpu::Buffer>,
+    text_vertex_capacity: u32,
+    text_index_capacity: u32,
+
+    // RFC-HAL-029: Rasterization counter for debugging
+    #[cfg(debug_assertions)]
+    rasterization_count: std::cell::Cell<u32>,
 }
 
 impl WgpuRenderer {
@@ -158,17 +208,14 @@ impl WgpuRenderer {
 
         let rect_pipeline = Self::create_rect_pipeline(&device, surface_format);
 
-        let font_system = FontSystem::new();
-        let swash_cache = SwashCache::new();
-        let cache = glyphon::Cache::new(&device);
-        let mut text_atlas = TextAtlas::new(&device, &queue, &cache, surface_format);
-        let text_renderer = TextRenderer::new(
-            &mut text_atlas,
-            &device,
-            wgpu::MultisampleState::default(),
-            None,
-        );
+        // RFC-HAL-029: Create glyph atlas and text pipeline
+        let glyph_atlas = GlyphAtlas::new(&device, 1024, 1024);
+        let (text_pipeline, text_bind_group_layout) =
+            Self::create_text_pipeline(&device, surface_format);
+        let text_bind_group =
+            Self::create_text_bind_group(&device, &text_bind_group_layout, &glyph_atlas);
 
+        let font_system = FontSystem::new();
         let text_engine = GlyphonTextEngine::new();
 
         Self {
@@ -178,10 +225,6 @@ impl WgpuRenderer {
             surface_config,
             rect_pipeline,
             font_system,
-            swash_cache,
-            cache,
-            text_atlas,
-            text_renderer,
             text_engine,
             width: logical_width,
             height: logical_height,
@@ -195,6 +238,16 @@ impl WgpuRenderer {
             index_capacity: 0,
             last_batches: None,
             window_focused: true,
+            glyph_atlas,
+            text_pipeline,
+            text_bind_group_layout,
+            text_bind_group,
+            text_vertex_buffer: None,
+            text_index_buffer: None,
+            text_vertex_capacity: 0,
+            text_index_capacity: 0,
+            #[cfg(debug_assertions)]
+            rasterization_count: std::cell::Cell::new(0),
         }
     }
 
@@ -275,6 +328,148 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         })
     }
 
+    /// RFC-HAL-029: Create the text rendering pipeline for atlas-based text.
+    fn create_text_pipeline(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+    ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Text Shader"),
+            source: wgpu::ShaderSource::Wgsl(
+                r#"
+struct VertexInput {
+    @location(0) position: vec2<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) color: vec4<f32>,
+}
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) color: vec4<f32>,
+}
+
+@group(0) @binding(0)
+var atlas_texture: texture_2d<f32>;
+@group(0) @binding(1)
+var atlas_sampler: sampler;
+
+@vertex
+fn vs_main(input: VertexInput) -> VertexOutput {
+    var output: VertexOutput;
+    output.position = vec4<f32>(input.position, 0.0, 1.0);
+    output.uv = input.uv;
+    output.color = input.color;
+    return output;
+}
+
+@fragment
+fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    // Sample alpha from R channel of grayscale atlas
+    let alpha = textureSample(atlas_texture, atlas_sampler, input.uv).r;
+    return vec4<f32>(input.color.rgb, input.color.a * alpha);
+}
+"#
+                .into(),
+            ),
+        });
+
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Text Bind Group Layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Text Pipeline Layout"),
+            bind_group_layouts: &[&bind_group_layout],
+            push_constant_ranges: &[],
+        });
+
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Text Pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[TextVertex::desc()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::SrcAlpha,
+                            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        (pipeline, bind_group_layout)
+    }
+
+    /// RFC-HAL-029: Create bind group for text pipeline.
+    fn create_text_bind_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        atlas: &GlyphAtlas,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Text Bind Group"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&atlas.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&atlas.sampler),
+                },
+            ],
+        })
+    }
+
     pub fn resize(&mut self, physical_width: u32, physical_height: u32) {
         // RFC-HAL-024: Store both physical and logical dimensions
         self.physical_width = physical_width;
@@ -306,6 +501,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             return Ok(());
         }
 
+        #[cfg(debug_assertions)]
+        self.rasterization_count.set(0);
+
         let output = self.surface.get_current_texture()?;
         let view = output
             .texture
@@ -334,68 +532,16 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         );
         self.apply_gpu_update(update);
 
-        // Prepare viewport for text rendering with PHYSICAL dimensions for crisp rasterization
-        let physical_width = (self.width as f32 * self.scale_factor).round() as u32;
-        let physical_height = (self.height as f32 * self.scale_factor).round() as u32;
-
-        let mut viewport = Viewport::new(&self.device, &self.cache);
-        viewport.update(
-            &self.queue,
-            glyphon::Resolution {
-                width: physical_width,
-                height: physical_height,
-            },
-        );
-
-        // Collect and prepare text for rendering with clip bounds tracking
-        let mut text_buffers = Vec::new();
+        // RFC-HAL-029: Collect text nodes and build text quads using glyph atlas
+        let mut text_quads: Vec<TextQuad> = Vec::new();
         let initial_clip = RectF::new(0.0, 0.0, self.width as f32, self.height as f32);
         for node in &scene.root {
-            self.collect_text_nodes(node, &mut text_buffers, initial_clip);
+            self.collect_text_quads(node, &mut text_quads, initial_clip);
         }
 
-        // Prepare text areas for glyphon (positions and bounds in physical pixels)
-        let text_areas: Vec<TextArea> = text_buffers
-            .iter()
-            .map(|(buffer, left, top, color, clip_bounds)| {
-                let bounds = TextBounds {
-                    left: (clip_bounds.x * self.scale_factor).round() as i32,
-                    top: (clip_bounds.y * self.scale_factor).round() as i32,
-                    right: ((clip_bounds.x + clip_bounds.width) * self.scale_factor).round() as i32,
-                    bottom: ((clip_bounds.y + clip_bounds.height) * self.scale_factor).round()
-                        as i32,
-                };
-                TextArea {
-                    buffer,
-                    left: *left * self.scale_factor,
-                    top: *top * self.scale_factor,
-                    scale: 1.0,
-                    bounds,
-                    default_color: GlyphonColor::rgba(
-                        (color.r * 255.0) as u8,
-                        (color.g * 255.0) as u8,
-                        (color.b * 255.0) as u8,
-                        (color.a * 255.0) as u8,
-                    ),
-                    custom_glyphs: &[],
-                }
-            })
-            .collect();
-
-        // Prepare text rendering
-        if !text_areas.is_empty() {
-            self.text_renderer
-                .prepare(
-                    &self.device,
-                    &self.queue,
-                    &mut self.font_system,
-                    &mut self.text_atlas,
-                    &viewport,
-                    text_areas,
-                    &mut self.swash_cache,
-                )
-                .expect("Failed to prepare text");
-        }
+        // Build text vertex/index buffers
+        let (text_vertices, text_indices) = self.build_text_buffers(&text_quads);
+        self.update_text_gpu_buffers(&text_vertices, &text_indices);
 
         {
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -439,15 +585,18 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 }
             }
 
-            // Render text after rectangles
-            render_pass.set_scissor_rect(0, 0, self.physical_width, self.physical_height);
-            self.text_renderer
-                .render(&self.text_atlas, &viewport, &mut render_pass)
-                .expect("Failed to render text");
+            // RFC-HAL-029: Render text using glyph atlas
+            if let (Some(vb), Some(ib)) = (&self.text_vertex_buffer, &self.text_index_buffer) {
+                if !text_indices.is_empty() {
+                    render_pass.set_pipeline(&self.text_pipeline);
+                    render_pass.set_bind_group(0, &self.text_bind_group, &[]);
+                    render_pass.set_vertex_buffer(0, vb.slice(..));
+                    render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                    render_pass.set_scissor_rect(0, 0, self.physical_width, self.physical_height);
+                    render_pass.draw_indexed(0..text_indices.len() as u32, 0, 0..1);
+                }
+            }
         }
-
-        // Trim atlas to clean up unused glyphs
-        self.text_atlas.trim();
 
         self.queue.submit(std::iter::once(encoder.finish()));
         output.present();
@@ -673,22 +822,22 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
-    fn collect_text_nodes(
+    /// RFC-HAL-029: Collect text nodes and convert them to text quads using the glyph atlas.
+    fn collect_text_quads(
         &mut self,
         node: &SceneNode,
-        text_buffers: &mut Vec<(Buffer, f32, f32, Color, RectF)>,
+        text_quads: &mut Vec<TextQuad>,
         current_clip: RectF,
     ) {
         match node {
             SceneNode::Text(text_node) => {
-                // Scale font size to physical pixels for crisp rasterization
+                // Shape text using glyphon
                 let physical_font_size = text_node.font_size * self.scale_factor;
                 let mut buffer = Buffer::new(
                     &mut self.font_system,
                     Metrics::new(physical_font_size, physical_font_size),
                 );
 
-                // Use physical dimensions for buffer size to match viewport
                 let phys_w = self.width as f32 * self.scale_factor;
                 let phys_h = self.height as f32 * self.scale_factor;
                 buffer.set_size(&mut self.font_system, Some(phys_w), Some(phys_h));
@@ -702,28 +851,195 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 );
                 buffer.shape_until_scroll(&mut self.font_system, false);
 
-                text_buffers.push((
-                    buffer,
-                    text_node.position.x,
-                    text_node.position.y,
-                    text_node.color,
-                    current_clip,
-                ));
+                // Get font ID for glyph keys
+                let font_id = self.text_engine.primary_font_id();
+
+                // Process each layout run and glyph
+                for run in buffer.layout_runs() {
+                    for glyph in run.glyphs.iter() {
+                        let glyph_id = glyph.glyph_id as u32;
+
+                        // Build glyph key
+                        let key = GlyphKey::new(
+                            font_id,
+                            text_node.font_size,
+                            glyph_id,
+                            self.scale_factor,
+                        );
+
+                        // Check atlas cache first
+                        let atlas_entry = if let Some(entry) = self.glyph_atlas.get(&key) {
+                            entry
+                        } else {
+                            // Rasterize glyph and add to atlas
+                            if let Some((bitmap, metrics)) = self.text_engine.rasterize_glyph(
+                                glyph_id,
+                                text_node.font_size,
+                                self.scale_factor,
+                            ) {
+                                #[cfg(debug_assertions)]
+                                {
+                                    let count = self.rasterization_count.get();
+                                    self.rasterization_count.set(count + 1);
+                                }
+
+                                if let Some(entry) = self.glyph_atlas.insert_glyph(
+                                    key,
+                                    &bitmap,
+                                    metrics,
+                                    &self.device,
+                                    &self.queue,
+                                ) {
+                                    // Recreate bind group since atlas texture may have changed
+                                    self.text_bind_group = Self::create_text_bind_group(
+                                        &self.device,
+                                        &self.text_bind_group_layout,
+                                        &self.glyph_atlas,
+                                    );
+                                    entry
+                                } else {
+                                    continue; // Skip this glyph if atlas insertion failed
+                                }
+                            } else {
+                                continue; // Skip if rasterization failed
+                            }
+                        };
+
+                        // Skip empty glyphs (spaces)
+                        if atlas_entry.size.width == 0.0 || atlas_entry.size.height == 0.0 {
+                            continue;
+                        }
+
+                        // Compute glyph position in logical pixels
+                        // glyph.x/y are in physical pixels, convert back to logical
+                        let glyph_x = text_node.position.x + glyph.x / self.scale_factor;
+                        let glyph_y = text_node.position.y + glyph.y / self.scale_factor;
+
+                        // Apply bearing offsets (in physical pixels, convert to logical)
+                        let pos_x = glyph_x + atlas_entry.bearing_x / self.scale_factor;
+                        let pos_y = glyph_y - atlas_entry.bearing_y / self.scale_factor;
+
+                        // Glyph size in logical pixels
+                        let glyph_w = atlas_entry.size.width / self.scale_factor;
+                        let glyph_h = atlas_entry.size.height / self.scale_factor;
+
+                        // Create text quad
+                        text_quads.push(TextQuad {
+                            pos: RectF::new(pos_x, pos_y, glyph_w, glyph_h),
+                            uv: atlas_entry.uv_rect,
+                            color: text_node.color,
+                        });
+                    }
+                }
             }
             SceneNode::Clip(clip_node) => {
                 let new_clip = current_clip
                     .intersection(&clip_node.rect)
                     .unwrap_or(RectF::zero());
                 for child in &clip_node.children {
-                    self.collect_text_nodes(child, text_buffers, new_clip);
+                    self.collect_text_quads(child, text_quads, new_clip);
                 }
             }
             SceneNode::Layer(layer_node) => {
                 for child in &layer_node.children {
-                    self.collect_text_nodes(child, text_buffers, current_clip);
+                    self.collect_text_quads(child, text_quads, current_clip);
                 }
             }
             _ => {}
+        }
+    }
+
+    /// RFC-HAL-029: Build text vertex and index buffers from text quads.
+    fn build_text_buffers(&self, text_quads: &[TextQuad]) -> (Vec<TextVertex>, Vec<u16>) {
+        let mut vertices = Vec::with_capacity(text_quads.len() * 4);
+        let mut indices = Vec::with_capacity(text_quads.len() * 6);
+
+        for quad in text_quads {
+            let (x0, y0, x1, y1) = self.rect_to_ndc(&quad.pos);
+            let base = vertices.len() as u16;
+            let color_array = [quad.color.r, quad.color.g, quad.color.b, quad.color.a];
+
+            // UV coordinates
+            let u0 = quad.uv.x;
+            let v0 = quad.uv.y;
+            let u1 = quad.uv.x + quad.uv.width;
+            let v1 = quad.uv.y + quad.uv.height;
+
+            // Add vertices (top-left, top-right, bottom-right, bottom-left)
+            vertices.push(TextVertex {
+                position: [x0, y0],
+                uv: [u0, v0],
+                color: color_array,
+            });
+            vertices.push(TextVertex {
+                position: [x1, y0],
+                uv: [u1, v0],
+                color: color_array,
+            });
+            vertices.push(TextVertex {
+                position: [x1, y1],
+                uv: [u1, v1],
+                color: color_array,
+            });
+            vertices.push(TextVertex {
+                position: [x0, y1],
+                uv: [u0, v1],
+                color: color_array,
+            });
+
+            // Add indices for two triangles
+            indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+
+        (vertices, indices)
+    }
+
+    /// RFC-HAL-029: Update text GPU buffers.
+    fn update_text_gpu_buffers(&mut self, vertices: &[TextVertex], indices: &[u16]) {
+        let vertex_count = vertices.len() as u32;
+        let index_count = indices.len() as u32;
+
+        // Skip if nothing to render
+        if vertex_count == 0 || index_count == 0 {
+            return;
+        }
+
+        // Check if we need to reallocate
+        let need_realloc = self.text_vertex_buffer.is_none()
+            || vertex_count > self.text_vertex_capacity
+            || index_count > self.text_index_capacity;
+
+        if need_realloc {
+            // Allocate with some extra capacity to avoid frequent reallocations
+            let new_vertex_capacity = (vertex_count * 3 / 2).max(256);
+            let new_index_capacity = (index_count * 3 / 2).max(512);
+
+            self.text_vertex_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Text Vertex Buffer"),
+                size: (new_vertex_capacity as usize * std::mem::size_of::<TextVertex>()) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+
+            self.text_index_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Text Index Buffer"),
+                size: (new_index_capacity as usize * std::mem::size_of::<u16>()) as u64,
+                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+
+            self.text_vertex_capacity = new_vertex_capacity;
+            self.text_index_capacity = new_index_capacity;
+        }
+
+        // Upload data
+        if let Some(ref vb) = self.text_vertex_buffer {
+            self.queue
+                .write_buffer(vb, 0, bytemuck::cast_slice(vertices));
+        }
+        if let Some(ref ib) = self.text_index_buffer {
+            self.queue
+                .write_buffer(ib, 0, bytemuck::cast_slice(indices));
         }
     }
 
@@ -758,8 +1074,6 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
-
-    // TODO: Implement text rendering with proper buffer management
 
     fn rect_to_ndc(&self, rect: &RectF) -> (f32, f32, f32, f32) {
         // Convert logical pixel coordinates to NDC
