@@ -1,6 +1,7 @@
 // RFC-HAL-033: Input Fusion Debug Example
 // Logs all FusedInputEvent values to stdout for debugging
 
+use halcyon::core::app::{EngineTicker, run_single_frame};
 use halcyon::core::event::{FusedInputEvent, Modifiers};
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::input_fusion::InputFusion;
@@ -36,6 +37,7 @@ fn main() {
 
     let mut event_router = EventRouter::new();
     let mut input_fusion = InputFusion::new();
+    let mut ticker = EngineTicker::new(Instant::now());
     let mut fused_events = Vec::new();
     let mut last_cursor_pos = (0.0, 0.0);
     let mut current_modifiers = Modifiers::default();
@@ -127,34 +129,22 @@ fn main() {
                         WinitWindowEvent::RedrawRequested => {
                             let constraints = Constraints::loose(Size::new(400.0, 300.0));
 
-                            // RFC-HAL-036 Phase 6: Update momentum and flush coalesced events
-                            let now = Instant::now();
-                            input_fusion.update_momentum(now, &mut fused_events);
-                            input_fusion.flush(&mut fused_events);
+                            // RFC-HAL-042: Canonical frame timing and input processing
+                            let frame_time = ticker.begin_frame(Instant::now());
+                            input_fusion.process_frame(&frame_time, &mut fused_events);
                             for fused in fused_events.drain(..) {
                                 log_fused_event(&fused);
                                 event_router.route_input_event(&mut widget_tree, fused);
                             }
 
-                            {
-                                let text_engine = renderer.text_engine_mut();
-                                layout_tree(
-                                    &mut widget_tree,
-                                    root,
-                                    constraints,
-                                    &theme,
-                                    text_engine,
-                                );
-                            }
-
-                            let scene = {
-                                let text_engine = renderer.text_engine_mut();
-                                paint_tree(&widget_tree, root, &theme, text_engine)
-                            };
-
-                            if let Err(e) = renderer.render(&scene) {
-                                tracing::error!("Render error: {:?}", e);
-                            }
+                            // RFC-HAL-042 Phase-2: Canonical layout + paint + render
+                            run_single_frame(
+                                &mut widget_tree,
+                                root,
+                                constraints,
+                                &theme,
+                                &mut renderer,
+                            );
                         }
                         _ => {}
                     }

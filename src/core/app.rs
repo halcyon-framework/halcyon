@@ -4,7 +4,102 @@ use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
 use crate::core::widget::{LayoutCtx, PaintCtx};
 use crate::core::widget_tree::{NodeId, WidgetDirty, WidgetTree};
+use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::utils::math::{RectF, Size};
+use std::time::{Duration, Instant};
+
+// ============================================================================
+// RFC-HAL-042: Frame Loop & Engine Ticker
+// ============================================================================
+
+/// Per-frame time snapshot used by all engine subsystems.
+/// RFC-HAL-042: Single source of truth for frame timing.
+#[derive(Debug, Clone, Copy)]
+pub struct FrameTime {
+    /// Current frame timestamp
+    pub now: Instant,
+    /// Time since previous frame (clamped to 0 if negative)
+    pub dt: Duration,
+    /// Monotonic frame counter
+    pub frame_index: u64,
+}
+
+/// RFC-HAL-042: Centralized frame timing for the engine.
+/// Ensures all subsystems use the same `now` and `dt`.
+pub struct EngineTicker {
+    last_frame_time: Instant,
+    frame_index: u64,
+}
+
+impl EngineTicker {
+    /// Create a new ticker with the given start time.
+    pub fn new(start: Instant) -> Self {
+        Self {
+            last_frame_time: start,
+            frame_index: 0,
+        }
+    }
+
+    /// Begin a new frame. Returns timing info for all subsystems.
+    /// Call this once at the start of each frame.
+    pub fn begin_frame(&mut self, now: Instant) -> FrameTime {
+        let dt = now.saturating_duration_since(self.last_frame_time);
+        self.last_frame_time = now;
+        let frame_index = self.frame_index;
+        self.frame_index += 1;
+        FrameTime {
+            now,
+            dt,
+            frame_index,
+        }
+    }
+}
+
+// ============================================================================
+// RFC-HAL-042 Phase-2: Engine Frame Context
+// ============================================================================
+
+/// RFC-HAL-042 Phase-2: Per-frame context for timing coordination.
+/// Kept minimal to avoid borrow conflicts with renderer-owned text_engine.
+/// Future RFCs (043-046) will extend with timers, throttling, etc.
+#[derive(Debug, Clone, Copy)]
+pub struct EngineFrameContext {
+    pub time: FrameTime,
+}
+
+/// RFC-HAL-042 Phase-2: Executes a full engine frame.
+///
+/// Canonical frame order:
+/// 1. Layout (computes widget sizes and positions)
+/// 2. Paint (builds scene graph from widget tree)
+/// 3. Render (submits scene to GPU)
+///
+/// Note: Input processing (InputFusion::process_frame + event routing) must be
+/// called BEFORE this function. This function handles layout → paint → render only.
+pub fn run_single_frame(
+    widget_tree: &mut WidgetTree,
+    root: NodeId,
+    constraints: Constraints,
+    theme: &Theme,
+    renderer: &mut WgpuRenderer,
+) {
+    // 1. Layout
+    {
+        let text_engine = renderer.text_engine_mut();
+        layout_tree(widget_tree, root, constraints, theme, text_engine);
+    }
+
+    // 2. Build scene
+    let scene = {
+        let text_engine = renderer.text_engine_mut();
+        paint_tree(widget_tree, root, theme, text_engine)
+    };
+
+    // 3. Render
+    if let Err(e) = renderer.render(&scene) {
+        tracing::error!("Render error: {:?}", e);
+    }
+}
 
 /// Perform layout on the entire widget tree
 /// RFC-HAL-024: Layout computes ONLY relative coordinates

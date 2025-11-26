@@ -3,6 +3,7 @@
 // Converts raw platform input events into fused, high-level events suitable for widget routing.
 // Handles multi-click detection, drag recognition, scroll normalization, and shortcut matching.
 
+use crate::core::app::FrameTime;
 use crate::core::event::{
     FusedInputEvent, KeyCode, KeyState, Modifiers, PointerButton, PointerButtonsState,
     PointerDevice, RawButtonState, RawInputEvent, ScrollSource, ShortcutId, ShortcutScope,
@@ -601,6 +602,15 @@ impl InputFusion {
                 button: pending.button,
             });
         }
+    }
+
+    /// RFC-HAL-042: Called once per frame, before layout/render.
+    /// - Advances momentum at `frame_time.now`.
+    /// - Flushes all coalesced batches (pointer, scroll, drag, momentum).
+    /// - Pushes fused events into `out` in correct order.
+    pub fn process_frame(&mut self, frame_time: &FrameTime, out: &mut Vec<FusedInputEvent>) {
+        self.update_momentum(frame_time.now, out);
+        self.flush(out);
     }
 
     /// RFC-HAL-036 Phase 6: Update scroll momentum and emit synthetic scroll events
