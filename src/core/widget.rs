@@ -298,10 +298,7 @@ impl<'a> EventCtx<'a> {
 }
 
 /// Core widget trait - all UI components implement this
-///
-/// RFC-HAL-044: Widget must be Send to allow the widget tree to be owned
-/// by the UI thread while communicating with the platform thread.
-pub trait Widget: Send {
+pub trait Widget {
     /// Compute size given constraints
     /// Returns the size this widget wants to be
     /// children: NodeIds of this widget's children from the tree

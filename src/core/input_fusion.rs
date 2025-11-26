@@ -885,6 +885,10 @@ impl InputFusion {
                 }
                 out.push(FusedInputEvent::FocusChanged { time, focused });
             }
+            RawInputEvent::Resize { .. } => {
+                // RFC-HAL-044: Resize events are handled by the UI thread directly
+                // for constraint updates - no fusion processing needed
+            }
         }
         self.last_time = Instant::now();
     }

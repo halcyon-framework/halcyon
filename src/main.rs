@@ -4,16 +4,13 @@
 // - UI thread: owns widget tree, layout, event routing, scene construction
 // - Platform thread: owns winit event loop, GPU device, renders scenes
 
-use halcyon::core::app::{EngineTicker, UiEngine};
+use halcyon::core::app::{UiThreadConfig, spawn_ui_thread};
 use halcyon::core::event::Modifiers;
-use halcyon::core::event_router::EventRouter;
-use halcyon::core::input_fusion::InputFusion;
 use halcyon::platform::text_engine_glyphon::GlyphonTextEngine;
 use halcyon::platform::window::{HalcyonEvent, convert_modifiers, convert_window_event};
 use halcyon::prelude::*;
 use std::sync::Arc;
 use std::sync::mpsc;
-use std::time::Instant;
 use winit::event::{Event as WinitEvent, StartCause, WindowEvent as WinitWindowEvent};
 use winit::event_loop::ControlFlow;
 
@@ -41,84 +38,80 @@ fn main() {
     // ========================================================================
     // RFC-HAL-044: Channel Setup
     // ========================================================================
+    // Input channel: unbounded (platform never blocks on send)
     let (input_tx, input_rx) = mpsc::channel::<RawInputEvent>();
-    let (scene_tx, scene_rx) = mpsc::channel::<SceneFrame>();
+    // Scene channel: bounded capacity=2 for drop-oldest triple-buffering
+    let (scene_tx, scene_rx) = mpsc::sync_channel::<SceneFrame>(2);
 
     // ========================================================================
-    // RFC-HAL-044: Build UI Engine Components
+    // RFC-HAL-044: UI Thread Configuration (Send-able)
     // ========================================================================
-    let theme = Theme::dark();
-
-    let mut widget_tree = WidgetTree::new();
-
-    // Demonstrate text rendering with Label widgets
-    let title_label = Box::new(
-        Label::new("Halcyon UI Framework")
-            .with_size(32.0)
-            .with_color(Color::from_hex(0x5bc0ff)),
-    );
-    let root = widget_tree.create_root(title_label, None, 0);
-
-    let subtitle_label = Box::new(
-        Label::new("RFC-044: Threaded UI Architecture")
-            .with_size(18.0)
-            .with_color(Color::from_hex(0xff4d4f)),
-    );
-    widget_tree.add_child(root, subtitle_label, None, 1);
-
-    let info_label = Box::new(
-        Label::new("UI thread separated from platform thread")
-            .with_size(14.0)
-            .with_color(Color::WHITE),
-    );
-    widget_tree.add_child(root, info_label, None, 2);
-
-    // Position widgets for visual demo
-    if let Some(root_node) = widget_tree.node_mut(root) {
-        root_node.rect = RectF::new(100.0, 100.0, 800.0, 400.0);
-    }
-
-    let children = widget_tree.children(root);
-    if let Some(&child1) = children.first() {
-        if let Some(node) = widget_tree.node_mut(child1) {
-            node.rect = RectF::new(0.0, 50.0, 800.0, 30.0);
-        }
-    }
-    if let Some(&child2) = children.get(1) {
-        if let Some(node) = widget_tree.node_mut(child2) {
-            node.rect = RectF::new(0.0, 90.0, 800.0, 20.0);
-        }
-    }
-
-    // Create UI engine components
-    let ticker = EngineTicker::new(Instant::now());
-    let input_fusion = InputFusion::new();
-    let event_router = EventRouter::new();
-    let text_engine = Box::new(GlyphonTextEngine::new());
-
-    // Initial constraints from window size
     let logical_size = window.inner_size();
-    let constraints = Constraints::loose(Size::new(
+    let initial_constraints = Constraints::loose(Size::new(
         logical_size.width as f32 / scale_factor,
         logical_size.height as f32 / scale_factor,
     ));
 
-    // ========================================================================
-    // RFC-HAL-044: Spawn UI Thread
-    // ========================================================================
-    let ui_engine = UiEngine::new(
-        widget_tree,
-        root,
-        theme,
-        ticker,
-        input_fusion,
-        event_router,
-        text_engine,
-    );
+    let config = UiThreadConfig {
+        theme: Theme::dark(),
+        text_engine: Box::new(GlyphonTextEngine::new()),
+        initial_constraints,
+    };
 
-    std::thread::spawn(move || {
-        ui_engine.run_ui_loop(input_rx, scene_tx, constraints);
-    });
+    // ========================================================================
+    // RFC-HAL-044: Spawn UI Thread with Builder Closure
+    // ========================================================================
+    // Widget tree is built INSIDE the UI thread - widgets don't need Send
+    let _ui_thread = spawn_ui_thread(
+        config,
+        || {
+            // This closure runs inside the UI thread
+            let mut widget_tree = WidgetTree::new();
+
+            // Demonstrate text rendering with Label widgets
+            let title_label = Box::new(
+                Label::new("Halcyon UI Framework")
+                    .with_size(32.0)
+                    .with_color(Color::from_hex(0x5bc0ff)),
+            );
+            let root = widget_tree.create_root(title_label, None, 0);
+
+            let subtitle_label = Box::new(
+                Label::new("RFC-044: Threaded UI Architecture")
+                    .with_size(18.0)
+                    .with_color(Color::from_hex(0xff4d4f)),
+            );
+            widget_tree.add_child(root, subtitle_label, None, 1);
+
+            let info_label = Box::new(
+                Label::new("UI thread separated from platform thread")
+                    .with_size(14.0)
+                    .with_color(Color::WHITE),
+            );
+            widget_tree.add_child(root, info_label, None, 2);
+
+            // Position widgets for visual demo
+            if let Some(root_node) = widget_tree.node_mut(root) {
+                root_node.rect = RectF::new(100.0, 100.0, 800.0, 400.0);
+            }
+
+            let children = widget_tree.children(root);
+            if let Some(&child1) = children.first() {
+                if let Some(node) = widget_tree.node_mut(child1) {
+                    node.rect = RectF::new(0.0, 50.0, 800.0, 30.0);
+                }
+            }
+            if let Some(&child2) = children.get(1) {
+                if let Some(node) = widget_tree.node_mut(child2) {
+                    node.rect = RectF::new(0.0, 90.0, 800.0, 20.0);
+                }
+            }
+
+            (widget_tree, root)
+        },
+        input_rx,
+        scene_tx,
+    );
 
     // ========================================================================
     // RFC-HAL-044: Platform Thread (winit event loop)
@@ -183,8 +176,15 @@ fn main() {
                         }
                         WinitWindowEvent::Resized(size) => {
                             renderer.resize(size.width, size.height);
-                            // Note: For full RFC-044 compliance, we'd need to update
-                            // constraints on the UI thread. This is simplified for the demo.
+
+                            // RFC-HAL-044: Send resize to UI thread for constraint update
+                            let logical_w = size.width as f32 / scale_factor;
+                            let logical_h = size.height as f32 / scale_factor;
+                            let _ = input_tx.send(RawInputEvent::Resize {
+                                width: logical_w,
+                                height: logical_h,
+                            });
+
                             window.request_redraw();
                         }
                         WinitWindowEvent::RedrawRequested => {

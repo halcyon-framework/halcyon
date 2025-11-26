@@ -366,6 +366,11 @@ pub enum RawInputEvent {
         time: Instant,
         focused: bool,
     },
+    /// RFC-HAL-044: Window resize event for constraint updates
+    Resize {
+        width: f32,
+        height: f32,
+    },
 }
 
 // ============================================================================

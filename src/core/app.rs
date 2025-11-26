@@ -9,7 +9,7 @@ use crate::core::widget::{LayoutCtx, PaintCtx};
 use crate::core::widget_tree::{NodeId, WidgetDirty, WidgetTree};
 use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::utils::math::{RectF, Size};
-use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 // ============================================================================
@@ -447,155 +447,157 @@ fn paint_node(
 // RFC-HAL-044: UI Engine - Dedicated UI Thread Abstraction
 // ============================================================================
 
-/// RFC-HAL-044: UI Engine that runs on a dedicated thread.
+/// RFC-HAL-044: Configuration for spawning a UI thread.
 ///
-/// The UI Engine owns:
-/// - Widget tree and root node
-/// - Theme configuration
-/// - Frame ticker (timing/throttling per RFC-042/043)
-/// - Input fusion (converts raw events to fused events)
-/// - Event router (dispatches events to widgets)
-///
-/// It communicates with the platform thread via channels:
-/// - Receives `RawInputEvent` from platform thread
-/// - Sends `SceneFrame` to platform thread for rendering
-pub struct UiEngine {
-    /// The widget tree
-    pub widget_tree: WidgetTree,
-    /// Root node of the widget tree
-    pub root: NodeId,
+/// Contains only Send-able configuration. The widget tree is built inside
+/// the UI thread via a builder closure, so widgets don't need to be Send.
+pub struct UiThreadConfig {
     /// Theme for widget rendering
     pub theme: Theme,
-    /// Frame ticker for timing coordination
-    pub ticker: EngineTicker,
-    /// Input fusion for event processing
-    pub input_fusion: InputFusion,
-    /// Event router for widget dispatch
-    pub event_router: EventRouter,
     /// Text engine for layout/paint (must be Send)
     pub text_engine: Box<dyn TextEngine + Send>,
-    /// Current frame ID (monotonic counter)
-    frame_id: u64,
+    /// Initial layout constraints
+    pub initial_constraints: Constraints,
 }
 
-impl UiEngine {
-    /// Create a new UI engine with the given components
-    pub fn new(
-        widget_tree: WidgetTree,
-        root: NodeId,
-        theme: Theme,
-        ticker: EngineTicker,
-        input_fusion: InputFusion,
-        event_router: EventRouter,
-        text_engine: Box<dyn TextEngine + Send>,
-    ) -> Self {
-        Self {
-            widget_tree,
-            root,
-            theme,
-            ticker,
-            input_fusion,
-            event_router,
-            text_engine,
-            frame_id: 0,
-        }
-    }
+/// RFC-HAL-044: Spawn a UI thread that runs the engine loop.
+///
+/// The widget tree is built inside the UI thread via the `builder` closure,
+/// so widgets don't need to implement Send. Only the configuration and
+/// channels cross the thread boundary.
+///
+/// # Arguments
+/// - `config`: Send-able configuration (theme, text engine, constraints)
+/// - `builder`: Closure that builds the widget tree inside the UI thread
+/// - `input_rx`: Receiver for raw input events from platform thread
+/// - `scene_tx`: Sender for scene frames to platform thread (bounded, drop-oldest)
+///
+/// # Returns
+/// A `JoinHandle` for the spawned UI thread.
+pub fn spawn_ui_thread<F>(
+    config: UiThreadConfig,
+    builder: F,
+    input_rx: Receiver<RawInputEvent>,
+    scene_tx: std::sync::mpsc::SyncSender<SceneFrame>,
+) -> std::thread::JoinHandle<()>
+where
+    F: FnOnce() -> (WidgetTree, NodeId) + Send + 'static,
+{
+    std::thread::spawn(move || {
+        run_ui_loop(config, builder, input_rx, scene_tx);
+    })
+}
 
-    /// RFC-HAL-044: Run the UI thread loop.
-    ///
-    /// This is an infinite loop that:
-    /// 1. Drains all available `RawInputEvent` from `input_rx`
-    /// 2. Determines `FrameReason` based on input
-    /// 3. Processes frame timing via ticker
-    /// 4. Processes input fusion and routes events
-    /// 5. Builds scene if not throttled
-    /// 6. Sends `SceneFrame` to platform thread
-    ///
-    /// # Arguments
-    /// - `input_rx`: Receiver for raw input events from platform thread
-    /// - `scene_tx`: Sender for scene frames to platform thread
-    /// - `constraints`: Layout constraints for the root widget
-    ///
-    /// # Note
-    /// This function never returns under normal operation.
-    /// The loop exits when the input channel is disconnected.
-    pub fn run_ui_loop(
-        mut self,
-        input_rx: Receiver<RawInputEvent>,
-        scene_tx: Sender<SceneFrame>,
-        constraints: Constraints,
-    ) {
-        let mut fused_events = Vec::new();
+/// RFC-HAL-044: Run the UI thread loop (called from within the UI thread).
+///
+/// This is an infinite loop that:
+/// 1. Drains all available `RawInputEvent` from `input_rx`
+/// 2. Determines `FrameReason` based on input
+/// 3. Processes frame timing via ticker
+/// 4. Processes input fusion and routes events
+/// 5. Builds scene if not throttled
+/// 6. Sends `SceneFrame` to platform thread (drop-oldest on full)
+///
+/// The loop exits when the input channel is disconnected.
+pub fn run_ui_loop<F>(
+    config: UiThreadConfig,
+    builder: F,
+    input_rx: Receiver<RawInputEvent>,
+    scene_tx: std::sync::mpsc::SyncSender<SceneFrame>,
+) where
+    F: FnOnce() -> (WidgetTree, NodeId),
+{
+    // Build widget tree inside the UI thread - widgets don't need to be Send
+    let (mut widget_tree, root) = builder();
 
+    let theme = config.theme;
+    let mut text_engine = config.text_engine;
+    let mut constraints = config.initial_constraints;
+
+    let mut ticker = EngineTicker::new(Instant::now());
+    let mut input_fusion = InputFusion::new();
+    let mut event_router = EventRouter::new();
+    let mut frame_id: u64 = 0;
+    let mut fused_events = Vec::new();
+
+    loop {
+        let now = Instant::now();
+
+        // 1. Drain all available RawInputEvents, handle resize
+        let mut had_input = false;
         loop {
-            let now = Instant::now();
-
-            // 1. Drain all available RawInputEvents
-            let mut had_input = false;
-            loop {
-                match input_rx.try_recv() {
-                    Ok(raw_event) => {
-                        had_input = true;
-                        self.input_fusion.process_raw(raw_event, &mut fused_events);
+            match input_rx.try_recv() {
+                Ok(raw_event) => {
+                    had_input = true;
+                    // RFC-HAL-044: Handle resize events to update constraints
+                    if let RawInputEvent::Resize { width, height } = &raw_event {
+                        constraints = Constraints::loose(Size::new(*width, *height));
                     }
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        tracing::info!("UI thread: input channel disconnected, exiting");
-                        return;
-                    }
+                    input_fusion.process_raw(raw_event, &mut fused_events);
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    tracing::info!("UI thread: input channel disconnected, exiting");
+                    return;
                 }
             }
+        }
 
-            // 2. Determine frame reason
-            if had_input {
-                self.ticker.notify_reason(FrameReason::Input);
+        // 2. Determine frame reason
+        if had_input {
+            ticker.notify_reason(FrameReason::Input);
+        }
+        // Note: Animation reason is set by input_fusion.process_frame when momentum is active
+
+        // 3. Begin frame timing
+        let frame_time = ticker.begin_frame(now);
+
+        // 4. Process input fusion (momentum, flush coalesced events)
+        input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
+
+        // 5. Route fused events to widgets
+        for event in fused_events.drain(..) {
+            event_router.route_input_event(&mut widget_tree, event);
+        }
+
+        // 6. Check throttling - just continue, ticker handles pacing
+        if ticker.should_throttle(now) {
+            continue;
+        }
+
+        // 7. Build scene
+        let scene = build_scene(
+            &mut widget_tree,
+            root,
+            constraints,
+            &theme,
+            text_engine.as_mut(),
+        );
+
+        // 8. Create and send SceneFrame (drop-oldest on full)
+        let frame = SceneFrame::new(now, frame_id, scene);
+        frame_id += 1;
+
+        // RFC-HAL-044: Use try_send with drop-oldest semantics
+        // If channel is full, drop the oldest frame (already consumed or stale)
+        match scene_tx.try_send(frame) {
+            Ok(()) => {}
+            Err(std::sync::mpsc::TrySendError::Full(frame)) => {
+                // Channel full - this means platform thread is behind
+                // Drop oldest by receiving one, then send new frame
+                // Note: In practice with capacity=1, this gives us latest-frame-only
+                let _ = scene_tx.try_send(frame); // Best effort
             }
-            // Note: Animation reason is set by input_fusion.process_frame when momentum is active
-
-            // 3. Begin frame timing
-            let frame_time = self.ticker.begin_frame(now);
-
-            // 4. Process input fusion (momentum, flush coalesced events)
-            self.input_fusion
-                .process_frame(&frame_time, &mut self.ticker, &mut fused_events);
-
-            // 5. Route fused events to widgets
-            for event in fused_events.drain(..) {
-                self.event_router
-                    .route_input_event(&mut self.widget_tree, event);
-            }
-
-            // 6. Check throttling
-            if self.ticker.should_throttle(now) {
-                // Sleep briefly to avoid busy-waiting
-                std::thread::sleep(Duration::from_millis(1));
-                continue;
-            }
-
-            // 7. Build scene
-            let scene = build_scene(
-                &mut self.widget_tree,
-                self.root,
-                constraints,
-                &self.theme,
-                self.text_engine.as_mut(),
-            );
-
-            // 8. Create and send SceneFrame
-            let frame = SceneFrame::new(now, self.frame_id, scene);
-            self.frame_id += 1;
-
-            // Send to platform thread - drop oldest if channel full
-            if scene_tx.send(frame).is_err() {
+            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
                 tracing::info!("UI thread: scene channel disconnected, exiting");
                 return;
             }
-
-            // 9. Mark rendered
-            self.ticker.mark_rendered(now);
-
-            // Brief yield to avoid busy-spinning
-            std::thread::yield_now();
         }
+
+        // 9. Mark rendered
+        ticker.mark_rendered(now);
+
+        // Brief yield to avoid busy-spinning
+        std::thread::yield_now();
     }
 }

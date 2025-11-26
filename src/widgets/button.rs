@@ -17,14 +17,12 @@ pub enum ButtonState {
 }
 
 /// Interactive button widget with state machine
-///
-/// RFC-HAL-044: Callbacks must be Send to allow the widget tree to be owned by the UI thread.
 pub struct Button {
     id: WidgetId,
     pub child: NodeId,
     pub padding: Padding,
     pub state: ButtonState,
-    pub on_click: Option<Box<dyn FnMut() + Send>>,
+    pub on_click: Option<Box<dyn FnMut()>>,
     // Internal state for hit-testing
     bounds: Size,
 }
@@ -46,13 +44,9 @@ impl Button {
         self
     }
 
-    /// Set a callback to be called when the button is clicked.
-    ///
-    /// RFC-HAL-044: The callback must be Send to allow the widget tree to be
-    /// owned by the UI thread.
     pub fn on_click<F>(mut self, callback: F) -> Self
     where
-        F: FnMut() + Send + 'static,
+        F: FnMut() + 'static,
     {
         self.on_click = Some(Box::new(callback));
         self
