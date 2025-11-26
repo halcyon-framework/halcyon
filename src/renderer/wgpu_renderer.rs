@@ -831,8 +831,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 // PHASE 1: Shape text using glyphon (using text_engine's font_system)
                 // Collect glyph info into a Vec to avoid borrow conflicts during rasterization
                 let physical_font_size = text_node.font_size * self.scale_factor;
+                let physical_line_height = physical_font_size * 1.25; // Fix 5: correct line height
                 let phys_w = self.width as f32 * self.scale_factor;
                 let phys_h = self.height as f32 * self.scale_factor;
+
+                // Fix 3, 6: Text origin in PHYSICAL pixels - NO SNAPPING
+                let text_origin_x_phys = text_node.position.x * self.scale_factor;
+                let text_origin_y_phys = text_node.position.y * self.scale_factor;
 
                 // Temporary struct to hold glyph info from shaping
                 struct ShapedGlyph {
@@ -842,38 +847,40 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     y: f32,
                 }
 
+                // Fix 7: Use for_each to preserve glyph order (ligatures)
                 let shaped_glyphs: Vec<ShapedGlyph> = {
                     let font_system = self.text_engine.font_system_mut();
                     let mut buffer = Buffer::new(
                         font_system,
-                        Metrics::new(physical_font_size, physical_font_size),
+                        Metrics::new(physical_font_size, physical_line_height),
                     );
 
                     buffer.set_size(font_system, Some(phys_w), Some(phys_h));
 
+                    // Fix 11: Use Family::SansSerif directly (let glyphon resolve)
                     let attrs = Attrs::new().family(Family::SansSerif);
                     buffer.set_text(font_system, &text_node.text, &attrs, Shaping::Advanced);
                     buffer.shape_until_scroll(font_system, false);
 
-                    // Collect all glyph info - using EXACT glyph_id and font_id from glyphon
-                    buffer
-                        .layout_runs()
-                        .flat_map(|run| run.glyphs.iter())
-                        .map(|glyph| {
+                    // Fix 7: Collect glyphs preserving order with for_each
+                    let mut glyphs = Vec::new();
+                    buffer.layout_runs().for_each(|run| {
+                        for glyph in run.glyphs.iter() {
                             // DEBUG TRACE A: Text shaping step
                             #[cfg(debug_assertions)]
                             println!(
                                 "SHAPE: glyphon_id={} font_id={:?}",
                                 glyph.glyph_id, glyph.font_id
                             );
-                            ShapedGlyph {
+                            glyphs.push(ShapedGlyph {
                                 glyph_id: glyph.glyph_id as u32,
                                 font_id: glyph.font_id,
                                 x: glyph.x,
                                 y: glyph.y,
-                            }
-                        })
-                        .collect()
+                            });
+                        }
+                    });
+                    glyphs
                 };
                 // Buffer dropped here, font_system borrow released
 
@@ -950,26 +957,33 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                         continue;
                     }
 
-                    // Compute glyph position in logical pixels
-                    // glyph.x/y are in physical pixels, convert back to logical
-                    let glyph_x = text_node.position.x + shaped.x / self.scale_factor;
-                    let glyph_y = text_node.position.y + shaped.y / self.scale_factor;
+                    // Fix 4-6: Compute glyph position in PHYSICAL pixels
+                    // shaped.x/y are in physical pixels from glyphon layout
+                    // text_origin_x/y_phys is our text origin (NO SNAPPING)
+                    let physical_font_size = text_node.font_size * self.scale_factor;
+                    let glyph_origin_x_phys = text_origin_x_phys + shaped.x;
+                    let glyph_origin_y_phys = text_origin_y_phys + shaped.y + physical_font_size;
 
-                    // Apply bearing offsets (in physical pixels, convert to logical)
-                    // bearing_x: offset from pen to left edge (negative = left of pen)
-                    // bearing_y: offset from pen to top edge (negative = above baseline)
-                    // In screen coords (Y down), we ADD bearing_y to move the bitmap
-                    // to the correct position relative to baseline
-                    let pos_x = glyph_x + atlas_entry.bearing_x / self.scale_factor;
-                    let pos_y = glyph_y + atlas_entry.bearing_y / self.scale_factor;
+                    // Apply bearing offsets (already in physical pixels from atlas)
+                    // bearing_x: offset from pen to left edge of bitmap
+                    // Fix 2: bearing_y MUST BE NEGATED - swash placement.top is positive up
+                    let bitmap_x_phys = glyph_origin_x_phys + atlas_entry.bearing_x;
+                    let bitmap_y_phys = glyph_origin_y_phys - atlas_entry.bearing_y;
 
-                    // Glyph size in logical pixels
-                    let glyph_w = atlas_entry.size.width / self.scale_factor;
-                    let glyph_h = atlas_entry.size.height / self.scale_factor;
+                    // Convert to logical pixels for quad rect (divide by scale_factor ONCE at end)
+                    let pos_x_logical = bitmap_x_phys / self.scale_factor;
+                    let pos_y_logical = bitmap_y_phys / self.scale_factor;
+                    let glyph_w_logical = atlas_entry.size.width / self.scale_factor;
+                    let glyph_h_logical = atlas_entry.size.height / self.scale_factor;
 
                     // Create text quad
                     text_quads.push(TextQuad {
-                        pos: RectF::new(pos_x, pos_y, glyph_w, glyph_h),
+                        pos: RectF::new(
+                            pos_x_logical,
+                            pos_y_logical,
+                            glyph_w_logical,
+                            glyph_h_logical,
+                        ),
                         uv: atlas_entry.uv_rect,
                         color: text_node.color,
                     });
@@ -998,11 +1012,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let mut indices = Vec::with_capacity(text_quads.len() * 6);
 
         for quad in text_quads {
-            // Snap Y position to pixel center for sharper text rendering
-            let mut rect = quad.pos;
-            rect.y = rect.y.floor() + 0.5;
-
-            let (x0, y0, x1, y1) = self.rect_to_ndc(&rect);
+            // Fix 3: NO snapping anywhere - positions come from collect_text_quads unsnapped
+            let (x0, y0, x1, y1) = self.rect_to_ndc(&quad.pos);
             let base = vertices.len() as u16;
             let color_array = [quad.color.r, quad.color.g, quad.color.b, quad.color.a];
 

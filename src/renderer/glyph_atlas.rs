@@ -63,6 +63,12 @@ pub struct GlyphMetrics {
     pub width: u32,
     /// Height of the glyph bitmap in pixels
     pub height: u32,
+    /// Font ascender (reserved for future use)
+    pub ascender: f32,
+    /// Font descender (reserved for future use)
+    pub descender: f32,
+    /// Line height (reserved for future use)
+    pub line_height: f32,
 }
 
 // ============================================================================
@@ -82,6 +88,12 @@ pub struct AtlasEntry {
     pub bearing_y: f32,
     /// Size of the glyph in pixels
     pub size: Size,
+    /// Font ascender (reserved for future use)
+    pub ascender: f32,
+    /// Font descender (reserved for future use)
+    pub descender: f32,
+    /// Line height (reserved for future use)
+    pub line_height: f32,
 }
 
 // ============================================================================
@@ -424,6 +436,9 @@ impl GlyphAtlas {
             bearing_x: metrics.bearing_x,
             bearing_y: metrics.bearing_y,
             size: Size::new(w as f32, h as f32),
+            ascender: metrics.ascender,
+            descender: metrics.descender,
+            line_height: metrics.line_height,
         };
 
         self.entries.insert(key, entry);

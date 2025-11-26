@@ -214,14 +214,13 @@ impl GlyphonTextEngine {
             }
         };
 
-        // Apply gamma correction for better edge smoothing
-        // gamma > 1.0 = thinner/crisper strokes, gamma < 1.0 = fatter/softer strokes
-        let gamma: f32 = 1.2;
-        for px in &mut bitmap {
-            let a = *px as f32 / 255.0;
-            let a = a.powf(gamma);
-            *px = (a * 255.0).clamp(0.0, 255.0) as u8;
-        }
+        // Gamma correction disabled for debugging
+        // for px in &mut bitmap {
+        //     let a = *px as f32 / 255.0;
+        //     let a = a.powf(1.2);
+        //     *px = (a * 255.0).clamp(0.0, 255.0) as u8;
+        // }
+        let _ = &mut bitmap; // suppress unused warning
 
         // Get advance from font metrics
         let advance = if let Some(ref font_data) = self.font_data {
@@ -239,12 +238,39 @@ impl GlyphonTextEngine {
             physical_size * 0.5
         };
 
+        // Extract font metrics for future use
+        let (ascender, descender, line_height_val) = if let Some(ref font_data) = self.font_data {
+            if let Ok(face) = ttf_parser::Face::parse(font_data, 0) {
+                let units_per_em = face.units_per_em() as f32;
+                let scale = physical_size / units_per_em;
+                let asc = face.ascender() as f32 * scale;
+                let desc = face.descender() as f32 * scale; // negative value
+                let gap = face.line_gap() as f32 * scale;
+                (asc, desc, asc - desc + gap)
+            } else {
+                (
+                    physical_size * 0.8,
+                    physical_size * -0.2,
+                    physical_size * 1.25,
+                )
+            }
+        } else {
+            (
+                physical_size * 0.8,
+                physical_size * -0.2,
+                physical_size * 1.25,
+            )
+        };
+
         let metrics = GlyphMetrics {
             advance,
             bearing_x: image.placement.left as f32,
             bearing_y: image.placement.top as f32,
             width,
             height,
+            ascender,
+            descender,
+            line_height: line_height_val,
         };
 
         Some((bitmap, metrics))
@@ -259,11 +285,10 @@ impl GlyphonTextEngine {
             return (entry.run.clone(), entry.metrics);
         }
 
-        // Get real font metrics
-        let font_metrics = self.get_font_metrics(font_size);
-        let line_height = font_metrics.line_height;
+        // Use glyphon's default line height (font_size * 1.25 as temporary fallback)
+        let line_height = font_size * 1.25;
 
-        // Create buffer and shape
+        // Create buffer and shape using Family::SansSerif (let glyphon resolve font)
         let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_size, line_height));
         let attrs = Attrs::new().family(Family::SansSerif);
         buffer.set_text(&mut self.font_system, text, &attrs, Shaping::Advanced);
@@ -301,6 +326,14 @@ impl GlyphonTextEngine {
             height: total_height,
             text: text.to_string(),
             font_size,
+        };
+
+        // Use simple fallback metrics (glyphon handles actual baseline positioning)
+        let font_metrics = TextMetrics {
+            ascent: font_size * 0.8,
+            descent: font_size * 0.2,
+            line_gap: font_size * 0.05,
+            line_height,
         };
 
         // Cache the result
