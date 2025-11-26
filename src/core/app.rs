@@ -510,7 +510,7 @@ pub fn run_ui_loop<F>(
     // Build widget tree inside the UI thread - widgets don't need to be Send
     let (mut widget_tree, root) = builder();
 
-    let theme = config.theme;
+    let theme = config.theme.clone();
     let mut text_engine = config.text_engine;
     let mut constraints = config.initial_constraints;
 
@@ -578,15 +578,15 @@ pub fn run_ui_loop<F>(
         let frame = SceneFrame::new(now, frame_id, scene);
         frame_id += 1;
 
-        // RFC-HAL-044: Use try_send with drop-oldest semantics
-        // If channel is full, drop the oldest frame (already consumed or stale)
+        // RFC-HAL-044: Send frame with bounded channel semantics
+        // With sync_channel, try_send fails immediately if full rather than blocking.
+        // If full, we drop the current frame - platform thread drains and keeps newest anyway.
         match scene_tx.try_send(frame) {
             Ok(()) => {}
-            Err(std::sync::mpsc::TrySendError::Full(frame)) => {
-                // Channel full - this means platform thread is behind
-                // Drop oldest by receiving one, then send new frame
-                // Note: In practice with capacity=1, this gives us latest-frame-only
-                let _ = scene_tx.try_send(frame); // Best effort
+            Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                // Channel full - platform thread is behind, frame dropped
+                // Platform drains all frames and keeps most recent, so this is fine
+                tracing::trace!("Scene channel full, frame {} dropped", frame_id - 1);
             }
             Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
                 tracing::info!("UI thread: scene channel disconnected, exiting");
