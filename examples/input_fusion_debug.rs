@@ -1,7 +1,7 @@
 // RFC-HAL-033: Input Fusion Debug Example
 // Logs all FusedInputEvent values to stdout for debugging
 
-use halcyon::core::app::{EngineTicker, run_single_frame};
+use halcyon::core::app::{EngineTicker, FrameReason, run_single_frame};
 use halcyon::core::event::{FusedInputEvent, Modifiers};
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::input_fusion::InputFusion;
@@ -124,6 +124,7 @@ fn main() {
                         }
                         WinitWindowEvent::Resized(size) => {
                             renderer.resize(size.width, size.height);
+                            ticker.notify_reason(FrameReason::Forced); // Resize always forces a frame
                             window.request_redraw();
                         }
                         WinitWindowEvent::RedrawRequested => {
@@ -137,6 +138,11 @@ fn main() {
                                 event_router.route_input_event(&mut widget_tree, fused);
                             }
 
+                            // RFC-HAL-043 Phase 4: Skip render when throttled (idle + interval not met)
+                            if ticker.should_throttle(frame_time.now) {
+                                return;
+                            }
+
                             // RFC-HAL-042 Phase-2: Canonical layout + paint + render
                             run_single_frame(
                                 &mut widget_tree,
@@ -145,6 +151,9 @@ fn main() {
                                 &theme,
                                 &mut renderer,
                             );
+
+                            // RFC-HAL-043: Mark that we actually rendered
+                            ticker.mark_rendered(frame_time.now);
                         }
                         _ => {}
                     }

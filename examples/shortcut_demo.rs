@@ -1,7 +1,7 @@
 // RFC-HAL-033: Shortcut Demo Example
 // Demonstrates keyboard shortcut registration and detection
 
-use halcyon::core::app::{EngineTicker, run_single_frame};
+use halcyon::core::app::{EngineTicker, FrameReason, run_single_frame};
 use halcyon::core::event::{FusedInputEvent, KeyCode, Modifiers, ShortcutScope};
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::input_fusion::{InputFusion, KeyChord};
@@ -180,6 +180,7 @@ fn main() {
                         }
                         WinitWindowEvent::Resized(size) => {
                             renderer.resize(size.width, size.height);
+                            ticker.notify_reason(FrameReason::Forced); // Resize always forces a frame
                             window.request_redraw();
                         }
                         WinitWindowEvent::RedrawRequested => {
@@ -192,8 +193,16 @@ fn main() {
                                 event_router.route_input_event(&mut widget_tree, fused);
                             }
 
+                            // RFC-HAL-043 Phase 4: Skip render when throttled (idle + interval not met)
+                            if ticker.should_throttle(frame_time.now) {
+                                return;
+                            }
+
                             // RFC-HAL-042 Phase-2: Canonical layout + paint + render
                             run_single_frame(&mut widget_tree, root, constraints, &theme, &mut renderer);
+
+                            // RFC-HAL-043: Mark that we actually rendered
+                            ticker.mark_rendered(frame_time.now);
                         }
                         _ => {}
                     }

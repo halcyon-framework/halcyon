@@ -23,9 +23,11 @@ pub enum FrameReason {
     Animation,
     /// Frame triggered by a timer expiration
     Timer,
-    /// Frame triggered unconditionally (default, startup, resize, etc.)
-    #[default]
+    /// Frame explicitly forced (startup, resize, window redraw) - MUST render
     Forced,
+    /// Default platform tick with no specific event - can lead to idle after 2 frames
+    #[default]
+    Tick,
 }
 
 /// RFC-HAL-043 Phase 2: Engine activity state for idle detection.
@@ -76,6 +78,7 @@ pub struct EngineTicker {
 
 impl EngineTicker {
     /// Create a new ticker with the given start time.
+    /// Note: last_render_time is initialized in the past so the first frame always renders.
     pub fn new(start: Instant) -> Self {
         Self {
             last_frame_time: start,
@@ -83,24 +86,25 @@ impl EngineTicker {
             pending_reason: FrameReason::Forced,
             last_frame_reason: FrameReason::Forced,
             activity: EngineActivity::Active, // Start active, settle to idle if no work
-            last_render_time: start,
+            last_render_time: start - IDLE_FRAME_INTERVAL, // Ensure first frame renders
         }
     }
 
     /// RFC-HAL-043: Notify the ticker of why the next frame should run.
     /// Sets the reason that will be attached to the next FrameTime.
     /// Multiple calls before begin_frame() will overwrite; last reason wins.
-    /// RFC-HAL-043 Phase 2: Non-Forced reasons immediately mark engine as Active.
+    /// RFC-HAL-043 Phase 2: Non-Tick reasons immediately mark engine as Active.
     pub fn notify_reason(&mut self, reason: FrameReason) {
         self.pending_reason = reason;
-        // Any explicit reason (Input/Animation/Timer) marks us active
-        if reason != FrameReason::Forced {
+        // Any explicit reason (Input/Animation/Timer/Forced) marks us active
+        // Only Tick (default platform tick) can lead to idle
+        if reason != FrameReason::Tick {
             self.activity = EngineActivity::Active;
         }
     }
 
     /// RFC-HAL-043 Phase 2: Returns true if the engine is currently idle.
-    /// Idle means consecutive Forced frames with no input/animation/timer activity.
+    /// Idle means consecutive Tick frames with no input/animation/timer/forced activity.
     pub fn is_idle(&self) -> bool {
         self.activity == EngineActivity::Idle
     }
@@ -119,49 +123,47 @@ impl EngineTicker {
             return false;
         }
         // When idle, render only if enough time has passed since last render
-        if now.duration_since(self.last_render_time) >= IDLE_FRAME_INTERVAL {
-            return false;
-        }
-        // Idle and interval not met: throttle
-        true
+        now.duration_since(self.last_render_time) < IDLE_FRAME_INTERVAL
     }
 
     /// Begin a new frame. Returns timing info for all subsystems.
     /// Call this once at the start of each frame.
-    /// RFC-HAL-043: Includes the pending reason and resets it to Forced.
-    /// RFC-HAL-043 Phase 2: Updates activity state based on Forced→Forced detection.
-    /// RFC-HAL-043 Phase 3: Updates last_render_time when not throttled.
+    /// RFC-HAL-043: Includes the pending reason and resets it to Tick.
+    /// RFC-HAL-043 Phase 2: Updates activity state based on Tick→Tick detection.
+    /// NOTE: Does NOT update last_render_time; caller must call mark_rendered().
     pub fn begin_frame(&mut self, now: Instant) -> FrameTime {
         let dt = now.saturating_duration_since(self.last_frame_time);
         self.last_frame_time = now;
-        let frame_index = self.frame_index;
-        self.frame_index += 1;
+        let prev_index = self.frame_index;
+        self.frame_index = prev_index + 1;
         let reason = self.pending_reason;
 
         // RFC-HAL-043 Phase 2: Update activity state
-        // Idle only when both current and previous frame were Forced (no real work)
-        if reason == FrameReason::Forced && self.last_frame_reason == FrameReason::Forced {
+        // Idle ONLY after two consecutive Tick frames (no input/animation/timer/forced)
+        // Forced (resize/startup) ALWAYS keeps engine Active
+        if reason == FrameReason::Tick && self.last_frame_reason == FrameReason::Tick {
             self.activity = EngineActivity::Idle;
         } else {
             self.activity = EngineActivity::Active;
         }
 
-        // RFC-HAL-043 Phase 3: Update render timestamp when not throttled
-        // Must check AFTER activity is updated so should_throttle sees correct state
-        if !self.should_throttle(now) {
-            self.last_render_time = now;
-        }
-
         // Store this frame's reason for next frame's comparison
         self.last_frame_reason = reason;
-        self.pending_reason = FrameReason::Forced;
+        // Reset to Tick (default) - only explicit notify_reason() calls change this
+        self.pending_reason = FrameReason::Tick;
 
         FrameTime {
             now,
             dt,
-            frame_index,
+            frame_index: prev_index,
             reason,
         }
+    }
+
+    /// RFC-HAL-043 Phase 3: Must be called after a successful render.
+    /// Updates last_render_time for throttling decisions.
+    pub fn mark_rendered(&mut self, now: Instant) {
+        self.last_render_time = now;
     }
 }
 

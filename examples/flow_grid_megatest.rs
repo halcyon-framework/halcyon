@@ -1,7 +1,7 @@
 // FlowGrid Megatest - Multiple constraint behaviors demonstration
 // Tests various FlowGrid and Container constraint combinations
 
-use halcyon::core::app::{EngineTicker, run_single_frame};
+use halcyon::core::app::{EngineTicker, FrameReason, run_single_frame};
 use halcyon::core::event::Modifiers;
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::input_fusion::InputFusion;
@@ -131,6 +131,7 @@ fn main() {
                         }
                         WinitWindowEvent::Resized(size) => {
                             renderer.resize(size.width, size.height);
+                            ticker.notify_reason(FrameReason::Forced); // Resize always forces a frame
 
                             // Recompute logical constraints from new physical size
                             let scale = renderer.scale_factor();
@@ -167,6 +168,11 @@ fn main() {
                                 event_router.route_input_event(&mut widget_tree, fused);
                             }
 
+                            // RFC-HAL-043 Phase 4: Skip render when throttled (idle + interval not met)
+                            if ticker.should_throttle(frame_time.now) {
+                                return;
+                            }
+
                             // RFC-HAL-042 Phase-2: Canonical layout + paint + render
                             run_single_frame(
                                 &mut widget_tree,
@@ -175,6 +181,9 @@ fn main() {
                                 &theme,
                                 &mut renderer,
                             );
+
+                            // RFC-HAL-043: Mark that we actually rendered
+                            ticker.mark_rendered(frame_time.now);
                         }
                         _ => {}
                     }

@@ -1,7 +1,7 @@
 // FlowGrid Legends - Demonstrates fieldset-style Legend widget
 // Tests Legend widgets containing FlowGrids and nested Legends
 
-use halcyon::core::app::{EngineTicker, run_single_frame};
+use halcyon::core::app::{EngineTicker, FrameReason, run_single_frame};
 use halcyon::core::event::Modifiers;
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::input_fusion::InputFusion;
@@ -126,6 +126,7 @@ fn main() {
                         }
                         WinitWindowEvent::Resized(size) => {
                             renderer.resize(size.width, size.height);
+                            ticker.notify_reason(FrameReason::Forced); // Resize always forces a frame
 
                             let scale = renderer.scale_factor();
                             let logical_w = size.width as f32 / scale;
@@ -159,6 +160,11 @@ fn main() {
                                 event_router.route_input_event(&mut widget_tree, fused);
                             }
 
+                            // RFC-HAL-043 Phase 4: Skip render when throttled (idle + interval not met)
+                            if ticker.should_throttle(frame_time.now) {
+                                return;
+                            }
+
                             // RFC-HAL-042 Phase-2: Canonical layout + paint + render
                             run_single_frame(
                                 &mut widget_tree,
@@ -167,6 +173,9 @@ fn main() {
                                 &theme,
                                 &mut renderer,
                             );
+
+                            // RFC-HAL-043: Mark that we actually rendered
+                            ticker.mark_rendered(frame_time.now);
                         }
                         _ => {}
                     }
