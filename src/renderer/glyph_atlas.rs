@@ -9,6 +9,13 @@ use std::collections::HashMap;
 /// wgpu requires bytes_per_row to be a multiple of 256 for texture uploads.
 const WGPU_COPY_BYTES_PER_ROW_ALIGNMENT: u32 = 256;
 
+// Atlas padding constants - add transparent pixels around glyph bitmaps
+// to prevent bottom cut-off and texture bleeding.
+const ATLAS_PAD_LEFT: u32 = 1;
+const ATLAS_PAD_RIGHT: u32 = 1;
+const ATLAS_PAD_TOP: u32 = 1;
+const ATLAS_PAD_BOTTOM: u32 = 2; // extra descender headroom
+
 /// Align a value to the next multiple of 256.
 #[inline]
 fn align_to_copy_row(x: u32) -> u32 {
@@ -350,11 +357,16 @@ impl GlyphAtlas {
             return Some(*entry);
         }
 
-        let w = metrics.width;
-        let h = metrics.height;
+        // Source bitmap dimensions (from rasterization)
+        let src_w = metrics.width;
+        let src_h = metrics.height;
 
-        // Try to allocate space
-        let (x, y) = match self.packer.alloc(w, h) {
+        // Padded dimensions for atlas allocation
+        let dst_w = src_w + ATLAS_PAD_LEFT + ATLAS_PAD_RIGHT;
+        let dst_h = src_h + ATLAS_PAD_TOP + ATLAS_PAD_BOTTOM;
+
+        // Try to allocate space using padded dimensions
+        let (x, y) = match self.packer.alloc(dst_w, dst_h) {
             Some(pos) => pos,
             None => {
                 // Try to grow the atlas
@@ -363,22 +375,26 @@ impl GlyphAtlas {
                     return None;
                 }
                 // Try allocation again
-                self.packer.alloc(w, h)?
+                self.packer.alloc(dst_w, dst_h)?
             }
         };
 
-        // Upload bitmap to GPU
-        if w > 0 && h > 0 {
+        // Upload bitmap to GPU with padding offset
+        if src_w > 0 && src_h > 0 {
             // GPU row pitch must be 256-byte aligned for write_texture
-            let row_pitch = align_to_copy_row(w);
-            let mut padded = vec![0u8; (row_pitch * h) as usize];
+            let row_pitch = align_to_copy_row(dst_w);
+            let mut padded_buf = vec![0u8; (row_pitch * dst_h) as usize];
 
-            for row in 0..h {
-                let src_start = (row * w) as usize;
-                let src_end = src_start + w as usize;
-                let dst_start = (row * row_pitch) as usize;
+            // Copy source bitmap into padded buffer at (ATLAS_PAD_LEFT, ATLAS_PAD_TOP)
+            for row in 0..src_h {
+                let src_start = (row * src_w) as usize;
+                let src_end = src_start + src_w as usize;
+                // Destination row in padded buffer (offset by ATLAS_PAD_TOP rows)
+                let dst_row = row + ATLAS_PAD_TOP;
+                // Destination column offset by ATLAS_PAD_LEFT
+                let dst_start = (dst_row * row_pitch + ATLAS_PAD_LEFT) as usize;
                 if src_end <= bitmap.len() {
-                    padded[dst_start..dst_start + w as usize]
+                    padded_buf[dst_start..dst_start + src_w as usize]
                         .copy_from_slice(&bitmap[src_start..src_end]);
                 }
             }
@@ -390,34 +406,41 @@ impl GlyphAtlas {
                     origin: wgpu::Origin3d { x, y, z: 0 },
                     aspect: wgpu::TextureAspect::All,
                 },
-                &padded,
+                &padded_buf,
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(row_pitch),
-                    rows_per_image: Some(h),
+                    rows_per_image: Some(dst_h),
                 },
                 wgpu::Extent3d {
-                    width: w,
-                    height: h,
+                    width: dst_w,
+                    height: dst_h,
                     depth_or_array_layers: 1,
                 },
             );
 
-            // Store in CPU data for potential repacking (use real w, not row_pitch)
-            for row in 0..h {
-                let src_start = (row * w) as usize;
-                let src_end = src_start + w as usize;
-                let dst_start = ((y + row) * self.width + x) as usize;
-                if src_end <= bitmap.len() && dst_start + w as usize <= self.cpu_data.len() {
-                    self.cpu_data[dst_start..dst_start + w as usize]
-                        .copy_from_slice(&bitmap[src_start..src_end]);
+            // Store in CPU data for potential repacking
+            // Store the full padded rectangle (including padding pixels as zeros)
+            for row in 0..dst_h {
+                let dst_atlas_start = ((y + row) * self.width + x) as usize;
+                if dst_atlas_start + dst_w as usize <= self.cpu_data.len() {
+                    // For rows within the source bitmap area, copy from padded_buf
+                    // For padding rows, they're already zero
+                    let src_buf_start = (row * row_pitch) as usize;
+                    // Copy only dst_w pixels (not the full row_pitch)
+                    for col in 0..dst_w {
+                        self.cpu_data[dst_atlas_start + col as usize] =
+                            padded_buf[src_buf_start + col as usize];
+                    }
                 }
             }
 
-            self.glyph_locations.push((key, x, y, w, h));
+            // Store padded dimensions in glyph_locations for repacking
+            self.glyph_locations.push((key, x, y, dst_w, dst_h));
         }
 
         // Compute UV coordinates (normalized 0..1)
+        // UV rect covers the full padded rectangle
         // Shrink UVs inward by half a texel to prevent bleeding from neighbor pixels
         let inset_px = 0.5_f32;
         let tex_w = self.width as f32;
@@ -425,17 +448,20 @@ impl GlyphAtlas {
 
         let u0 = (x as f32 + inset_px) / tex_w;
         let v0 = (y as f32 + inset_px) / tex_h;
-        let u1 = (x as f32 + w as f32 - inset_px) / tex_w;
-        let v1 = (y as f32 + h as f32 - inset_px) / tex_h;
+        let u1 = (x as f32 + dst_w as f32 - inset_px) / tex_w;
+        let v1 = (y as f32 + dst_h as f32 - inset_px) / tex_h;
 
         let uv_rect = RectF::new(u0, v0, u1 - u0, v1 - v0);
 
+        // AtlasEntry.size is the PADDED size (so quad covers full padded area)
+        // bearing_x and bearing_y remain unchanged - they describe offset from pen
+        // to the real glyph bitmap, which now sits at (PAD_LEFT, PAD_TOP) within the padded rect
         let entry = AtlasEntry {
             uv_rect,
             advance: metrics.advance,
             bearing_x: metrics.bearing_x,
             bearing_y: metrics.bearing_y,
-            size: Size::new(w as f32, h as f32),
+            size: Size::new(dst_w as f32, dst_h as f32),
             ascender: metrics.ascender,
             descender: metrics.descender,
             line_height: metrics.line_height,
