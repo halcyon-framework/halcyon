@@ -1,10 +1,11 @@
 use crate::core::scene::{Color, SceneGraph, SceneNode, TextQuad};
-use crate::platform::text_engine_glyphon::GlyphonTextEngine;
+use crate::platform::backend_text_engine::BackendTextEngine;
+use crate::platform::native_font_backend::NativeFontBackend;
+use crate::platform::native_font_backend_glyphon::GlyphonBackend;
 use crate::renderer::batcher::{Batcher, FrameBatches, PipelineId, PrimitiveData};
-use crate::renderer::glyph_atlas::{GlyphAtlas, GlyphKey};
+use crate::renderer::glyph_atlas::GlyphAtlas;
 use crate::utils::math::RectF;
 use bytemuck::{Pod, Zeroable};
-use glyphon::{Attrs, Buffer, Family, Metrics, Shaping};
 use std::sync::Arc;
 
 /// Vertex for rectangle rendering
@@ -104,7 +105,7 @@ pub struct WgpuRenderer {
     surface: wgpu::Surface<'static>,
     surface_config: wgpu::SurfaceConfiguration,
     rect_pipeline: wgpu::RenderPipeline,
-    text_engine: GlyphonTextEngine,
+    text_engine: BackendTextEngine<GlyphonBackend>,
     width: u32,
     height: u32,
     physical_width: u32,
@@ -214,7 +215,9 @@ impl WgpuRenderer {
         let text_bind_group =
             Self::create_text_bind_group(&device, &text_bind_group_layout, &glyph_atlas);
 
-        let text_engine = GlyphonTextEngine::new();
+        let glyphon_backend = GlyphonBackend::new();
+        let mut text_engine = BackendTextEngine::new(glyphon_backend);
+        text_engine.set_scale(scale_factor);
 
         Self {
             device,
@@ -634,7 +637,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     self.add_rect(rect, color, &mut vertices, &mut indices);
                 }
                 PrimitiveData::Text { .. } => {
-                    // Text is handled entirely by glyphon.
+                    // Text is handled by NativeFontBackend via collect_text_quads.
                 }
                 PrimitiveData::Image { .. } => {
                     // Image rendering will be wired once image pipelines land.
@@ -828,102 +831,48 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     ) {
         match node {
             SceneNode::Text(text_node) => {
-                // PHASE 1: Shape text using glyphon (using text_engine's font_system)
-                // Collect glyph info into a Vec to avoid borrow conflicts during rasterization
-                let physical_font_size = text_node.font_size * self.scale_factor;
-                let physical_line_height = physical_font_size * 1.25; // Fix 5: correct line height
-                let phys_w = self.width as f32 * self.scale_factor;
-                let phys_h = self.height as f32 * self.scale_factor;
-
-                // Fix 3, 6: Text origin in PHYSICAL pixels - NO SNAPPING
+                // PHASE 1: Shape text using NativeFontBackend
+                // Text origin in PHYSICAL pixels - NO SNAPPING
                 let text_origin_x_phys = text_node.position.x * self.scale_factor;
                 let text_origin_y_phys = text_node.position.y * self.scale_factor;
+                let physical_font_size = text_node.font_size * self.scale_factor;
 
-                // Temporary struct to hold glyph info from shaping
-                struct ShapedGlyph {
-                    glyph_id: u32,
-                    font_id: glyphon::fontdb::ID,
-                    x: f32,
-                    y: f32,
-                }
-
-                // Fix 7: Use for_each to preserve glyph order (ligatures)
-                let shaped_glyphs: Vec<ShapedGlyph> = {
-                    let font_system = self.text_engine.font_system_mut();
-                    let mut buffer = Buffer::new(
-                        font_system,
-                        Metrics::new(physical_font_size, physical_line_height),
-                    );
-
-                    buffer.set_size(font_system, Some(phys_w), Some(phys_h));
-
-                    // Use Inter font for consistent rendering
-                    let attrs = Attrs::new().family(Family::Name("Inter"));
-                    buffer.set_text(font_system, &text_node.text, &attrs, Shaping::Advanced);
-                    buffer.shape_until_scroll(font_system, false);
-
-                    // Fix 7: Collect glyphs preserving order with for_each
-                    let mut glyphs = Vec::new();
-                    buffer.layout_runs().for_each(|run| {
-                        for glyph in run.glyphs.iter() {
-                            // DEBUG TRACE A: Text shaping step
-                            #[cfg(debug_assertions)]
-                            println!(
-                                "SHAPE: glyphon_id={} font_id={:?}",
-                                glyph.glyph_id, glyph.font_id
-                            );
-                            glyphs.push(ShapedGlyph {
-                                glyph_id: glyph.glyph_id as u32,
-                                font_id: glyph.font_id,
-                                x: glyph.x,
-                                y: glyph.y,
-                            });
-                        }
-                    });
-                    glyphs
-                };
-                // Buffer dropped here, font_system borrow released
+                // Shape via backend - returns Vec<ShapedGlyph> with GlyphKey already set
+                let (shaped_glyphs, _metrics) = self.text_engine.backend_mut().shape_text(
+                    &text_node.text,
+                    text_node.font_size,
+                    self.scale_factor,
+                );
 
                 // PHASE 2: Process each glyph (rasterize if needed, build quads)
                 for shaped in shaped_glyphs {
-                    // Build glyph key using font_id from glyphon shaping
-                    // Convert fontdb::ID to u64 for the key
-                    // fontdb::ID is 64 bits, transmute directly
-                    let font_id_u64 =
-                        unsafe { std::mem::transmute::<glyphon::fontdb::ID, u64>(shaped.font_id) };
-                    let key = GlyphKey::new(
-                        font_id_u64,
-                        text_node.font_size,
-                        shaped.glyph_id,
-                        self.scale_factor,
-                    );
+                    let key = shaped.key;
 
                     // Check atlas cache first
-                    // DEBUG TRACE C: Atlas lookup
-                    let atlas_hit = self.glyph_atlas.get(&key).is_some();
                     #[cfg(debug_assertions)]
-                    println!(
-                        "ATLAS: lookup glyph_id={} font_id={} -> hit={}",
-                        shaped.glyph_id, font_id_u64, atlas_hit
-                    );
+                    {
+                        let atlas_hit = self.glyph_atlas.get(&key).is_some();
+                        println!(
+                            "ATLAS: lookup glyph_id={} font_id={} -> hit={}",
+                            key.glyph_id, key.font_id, atlas_hit
+                        );
+                    }
 
                     let atlas_entry = if let Some(entry) = self.glyph_atlas.get(&key) {
                         entry
                     } else {
-                        // DEBUG TRACE B: Rasterization path
+                        // Rasterize glyph via backend
                         #[cfg(debug_assertions)]
                         println!(
-                            "RASTER: glyphon_id={} font_id={:?} -> rasterizing same id",
-                            shaped.glyph_id, shaped.font_id
+                            "RASTER: glyph_id={} font_id={} -> rasterizing",
+                            key.glyph_id, key.font_id
                         );
 
-                        // Rasterize glyph using the SAME font_id from glyphon
-                        if let Some((bitmap, metrics)) = self.text_engine.rasterize_glyph(
-                            shaped.glyph_id,
-                            shaped.font_id,
-                            text_node.font_size,
-                            self.scale_factor,
-                        ) {
+                        if let Some(bitmap) = self
+                            .text_engine
+                            .backend_mut()
+                            .rasterize_glyph(&key, self.scale_factor)
+                        {
                             #[cfg(debug_assertions)]
                             {
                                 let count = self.rasterization_count.get();
@@ -932,8 +881,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
                             if let Some(entry) = self.glyph_atlas.insert_glyph(
                                 key,
-                                &bitmap,
-                                metrics,
+                                &bitmap.pixels,
+                                bitmap.metrics,
                                 &self.device,
                                 &self.queue,
                             ) {
@@ -957,16 +906,15 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                         continue;
                     }
 
-                    // Fix 4-6: Compute glyph position in PHYSICAL pixels
-                    // shaped.x/y are in physical pixels from glyphon layout
-                    // text_origin_x/y_phys is our text origin (NO SNAPPING)
-                    let physical_font_size = text_node.font_size * self.scale_factor;
-                    let glyph_origin_x_phys = text_origin_x_phys + shaped.x;
-                    let glyph_origin_y_phys = text_origin_y_phys + shaped.y + physical_font_size;
+                    // Compute glyph position in PHYSICAL pixels
+                    // shaped.x_phys/y_phys are in physical pixels from backend shaping
+                    let glyph_origin_x_phys = text_origin_x_phys + shaped.x_phys;
+                    let glyph_origin_y_phys =
+                        text_origin_y_phys + shaped.y_phys + physical_font_size;
 
                     // Apply bearing offsets (already in physical pixels from atlas)
                     // bearing_x: offset from pen to left edge of bitmap
-                    // Fix 2: bearing_y MUST BE NEGATED - swash placement.top is positive up
+                    // bearing_y MUST BE NEGATED - swash placement.top is positive up
                     let bitmap_x_phys = glyph_origin_x_phys + atlas_entry.bearing_x;
                     let bitmap_y_phys = glyph_origin_y_phys - atlas_entry.bearing_y;
 
@@ -1144,7 +1092,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         (x0, y0, x1, y1)
     }
 
-    pub fn text_engine_mut(&mut self) -> &mut GlyphonTextEngine {
+    pub fn text_engine_mut(&mut self) -> &mut BackendTextEngine<GlyphonBackend> {
         &mut self.text_engine
     }
 
