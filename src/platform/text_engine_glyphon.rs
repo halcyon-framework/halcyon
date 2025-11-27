@@ -1,5 +1,6 @@
 use crate::core::scene::{Color, SceneBuilder};
 use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
+use crate::platform::font_loader::load_inter_font;
 use crate::renderer::glyph_atlas::GlyphMetrics;
 use crate::utils::math::Point;
 use glyphon::fontdb;
@@ -60,8 +61,13 @@ pub struct GlyphonTextEngine {
 
 impl GlyphonTextEngine {
     pub fn new() -> Self {
+        let mut font_system = FontSystem::new();
+
+        // Load Inter font into the font database
+        let _inter_font_id = load_inter_font(font_system.db_mut());
+
         let mut engine = Self {
-            font_system: FontSystem::new(),
+            font_system,
             swash_cache: SwashCache::new(),
             shape_cache: HashMap::new(),
             font_metrics_cache: HashMap::new(),
@@ -288,9 +294,9 @@ impl GlyphonTextEngine {
         // Use glyphon's default line height (font_size * 1.25 as temporary fallback)
         let line_height = font_size * 1.25;
 
-        // Create buffer and shape using Family::SansSerif (let glyphon resolve font)
+        // Create buffer and shape using Inter font
         let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_size, line_height));
-        let attrs = Attrs::new().family(Family::SansSerif);
+        let attrs = Attrs::new().family(Family::Name("Inter"));
         buffer.set_text(&mut self.font_system, text, &attrs, Shaping::Advanced);
         buffer.shape_until_scroll(&mut self.font_system, false);
 

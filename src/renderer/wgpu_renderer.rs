@@ -857,8 +857,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
                     buffer.set_size(font_system, Some(phys_w), Some(phys_h));
 
-                    // Fix 11: Use Family::SansSerif directly (let glyphon resolve)
-                    let attrs = Attrs::new().family(Family::SansSerif);
+                    // Use Inter font for consistent rendering
+                    let attrs = Attrs::new().family(Family::Name("Inter"));
                     buffer.set_text(font_system, &text_node.text, &attrs, Shaping::Advanced);
                     buffer.shape_until_scroll(font_system, false);
 
