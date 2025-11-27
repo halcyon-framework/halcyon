@@ -835,10 +835,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 // Text origin in PHYSICAL pixels - NO SNAPPING
                 let text_origin_x_phys = text_node.position.x * self.scale_factor;
                 let text_origin_y_phys = text_node.position.y * self.scale_factor;
-                let physical_font_size = text_node.font_size * self.scale_factor;
+                let _physical_font_size = text_node.font_size * self.scale_factor;
 
                 // Shape via backend - returns Vec<ShapedGlyph> with GlyphKey already set
-                let (shaped_glyphs, _metrics) = self.text_engine.backend_mut().shape_text(
+                let (shaped_glyphs, metrics) = self.text_engine.backend_mut().shape_text(
                     &text_node.text,
                     text_node.font_size,
                     self.scale_factor,
@@ -909,12 +909,18 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     // Compute glyph position in PHYSICAL pixels
                     // shaped.x_phys/y_phys are in physical pixels from backend shaping
                     let glyph_origin_x_phys = text_origin_x_phys + shaped.x_phys;
-                    let glyph_origin_y_phys =
-                        text_origin_y_phys + shaped.y_phys + physical_font_size;
+
+                    let ascent_phys = metrics.ascent * self.scale_factor;
+
+                    // Baseline in physical pixels
+                    let baseline_y_phys = text_origin_y_phys + ascent_phys;
+
+                    // shaped.y_phys is baseline-relative → usually 0 for DirectWrite Phase 1
+                    let glyph_origin_y_phys = baseline_y_phys + shaped.y_phys;
 
                     // Apply bearing offsets (already in physical pixels from atlas)
                     // bearing_x: offset from pen to left edge of bitmap
-                    // bearing_y MUST BE NEGATED - swash placement.top is positive up
+                    // DirectWrite bearing_y = topSideBearing * scale
                     let bitmap_x_phys = glyph_origin_x_phys + atlas_entry.bearing_x;
                     let bitmap_y_phys = glyph_origin_y_phys - atlas_entry.bearing_y;
 
