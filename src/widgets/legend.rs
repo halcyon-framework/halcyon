@@ -81,8 +81,9 @@ impl Widget for Legend {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> Size {
-        // 1. Measure label text
-        let metrics = ctx.text_engine.metrics(&self.label, self.label_size);
+        // 1. Measure label text (85% of configured size)
+        let label_font_size = self.label_size * 0.85;
+        let metrics = ctx.text_engine.metrics(&self.label, label_font_size);
         let label_height = metrics.line_height;
 
         // 2. Calculate label protrusion above border
@@ -137,7 +138,8 @@ impl Widget for Legend {
 
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
         // 1. Calculate label geometry (must match layout exactly)
-        let metrics = ctx.text_engine.metrics(&self.label, self.label_size);
+        let label_font_size = self.label_size * 0.85;
+        let metrics = ctx.text_engine.metrics(&self.label, label_font_size);
         let label_height = metrics.line_height;
         let extra_above = ((label_height - self.border_thickness) / 2.0).max(0.0);
 
@@ -154,14 +156,15 @@ impl Widget for Legend {
             );
         }
 
-        // 4. Calculate label position - centered on top border
-        let (label_width, _) = ctx.text_engine.measure(&self.label, self.label_size);
+        // 4. Calculate label position - baseline-correct vertical placement
+        let (label_width, _) = ctx.text_engine.measure(&self.label, label_font_size);
         let label_x = rect.x + self.label_margin_left + self.label_gap;
 
-        // border_center_y = border_y + border_thickness/2
-        // label_top = border_center_y - label_height/2
+        // Baseline in logical coordinates - centered on border
         let border_center_y = border_y + self.border_thickness / 2.0;
-        let label_y = border_center_y - label_height / 2.0;
+
+        // Text origin = baseline - ascent (since draw expects top-left)
+        let label_y = border_center_y - (metrics.line_height / 2.0);
 
         // 5. Draw border with gap for label
         let bt = self.border_thickness;
@@ -210,7 +213,7 @@ impl Widget for Legend {
         );
 
         // 6. Draw label text (on top of border, not clipped)
-        let run = ctx.text_engine.shape(&self.label, self.label_size);
+        let run = ctx.text_engine.shape(&self.label, label_font_size);
         ctx.text_engine
             .draw(&run, label_x, label_y, self.label_color, ctx.scene);
 
