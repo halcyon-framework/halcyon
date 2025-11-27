@@ -7,4 +7,7 @@ pub mod text_engine_glyphon;
 #[cfg(windows)]
 pub mod native_font_backend_directwrite;
 
+#[cfg(target_os = "macos")]
+pub mod native_font_backend_coretext;
+
 pub mod window;
