@@ -140,8 +140,8 @@ impl Widget for TextBlock {
             ctx.text_engine
                 .draw(&line.run, line_x, line_y, self.color, ctx.scene);
 
-            // line_height already snapped in LineBreaker - no double rounding
             cumulative_y += line.line_height;
+            cumulative_y = cumulative_y.round(); // prevents non-linear accumulation (arc drift)
         }
     }
 

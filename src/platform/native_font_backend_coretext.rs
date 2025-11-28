@@ -178,7 +178,17 @@ impl NativeFontBackend for CoreTextBackend {
         let glyph_id = key.glyph_id as CGGlyph;
         let glyphs: [CGGlyph; 1] = [glyph_id];
 
-        // Get glyph bounding rect (new API returns single CGRect for the union)
+        // Get font metrics (constant per size, not per glyph)
+        let ascent = font.ascent() as f32;
+        let descent = font.descent() as f32;
+        let leading = font.leading() as f32;
+        let line_height = ascent + descent + leading;
+
+        // Baseline-box dimensions: ascent above baseline, descent below
+        let ascent_px = ascent.ceil().max(0.0);
+        let descent_px = descent.ceil().max(0.0);
+
+        // Get glyph bounding rect (only used for width/bearing_x now)
         let rect = font.get_bounding_rects_for_glyphs(kCTFontOrientationHorizontal, &glyphs);
 
         // Get advance (unsafe in core-text 21.0.0)
@@ -193,21 +203,18 @@ impl NativeFontBackend for CoreTextBackend {
         }
 
         let advance = advances[0].width as f32;
-        let ascent = font.ascent() as f32;
-        let descent = font.descent() as f32;
-        let leading = font.leading() as f32;
 
         // Empty glyph check
         if rect.size.width <= 0.0 || rect.size.height <= 0.0 || glyph_id == 0 {
             let metrics = GlyphMetrics {
                 advance,
                 bearing_x: 0.0,
-                bearing_y: 0.0,
+                bearing_y: ascent_px,
                 width: 1,
-                height: 1,
+                height: (ascent_px + descent_px) as u32 + 2,
                 ascender: ascent,
                 descender: descent,
-                line_height: ascent + descent + leading,
+                line_height,
             };
             return Some(GlyphBitmap {
                 key: *key,
@@ -216,13 +223,16 @@ impl NativeFontBackend for CoreTextBackend {
             });
         }
 
-        // Bearings from glyph metrics - NO adjustment, raw CoreText values
+        // bearing_x from bounding box (horizontal alignment is fine)
         let bearing_x = rect.origin.x as f32;
-        let bearing_y = rect.origin.y as f32 + rect.size.height as f32; // max_y
 
-        // Calculate bitmap dimensions with padding
+        // bearing_y = distance from baseline to top of bitmap = ascent_px
+        // This is CONSTANT per font size, not per glyph
+        let bearing_y = ascent_px;
+
+        // Bitmap dimensions: baseline-box + padding
         let width = (rect.size.width.ceil() as u32).max(1) + 2;
-        let height = (rect.size.height.ceil() as u32).max(1) + 2;
+        let height = (ascent_px + descent_px) as u32 + 2;
 
         // Create CGContext for rasterization
         let color_space = core_graphics::color_space::CGColorSpace::create_device_gray();
@@ -236,17 +246,19 @@ impl NativeFontBackend for CoreTextBackend {
             core_graphics::base::kCGImageAlphaNone,
         );
 
-        // Set up context for drawing - NO translate, NO adjustment
+        // Set up context for drawing
         context.set_allows_antialiasing(true);
         context.set_should_antialias(true);
         context.set_gray_fill_color(1.0, 1.0);
 
-        // Position glyph in bitmap - raw positioning, no snapping
+        // Position glyph by baseline, not bounding box
         let draw_x = -bearing_x + 1.0;
-        let draw_y = 1.0 - rect.origin.y as f32;
+        // Baseline inside bitmap: bottom padding (1) + descent_px
+        // In CG coords (Y up), this leaves room for descenders below
+        let baseline_y = 1.0 + descent_px;
 
         // Draw glyph using FFI (core-text 21.0.0 draw_glyphs has CGContext version mismatch)
-        let position = CGPoint::new(draw_x as f64, draw_y as f64);
+        let position = CGPoint::new(draw_x as f64, baseline_y as f64);
         let ct_font_ref: CTFontRef = font.as_concrete_TypeRef();
         unsafe {
             CTFontDrawGlyphs(
@@ -272,7 +284,7 @@ impl NativeFontBackend for CoreTextBackend {
             height,
             ascender: ascent,
             descender: descent,
-            line_height: ascent + descent + leading,
+            line_height,
         };
 
         Some(GlyphBitmap {

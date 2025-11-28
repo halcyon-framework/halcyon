@@ -98,10 +98,10 @@ fn build_text_lines() -> WidgetTree {
 
     let root = tree.create_root(Box::new(Label::new("")), None, 0);
 
-    // Create text blocks, sizes 28 through 48
-    let mut children = Vec::with_capacity(21);
+    // Create text blocks, sizes 6 through 55
+    let mut children = Vec::with_capacity(50);
 
-    for size in 28..=48 {
+    for size in 6..=55 {
         let text = format!(
             "The quick brown fox jumps over the lazy dog — SIZE: {}",
             size

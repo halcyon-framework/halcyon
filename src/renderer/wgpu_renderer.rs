@@ -954,8 +954,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     // 2) Snap X per glyph (spacing can shift slightly, but pixels stay crisp)
                     let bitmap_x_phys = (glyph_origin_x_phys + atlas_entry.bearing_x).round();
 
-                    // 3) Apply bearing_y with NO second rounding - baseline already snapped
-                    let bitmap_y_phys = baseline_y_snapped - atlas_entry.bearing_y;
+                    // 3) Apply bearing_y, then snap final bitmap Y for crisp pixels
+                    let bitmap_y_phys = (baseline_y_snapped - atlas_entry.bearing_y).round();
 
                     // Convert to logical pixels for quad rect (divide by scale_factor ONCE at end)
                     let pos_x_logical = bitmap_x_phys / self.scale_factor;
