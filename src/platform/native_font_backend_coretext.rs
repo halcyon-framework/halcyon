@@ -89,13 +89,13 @@ impl NativeFontBackend for CoreTextBackend {
     ) -> (Vec<ShapedGlyph>, TextMetrics) {
         let font = self.create_font(font_size);
 
-        // Get font metrics
+        // Get font metrics in logical units (CoreText already scaled by font size)
         let ascent = font.ascent() as f32;
         let descent = font.descent() as f32;
         let leading = font.leading() as f32;
         let line_height = ascent + descent + leading;
 
-        // Logical metrics (font metrics are already in logical units)
+        // Logical metrics (preserve fractional values)
         let metrics = TextMetrics {
             ascent,
             descent,
@@ -153,15 +153,15 @@ impl NativeFontBackend for CoreTextBackend {
         (shaped, metrics)
     }
 
-    fn font_metrics(&mut self, font_size: f32, scale: f32) -> TextMetrics {
+    fn font_metrics(&mut self, font_size: f32, _scale: f32) -> TextMetrics {
         let font = self.create_font(font_size);
 
+        // Raw CoreText metrics (logical units, fractional allowed)
         let ascent = font.ascent() as f32;
         let descent = font.descent() as f32;
         let leading = font.leading() as f32;
         let line_height = ascent + descent + leading;
 
-        // Return logical metrics
         TextMetrics {
             ascent,
             descent,
@@ -222,7 +222,16 @@ impl NativeFontBackend for CoreTextBackend {
 
         // Bearings from glyph metrics
         let bearing_x = rect.origin.x as f32;
-        let bearing_y = rect.origin.y as f32 + rect.size.height as f32;
+        let min_y = rect.origin.y as f32;
+        let bearing_y = min_y + rect.size.height as f32; // max_y
+
+        println!(
+            "gid={} rect.minY={} rect.maxY={} bearing_y={}",
+            glyph_id,
+            rect.origin.y,
+            rect.origin.y + rect.size.height,
+            bearing_y
+        );
 
         // Create CGContext for rasterization
         let color_space = core_graphics::color_space::CGColorSpace::create_device_gray();

@@ -122,7 +122,7 @@ impl Widget for TextBlock {
 
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
         let container_width = rect.width;
-        let mut cumulative_y = 0.0;
+        let mut cumulative_y = 0.0_f32;
 
         for line in &self.lines {
             // Compute x offset based on alignment using rect.width only
@@ -133,12 +133,14 @@ impl Widget for TextBlock {
             };
 
             let line_x = rect.x + x_offset;
-            let line_y = rect.y + cumulative_y;
+            // Snap line Y to integer logical pixels to prevent macro wobble
+            let line_y = (rect.y + cumulative_y).round();
 
             // Draw the cached shaped run
             ctx.text_engine
                 .draw(&line.run, line_x, line_y, self.color, ctx.scene);
 
+            // line_height already snapped in LineBreaker - no double rounding
             cumulative_y += line.line_height;
         }
     }

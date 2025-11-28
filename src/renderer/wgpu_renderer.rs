@@ -392,14 +392,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Sample coverage from R channel of grayscale atlas
     let coverage = textureSample(atlas_texture, atlas_sampler, input.uv).r;
 
-    // Gamma-correct blending: blend in linear space, output to sRGB framebuffer
-    let text_srgb = input.color.rgb;
-    let text_linear = srgb_to_linear(text_srgb);
-    let out_linear = text_linear * coverage;
-    let out_srgb = linear_to_srgb(out_linear);
-
-    let out_alpha = coverage * input.color.a;
-    return vec4<f32>(out_srgb, out_alpha);
+    // Coverage is linear alpha; just modulate color
+    return vec4<f32>(input.color.rgb, input.color.a * coverage);
 }
 "#
                 .into(),
@@ -952,10 +946,17 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
                     // Apply bearing offsets (already in physical pixels from atlas)
                     // bearing_x: offset from pen to left edge of bitmap
-                    // DirectWrite bearing_y = topSideBearing * scale
-                    // SNAP to integer physical pixels for crisp glyph rendering
+                    // DirectWrite/CoreText bearing_y = topSideBearing * scale
+
+                    // 1) Snap the glyph baseline (origin Y) once - all glyphs share same baseline
+                    let baseline_y_snapped = glyph_origin_y_phys.round();
+
+                    // 2) Snap X per glyph (spacing can shift slightly, but pixels stay crisp)
                     let bitmap_x_phys = (glyph_origin_x_phys + atlas_entry.bearing_x).round();
-                    let bitmap_y_phys = (glyph_origin_y_phys - atlas_entry.bearing_y).round();
+
+                    // 3) Apply fractional bearing_y, then snap final bitmap Y once
+                    // (don't round bearing_y separately - causes drift)
+                    let bitmap_y_phys = (baseline_y_snapped - atlas_entry.bearing_y).round();
 
                     // Convert to logical pixels for quad rect (divide by scale_factor ONCE at end)
                     let pos_x_logical = bitmap_x_phys / self.scale_factor;
