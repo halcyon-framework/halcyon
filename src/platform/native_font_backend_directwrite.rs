@@ -221,9 +221,12 @@ impl NativeFontBackend for DirectWriteBackend {
         let glyph_metrics = face.design_glyph_metrics(&[glyph_index], false).ok()?;
         let gm = glyph_metrics.first()?;
 
-        // Black-box size (correct formula)
-        let bb_width = (gm.rightSideBearing - gm.leftSideBearing).abs() as f32 * unit_scale;
-        let bb_height = (gm.topSideBearing - gm.bottomSideBearing).abs() as f32 * unit_scale;
+        // Black-box size calculation:
+        // - Width: advanceWidth - leftSideBearing - rightSideBearing
+        // - Height: use font ascent + descent (glyph vertical metrics are unreliable)
+        let bb_width =
+            (gm.advanceWidth as i32 - gm.leftSideBearing - gm.rightSideBearing) as f32 * unit_scale;
+        let bb_height = (get_ascent(&fm) + get_descent(&fm)) as f32 * unit_scale;
 
         // Empty glyph (space, etc.)
         if glyph_index == 0 || bb_width <= 0.0 || bb_height <= 0.0 {
@@ -251,17 +254,19 @@ impl NativeFontBackend for DirectWriteBackend {
         let width = bb_width.ceil() as u32 + 2;
         let height = bb_height.ceil() as u32 + 2;
 
-        // Bearings from glyph metrics (no padding adjustment)
+        // Bearings for the renderer (positioning when drawing the glyph to screen)
         let bearing_x = gm.leftSideBearing as f32 * unit_scale;
-        let bearing_y = gm.topSideBearing as f32 * unit_scale;
+        let ascent_phys = get_ascent(&fm) as f32 * unit_scale;
 
         // Rasterize via GdiInterop + BitmapRenderTarget
         let rt = self.gdi_interop.create_bitmap_render_target(width, height);
         rt.set_pixels_per_dip(1.0);
 
-        // Position glyph within bitmap (+1 for padding only)
+        // Position glyph within bitmap:
+        // - draw_x: offset by left bearing (glyph origin to black box start) + 1px padding
+        // - draw_y: baseline position = ascent from top + 1px padding
         let draw_x = -bearing_x + 1.0;
-        let draw_y = bearing_y + 1.0;
+        let draw_y = ascent_phys + 1.0;
 
         let advances = [gm.advanceWidth as f32 * unit_scale];
         let offsets = [GlyphOffset {
@@ -282,8 +287,12 @@ impl NativeFontBackend for DirectWriteBackend {
             &(1.0, 1.0, 1.0),
         );
 
-        // Extract R8 alpha buffer from RGBA
+        // get_opaque_values_as_mask() returns RGBA (4 bytes per pixel):
+        // - Bytes 0-2: 0xff (white)
+        // - Byte 3: coverage value (from original R channel)
         let rgba = rt.get_opaque_values_as_mask();
+
+        // Extract alpha channel (byte 3) which contains coverage
         let pixels: Vec<u8> = rgba
             .chunks(4)
             .map(|c| c.get(3).copied().unwrap_or(0))
@@ -292,10 +301,10 @@ impl NativeFontBackend for DirectWriteBackend {
         let metrics = GlyphMetrics {
             advance: gm.advanceWidth as f32 * unit_scale,
             bearing_x,
-            bearing_y,
+            bearing_y: ascent_phys, // Distance from baseline to top of glyph bitmap
             width,
             height,
-            ascender: get_ascent(&fm) as f32 * unit_scale,
+            ascender: ascent_phys,
             descender: get_descent(&fm) as f32 * unit_scale,
             line_height: (get_ascent(&fm) as f32
                 + get_descent(&fm) as f32
