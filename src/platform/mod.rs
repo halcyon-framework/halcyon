@@ -10,4 +10,7 @@ pub mod native_font_backend_directwrite;
 #[cfg(target_os = "macos")]
 pub mod native_font_backend_coretext;
 
+#[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+pub mod native_font_backend_freetype;
+
 pub mod window;

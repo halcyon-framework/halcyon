@@ -1,11 +1,17 @@
 use crate::core::scene::{Color, SceneGraph, SceneNode, TextQuad};
 use crate::platform::backend_text_engine::BackendTextEngine;
 use crate::platform::native_font_backend::NativeFontBackend;
+
 #[cfg(target_os = "macos")]
 use crate::platform::native_font_backend_coretext::CoreTextBackend;
+
 #[cfg(target_os = "windows")]
 use crate::platform::native_font_backend_directwrite::DirectWriteBackend;
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+
+#[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+use crate::platform::native_font_backend_freetype::FreeTypeBackend;
+
+#[cfg(target_arch = "wasm32")]
 use crate::platform::native_font_backend_glyphon::GlyphonBackend;
 use crate::renderer::batcher::{Batcher, FrameBatches, PipelineId, PrimitiveData};
 use crate::renderer::glyph_atlas::GlyphAtlas;
@@ -114,7 +120,9 @@ pub struct WgpuRenderer {
     text_engine: BackendTextEngine<CoreTextBackend>,
     #[cfg(target_os = "windows")]
     text_engine: BackendTextEngine<DirectWriteBackend>,
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+    text_engine: BackendTextEngine<FreeTypeBackend>,
+    #[cfg(target_arch = "wasm32")]
     text_engine: BackendTextEngine<GlyphonBackend>,
     width: u32,
     height: u32,
@@ -229,7 +237,9 @@ impl WgpuRenderer {
         let backend = CoreTextBackend::new();
         #[cfg(target_os = "windows")]
         let backend = DirectWriteBackend::new();
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+        let backend = FreeTypeBackend::new();
+        #[cfg(target_arch = "wasm32")]
         let backend = GlyphonBackend::new();
         let mut text_engine = BackendTextEngine::new(backend);
         text_engine.set_scale(scale_factor);
@@ -1150,7 +1160,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         &mut self.text_engine
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+    pub fn text_engine_mut(&mut self) -> &mut BackendTextEngine<FreeTypeBackend> {
+        &mut self.text_engine
+    }
+
+    #[cfg(target_arch = "wasm32")]
     pub fn text_engine_mut(&mut self) -> &mut BackendTextEngine<GlyphonBackend> {
         &mut self.text_engine
     }
