@@ -8,13 +8,27 @@ use crate::platform::native_font_backend::{GlyphBitmap, NativeFontBackend, Shape
 use crate::renderer::glyph_atlas::{GlyphKey, GlyphMetrics};
 
 use core_foundation::base::TCFType;
-use core_foundation::string::CFString;
 use core_graphics::context::CGContext;
+use core_graphics::font::CGGlyph;
 use core_graphics::geometry::{CGPoint, CGSize};
-use core_text::font::{CTFont, CTFontRef};
+use core_text::font::{CTFont, CTFontRef, new_from_name};
+use core_text::font_descriptor::kCTFontOrientationHorizontal;
+use foreign_types::ForeignTypeRef;
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+
+// CTFontDrawGlyphs - declare FFI since draw_glyphs() has CGContext version mismatch
+// (core-text 21.0.0 uses core-graphics 0.24.0, project uses 0.25)
+unsafe extern "C" {
+    fn CTFontDrawGlyphs(
+        font: CTFontRef,
+        glyphs: *const CGGlyph,
+        positions: *const CGPoint,
+        count: usize,
+        context: *mut std::ffi::c_void,
+    );
+}
 
 /// macOS CoreText implementation of `NativeFontBackend`.
 #[derive(Debug)]
@@ -39,8 +53,7 @@ impl CoreTextBackend {
     }
 
     fn create_font(&self, font_size: f32) -> CTFont {
-        let family_name = CFString::new(&self.default_font_family);
-        CTFont::new_from_name(&family_name, font_size as f64).expect("Failed to create CTFont")
+        new_from_name(&self.default_font_family, font_size as f64).expect("Failed to create CTFont")
     }
 }
 
@@ -82,19 +95,27 @@ impl NativeFontBackend for CoreTextBackend {
 
         // Convert text to UTF-16 for CoreText
         let utf16: Vec<u16> = text.encode_utf16().collect();
-        let mut glyphs = vec![0u16; utf16.len()];
+        let mut glyphs: Vec<CGGlyph> = vec![0; utf16.len()];
 
-        // Get glyph indices for characters
-        font.get_glyphs_for_characters(utf16.as_ptr(), glyphs.as_mut_ptr(), utf16.len() as isize);
+        // Get glyph indices for characters (unsafe in core-text 21.0.0)
+        unsafe {
+            font.get_glyphs_for_characters(
+                utf16.as_ptr(),
+                glyphs.as_mut_ptr(),
+                utf16.len() as isize,
+            );
+        }
 
-        // Get advances for glyphs
+        // Get advances for glyphs (unsafe in core-text 21.0.0)
         let mut advances = vec![CGSize::new(0.0, 0.0); glyphs.len()];
-        font.get_advances_for_glyphs(
-            core_text::font::kCTFontOrientationHorizontal,
-            glyphs.as_ptr(),
-            advances.as_mut_ptr(),
-            glyphs.len() as isize,
-        );
+        unsafe {
+            font.get_advances_for_glyphs(
+                kCTFontOrientationHorizontal,
+                glyphs.as_ptr(),
+                advances.as_mut_ptr(),
+                glyphs.len() as isize,
+            );
+        }
 
         // Build shaped glyphs
         for (i, &glyph_id) in glyphs.iter().enumerate() {
@@ -137,32 +158,22 @@ impl NativeFontBackend for CoreTextBackend {
         let physical_size = font_size * scale;
         let font = self.create_font(physical_size);
 
-        let glyph_id = key.glyph_id as u16;
+        let glyph_id = key.glyph_id as CGGlyph;
+        let glyphs: [CGGlyph; 1] = [glyph_id];
 
-        // Get glyph bounding rect
-        let mut glyphs = [glyph_id];
-        let mut bounding_rects = [core_graphics::geometry::CGRect::new(
-            &CGPoint::new(0.0, 0.0),
-            &CGSize::new(0.0, 0.0),
-        )];
+        // Get glyph bounding rect (new API returns single CGRect for the union)
+        let rect = font.get_bounding_rects_for_glyphs(kCTFontOrientationHorizontal, &glyphs);
 
-        font.get_bounding_rects_for_glyphs(
-            core_text::font::kCTFontOrientationHorizontal,
-            glyphs.as_ptr(),
-            bounding_rects.as_mut_ptr(),
-            1,
-        );
-
-        let rect = bounding_rects[0];
-
-        // Get advance
+        // Get advance (unsafe in core-text 21.0.0)
         let mut advances = [CGSize::new(0.0, 0.0)];
-        font.get_advances_for_glyphs(
-            core_text::font::kCTFontOrientationHorizontal,
-            glyphs.as_ptr(),
-            advances.as_mut_ptr(),
-            1,
-        );
+        unsafe {
+            font.get_advances_for_glyphs(
+                kCTFontOrientationHorizontal,
+                glyphs.as_ptr(),
+                advances.as_mut_ptr(),
+                1,
+            );
+        }
 
         let advance = advances[0].width as f32;
         let ascent = font.ascent() as f32;
@@ -198,7 +209,7 @@ impl NativeFontBackend for CoreTextBackend {
 
         // Create CGContext for rasterization
         let color_space = core_graphics::color_space::CGColorSpace::create_device_gray();
-        let context = CGContext::create_bitmap_context(
+        let mut context = CGContext::create_bitmap_context(
             None,
             width as usize,
             height as usize,
@@ -217,21 +228,23 @@ impl NativeFontBackend for CoreTextBackend {
         let draw_x = -bearing_x + 1.0;
         let draw_y = 1.0 + (rect.size.height as f32 - bearing_y);
 
-        // Draw glyph
-        context.set_text_position(draw_x as f64, draw_y as f64);
+        // Draw glyph using FFI (core-text 21.0.0 draw_glyphs has CGContext version mismatch)
+        let position = CGPoint::new(draw_x as f64, draw_y as f64);
         let ct_font_ref: CTFontRef = font.as_concrete_TypeRef();
-        core_text::font::CTFontDrawGlyphs(
-            ct_font_ref,
-            glyphs.as_ptr(),
-            &CGPoint::new(draw_x as f64, draw_y as f64),
-            1,
-            context.as_ptr(),
-        );
+        unsafe {
+            CTFontDrawGlyphs(
+                ct_font_ref,
+                glyphs.as_ptr(),
+                &position,
+                1,
+                context.as_ptr() as *mut std::ffi::c_void,
+            );
+        }
 
         // Extract pixel data
         let data = context.data();
         let pixels: Vec<u8> = unsafe {
-            std::slice::from_raw_parts(data as *const u8, (width * height) as usize).to_vec()
+            std::slice::from_raw_parts(data.as_ptr(), (width * height) as usize).to_vec()
         };
 
         let metrics = GlyphMetrics {
