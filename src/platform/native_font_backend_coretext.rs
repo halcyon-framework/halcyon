@@ -216,22 +216,13 @@ impl NativeFontBackend for CoreTextBackend {
             });
         }
 
+        // Bearings from glyph metrics - NO adjustment, raw CoreText values
+        let bearing_x = rect.origin.x as f32;
+        let bearing_y = rect.origin.y as f32 + rect.size.height as f32; // max_y
+
         // Calculate bitmap dimensions with padding
         let width = (rect.size.width.ceil() as u32).max(1) + 2;
         let height = (rect.size.height.ceil() as u32).max(1) + 2;
-
-        // Bearings from glyph metrics
-        let bearing_x = rect.origin.x as f32;
-        let min_y = rect.origin.y as f32;
-        let bearing_y = min_y + rect.size.height as f32; // max_y
-
-        println!(
-            "gid={} rect.minY={} rect.maxY={} bearing_y={}",
-            glyph_id,
-            rect.origin.y,
-            rect.origin.y + rect.size.height,
-            bearing_y
-        );
 
         // Create CGContext for rasterization
         let color_space = core_graphics::color_space::CGColorSpace::create_device_gray();
@@ -245,14 +236,14 @@ impl NativeFontBackend for CoreTextBackend {
             core_graphics::base::kCGImageAlphaNone,
         );
 
-        // Set up context for drawing
+        // Set up context for drawing - NO translate, NO adjustment
         context.set_allows_antialiasing(true);
         context.set_should_antialias(true);
         context.set_gray_fill_color(1.0, 1.0);
 
-        // Position glyph in bitmap
+        // Position glyph in bitmap - raw positioning, no snapping
         let draw_x = -bearing_x + 1.0;
-        let draw_y = 1.0 + (rect.size.height as f32 - bearing_y);
+        let draw_y = 1.0 - rect.origin.y as f32;
 
         // Draw glyph using FFI (core-text 21.0.0 draw_glyphs has CGContext version mismatch)
         let position = CGPoint::new(draw_x as f64, draw_y as f64);

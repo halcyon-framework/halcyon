@@ -133,8 +133,8 @@ impl Widget for TextBlock {
             };
 
             let line_x = rect.x + x_offset;
-            // Snap line Y to integer logical pixels to prevent macro wobble
-            let line_y = (rect.y + cumulative_y).round();
+            // Let renderer handle all Y snapping
+            let line_y = rect.y + cumulative_y;
 
             // Draw the cached shaped run
             ctx.text_engine
