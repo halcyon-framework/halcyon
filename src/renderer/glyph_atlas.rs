@@ -281,13 +281,14 @@ impl GlyphAtlas {
     pub fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
         let (texture, view) = Self::create_texture(device, width, height);
 
+        // Point sampling (Nearest) for crisp text - no filtering blur
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Glyph Atlas Sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
             mipmap_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
         });
@@ -585,6 +586,48 @@ impl GlyphAtlas {
     /// Get the number of cached glyphs.
     pub fn glyph_count(&self) -> usize {
         self.entries.len()
+    }
+
+    /// Clear all cached glyphs from the atlas.
+    ///
+    /// Resets the packer and entry map while keeping the GPU texture allocated.
+    /// The texture is cleared to zeros.
+    pub fn clear(&mut self, queue: &wgpu::Queue) {
+        // Reset packer to initial state
+        self.packer.reset(self.width, self.height);
+
+        // Clear entry map
+        self.entries.clear();
+
+        // Clear glyph locations
+        self.glyph_locations.clear();
+
+        // Clear CPU data
+        self.cpu_data.fill(0);
+
+        // Clear GPU texture by uploading zeroed data
+        let zeroed = vec![0u8; (self.width * self.height) as usize];
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &zeroed,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(self.width),
+                rows_per_image: Some(self.height),
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
+
+        tracing::info!("Glyph atlas cleared ({}x{})", self.width, self.height);
     }
 }
 

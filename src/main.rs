@@ -27,7 +27,7 @@ fn main() {
         1280,
         720,
     );
-    let scale_factor = window_obj.scale_factor;
+    let mut scale_factor = window_obj.scale_factor;
     let window = Arc::new(window_obj.winit_window);
 
     // RFC-HAL-024: Pass physical size to renderer
@@ -187,6 +187,30 @@ fn main() {
                                 height: logical_h,
                             });
 
+                            window.request_redraw();
+                        }
+                        WinitWindowEvent::ScaleFactorChanged {
+                            scale_factor: new_scale_factor,
+                            ..
+                        } => {
+                            // Update renderer scale factor (clears glyph atlas)
+                            renderer.set_scale_factor(new_scale_factor);
+
+                            // Update local scale factor for coordinate conversion
+                            scale_factor = new_scale_factor as f32;
+
+                            // Recompute logical size from current physical size
+                            let physical_size = window.inner_size();
+                            let logical_w = physical_size.width as f32 / scale_factor;
+                            let logical_h = physical_size.height as f32 / scale_factor;
+
+                            // Send resize to UI thread so layout updates
+                            let _ = input_tx.send(RawInputEvent::Resize {
+                                width: logical_w,
+                                height: logical_h,
+                            });
+
+                            // Request redraw to re-render at new scale
                             window.request_redraw();
                         }
                         WinitWindowEvent::RedrawRequested => {

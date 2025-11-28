@@ -39,7 +39,7 @@ pub struct CoreTextBackend {
 
 impl CoreTextBackend {
     pub fn new() -> Self {
-        let family = "Helvetica";
+        let family = ".SF NS Text";
         Self {
             default_font_family: family.to_string(),
             font_id: Self::hash_font_name(family),
@@ -53,7 +53,13 @@ impl CoreTextBackend {
     }
 
     fn create_font(&self, font_size: f32) -> CTFont {
-        new_from_name(&self.default_font_family, font_size as f64).expect("Failed to create CTFont")
+        // SF Pro: use Text variant for small sizes, Display for large
+        let family = if font_size < 20.0 {
+            ".SF NS Text"
+        } else {
+            ".SF NS Display"
+        };
+        new_from_name(family, font_size as f64).expect("Failed to create CTFont")
     }
 }
 

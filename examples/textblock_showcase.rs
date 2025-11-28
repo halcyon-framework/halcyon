@@ -110,7 +110,7 @@ fn build_showcase() -> WidgetTree {
                 "This is a long piece of text that should wrap automatically when it reaches the edge of its container. \
                  The TextBlock widget handles line breaking and respects word boundaries.",
             )
-            .with_size(16.0)
+            .with_size(18.0)
             .with_color(Color::WHITE)
             .with_align(TextAlign::Left),
         ),
@@ -127,7 +127,7 @@ fn build_showcase() -> WidgetTree {
                  Second paragraph starts here after a blank line.\n\n\
                  Third paragraph demonstrates hard line breaks.",
             )
-            .with_size(14.0)
+            .with_size(16.0)
             .with_color(Color::from_hex(0x5bc0ff))
             .with_align(TextAlign::Left),
         ),
@@ -140,7 +140,7 @@ fn build_showcase() -> WidgetTree {
         root,
         Box::new(
             TextBlock::new("Center aligned text\nwith multiple lines\nthat should be centered.")
-                .with_size(18.0)
+                .with_size(20.0)
                 .with_color(Color::from_hex(0xff9f43))
                 .with_align(TextAlign::Center),
         ),
@@ -153,7 +153,7 @@ fn build_showcase() -> WidgetTree {
         root,
         Box::new(
             TextBlock::new("Right aligned text\naligned to the right edge.")
-                .with_size(16.0)
+                .with_size(17.0)
                 .with_color(Color::from_hex(0x10ac84))
                 .with_align(TextAlign::Right),
         ),
@@ -166,7 +166,7 @@ fn build_showcase() -> WidgetTree {
         root,
         Box::new(
             TextBlock::new("This text has wrapping disabled. It will extend beyond its container if necessary.")
-                .with_size(14.0)
+                .with_size(16.0)
                 .with_color(Color::from_hex(0xee5a24))
                 .with_wrap(false),
         ),

@@ -1,6 +1,9 @@
 use crate::core::scene::{Color, SceneGraph, SceneNode, TextQuad};
 use crate::platform::backend_text_engine::BackendTextEngine;
 use crate::platform::native_font_backend::NativeFontBackend;
+#[cfg(target_os = "macos")]
+use crate::platform::native_font_backend_coretext::CoreTextBackend;
+#[cfg(not(target_os = "macos"))]
 use crate::platform::native_font_backend_glyphon::GlyphonBackend;
 use crate::renderer::batcher::{Batcher, FrameBatches, PipelineId, PrimitiveData};
 use crate::renderer::glyph_atlas::GlyphAtlas;
@@ -105,6 +108,9 @@ pub struct WgpuRenderer {
     surface: wgpu::Surface<'static>,
     surface_config: wgpu::SurfaceConfiguration,
     rect_pipeline: wgpu::RenderPipeline,
+    #[cfg(target_os = "macos")]
+    text_engine: BackendTextEngine<CoreTextBackend>,
+    #[cfg(not(target_os = "macos"))]
     text_engine: BackendTextEngine<GlyphonBackend>,
     width: u32,
     height: u32,
@@ -215,8 +221,11 @@ impl WgpuRenderer {
         let text_bind_group =
             Self::create_text_bind_group(&device, &text_bind_group_layout, &glyph_atlas);
 
-        let glyphon_backend = GlyphonBackend::new();
-        let mut text_engine = BackendTextEngine::new(glyphon_backend);
+        #[cfg(target_os = "macos")]
+        let backend = CoreTextBackend::new();
+        #[cfg(not(target_os = "macos"))]
+        let backend = GlyphonBackend::new();
+        let mut text_engine = BackendTextEngine::new(backend);
         text_engine.set_scale(scale_factor);
 
         Self {
@@ -354,6 +363,21 @@ var atlas_texture: texture_2d<f32>;
 @group(0) @binding(1)
 var atlas_sampler: sampler;
 
+// sRGB <-> linear conversion for gamma-correct text blending
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+    let cutoff = vec3<f32>(0.04045);
+    let lo = c / 12.92;
+    let hi = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(lo, hi, c > cutoff);
+}
+
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let cutoff = vec3<f32>(0.0031308);
+    let lo = c * 12.92;
+    let hi = 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(lo, hi, c > cutoff);
+}
+
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
@@ -365,9 +389,17 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    // Sample alpha from R channel of grayscale atlas
-    let alpha = textureSample(atlas_texture, atlas_sampler, input.uv).r;
-    return vec4<f32>(input.color.rgb, input.color.a * alpha);
+    // Sample coverage from R channel of grayscale atlas
+    let coverage = textureSample(atlas_texture, atlas_sampler, input.uv).r;
+
+    // Gamma-correct blending: blend in linear space, output to sRGB framebuffer
+    let text_srgb = input.color.rgb;
+    let text_linear = srgb_to_linear(text_srgb);
+    let out_linear = text_linear * coverage;
+    let out_srgb = linear_to_srgb(out_linear);
+
+    let out_alpha = coverage * input.color.a;
+    return vec4<f32>(out_srgb, out_alpha);
 }
 "#
                 .into(),
@@ -832,9 +864,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         match node {
             SceneNode::Text(text_node) => {
                 // PHASE 1: Shape text using NativeFontBackend
-                // Text origin in PHYSICAL pixels - NO SNAPPING
-                let text_origin_x_phys = text_node.position.x * self.scale_factor;
-                let text_origin_y_phys = text_node.position.y * self.scale_factor;
+                // Text origin snapped to integer physical pixels for crisp rendering
+                let text_origin_x_phys = (text_node.position.x * self.scale_factor).round();
+                let text_origin_y_phys = (text_node.position.y * self.scale_factor).round();
                 let _physical_font_size = text_node.font_size * self.scale_factor;
 
                 // Shape via backend - returns Vec<ShapedGlyph> with GlyphKey already set
@@ -1098,11 +1130,49 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         (x0, y0, x1, y1)
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn text_engine_mut(&mut self) -> &mut BackendTextEngine<CoreTextBackend> {
+        &mut self.text_engine
+    }
+
+    #[cfg(not(target_os = "macos"))]
     pub fn text_engine_mut(&mut self) -> &mut BackendTextEngine<GlyphonBackend> {
         &mut self.text_engine
     }
 
     pub fn scale_factor(&self) -> f32 {
         self.scale_factor
+    }
+
+    /// Update the scale factor (DPI scaling).
+    ///
+    /// Called when the window moves between displays with different scale factors.
+    /// Invalidates the glyph atlas since all glyphs are rasterized at a specific scale.
+    pub fn set_scale_factor(&mut self, scale_factor: f64) {
+        let sf = scale_factor as f32;
+        if (self.scale_factor - sf).abs() < f32::EPSILON {
+            return;
+        }
+
+        tracing::info!("Scale factor changed: {} -> {}", self.scale_factor, sf);
+
+        self.scale_factor = sf;
+
+        // Invalidate glyph atlas - all glyphs are scale-dependent
+        self.glyph_atlas.clear(&self.queue);
+
+        // Recreate bind group since atlas was cleared
+        self.text_bind_group = Self::create_text_bind_group(
+            &self.device,
+            &self.text_bind_group_layout,
+            &self.glyph_atlas,
+        );
+
+        // Update text engine scale (clears its internal shape cache)
+        self.text_engine.set_scale(sf);
+
+        // Update logical dimensions based on current physical size
+        self.width = (self.physical_width as f32 / sf).round() as u32;
+        self.height = (self.physical_height as f32 / sf).round() as u32;
     }
 }
