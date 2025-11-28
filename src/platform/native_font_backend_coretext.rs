@@ -11,15 +11,14 @@ use core_foundation::base::TCFType;
 use core_graphics::context::CGContext;
 use core_graphics::font::CGGlyph;
 use core_graphics::geometry::{CGPoint, CGSize};
-use core_text::font::{CTFont, CTFontRef, new_from_name};
+use core_text::font::{CTFont, CTFontRef, kCTFontSystemFontType, new_from_name};
 use core_text::font_descriptor::kCTFontOrientationHorizontal;
 use foreign_types::ForeignTypeRef;
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-// CTFontDrawGlyphs - declare FFI since draw_glyphs() has CGContext version mismatch
-// (core-text 21.0.0 uses core-graphics 0.24.0, project uses 0.25)
+// FFI declarations for CoreText functions not properly exposed by core-text crate
 unsafe extern "C" {
     fn CTFontDrawGlyphs(
         font: CTFontRef,
@@ -28,21 +27,24 @@ unsafe extern "C" {
         count: usize,
         context: *mut std::ffi::c_void,
     );
+
+    fn CTFontCreateUIFontForLanguage(
+        ui_type: u32,
+        size: f64,
+        language: *const std::ffi::c_void,
+    ) -> CTFontRef;
 }
 
 /// macOS CoreText implementation of `NativeFontBackend`.
 #[derive(Debug)]
 pub struct CoreTextBackend {
-    default_font_family: String,
     font_id: u64,
 }
 
 impl CoreTextBackend {
     pub fn new() -> Self {
-        let family = ".SF NS Text";
         Self {
-            default_font_family: family.to_string(),
-            font_id: Self::hash_font_name(family),
+            font_id: Self::hash_font_name("system-ui"),
         }
     }
 
@@ -53,13 +55,22 @@ impl CoreTextBackend {
     }
 
     fn create_font(&self, font_size: f32) -> CTFont {
-        // SF Pro: use Text variant for small sizes, Display for large
-        let family = if font_size < 20.0 {
-            ".SF NS Text"
-        } else {
-            ".SF NS Display"
-        };
-        new_from_name(family, font_size as f64).expect("Failed to create CTFont")
+        // Use macOS system UI font via proper CoreText API (with fallback)
+        unsafe {
+            let font_ref = CTFontCreateUIFontForLanguage(
+                kCTFontSystemFontType,
+                font_size as f64,
+                std::ptr::null(),
+            );
+            if font_ref.is_null() {
+                // Fallback to Helvetica Neue if system font unavailable
+                new_from_name("Helvetica Neue", font_size as f64).unwrap_or_else(|_| {
+                    new_from_name("Helvetica", font_size as f64).expect("No fallback font")
+                })
+            } else {
+                CTFont::wrap_under_create_rule(font_ref)
+            }
+        }
     }
 }
 

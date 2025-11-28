@@ -953,8 +953,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     // Apply bearing offsets (already in physical pixels from atlas)
                     // bearing_x: offset from pen to left edge of bitmap
                     // DirectWrite bearing_y = topSideBearing * scale
-                    let bitmap_x_phys = glyph_origin_x_phys + atlas_entry.bearing_x;
-                    let bitmap_y_phys = glyph_origin_y_phys - atlas_entry.bearing_y;
+                    // SNAP to integer physical pixels for crisp glyph rendering
+                    let bitmap_x_phys = (glyph_origin_x_phys + atlas_entry.bearing_x).round();
+                    let bitmap_y_phys = (glyph_origin_y_phys - atlas_entry.bearing_y).round();
 
                     // Convert to logical pixels for quad rect (divide by scale_factor ONCE at end)
                     let pos_x_logical = bitmap_x_phys / self.scale_factor;
