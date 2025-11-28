@@ -392,8 +392,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Sample coverage from R channel of grayscale atlas
     let coverage = textureSample(atlas_texture, atlas_sampler, input.uv).r;
 
-    // Coverage is linear alpha; just modulate color
-    return vec4<f32>(input.color.rgb, input.color.a * coverage);
+    // Gamma compensation: grayscale AA coverage is ~gamma 2.2, edges overweight
+    // Apply pow(coverage, 1.45) to thin perceived strokes without losing crispness
+    let coverage_corrected = pow(coverage, 1.45);
+
+    return vec4<f32>(input.color.rgb, input.color.a * coverage_corrected);
 }
 "#
                 .into(),
