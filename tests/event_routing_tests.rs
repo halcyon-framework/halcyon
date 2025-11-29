@@ -3,7 +3,7 @@
 use halcyon::core::event::*;
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::Constraints;
-use halcyon::core::widget::{EventCtx, LayoutCtx, PaintCtx, Widget};
+use halcyon::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
 use halcyon::core::widget_tree::WidgetTree;
 use halcyon::utils::id::WidgetId;
 use halcyon::utils::math::{RectF, Size};
@@ -41,7 +41,7 @@ impl TestWidget {
 impl Widget for TestWidget {
     fn layout(
         &mut self,
-        _ctx: &mut LayoutCtx,
+        _cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[halcyon::core::widget_tree::NodeId],
     ) -> Size {

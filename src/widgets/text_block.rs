@@ -4,7 +4,7 @@ use crate::core::event::{Event, EventPhase};
 use crate::core::layout::Constraints;
 use crate::core::scene::Color;
 use crate::core::text_linebreaker::{LineBreaker, LineModel, TextAlign};
-use crate::core::widget::{EventCtx, LayoutCtx, PaintCtx, Widget};
+use crate::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -61,11 +61,11 @@ impl TextBlock {
     }
 
     /// Set the text content (runtime mutation)
-    /// RFC-HAL-026: Requires LayoutCtx to propagate layout invalidation
-    pub fn set_text(&mut self, text: impl Into<String>, ctx: &mut LayoutCtx) {
+    /// RFC-HAL-026: Requires LayoutContext to propagate layout invalidation
+    pub fn set_text(&mut self, text: impl Into<String>, cx: &mut LayoutContext) {
         self.text = text.into();
         self.invalidate_cache();
-        ctx.invalidate_layout(self.id);
+        cx.invalidate_layout(self.id);
     }
 
     /// Get the text content
@@ -94,7 +94,7 @@ impl TextBlock {
 impl Widget for TextBlock {
     fn layout(
         &mut self,
-        ctx: &mut LayoutCtx,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> Size {
@@ -107,7 +107,7 @@ impl Widget for TextBlock {
                 &self.text,
                 if self.wrap { max_width } else { f32::INFINITY },
                 self.font_size,
-                ctx.text_engine,
+                cx.text_engine,
             );
 
             // Compute total height from real line metrics

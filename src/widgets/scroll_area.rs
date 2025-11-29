@@ -3,7 +3,7 @@
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::Constraints;
 use crate::core::scene::Color;
-use crate::core::widget::{EventCtx, LayoutCtx, PaintCtx, Widget};
+use crate::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -62,7 +62,7 @@ impl ScrollArea {
 impl Widget for ScrollArea {
     fn layout(
         &mut self,
-        ctx: &mut LayoutCtx,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> Size {
@@ -87,14 +87,14 @@ impl Widget for ScrollArea {
             Constraints::new(0.0, self.viewport_size.width, 0.0, f32::INFINITY);
 
         self.content_size = if let Some((mut content_widget, content_children, _rect)) =
-            ctx.tree.take_widget(self.content)
+            cx.tree.take_widget(self.content)
         {
-            let size = content_widget.layout(ctx, content_constraints, &content_children);
+            let size = content_widget.layout(cx, content_constraints, &content_children);
 
             // RFC-HAL-024: Content rect at (0,0) relative to ScrollArea
             // Scroll offsets applied by traversal, not layout
             let new_rect = RectF::new(0.0, 0.0, size.width, size.height);
-            ctx.tree
+            cx.tree
                 .restore_widget(self.content, content_widget, new_rect);
 
             size

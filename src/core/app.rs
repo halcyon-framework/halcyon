@@ -6,7 +6,7 @@ use crate::core::scene::{SceneBuilder, SceneFrame, SceneGraph, SceneSwapchain};
 use crate::core::scheduler::HighFreqScheduler;
 use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
-use crate::core::widget::{LayoutCtx, PaintCtx};
+use crate::core::widget::{LayoutContext, PaintCtx};
 use crate::core::widget_tree::{NodeId, WidgetDirty, WidgetTree};
 use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::utils::math::{RectF, Size};
@@ -291,10 +291,10 @@ fn layout_node(
     };
 
     // Create context with mutable tree reference
-    let mut ctx = LayoutCtx::new(tree, text_engine, theme);
+    let mut cx = LayoutContext::new(tree, text_engine, theme);
 
     // Call layout with children slice
-    let size = widget.layout(&mut ctx, constraints, &children);
+    let size = widget.layout(&mut cx, constraints, &children);
 
     // Update rect with new size (relative to parent)
     let new_rect = RectF::new(rect.x, rect.y, size.width, size.height);

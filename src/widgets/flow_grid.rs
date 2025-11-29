@@ -5,7 +5,7 @@
 
 use crate::core::layout::{Alignment, FlexParams};
 use crate::core::scene::Color;
-use crate::core::widget::{LayoutCtx, PaintCtx, Widget};
+use crate::core::widget::{LayoutContext, PaintCtx, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -74,18 +74,18 @@ impl FlowGrid {
 impl Widget for FlowGrid {
     fn layout(
         &mut self,
-        ctx: &mut LayoutCtx,
+        cx: &mut LayoutContext,
         constraints: crate::core::layout::Constraints,
         children: &[NodeId],
     ) -> Size {
         // Configure each child with flow grid flex params
         let params = self.item_flex_params();
         for &child_id in children {
-            ctx.tree.set_flex(child_id, params);
+            cx.tree.set_flex(child_id, params);
         }
 
         // Delegate to internal Flex
-        self.flex.layout(ctx, constraints, children)
+        self.flex.layout(cx, constraints, children)
     }
 
     fn paint(&self, ctx: &mut PaintCtx, rect: RectF, children: &[NodeId]) {

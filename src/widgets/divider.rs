@@ -3,7 +3,7 @@
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::Constraints;
 use crate::core::scene::Color;
-use crate::core::widget::{EventCtx, LayoutCtx, PaintCtx, Widget};
+use crate::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -50,7 +50,7 @@ impl Divider {
 impl Widget for Divider {
     fn layout(
         &mut self,
-        _ctx: &mut LayoutCtx,
+        _cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> Size {

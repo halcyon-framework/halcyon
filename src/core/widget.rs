@@ -13,13 +13,13 @@ use crate::utils::math::{RectF, Size};
 pub struct WidgetContentKey(pub u64);
 
 /// Context provided during layout phase
-pub struct LayoutCtx<'a> {
+pub struct LayoutContext<'a> {
     pub tree: &'a mut WidgetTree,
     pub text_engine: &'a mut dyn TextEngine,
     pub theme: &'a Theme,
 }
 
-impl<'a> LayoutCtx<'a> {
+impl<'a> LayoutContext<'a> {
     pub fn new(
         tree: &'a mut WidgetTree,
         text_engine: &'a mut dyn TextEngine,
@@ -304,7 +304,7 @@ pub trait Widget {
     /// children: NodeIds of this widget's children from the tree
     fn layout(
         &mut self,
-        ctx: &mut LayoutCtx,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         children: &[crate::core::widget_tree::NodeId],
     ) -> Size;

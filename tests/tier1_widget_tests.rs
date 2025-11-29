@@ -5,7 +5,7 @@ use halcyon::core::event::{
 };
 use halcyon::core::layout::Constraints;
 use halcyon::core::theme::Theme;
-use halcyon::core::widget::{EventCtx, LayoutCtx, Widget};
+use halcyon::core::widget::{EventCtx, LayoutContext, Widget};
 use halcyon::core::widget_tree::WidgetTree;
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::math::Size;
@@ -37,9 +37,9 @@ fn test_row_spacing() {
     let mut row = Row::new(vec![label1, label2, label3]).with_spacing(10.0);
 
     let constraints = Constraints::new(0.0, 1000.0, 0.0, 100.0);
-    let mut ctx = LayoutCtx::new(&mut tree, &mut text_engine, &theme);
+    let mut cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
 
-    row.layout(&mut ctx, constraints, &[]);
+    row.layout(&mut cx, constraints, &[]);
 
     // Verify spacing between children
     // Note: Exact positions depend on text measurement, so just verify structure
@@ -68,9 +68,9 @@ fn test_column_alignment() {
     let mut column = Column::new(vec![label1, label2]).with_align_horizontal(AlignH::Center);
 
     let constraints = Constraints::new(0.0, 1000.0, 0.0, 1000.0);
-    let mut ctx = LayoutCtx::new(&mut tree, &mut text_engine, &theme);
+    let mut cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
 
-    column.layout(&mut ctx, constraints, &[]);
+    column.layout(&mut cx, constraints, &[]);
 
     // Verify column structure
     assert_eq!(column.children.len(), 2);
@@ -143,9 +143,9 @@ fn test_scroll_area_bounds() {
 
     // Layout with viewport smaller than content
     let constraints = Constraints::new(0.0, 100.0, 0.0, 100.0);
-    let mut ctx = LayoutCtx::new(&mut tree, &mut text_engine, &theme);
+    let mut cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
 
-    scroll_area.layout(&mut ctx, constraints, &[]);
+    scroll_area.layout(&mut cx, constraints, &[]);
 
     // Test scroll clamping: Try to scroll beyond max
     scroll_area.scroll_y = -10.0; // Below min
@@ -188,9 +188,9 @@ fn test_row_vertical_alignment() {
     let mut row = Row::new(vec![label1, label2]).with_align_vertical(AlignV::Bottom);
 
     let constraints = Constraints::new(0.0, 1000.0, 0.0, 100.0);
-    let mut ctx = LayoutCtx::new(&mut tree, &mut text_engine, &theme);
+    let mut cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
 
-    row.layout(&mut ctx, constraints, &[]);
+    row.layout(&mut cx, constraints, &[]);
 
     assert_eq!(row.align_vertical, AlignV::Bottom);
 }

@@ -2,7 +2,7 @@
 
 use crate::core::layout::{Constraints, Padding};
 use crate::core::scene::Color;
-use crate::core::widget::{LayoutCtx, PaintCtx, Widget};
+use crate::core::widget::{LayoutContext, PaintCtx, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -77,13 +77,13 @@ impl Legend {
 impl Widget for Legend {
     fn layout(
         &mut self,
-        ctx: &mut LayoutCtx,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> Size {
         // 1. Measure label text (85% of configured size)
         let label_font_size = self.label_size * 0.85;
-        let metrics = ctx.text_engine.metrics(&self.label, label_font_size);
+        let metrics = cx.text_engine.metrics(&self.label, label_font_size);
         let label_height = metrics.line_height;
 
         // 2. Calculate label protrusion above border
@@ -107,24 +107,23 @@ impl Widget for Legend {
         );
 
         // 5. Layout content
-        if let Some((mut content_widget, content_children, _)) = ctx.tree.take_widget(self.content)
-        {
-            let size = content_widget.layout(ctx, inner_constraints, &content_children);
+        if let Some((mut content_widget, content_children, _)) = cx.tree.take_widget(self.content) {
+            let size = content_widget.layout(cx, inner_constraints, &content_children);
 
             // 6. Position content
             let content_rect = RectF::new(self.padding.left, content_y, size.width, size.height);
-            ctx.tree
+            cx.tree
                 .restore_widget(self.content, content_widget, content_rect);
         }
 
         // 7. Compute final size
-        let content_bottom = if let Some(content_rect) = ctx.tree.get_rect(self.content) {
+        let content_bottom = if let Some(content_rect) = cx.tree.get_rect(self.content) {
             content_rect.y + content_rect.height
         } else {
             content_y
         };
 
-        let content_width = if let Some(content_rect) = ctx.tree.get_rect(self.content) {
+        let content_width = if let Some(content_rect) = cx.tree.get_rect(self.content) {
             content_rect.width
         } else {
             0.0

@@ -4,7 +4,7 @@ use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{
     Borders, Constraints, Margins, Padding, compute_box_model, shrink_constraints,
 };
-use crate::core::widget::{EventCtx, LayoutCtx, PaintCtx, Widget};
+use crate::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -56,7 +56,7 @@ impl Button {
 impl Widget for Button {
     fn layout(
         &mut self,
-        ctx: &mut LayoutCtx,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> Size {
@@ -65,9 +65,9 @@ impl Widget for Button {
             shrink_constraints(constraints, Margins::zero(), Borders::none(), self.padding);
 
         let child_size = if let Some((mut child_widget, child_children, _)) =
-            ctx.tree.take_widget(self.child)
+            cx.tree.take_widget(self.child)
         {
-            let size = child_widget.layout(ctx, child_constraints, &child_children);
+            let size = child_widget.layout(cx, child_constraints, &child_children);
 
             // Disable child Label painting - Button handles text rendering with centering
             child_widget.set_paint_disabled(true);
@@ -80,7 +80,7 @@ impl Widget for Button {
                 size.width,
                 size.height,
             );
-            ctx.tree.restore_widget(self.child, child_widget, new_rect);
+            cx.tree.restore_widget(self.child, child_widget, new_rect);
 
             size
         } else {

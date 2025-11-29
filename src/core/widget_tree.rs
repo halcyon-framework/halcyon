@@ -963,7 +963,7 @@ impl Default for WidgetTree {
 // DummyWidget - Temporary placeholder for take/restore pattern
 // ============================================================================
 
-use crate::core::widget::{LayoutCtx, PaintCtx};
+use crate::core::widget::{LayoutContext, PaintCtx};
 
 /// Dummy widget used as temporary placeholder during take/restore
 struct DummyWidget;
@@ -971,7 +971,7 @@ struct DummyWidget;
 impl Widget for DummyWidget {
     fn layout(
         &mut self,
-        _ctx: &mut LayoutCtx,
+        _cx: &mut LayoutContext,
         _constraints: Constraints,
         _children: &[NodeId],
     ) -> Size {

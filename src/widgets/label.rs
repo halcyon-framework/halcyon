@@ -3,7 +3,7 @@
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::Constraints;
 use crate::core::scene::Color;
-use crate::core::widget::{EventCtx, LayoutCtx, PaintCtx, Widget};
+use crate::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -42,15 +42,15 @@ impl Label {
 impl Widget for Label {
     fn layout(
         &mut self,
-        ctx: &mut LayoutCtx,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> Size {
-        // RFC-HAL-011 Section 3.5: Use LayoutCtx text metrics to measure text
-        let (width, _) = ctx.text_engine.measure(&self.text, self.size);
+        // RFC-HAL-011 Section 3.5: Use LayoutContext text metrics to measure text
+        let (width, _) = cx.text_engine.measure(&self.text, self.size);
 
         // Get accurate font metrics for height
-        let metrics = ctx.text_engine.metrics(&self.text, self.size);
+        let metrics = cx.text_engine.metrics(&self.text, self.size);
         let height = metrics.line_height; // Use line_height for accurate spacing
 
         // Constrain to bounds

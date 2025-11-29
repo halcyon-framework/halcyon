@@ -5,7 +5,7 @@ use crate::core::layout::{
     compute_box_model, shrink_constraints,
 };
 use crate::core::scene::Color;
-use crate::core::widget::{LayoutCtx, PaintCtx, Widget};
+use crate::core::widget::{LayoutContext, PaintCtx, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -145,7 +145,7 @@ struct FlexItem {
 impl Flex {
     fn layout_no_wrap(
         &mut self,
-        ctx: &mut LayoutCtx,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         children: &[NodeId],
     ) -> Size {
@@ -163,8 +163,8 @@ impl Flex {
         let mut items: Vec<FlexItem> = Vec::with_capacity(children.len());
 
         for &child_id in children {
-            let flex = ctx.tree.get_flex(child_id);
-            let measured_size = ctx.layout_child(child_id, content_constraints);
+            let flex = cx.tree.get_flex(child_id);
+            let measured_size = cx.layout_child(child_id, content_constraints);
 
             let measured_main = main_size(measured_size, self.axis);
             let measured_cross = cross_size(measured_size, self.axis);
@@ -298,16 +298,16 @@ impl Flex {
                 ),
             };
 
-            ctx.set_child_rect(it.node, rect);
+            cx.set_child_rect(it.node, rect);
             cursor += it.final_main + gap;
         }
 
         // Second layout pass: re-layout children with tight width, loose height
         // This allows children with fixed height (e.g., Container.with_height(50)) to compute their own height
         for it in &items {
-            if let Some(rect) = ctx.tree.get_rect(it.node) {
+            if let Some(rect) = cx.tree.get_rect(it.node) {
                 let constraints = Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY);
-                ctx.relayout_child_with_constraints(it.node, constraints);
+                cx.relayout_child_with_constraints(it.node, constraints);
             }
         }
 
@@ -327,7 +327,7 @@ impl Flex {
 
     fn layout_wrap(
         &mut self,
-        ctx: &mut LayoutCtx,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         children: &[NodeId],
     ) -> Size {
@@ -345,8 +345,8 @@ impl Flex {
         let mut measured_items: Vec<FlexItem> = Vec::with_capacity(children.len());
 
         for &child_id in children {
-            let flex = ctx.tree.get_flex(child_id);
-            let measured_size = ctx.layout_child(child_id, content_constraints);
+            let flex = cx.tree.get_flex(child_id);
+            let measured_size = cx.layout_child(child_id, content_constraints);
 
             let measured_main = main_size(measured_size, self.axis);
             let measured_cross = cross_size(measured_size, self.axis);
@@ -571,7 +571,7 @@ impl Flex {
                     ),
                 };
 
-                ctx.set_child_rect(it.node, rect);
+                cx.set_child_rect(it.node, rect);
 
                 main_cursor += it.final_main;
                 if idx + 1 < line.items.len() {
@@ -589,9 +589,9 @@ impl Flex {
         // This allows children with fixed height (e.g., Container.with_height(50)) to compute their own height
         for line in &lines {
             for it in &line.items {
-                if let Some(rect) = ctx.tree.get_rect(it.node) {
+                if let Some(rect) = cx.tree.get_rect(it.node) {
                     let constraints = Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY);
-                    ctx.relayout_child_with_constraints(it.node, constraints);
+                    cx.relayout_child_with_constraints(it.node, constraints);
                 }
             }
         }
@@ -605,7 +605,7 @@ impl Flex {
         for line in &lines {
             let mut line_cross_max = 0.0f32;
             for it in &line.items {
-                if let Some(rect) = ctx.tree.get_rect(it.node) {
+                if let Some(rect) = cx.tree.get_rect(it.node) {
                     let child_cross = cross_size(Size::new(rect.width, rect.height), self.axis);
                     line_cross_max = line_cross_max.max(child_cross);
                 }
@@ -664,7 +664,7 @@ impl Flex {
             };
 
             for (idx, it) in line.items.iter().enumerate() {
-                if let Some(old_rect) = ctx.tree.get_rect(it.node) {
+                if let Some(old_rect) = cx.tree.get_rect(it.node) {
                     let item_cross = if self.align_items == Alignment::Stretch {
                         line_cross
                     } else {
@@ -693,7 +693,7 @@ impl Flex {
                         ),
                     };
 
-                    ctx.set_child_rect(it.node, rect);
+                    cx.set_child_rect(it.node, rect);
 
                     main_cursor += match self.axis {
                         Axis::Horizontal => old_rect.width,
@@ -727,13 +727,13 @@ impl Flex {
 impl Widget for Flex {
     fn layout(
         &mut self,
-        ctx: &mut LayoutCtx,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         children: &[NodeId],
     ) -> Size {
         match self.wrap {
-            FlexWrap::NoWrap => self.layout_no_wrap(ctx, constraints, children),
-            FlexWrap::Wrap => self.layout_wrap(ctx, constraints, children),
+            FlexWrap::NoWrap => self.layout_no_wrap(cx, constraints, children),
+            FlexWrap::Wrap => self.layout_wrap(cx, constraints, children),
         }
     }
 

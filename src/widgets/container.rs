@@ -4,7 +4,7 @@ use crate::core::layout::{
     Borders, Constraints, CornerRadius, Margins, Padding, compute_box_model, shrink_constraints,
 };
 use crate::core::scene::Color;
-use crate::core::widget::{LayoutCtx, PaintCtx, Widget};
+use crate::core::widget::{LayoutContext, PaintCtx, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -57,7 +57,7 @@ impl Container {
 impl Widget for Container {
     fn layout(
         &mut self,
-        ctx: &mut LayoutCtx,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> Size {
@@ -82,9 +82,9 @@ impl Widget for Container {
 
         // Layout child with reduced constraints
         let child_size = if let Some((mut child_widget, child_children, _)) =
-            ctx.tree.take_widget(self.child)
+            cx.tree.take_widget(self.child)
         {
-            let size = child_widget.layout(ctx, child_constraints, &child_children);
+            let size = child_widget.layout(cx, child_constraints, &child_children);
 
             // RFC-HAL-010: Compute box model and position child
             let box_model = compute_box_model(size, Margins::zero(), Borders::none(), self.padding);
@@ -94,7 +94,7 @@ impl Widget for Container {
                 size.width,
                 size.height,
             );
-            ctx.tree.restore_widget(self.child, child_widget, new_rect);
+            cx.tree.restore_widget(self.child, child_widget, new_rect);
 
             size
         } else {

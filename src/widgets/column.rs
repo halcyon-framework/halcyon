@@ -2,7 +2,7 @@
 
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::Constraints;
-use crate::core::widget::{EventCtx, LayoutCtx, PaintCtx, Widget};
+use crate::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -46,7 +46,7 @@ impl Column {
 impl Widget for Column {
     fn layout(
         &mut self,
-        ctx: &mut LayoutCtx,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> Size {
@@ -64,7 +64,7 @@ impl Widget for Column {
 
         for &child_id in &self.children {
             // RFC-HAL-026: Use layout_child to honor dirty flags
-            let child_size = ctx.layout_child(child_id, loose_constraints);
+            let child_size = cx.layout_child(child_id, loose_constraints);
 
             child_sizes.push(child_size);
             total_height += child_size.height;
@@ -94,7 +94,7 @@ impl Widget for Column {
 
             // Update child rect with final position
             // RFC-HAL-026: Size is already set by layout_child, only set position
-            ctx.set_child_rect(
+            cx.set_child_rect(
                 child_id,
                 RectF::new(x_offset, y_offset, child_size.width, child_size.height),
             );
