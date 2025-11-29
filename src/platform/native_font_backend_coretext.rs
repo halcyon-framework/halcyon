@@ -6,7 +6,7 @@
 //! Uses core-text crate for safe CoreText bindings.
 
 use crate::core::text_engine::TextMetrics;
-use crate::platform::native_font_backend::{GlyphBitmap, NativeFontBackend};
+use crate::platform::native_font_backend::{GlyphBitmap, GlyphFormat, NativeFontBackend};
 use crate::renderer::glyph_atlas::{GlyphKey, GlyphMetrics};
 
 use core_foundation::base::TCFType;
@@ -150,6 +150,7 @@ impl NativeFontBackend for CoreTextBackend {
                 key: *key,
                 metrics,
                 pixels: vec![0],
+                format: GlyphFormat::Grayscale,
             });
         }
 
@@ -221,6 +222,7 @@ impl NativeFontBackend for CoreTextBackend {
             key: *key,
             metrics,
             pixels,
+            format: GlyphFormat::Grayscale,
         })
     }
 }

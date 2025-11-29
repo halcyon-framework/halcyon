@@ -1,8 +1,12 @@
-//! RFC-HAL-029: Glyph Atlas Cache
+//! RFC-HAL-029 + RFC-HAL-066: Glyph Atlas Cache
 //!
 //! Provides GPU-resident glyph storage to eliminate redundant rasterization
 //! and enable batched text rendering.
+//!
+//! Per RFC-HAL-066, the atlas supports both grayscale (R8) and subpixel (RGBA8)
+//! glyph formats, keyed by (font_id, glyph_id, px_size, format).
 
+use crate::platform::native_font_backend::GlyphFormat;
 use crate::utils::math::{RectF, Size};
 use std::collections::HashMap;
 
@@ -29,6 +33,7 @@ fn align_to_copy_row(x: u32) -> u32 {
 
 /// Unique key for a glyph in the atlas.
 ///
+/// Per RFC-HAL-066, this serves as the AtlasKey: (font_id, glyph_id, px_size, format).
 /// Two glyphs with the same key are guaranteed to produce identical bitmaps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GlyphKey {
@@ -40,6 +45,8 @@ pub struct GlyphKey {
     pub glyph_id: u32,
     /// DPI scaling factor (scaled by 100)
     pub dpi_scaled: u16,
+    /// Glyph format (grayscale or subpixel RGB)
+    pub format: GlyphFormat,
 }
 
 impl GlyphKey {
@@ -49,6 +56,24 @@ impl GlyphKey {
             font_size_scaled: (font_size * 100.0) as u32,
             glyph_id,
             dpi_scaled: (dpi * 100.0) as u16,
+            format: GlyphFormat::Grayscale,
+        }
+    }
+
+    /// Create a key with explicit format (for future subpixel support).
+    pub fn with_format(
+        font_id: u64,
+        font_size: f32,
+        glyph_id: u32,
+        dpi: f32,
+        format: GlyphFormat,
+    ) -> Self {
+        Self {
+            font_id,
+            font_size_scaled: (font_size * 100.0) as u32,
+            glyph_id,
+            dpi_scaled: (dpi * 100.0) as u16,
+            format,
         }
     }
 }
@@ -643,6 +668,19 @@ mod tests {
 
         assert_eq!(k1, k2);
         assert_ne!(k1, k3);
+        // Default format is Grayscale
+        assert_eq!(k1.format, GlyphFormat::Grayscale);
+    }
+
+    #[test]
+    fn test_glyph_key_format() {
+        let k1 = GlyphKey::new(0, 16.0, 65, 1.0);
+        let k2 = GlyphKey::with_format(0, 16.0, 65, 1.0, GlyphFormat::SubpixelRgb);
+
+        // Same glyph, different format = different key
+        assert_ne!(k1, k2);
+        assert_eq!(k1.format, GlyphFormat::Grayscale);
+        assert_eq!(k2.format, GlyphFormat::SubpixelRgb);
     }
 
     #[test]

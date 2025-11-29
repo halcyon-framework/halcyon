@@ -1,6 +1,7 @@
 pub mod app;
 pub mod event;
 pub mod event_router;
+pub mod glyph_quad;
 pub mod hit_test;
 pub mod input_fusion;
 pub mod layout;

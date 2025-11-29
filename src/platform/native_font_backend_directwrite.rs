@@ -6,7 +6,7 @@
 //! Uses dwrote crate for safe DirectWrite bindings.
 
 use crate::core::text_engine::TextMetrics;
-use crate::platform::native_font_backend::{GlyphBitmap, NativeFontBackend};
+use crate::platform::native_font_backend::{GlyphBitmap, GlyphFormat, NativeFontBackend};
 use crate::renderer::glyph_atlas::{GlyphKey, GlyphMetrics};
 
 use dwrote::{
@@ -198,6 +198,7 @@ impl NativeFontBackend for DirectWriteBackend {
                         + get_line_gap(&fm) as f32)
                         * unit_scale,
                 },
+                format: GlyphFormat::Grayscale,
             });
         }
 
@@ -267,6 +268,7 @@ impl NativeFontBackend for DirectWriteBackend {
             key: *key,
             metrics,
             pixels,
+            format: GlyphFormat::Grayscale,
         })
     }
 }

@@ -7,7 +7,7 @@
 
 use crate::core::text_engine::TextMetrics;
 use crate::platform::font_loader::load_inter_font;
-use crate::platform::native_font_backend::{GlyphBitmap, NativeFontBackend};
+use crate::platform::native_font_backend::{GlyphBitmap, GlyphFormat, NativeFontBackend};
 use crate::renderer::glyph_atlas::{GlyphKey, GlyphMetrics};
 use glyphon::fontdb;
 use glyphon::{FontSystem, SwashCache};
@@ -226,6 +226,7 @@ impl NativeFontBackend for GlyphonBackend {
             key: *key,
             metrics,
             pixels,
+            format: GlyphFormat::Grayscale,
         })
     }
 }

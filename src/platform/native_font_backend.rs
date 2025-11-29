@@ -1,23 +1,44 @@
-//! RFC-HAL-047 + RFC-HAL-065: Native text backend trait and shared types.
+//! RFC-HAL-047 + RFC-HAL-065 + RFC-HAL-066: Native text backend trait and shared types.
 //!
 //! Platform-agnostic interface used by the renderer and platform-specific
 //! implementations (DirectWrite, CoreText, FreeType).
 //!
 //! Per RFC-HAL-065, backends perform RASTERIZATION ONLY.
 //! All text shaping is handled by TextShaper (rustybuzz).
+//!
+//! Per RFC-HAL-066, all backends produce normalized GlyphBitmap output
+//! with explicit format tagging for grayscale or subpixel rendering.
 
 use crate::core::text_engine::TextMetrics;
 use crate::renderer::glyph_atlas::{GlyphKey, GlyphMetrics};
 
+/// Glyph bitmap format for atlas storage.
+///
+/// Per RFC-HAL-066, all rasterizers output one of these formats.
+/// Grayscale is the current default; SubpixelRGB is reserved for RFC-HAL-064.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum GlyphFormat {
+    /// Single-channel grayscale coverage (R8).
+    /// `data.len() == width * height`
+    #[default]
+    Grayscale,
+    /// RGB subpixel coverage (RGBA8 or RGB8).
+    /// Reserved for RFC-HAL-064 macOS/Windows subpixel rendering.
+    /// `data.len() == width * height * 4` (RGBA) or `width * height * 3` (RGB)
+    SubpixelRgb,
+}
+
 /// Rasterized glyph bitmap produced by a native backend.
 ///
-/// Pixels are a tightly packed R8 alpha buffer (width * height bytes),
-/// ready to be uploaded into the glyph atlas.
+/// Per RFC-HAL-066, this is the unified output format for all platforms.
+/// Pixels are tightly packed according to the format field.
 #[derive(Debug, Clone)]
 pub struct GlyphBitmap {
     pub key: GlyphKey,
     pub metrics: GlyphMetrics,
     pub pixels: Vec<u8>,
+    /// Pixel format (grayscale R8 or subpixel RGB).
+    pub format: GlyphFormat,
 }
 
 /// Platform-agnostic interface for font metrics and glyph rasterization.

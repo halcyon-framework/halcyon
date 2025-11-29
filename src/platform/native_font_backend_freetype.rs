@@ -4,7 +4,7 @@
 //! All text shaping is handled by TextShaper (rustybuzz).
 
 use crate::core::text_engine::TextMetrics;
-use crate::platform::native_font_backend::{GlyphBitmap, NativeFontBackend};
+use crate::platform::native_font_backend::{GlyphBitmap, GlyphFormat, NativeFontBackend};
 use crate::renderer::glyph_atlas::{GlyphKey, GlyphMetrics};
 
 use freetype::bitmap::PixelMode;
@@ -126,6 +126,7 @@ impl NativeFontBackend for FreeTypeBackend {
                     descender: 0.0,
                     line_height: 0.0,
                 },
+                format: GlyphFormat::Grayscale,
             });
         }
 
@@ -183,6 +184,7 @@ impl NativeFontBackend for FreeTypeBackend {
             key: *key,
             pixels,
             metrics,
+            format: GlyphFormat::Grayscale,
         })
     }
 }

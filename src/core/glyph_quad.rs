@@ -1,0 +1,234 @@
+//! RFC-HAL-066: Glyph Quad Builder
+//!
+//! Converts shaped text runs into positioned glyph quads for GPU rendering.
+//! This module is the bridge between shaping (RFC-065) and the renderer.
+//!
+//! Pipeline: ShapedCluster → GlyphAtlas lookup → GlyphQuad → GPU vertices
+
+use crate::core::scene::Color;
+use crate::core::text_shaper::ShapedCluster;
+use crate::renderer::glyph_atlas::AtlasEntry;
+
+/// A positioned glyph quad ready for GPU rendering.
+///
+/// Per RFC-HAL-066, this is the output of the run→quad builder.
+/// Positions are in absolute logical space per RFC-HAL-024.
+#[derive(Debug, Clone, Copy)]
+pub struct GlyphQuad {
+    /// Top-left X position in logical pixels
+    pub x: f32,
+    /// Top-left Y position in logical pixels
+    pub y: f32,
+    /// Width in logical pixels
+    pub width: f32,
+    /// Height in logical pixels
+    pub height: f32,
+    /// UV min coordinates in atlas space (0..1)
+    pub uv_min: [f32; 2],
+    /// UV max coordinates in atlas space (0..1)
+    pub uv_max: [f32; 2],
+    /// Text color (RGBA, 0.0-1.0)
+    pub color: [f32; 4],
+}
+
+impl GlyphQuad {
+    /// Create a new GlyphQuad from position, atlas entry, and color.
+    pub fn new(x: f32, y: f32, entry: &AtlasEntry, color: Color) -> Self {
+        Self {
+            x,
+            y,
+            width: entry.size.width,
+            height: entry.size.height,
+            uv_min: [entry.uv_rect.x, entry.uv_rect.y],
+            uv_max: [
+                entry.uv_rect.x + entry.uv_rect.width,
+                entry.uv_rect.y + entry.uv_rect.height,
+            ],
+            color: [color.r, color.g, color.b, color.a],
+        }
+    }
+}
+
+/// Parameters for building glyph quads from a shaped run.
+#[derive(Debug, Clone)]
+pub struct RunToQuadParams {
+    /// Origin X position for the text run (logical pixels)
+    pub origin_x: f32,
+    /// Origin Y position for the text run (logical pixels, top of text box)
+    pub origin_y: f32,
+    /// Font ascent in logical pixels (baseline offset from top)
+    pub ascent: f32,
+    /// Device scale factor (logical → physical conversion)
+    pub scale_factor: f32,
+    /// Text color
+    pub color: Color,
+}
+
+/// Result of processing a single shaped cluster.
+///
+/// Contains the positioned quad (if any) and the glyph key for atlas lookup.
+#[derive(Debug)]
+pub struct ProcessedCluster {
+    /// The atlas key to look up or insert this glyph
+    pub glyph_key: crate::renderer::glyph_atlas::GlyphKey,
+    /// Pen X after this cluster (for accumulation)
+    pub next_pen_x: f32,
+}
+
+/// Build a glyph quad from a shaped cluster and atlas entry.
+///
+/// This is the core of the run→quad pipeline per RFC-066.
+///
+/// # Arguments
+/// * `cluster` - Shaped cluster from TextShaper (rustybuzz)
+/// * `entry` - Atlas entry with UVs and metrics
+/// * `params` - Run parameters (origin, ascent, scale, color)
+/// * `pen_x` - Current pen X position in physical pixels
+///
+/// # Returns
+/// A positioned GlyphQuad in logical coordinates, or None for empty glyphs.
+pub fn build_quad_from_cluster(
+    cluster: &ShapedCluster,
+    entry: &AtlasEntry,
+    params: &RunToQuadParams,
+    pen_x_phys: f32,
+) -> Option<GlyphQuad> {
+    // Skip empty glyphs (spaces)
+    if entry.size.width == 0.0 || entry.size.height == 0.0 {
+        return None;
+    }
+
+    let scale = params.scale_factor;
+
+    // Text origin in physical pixels (snapped for crispness)
+    let text_origin_x_phys = (params.origin_x * scale).round();
+    let text_origin_y_phys = (params.origin_y * scale).round();
+
+    // Baseline in physical pixels
+    let ascent_phys = params.ascent * scale;
+    let baseline_y_phys = text_origin_y_phys + ascent_phys;
+
+    // Glyph position in physical pixels
+    let glyph_origin_x_phys = text_origin_x_phys + pen_x_phys + cluster.x_offset_phys;
+    let glyph_origin_y_phys = baseline_y_phys + cluster.y_offset_phys;
+
+    // Snap baseline once (all glyphs share same baseline)
+    let baseline_y_snapped = glyph_origin_y_phys.round();
+
+    // Snap X per glyph for crisp pixels
+    let bitmap_x_phys = (glyph_origin_x_phys + entry.bearing_x).round();
+
+    // Apply bearing_y (distance from baseline to top of glyph)
+    let bitmap_y_phys = (baseline_y_snapped - entry.bearing_y).round();
+
+    // Convert to logical pixels
+    let x_logical = bitmap_x_phys / scale;
+    let y_logical = bitmap_y_phys / scale;
+    let w_logical = entry.size.width / scale;
+    let h_logical = entry.size.height / scale;
+
+    Some(GlyphQuad {
+        x: x_logical,
+        y: y_logical,
+        width: w_logical,
+        height: h_logical,
+        uv_min: [entry.uv_rect.x, entry.uv_rect.y],
+        uv_max: [
+            entry.uv_rect.x + entry.uv_rect.width,
+            entry.uv_rect.y + entry.uv_rect.height,
+        ],
+        color: [
+            params.color.r,
+            params.color.g,
+            params.color.b,
+            params.color.a,
+        ],
+    })
+}
+
+/// Calculate the total advance width of a run in physical pixels.
+pub fn run_advance_phys(clusters: &[ShapedCluster]) -> f32 {
+    clusters.iter().map(|c| c.advance_phys).sum()
+}
+
+/// Calculate the total advance width of a run in logical pixels.
+pub fn run_advance_logical(clusters: &[ShapedCluster], scale_factor: f32) -> f32 {
+    run_advance_phys(clusters) / scale_factor
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::utils::math::{RectF, Size};
+
+    fn make_entry(advance: f32, bearing_x: f32, bearing_y: f32, w: f32, h: f32) -> AtlasEntry {
+        AtlasEntry {
+            uv_rect: RectF::new(0.0, 0.0, 0.1, 0.1),
+            advance,
+            bearing_x,
+            bearing_y,
+            size: Size::new(w, h),
+            ascender: 12.0,
+            descender: 4.0,
+            line_height: 16.0,
+        }
+    }
+
+    fn make_cluster(glyph_id: u32, x_off: f32, y_off: f32, advance: f32) -> ShapedCluster {
+        ShapedCluster {
+            glyph_id,
+            x_offset_phys: x_off,
+            y_offset_phys: y_off,
+            advance_phys: advance,
+            cluster: 0,
+        }
+    }
+
+    #[test]
+    fn test_build_quad_basic() {
+        let cluster = make_cluster(65, 0.0, 0.0, 10.0);
+        let entry = make_entry(10.0, 1.0, 12.0, 8.0, 14.0);
+        let params = RunToQuadParams {
+            origin_x: 100.0,
+            origin_y: 50.0,
+            ascent: 12.0,
+            scale_factor: 1.0,
+            color: Color::WHITE,
+        };
+
+        let quad = build_quad_from_cluster(&cluster, &entry, &params, 0.0);
+        assert!(quad.is_some());
+
+        let q = quad.unwrap();
+        assert!(q.width > 0.0);
+        assert!(q.height > 0.0);
+    }
+
+    #[test]
+    fn test_skip_empty_glyph() {
+        let cluster = make_cluster(32, 0.0, 0.0, 5.0); // space
+        let entry = make_entry(5.0, 0.0, 0.0, 0.0, 0.0); // empty size
+        let params = RunToQuadParams {
+            origin_x: 0.0,
+            origin_y: 0.0,
+            ascent: 12.0,
+            scale_factor: 1.0,
+            color: Color::WHITE,
+        };
+
+        let quad = build_quad_from_cluster(&cluster, &entry, &params, 0.0);
+        assert!(quad.is_none());
+    }
+
+    #[test]
+    fn test_run_advance() {
+        let clusters = vec![
+            make_cluster(65, 0.0, 0.0, 10.0),
+            make_cluster(66, 0.0, 0.0, 10.0),
+            make_cluster(67, 0.0, 0.0, 8.0),
+        ];
+
+        assert_eq!(run_advance_phys(&clusters), 28.0);
+        assert_eq!(run_advance_logical(&clusters, 2.0), 14.0);
+    }
+}
