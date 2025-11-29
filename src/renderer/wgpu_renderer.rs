@@ -904,10 +904,14 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     .backend_mut()
                     .font_metrics(text_node.font_size, self.scale_factor);
 
+                // RFC-066 Fix: single-snap model - snap origin ONCE here
+                let origin_phys_x = (text_node.position.x * self.scale_factor).floor();
+                let origin_phys_y = (text_node.position.y * self.scale_factor).floor();
+
                 // RFC-HAL-066: Build quad params once per text node
                 let quad_params = GlyphToQuadParams {
-                    text_origin_x: text_node.position.x,
-                    text_origin_y: text_node.position.y,
+                    origin_phys_x,
+                    origin_phys_y,
                     metrics,
                     scale_factor: self.scale_factor,
                     color: text_node.color,

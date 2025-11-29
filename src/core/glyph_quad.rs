@@ -147,15 +147,16 @@ pub fn build_quad_from_cluster(
     })
 }
 
-/// Parameters for building glyph quads from a Glyph (logical coordinates).
+/// Parameters for building glyph quads from a Glyph.
 ///
 /// Used by the renderer when working with Glyph from BackendTextEngine.
+/// The origin coordinates are PRE-SNAPPED physical pixels (single-snap model).
 #[derive(Debug, Clone)]
 pub struct GlyphToQuadParams {
-    /// Text origin X in logical pixels (top-left of text box)
-    pub text_origin_x: f32,
-    /// Text origin Y in logical pixels (top-left of text box)
-    pub text_origin_y: f32,
+    /// Text origin X in physical pixels (already snapped by renderer)
+    pub origin_phys_x: f32,
+    /// Text origin Y in physical pixels (already snapped by renderer)
+    pub origin_phys_y: f32,
     /// Font metrics for baseline calculation
     pub metrics: TextMetrics,
     /// Device scale factor (logical → physical)
@@ -164,15 +165,15 @@ pub struct GlyphToQuadParams {
     pub color: Color,
 }
 
-/// Build a glyph quad from a Glyph (logical coordinates) and atlas entry.
+/// Build a glyph quad from a Glyph and atlas entry.
 ///
-/// This function handles Glyph from BackendTextEngine where positions are
-/// already in logical pixels with pen position baked in.
+/// RFC-066 single-snap model: the text origin is PRE-SNAPPED by the renderer.
+/// This function performs NO additional rounding to prevent phase drift.
 ///
 /// # Arguments
 /// * `glyph` - Glyph with logical-pixel position (from shape_with_keys)
 /// * `entry` - Atlas entry with UVs and metrics
-/// * `params` - Parameters including text origin and scale
+/// * `params` - Parameters with pre-snapped origin and scale
 ///
 /// # Returns
 /// A positioned GlyphQuad in logical coordinates, or None for empty glyphs.
@@ -188,27 +189,16 @@ pub fn build_quad_from_glyph(
 
     let scale = params.scale_factor;
 
-    // Text origin in physical pixels (snapped for crispness)
-    let text_origin_x_phys = (params.text_origin_x * scale).round();
-    let text_origin_y_phys = (params.text_origin_y * scale).round();
+    // Baseline in physical pixels (origin already snapped by renderer)
+    let baseline_phys = params.origin_phys_y + params.metrics.ascent * scale;
 
-    // Baseline in physical pixels
-    let ascent_phys = params.metrics.ascent * scale;
-    let baseline_y_phys = text_origin_y_phys + ascent_phys;
+    // Glyph origin in physical pixels (pen position included in glyph.x/y)
+    let gx_phys = params.origin_phys_x + glyph.x * scale;
+    let gy_phys = baseline_phys + glyph.y * scale;
 
-    // Glyph position in physical pixels
-    // glyph.x/y are in logical pixels, already include pen position + offset
-    let glyph_origin_x_phys = text_origin_x_phys + (glyph.x * scale);
-    let glyph_origin_y_phys = baseline_y_phys + (glyph.y * scale);
-
-    // Snap baseline once (all glyphs share same baseline)
-    let baseline_y_snapped = glyph_origin_y_phys.round();
-
-    // Snap X per glyph for crisp pixels
-    let bitmap_x_phys = (glyph_origin_x_phys + entry.bearing_x).round();
-
-    // Apply bearing_y (distance from baseline to top of glyph)
-    let bitmap_y_phys = (baseline_y_snapped - entry.bearing_y).round();
+    // Bitmap position in physical pixels (NO snapping - single-snap model)
+    let bitmap_x_phys = gx_phys + entry.bearing_x;
+    let bitmap_y_phys = gy_phys - entry.bearing_y;
 
     // Convert to logical pixels
     let x_logical = bitmap_x_phys / scale;
@@ -342,9 +332,10 @@ mod tests {
     fn test_build_quad_from_glyph_basic() {
         let glyph = make_glyph(65, 0.0, 0.0, 10.0);
         let entry = make_entry(10.0, 1.0, 12.0, 8.0, 14.0);
+        // Pre-snapped physical coords (100.0 * 1.0 = 100.0, already integral)
         let params = GlyphToQuadParams {
-            text_origin_x: 100.0,
-            text_origin_y: 50.0,
+            origin_phys_x: 100.0,
+            origin_phys_y: 50.0,
             metrics: make_metrics(),
             scale_factor: 1.0,
             color: Color::WHITE,
@@ -363,8 +354,8 @@ mod tests {
         let glyph = make_glyph(32, 0.0, 0.0, 5.0); // space
         let entry = make_entry(5.0, 0.0, 0.0, 0.0, 0.0); // empty size
         let params = GlyphToQuadParams {
-            text_origin_x: 0.0,
-            text_origin_y: 0.0,
+            origin_phys_x: 0.0,
+            origin_phys_y: 0.0,
             metrics: make_metrics(),
             scale_factor: 1.0,
             color: Color::WHITE,
@@ -378,9 +369,10 @@ mod tests {
     fn test_build_quad_from_glyph_with_scale() {
         let glyph = make_glyph(65, 10.0, 0.0, 10.0); // at x=10 logical
         let entry = make_entry(10.0, 1.0, 12.0, 16.0, 28.0); // 2x size at scale 2.0
+        // Pre-snapped physical coords (100.0 * 2.0 = 200.0, 50.0 * 2.0 = 100.0)
         let params = GlyphToQuadParams {
-            text_origin_x: 100.0,
-            text_origin_y: 50.0,
+            origin_phys_x: 200.0,
+            origin_phys_y: 100.0,
             metrics: make_metrics(),
             scale_factor: 2.0,
             color: Color::WHITE,
@@ -393,5 +385,28 @@ mod tests {
         // Width/height should be in logical pixels (divided by scale)
         assert_eq!(q.width, 8.0); // 16.0 / 2.0
         assert_eq!(q.height, 14.0); // 28.0 / 2.0
+    }
+
+    #[test]
+    fn test_single_snap_no_drift() {
+        // Test that fractional positions don't cause drift
+        // Origin is pre-snapped, glyph positions remain floating-point
+        let glyph = make_glyph(65, 5.5, 0.0, 10.0); // fractional x position
+        let entry = make_entry(10.0, 1.0, 12.0, 8.0, 14.0);
+        let params = GlyphToQuadParams {
+            origin_phys_x: 100.0, // pre-snapped
+            origin_phys_y: 50.0,  // pre-snapped
+            metrics: make_metrics(),
+            scale_factor: 1.0,
+            color: Color::WHITE,
+        };
+
+        let quad = build_quad_from_glyph(&glyph, &entry, &params);
+        assert!(quad.is_some());
+
+        let q = quad.unwrap();
+        // Position should preserve fractional component (no per-glyph snapping)
+        // x = origin_phys_x + glyph.x * scale + bearing_x = 100 + 5.5 + 1.0 = 106.5
+        assert_eq!(q.x, 106.5);
     }
 }
