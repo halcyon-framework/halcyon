@@ -15,7 +15,7 @@ pub mod prelude {
     pub use crate::core::theme::*;
     pub use crate::core::widget::*;
     pub use crate::core::widget_tree::*;
-    pub use crate::platform::text_engine_glyphon::*;
+    pub use crate::platform::font_manager_text_engine::*;
     pub use crate::platform::window::*;
     pub use crate::renderer::wgpu_renderer::*;
     pub use crate::utils::id::*;

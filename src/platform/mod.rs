@@ -1,9 +1,15 @@
 pub mod backend_text_engine;
-pub mod font_loader;
 pub mod font_manager;
+pub mod font_manager_text_engine;
 pub mod font_resolver;
 pub mod native_font_backend;
+
+// Legacy glyphon-based implementations (deprecated, WASM fallback only)
+#[cfg(target_arch = "wasm32")]
+pub mod font_loader;
+#[cfg(target_arch = "wasm32")]
 pub mod native_font_backend_glyphon;
+#[cfg(target_arch = "wasm32")]
 pub mod text_engine_glyphon;
 
 #[cfg(windows)]

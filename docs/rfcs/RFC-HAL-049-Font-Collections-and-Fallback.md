@@ -432,8 +432,29 @@ FontResolver implements 4-stage resolution:
 3. Best coverage: any face with highest style match score
 4. Missing-glyph fallback: `find_fallback_for_char()` searches coverage maps
 
-## **13.5 Remaining Work**
+## **13.5 Completed Integration**
 
-* Wire FontResolver into ParagraphEngine for run splitting
-* Integrate with NativeFontBackend for glyph rasterization
-* Remove Glyphon/fontdb dependencies
+All remaining work has been completed:
+
+* ✓ FontResolver wired into ParagraphEngine via `layout_with_fonts()`
+* ✓ Missing glyph fallback implemented via `shape_with_fallback()`
+* ✓ Glyphon/fontdb dependencies removed (WASM-only fallback remains)
+* ✓ FontManagerTextEngine replaces GlyphonTextEngine for native platforms
+* ✓ Send-safe TextEngine implementation using embedded fonts and TextShaper
+
+## **13.6 Font ID Consistency (RFC-049/051 Critical Fix)**
+
+The font_id computation is now unified across all components:
+
+* `FontManagerTextEngine::compute_font_id_for_inter()` uses the same SHA-256 based
+  algorithm as `FontManager::compute_font_id()`
+* `WgpuRenderer` uses `FontManagerTextEngine::compute_font_id_for_inter()` instead
+  of its own simplified hash
+* Both UI thread (shaping) and platform thread (rasterization) now use identical font_ids
+* Test `test_font_id_consistency_with_font_manager` verifies this invariant
+
+## **13.7 Fallback Improvement**
+
+The `create_fallback_run()` function now scans for the first non-whitespace,
+non-control character when selecting a fallback font. This avoids incorrect
+fallback selection based on spaces or punctuation which are script-neutral.

@@ -9,7 +9,7 @@
 use halcyon::core::app::{UiThreadConfig, spawn_ui_thread};
 use halcyon::core::event::Modifiers;
 use halcyon::core::scene::SceneSwapchain;
-use halcyon::platform::text_engine_glyphon::GlyphonTextEngine;
+use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::platform::window::{HalcyonEvent, convert_modifiers, convert_window_event};
 use halcyon::prelude::*;
 use std::sync::Arc;
@@ -57,7 +57,7 @@ fn main() {
 
     let config = UiThreadConfig {
         theme: Theme::dark(),
-        text_engine: Box::new(GlyphonTextEngine::new()),
+        text_engine: Box::new(FontManagerTextEngine::new()),
         initial_constraints,
     };
 

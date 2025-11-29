@@ -1,17 +1,23 @@
 //! RFC-HAL-048: Paragraph & Text Layout Engine
+//! RFC-HAL-049: Font Resolution Integration
 //!
 //! Multi-line text layout with:
 //! - Per-span styling (font, size, weight, color)
 //! - Cluster-aware line breaking
 //! - Run-based shaping integration
 //! - Proper baseline alignment
+//! - FontManager-based font resolution (RFC-049)
+//! - Missing glyph fallback
 //!
 //! Pipeline: Paragraph → Spans → Runs → Lines
 
 use crate::core::scene::Color;
 use crate::core::text_engine::TextMetrics;
 use crate::core::text_shaper::{ShapedCluster, TextShaper};
-use crate::platform::font_manager::FontWeight;
+use crate::platform::font_manager::{
+    FontFamily as FmFontFamily, FontManager, FontStack, FontWeight,
+};
+use crate::platform::font_resolver::FontResolver;
 use std::ops::Range;
 
 // ============================================================================
@@ -20,7 +26,7 @@ use std::ops::Range;
 
 /// Font family identifier.
 ///
-/// Currently wraps a String; will integrate with FontManager in RFC-049.
+/// Wraps a String and converts to FontManager's FontFamily for resolution.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct FontFamily(pub String);
 
@@ -31,6 +37,20 @@ impl FontFamily {
 
     pub fn name(&self) -> &str {
         &self.0
+    }
+
+    /// Convert to FontManager's FontFamily for resolution.
+    pub fn to_fm_family(&self) -> FmFontFamily {
+        if self.0.is_empty() {
+            FmFontFamily::SansSerif
+        } else {
+            FmFontFamily::named(&self.0)
+        }
+    }
+
+    /// Create a FontStack from this family with SansSerif fallback.
+    pub fn to_font_stack(&self) -> FontStack {
+        FontStack::single(self.to_fm_family()).with_fallback(FmFontFamily::SansSerif)
     }
 }
 
@@ -294,15 +314,45 @@ impl Default for LayoutParams {
 
 /// Main paragraph layout engine.
 ///
-/// Implements RFC-048 pipeline:
+/// Implements RFC-048 + RFC-049 pipeline:
 /// 1. Span segmentation (merge identical styles)
-/// 2. Run creation (shape each span)
-/// 3. Line breaking (cluster-aware)
-/// 4. Line assembly (baseline alignment)
+/// 2. Font resolution (RFC-049)
+/// 3. Run creation (shape each span with resolved font)
+/// 4. Missing glyph fallback (RFC-049)
+/// 5. Line breaking (cluster-aware)
+/// 6. Line assembly (baseline alignment)
 pub struct ParagraphLayoutEngine;
 
 impl ParagraphLayoutEngine {
-    /// Layout a paragraph into lines.
+    /// Layout a paragraph into lines using FontManager for font resolution.
+    ///
+    /// # Arguments
+    /// - `paragraph`: The paragraph to layout
+    /// - `font_manager`: FontManager for font resolution and shaping
+    /// - `params`: Layout parameters
+    ///
+    /// # Returns
+    /// Vector of laid-out lines ready for rendering.
+    pub fn layout_with_fonts(
+        paragraph: &Paragraph,
+        font_manager: &FontManager,
+        params: &LayoutParams,
+    ) -> Vec<Line> {
+        if paragraph.text.is_empty() {
+            return vec![Line::empty(params.default_metrics)];
+        }
+
+        // Stage 1: Merge adjacent spans with identical style
+        let merged_spans = Self::merge_spans(&paragraph.spans);
+
+        // Stage 2 & 3: Create runs from spans with font resolution
+        let runs = Self::create_runs_with_fonts(paragraph, &merged_spans, font_manager, params);
+
+        // Stage 4 & 5: Break into lines and assemble
+        Self::break_and_assemble(&paragraph.text, runs, params)
+    }
+
+    /// Layout a paragraph into lines (legacy API using TextShaper directly).
     ///
     /// # Arguments
     /// - `paragraph`: The paragraph to layout
@@ -350,7 +400,7 @@ impl ParagraphLayoutEngine {
         merged
     }
 
-    /// Stage 2: Create runs by shaping each span.
+    /// Stage 2: Create runs by shaping each span (legacy API).
     fn create_runs(
         paragraph: &Paragraph,
         spans: &[Span],
@@ -383,7 +433,7 @@ impl ParagraphLayoutEngine {
             runs.push(Run {
                 range: span.range.clone(),
                 style: span.style.clone(),
-                font_id: 0, // Temporary: single-font path until RFC-049
+                font_id: 0, // Legacy single-font path
                 glyphs,
                 metrics,
                 width,
@@ -391,6 +441,269 @@ impl ParagraphLayoutEngine {
         }
 
         runs
+    }
+
+    /// Stage 2 & 3: Create runs with font resolution and fallback (RFC-049).
+    ///
+    /// For each span:
+    /// 1. Resolve font using FontResolver
+    /// 2. Shape text with resolved font
+    /// 3. Detect missing glyphs (glyph_id == 0)
+    /// 4. Split run and re-shape with fallback font
+    fn create_runs_with_fonts(
+        paragraph: &Paragraph,
+        spans: &[Span],
+        font_manager: &FontManager,
+        params: &LayoutParams,
+    ) -> Vec<Run> {
+        let resolver = FontResolver::new(font_manager);
+        let mut runs = Vec::with_capacity(spans.len() * 2); // May split for fallback
+
+        for span in spans {
+            let span_text = &paragraph.text[span.range.clone()];
+            if span_text.is_empty() {
+                continue;
+            }
+
+            // Resolve primary font for this span's style
+            let stack = span.style.font_family.to_font_stack();
+            let resolved = resolver.resolve(&stack, span.style.weight, span.style.italic);
+
+            let Some(resolved_face) = resolved else {
+                // No font available - skip this span
+                continue;
+            };
+
+            // Get the LoadedFontFace for shaping
+            let Some(loaded_face) = font_manager.get_face(resolved_face.font_id) else {
+                continue;
+            };
+
+            // Shape the span text with the resolved font
+            let clusters =
+                loaded_face
+                    .shaper
+                    .shape_auto(span_text, span.style.font_size, params.scale);
+
+            // Check for missing glyphs and handle fallback
+            let span_runs = Self::shape_with_fallback(
+                span_text,
+                span.range.start,
+                &clusters,
+                &span.style,
+                resolved_face.font_id,
+                font_manager,
+                &resolver,
+                params,
+            );
+
+            runs.extend(span_runs);
+        }
+
+        runs
+    }
+
+    /// Shape text with fallback for missing glyphs.
+    ///
+    /// When glyph_id == 0 is detected, finds a fallback font that covers
+    /// those characters and creates separate runs.
+    fn shape_with_fallback(
+        text: &str,
+        text_offset: usize,
+        clusters: &[ShapedCluster],
+        style: &TextStyle,
+        primary_font_id: u64,
+        font_manager: &FontManager,
+        resolver: &FontResolver,
+        params: &LayoutParams,
+    ) -> Vec<Run> {
+        let mut runs = Vec::new();
+
+        // Find contiguous segments based on whether glyphs are present
+        let mut current_start_idx = 0;
+        let mut in_missing_segment = false;
+        let mut segment_start_cluster = 0;
+
+        for (idx, cluster) in clusters.iter().enumerate() {
+            let is_missing = cluster.glyph_id == 0;
+
+            if idx == 0 {
+                in_missing_segment = is_missing;
+                segment_start_cluster = cluster.cluster as usize;
+                continue;
+            }
+
+            if is_missing != in_missing_segment {
+                // Segment boundary - emit previous segment
+                let segment_end_cluster = cluster.cluster as usize;
+                let segment_text = &text[segment_start_cluster..segment_end_cluster];
+                let segment_clusters = &clusters[current_start_idx..idx];
+
+                if !segment_text.is_empty() {
+                    let run = if in_missing_segment {
+                        // Missing glyphs - try fallback
+                        Self::create_fallback_run(
+                            segment_text,
+                            text_offset + segment_start_cluster,
+                            text_offset + segment_end_cluster,
+                            style,
+                            font_manager,
+                            resolver,
+                            params,
+                        )
+                    } else {
+                        // Normal glyphs - use primary font
+                        Self::create_run_from_clusters(
+                            text_offset + segment_start_cluster,
+                            text_offset + segment_end_cluster,
+                            segment_clusters,
+                            style,
+                            primary_font_id,
+                            params,
+                        )
+                    };
+
+                    if let Some(r) = run {
+                        runs.push(r);
+                    }
+                }
+
+                current_start_idx = idx;
+                segment_start_cluster = cluster.cluster as usize;
+                in_missing_segment = is_missing;
+            }
+        }
+
+        // Emit final segment
+        if current_start_idx < clusters.len() {
+            let segment_text = &text[segment_start_cluster..];
+            let segment_clusters = &clusters[current_start_idx..];
+
+            if !segment_text.is_empty() {
+                let run = if in_missing_segment {
+                    Self::create_fallback_run(
+                        segment_text,
+                        text_offset + segment_start_cluster,
+                        text_offset + text.len(),
+                        style,
+                        font_manager,
+                        resolver,
+                        params,
+                    )
+                } else {
+                    Self::create_run_from_clusters(
+                        text_offset + segment_start_cluster,
+                        text_offset + text.len(),
+                        segment_clusters,
+                        style,
+                        primary_font_id,
+                        params,
+                    )
+                };
+
+                if let Some(r) = run {
+                    runs.push(r);
+                }
+            }
+        }
+
+        // If no runs were created, create a single run with primary font
+        if runs.is_empty() && !clusters.is_empty() {
+            let glyphs: Vec<ShapedGlyph> = clusters
+                .iter()
+                .map(|c| ShapedGlyph::from_cluster(c, params.scale))
+                .collect();
+            let width: f32 = glyphs.iter().map(|g| g.advance).sum();
+            let metrics = Self::estimate_metrics(style.font_size, params);
+
+            runs.push(Run {
+                range: text_offset..text_offset + text.len(),
+                style: style.clone(),
+                font_id: primary_font_id,
+                glyphs,
+                metrics,
+                width,
+            });
+        }
+
+        runs
+    }
+
+    /// Create a run from shaped clusters.
+    fn create_run_from_clusters(
+        range_start: usize,
+        range_end: usize,
+        clusters: &[ShapedCluster],
+        style: &TextStyle,
+        font_id: u64,
+        params: &LayoutParams,
+    ) -> Option<Run> {
+        if clusters.is_empty() {
+            return None;
+        }
+
+        let glyphs: Vec<ShapedGlyph> = clusters
+            .iter()
+            .map(|c| ShapedGlyph::from_cluster(c, params.scale))
+            .collect();
+        let width: f32 = glyphs.iter().map(|g| g.advance).sum();
+        let metrics = Self::estimate_metrics(style.font_size, params);
+
+        Some(Run {
+            range: range_start..range_end,
+            style: style.clone(),
+            font_id,
+            glyphs,
+            metrics,
+            width,
+        })
+    }
+
+    /// Create a run using a fallback font for missing glyphs.
+    fn create_fallback_run(
+        text: &str,
+        range_start: usize,
+        range_end: usize,
+        style: &TextStyle,
+        font_manager: &FontManager,
+        resolver: &FontResolver,
+        params: &LayoutParams,
+    ) -> Option<Run> {
+        // Find the first non-whitespace, non-control character for fallback lookup.
+        // This avoids picking fallback based on spaces or punctuation which might
+        // be in a script-neutral range.
+        let representative_char = text
+            .chars()
+            .find(|c| !c.is_whitespace() && !c.is_control())
+            .or_else(|| text.chars().next())?;
+
+        // Find a font that covers this character
+        let fallback =
+            resolver.find_fallback_for_char(representative_char, style.weight, style.italic)?;
+
+        // Get the loaded face for shaping
+        let loaded_face = font_manager.get_face(fallback.font_id)?;
+
+        // Shape with the fallback font
+        let clusters = loaded_face
+            .shaper
+            .shape_auto(text, style.font_size, params.scale);
+
+        let glyphs: Vec<ShapedGlyph> = clusters
+            .iter()
+            .map(|c| ShapedGlyph::from_cluster(c, params.scale))
+            .collect();
+        let width: f32 = glyphs.iter().map(|g| g.advance).sum();
+        let metrics = Self::estimate_metrics(style.font_size, params);
+
+        Some(Run {
+            range: range_start..range_end,
+            style: style.clone(),
+            font_id: fallback.font_id,
+            glyphs,
+            metrics,
+            width,
+        })
     }
 
     /// Estimate text metrics from font size.
@@ -728,6 +1041,7 @@ enum RunLineResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::font_manager::FontWeight as FmFontWeight;
 
     fn make_test_shaper() -> Option<TextShaper> {
         // Load Inter font for testing
@@ -735,6 +1049,22 @@ mod tests {
         let font_data = std::fs::read(font_path).ok()?;
         let font_data = std::sync::Arc::new(font_data);
         TextShaper::from_data(font_data)
+    }
+
+    /// Create a FontManager with embedded Inter font for testing layout_with_fonts.
+    fn make_test_font_manager() -> Option<(FontManager, u64)> {
+        let font_path = "assets/fonts/Inter-Regular.ttf";
+        let font_data = std::fs::read(font_path).ok()?;
+        let font_data = std::sync::Arc::new(font_data);
+
+        let mut font_manager = FontManager::new();
+        let font_id = font_manager.load_font_bytes(
+            font_data,
+            "Inter".to_string(),
+            FmFontWeight::Regular,
+            false,
+        );
+        Some((font_manager, font_id))
     }
 
     #[test]
@@ -849,5 +1179,92 @@ mod tests {
         let para = Paragraph::with_spans(text, spans);
         assert_eq!(para.text, "Hello World");
         assert_eq!(para.spans.len(), 2);
+    }
+
+    // ========================================================================
+    // RFC-049/051 Tests: layout_with_fonts integration
+    // ========================================================================
+
+    #[test]
+    fn test_layout_with_fonts_basic() {
+        let Some((font_manager, expected_font_id)) = make_test_font_manager() else {
+            return; // Skip if font not available
+        };
+
+        let para = Paragraph::new("Hello World", TextStyle::default());
+        let params = LayoutParams::default();
+
+        let lines = ParagraphLayoutEngine::layout_with_fonts(&para, &font_manager, &params);
+
+        assert_eq!(lines.len(), 1, "Should produce one line");
+        assert!(!lines[0].runs.is_empty(), "Line should have runs");
+
+        // RFC-049/051: All runs should have the registered font_id
+        for run in &lines[0].runs {
+            assert_eq!(
+                run.font_id, expected_font_id,
+                "Run font_id must match FontManager's registered font_id"
+            );
+        }
+    }
+
+    #[test]
+    fn test_layout_with_fonts_runs_have_valid_font_id() {
+        let Some((font_manager, expected_font_id)) = make_test_font_manager() else {
+            return;
+        };
+
+        // Use simple text without newlines for this test
+        let para = Paragraph::new("Hello World Test", TextStyle::default());
+        let params = LayoutParams::default();
+
+        let lines = ParagraphLayoutEngine::layout_with_fonts(&para, &font_manager, &params);
+
+        assert!(!lines.is_empty(), "Should have at least one line");
+
+        // Verify each run has a valid font_id from FontManager
+        for (line_idx, line) in lines.iter().enumerate() {
+            for (run_idx, run) in line.runs.iter().enumerate() {
+                assert_eq!(
+                    run.font_id, expected_font_id,
+                    "Line {}, Run {}: font_id {} should match expected {}",
+                    line_idx, run_idx, run.font_id, expected_font_id
+                );
+
+                // Verify the font_id exists in FontManager
+                assert!(
+                    font_manager.get_face(run.font_id).is_some(),
+                    "font_id {} should exist in FontManager",
+                    run.font_id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_layout_with_fonts_produces_glyphs() {
+        let Some((font_manager, _)) = make_test_font_manager() else {
+            return;
+        };
+
+        let para = Paragraph::new("Test", TextStyle::default().with_size(16.0));
+        let params = LayoutParams::default();
+
+        let lines = ParagraphLayoutEngine::layout_with_fonts(&para, &font_manager, &params);
+
+        assert_eq!(lines.len(), 1);
+        let line = &lines[0];
+
+        // Should have at least one run with glyphs
+        assert!(!line.runs.is_empty(), "Should have runs");
+
+        for run in &line.runs {
+            assert!(!run.glyphs.is_empty(), "Run should have glyphs for 'Test'");
+            assert!(run.width > 0.0, "Run should have positive width");
+        }
+
+        // Line metrics should be populated
+        assert!(line.ascent > 0.0, "Line should have positive ascent");
+        assert!(line.descent > 0.0, "Line should have positive descent");
     }
 }

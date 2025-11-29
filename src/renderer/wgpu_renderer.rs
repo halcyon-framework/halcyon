@@ -234,8 +234,10 @@ impl WgpuRenderer {
             Self::create_text_bind_group(&device, &text_bind_group_layout, &glyph_atlas);
 
         // Load Inter font for RFC-HAL-065 unified shaping
-        let font_data = Self::load_inter_font();
-        let font_id = Self::compute_font_id(&font_data);
+        // Use shared embedded font data and FontManager-compatible font_id computation
+        let font_data =
+            crate::platform::font_manager_text_engine::FontManagerTextEngine::embedded_inter_data();
+        let font_id = crate::platform::font_manager_text_engine::FontManagerTextEngine::compute_font_id_for_inter(&font_data);
 
         // Create TextShaper from font data (rustybuzz)
         let shaper = crate::core::text_shaper::TextShaper::from_data(font_data.clone())
@@ -287,23 +289,6 @@ impl WgpuRenderer {
             #[cfg(debug_assertions)]
             rasterization_count: std::cell::Cell::new(0),
         }
-    }
-
-    /// Load Inter font from embedded assets.
-    fn load_inter_font() -> Arc<Vec<u8>> {
-        // Include Inter-Regular.ttf at compile time
-        static INTER_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
-        Arc::new(INTER_REGULAR.to_vec())
-    }
-
-    /// Compute a stable font_id from font data.
-    fn compute_font_id(data: &[u8]) -> u64 {
-        use std::collections::hash_map::DefaultHasher;
-        use std::hash::{Hash, Hasher};
-        let mut hasher = DefaultHasher::new();
-        "Inter-Regular".hash(&mut hasher);
-        data[..data.len().min(1024)].hash(&mut hasher);
-        hasher.finish()
     }
 
     fn create_rect_pipeline(

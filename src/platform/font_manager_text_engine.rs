@@ -1,0 +1,433 @@
+//! Single-font text engine with FontManager-compatible identity.
+//!
+//! This is a lightweight, Send-safe text engine for the UI thread that:
+//! - Uses the embedded Inter font for all shaping
+//! - Computes font_id using the same algorithm as FontManager
+//! - Ensures UI thread shaping and platform thread rasterization use identical font identity
+//!
+//! IMPORTANT: This engine does NOT hold or interact with FontManager at runtime.
+//! It only ensures font_id compatibility so that GlyphKeys produced here will
+//! correctly match the font registered in FontManager on the platform thread.
+//!
+//! For actual multi-font support with FontResolver-based fallback, use
+//! `ParagraphLayoutEngine::layout_with_fonts()` which takes a `&FontManager`.
+
+use crate::core::scene::{Color, SceneBuilder};
+use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
+use crate::core::text_shaper::TextShaper;
+use crate::renderer::glyph_atlas::GlyphKey;
+use crate::utils::math::Point;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+
+/// Embedded Inter-Regular font (compile-time inclusion).
+/// This is the same data used by FontManager and WgpuRenderer.
+pub static EMBEDDED_INTER_FONT: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
+
+/// Cache key for shaped text results.
+#[derive(Clone)]
+struct ShapeKey {
+    text: String,
+    font_size_bits: u32,
+}
+
+impl PartialEq for ShapeKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text && self.font_size_bits == other.font_size_bits
+    }
+}
+
+impl Eq for ShapeKey {}
+
+impl Hash for ShapeKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.text.hash(state);
+        self.font_size_bits.hash(state);
+    }
+}
+
+impl ShapeKey {
+    fn new(text: &str, font_size: f32) -> Self {
+        Self {
+            text: text.to_string(),
+            font_size_bits: font_size.to_bits(),
+        }
+    }
+}
+
+/// Cached shaping result.
+struct ShapeCacheEntry {
+    run: GlyphRun,
+    metrics: TextMetrics,
+    glyph_keys: Vec<GlyphKey>,
+}
+
+/// Single-font text engine using embedded Inter font.
+///
+/// This is a Send-safe TextEngine implementation for the UI thread.
+/// It shapes text using rustybuzz and produces GlyphKeys with a font_id
+/// that matches what FontManager would assign for the same font bytes.
+///
+/// Key properties:
+/// - Single font only (embedded Inter-Regular)
+/// - font_id computed via `compute_font_id_for_inter()` matches FontManager
+/// - Does NOT hold FontManager reference (lightweight, Send-safe)
+/// - Suitable for simple UI text (labels, buttons, etc.)
+///
+/// For multi-font paragraphs with fallback, use `ParagraphLayoutEngine::layout_with_fonts()`.
+pub struct FontManagerTextEngine {
+    /// The text shaper (rustybuzz-based)
+    shaper: Arc<TextShaper>,
+    /// Font data for metrics
+    font_data: Arc<Vec<u8>>,
+    /// Units per em from the font
+    units_per_em: u16,
+    /// Font ID from FontManager (MUST match renderer's font_id)
+    font_id: u64,
+    /// Shape cache
+    shape_cache: HashMap<ShapeKey, ShapeCacheEntry>,
+    /// Current scale factor
+    scale: f32,
+}
+
+impl FontManagerTextEngine {
+    /// Create a new FontManagerTextEngine with embedded Inter font.
+    ///
+    /// The font_id is computed using the same algorithm as FontManager
+    /// to ensure consistency between UI thread shaping and platform thread rasterization.
+    pub fn new() -> Self {
+        let font_data = Arc::new(EMBEDDED_INTER_FONT.to_vec());
+
+        // Create shaper (from_data infers units_per_em from font)
+        let shaper = Arc::new(
+            TextShaper::from_data(font_data.clone())
+                .expect("Failed to create shaper for embedded Inter font"),
+        );
+
+        // Get units_per_em from ttf-parser
+        let units_per_em = ttf_parser::Face::parse(&font_data, 0)
+            .map(|f| f.units_per_em())
+            .unwrap_or(1000);
+
+        // Compute font_id using same algorithm as FontManager (RFC-049/051)
+        let font_id = Self::compute_font_id_for_inter(&font_data);
+
+        Self {
+            shaper,
+            font_data,
+            units_per_em,
+            font_id,
+            shape_cache: HashMap::new(),
+            scale: 1.0,
+        }
+    }
+
+    /// Create with explicit font_id from FontManager.
+    ///
+    /// Use this when you have already registered the font with FontManager
+    /// and have the authoritative font_id.
+    pub fn with_font_id(font_data: Arc<Vec<u8>>, font_id: u64) -> Option<Self> {
+        let shaper = Arc::new(TextShaper::from_data(font_data.clone())?);
+        let units_per_em = ttf_parser::Face::parse(&font_data, 0)
+            .map(|f| f.units_per_em())
+            .unwrap_or(1000);
+
+        Some(Self {
+            shaper,
+            font_data,
+            units_per_em,
+            font_id,
+            shape_cache: HashMap::new(),
+            scale: 1.0,
+        })
+    }
+
+    /// Compute font_id for embedded Inter font (same algorithm as FontManager).
+    ///
+    /// This ensures the UI thread and platform thread use identical font_ids.
+    pub fn compute_font_id_for_inter(data: &[u8]) -> u64 {
+        use sha2::{Digest, Sha256};
+        use std::collections::hash_map::DefaultHasher;
+
+        // Extract postscript name from font
+        let postscript_name = ttf_parser::Face::parse(data, 0)
+            .ok()
+            .and_then(|face| {
+                face.names()
+                    .into_iter()
+                    .find(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME)
+                    .and_then(|n| n.to_string())
+            })
+            .unwrap_or_else(|| "Inter".to_string());
+
+        // Same algorithm as FontManager::compute_font_id
+        let mut data_hasher = Sha256::new();
+        data_hasher.update(data);
+        let data_hash = data_hasher.finalize();
+
+        let mut hasher = DefaultHasher::new();
+        "Inter".hash(&mut hasher); // family_name
+        postscript_name.hash(&mut hasher); // postscript_name
+        400u16.hash(&mut hasher); // weight (Regular = 400)
+        false.hash(&mut hasher); // italic
+        data_hash.as_slice().hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Get the embedded Inter font data.
+    ///
+    /// Use this to ensure the same font bytes are used everywhere.
+    pub fn embedded_inter_data() -> Arc<Vec<u8>> {
+        Arc::new(EMBEDDED_INTER_FONT.to_vec())
+    }
+
+    /// Get the font ID.
+    pub fn font_id(&self) -> u64 {
+        self.font_id
+    }
+
+    /// Get the font data.
+    pub fn font_data(&self) -> &Arc<Vec<u8>> {
+        &self.font_data
+    }
+
+    /// Set the scale factor.
+    pub fn set_scale(&mut self, scale: f32) {
+        if (self.scale - scale).abs() > 0.001 {
+            self.shape_cache.clear();
+            self.scale = scale;
+        }
+    }
+
+    /// Get current scale factor.
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+
+    /// Internal shaping function.
+    fn shape_internal(
+        &mut self,
+        text: &str,
+        font_size: f32,
+    ) -> (GlyphRun, TextMetrics, Vec<GlyphKey>) {
+        let key = ShapeKey::new(text, font_size);
+
+        // Check cache
+        if let Some(entry) = self.shape_cache.get(&key) {
+            return (entry.run.clone(), entry.metrics, entry.glyph_keys.clone());
+        }
+
+        // Get font metrics
+        let metrics = self.get_metrics(font_size);
+
+        // Shape text
+        let shaped_clusters = self.shaper.shape_auto(text, font_size, self.scale);
+
+        // Convert to glyphs and glyph keys
+        let mut glyphs = Vec::with_capacity(shaped_clusters.len());
+        let mut glyph_keys = Vec::with_capacity(shaped_clusters.len());
+        let mut pen_x = 0.0_f32;
+
+        for cluster in &shaped_clusters {
+            glyphs.push(Glyph {
+                id: cluster.glyph_id,
+                x: (pen_x + cluster.x_offset_phys) / self.scale,
+                y: cluster.y_offset_phys / self.scale,
+                advance: cluster.advance_phys / self.scale,
+            });
+
+            glyph_keys.push(GlyphKey::new(
+                self.font_id,
+                font_size,
+                cluster.glyph_id,
+                self.scale,
+            ));
+
+            pen_x += cluster.advance_phys;
+        }
+
+        let width = pen_x / self.scale;
+        let height = metrics.line_height;
+
+        let run = GlyphRun {
+            glyphs,
+            width,
+            height,
+            text: text.to_string(),
+            font_size,
+        };
+
+        // Cache
+        let entry = ShapeCacheEntry {
+            run: run.clone(),
+            metrics,
+            glyph_keys: glyph_keys.clone(),
+        };
+        self.shape_cache.insert(key, entry);
+
+        (run, metrics, glyph_keys)
+    }
+
+    /// Get font metrics for a given size.
+    fn get_metrics(&self, font_size: f32) -> TextMetrics {
+        let scale = font_size / self.units_per_em as f32;
+
+        // Get metrics from ttf-parser
+        if let Ok(parsed) = ttf_parser::Face::parse(&self.font_data, 0) {
+            let ascent = parsed.ascender() as f32 * scale;
+            let descent = (-parsed.descender() as f32) * scale;
+            let line_gap = parsed.line_gap() as f32 * scale;
+            let line_height = ascent + descent + line_gap;
+
+            return TextMetrics {
+                ascent,
+                descent,
+                line_gap,
+                line_height,
+            };
+        }
+
+        // Fallback synthetic metrics
+        let ascent = font_size * 0.8;
+        let descent = font_size * 0.2;
+        let line_gap = font_size * 0.1;
+        TextMetrics {
+            ascent,
+            descent,
+            line_gap,
+            line_height: ascent + descent + line_gap,
+        }
+    }
+
+    /// Shape text and return glyph keys for rasterization.
+    pub fn shape_with_keys(&mut self, text: &str, font_size: f32) -> (GlyphRun, Vec<GlyphKey>) {
+        let (run, _, keys) = self.shape_internal(text, font_size);
+        (run, keys)
+    }
+}
+
+impl Default for FontManagerTextEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TextEngine for FontManagerTextEngine {
+    fn measure(&mut self, text: &str, font_size: f32) -> (f32, f32) {
+        let (run, _, _) = self.shape_internal(text, font_size);
+        (run.width, run.height)
+    }
+
+    fn metrics(&mut self, _text: &str, font_size: f32) -> TextMetrics {
+        self.get_metrics(font_size)
+    }
+
+    fn shape(&mut self, text: &str, font_size: f32) -> GlyphRun {
+        let (run, _, _) = self.shape_internal(text, font_size);
+        run
+    }
+
+    fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, builder: &mut SceneBuilder) {
+        builder.push_text(Point::new(x, y), run.text.clone(), run.font_size, color, 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::font_manager::{FontManager, FontWeight};
+
+    /// RFC-049/051 INVARIANT TEST: FontManagerTextEngine and FontManager
+    /// must produce identical font_ids for the same font data.
+    #[test]
+    fn test_font_id_consistency_with_font_manager() {
+        // Get font_id from FontManagerTextEngine
+        let text_engine = FontManagerTextEngine::new();
+        let text_engine_font_id = text_engine.font_id();
+
+        // Get font_id from FontManager by registering the same font
+        let mut font_manager = FontManager::new();
+        let font_data = FontManagerTextEngine::embedded_inter_data();
+        let font_manager_font_id = font_manager.load_font_bytes(
+            font_data,
+            "Inter".to_string(),
+            FontWeight::Regular,
+            false,
+        );
+
+        // CRITICAL: These MUST be equal for RFC-049/051 compliance
+        assert_eq!(
+            text_engine_font_id, font_manager_font_id,
+            "FontManagerTextEngine font_id ({}) must match FontManager font_id ({}) for same font data",
+            text_engine_font_id, font_manager_font_id
+        );
+    }
+
+    /// Test that font_id computation is deterministic across multiple calls.
+    #[test]
+    fn test_font_id_determinism() {
+        let data = FontManagerTextEngine::embedded_inter_data();
+
+        let id1 = FontManagerTextEngine::compute_font_id_for_inter(&data);
+        let id2 = FontManagerTextEngine::compute_font_id_for_inter(&data);
+
+        assert_eq!(id1, id2, "font_id must be deterministic");
+    }
+
+    /// Test that FontManagerTextEngine correctly shapes text and produces valid glyph keys.
+    #[test]
+    fn test_shape_produces_valid_glyph_keys() {
+        let mut engine = FontManagerTextEngine::new();
+        let (run, keys) = engine.shape_with_keys("Hello", 16.0);
+
+        // Should have glyphs
+        assert!(!run.glyphs.is_empty(), "Should produce glyphs for 'Hello'");
+        assert_eq!(
+            run.glyphs.len(),
+            keys.len(),
+            "Glyph count should match key count"
+        );
+
+        // All keys should have the engine's font_id
+        for key in &keys {
+            assert_eq!(
+                key.font_id,
+                engine.font_id(),
+                "GlyphKey font_id must match engine's font_id"
+            );
+        }
+    }
+
+    /// Test that embedded_inter_data returns consistent data.
+    #[test]
+    fn test_embedded_inter_data_consistency() {
+        let data1 = FontManagerTextEngine::embedded_inter_data();
+        let data2 = FontManagerTextEngine::embedded_inter_data();
+
+        assert_eq!(
+            data1.len(),
+            data2.len(),
+            "Embedded data should be consistent"
+        );
+        assert_eq!(&*data1, &*data2, "Embedded data bytes should match");
+    }
+
+    /// Test that FontManagerTextEngine's font_id matches what WgpuRenderer would use.
+    /// This ensures UI thread shaping and platform thread rasterization use the same font.
+    #[test]
+    fn test_font_id_matches_renderer_computation() {
+        // Simulate what WgpuRenderer does
+        let font_data = FontManagerTextEngine::embedded_inter_data();
+        let renderer_font_id = FontManagerTextEngine::compute_font_id_for_inter(&font_data);
+
+        // Create text engine
+        let engine = FontManagerTextEngine::new();
+
+        assert_eq!(
+            engine.font_id(),
+            renderer_font_id,
+            "FontManagerTextEngine font_id must match renderer's font_id computation"
+        );
+    }
+}

@@ -7,7 +7,7 @@ use halcyon::core::layout::Constraints;
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::{EventCtx, LayoutCtx, Widget};
 use halcyon::core::widget_tree::WidgetTree;
-use halcyon::platform::text_engine_glyphon::GlyphonTextEngine;
+use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::math::Size;
 use halcyon::widgets::button::{Button, ButtonState};
 use halcyon::widgets::column::{AlignH, Column};
@@ -23,7 +23,7 @@ use halcyon::widgets::scroll_area::ScrollArea;
 fn test_row_spacing() {
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
-    let mut text_engine = GlyphonTextEngine::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Create root container
     let root = tree.create_root(Box::new(Label::new("root")), None, 0);
@@ -55,7 +55,7 @@ fn test_row_spacing() {
 fn test_column_alignment() {
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
-    let mut text_engine = GlyphonTextEngine::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Create root container
     let root = tree.create_root(Box::new(Label::new("root")), None, 0);
@@ -132,7 +132,7 @@ fn test_button_state_machine() {
 fn test_scroll_area_bounds() {
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
-    let mut text_engine = GlyphonTextEngine::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Create root container
     let root = tree.create_root(Box::new(Label::new("root")), None, 0);
@@ -176,7 +176,7 @@ fn test_scroll_area_bounds() {
 fn test_row_vertical_alignment() {
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
-    let mut text_engine = GlyphonTextEngine::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Create root container
     let root = tree.create_root(Box::new(Label::new("root")), None, 0);
