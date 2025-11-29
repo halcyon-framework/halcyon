@@ -1,112 +1,115 @@
-# RFC-HAL-049: Font Collections, Fallback Rules & Font Resolution
+# **RFC-HAL-049: Font Collections, Fallback Rules & Font Resolution**
 
-(Platform-Native + Custom Fonts + Multi-Family Stacks)
+**Unified FontManager-Based Model**
 
-Status: Draft
-Author: Daedalus
-Depends on:
+**Status:** Draft
+**Author:** Daedalus
+**Depends on:**
 
 * **RFC-HAL-006** (Text & Font System)
 * **RFC-HAL-047** (Native Text Rendering Backends)
 * **RFC-HAL-048** (Paragraph & Text Layout Engine)
+* **RFC-HAL-051** (Font Loading, Runtime Injection & Asset Management)
+* **RFC-HAL-065** (HarfBuzz Complex Text Shaping)
 
-Planned follow-ups:
+**Planned follow-ups:**
 
-* RFC-HAL-050 (HarfBuzz Integration / Complex-Shaping)
-* RFC-HAL-051 (Font Loading & Hot-Swapping)
-
----
-
-## 1. Summary
-
-This RFC defines Halcyon’s **authoritative font resolution model**, which includes:
-
-* Font Families (logical)
-* Platform font matching
-* Fallback stacks
-* Font collections
-* Font identity rules
-* Mapping style → actual font face
-* Interaction with NativeFontBackend
-
-Today Halcyon treats fonts as an opaque “font_id” controlled by Glyphon.
-This RFC formalizes a cross-platform mechanism so the engine resolves fonts consistently and yields deterministic `font_id` values that all native backends can rely on.
-
-This is a prerequisite for:
-
-* consistent shaping across platforms
-* proper multi-font paragraphs
-* proper fallback for CJK / Emoji / symbols
-* robust custom font loading (RFC-HAL-051)
-* HarfBuzz complex-shaping (RFC-HAL-050)
+* RFC-HAL-050 (done: HarfBuzz integration is rustybuzz)
+* RFC-HAL-060 (RichText, inline spans)
 
 ---
 
-## 2. Motivation
+# **1. Summary**
 
-Today:
+This RFC defines the **authoritative mechanism** for resolving fonts inside Halcyon:
 
-* Widgets specify font family names as strings.
-* Glyphon/fontdb picks a font, not always consistent across OSes.
-* Fallback rules differ drastically across platforms.
-* Native backends require precise font face selection.
+* From **logical family names** to **specific LoadedFontFace objects**
+* Across **custom fonts** and **OS-provided fonts**
+* With **deterministic fallback rules**
+* With **no dependence on platform-native fallback**
+* Ensuring **the same font bytes** are used by both:
 
-We need a deterministic, declarative system:
+    * rustybuzz (shaping)
+    * NativeFontBackend (rasterization)
+
+This RFC replaces the older “OS-driven font fallback” model.
+FontManager (RFC-051) is now the **single source of truth for all fonts**, including:
+
+* Installed system fonts (imported at startup)
+* Fonts added at runtime
+* Fonts loaded from memory or disk
+* Fonts participating in fallback
+
+---
+
+# **2. Motivation**
+
+Old model (Glyphon/fontdb, OS fallback) caused:
+
+* Inconsistent font choice across platforms
+* Different glyph IDs between shaping and rasterization
+* Inability to load custom fonts deterministically
+* WASM incompatibility
+* Broken shaping (as you just saw)
+
+New model must guarantee:
+
+1. **Deterministic font choice** across all platforms
+2. **100% consistent shaping + rasterization** using the same bytes
+3. **Stable `font_id`** rules
+4. **Predictable fallback**, independent of OS
+5. **Works everywhere:** Windows, macOS, Linux, WASM
+
+All font selection now flows through:
+
+**FontManager → FontResolver → ParagraphEngine → rustybuzz → NativeFontBackend**
+
+No platform-native fallback is allowed.
+
+---
+
+# **3. Requirements & Invariants**
+
+## **3.1 Functional requirements**
+
+* R1: Resolve a `TextStyle` into one concrete LoadedFontFace.
+* R2: Support ordered fallback stacks.
+* R3: Support fallback per HarfBuzz-run when glyph missing.
+* R4: Deterministic `font_id`.
+* R5: Pure resolution logic — no randomization, no OS inconsistency.
+
+## **3.2 Structural invariants**
+
+* I1: FontResolver must consult only **FontManager**, not OS APIs.
+* I2: Fallback must occur **before shaping** except missing-glyph fallback.
+* I3: Missing-glyph fallback must choose a face covering the codepoint.
+* I4: Resolution must not depend on locale, OS language, system font preferences.
+
+## **3.3 Font identity**
+
+* F1: Identical font assets → same `font_id`.
+* F2: Different assets → always different `font_id`.
+* F3: Removing a font invalidates its ID (never reused).
+
+## **3.4 Coverage invariants**
+
+Each LoadedFontFace must expose:
 
 ```
-PreferredFontFamily → ResolvedFontFace → backend-specific font handle
+fn covers(&self, codepoint: char) -> bool
 ```
 
-This RFC introduces:
-
-* **FontFamily** (logical)
-* **FontStack** (ordered fallback resolution)
-* **FontDescriptor** (family + style)
-* **ResolvedFontFace** (actual font id + backend face)
-* **PlatformFontDatabase** (OS font catalog)
-* **FontResolver** (central deterministic resolution engine)
+Used for fallback selection.
 
 ---
 
-## 3. Requirements & Invariants
+# **4. Data Model**
 
-### 3.1 Functional requirements
-
-* R1: Resolve a given `TextStyle` into a concrete font face.
-* R2: Support ordered fallback:
-
-  ```
-  ["Inter", "Segoe UI", "Sans-Serif", "System UI"]
-  ```
-* R3: Support fallback for missing glyphs inside a run.
-* R4: Font identity must be stable across frames and backend calls.
-* R5: Weight/italic/style matching must follow platform-native conventions.
-* R6: Font mapping must be deterministic regardless of OS locale.
-
-### 3.2 Platform requirements
-
-* P1: Windows → DirectWrite font enumeration.
-* P2: macOS → CoreText CTFontDescriptor matching.
-* P3: Linux → FontConfig + FreeType/HarfBuzz matching.
-* P4: Custom fonts must be loadable through Halcyon API (RFC-051).
-
-### 3.3 Invariants
-
-* I1: Two identical faces must always map to the same 64-bit `font_id`.
-* I2: `font_id` must never collide across different loaded fonts.
-* I3: Fallback fonts are resolved once per paragraph or run, not per glyph.
-* I4: Font resolution must be pure (no randomization / no time-based behavior).
-* I5: No backend should implement font fallback; fallback is done *before* shaping.
-
----
-
-## 4. Data Model
-
-### 4.1 FontFamily (logical)
+## **4.1 FontFamily (logical)**
 
 ```
 pub enum FontFamily {
-    Named(String),       // "Inter"
+    Named(String),   // "Inter"
     Serif,
     SansSerif,
     Monospace,
@@ -114,27 +117,15 @@ pub enum FontFamily {
 }
 ```
 
-### 4.2 FontStack
+## **4.2 FontStack**
 
 ```
 pub struct FontStack(pub Vec<FontFamily>);
 ```
 
-`FontStack` is part of `TextStyle`:
+Present in TextStyle.
 
-```
-pub struct TextStyle {
-    pub families: FontStack,
-    pub weight: FontWeight,
-    pub italic: bool,
-    pub font_size: f32,
-    pub color: Color,
-}
-```
-
-### 4.3 FontDescriptor
-
-Logical style:
+## **4.3 Style descriptor**
 
 ```
 pub struct FontDescriptor {
@@ -144,246 +135,246 @@ pub struct FontDescriptor {
 }
 ```
 
-### 4.4 ResolvedFontFace
+## **4.4 ResolvedFontFace → LoadedFontFace**
 
-Concrete resolved face:
+ResolvedFontFace is just:
 
 ```
 pub struct ResolvedFontFace {
     pub font_id: u64,
+    pub platform: PlatformFontHandle, // from 051
     pub family_name: String,
     pub postscript_name: String,
     pub weight: FontWeight,
     pub italic: bool,
-
-    // backend-specific handles (opaque to the rest of the engine)
-    pub platform_data: PlatformFontHandle,
+    pub coverage_map: CoverageMap,
 }
 ```
 
-`PlatformFontHandle` is a variant enum:
+Key rule:
+
+**ResolvedFontFace is always derived from a LoadedFontFace.**
+
+## **4.5 LoadedFontFace (from 051)**
 
 ```
-pub enum PlatformFontHandle {
-    DirectWrite(IDWriteFontFace),
-    CoreText(CTFontRef),
-    FreeType(FT_Face),
-}
-```
+pub struct LoadedFontFace {
+    pub font_id: u64,
+    pub data: Arc<Vec<u8>>,
+    pub family_name: String,
+    pub weight: FontWeight,
+    pub italic: bool,
+    pub postscript_name: String,
 
-### 4.5 FontDatabase
-
-Abstract OS-level catalog:
-
-```
-pub trait PlatformFontDatabase {
-    fn query(&self, descriptor: &FontDescriptor) -> Option<ResolvedFontFace>;
-    fn fallback(&self, missing_codepoint: char, base: &FontDescriptor)
-        -> Option<ResolvedFontFace>;
+    pub platform_handle: PlatformFontHandle,
+    pub hb_face: rustybuzz::Face,
+    pub units_per_em: u16,
+    pub coverage_map: CoverageMap,
 }
 ```
 
 ---
 
-## 5. Font Resolution Pipeline
+# **5. Resolution Pipeline**
 
-Given a `TextStyle`, resolution happens in stages:
-
----
-
-### Stage 1 — Primary family lookup
-
-Scan `families` in order:
+Given a TextStyle:
 
 ```
-for family in style.families:
-    if database.query(FontDescriptor {family, style.weight, style.italic}) succeeds:
-        return face
+families = style.families (FontStack)
+weight   = style.weight
+italic   = style.italic
 ```
 
-If no primary family matches:
+Resolution is:
 
-→ go to Stage 2.
+### **Stage 1 — Primary matching within FontManager**
 
----
+For each family in stack:
 
-### Stage 2 — Generic fallback families
+```
+LoadedFontFace where (family_name, weight, italic) matches
+```
 
-If primary failed:
+If found → return it.
 
-Attempt generic families in preset order:
+### **Stage 2 — Generic fallback families**
+
+Default ordered fallback:
 
 ```
 SansSerif → SystemUI → Serif → Monospace
 ```
 
----
+Search FontManager for matching faces.
 
-### Stage 3 — Platform fallback matching
+If found → return it.
 
-If still not found:
+### **Stage 3 — Last-resort fallback (full coverage search)**
 
-Platform font fallback rules:
+Find any face in FontManager that:
 
-* Windows → DirectWrite system fallback
-* macOS → CoreText fallback chain
-* Linux → FontConfig fallback list
+* Matches weight/italic loosely
+* Has highest coverage coverage_map score
+* Prefer SansSerif → SystemUI → default
 
-Resolved face is returned.
+### **Stage 4 — Missing-glyph fallback during shaping**
 
----
+While shaping a run:
 
-### Stage 4 — Missing-glyph fallback (per run)
-
-When shaping, if backend reports “missing glyph”:
-
-* Ask database for fallback face for that codepoint.
-* Create a **new run** starting from that cluster using fallback face.
-* Continue shaping.
-
-This allows mixed-script paragraphs:
-
-* CJK
-* Cyrillic
-* Emoji
-* Symbol fonts
-
----
-
-## 6. Font Identity Rules
-
-### 6.1 Font ID generation
-
-`font_id` = 64-bit deterministic hash of:
-
-* PostScript name
-* Full family name
-* Weight
-* Italic
-* File path or platform identifier
-
-Hash must be consistent across sessions.
-
-### 6.2 Stability
-
-* Two faces with identical PostScript name and style must map to the same `font_id`.
-* Different files with same name but different data must not collide (include file hash).
-
-### 6.3 Caching
-
-FontResolver maintains:
+If glyph missing for codepoint cp:
 
 ```
-HashMap<FontDescriptor, ResolvedFontFace>
-HashMap<(font_id, codepoint), fallback_face>
+fallback_face = FontManager.find_face_covering(cp)
+split run and shape rest with fallback_face
 ```
 
+Rules:
+
+* Fallback-only for clusters, not individual glyphs.
+* Fallback chain must avoid loops.
+
 ---
 
-## 7. Integration With NativeFontBackend
+# **6. Fallback Rules**
 
-Each backend expects:
+## **6.1 Fallback chain order**
+
+1. Primary family
+2. Next families in stack
+3. Generic families
+4. Best-coverage face
+
+## **6.2 CoverageMap**
+
+Each font face precomputes:
 
 ```
-shape_text(text, size, scale)
+bool covers(codepoint)
 ```
 
-But it requires the actual resolved font face.
-So ParagraphEngine must:
+Possible implementations:
 
-1. Resolve runs into **(ResolvedFontFace + span text)**.
-2. Pass the proper face to backend-specific shaping.
+* bitset of Unicode blocks
+* sparse hashset
+* rustybuzz coverage API
+* coverage bits from OS font APIs (optional)
 
-Backends receive:
+## **6.3 Unicode-script fallback**
+
+Ensure script-appropriate fallback:
+
+* Latin → SansSerif / SystemUI
+* CJK → CJK faces
+* Arabic → Naskh-style or closest
+* Hebrew → Hebrew-compatible faces
+* Emoji → color emoji font if present
+
+This is based on coverage maps, not OS preferences.
+
+---
+
+# **7. Integration with ParagraphEngine**
+
+ParagraphEngine must:
+
+1. Resolve style → LoadedFontFace
+2. Build initial runs
+3. Shape run using face.hb_face
+4. If glyph missing → fallback run
+5. Rasterize using face.platform_handle
+
+This ensures shaping and rasterization use the same bytes.
+
+No backend-level fallback allowed.
+
+---
+
+# **8. Integration with NativeFontBackend**
+
+Backends receive a LoadedFontFace and must:
+
+* Use `platform_handle` for rasterization
+* Ignore OS fallback
+* Never attempt a font search
+* Never load fonts by name
+* Never use DirectWrite/CoreText fallback lists
+
+DirectWrite must rasterize a font loaded from memory via:
 
 ```
-ResolvedFontFace.platform_data
+CreateFontFaceReference / CreateFontFileReference
 ```
 
-and use it to construct:
+CoreText must rasterize via CTFont created from data.
 
-* IDWriteTextLayout
-* CTFont
-* FreeType Face + HarfBuzz buffer
+FreeType must create FT_Face from memory.
 
 ---
 
-## 8. Linux & FreeType Considerations
+# **9. WASM Considerations**
 
-Linux cannot rely on OS to perform fallback:
+No OS fonts are available.
 
-* Must use FontConfig to locate faces.
-* HarfBuzz takes care of glyph availability per codepoint.
-* Fallback logic must be implemented in Halcyon’s FontResolver using:
+FontManager must load fonts only from:
 
-    * `FcFontSort`
-    * `FcFontMatch`
-    * glyph coverage tests.
+* embedded assets
+* runtime injection
 
-This RFC mandates that all fallback logic lives in FontResolver, not in backend.
+Fallback chain and resolution work the same as native.
 
 ---
 
-## 9. Migration Plan
+# **10. Deterministic Font ID**
 
-### Phase 0 — Introduce types (FontFamily, FontStack, FontDescriptor)
+```
+font_id = hash64(
+    family_name,
+    postscript_name,
+    weight,
+    italic,
+    SHA256(font_bytes)
+)
+```
 
-No behavior change.
+Never reused.
 
-### Phase 1 — Implement PlatformFontDatabase
-
-* Windows: DirectWrite enumeration
-* macOS: CoreText font descriptors
-* Linux: FontConfig + FreeType queries
-
-### Phase 2 — Implement FontResolver
-
-* Primary matching
-* Generic fallback
-* Platform fallback
-
-### Phase 3 — Integrate with ParagraphEngine (RFC-048)
-
-* Paragraph creation now produces initial spans → runs via resolved faces.
-
-### Phase 4 — Integrate missing-glyph fallback
-
-* Run-splitting logic on shaping failure.
-
-### Phase 5 — Remove legacy Glyphon fontdb use
-
-* GlyphonBackend still implemented but font resolution no longer relies on fontdb.
+Cross-platform stable.
 
 ---
 
-## 10. Testing Strategy
+# **11. Migration Plan**
 
-* Family fallback tests:
+### Phase 1 — Remove OS fallback logic
 
-    * Inter → Segoe UI → SystemUI
-* Weight/italic matching:
+Delete all DirectWrite/CoreText/FontConfig fallback pathways.
 
-    * Bold, Medium, Light
-* Missing-glyph fallback:
+### Phase 2 — Connect FontResolver to FontManager
 
-    * Latin + CJK + Emoji mixed
-* Line break tests with mixed font sizes
-* Deterministic hash tests for `font_id`
-* Cross-platform consistency snapshots
+All faces must come from LoadedFontFace registry.
 
----
+### Phase 3 — Implement coverage-based fallback
 
-## 11. Performance Notes
+Use rustybuzz coverage for accuracy.
 
-* Font resolving per run is cheap; resolved faces cached.
-* Missing-glyph fallback is amortized; HarfBuzz cluster-level detection is efficient.
-* ParagraphEngine layouts amortizable per text mutation.
-* Fallback databases built once per startup.
+### Phase 4 — Update ParagraphEngine
+
+Run splitting + shaping fallback behavior.
+
+### Phase 5 — Delete Glyphon/fontdb font logic
+
+Completely remove.
 
 ---
 
-## 12. Security Considerations
+# **12. Testing**
 
-* Loading arbitrary fonts requires validation (RFC-051).
-* Avoid trusting font metadata without verifying consistency.
-* Prevent runaway fallback loops (max depth = 4).
+* Deterministic selection across OSes
+* Fallback for:
+
+    * Latin → CJK → Emoji
+    * Arabic → fallback Arabic
+    * Hebrew
+* Missing-glyph fallback splitting
+* WASM + custom fonts
+* Font hot-swap: paragraphs update
+* Coverage correctness for edge codepoints

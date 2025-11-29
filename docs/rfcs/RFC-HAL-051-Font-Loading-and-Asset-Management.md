@@ -1,396 +1,404 @@
-# RFC-HAL-051: Font Loading, Runtime Font Injection & Font Asset Management
+# **RFC-HAL-051: Font Loading, Runtime Injection & Font Asset Management**
 
-Custom Fonts, Hot-Swapping, Memory Ownership, Platform Registration
+**Unified Cross-Backend Font Pipeline**
 
-Status: Draft
-Author: Daedalus
-Depends on:
+**Status:** Draft**
+Author:** Daedalus
+**Depends on:**
 
+* **RFC-HAL-006** (Text & Font System)
 * **RFC-HAL-047** (Native Text Rendering Backends)
 * **RFC-HAL-048** (Paragraph & Text Layout Engine)
-* **RFC-HAL-049** (Font Collections & Fallback Rules)
-* **RFC-HAL-050** (HarfBuzz Integration)
+* **RFC-HAL-049** (Font Collections & Fallback Resolution)
+* **RFC-HAL-065** (HarfBuzz Complex Text Shaping via rustybuzz)
 
-Planned follow-ups:
+**Planned follow-ups:**
 
-* RFC-HAL-052 (Interactive Text Editing Model: Cursor & Selection)
-* RFC-HAL-053 (Typographic Hinting & Font Rendering Quality Controls)
-
----
-
-## 1. Summary
-
-This RFC defines Halcyon’s **complete font asset pipeline**, enabling:
-
-* Loading custom fonts at runtime (TTF, OTF, TTC, WOFF2)
-* Injecting font data directly into the engine without filesystem access
-* Hot-swapping fonts during application lifetime
-* Registering custom font families and styles into the unified FontResolver (RFC-049)
-* Handling multi-face collections (TTC)
-* Managing font memory ownership / reference counting
-* Providing access to font tables for HarfBuzz and native rasterizers
-* Guaranteeing deterministic `font_id` generation
-
-This RFC closes the loop on the typography stack. After this, Halcyon’s text system becomes fully self-contained and production-grade.
+* RFC-HAL-052 (Interactive Text Editing)
+* RFC-HAL-054 (TextField Architecture)
+* RFC-HAL-060 (RichText / inline spans)
 
 ---
 
-## 2. Motivation
+# **1. Purpose**
 
-Halcyon must support:
+This RFC defines the **single, universal font pipeline** for Halcyon:
 
-* Custom UI fonts (Inter, SF Pro, JetBrains Mono, etc.)
-* Game/UI embedding of bundled fonts
-* Runtime debug font overrides
-* Loading from bytes (embedded resources)
-* Loading from disk (user selection)
-* Loading from memory-mapped packages (future asset system)
-* Consistent behavior across:
+* Loading fonts from **file**, **memory**, **embedded assets**, **WASM bundles**, **TTC collections**
+* Registering fonts into the engine at runtime
+* Hot-swapping fonts without restarting
+* Creating **LoadedFontFace** objects with complete cross-platform metadata
+* Providing byte-for-byte consistent input to:
 
-    * DirectWrite
-    * CoreText
-    * FreeType/HarfBuzz
+    * rustybuzz (shaping)
+    * NativeFontBackend (rasterization)
 
-Current state:
-
-* Only glyphon/fontdb provides basic loading.
-* No runtime injection pipeline.
-* No proper cross-backend font table access.
-* No deterministic ID system.
-
-This RFC fixes this.
+The FontManager defined here becomes the *only* mechanism for acquiring fonts across all platforms.
 
 ---
 
-## 3. Requirements & Invariants
+# **2. Problems This Solves**
 
-### 3.1 Functional requirements
+Without a unified pipeline:
 
-* R1: Engine must load fonts from:
+* DirectWrite may rasterize a different font than rustybuzz shapes → **glyph ID mismatch**
+* macOS CoreText may pick another weight/style → **broken metrics**
+* Linux FreeType may use fallback faces not known to the engine
+* WASM cannot access OS fonts at all
+* Fallback is inconsistent across platforms
+* Custom fonts cannot be loaded deterministically
+* ParagraphEngine cannot trust font identity or coverage
 
-    * file path
-    * memory bytes
-    * asset buffers (shared)
-* R2: Engine must register fonts as part of a **FontFamily** with weight/italic metadata.
-* R3: Engine must expose font tables to HarfBuzz (RFC-050).
-* R4: Engine must support hot-swapping:
+A real-world consequence you already saw:
 
-    * adding new fonts
-    * removing fonts
-    * replacing family members
+**Arabic text shaped using “Inter” but rasterized as Segoe UI → garbage output.**
 
-### 3.2 Structural invariants
-
-* I1: FontResolver must maintain deterministic mapping:
-
-  ```
-  (family, weight, italic) → ResolvedFontFace
-  ```
-* I2: `font_id` must remain stable for lifetime of that font asset.
-* I3: Removing a font invalidates its `font_id`; no reuse.
-* I4: Backends must not store stale pointers; they must reference font through shared handles.
-
-### 3.3 Backend invariants
-
-* B1: DirectWriteBackend must create IDWriteFontFace from memory or file.
-* B2: CoreTextBackend must create CTFontRef from memory or file.
-* B3: FreeTypeBackend must load FT_Face from memory via FT_New_Memory_Face.
-
-### 3.4 Memory ownership invariants
-
-* M1: Font byte data must be kept alive for as long as needed by:
-
-    * HarfBuzz face
-    * FreeType face
-    * DirectWrite in-memory loader
-* M2: Fonts loaded from memory must be reference-counted.
+This RFC fixes that permanently.
 
 ---
 
-## 4. Data Model
+# **3. Guarantees**
 
-### 4.1 FontAsset
+The pipeline defined here guarantees:
+
+### **3.1 Same bytes for shaping & rasterization**
+
+rustybuzz and DirectWrite/CoreText/FreeType always use the exact same `Arc<Vec<u8>>`.
+
+### **3.2 Deterministic font identity**
+
+`font_id` is stable across processes and platforms.
+
+### **3.3 Complete font lifetime control**
+
+The engine owns all font data; no backend may load its own fonts.
+
+### **3.4 Hot-swapping**
+
+Fonts can be:
+
+* added
+* removed
+* replaced
+* updated in memory
+* swapped between families
+
+### **3.5 WASM compatibility**
+
+No platform APIs required; only pure Rust.
+
+---
+
+# **4. Core Data Structures**
+
+## **4.1 FontAsset**
+
+Raw font resource.
 
 ```
 pub struct FontAsset {
     pub family_name: String,
-    pub style_weight: FontWeight,
-    pub style_italic: bool,
+    pub weight: FontWeight,
+    pub italic: bool,
     pub data: Arc<Vec<u8>>,
 }
 ```
 
-### 4.2 FontCollection
+Source-agnostic: may come from file, from memory, from embedded resource.
 
-A group of faces belonging to the same logical family:
+## **4.2 FontCollection**
+
+Logical family grouping.
 
 ```
 pub struct FontCollection {
-    pub family: FontFamily, // Named("Inter")
+    pub family: String,
     pub faces: Vec<FontAsset>,
 }
 ```
 
-### 4.3 LoadedFontFace (Resolved Handle)
+A family may have multiple weights/styles.
+
+## **4.3 LoadedFontFace**
+
+Fully constructed font with platform + HarfBuzz state.
 
 ```
 pub struct LoadedFontFace {
     pub font_id: u64,
+
     pub family_name: String,
+    pub postscript_name: String,
     pub weight: FontWeight,
     pub italic: bool,
 
-    pub hb_face: hb_face_t*,         // HarfBuzz face
-    pub hb_font: hb_font_t*,         // HarfBuzz scaled font
+    pub data: Arc<Vec<u8>>,
+    pub units_per_em: u16,
 
-    pub platform: PlatformFontHandle // DWrite/CoreText/FreeType
+    pub hb_face: rustybuzz::Face,        // shaping
+    pub platform_handle: PlatformFontHandle,  // rasterization
+    pub coverage: CoverageMap,           // for fallback
 }
 ```
 
-### 4.4 FontManager
+**This is the only object backend code ever interacts with.**
 
-Central runtime:
+## **4.4 PlatformFontHandle**
+
+```
+pub enum PlatformFontHandle {
+    DirectWrite(IDWriteFontFace),
+    CoreText(CTFontRef),
+    FreeType(FT_Face),
+    WasmWebFont(WebFontHandle),   // browser APIs / CanvasKit / JS-bound
+}
+```
+
+Browser handle is abstract: whatever WASM binding uses for rasterizing.
+
+## **4.5 FontManager**
+
+The main registry.
 
 ```
 pub struct FontManager {
-    // family → collection
     pub families: HashMap<String, FontCollection>,
-
-    // font_id → LoadedFontFace
     pub loaded: HashMap<u64, LoadedFontFace>,
 }
 ```
 
-### 4.5 Integration points
-
-* FontResolver queries FontManager.
-* NativeFontBackend uses platform handle from LoadedFontFace.
-* ParagraphEngine uses LoadedFontFace for shaping.
+All resolution (RFC-049) pulls from here.
 
 ---
 
-## 5. Font Loading API
+# **5. Font Loading API**
 
-### 5.1 Load from file path
+The engine must support loading from:
+
+* File path
+* Memory bytes
+* WASM embedded resources
+* Runtime user injection
+* TTC index selection
+
+### **5.1 Load from file**
 
 ```
 fn load_font_file(path: &str) -> Result<FontAsset>;
 ```
 
-Behavior:
+Extracts:
 
-* Reads bytes
-* Extracts family + style metadata
-* Returns FontAsset
+* family name
+* weight
+* italic
+* postscript name
+* units_per_em
 
-### 5.2 Load from memory
-
-```
-fn load_font_memory(data: Arc<Vec<u8>>) -> Result<FontAsset>;
-```
-
-Same behavior, but from memory.
-
-### 5.3 Add to FontManager
+### **5.2 Load from memory**
 
 ```
-fn register_font_asset(&mut self, asset: FontAsset) -> u64; // returns font_id
+fn load_font_memory(bytes: Arc<Vec<u8>>) -> Result<FontAsset>;
 ```
 
-This:
-
-* Parses font tables
-* Constructs:
-
-    * hb_face
-    * hb_font
-    * platform handle
-* Generates deterministic `font_id`
-* Inserts into `loaded`
-
-### 5.4 Registering multiple faces
+### **5.3 Collection registration**
 
 ```
-fn register_family(&mut self, family_name: &str, assets: Vec<FontAsset>);
+fn register_family(&mut self, family: &str, assets: Vec<FontAsset>);
 ```
 
-Populates FontCollection.
+### **5.4 Individual face registration**
+
+```
+fn register_font_asset(&mut self, asset: FontAsset) -> u64;
+```
+
+Returns a stable `font_id`.
 
 ---
 
-## 6. Platform Integration
+# **6. Creating a LoadedFontFace**
 
-### 6.1 DirectWrite
+When a FontAsset is registered, we do:
 
-Use:
+### **6.1 Parse metadata**
 
-* `IDWriteFactory::CreateFontFace` for memory fonts
-* `IDWriteFactory::CreateFontFaceReference` for Windows 10+
-
-Mapping:
-
-* Use custom loader (IDWriteFontFileLoader + IDWriteFontFileStream) for memory.
-
-PlatformFontHandle:
+Using ttf-parser:
 
 ```
-PlatformFontHandle::DirectWrite(IDWriteFontFace)
+let face = ttf_parser::Face::parse(&asset.data, 0)?;
+let postscript = face.post_script_name();
+let upem = face.units_per_em();
 ```
 
-### 6.2 CoreText
-
-Use:
-
-* `CTFontCreateWithGraphicsFont`
-* `CGDataProviderCreateWithCFData`
-* `CGFontCreateWithDataProvider`
-
-PlatformFontHandle:
+### **6.2 Create rustybuzz::Face**
 
 ```
-PlatformFontHandle::CoreText(CTFontRef)
+let hb_face = rustybuzz::Face::from_slice(&asset.data, 0)?;
 ```
 
-### 6.3 FreeType
+### **6.3 Create coverage map**
 
-Use:
+Precompute coverage (Unicode block/bitset).
 
-```
-FT_New_Memory_Face(ft_library, data_ptr, data_len, index)
-```
+### **6.4 Create platform handle**
 
-PlatformFontHandle:
+* **Windows** → IDWriteFontFace from memory
+* **macOS** → CTFontRef with CGDataProvider
+* **Linux** → FT_New_Memory_Face
+* **WASM** → upload bytes to JS / CanvasKit / FontFace API
 
-```
-PlatformFontHandle::FreeType(FT_Face)
-```
-
----
-
-## 7. Deterministic Font ID Generation
+### **6.5 Create font_id**
 
 ```
-font_id = hash64(
+hash64(
     family_name,
-    style_weight,
-    style_italic,
     postscript_name,
-    font_table_SHA256
+    weight,
+    italic,
+    SHA256(data)
 )
 ```
 
-Rules:
+### **6.6 Store LoadedFontFace**
 
-* Never reuse IDs.
-* Collisions are impossible for practical purposes.
-* Minimize dependencies on OS-provided names.
-
----
-
-## 8. Hot-Swapping
-
-### 8.1 Adding new fonts
-
-* Register new family or add faces to existing family.
-* Invalidate caches in:
-
-    * FontResolver
-    * ParagraphEngine shaping cache
-    * NativeFontBackend run cache
-
-### 8.2 Removing fonts
-
-* Remove from FontManager.
-* Deregister `font_id`.
-* Any existing shaped paragraph must gracefully fallback.
-
-### 8.3 Replacing fonts
-
-* Remove old asset.
-* Register new asset.
-* Resolve new faces promptly.
+```
+loaded.insert(font_id, LoadedFontFace {...});
+```
 
 ---
 
-## 9. Integration With ParagraphEngine & Backends
+# **7. Hot-Swapping**
 
-### 9.1 ParagraphEngine
+## **7.1 Add new font**
 
-For each span:
+```
+FontManager::register_font_asset(asset)
+```
 
-1. Resolve style → ResolvedFontFace
-2. Obtain `hb_font` & `hb_face` from LoadedFontFace
-3. Shape with HarfBuzz
-4. Use native backend to rasterize glyphs
+ParagraphEngine receives invalidation event and recalculates layout.
 
-### 9.2 NativeFontBackends
+## **7.2 Replace a font**
 
-Use only rasterization functions; shaping is uniform via HarfBuzz.
+Remove old `font_id`, insert new one.
 
-Backends must expose font metrics consistent with HarfBuzz’s units-per-em.
+## **7.3 Remove a font**
 
----
-
-## 10. Migration Plan
-
-### Phase 0 — Set up FontManager with stub logic
-
-Empty families, stub assets.
-
-### Phase 1 — Implement memory/file font loaders
-
-Working input of custom fonts.
-
-### Phase 2 — Implement LoadedFontFace creation
-
-* Build hb_face
-* Build hb_font
-* Build platform handle
-
-### Phase 3 — Connect FontManager to FontResolver (RFC-049)
-
-* Resolver queries FontManager.
-* Primary + fallback resolution based on registered families.
-
-### Phase 4 — Modify ParagraphEngine to use FontManager for all runs
-
-* Remove dependency on glyphon/fontdb.
-
-### Phase 5 — Enable hot-swapping
-
-* Allow unloading & replacing assets.
-* Recompute caches when assets change.
+* Remove LoadedFontFace
+* Remove from family
+* ParagraphEngine must degrade gracefully to fallback
 
 ---
 
-## 11. Testing Strategy
+# **8. Integration with RFC-049 (FontResolver)**
 
-* Identity tests for consistent `font_id`.
-* Load + shape with custom font (Inter, JetBrains Mono).
-* TTC multi-face selection.
-* Mixed fallback behavior (Latin + Cyrillic + Emoji).
-* FreeType, CoreText, DirectWrite parity tests.
-* Load from memory + shaping correctness.
-* Hot-swap correctness:
+FontResolver never touches OS:
 
-    * replace normal face → all paragraphs update correctly.
+* Never calls DirectWrite font enumeration
+* Never calls CoreText font matching
+* Never uses FontConfig
+* Never loads fonts by name
+
+It works only with:
+
+```
+FontManager::families
+FontManager::loaded
+coverage maps
+```
+
+Missing-glyph fallback uses:
+
+```
+LoadedFontFace.coverage
+```
 
 ---
 
-## 12. Performance Notes
+# **9. Integration with NativeFontBackend**
 
-* HarfBuzz is stateless; engines reuse hb_font per face.
-* Loading many fonts upfront is cheap; shaping dominates cost.
-* Memory fonts stored in Arc are extremely cheap to swap.
-* Paragraph caching prevents re-shaping on every frame.
+Backends must:
+
+* Accept only LoadedFontFace
+* Never load fonts by name
+* Never do fallback
+* Never consult platform APIs to choose fonts
+
+Rasterization uses:
+
+```
+font.platform_handle
+```
+
+Shaping uses:
+
+```
+font.hb_face
+```
+
+Always consistent.
 
 ---
 
-## 13. Security Considerations
+# **10. WASM behavior**
 
-* Custom fonts may contain malicious OpenType tables.
-* Must validate offsets before passing bytes to HarfBuzz.
-* FreeType must be configured with safe rendering options.
-* Hot-swapping must avoid dangling pointers:
+PlatformFontHandle::WasmWebFont handles:
 
-    * use reference-counted platform handles where possible.
+* JS `FontFace` API
+* Canvas2D text rendering
+* WASM CanvasKit (Skia)
+* Fallback remains engine-controlled, not browser-controlled
+
+No browser fallback chains allowed.
+
+---
+
+# **11. Implementation Phases**
+
+### **Phase 1 — Core structures**
+
+Implement FontManager, FontAsset, LoadedFontFace, PlatformFontHandle.
+
+### **Phase 2 — File + memory loaders**
+
+Stable metadata extraction.
+
+### **Phase 3 — Platform handles**
+
+Implement all 4 platform branches.
+
+### **Phase 4 — CoverageMap**
+
+For script-aware fallback (needed by RFC-049).
+
+### **Phase 5 — Replace Glyphon/fontdb**
+
+Complete removal.
+
+### **Phase 6 — Integrate with ParagraphEngine**
+
+Runs generated from LoadedFontFace.
+
+### **Phase 7 — Hot-swap support**
+
+Live font updates.
+
+---
+
+# **12. Tests**
+
+* Load/shape/rasterize same glyph across all platforms → identical output
+* Emoji + CJK fallback
+* Arabic/Hebrew shaping using fallback faces
+* Deterministic `font_id` across machines
+* WASM consistency
+* Memory-only fonts
+
+---
+
+# **13. Security Notes**
+
+* Validate TTF/OTF table offsets before exposing bytes to backend
+* rustybuzz is memory-safe, but malformed fonts must not lead to UB in FreeType
+* Custom fonts should be loaded from trusted sources in production
+* Prevent hot-swap race conditions by using Arc throughout
