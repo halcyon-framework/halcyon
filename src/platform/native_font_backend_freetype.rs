@@ -120,16 +120,14 @@ impl NativeFontBackend for FreeTypeBackend {
 
         for ch in text.chars() {
             let char_code = ch as usize;
-            let glyph_index = self.face.get_char_index(char_code);
+            let glyph_index = self.face.get_char_index(char_code).unwrap_or(0);
 
-            self.face
-                .load_glyph(glyph_index as u32, LoadFlag::DEFAULT)
-                .ok();
+            self.face.load_glyph(glyph_index, LoadFlag::DEFAULT).ok();
 
             let gm = self.face.glyph().metrics();
             let advance_phys = gm.horiAdvance as f32 / 64.0;
 
-            let key = GlyphKey::new(self.font_id, font_size, glyph_index as u32, scale);
+            let key = GlyphKey::new(self.font_id, font_size, glyph_index, scale);
 
             shaped.push(ShapedGlyph {
                 key,
