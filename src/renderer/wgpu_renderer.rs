@@ -1,3 +1,4 @@
+use crate::core::glyph_quad::{GlyphToQuadParams, build_quad_from_glyph};
 use crate::core::scene::{Color, SceneGraph, SceneNode, TextQuad};
 use crate::platform::backend_text_engine::BackendTextEngine;
 use crate::platform::native_font_backend::NativeFontBackend;
@@ -892,10 +893,6 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         match node {
             SceneNode::Text(text_node) => {
                 // PHASE 1: Shape text using TextShaper (rustybuzz)
-                // Text origin snapped to integer physical pixels for crisp rendering
-                let text_origin_x_phys = (text_node.position.x * self.scale_factor).round();
-                let text_origin_y_phys = (text_node.position.y * self.scale_factor).round();
-
                 // Shape via TextShaper - returns GlyphRun and Vec<GlyphKey>
                 let (glyph_run, glyph_keys) = self
                     .text_engine
@@ -906,6 +903,15 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     .text_engine
                     .backend_mut()
                     .font_metrics(text_node.font_size, self.scale_factor);
+
+                // RFC-HAL-066: Build quad params once per text node
+                let quad_params = GlyphToQuadParams {
+                    text_origin_x: text_node.position.x,
+                    text_origin_y: text_node.position.y,
+                    metrics,
+                    scale_factor: self.scale_factor,
+                    color: text_node.color,
+                };
 
                 // PHASE 2: Process each glyph (rasterize if needed, build quads)
                 for (glyph, key) in glyph_run.glyphs.iter().zip(glyph_keys.iter()) {
@@ -962,53 +968,22 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                         }
                     };
 
-                    // Skip empty glyphs (spaces)
-                    if atlas_entry.size.width == 0.0 || atlas_entry.size.height == 0.0 {
-                        continue;
+                    // RFC-HAL-066: Delegate quad building to glyph_quad module
+                    if let Some(glyph_quad) =
+                        build_quad_from_glyph(glyph, &atlas_entry, &quad_params)
+                    {
+                        // Convert GlyphQuad to TextQuad for renderer
+                        text_quads.push(TextQuad {
+                            pos: RectF::new(
+                                glyph_quad.x,
+                                glyph_quad.y,
+                                glyph_quad.width,
+                                glyph_quad.height,
+                            ),
+                            uv: atlas_entry.uv_rect,
+                            color: text_node.color,
+                        });
                     }
-
-                    // Compute glyph position in PHYSICAL pixels
-                    // glyph.x/y are in logical pixels, convert to physical
-                    let glyph_origin_x_phys = text_origin_x_phys + (glyph.x * self.scale_factor);
-
-                    let ascent_phys = metrics.ascent * self.scale_factor;
-
-                    // Baseline in physical pixels
-                    let baseline_y_phys = text_origin_y_phys + ascent_phys;
-
-                    // glyph.y is baseline-relative in logical pixels
-                    let glyph_origin_y_phys = baseline_y_phys + (glyph.y * self.scale_factor);
-
-                    // Apply bearing offsets (already in physical pixels from atlas)
-                    // bearing_x: offset from pen to left edge of bitmap
-                    // DirectWrite/CoreText bearing_y = topSideBearing * scale
-
-                    // 1) Snap the glyph baseline (origin Y) once - all glyphs share same baseline
-                    let baseline_y_snapped = glyph_origin_y_phys.round();
-
-                    // 2) Snap X per glyph (spacing can shift slightly, but pixels stay crisp)
-                    let bitmap_x_phys = (glyph_origin_x_phys + atlas_entry.bearing_x).round();
-
-                    // 3) Apply bearing_y, then snap final bitmap Y for crisp pixels
-                    let bitmap_y_phys = (baseline_y_snapped - atlas_entry.bearing_y).round();
-
-                    // Convert to logical pixels for quad rect (divide by scale_factor ONCE at end)
-                    let pos_x_logical = bitmap_x_phys / self.scale_factor;
-                    let pos_y_logical = bitmap_y_phys / self.scale_factor;
-                    let glyph_w_logical = atlas_entry.size.width / self.scale_factor;
-                    let glyph_h_logical = atlas_entry.size.height / self.scale_factor;
-
-                    // Create text quad
-                    text_quads.push(TextQuad {
-                        pos: RectF::new(
-                            pos_x_logical,
-                            pos_y_logical,
-                            glyph_w_logical,
-                            glyph_h_logical,
-                        ),
-                        uv: atlas_entry.uv_rect,
-                        color: text_node.color,
-                    });
                 }
             }
             SceneNode::Clip(clip_node) => {

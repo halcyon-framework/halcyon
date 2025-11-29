@@ -6,6 +6,7 @@
 //! Pipeline: ShapedCluster → GlyphAtlas lookup → GlyphQuad → GPU vertices
 
 use crate::core::scene::Color;
+use crate::core::text_engine::{Glyph, TextMetrics};
 use crate::core::text_shaper::ShapedCluster;
 use crate::renderer::glyph_atlas::AtlasEntry;
 
@@ -146,6 +147,98 @@ pub fn build_quad_from_cluster(
     })
 }
 
+/// Parameters for building glyph quads from a Glyph (logical coordinates).
+///
+/// Used by the renderer when working with Glyph from BackendTextEngine.
+#[derive(Debug, Clone)]
+pub struct GlyphToQuadParams {
+    /// Text origin X in logical pixels (top-left of text box)
+    pub text_origin_x: f32,
+    /// Text origin Y in logical pixels (top-left of text box)
+    pub text_origin_y: f32,
+    /// Font metrics for baseline calculation
+    pub metrics: TextMetrics,
+    /// Device scale factor (logical → physical)
+    pub scale_factor: f32,
+    /// Text color
+    pub color: Color,
+}
+
+/// Build a glyph quad from a Glyph (logical coordinates) and atlas entry.
+///
+/// This function handles Glyph from BackendTextEngine where positions are
+/// already in logical pixels with pen position baked in.
+///
+/// # Arguments
+/// * `glyph` - Glyph with logical-pixel position (from shape_with_keys)
+/// * `entry` - Atlas entry with UVs and metrics
+/// * `params` - Parameters including text origin and scale
+///
+/// # Returns
+/// A positioned GlyphQuad in logical coordinates, or None for empty glyphs.
+pub fn build_quad_from_glyph(
+    glyph: &Glyph,
+    entry: &AtlasEntry,
+    params: &GlyphToQuadParams,
+) -> Option<GlyphQuad> {
+    // Skip empty glyphs (spaces)
+    if entry.size.width == 0.0 || entry.size.height == 0.0 {
+        return None;
+    }
+
+    let scale = params.scale_factor;
+
+    // Text origin in physical pixels (snapped for crispness)
+    let text_origin_x_phys = (params.text_origin_x * scale).round();
+    let text_origin_y_phys = (params.text_origin_y * scale).round();
+
+    // Baseline in physical pixels
+    let ascent_phys = params.metrics.ascent * scale;
+    let baseline_y_phys = text_origin_y_phys + ascent_phys;
+
+    // Glyph position in physical pixels
+    // glyph.x/y are in logical pixels, already include pen position + offset
+    let glyph_origin_x_phys = text_origin_x_phys + (glyph.x * scale);
+    let glyph_origin_y_phys = baseline_y_phys + (glyph.y * scale);
+
+    // Snap baseline once (all glyphs share same baseline)
+    let baseline_y_snapped = glyph_origin_y_phys.round();
+
+    // Snap X per glyph for crisp pixels
+    let bitmap_x_phys = (glyph_origin_x_phys + entry.bearing_x).round();
+
+    // Apply bearing_y (distance from baseline to top of glyph)
+    let bitmap_y_phys = (baseline_y_snapped - entry.bearing_y).round();
+
+    // Convert to logical pixels
+    let x_logical = bitmap_x_phys / scale;
+    let y_logical = bitmap_y_phys / scale;
+    let w_logical = entry.size.width / scale;
+    let h_logical = entry.size.height / scale;
+
+    // Debug assertions for sanity checking
+    debug_assert!(w_logical >= 0.0, "Quad width must be non-negative");
+    debug_assert!(h_logical >= 0.0, "Quad height must be non-negative");
+
+    Some(GlyphQuad {
+        x: x_logical,
+        y: y_logical,
+        width: w_logical,
+        height: h_logical,
+        uv_min: [entry.uv_rect.x, entry.uv_rect.y],
+        uv_max: [
+            entry.uv_rect.x + entry.uv_rect.width,
+            entry.uv_rect.y + entry.uv_rect.height,
+        ],
+        color: [
+            params.color.r,
+            params.color.g,
+            params.color.b,
+            params.color.a,
+        ],
+    })
+}
+
 /// Calculate the total advance width of a run in physical pixels.
 pub fn run_advance_phys(clusters: &[ShapedCluster]) -> f32 {
     clusters.iter().map(|c| c.advance_phys).sum()
@@ -230,5 +323,75 @@ mod tests {
 
         assert_eq!(run_advance_phys(&clusters), 28.0);
         assert_eq!(run_advance_logical(&clusters, 2.0), 14.0);
+    }
+
+    fn make_glyph(id: u32, x: f32, y: f32, advance: f32) -> Glyph {
+        Glyph { id, x, y, advance }
+    }
+
+    fn make_metrics() -> TextMetrics {
+        TextMetrics {
+            ascent: 12.0,
+            descent: 4.0,
+            line_gap: 2.0,
+            line_height: 18.0,
+        }
+    }
+
+    #[test]
+    fn test_build_quad_from_glyph_basic() {
+        let glyph = make_glyph(65, 0.0, 0.0, 10.0);
+        let entry = make_entry(10.0, 1.0, 12.0, 8.0, 14.0);
+        let params = GlyphToQuadParams {
+            text_origin_x: 100.0,
+            text_origin_y: 50.0,
+            metrics: make_metrics(),
+            scale_factor: 1.0,
+            color: Color::WHITE,
+        };
+
+        let quad = build_quad_from_glyph(&glyph, &entry, &params);
+        assert!(quad.is_some());
+
+        let q = quad.unwrap();
+        assert!(q.width > 0.0, "Quad width should be positive");
+        assert!(q.height > 0.0, "Quad height should be positive");
+    }
+
+    #[test]
+    fn test_build_quad_from_glyph_skip_empty() {
+        let glyph = make_glyph(32, 0.0, 0.0, 5.0); // space
+        let entry = make_entry(5.0, 0.0, 0.0, 0.0, 0.0); // empty size
+        let params = GlyphToQuadParams {
+            text_origin_x: 0.0,
+            text_origin_y: 0.0,
+            metrics: make_metrics(),
+            scale_factor: 1.0,
+            color: Color::WHITE,
+        };
+
+        let quad = build_quad_from_glyph(&glyph, &entry, &params);
+        assert!(quad.is_none(), "Empty glyphs should produce no quad");
+    }
+
+    #[test]
+    fn test_build_quad_from_glyph_with_scale() {
+        let glyph = make_glyph(65, 10.0, 0.0, 10.0); // at x=10 logical
+        let entry = make_entry(10.0, 1.0, 12.0, 16.0, 28.0); // 2x size at scale 2.0
+        let params = GlyphToQuadParams {
+            text_origin_x: 100.0,
+            text_origin_y: 50.0,
+            metrics: make_metrics(),
+            scale_factor: 2.0,
+            color: Color::WHITE,
+        };
+
+        let quad = build_quad_from_glyph(&glyph, &entry, &params);
+        assert!(quad.is_some());
+
+        let q = quad.unwrap();
+        // Width/height should be in logical pixels (divided by scale)
+        assert_eq!(q.width, 8.0); // 16.0 / 2.0
+        assert_eq!(q.height, 14.0); // 28.0 / 2.0
     }
 }
