@@ -1,111 +1,172 @@
-//! RFC-HAL-065: Complex Text Shaping Example
+//! RFC-HAL-065: Complex Text Shaping Validation
 //!
-//! Demonstrates the unified rustybuzz shaping for complex scripts:
-//! - Arabic (RTL, contextual forms)
-//! - Hebrew (RTL)
-//! - Latin (LTR, ligatures, kerning)
+//! Validates rustybuzz shaping with Unicode-complete Noto fonts.
 //!
-//! Note: Rendering of complex scripts requires fonts that support them.
-//! The default Inter font may not have glyphs for Arabic/Hebrew.
+//! Usage:
+//!   cargo run --example shaping [font]
+//!
+//! Font options:
+//!   arabic     - NotoSansArabic-Regular.ttf (default)
+//!   hebrew     - NotoSansHebrew-Regular.ttf
+//!   devanagari - NotoSansDevanagari-Regular.ttf
+//!   latin      - NotoSans-Regular.ttf
+//!
+//! Each font shapes its native script correctly with nonzero glyph IDs.
 
 use halcyon::core::text_shaper::{ShapedCluster, TextDirection, TextShaper};
 use std::sync::Arc;
 
 fn main() {
-    // Load Inter font
-    let font_data: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
-    let font_data = Arc::new(font_data.to_vec());
+    let args: Vec<String> = std::env::args().collect();
+    let font_choice = args.get(1).map(|s| s.as_str()).unwrap_or("arabic");
 
-    let shaper = TextShaper::from_data(font_data).expect("Failed to create TextShaper");
+    let (font_path, font_name, test_texts) = match font_choice {
+        "arabic" => (
+            "assets/fonts/NotoSansArabic-Regular.ttf",
+            "NotoSansArabic-Regular",
+            vec![
+                ("مرحبا", "Hello"),
+                ("بالعالم", "World"),
+                ("السلام عليكم", "Peace be upon you"),
+                ("العربية", "Arabic"),
+            ],
+        ),
+        "hebrew" => (
+            "assets/fonts/NotoSansHebrew-Regular.ttf",
+            "NotoSansHebrew-Regular",
+            vec![
+                ("שלום", "Hello"),
+                ("עולם", "World"),
+                ("עברית", "Hebrew"),
+                ("מה שלומך", "How are you"),
+            ],
+        ),
+        "devanagari" => (
+            "assets/fonts/NotoSansDevanagari-Regular.ttf",
+            "NotoSansDevanagari-Regular",
+            vec![
+                ("नमस्ते", "Hello"),
+                ("हिंदी", "Hindi"),
+                ("देवनागरी", "Devanagari"),
+                ("भारत", "India"),
+            ],
+        ),
+        "latin" => (
+            "assets/fonts/NotoSans-Regular.ttf",
+            "NotoSans-Regular",
+            vec![
+                ("Hello", "Hello"),
+                ("World", "World"),
+                ("office", "with fi ligature"),
+                ("waffle", "with ff+fl ligatures"),
+            ],
+        ),
+        _ => {
+            eprintln!(
+                "Unknown font: {}. Use: arabic, hebrew, devanagari, latin",
+                font_choice
+            );
+            std::process::exit(1);
+        }
+    };
 
-    println!("=== RFC-HAL-065: Complex Text Shaping Demo ===\n");
+    // Load font from file
+    let font_data = std::fs::read(font_path).unwrap_or_else(|e| {
+        eprintln!("Failed to load font {}: {}", font_path, e);
+        std::process::exit(1);
+    });
+    let font_data = Arc::new(font_data);
 
-    // Test 1: Latin text (LTR with kerning)
-    println!("--- Latin Text (LTR) ---");
-    let latin_text = "Hello, World!";
-    let clusters = shaper.shape(latin_text, 16.0, 1.0, TextDirection::LeftToRight);
-    print_clusters(latin_text, &clusters);
+    let shaper = TextShaper::from_data(font_data).unwrap_or_else(|| {
+        eprintln!("Failed to create TextShaper from {}", font_path);
+        std::process::exit(1);
+    });
 
-    // Test 2: Arabic text (RTL, contextual forms)
-    println!("\n--- Arabic Text (RTL) ---");
-    let arabic_text = "مرحبا بالعالم";
-    let direction = TextDirection::detect(arabic_text);
-    println!("Detected direction: {:?}", direction);
-    let clusters = shaper.shape(arabic_text, 16.0, 1.0, direction);
-    print_clusters(arabic_text, &clusters);
+    println!("═══════════════════════════════════════════════════════════════");
+    println!("  RFC-HAL-065: Complex Text Shaping Validation");
+    println!("═══════════════════════════════════════════════════════════════");
+    println!();
+    println!("Font: {}", font_name);
+    println!("Path: {}", font_path);
+    println!("Units per em: {}", shaper.units_per_em());
+    println!();
 
-    // Test 3: Hebrew text (RTL)
-    println!("\n--- Hebrew Text (RTL) ---");
-    let hebrew_text = "שלום עולם";
-    let direction = TextDirection::detect(hebrew_text);
-    println!("Detected direction: {:?}", direction);
-    let clusters = shaper.shape(hebrew_text, 16.0, 1.0, direction);
-    print_clusters(hebrew_text, &clusters);
+    let mut all_valid = true;
 
-    // Test 4: Mixed LTR/RTL
-    println!("\n--- Mixed Latin + Arabic ---");
-    let mixed_text = "Hello مرحبا World";
-    println!("Note: Mixed text requires bidi algorithm (UAX #9) for proper display");
-    let clusters = shaper.shape_auto(mixed_text, 16.0, 1.0);
-    print_clusters(mixed_text, &clusters);
+    for (text, description) in test_texts {
+        println!("───────────────────────────────────────────────────────────────");
+        println!("Test: {} ({})", description, text);
+        println!("───────────────────────────────────────────────────────────────");
 
-    // Test 5: Text with ligatures (fi, fl)
-    println!("\n--- Latin Ligatures (fi, fl) ---");
-    let ligature_text = "office waffle";
-    let clusters = shaper.shape_auto(ligature_text, 16.0, 1.0);
-    print_clusters(ligature_text, &clusters);
-    println!(
-        "Note: {} chars -> {} glyphs (ligatures combine characters)",
-        ligature_text.chars().count(),
-        clusters.len()
-    );
+        let direction = TextDirection::detect(text);
+        let clusters = shaper.shape(text, 16.0, 1.0, direction);
 
-    // Test 6: Measure width
-    println!("\n--- Text Measurement ---");
-    let measure_text = "The quick brown fox";
-    let width = shaper.measure_width(measure_text, 16.0, 1.0);
-    println!("Text: \"{}\"", measure_text);
-    println!("Width at 16px: {:.2}px", width);
-    println!(
-        "Width at 32px: {:.2}px",
-        shaper.measure_width(measure_text, 32.0, 1.0)
-    );
-
-    // Test 7: Direction detection
-    println!("\n--- Direction Detection ---");
-    let test_strings = [
-        "Hello",
-        "مرحبا",
-        "שלום",
-        "123",
-        "Hello مرحبا",
-        "مرحبا Hello",
-    ];
-    for s in test_strings {
-        let dir = TextDirection::detect(s);
-        println!("\"{}\" -> {:?}", s, dir);
+        let valid = print_shaping_result(text, direction, &clusters);
+        if !valid {
+            all_valid = false;
+        }
+        println!();
     }
 
-    println!("\n=== Shaping Demo Complete ===");
+    println!("═══════════════════════════════════════════════════════════════");
+    if all_valid {
+        println!("  ✓ All shaping tests PASSED - nonzero glyph IDs");
+    } else {
+        println!("  ✗ Some tests FAILED - glyph_id=0 indicates missing glyphs");
+    }
+    println!("═══════════════════════════════════════════════════════════════");
 }
 
-fn print_clusters(text: &str, clusters: &[ShapedCluster]) {
-    println!("Input: \"{}\"", text);
-    println!("Clusters: {}", clusters.len());
+fn print_shaping_result(text: &str, direction: TextDirection, clusters: &[ShapedCluster]) -> bool {
+    println!("Input text: \"{}\"", text);
+    println!("Codepoints: {}", text.chars().count());
+    println!("Direction:  {:?}", direction);
+    println!("Glyphs:     {}", clusters.len());
 
     if clusters.is_empty() {
-        println!("  (no glyphs - font may not support this script)");
-        return;
+        println!("ERROR: No glyphs produced!");
+        return false;
     }
 
-    let total_width: f32 = clusters.iter().map(|c| c.advance_phys).sum();
-    println!("Total advance: {:.2}px", total_width);
+    let total_advance: f32 = clusters.iter().map(|c| c.advance_phys).sum();
+    println!("Total advance: {:.2}px @ 16px font size", total_advance);
 
-    println!("  Glyph details:");
+    // Check for glyph_id = 0 (missing glyph / .notdef)
+    let missing_count = clusters.iter().filter(|c| c.glyph_id == 0).count();
+
+    println!();
+    println!("Glyph details:");
+    println!(
+        "  {:>4}  {:>6}  {:>8}  {:>8}  {:>8}  {}",
+        "idx", "glyph", "x_off", "y_off", "advance", "cluster"
+    );
+    println!(
+        "  {:─>4}  {:─>6}  {:─>8}  {:─>8}  {:─>8}  {:─>7}",
+        "", "", "", "", "", ""
+    );
+
     for (i, c) in clusters.iter().enumerate() {
+        let glyph_marker = if c.glyph_id == 0 { "⚠" } else { " " };
         println!(
-            "    [{:2}] glyph_id={:4}, x_off={:6.2}, y_off={:6.2}, advance={:6.2}, cluster={}",
-            i, c.glyph_id, c.x_offset_phys, c.y_offset_phys, c.advance_phys, c.cluster
+            "  {:>4}  {:>5}{} {:>8.2}  {:>8.2}  {:>8.2}  {:>7}",
+            i,
+            c.glyph_id,
+            glyph_marker,
+            c.x_offset_phys,
+            c.y_offset_phys,
+            c.advance_phys,
+            c.cluster
         );
     }
+
+    if missing_count > 0 {
+        println!();
+        println!(
+            "⚠ WARNING: {} glyphs with glyph_id=0 (missing/unsupported)",
+            missing_count
+        );
+        return false;
+    }
+
+    true
 }
