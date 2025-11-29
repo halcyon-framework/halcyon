@@ -1,0 +1,853 @@
+//! RFC-HAL-048: Paragraph & Text Layout Engine
+//!
+//! Multi-line text layout with:
+//! - Per-span styling (font, size, weight, color)
+//! - Cluster-aware line breaking
+//! - Run-based shaping integration
+//! - Proper baseline alignment
+//!
+//! Pipeline: Paragraph → Spans → Runs → Lines
+
+use crate::core::scene::Color;
+use crate::core::text_engine::TextMetrics;
+use crate::core::text_shaper::{ShapedCluster, TextShaper};
+use crate::platform::font_manager::FontWeight;
+use std::ops::Range;
+
+// ============================================================================
+// Data Structures (RFC-048 Section 4)
+// ============================================================================
+
+/// Font family identifier.
+///
+/// Currently wraps a String; will integrate with FontManager in RFC-049.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct FontFamily(pub String);
+
+impl FontFamily {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self(name.into())
+    }
+
+    pub fn name(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for FontFamily {
+    fn from(s: &str) -> Self {
+        Self(s.to_string())
+    }
+}
+
+impl From<String> for FontFamily {
+    fn from(s: String) -> Self {
+        Self(s)
+    }
+}
+
+/// Text style for a span.
+///
+/// Per RFC-048 Section 4.3.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextStyle {
+    pub font_family: FontFamily,
+    pub font_size: f32,
+    pub weight: FontWeight,
+    pub italic: bool,
+    pub color: Color,
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        Self {
+            font_family: FontFamily::default(),
+            font_size: 16.0,
+            weight: FontWeight::Regular,
+            italic: false,
+            color: Color::WHITE,
+        }
+    }
+}
+
+impl TextStyle {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_size(mut self, size: f32) -> Self {
+        self.font_size = size;
+        self
+    }
+
+    pub fn with_color(mut self, color: Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    pub fn with_weight(mut self, weight: FontWeight) -> Self {
+        self.weight = weight;
+        self
+    }
+
+    pub fn with_italic(mut self, italic: bool) -> Self {
+        self.italic = italic;
+        self
+    }
+
+    pub fn with_family(mut self, family: impl Into<FontFamily>) -> Self {
+        self.font_family = family.into();
+        self
+    }
+
+    /// Check if two styles are identical (for span merging).
+    pub fn same_as(&self, other: &TextStyle) -> bool {
+        self.font_family == other.font_family
+            && (self.font_size - other.font_size).abs() < 0.001
+            && self.weight == other.weight
+            && self.italic == other.italic
+            && self.color == other.color
+    }
+}
+
+/// A styled span within a paragraph.
+///
+/// Per RFC-048 Section 4.2.
+#[derive(Debug, Clone)]
+pub struct Span {
+    /// Byte range into paragraph text (start..end)
+    pub range: Range<usize>,
+    /// Style for this span
+    pub style: TextStyle,
+}
+
+impl Span {
+    pub fn new(range: Range<usize>, style: TextStyle) -> Self {
+        Self { range, style }
+    }
+
+    /// Create a span covering the entire text with default style.
+    pub fn full(text_len: usize) -> Self {
+        Self {
+            range: 0..text_len,
+            style: TextStyle::default(),
+        }
+    }
+}
+
+/// A paragraph of text with styled spans.
+///
+/// Per RFC-048 Section 4.1.
+#[derive(Debug, Clone)]
+pub struct Paragraph {
+    /// The full text content
+    pub text: String,
+    /// Styled spans (must cover entire text)
+    pub spans: Vec<Span>,
+}
+
+impl Paragraph {
+    /// Create a paragraph with uniform style.
+    pub fn new(text: impl Into<String>, style: TextStyle) -> Self {
+        let text = text.into();
+        let len = text.len();
+        Self {
+            text,
+            spans: vec![Span::new(0..len, style)],
+        }
+    }
+
+    /// Create a paragraph with explicit spans.
+    ///
+    /// Spans must cover the entire text without gaps or overlaps.
+    pub fn with_spans(text: impl Into<String>, spans: Vec<Span>) -> Self {
+        Self {
+            text: text.into(),
+            spans,
+        }
+    }
+
+    /// Create an empty paragraph.
+    pub fn empty() -> Self {
+        Self {
+            text: String::new(),
+            spans: Vec::new(),
+        }
+    }
+}
+
+/// A shaped glyph with logical positions.
+///
+/// Wraps ShapedCluster with positions converted to logical space.
+#[derive(Debug, Clone, Copy)]
+pub struct ShapedGlyph {
+    /// Glyph ID from the font
+    pub glyph_id: u32,
+    /// X offset from run origin in logical pixels
+    pub x_offset: f32,
+    /// Y offset from baseline in logical pixels
+    pub y_offset: f32,
+    /// Horizontal advance in logical pixels
+    pub advance: f32,
+    /// Original cluster index (byte offset in source text)
+    pub cluster: u32,
+}
+
+impl ShapedGlyph {
+    /// Create from ShapedCluster, converting physical to logical coordinates.
+    pub fn from_cluster(cluster: &ShapedCluster, scale: f32) -> Self {
+        Self {
+            glyph_id: cluster.glyph_id,
+            x_offset: cluster.x_offset_phys / scale,
+            y_offset: cluster.y_offset_phys / scale,
+            advance: cluster.advance_phys / scale,
+            cluster: cluster.cluster,
+        }
+    }
+}
+
+/// A shaped run of glyphs with uniform style.
+///
+/// Per RFC-048 Section 4.4.
+#[derive(Debug, Clone)]
+pub struct Run {
+    /// Byte range into paragraph text
+    pub range: Range<usize>,
+    /// Style for this run
+    pub style: TextStyle,
+    /// Font identifier (from FontManager)
+    pub font_id: u64,
+    /// Shaped glyphs in visual order (logical coordinates)
+    pub glyphs: Vec<ShapedGlyph>,
+    /// Font metrics for this run (logical units)
+    pub metrics: TextMetrics,
+    /// Total advance width in logical pixels
+    pub width: f32,
+}
+
+/// A laid-out line of text.
+///
+/// Per RFC-048 Section 4.5.
+#[derive(Debug, Clone)]
+pub struct Line {
+    /// Runs in this line (in visual order)
+    pub runs: Vec<Run>,
+    /// Total width in logical pixels
+    pub width: f32,
+    /// Maximum ascent among all runs
+    pub ascent: f32,
+    /// Maximum descent among all runs
+    pub descent: f32,
+    /// Line height (ascent + descent)
+    pub height: f32,
+    /// Baseline offset from line top
+    pub baseline: f32,
+}
+
+impl Line {
+    /// Create an empty line with given metrics.
+    pub fn empty(metrics: TextMetrics) -> Self {
+        Self {
+            runs: Vec::new(),
+            width: 0.0,
+            ascent: metrics.ascent,
+            descent: metrics.descent,
+            height: metrics.line_height,
+            baseline: metrics.ascent,
+        }
+    }
+}
+
+// ============================================================================
+// Layout Parameters
+// ============================================================================
+
+/// Parameters for paragraph layout.
+#[derive(Debug, Clone)]
+pub struct LayoutParams {
+    /// Maximum width for line breaking (logical pixels)
+    pub max_width: f32,
+    /// Device scale factor (logical to physical)
+    pub scale: f32,
+    /// Default font metrics (used for empty lines)
+    pub default_metrics: TextMetrics,
+}
+
+impl Default for LayoutParams {
+    fn default() -> Self {
+        Self {
+            max_width: f32::INFINITY,
+            scale: 1.0,
+            default_metrics: TextMetrics {
+                ascent: 14.0,
+                descent: 4.0,
+                line_gap: 0.0,
+                line_height: 18.0,
+            },
+        }
+    }
+}
+
+// ============================================================================
+// ParagraphLayoutEngine
+// ============================================================================
+
+/// Main paragraph layout engine.
+///
+/// Implements RFC-048 pipeline:
+/// 1. Span segmentation (merge identical styles)
+/// 2. Run creation (shape each span)
+/// 3. Line breaking (cluster-aware)
+/// 4. Line assembly (baseline alignment)
+pub struct ParagraphLayoutEngine;
+
+impl ParagraphLayoutEngine {
+    /// Layout a paragraph into lines.
+    ///
+    /// # Arguments
+    /// - `paragraph`: The paragraph to layout
+    /// - `shaper`: Text shaper for glyph shaping
+    /// - `params`: Layout parameters
+    ///
+    /// # Returns
+    /// Vector of laid-out lines ready for rendering.
+    pub fn layout(paragraph: &Paragraph, shaper: &TextShaper, params: &LayoutParams) -> Vec<Line> {
+        if paragraph.text.is_empty() {
+            return vec![Line::empty(params.default_metrics)];
+        }
+
+        // Stage 1: Merge adjacent spans with identical style
+        let merged_spans = Self::merge_spans(&paragraph.spans);
+
+        // Stage 2: Create runs from spans (shape each span)
+        let runs = Self::create_runs(paragraph, &merged_spans, shaper, params);
+
+        // Stage 3 & 4: Break into lines and assemble
+        Self::break_and_assemble(&paragraph.text, runs, params)
+    }
+
+    /// Stage 1: Merge adjacent spans with identical style.
+    fn merge_spans(spans: &[Span]) -> Vec<Span> {
+        if spans.is_empty() {
+            return Vec::new();
+        }
+
+        let mut merged = Vec::with_capacity(spans.len());
+        let mut current = spans[0].clone();
+
+        for span in spans.iter().skip(1) {
+            if current.range.end == span.range.start && current.style.same_as(&span.style) {
+                // Merge: extend current span
+                current.range.end = span.range.end;
+            } else {
+                // Different style or gap: push current, start new
+                merged.push(current);
+                current = span.clone();
+            }
+        }
+        merged.push(current);
+
+        merged
+    }
+
+    /// Stage 2: Create runs by shaping each span.
+    fn create_runs(
+        paragraph: &Paragraph,
+        spans: &[Span],
+        shaper: &TextShaper,
+        params: &LayoutParams,
+    ) -> Vec<Run> {
+        let mut runs = Vec::with_capacity(spans.len());
+
+        for span in spans {
+            let span_text = &paragraph.text[span.range.clone()];
+            if span_text.is_empty() {
+                continue;
+            }
+
+            // Shape the span text
+            let clusters = shaper.shape_auto(span_text, span.style.font_size, params.scale);
+
+            // Convert to logical coordinates
+            let glyphs: Vec<ShapedGlyph> = clusters
+                .iter()
+                .map(|c| ShapedGlyph::from_cluster(c, params.scale))
+                .collect();
+
+            // Calculate metrics
+            let width: f32 = glyphs.iter().map(|g| g.advance).sum();
+
+            // Get font metrics (using ttf-parser would be ideal, but we use defaults scaled by font size)
+            let metrics = Self::estimate_metrics(span.style.font_size, params);
+
+            runs.push(Run {
+                range: span.range.clone(),
+                style: span.style.clone(),
+                font_id: 0, // Temporary: single-font path until RFC-049
+                glyphs,
+                metrics,
+                width,
+            });
+        }
+
+        runs
+    }
+
+    /// Estimate text metrics from font size.
+    ///
+    /// TODO: Get actual metrics from font via TextShaper or FontManager.
+    fn estimate_metrics(font_size: f32, _params: &LayoutParams) -> TextMetrics {
+        // Typical proportions for Latin fonts
+        let ascent = font_size * 0.8;
+        let descent = font_size * 0.2;
+        let line_gap = font_size * 0.1;
+        TextMetrics {
+            ascent,
+            descent,
+            line_gap,
+            line_height: ascent + descent + line_gap,
+        }
+    }
+
+    /// Stage 3 & 4: Break runs into lines (cluster-aware) and assemble.
+    fn break_and_assemble(text: &str, runs: Vec<Run>, params: &LayoutParams) -> Vec<Line> {
+        if runs.is_empty() {
+            return vec![Line::empty(params.default_metrics)];
+        }
+
+        let mut lines: Vec<Line> = Vec::new();
+        let mut current_line_runs: Vec<Run> = Vec::new();
+        let mut current_line_width: f32 = 0.0;
+        let mut last_break_opportunity: Option<BreakOpportunity> = None;
+
+        for run in runs {
+            let run_result = Self::process_run_for_line(
+                &run,
+                text,
+                params,
+                &mut current_line_width,
+                &mut last_break_opportunity,
+            );
+
+            match run_result {
+                RunLineResult::FitsEntirely(processed_run) => {
+                    current_line_runs.push(processed_run);
+                }
+                RunLineResult::NeedsBreak(before_break, after_break) => {
+                    // Emit line with content before break
+                    if let Some(before) = before_break {
+                        current_line_runs.push(before);
+                    }
+                    if !current_line_runs.is_empty() {
+                        lines.push(Self::assemble_line(current_line_runs));
+                        current_line_runs = Vec::new();
+                        current_line_width = 0.0;
+                        last_break_opportunity = None;
+                    }
+
+                    // Handle remaining content
+                    if let Some(after) = after_break {
+                        // Recursively process remaining run
+                        let remaining_runs = vec![after];
+                        let mut remaining_lines =
+                            Self::break_and_assemble(text, remaining_runs, params);
+                        if let Some(first) = remaining_lines.first_mut() {
+                            // Prepend to current line runs
+                            current_line_runs.extend(first.runs.drain(..));
+                            current_line_width = current_line_runs.iter().map(|r| r.width).sum();
+                        }
+                        lines.extend(remaining_lines.into_iter().skip(1));
+                    }
+                }
+                RunLineResult::HardBreak(before_break, after_break) => {
+                    // Emit line with content before break
+                    if let Some(before) = before_break {
+                        current_line_runs.push(before);
+                    }
+                    lines.push(Self::assemble_line(std::mem::take(&mut current_line_runs)));
+                    current_line_width = 0.0;
+                    last_break_opportunity = None;
+
+                    // Recursively process remaining content (may contain more newlines)
+                    if let Some(after) = after_break {
+                        let remaining_runs = vec![after];
+                        let mut remaining_lines =
+                            Self::break_and_assemble(text, remaining_runs, params);
+                        if let Some(first) = remaining_lines.first_mut() {
+                            // First line of remaining becomes current line
+                            current_line_runs.extend(first.runs.drain(..));
+                            current_line_width = current_line_runs.iter().map(|r| r.width).sum();
+                        }
+                        lines.extend(remaining_lines.into_iter().skip(1));
+                    }
+                }
+            }
+        }
+
+        // Emit final line
+        if !current_line_runs.is_empty() {
+            lines.push(Self::assemble_line(current_line_runs));
+        }
+
+        // Ensure at least one line
+        if lines.is_empty() {
+            lines.push(Line::empty(params.default_metrics));
+        }
+
+        lines
+    }
+
+    /// Process a run for the current line, determining if/where to break.
+    fn process_run_for_line(
+        run: &Run,
+        text: &str,
+        params: &LayoutParams,
+        current_width: &mut f32,
+        _last_break: &mut Option<BreakOpportunity>,
+    ) -> RunLineResult {
+        let run_text = &text[run.range.clone()];
+
+        // Check for hard breaks (newlines)
+        if let Some(newline_pos) = run_text.find('\n') {
+            let byte_offset = run.range.start + newline_pos;
+
+            // Split run at newline
+            let before = if newline_pos > 0 {
+                Some(Self::slice_run(run, run.range.start..byte_offset))
+            } else {
+                None
+            };
+
+            let after_start = byte_offset + 1; // Skip the newline
+            let after = if after_start < run.range.end {
+                Some(Self::slice_run(run, after_start..run.range.end))
+            } else {
+                None
+            };
+
+            return RunLineResult::HardBreak(before, after);
+        }
+
+        // Check if run fits entirely
+        if *current_width + run.width <= params.max_width {
+            *current_width += run.width;
+            return RunLineResult::FitsEntirely(run.clone());
+        }
+
+        // Need to break this run - find cluster-aware break point
+        if let Some((before, after)) =
+            Self::find_break_in_run(run, text, params.max_width - *current_width)
+        {
+            RunLineResult::NeedsBreak(Some(before), Some(after))
+        } else if *current_width > 0.0 {
+            // Can't break within run, but we have content - break before this run
+            RunLineResult::NeedsBreak(None, Some(run.clone()))
+        } else {
+            // Forced break within run (single word wider than max_width)
+            if let Some((before, after)) = Self::force_break_in_run(run, params.max_width) {
+                RunLineResult::NeedsBreak(Some(before), Some(after))
+            } else {
+                // Can't break at all - just include it
+                *current_width += run.width;
+                RunLineResult::FitsEntirely(run.clone())
+            }
+        }
+    }
+
+    /// Find a soft break point in a run (at whitespace, cluster-aware).
+    fn find_break_in_run(run: &Run, text: &str, available_width: f32) -> Option<(Run, Run)> {
+        let run_text = &text[run.range.clone()];
+        let mut accumulated_width: f32 = 0.0;
+        let mut last_break_glyph_idx: Option<usize> = None;
+        let mut last_break_cluster: u32 = 0;
+
+        for (i, glyph) in run.glyphs.iter().enumerate() {
+            // Check if this is a break opportunity (whitespace)
+            let cluster_start = run.range.start + glyph.cluster as usize;
+            if cluster_start < text.len() {
+                let ch = run_text
+                    .get((glyph.cluster as usize)..)
+                    .and_then(|s| s.chars().next());
+                if let Some(c) = ch {
+                    if c == ' ' || c == '\t' {
+                        last_break_glyph_idx = Some(i + 1); // Break after this glyph
+                        last_break_cluster = glyph.cluster + c.len_utf8() as u32;
+                    }
+                }
+            }
+
+            accumulated_width += glyph.advance;
+
+            if accumulated_width > available_width {
+                // Exceeded width - break at last opportunity
+                if let Some(break_idx) = last_break_glyph_idx {
+                    let break_byte = run.range.start + last_break_cluster as usize;
+                    let before =
+                        Self::slice_run_by_glyphs(run, 0..break_idx, run.range.start..break_byte);
+                    let after = Self::slice_run_by_glyphs(
+                        run,
+                        break_idx..run.glyphs.len(),
+                        break_byte..run.range.end,
+                    );
+                    return Some((before, after));
+                }
+                return None;
+            }
+        }
+
+        None
+    }
+
+    /// Force a break in a run at cluster boundary when no soft break available.
+    fn force_break_in_run(run: &Run, max_width: f32) -> Option<(Run, Run)> {
+        let mut accumulated_width: f32 = 0.0;
+
+        for (i, glyph) in run.glyphs.iter().enumerate() {
+            accumulated_width += glyph.advance;
+
+            if accumulated_width > max_width && i > 0 {
+                // Break before this glyph
+                let break_byte = run.range.start + glyph.cluster as usize;
+                let before = Self::slice_run_by_glyphs(run, 0..i, run.range.start..break_byte);
+                let after =
+                    Self::slice_run_by_glyphs(run, i..run.glyphs.len(), break_byte..run.range.end);
+                return Some((before, after));
+            }
+        }
+
+        None
+    }
+
+    /// Slice a run by byte range.
+    fn slice_run(run: &Run, range: Range<usize>) -> Run {
+        let range_start = range.start.saturating_sub(run.range.start);
+        let range_end = range.end.saturating_sub(run.range.start);
+
+        let glyphs: Vec<ShapedGlyph> = run
+            .glyphs
+            .iter()
+            .filter(|g| {
+                let cluster = g.cluster as usize;
+                cluster >= range_start && cluster < range_end
+            })
+            .cloned()
+            .collect();
+
+        let width = glyphs.iter().map(|g| g.advance).sum();
+
+        Run {
+            range,
+            style: run.style.clone(),
+            font_id: run.font_id,
+            glyphs,
+            metrics: run.metrics,
+            width,
+        }
+    }
+
+    /// Slice a run by glyph indices and byte range.
+    fn slice_run_by_glyphs(run: &Run, glyph_range: Range<usize>, byte_range: Range<usize>) -> Run {
+        let glyphs: Vec<ShapedGlyph> = run.glyphs[glyph_range].to_vec();
+        let width = glyphs.iter().map(|g| g.advance).sum();
+
+        Run {
+            range: byte_range,
+            style: run.style.clone(),
+            font_id: run.font_id,
+            glyphs,
+            metrics: run.metrics,
+            width,
+        }
+    }
+
+    /// Stage 4: Assemble a line from runs.
+    fn assemble_line(runs: Vec<Run>) -> Line {
+        if runs.is_empty() {
+            return Line {
+                runs: Vec::new(),
+                width: 0.0,
+                ascent: 0.0,
+                descent: 0.0,
+                height: 0.0,
+                baseline: 0.0,
+            };
+        }
+
+        // Compute line metrics from runs
+        let ascent = runs
+            .iter()
+            .map(|r| r.metrics.ascent)
+            .fold(0.0_f32, f32::max);
+        let descent = runs
+            .iter()
+            .map(|r| r.metrics.descent)
+            .fold(0.0_f32, f32::max);
+        let width = runs.iter().map(|r| r.width).sum();
+        let height = ascent + descent;
+        let baseline = ascent;
+
+        Line {
+            runs,
+            width,
+            ascent,
+            descent,
+            height,
+            baseline,
+        }
+    }
+}
+
+/// Break opportunity tracking.
+#[derive(Debug, Clone, Copy)]
+struct BreakOpportunity {
+    /// Glyph index in current run
+    #[allow(dead_code)]
+    glyph_idx: usize,
+    /// Byte offset in text
+    #[allow(dead_code)]
+    byte_offset: usize,
+    /// Accumulated width up to this point
+    #[allow(dead_code)]
+    width: f32,
+}
+
+/// Result of processing a run for line breaking.
+enum RunLineResult {
+    /// Run fits entirely on current line
+    FitsEntirely(Run),
+    /// Run needs soft break: (content before break, content after break)
+    NeedsBreak(Option<Run>, Option<Run>),
+    /// Hard break (newline): (content before, content after)
+    HardBreak(Option<Run>, Option<Run>),
+}
+
+// ============================================================================
+// Tests
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_test_shaper() -> Option<TextShaper> {
+        // Load Inter font for testing
+        let font_path = "assets/fonts/Inter-Regular.ttf";
+        let font_data = std::fs::read(font_path).ok()?;
+        let font_data = std::sync::Arc::new(font_data);
+        TextShaper::from_data(font_data)
+    }
+
+    #[test]
+    fn test_text_style_same_as() {
+        let s1 = TextStyle::default();
+        let s2 = TextStyle::default();
+        assert!(s1.same_as(&s2));
+
+        let s3 = TextStyle::default().with_size(20.0);
+        assert!(!s1.same_as(&s3));
+
+        let s4 = TextStyle::default().with_weight(FontWeight::Bold);
+        assert!(!s1.same_as(&s4));
+    }
+
+    #[test]
+    fn test_span_merging() {
+        let style1 = TextStyle::default();
+        let style2 = TextStyle::default().with_size(20.0);
+
+        // Same style - should merge
+        let spans = vec![
+            Span::new(0..5, style1.clone()),
+            Span::new(5..10, style1.clone()),
+        ];
+        let merged = ParagraphLayoutEngine::merge_spans(&spans);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].range, 0..10);
+
+        // Different styles - should not merge
+        let spans2 = vec![
+            Span::new(0..5, style1.clone()),
+            Span::new(5..10, style2.clone()),
+        ];
+        let merged2 = ParagraphLayoutEngine::merge_spans(&spans2);
+        assert_eq!(merged2.len(), 2);
+    }
+
+    #[test]
+    fn test_empty_paragraph() {
+        let Some(shaper) = make_test_shaper() else {
+            return; // Skip if font not available
+        };
+
+        let para = Paragraph::empty();
+        let params = LayoutParams::default();
+        let lines = ParagraphLayoutEngine::layout(&para, &shaper, &params);
+
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].runs.is_empty());
+    }
+
+    #[test]
+    fn test_single_line_no_wrap() {
+        let Some(shaper) = make_test_shaper() else {
+            return;
+        };
+
+        let para = Paragraph::new("Hello World", TextStyle::default());
+        let params = LayoutParams {
+            max_width: f32::INFINITY,
+            scale: 1.0,
+            ..Default::default()
+        };
+
+        let lines = ParagraphLayoutEngine::layout(&para, &shaper, &params);
+        assert_eq!(lines.len(), 1);
+        assert!(!lines[0].runs.is_empty());
+        assert!(lines[0].width > 0.0);
+    }
+
+    #[test]
+    fn test_hard_break_newline() {
+        let Some(shaper) = make_test_shaper() else {
+            return;
+        };
+
+        let para = Paragraph::new("Line 1\nLine 2\nLine 3", TextStyle::default());
+        let params = LayoutParams::default();
+
+        let lines = ParagraphLayoutEngine::layout(&para, &shaper, &params);
+        assert_eq!(lines.len(), 3);
+    }
+
+    #[test]
+    fn test_line_metrics() {
+        let Some(shaper) = make_test_shaper() else {
+            return;
+        };
+
+        let para = Paragraph::new("Test", TextStyle::default().with_size(16.0));
+        let params = LayoutParams::default();
+
+        let lines = ParagraphLayoutEngine::layout(&para, &shaper, &params);
+        assert_eq!(lines.len(), 1);
+
+        let line = &lines[0];
+        assert!(line.ascent > 0.0);
+        assert!(line.descent > 0.0);
+        assert_eq!(line.height, line.ascent + line.descent);
+        assert_eq!(line.baseline, line.ascent);
+    }
+
+    #[test]
+    fn test_paragraph_with_spans() {
+        let text = "Hello World";
+        let spans = vec![
+            Span::new(0..6, TextStyle::default()), // "Hello "
+            Span::new(6..11, TextStyle::default().with_weight(FontWeight::Bold)), // "World"
+        ];
+
+        let para = Paragraph::with_spans(text, spans);
+        assert_eq!(para.text, "Hello World");
+        assert_eq!(para.spans.len(), 2);
+    }
+}

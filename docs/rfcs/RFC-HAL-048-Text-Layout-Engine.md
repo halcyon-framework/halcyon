@@ -2,7 +2,7 @@
 
 Line Breaking, Runs, Spans, Multi-Line Rendering
 
-Status: Draft
+Status: Implemented
 Author: Daedalus
 Depends on:
 
@@ -390,3 +390,50 @@ Introduce `Paragraph`, `Span`, `Run`, `Line` without integrating them.
 * Unicode text may contain malformed sequences; shaping must validate inputs.
 * No backend-specific logic must leak into line breaking.
 * Avoid uncontrolled allocations for pathological input (e.g., thousands of spans).
+
+---
+
+## 13. Implementation Notes
+
+### 13.1 Completed
+
+Implementation in `src/core/paragraph.rs` provides:
+
+#### Data Structures
+* `FontFamily` - Font family identifier (wraps String)
+* `TextStyle` - Per-span styling: family, size, weight, italic, color
+* `Span` - Range + TextStyle for styled text segments
+* `Paragraph` - Container with text + spans
+* `ShapedGlyph` - Shaped glyph with logical coordinates
+* `Run` - Shaped run with glyphs, metrics, style
+* `Line` - Line of runs with width, ascent, descent, height, baseline
+
+#### Pipeline Stages
+* **Stage 1 - Span Segmentation**: `merge_spans()` merges adjacent spans with identical style
+* **Stage 2 - Run Creation**: `create_runs()` shapes each span using `TextShaper` (rustybuzz)
+* **Stage 3 - Line Breaking**: `break_and_assemble()` with cluster-aware breaking
+* **Stage 4 - Line Assembly**: `assemble_line()` computes baseline alignment
+
+#### Line Breaking Features
+* Hard breaks on `\n` (recursive processing for multiple newlines)
+* Soft breaks on whitespace (space, tab)
+* Cluster-aware: uses `ShapedCluster.cluster` field to identify boundaries
+* Forced breaks: when word exceeds max_width, breaks at cluster boundary
+
+### 13.2 Tests Added
+
+* `test_text_style_same_as` - Style comparison for merging
+* `test_span_merging` - Adjacent span consolidation
+* `test_empty_paragraph` - Empty text handling
+* `test_single_line_no_wrap` - Unbounded width layout
+* `test_hard_break_newline` - Multi-line with `\n`
+* `test_line_metrics` - Ascent/descent/baseline computation
+* `test_paragraph_with_spans` - Multi-style spans
+
+### 13.3 Integration Notes
+
+* Uses existing `TextShaper` from RFC-HAL-065 for shaping
+* Uses existing `FontWeight` from RFC-HAL-051
+* Output `Vec<Line>` ready for renderer consumption
+* Does NOT modify existing `text_linebreaker.rs` (backwards compatible)
+* Existing `TextBlock` widget continues to work with old path
