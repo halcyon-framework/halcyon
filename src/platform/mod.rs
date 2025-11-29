@@ -1,5 +1,6 @@
 pub mod backend_text_engine;
 pub mod font_loader;
+pub mod font_manager;
 pub mod native_font_backend;
 pub mod native_font_backend_glyphon;
 pub mod text_engine_glyphon;

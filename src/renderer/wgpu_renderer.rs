@@ -233,16 +233,29 @@ impl WgpuRenderer {
         let text_bind_group =
             Self::create_text_bind_group(&device, &text_bind_group_layout, &glyph_atlas);
 
+        // Load Inter font for RFC-HAL-065 unified shaping
+        let font_data = Self::load_inter_font();
+        let font_id = Self::compute_font_id(&font_data);
+
+        // Create TextShaper from font data (rustybuzz)
+        let shaper = crate::core::text_shaper::TextShaper::from_data(font_data.clone())
+            .expect("Failed to create TextShaper from Inter font");
+        let shaper = Arc::new(shaper);
+
+        // Create backend from the SAME font data (ensures glyph ID match)
         #[cfg(target_os = "macos")]
-        let backend = CoreTextBackend::new();
+        let backend = CoreTextBackend::new(); // TODO: CoreTextBackend::new_from_data
         #[cfg(target_os = "windows")]
-        let backend = DirectWriteBackend::new();
+        let backend = DirectWriteBackend::new_from_data(font_data, font_id)
+            .unwrap_or_else(|| DirectWriteBackend::new()); // Fallback to system font
         #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
-        let backend = FreeTypeBackend::new();
+        let backend = FreeTypeBackend::new(); // TODO: FreeTypeBackend::new_from_data
         #[cfg(target_arch = "wasm32")]
         let backend = GlyphonBackend::new();
+
         let mut text_engine = BackendTextEngine::new(backend);
         text_engine.set_scale(scale_factor);
+        text_engine.set_shaper(shaper, font_id);
 
         Self {
             device,
@@ -274,6 +287,23 @@ impl WgpuRenderer {
             #[cfg(debug_assertions)]
             rasterization_count: std::cell::Cell::new(0),
         }
+    }
+
+    /// Load Inter font from embedded assets.
+    fn load_inter_font() -> Arc<Vec<u8>> {
+        // Include Inter-Regular.ttf at compile time
+        static INTER_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
+        Arc::new(INTER_REGULAR.to_vec())
+    }
+
+    /// Compute a stable font_id from font data.
+    fn compute_font_id(data: &[u8]) -> u64 {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        "Inter-Regular".hash(&mut hasher);
+        data[..data.len().min(1024)].hash(&mut hasher);
+        hasher.finish()
     }
 
     fn create_rect_pipeline(
@@ -876,34 +906,35 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     ) {
         match node {
             SceneNode::Text(text_node) => {
-                // PHASE 1: Shape text using NativeFontBackend
+                // PHASE 1: Shape text using TextShaper (rustybuzz)
                 // Text origin snapped to integer physical pixels for crisp rendering
                 let text_origin_x_phys = (text_node.position.x * self.scale_factor).round();
                 let text_origin_y_phys = (text_node.position.y * self.scale_factor).round();
-                let _physical_font_size = text_node.font_size * self.scale_factor;
 
-                // Shape via backend - returns Vec<ShapedGlyph> with GlyphKey already set
-                let (shaped_glyphs, metrics) = self.text_engine.backend_mut().shape_text(
-                    &text_node.text,
-                    text_node.font_size,
-                    self.scale_factor,
-                );
+                // Shape via TextShaper - returns GlyphRun and Vec<GlyphKey>
+                let (glyph_run, glyph_keys) = self
+                    .text_engine
+                    .shape_with_keys(&text_node.text, text_node.font_size);
+
+                // Get font metrics for baseline calculation
+                let metrics = self
+                    .text_engine
+                    .backend_mut()
+                    .font_metrics(text_node.font_size, self.scale_factor);
 
                 // PHASE 2: Process each glyph (rasterize if needed, build quads)
-                for shaped in shaped_glyphs {
-                    let key = shaped.key;
-
+                for (glyph, key) in glyph_run.glyphs.iter().zip(glyph_keys.iter()) {
                     // Check atlas cache first
                     #[cfg(debug_assertions)]
                     {
-                        let atlas_hit = self.glyph_atlas.get(&key).is_some();
+                        let atlas_hit = self.glyph_atlas.get(key).is_some();
                         println!(
                             "ATLAS: lookup glyph_id={} font_id={} -> hit={}",
                             key.glyph_id, key.font_id, atlas_hit
                         );
                     }
 
-                    let atlas_entry = if let Some(entry) = self.glyph_atlas.get(&key) {
+                    let atlas_entry = if let Some(entry) = self.glyph_atlas.get(key) {
                         entry
                     } else {
                         // Rasterize glyph via backend
@@ -916,7 +947,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                         if let Some(bitmap) = self
                             .text_engine
                             .backend_mut()
-                            .rasterize_glyph(&key, self.scale_factor)
+                            .rasterize_glyph(key, self.scale_factor)
                         {
                             #[cfg(debug_assertions)]
                             {
@@ -925,7 +956,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                             }
 
                             if let Some(entry) = self.glyph_atlas.insert_glyph(
-                                key,
+                                *key,
                                 &bitmap.pixels,
                                 bitmap.metrics,
                                 &self.device,
@@ -952,16 +983,16 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     }
 
                     // Compute glyph position in PHYSICAL pixels
-                    // shaped.x_phys/y_phys are in physical pixels from backend shaping
-                    let glyph_origin_x_phys = text_origin_x_phys + shaped.x_phys;
+                    // glyph.x/y are in logical pixels, convert to physical
+                    let glyph_origin_x_phys = text_origin_x_phys + (glyph.x * self.scale_factor);
 
                     let ascent_phys = metrics.ascent * self.scale_factor;
 
                     // Baseline in physical pixels
                     let baseline_y_phys = text_origin_y_phys + ascent_phys;
 
-                    // shaped.y_phys is baseline-relative → usually 0 for DirectWrite Phase 1
-                    let glyph_origin_y_phys = baseline_y_phys + shaped.y_phys;
+                    // glyph.y is baseline-relative in logical pixels
+                    let glyph_origin_y_phys = baseline_y_phys + (glyph.y * self.scale_factor);
 
                     // Apply bearing offsets (already in physical pixels from atlas)
                     // bearing_x: offset from pen to left edge of bitmap

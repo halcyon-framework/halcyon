@@ -1,10 +1,12 @@
-//! RFC-HAL-047: macOS CoreText implementation of `NativeFontBackend`.
+//! RFC-HAL-047 + RFC-HAL-065: macOS CoreText implementation of `NativeFontBackend`.
 //!
-//! Phase 1: Simple glyph mapping + correct metrics + correct rasterization.
+//! Per RFC-HAL-065, this backend performs RASTERIZATION ONLY.
+//! All text shaping is handled by TextShaper (rustybuzz).
+//!
 //! Uses core-text crate for safe CoreText bindings.
 
 use crate::core::text_engine::TextMetrics;
-use crate::platform::native_font_backend::{GlyphBitmap, NativeFontBackend, ShapedGlyph};
+use crate::platform::native_font_backend::{GlyphBitmap, NativeFontBackend};
 use crate::renderer::glyph_atlas::{GlyphKey, GlyphMetrics};
 
 use core_foundation::base::TCFType;
@@ -81,78 +83,6 @@ impl Default for CoreTextBackend {
 }
 
 impl NativeFontBackend for CoreTextBackend {
-    fn shape_text(
-        &mut self,
-        text: &str,
-        font_size: f32,
-        scale: f32,
-    ) -> (Vec<ShapedGlyph>, TextMetrics) {
-        let font = self.create_font(font_size);
-
-        // Get font metrics in logical units (CoreText already scaled by font size)
-        let ascent = font.ascent() as f32;
-        let descent = font.descent() as f32;
-        let leading = font.leading() as f32;
-        let line_height = ascent + descent + leading;
-
-        // Logical metrics (preserve fractional values)
-        let metrics = TextMetrics {
-            ascent,
-            descent,
-            line_gap: leading,
-            line_height,
-        };
-
-        if text.is_empty() {
-            return (Vec::new(), metrics);
-        }
-
-        let mut shaped = Vec::with_capacity(text.len());
-        let mut pen_x = 0.0_f32;
-
-        // Convert text to UTF-16 for CoreText
-        let utf16: Vec<u16> = text.encode_utf16().collect();
-        let mut glyphs: Vec<CGGlyph> = vec![0; utf16.len()];
-
-        // Get glyph indices for characters (unsafe in core-text 21.0.0)
-        unsafe {
-            font.get_glyphs_for_characters(
-                utf16.as_ptr(),
-                glyphs.as_mut_ptr(),
-                utf16.len() as isize,
-            );
-        }
-
-        // Get advances for glyphs (unsafe in core-text 21.0.0)
-        let mut advances = vec![CGSize::new(0.0, 0.0); glyphs.len()];
-        unsafe {
-            font.get_advances_for_glyphs(
-                kCTFontOrientationHorizontal,
-                glyphs.as_ptr(),
-                advances.as_mut_ptr(),
-                glyphs.len() as isize,
-            );
-        }
-
-        // Build shaped glyphs
-        for (i, &glyph_id) in glyphs.iter().enumerate() {
-            let advance = advances[i].width as f32;
-
-            let key = GlyphKey::new(self.font_id, font_size, glyph_id as u32, scale);
-
-            shaped.push(ShapedGlyph {
-                key,
-                x_phys: pen_x * scale,
-                y_phys: 0.0, // Baseline
-                advance_phys: advance * scale,
-            });
-
-            pen_x += advance;
-        }
-
-        (shaped, metrics)
-    }
-
     fn font_metrics(&mut self, font_size: f32, _scale: f32) -> TextMetrics {
         let font = self.create_font(font_size);
 

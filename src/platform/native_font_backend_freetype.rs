@@ -1,7 +1,10 @@
-//! RFC-HAL-047: Linux/Unix FreeType implementation of `NativeFontBackend`.
+//! RFC-HAL-047 + RFC-HAL-065: Linux/Unix FreeType implementation of `NativeFontBackend`.
+//!
+//! Per RFC-HAL-065, this backend performs RASTERIZATION ONLY.
+//! All text shaping is handled by TextShaper (rustybuzz).
 
 use crate::core::text_engine::TextMetrics;
-use crate::platform::native_font_backend::{GlyphBitmap, NativeFontBackend, ShapedGlyph};
+use crate::platform::native_font_backend::{GlyphBitmap, NativeFontBackend};
 use crate::renderer::glyph_atlas::{GlyphKey, GlyphMetrics};
 
 use freetype::bitmap::PixelMode;
@@ -82,64 +85,6 @@ impl NativeFontBackend for FreeTypeBackend {
             line_gap: line_gap_phys / scale,
             line_height: line_height_phys / scale,
         }
-    }
-
-    fn shape_text(
-        &mut self,
-        text: &str,
-        font_size: f32,
-        scale: f32,
-    ) -> (Vec<ShapedGlyph>, TextMetrics) {
-        let physical_size = font_size * scale;
-        let char_height_26_6 = (physical_size * 64.0).round() as isize;
-
-        self.face
-            .set_char_size(0, char_height_26_6, 72, 72)
-            .expect("FreeType: set_char_size failed");
-
-        // Compute metrics inline (avoid redundant set_char_size via font_metrics())
-        let m = self
-            .face
-            .size_metrics()
-            .expect("FreeType: missing size metrics");
-
-        let ascent_phys = m.ascender as f32 / 64.0;
-        let descent_phys = -m.descender as f32 / 64.0;
-        let line_height_phys = m.height as f32 / 64.0;
-        let line_gap_phys = (line_height_phys - ascent_phys - descent_phys).max(0.0);
-
-        let metrics = TextMetrics {
-            ascent: ascent_phys / scale,
-            descent: descent_phys / scale,
-            line_gap: line_gap_phys / scale,
-            line_height: line_height_phys / scale,
-        };
-
-        let mut shaped = Vec::with_capacity(text.len());
-        let mut x_phys = 0.0_f32;
-
-        for ch in text.chars() {
-            let char_code = ch as usize;
-            let glyph_index = self.face.get_char_index(char_code).unwrap_or(0);
-
-            self.face.load_glyph(glyph_index, LoadFlag::DEFAULT).ok();
-
-            let gm = self.face.glyph().metrics();
-            let advance_phys = gm.horiAdvance as f32 / 64.0;
-
-            let key = GlyphKey::new(self.font_id, font_size, glyph_index, scale);
-
-            shaped.push(ShapedGlyph {
-                key,
-                x_phys,
-                y_phys: 0.0,
-                advance_phys,
-            });
-
-            x_phys += advance_phys;
-        }
-
-        (shaped, metrics)
     }
 
     fn rasterize_glyph(&mut self, key: &GlyphKey, scale: f32) -> Option<GlyphBitmap> {

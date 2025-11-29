@@ -1,11 +1,12 @@
-//! RFC-HAL-047: Windows DirectWrite implementation of `NativeFontBackend`.
+//! RFC-HAL-047 + RFC-HAL-065: Windows DirectWrite implementation of `NativeFontBackend`.
 //!
-//! Phase 1: Simple glyph mapping + correct metrics + correct rasterization.
-//! Uses dwrote crate (0.11.5) for safe DirectWrite bindings.
-//! No raw COM code, no hinting, no kerning, no ligatures.
+//! Per RFC-HAL-065, this backend performs RASTERIZATION ONLY.
+//! All text shaping is handled by TextShaper (rustybuzz).
+//!
+//! Uses dwrote crate for safe DirectWrite bindings.
 
 use crate::core::text_engine::TextMetrics;
-use crate::platform::native_font_backend::{GlyphBitmap, NativeFontBackend, ShapedGlyph};
+use crate::platform::native_font_backend::{GlyphBitmap, NativeFontBackend};
 use crate::renderer::glyph_atlas::{GlyphKey, GlyphMetrics};
 
 use dwrote::{
@@ -80,6 +81,29 @@ impl DirectWriteBackend {
         }
     }
 
+    /// Create a DirectWriteBackend from raw font data.
+    ///
+    /// This is the preferred constructor for RFC-HAL-065 integration, as it ensures
+    /// the backend rasterizes using the same font data that rustybuzz uses for shaping.
+    pub fn new_from_data(font_data: std::sync::Arc<Vec<u8>>, font_id: u64) -> Option<Self> {
+        use dwrote::FontFile;
+
+        let gdi_interop = GdiInterop::create();
+        let rendering_params = RenderingParams::create_for_primary_monitor();
+
+        let font_file = FontFile::new_from_buffer(font_data)?;
+        let font_face = font_file
+            .create_face(0, dwrote::DWRITE_FONT_SIMULATIONS_NONE)
+            .ok()?;
+
+        Some(Self {
+            font_face: Some(font_face),
+            gdi_interop,
+            rendering_params,
+            font_id,
+        })
+    }
+
     fn load_font(collection: &FontCollection, name: &str) -> Option<(Option<Font>, u64)> {
         let family = collection.font_family_by_name(name).ok()??;
         let font = family
@@ -104,79 +128,6 @@ impl Default for DirectWriteBackend {
 }
 
 impl NativeFontBackend for DirectWriteBackend {
-    fn shape_text(
-        &mut self,
-        text: &str,
-        font_size: f32,
-        scale: f32,
-    ) -> (Vec<ShapedGlyph>, TextMetrics) {
-        let Some(face) = self.font_face.as_ref() else {
-            return (
-                Vec::new(),
-                TextMetrics {
-                    ascent: 0.0,
-                    descent: 0.0,
-                    line_gap: 0.0,
-                    line_height: 0.0,
-                },
-            );
-        };
-
-        let fm = face.metrics();
-        let design_units_per_em = get_design_units_per_em(&fm) as f32;
-        let physical_size = font_size * scale;
-        let unit_scale = physical_size / design_units_per_em;
-
-        // Metrics from FontFace::metrics() directly
-        let ascent_phys = get_ascent(&fm) as f32 * unit_scale;
-        let descent_phys = get_descent(&fm) as f32 * unit_scale;
-        let line_gap_phys = get_line_gap(&fm) as f32 * unit_scale;
-        let line_height_phys = ascent_phys + descent_phys + line_gap_phys;
-
-        // Logical metrics = divide by scale
-        let metrics = TextMetrics {
-            ascent: ascent_phys / scale,
-            descent: descent_phys / scale,
-            line_gap: line_gap_phys / scale,
-            line_height: line_height_phys / scale,
-        };
-
-        let mut shaped = Vec::with_capacity(text.len());
-        let mut x_phys = 0.0_f32;
-
-        // Simple glyph mapping: codepoint -> glyph index -> advance
-        for ch in text.chars() {
-            let codepoint = ch as u32;
-
-            // FontFace::glyph_indices(&[u32]) -> Result<Vec<u16>, i32>
-            let glyph_index = face
-                .glyph_indices(&[codepoint])
-                .ok()
-                .and_then(|v| v.first().copied())
-                .unwrap_or(0);
-
-            // FontFace::design_glyph_metrics(&[u16], false) -> Result<Vec<DWRITE_GLYPH_METRICS>, i32>
-            let advance_phys = face
-                .design_glyph_metrics(&[glyph_index], false)
-                .ok()
-                .and_then(|v| v.first().map(|gm| gm.advanceWidth as f32 * unit_scale))
-                .unwrap_or(0.0);
-
-            let key = GlyphKey::new(self.font_id, font_size, glyph_index as u32, scale);
-
-            shaped.push(ShapedGlyph {
-                key,
-                x_phys,
-                y_phys: 0.0, // Baseline
-                advance_phys,
-            });
-
-            x_phys += advance_phys;
-        }
-
-        (shaped, metrics)
-    }
-
     fn font_metrics(&mut self, font_size: f32, scale: f32) -> TextMetrics {
         let Some(face) = self.font_face.as_ref() else {
             return TextMetrics {

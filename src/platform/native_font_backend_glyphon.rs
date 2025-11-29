@@ -1,14 +1,16 @@
-//! RFC-HAL-047: Glyphon compatibility backend.
+//! RFC-HAL-047 + RFC-HAL-065: Glyphon compatibility backend.
 //!
-//! Wraps glyphon shaping/rasterization to implement `NativeFontBackend`.
+//! Per RFC-HAL-065, this backend performs RASTERIZATION ONLY.
+//! All text shaping is handled by TextShaper (rustybuzz).
+//!
 //! Used as fallback for unsupported platforms and during migration.
 
 use crate::core::text_engine::TextMetrics;
 use crate::platform::font_loader::load_inter_font;
-use crate::platform::native_font_backend::{GlyphBitmap, NativeFontBackend, ShapedGlyph};
+use crate::platform::native_font_backend::{GlyphBitmap, NativeFontBackend};
 use crate::renderer::glyph_atlas::{GlyphKey, GlyphMetrics};
 use glyphon::fontdb;
-use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache};
+use glyphon::{FontSystem, SwashCache};
 
 /// Glyphon-based implementation of `NativeFontBackend`.
 ///
@@ -205,48 +207,6 @@ impl Default for GlyphonBackend {
 }
 
 impl NativeFontBackend for GlyphonBackend {
-    fn shape_text(
-        &mut self,
-        text: &str,
-        font_size: f32,
-        scale: f32,
-    ) -> (Vec<ShapedGlyph>, TextMetrics) {
-        let physical_font_size = font_size * scale;
-        let physical_line_height = physical_font_size * 1.25;
-
-        // Create buffer and shape
-        let mut buffer = Buffer::new(
-            &mut self.font_system,
-            Metrics::new(physical_font_size, physical_line_height),
-        );
-        let attrs = Attrs::new().family(Family::Name("Inter"));
-        buffer.set_text(&mut self.font_system, text, &attrs, Shaping::Advanced);
-        buffer.shape_until_scroll(&mut self.font_system, false);
-
-        // Extract shaped glyphs
-        let mut shaped_glyphs = Vec::new();
-
-        for run in buffer.layout_runs() {
-            for glyph in run.glyphs.iter() {
-                // Convert fontdb::ID to u64 for GlyphKey
-                let font_id_u64 = unsafe { std::mem::transmute::<fontdb::ID, u64>(glyph.font_id) };
-
-                let key = GlyphKey::new(font_id_u64, font_size, glyph.glyph_id as u32, scale);
-
-                shaped_glyphs.push(ShapedGlyph {
-                    key,
-                    x_phys: glyph.x,
-                    y_phys: glyph.y,
-                    advance_phys: glyph.w,
-                });
-            }
-        }
-
-        let metrics = self.get_font_metrics(font_size, scale);
-
-        (shaped_glyphs, metrics)
-    }
-
     fn font_metrics(&mut self, font_size: f32, scale: f32) -> TextMetrics {
         self.get_font_metrics(font_size, scale)
     }

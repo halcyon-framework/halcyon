@@ -1,14 +1,18 @@
-//! RFC-HAL-047: BackendTextEngine<B> adapter.
+//! RFC-HAL-047 + RFC-HAL-065: BackendTextEngine<B> adapter.
 //!
 //! Wraps any `NativeFontBackend` to implement the existing `TextEngine` trait.
+//! Per RFC-HAL-065, shaping is handled by TextShaper (rustybuzz), not the backend.
 //! Widgets and layout code continue using `TextEngine` unchanged.
 
 use crate::core::scene::{Color, SceneBuilder};
 use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
+use crate::core::text_shaper::TextShaper;
 use crate::platform::native_font_backend::NativeFontBackend;
+use crate::renderer::glyph_atlas::GlyphKey;
 use crate::utils::math::Point;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 /// Cache key for shaped text results.
 #[derive(Clone)]
@@ -41,18 +45,24 @@ impl ShapeKey {
     }
 }
 
-/// Cached shaping result.
+/// Cached shaping result with glyph keys for rasterization.
 struct ShapeCacheEntry {
     run: GlyphRun,
     metrics: TextMetrics,
+    /// Glyph keys for atlas lookup/rasterization
+    glyph_keys: Vec<GlyphKey>,
 }
 
 /// Adapter that implements `TextEngine` by delegating to a `NativeFontBackend`.
 ///
-/// This allows widgets and layout code to continue using the `TextEngine` trait
-/// while the underlying shaping/rasterization is handled by native backends.
+/// Per RFC-HAL-065, shaping is done via TextShaper (rustybuzz), and backends
+/// only handle rasterization. This allows consistent Unicode shaping across platforms.
 pub struct BackendTextEngine<B: NativeFontBackend> {
     backend: B,
+    /// Text shaper using rustybuzz
+    shaper: Option<Arc<TextShaper>>,
+    /// Font ID for glyph keys (from the loaded font)
+    font_id: u64,
     shape_cache: HashMap<ShapeKey, ShapeCacheEntry>,
     /// Current scale factor (logical → physical).
     /// Default 1.0, updated by renderer when known.
@@ -61,12 +71,32 @@ pub struct BackendTextEngine<B: NativeFontBackend> {
 
 impl<B: NativeFontBackend> BackendTextEngine<B> {
     /// Create a new BackendTextEngine wrapping the given backend.
+    ///
+    /// Note: Call `set_shaper` to enable rustybuzz shaping. Without a shaper,
+    /// shaping will return empty runs.
     pub fn new(backend: B) -> Self {
         Self {
             backend,
+            shaper: None,
+            font_id: 0,
             shape_cache: HashMap::new(),
             scale: 1.0,
         }
+    }
+
+    /// Set the text shaper (rustybuzz) and font ID for glyph keys.
+    ///
+    /// The font_id should match the font used by the backend for rasterization.
+    pub fn set_shaper(&mut self, shaper: Arc<TextShaper>, font_id: u64) {
+        self.shaper = Some(shaper);
+        self.font_id = font_id;
+        // Clear cache since shaper changed
+        self.shape_cache.clear();
+    }
+
+    /// Check if a shaper is configured.
+    pub fn has_shaper(&self) -> bool {
+        self.shaper.is_some()
     }
 
     /// Set the scale factor for shaping.
@@ -85,6 +115,11 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         self.scale
     }
 
+    /// Get the font_id used for glyph keys.
+    pub fn font_id(&self) -> u64 {
+        self.font_id
+    }
+
     /// Get mutable access to the underlying backend.
     ///
     /// Needed for renderer to call `rasterize_glyph`.
@@ -97,31 +132,63 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         &self.backend
     }
 
-    /// Internal shaping - all shaping goes through here.
-    fn shape_internal(&mut self, text: &str, font_size: f32) -> (GlyphRun, TextMetrics) {
+    /// Internal shaping using TextShaper (rustybuzz).
+    fn shape_internal(
+        &mut self,
+        text: &str,
+        font_size: f32,
+    ) -> (GlyphRun, TextMetrics, Vec<GlyphKey>) {
         let key = ShapeKey::new(text, font_size);
 
         // Check cache
         if let Some(entry) = self.shape_cache.get(&key) {
-            return (entry.run.clone(), entry.metrics);
+            return (entry.run.clone(), entry.metrics, entry.glyph_keys.clone());
         }
 
-        // Shape via backend
-        let (shaped_glyphs, metrics) = self.backend.shape_text(text, font_size, self.scale);
+        // Get metrics from backend
+        let metrics = self.backend.font_metrics(font_size, self.scale);
 
-        // Convert ShapedGlyph to Glyph (logical coordinates)
-        let glyphs: Vec<Glyph> = shaped_glyphs
-            .iter()
-            .map(|sg| Glyph {
-                id: sg.key.glyph_id,
-                x: sg.x_phys / self.scale,
-                y: sg.y_phys / self.scale,
-                advance: sg.advance_phys / self.scale,
-            })
-            .collect();
+        // Shape via TextShaper if available
+        let Some(shaper) = &self.shaper else {
+            // No shaper configured - return empty run
+            let run = GlyphRun {
+                glyphs: Vec::new(),
+                width: 0.0,
+                height: metrics.line_height,
+                text: text.to_string(),
+                font_size,
+            };
+            return (run, metrics, Vec::new());
+        };
+
+        // Shape text using rustybuzz
+        let shaped_clusters = shaper.shape_auto(text, font_size, self.scale);
+
+        // Convert ShapedCluster to Glyph (logical coordinates) and build GlyphKeys
+        let mut glyphs = Vec::with_capacity(shaped_clusters.len());
+        let mut glyph_keys = Vec::with_capacity(shaped_clusters.len());
+        let mut pen_x = 0.0_f32;
+
+        for cluster in &shaped_clusters {
+            glyphs.push(Glyph {
+                id: cluster.glyph_id,
+                x: (pen_x + cluster.x_offset_phys) / self.scale,
+                y: cluster.y_offset_phys / self.scale,
+                advance: cluster.advance_phys / self.scale,
+            });
+
+            glyph_keys.push(GlyphKey::new(
+                self.font_id,
+                font_size,
+                cluster.glyph_id,
+                self.scale,
+            ));
+
+            pen_x += cluster.advance_phys;
+        }
 
         // Compute dimensions
-        let width = shaped_glyphs.iter().map(|g| g.advance_phys).sum::<f32>() / self.scale;
+        let width = pen_x / self.scale;
         let height = metrics.line_height;
 
         let run = GlyphRun {
@@ -136,16 +203,25 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         let entry = ShapeCacheEntry {
             run: run.clone(),
             metrics,
+            glyph_keys: glyph_keys.clone(),
         };
         self.shape_cache.insert(key, entry);
 
-        (run, metrics)
+        (run, metrics, glyph_keys)
+    }
+
+    /// Shape text and return glyph keys for rasterization.
+    ///
+    /// Used by renderer to get positioned glyph keys for atlas lookup.
+    pub fn shape_with_keys(&mut self, text: &str, font_size: f32) -> (GlyphRun, Vec<GlyphKey>) {
+        let (run, _, keys) = self.shape_internal(text, font_size);
+        (run, keys)
     }
 }
 
 impl<B: NativeFontBackend> TextEngine for BackendTextEngine<B> {
     fn measure(&mut self, text: &str, font_size: f32) -> (f32, f32) {
-        let (run, _) = self.shape_internal(text, font_size);
+        let (run, _, _) = self.shape_internal(text, font_size);
         (run.width, run.height)
     }
 
@@ -154,7 +230,7 @@ impl<B: NativeFontBackend> TextEngine for BackendTextEngine<B> {
     }
 
     fn shape(&mut self, text: &str, font_size: f32) -> GlyphRun {
-        let (run, _) = self.shape_internal(text, font_size);
+        let (run, _, _) = self.shape_internal(text, font_size);
         run
     }
 

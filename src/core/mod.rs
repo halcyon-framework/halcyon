@@ -8,6 +8,7 @@ pub mod scene;
 pub mod scheduler;
 pub mod text_engine;
 pub mod text_linebreaker;
+pub mod text_shaper;
 pub mod theme;
 pub mod widget;
 pub mod widget_tree;
