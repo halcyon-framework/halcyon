@@ -1,0 +1,259 @@
+//! RFC-HAL-049: Font Resolution Pipeline
+//!
+//! Deterministic font resolution from logical styles to concrete LoadedFontFace objects.
+//! Works only with fonts registered in FontManager; never consults OS APIs.
+
+use crate::platform::font_manager::{
+    FontFamily, FontManager, FontStack, FontWeight, LoadedFontFace, ResolvedFontFace,
+};
+use std::sync::Arc;
+
+/// Font resolver for deterministic style-to-face mapping (RFC-049 §5).
+///
+/// Borrows a FontManager and provides pure resolution logic.
+/// Never touches OS APIs; all faces come from the FontManager registry.
+pub struct FontResolver<'a> {
+    font_manager: &'a FontManager,
+}
+
+impl<'a> FontResolver<'a> {
+    /// Create a new FontResolver backed by a FontManager.
+    pub fn new(font_manager: &'a FontManager) -> Self {
+        Self { font_manager }
+    }
+
+    /// Resolve a font stack to a concrete face (RFC-049 §5 resolution pipeline).
+    ///
+    /// Resolution stages:
+    /// 1. Primary matching within FontManager (stack order)
+    /// 2. Generic fallback families (SansSerif → SystemUI → Serif → Monospace)
+    /// 3. Last-resort fallback (highest coverage face)
+    pub fn resolve(
+        &self,
+        stack: &FontStack,
+        weight: FontWeight,
+        italic: bool,
+    ) -> Option<ResolvedFontFace> {
+        // Stage 1: Primary matching within stack
+        for family in stack.iter() {
+            if let Some(face) = self.resolve_family(family, weight, italic) {
+                return Some(ResolvedFontFace::from_loaded(&face));
+            }
+        }
+
+        // Stage 2: Generic fallback families
+        let fallback_order = [
+            FontFamily::SansSerif,
+            FontFamily::SystemUI,
+            FontFamily::Serif,
+            FontFamily::Monospace,
+        ];
+
+        for family in &fallback_order {
+            if let Some(face) = self.resolve_family(family, weight, italic) {
+                return Some(ResolvedFontFace::from_loaded(&face));
+            }
+        }
+
+        // Stage 3: Last-resort fallback - any face with best coverage
+        self.find_best_coverage_face(weight, italic)
+    }
+
+    /// Find a fallback face that covers a specific codepoint (RFC-049 §5 Stage 4).
+    ///
+    /// Used during shaping when a glyph is missing from the primary face.
+    /// Searches all registered faces for one that covers the codepoint.
+    pub fn find_fallback_for_char(
+        &self,
+        ch: char,
+        weight: FontWeight,
+        italic: bool,
+    ) -> Option<ResolvedFontFace> {
+        // Collect faces that cover this codepoint
+        let mut candidates: Vec<&Arc<LoadedFontFace>> = self
+            .font_manager
+            .faces()
+            .filter(|face| face.coverage_map.covers(ch))
+            .collect();
+
+        if candidates.is_empty() {
+            return None;
+        }
+
+        // Sort by style match quality, then by coverage count
+        candidates.sort_by(|a, b| {
+            let a_score = self.style_match_score(a, weight, italic);
+            let b_score = self.style_match_score(b, weight, italic);
+            // Higher score is better, so reverse
+            b_score.cmp(&a_score)
+        });
+
+        candidates
+            .first()
+            .map(|face| ResolvedFontFace::from_loaded(face))
+    }
+
+    /// Resolve a single FontFamily to a LoadedFontFace.
+    fn resolve_family(
+        &self,
+        family: &FontFamily,
+        weight: FontWeight,
+        italic: bool,
+    ) -> Option<Arc<LoadedFontFace>> {
+        match family {
+            FontFamily::Named(name) => self.font_manager.find(name, weight, italic),
+            FontFamily::Serif => self.find_generic_family("Serif", weight, italic),
+            FontFamily::SansSerif => self.find_generic_family("SansSerif", weight, italic),
+            FontFamily::Monospace => self.find_generic_family("Monospace", weight, italic),
+            FontFamily::SystemUI => self.find_generic_family("SystemUI", weight, italic),
+        }
+    }
+
+    /// Find a face matching a generic family classification.
+    ///
+    /// This searches for faces that have been tagged with generic family names
+    /// or whose family names suggest the classification.
+    fn find_generic_family(
+        &self,
+        generic: &str,
+        weight: FontWeight,
+        italic: bool,
+    ) -> Option<Arc<LoadedFontFace>> {
+        // First, try exact match on generic name
+        if let Some(face) = self.font_manager.find(generic, weight, italic) {
+            return Some(face);
+        }
+
+        // Search for faces whose names suggest the generic category
+        let candidates: Vec<_> = self
+            .font_manager
+            .faces()
+            .filter(|face| self.matches_generic_category(&face.family_name, generic))
+            .collect();
+
+        if candidates.is_empty() {
+            return None;
+        }
+
+        // Find best style match
+        let mut best: Option<(&Arc<LoadedFontFace>, i32)> = None;
+        for face in candidates {
+            let score = self.style_match_score(face, weight, italic);
+            if best.is_none() || score > best.as_ref().unwrap().1 {
+                best = Some((face, score));
+            }
+        }
+
+        best.map(|(face, _)| face.clone())
+    }
+
+    /// Check if a family name suggests a generic category.
+    fn matches_generic_category(&self, family_name: &str, generic: &str) -> bool {
+        let name_lower = family_name.to_lowercase();
+        match generic {
+            "Serif" => {
+                name_lower.contains("serif") && !name_lower.contains("sans")
+                    || name_lower.contains("times")
+                    || name_lower.contains("georgia")
+                    || name_lower.contains("palatino")
+            }
+            "SansSerif" => {
+                name_lower.contains("sans")
+                    || name_lower.contains("arial")
+                    || name_lower.contains("helvetica")
+                    || name_lower.contains("inter")
+                    || name_lower.contains("roboto")
+                    || name_lower.contains("noto sans")
+            }
+            "Monospace" => {
+                name_lower.contains("mono")
+                    || name_lower.contains("courier")
+                    || name_lower.contains("consolas")
+                    || name_lower.contains("menlo")
+                    || name_lower.contains("code")
+            }
+            "SystemUI" => {
+                name_lower.contains("system")
+                    || name_lower.contains("segoe")
+                    || name_lower.contains("sf pro")
+                    || name_lower.contains("cantarell")
+            }
+            _ => false,
+        }
+    }
+
+    /// Calculate a style match score for weight/italic matching.
+    ///
+    /// Higher score = better match.
+    fn style_match_score(&self, face: &LoadedFontFace, weight: FontWeight, italic: bool) -> i32 {
+        let mut score = 0;
+
+        // Italic match is worth more
+        if face.italic == italic {
+            score += 1000;
+        }
+
+        // Weight distance (closer = higher score)
+        let weight_diff = (face.weight.to_value() as i32 - weight.to_value() as i32).abs();
+        score += 900 - weight_diff; // Max 900 for exact match
+
+        // Coverage bonus (more coverage = higher score)
+        score += (face.coverage_map.coverage_count() / 100) as i32;
+
+        score
+    }
+
+    /// Find the face with the best coverage as last resort.
+    fn find_best_coverage_face(
+        &self,
+        weight: FontWeight,
+        italic: bool,
+    ) -> Option<ResolvedFontFace> {
+        let mut best: Option<(&Arc<LoadedFontFace>, i32)> = None;
+
+        for face in self.font_manager.faces() {
+            let score = self.style_match_score(face, weight, italic);
+            if best.is_none() || score > best.as_ref().unwrap().1 {
+                best = Some((face, score));
+            }
+        }
+
+        best.map(|(face, _)| ResolvedFontFace::from_loaded(face))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_empty_font_manager_returns_none() {
+        let manager = FontManager::new();
+        let resolver = FontResolver::new(&manager);
+
+        let stack = FontStack::single(FontFamily::named("Inter"));
+        let result = resolver.resolve(&stack, FontWeight::Regular, false);
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn test_font_family_creation() {
+        let named = FontFamily::named("Inter");
+        assert_eq!(named, FontFamily::Named("Inter".to_string()));
+
+        let sans = FontFamily::SansSerif;
+        assert_eq!(sans, FontFamily::SansSerif);
+    }
+
+    #[test]
+    fn test_font_stack_building() {
+        let stack = FontStack::single(FontFamily::named("Inter"))
+            .with_fallback(FontFamily::SansSerif)
+            .with_fallback(FontFamily::SystemUI);
+
+        assert_eq!(stack.0.len(), 3);
+        assert_eq!(stack.0[0], FontFamily::Named("Inter".to_string()));
+        assert_eq!(stack.0[1], FontFamily::SansSerif);
+        assert_eq!(stack.0[2], FontFamily::SystemUI);
+    }
+}

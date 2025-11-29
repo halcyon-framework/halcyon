@@ -1,13 +1,16 @@
 //! RFC-HAL-051: Unified Font Loading & Asset Management
+//! RFC-HAL-049: Font Collections, Fallback Rules & Font Resolution
 //!
 //! Provides the single, universal font pipeline for Halcyon:
 //! - Loading fonts from file, memory, embedded assets
 //! - Registering fonts into the engine at runtime
 //! - Creating LoadedFontFace objects with complete cross-platform metadata
 //! - Ensuring byte-for-byte consistent input to rustybuzz (shaping) and backends (rasterization)
+//! - Deterministic font resolution and fallback (049)
 
 use crate::core::text_shaper::TextShaper;
-use std::collections::HashMap;
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Font weight as specified in OpenType.
@@ -54,6 +57,241 @@ impl FontWeight {
             750..=849 => FontWeight::ExtraBold,
             _ => FontWeight::Black,
         }
+    }
+}
+
+// =============================================================================
+// RFC-HAL-049: Font Collections, Fallback Rules & Font Resolution
+// =============================================================================
+
+/// Logical font family for style resolution (RFC-049 §4.1).
+///
+/// Used by FontResolver to map logical families to concrete LoadedFontFace objects.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum FontFamily {
+    /// Named family (e.g., "Inter", "Noto Sans")
+    Named(String),
+    /// Generic serif family
+    Serif,
+    /// Generic sans-serif family
+    SansSerif,
+    /// Generic monospace family
+    Monospace,
+    /// System UI font
+    SystemUI,
+}
+
+impl FontFamily {
+    /// Create a named family.
+    pub fn named(name: impl Into<String>) -> Self {
+        FontFamily::Named(name.into())
+    }
+}
+
+/// Ordered font family stack for fallback resolution (RFC-049 §4.2).
+///
+/// Families are tried in order: primary → fallbacks.
+#[derive(Debug, Clone, Default)]
+pub struct FontStack(pub Vec<FontFamily>);
+
+impl FontStack {
+    /// Create an empty font stack.
+    pub fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    /// Create a font stack with a single family.
+    pub fn single(family: FontFamily) -> Self {
+        Self(vec![family])
+    }
+
+    /// Create a font stack from multiple families.
+    pub fn from_families(families: Vec<FontFamily>) -> Self {
+        Self(families)
+    }
+
+    /// Add a fallback family to the stack.
+    pub fn with_fallback(mut self, family: FontFamily) -> Self {
+        self.0.push(family);
+        self
+    }
+
+    /// Iterate over families in order.
+    pub fn iter(&self) -> impl Iterator<Item = &FontFamily> {
+        self.0.iter()
+    }
+
+    /// Check if the stack is empty.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// High-level style descriptor for font resolution (RFC-049 §4.3).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FontDescriptor {
+    /// Font family
+    pub family: FontFamily,
+    /// Font weight
+    pub weight: FontWeight,
+    /// Whether italic
+    pub italic: bool,
+}
+
+impl FontDescriptor {
+    /// Create a new font descriptor.
+    pub fn new(family: FontFamily, weight: FontWeight, italic: bool) -> Self {
+        Self {
+            family,
+            weight,
+            italic,
+        }
+    }
+}
+
+/// Font source classification (RFC-049).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FontSource {
+    /// System-installed font
+    System,
+    /// Custom/user-provided font
+    Custom,
+}
+
+/// Unicode coverage map for fallback resolution (RFC-049 §6.2).
+///
+/// Tracks which codepoints a font supports for efficient fallback lookup.
+/// Built at font load time by inspecting the font's cmap table.
+#[derive(Debug, Clone, Default)]
+pub struct CoverageMap {
+    /// Set of supported codepoints
+    supported: HashSet<char>,
+    /// Whether the map has been populated
+    populated: bool,
+}
+
+impl CoverageMap {
+    /// Create an empty coverage map.
+    pub fn new() -> Self {
+        Self {
+            supported: HashSet::new(),
+            populated: false,
+        }
+    }
+
+    /// Check if a codepoint is covered by this font.
+    pub fn covers(&self, ch: char) -> bool {
+        self.supported.contains(&ch)
+    }
+
+    /// Mark a codepoint as supported.
+    pub fn mark_supported(&mut self, ch: char) {
+        self.supported.insert(ch);
+        self.populated = true;
+    }
+
+    /// Get the number of covered codepoints.
+    pub fn coverage_count(&self) -> usize {
+        self.supported.len()
+    }
+
+    /// Check if the coverage map has been populated.
+    pub fn is_populated(&self) -> bool {
+        self.populated
+    }
+
+    /// Build coverage map from font data using ttf-parser.
+    ///
+    /// Samples key Unicode ranges to determine font coverage efficiently.
+    pub fn from_font_data(data: &[u8]) -> Self {
+        let mut map = Self::new();
+
+        let Ok(face) = ttf_parser::Face::parse(data, 0) else {
+            return map;
+        };
+
+        // Sample key Unicode ranges rather than brute-forcing all codepoints
+        // This covers the most common scripts efficiently
+        let ranges: &[(u32, u32)] = &[
+            // Basic Latin
+            (0x0020, 0x007F),
+            // Latin Extended-A
+            (0x0100, 0x017F),
+            // Latin Extended-B
+            (0x0180, 0x024F),
+            // Greek and Coptic
+            (0x0370, 0x03FF),
+            // Cyrillic
+            (0x0400, 0x04FF),
+            // Hebrew
+            (0x0590, 0x05FF),
+            // Arabic
+            (0x0600, 0x06FF),
+            // Arabic Extended-A
+            (0x08A0, 0x08FF),
+            // Devanagari
+            (0x0900, 0x097F),
+            // Thai
+            (0x0E00, 0x0E7F),
+            // CJK Unified Ideographs (sample first 256)
+            (0x4E00, 0x4EFF),
+            // Hiragana
+            (0x3040, 0x309F),
+            // Katakana
+            (0x30A0, 0x30FF),
+            // Hangul Syllables (sample first 256)
+            (0xAC00, 0xACFF),
+            // General Punctuation
+            (0x2000, 0x206F),
+            // Currency Symbols
+            (0x20A0, 0x20CF),
+            // Arrows
+            (0x2190, 0x21FF),
+            // Mathematical Operators
+            (0x2200, 0x22FF),
+            // Box Drawing
+            (0x2500, 0x257F),
+            // Emoji (sample common ranges)
+            (0x1F600, 0x1F64F), // Emoticons
+            (0x1F300, 0x1F37F), // Misc Symbols
+        ];
+
+        for &(start, end) in ranges {
+            for cp in start..=end {
+                if let Some(ch) = char::from_u32(cp) {
+                    if face.glyph_index(ch).is_some() {
+                        map.mark_supported(ch);
+                    }
+                }
+            }
+        }
+
+        map.populated = true;
+        map
+    }
+}
+
+/// Logical grouping of font faces under a family name (RFC-051 §4.2).
+#[derive(Debug, Clone)]
+pub struct FontCollection {
+    /// Family name
+    pub family: String,
+    /// Faces in this collection
+    pub faces: Vec<FontAsset>,
+}
+
+impl FontCollection {
+    /// Create a new empty collection.
+    pub fn new(family: impl Into<String>) -> Self {
+        Self {
+            family: family.into(),
+            faces: Vec::new(),
+        }
+    }
+
+    /// Add a face to the collection.
+    pub fn add_face(&mut self, face: FontAsset) {
+        self.faces.push(face);
     }
 }
 
@@ -109,13 +347,13 @@ impl std::fmt::Debug for PlatformFontHandle {
     }
 }
 
-/// Fully constructed font with shaper and platform state.
+/// Fully constructed font with shaper and platform state (RFC-051 §4.3).
 ///
 /// This is the ONLY object backend code ever interacts with.
 /// Guarantees: same bytes for shaping (rustybuzz) and rasterization (backend).
 #[derive(Debug)]
 pub struct LoadedFontFace {
-    /// Stable font identifier (hash of family, weight, italic, data)
+    /// Stable font identifier (hash of family, weight, italic, SHA-256 of data)
     pub font_id: u64,
     /// Font family name
     pub family_name: String,
@@ -133,6 +371,47 @@ pub struct LoadedFontFace {
     pub shaper: Arc<TextShaper>,
     /// Platform-specific handle for rasterization
     pub platform_handle: PlatformFontHandle,
+    /// Unicode coverage map for fallback resolution (RFC-049)
+    pub coverage_map: CoverageMap,
+}
+
+/// Lightweight resolved font face returned by FontResolver (RFC-049 §4.4).
+///
+/// Always derived from a LoadedFontFace. Contains the subset of fields
+/// needed for shaping and rasterization decisions.
+#[derive(Debug, Clone)]
+pub struct ResolvedFontFace {
+    /// Stable font identifier
+    pub font_id: u64,
+    /// Font family name
+    pub family_name: String,
+    /// PostScript name from the font
+    pub postscript_name: String,
+    /// Font weight
+    pub weight: FontWeight,
+    /// Whether the font is italic
+    pub italic: bool,
+    /// Unicode coverage map for fallback decisions
+    pub coverage_map: CoverageMap,
+}
+
+impl ResolvedFontFace {
+    /// Create a ResolvedFontFace from a LoadedFontFace.
+    pub fn from_loaded(face: &LoadedFontFace) -> Self {
+        Self {
+            font_id: face.font_id,
+            family_name: face.family_name.clone(),
+            postscript_name: face.postscript_name.clone(),
+            weight: face.weight,
+            italic: face.italic,
+            coverage_map: face.coverage_map.clone(),
+        }
+    }
+
+    /// Check if this face covers a codepoint.
+    pub fn covers(&self, ch: char) -> bool {
+        self.coverage_map.covers(ch)
+    }
 }
 
 impl LoadedFontFace {
@@ -208,6 +487,9 @@ impl FontManager {
         // Create platform handle (platform-specific)
         let platform_handle = Self::create_platform_handle(asset.data.clone())?;
 
+        // Build coverage map for fallback resolution (RFC-049)
+        let coverage_map = CoverageMap::from_font_data(&asset.data);
+
         let loaded_face = LoadedFontFace {
             font_id,
             family_name: asset.family_name.clone(),
@@ -218,6 +500,7 @@ impl FontManager {
             units_per_em,
             shaper: Arc::new(shaper),
             platform_handle,
+            coverage_map,
         };
 
         // Store in registry
@@ -351,12 +634,48 @@ impl FontManager {
         self.loaded.values()
     }
 
+    /// Enumerate all faces (RFC-049 requirement for fallback logic).
+    ///
+    /// Alias for `all_faces()`.
+    pub fn faces(&self) -> impl Iterator<Item = &Arc<LoadedFontFace>> {
+        self.loaded.values()
+    }
+
+    /// Look up a face by id (RFC-049 requirement for renderer/backends).
+    ///
+    /// Alias for `get()`.
+    pub fn get_face(&self, font_id: u64) -> Option<Arc<LoadedFontFace>> {
+        self.get(font_id)
+    }
+
+    /// Register a font from raw bytes (RFC-049 required API).
+    ///
+    /// Convenience method that wraps `load_font_memory`.
+    pub fn load_font_bytes(
+        &mut self,
+        data: Arc<Vec<u8>>,
+        family_name: String,
+        weight: FontWeight,
+        italic: bool,
+    ) -> u64 {
+        let asset = FontAsset {
+            family_name,
+            weight,
+            italic,
+            data,
+        };
+        self.register_font_asset(asset)
+            .expect("Failed to load font from bytes")
+    }
+
     /// Get all registered family names.
-    pub fn families(&self) -> impl Iterator<Item = &String> {
+    pub fn family_names(&self) -> impl Iterator<Item = &String> {
         self.families.keys()
     }
 
-    /// Compute a stable font_id from font properties.
+    /// Compute a stable font_id from font properties (RFC-049 §10).
+    ///
+    /// Uses SHA-256 of the full font data for deterministic, cross-platform identity.
     fn compute_font_id(
         family_name: &str,
         postscript_name: &str,
@@ -364,16 +683,20 @@ impl FontManager {
         italic: bool,
         data: &[u8],
     ) -> u64 {
-        use std::collections::hash_map::DefaultHasher;
         use std::hash::{Hash, Hasher};
 
-        let mut hasher = DefaultHasher::new();
+        // Compute SHA-256 of full font data
+        let mut data_hasher = Sha256::new();
+        data_hasher.update(data);
+        let data_hash = data_hasher.finalize();
+
+        // Combine all identity components into final hash
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
         family_name.hash(&mut hasher);
         postscript_name.hash(&mut hasher);
         weight.to_value().hash(&mut hasher);
         italic.hash(&mut hasher);
-        // Hash first 1KB of data for stability without being too slow
-        data[..data.len().min(1024)].hash(&mut hasher);
+        data_hash.as_slice().hash(&mut hasher);
         hasher.finish()
     }
 
@@ -450,5 +773,143 @@ mod tests {
         assert_eq!(FontWeight::from_value(400), FontWeight::Regular);
         assert_eq!(FontWeight::from_value(700), FontWeight::Bold);
         assert_eq!(FontWeight::from_value(450), FontWeight::Medium);
+    }
+
+    #[test]
+    fn test_font_id_determinism() {
+        // Same inputs should always produce same font_id
+        let data = b"fake font data for testing";
+        let id1 = FontManager::compute_font_id(
+            "Inter",
+            "Inter-Regular",
+            FontWeight::Regular,
+            false,
+            data,
+        );
+        let id2 = FontManager::compute_font_id(
+            "Inter",
+            "Inter-Regular",
+            FontWeight::Regular,
+            false,
+            data,
+        );
+        assert_eq!(id1, id2, "font_id must be deterministic");
+
+        // Different data should produce different font_id
+        let data2 = b"different font data";
+        let id3 = FontManager::compute_font_id(
+            "Inter",
+            "Inter-Regular",
+            FontWeight::Regular,
+            false,
+            data2,
+        );
+        assert_ne!(id1, id3, "Different data should produce different font_id");
+
+        // Different weight should produce different font_id
+        let id4 =
+            FontManager::compute_font_id("Inter", "Inter-Bold", FontWeight::Bold, false, data);
+        assert_ne!(
+            id1, id4,
+            "Different weight should produce different font_id"
+        );
+
+        // Different italic should produce different font_id
+        let id5 =
+            FontManager::compute_font_id("Inter", "Inter-Italic", FontWeight::Regular, true, data);
+        assert_ne!(
+            id1, id5,
+            "Different italic should produce different font_id"
+        );
+    }
+
+    #[test]
+    fn test_coverage_map_basic() {
+        let mut map = CoverageMap::new();
+        assert!(!map.is_populated());
+        assert_eq!(map.coverage_count(), 0);
+        assert!(!map.covers('A'));
+
+        map.mark_supported('A');
+        map.mark_supported('B');
+        map.mark_supported('C');
+
+        assert!(map.is_populated());
+        assert_eq!(map.coverage_count(), 3);
+        assert!(map.covers('A'));
+        assert!(map.covers('B'));
+        assert!(map.covers('C'));
+        assert!(!map.covers('D'));
+    }
+
+    #[test]
+    fn test_font_family_enum() {
+        let inter = FontFamily::named("Inter");
+        assert_eq!(inter, FontFamily::Named("Inter".to_string()));
+
+        let sans = FontFamily::SansSerif;
+        assert!(matches!(sans, FontFamily::SansSerif));
+
+        let serif = FontFamily::Serif;
+        assert!(matches!(serif, FontFamily::Serif));
+
+        let mono = FontFamily::Monospace;
+        assert!(matches!(mono, FontFamily::Monospace));
+
+        let system = FontFamily::SystemUI;
+        assert!(matches!(system, FontFamily::SystemUI));
+    }
+
+    #[test]
+    fn test_font_stack_operations() {
+        let empty = FontStack::new();
+        assert!(empty.is_empty());
+
+        let single = FontStack::single(FontFamily::named("Inter"));
+        assert!(!single.is_empty());
+        assert_eq!(single.iter().count(), 1);
+
+        let multi = FontStack::from_families(vec![
+            FontFamily::named("Inter"),
+            FontFamily::SansSerif,
+            FontFamily::SystemUI,
+        ]);
+        assert_eq!(multi.iter().count(), 3);
+
+        let chained = FontStack::single(FontFamily::named("Roboto"))
+            .with_fallback(FontFamily::SansSerif)
+            .with_fallback(FontFamily::SystemUI);
+        assert_eq!(chained.iter().count(), 3);
+    }
+
+    #[test]
+    fn test_font_descriptor() {
+        let desc = FontDescriptor::new(FontFamily::named("Inter"), FontWeight::Bold, true);
+        assert_eq!(desc.family, FontFamily::Named("Inter".to_string()));
+        assert_eq!(desc.weight, FontWeight::Bold);
+        assert!(desc.italic);
+    }
+
+    #[test]
+    fn test_font_collection() {
+        let mut collection = FontCollection::new("Inter");
+        assert_eq!(collection.family, "Inter");
+        assert!(collection.faces.is_empty());
+
+        collection.add_face(FontAsset {
+            family_name: "Inter".to_string(),
+            weight: FontWeight::Regular,
+            italic: false,
+            data: Arc::new(vec![]),
+        });
+
+        assert_eq!(collection.faces.len(), 1);
+    }
+
+    #[test]
+    fn test_font_manager_new() {
+        let manager = FontManager::new();
+        assert_eq!(manager.faces().count(), 0);
+        assert_eq!(manager.family_names().count(), 0);
     }
 }

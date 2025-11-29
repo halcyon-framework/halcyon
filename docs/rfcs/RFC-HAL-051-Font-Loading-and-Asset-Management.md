@@ -2,8 +2,8 @@
 
 **Unified Cross-Backend Font Pipeline**
 
-**Status:** Draft**
-Author:** Daedalus
+**Status:** Implemented
+**Author:** Daedalus
 **Depends on:**
 
 * **RFC-HAL-006** (Text & Font System)
@@ -402,3 +402,46 @@ Live font updates.
 * rustybuzz is memory-safe, but malformed fonts must not lead to UB in FreeType
 * Custom fonts should be loaded from trusted sources in production
 * Prevent hot-swap race conditions by using Arc throughout
+
+---
+
+# **14. Implementation Notes**
+
+Implemented in `src/platform/font_manager.rs`.
+
+## **14.1 Core Structures**
+
+* `FontAsset` - Raw font resource with family_name, weight, italic, data
+* `LoadedFontFace` - Complete font with shaper, platform handle, and coverage map
+* `FontManager` - Registry with HashMap<u64, Arc<LoadedFontFace>> and family index
+* `PlatformFontHandle` - Windows DirectWrite support via dwrote::FontFace
+
+## **14.2 Font Loading Methods**
+
+* `register_font_asset(FontAsset)` - Core registration with ID generation
+* `load_font_file(&str)` - Load from file path with auto-detection
+* `load_font_memory(Arc<Vec<u8>>)` - Load from memory bytes
+* `load_font_bytes(Arc<Vec<u8>>, String, FontWeight, bool)` - Explicit metadata
+
+## **14.3 Query Methods**
+
+* `get(font_id)` / `get_face(font_id)` - Lookup by ID
+* `find(family_name, weight, italic)` - Style-based lookup with weight approximation
+* `faces()` / `all_faces()` - Iterate all loaded faces
+* `family_names()` - Iterate registered family names
+
+## **14.4 Platform Handle Creation**
+
+Windows DirectWrite implemented via:
+```rust
+dwrote::FontFile::new_from_buffer(data)
+font_file.create_face(0, DWRITE_FONT_SIMULATIONS_NONE)
+```
+
+macOS CoreText and Linux FreeType return `PlatformFontHandle::None` (stub).
+
+## **14.5 Integration with RFC-049**
+
+* `LoadedFontFace` now includes `coverage_map: CoverageMap`
+* `font_id` uses SHA-256 of full font data for cross-platform stability
+* FontResolver borrows FontManager for pure resolution logic

@@ -2,7 +2,7 @@
 
 **Unified FontManager-Based Model**
 
-**Status:** Draft
+**Status:** Implemented
 **Author:** Daedalus
 **Depends on:**
 
@@ -378,3 +378,62 @@ Completely remove.
 * WASM + custom fonts
 * Font hot-swap: paragraphs update
 * Coverage correctness for edge codepoints
+
+---
+
+# **13. Implementation Notes**
+
+Implemented in `src/platform/font_manager.rs` and `src/platform/font_resolver.rs`.
+
+## **13.1 Structs Added**
+
+* `FontFamily` - Logical family enum (Named, Serif, SansSerif, Monospace, SystemUI)
+* `FontStack` - Ordered family stack for fallback resolution
+* `FontDescriptor` - Style descriptor (family, weight, italic)
+* `FontSource` - Source classification (System, Custom)
+* `CoverageMap` - Unicode coverage tracking via HashSet<char>
+* `FontCollection` - Logical grouping of faces under a family name
+* `ResolvedFontFace` - Lightweight wrapper returned by FontResolver
+* `FontResolver` - Pure resolution logic against FontManager registry
+
+## **13.2 Font ID Computation**
+
+Font IDs are computed via SHA-256 hash of:
+1. `family_name`
+2. `postscript_name`
+3. `weight` (as u16 value)
+4. `italic` (bool)
+5. SHA-256 digest of full font data bytes
+
+Combined using `std::collections::hash_map::DefaultHasher` for final u64 ID.
+
+## **13.3 Coverage Map Implementation**
+
+Coverage is built at font load time by sampling key Unicode ranges:
+* Basic Latin (0x0020-0x007F)
+* Latin Extended A/B
+* Greek, Cyrillic
+* Hebrew (0x0590-0x05FF)
+* Arabic (0x0600-0x06FF, 0x08A0-0x08FF)
+* Devanagari, Thai
+* CJK (sample first 256 ideographs)
+* Hiragana, Katakana
+* Hangul (sample first 256)
+* General Punctuation, Currency, Arrows
+* Emoji ranges (Emoticons, Misc Symbols)
+
+Uses `ttf_parser::Face::glyph_index()` for each codepoint.
+
+## **13.4 Resolution Pipeline**
+
+FontResolver implements 4-stage resolution:
+1. Primary matching: iterate stack families, find matching LoadedFontFace
+2. Generic fallback: SansSerif → SystemUI → Serif → Monospace
+3. Best coverage: any face with highest style match score
+4. Missing-glyph fallback: `find_fallback_for_char()` searches coverage maps
+
+## **13.5 Remaining Work**
+
+* Wire FontResolver into ParagraphEngine for run splitting
+* Integrate with NativeFontBackend for glyph rasterization
+* Remove Glyphon/fontdb dependencies
