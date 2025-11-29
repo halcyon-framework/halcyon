@@ -8,8 +8,13 @@
 //! - Proper baseline alignment
 //! - FontManager-based font resolution (RFC-049)
 //! - Missing glyph fallback
+//! - Text alignment (left, center, right)
 //!
 //! Pipeline: Paragraph → Spans → Runs → Lines
+//!
+//! This is the CANONICAL paragraph layout system. Use `ParagraphLayoutEngine`
+//! for all text layout needs. The legacy `LineBreaker` in `text_linebreaker.rs`
+//! is deprecated.
 
 use crate::core::scene::Color;
 use crate::core::text_engine::TextMetrics;
@@ -19,6 +24,38 @@ use crate::platform::font_manager::{
 };
 use crate::platform::font_resolver::FontResolver;
 use std::ops::Range;
+
+// ============================================================================
+// Text Alignment (RFC-048 Section 4.6)
+// ============================================================================
+
+/// Text alignment options.
+///
+/// Per RFC-048 Section 4.6. This is the CANONICAL alignment enum.
+/// Alignment is applied during rendering, not during layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextAlign {
+    /// Left-aligned (default for LTR text)
+    #[default]
+    Left,
+    /// Center-aligned
+    Center,
+    /// Right-aligned (default for RTL text)
+    Right,
+}
+
+impl TextAlign {
+    /// Calculate X offset for a line given container width.
+    ///
+    /// Returns the offset to add to the line's X position.
+    pub fn offset(&self, line_width: f32, container_width: f32) -> f32 {
+        match self {
+            TextAlign::Left => 0.0,
+            TextAlign::Center => (container_width - line_width) * 0.5,
+            TextAlign::Right => container_width - line_width,
+        }
+    }
+}
 
 // ============================================================================
 // Data Structures (RFC-048 Section 4)
@@ -1266,5 +1303,37 @@ mod tests {
         // Line metrics should be populated
         assert!(line.ascent > 0.0, "Line should have positive ascent");
         assert!(line.descent > 0.0, "Line should have positive descent");
+    }
+
+    // ========================================================================
+    // RFC-048 Tests: TextAlign
+    // ========================================================================
+
+    #[test]
+    fn test_text_align_default() {
+        assert_eq!(TextAlign::default(), TextAlign::Left);
+    }
+
+    #[test]
+    fn test_text_align_offset_left() {
+        let align = TextAlign::Left;
+        assert_eq!(align.offset(100.0, 200.0), 0.0);
+        assert_eq!(align.offset(50.0, 100.0), 0.0);
+    }
+
+    #[test]
+    fn test_text_align_offset_center() {
+        let align = TextAlign::Center;
+        assert_eq!(align.offset(100.0, 200.0), 50.0);
+        assert_eq!(align.offset(50.0, 100.0), 25.0);
+        assert_eq!(align.offset(80.0, 100.0), 10.0);
+    }
+
+    #[test]
+    fn test_text_align_offset_right() {
+        let align = TextAlign::Right;
+        assert_eq!(align.offset(100.0, 200.0), 100.0);
+        assert_eq!(align.offset(50.0, 100.0), 50.0);
+        assert_eq!(align.offset(80.0, 100.0), 20.0);
     }
 }

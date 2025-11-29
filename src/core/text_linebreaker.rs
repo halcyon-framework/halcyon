@@ -1,8 +1,22 @@
-// RFC-HAL-025: Multi-line Text Layout - LineBreaker
+//! RFC-HAL-025: Multi-line Text Layout - LineBreaker
+//!
+//! DEPRECATED: This module is maintained for backward compatibility with TextBlock.
+//! For new code, use `ParagraphLayoutEngine` from `crate::core::paragraph`.
+//!
+//! Migration guide:
+//! - `LineModel` → `Line` + `Run` from paragraph.rs
+//! - `TextAlign` → Re-exported from paragraph.rs (canonical location)
+//! - `LineBreaker::break_lines()` → `ParagraphLayoutEngine::layout_with_fonts()`
 
 use crate::core::text_engine::{GlyphRun, TextEngine};
 
-/// A single line of text with layout information
+// Re-export TextAlign from canonical location (RFC-048)
+pub use crate::core::paragraph::TextAlign;
+
+/// A single line of text with layout information.
+///
+/// DEPRECATED: Use `Line` from `crate::core::paragraph` for new code.
+/// This struct is maintained for TextBlock compatibility.
 #[derive(Debug, Clone)]
 pub struct LineModel {
     /// Byte range into original text
@@ -14,20 +28,6 @@ pub struct LineModel {
     pub width: f32,
     /// Line height from metrics
     pub line_height: f32,
-}
-
-/// Text alignment options
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextAlign {
-    Left,
-    Center,
-    Right,
-}
-
-impl Default for TextAlign {
-    fn default() -> Self {
-        TextAlign::Left
-    }
 }
 
 /// LineBreaker - breaks text into lines based on width constraints
