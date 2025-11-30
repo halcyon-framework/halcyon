@@ -190,6 +190,8 @@ impl BufferRange {
 }
 
 /// A single draw batch - represents one GPU draw call
+///
+/// RFC-R-001 Stage 2: Uses ClipState as the single source of truth for clip info.
 #[derive(Debug, Clone)]
 pub struct DrawBatch {
     /// Unique ID for this batch
@@ -200,8 +202,9 @@ pub struct DrawBatch {
     pub vertex_range: BufferRange,
     /// Range of indices in the index buffer
     pub index_range: BufferRange,
-    /// Clip rectangle in logical pixels (None = full viewport)
-    pub clip_rect: Option<RectF>,
+    /// RFC-R-001 Stage 2: ClipState snapshot for this batch.
+    /// Invariant: clip_state.hash == key.clip_hash
+    pub clip_state: ClipState,
 }
 
 impl DrawBatch {
@@ -210,27 +213,31 @@ impl DrawBatch {
         key: DrawBatchKey,
         vertex_range: BufferRange,
         index_range: BufferRange,
-        clip_rect: Option<RectF>,
+        clip_state: ClipState,
     ) -> Self {
         Self {
             id,
             key,
             vertex_range,
             index_range,
-            clip_rect,
+            clip_state,
         }
     }
 }
 
 /// Flattened primitive ready for batching
+///
+/// RFC-R-001 Stage 2: Each primitive carries a ClipState snapshot captured
+/// at insertion time. This ensures clip_state.hash == key.clip_hash.
 #[derive(Debug, Clone)]
 pub struct FlatPrimitive {
     /// Batch key for this primitive
     pub key: DrawBatchKey,
     /// Primitive data
     pub data: PrimitiveData,
-    /// Clip rectangle (None = no clipping)
-    pub clip_rect: Option<RectF>,
+    /// RFC-R-001 Stage 2: ClipState snapshot at primitive insertion time.
+    /// Invariant: clip_state.hash == key.clip_hash
+    pub clip_state: ClipState,
 }
 
 /// Primitive vertex/index data
@@ -461,16 +468,21 @@ impl Batcher {
     }
 
     /// Add a rectangle primitive
+    ///
+    /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     pub fn add_rect(&mut self, rect: RectF, color: Color, z_index: ZIndex) {
-        let key = DrawBatchKey::rect(self.clip_hash(), z_index);
+        let clip_state = self.clip_state();
+        let key = DrawBatchKey::rect(clip_state.hash, z_index);
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Rect { rect, color },
-            clip_rect: self.current_clip(),
+            clip_state,
         });
     }
 
     /// Add a border rectangle primitive
+    ///
+    /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     pub fn add_border_rect(
         &mut self,
         rect: RectF,
@@ -479,7 +491,8 @@ impl Batcher {
         border_width: f32,
         z_index: ZIndex,
     ) {
-        let key = DrawBatchKey::rect(self.clip_hash(), z_index);
+        let clip_state = self.clip_state();
+        let key = DrawBatchKey::rect(clip_state.hash, z_index);
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::BorderRect {
@@ -488,13 +501,16 @@ impl Batcher {
                 border_color,
                 border_width,
             },
-            clip_rect: self.current_clip(),
+            clip_state,
         });
     }
 
     /// Add a rounded rectangle primitive
+    ///
+    /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     pub fn add_rounded_rect(&mut self, rect: RectF, color: Color, radius: f32, z_index: ZIndex) {
-        let key = DrawBatchKey::rect(self.clip_hash(), z_index);
+        let clip_state = self.clip_state();
+        let key = DrawBatchKey::rect(clip_state.hash, z_index);
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::RoundedRect {
@@ -502,11 +518,13 @@ impl Batcher {
                 color,
                 radius,
             },
-            clip_rect: self.current_clip(),
+            clip_state,
         });
     }
 
     /// Add a text primitive (placeholder - actual text rendering via glyphon)
+    ///
+    /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     pub fn add_text(
         &mut self,
         position: crate::utils::math::Point,
@@ -516,7 +534,8 @@ impl Batcher {
         z_index: ZIndex,
     ) {
         // Text uses a fixed texture_id of 0 for now (glyph atlas)
-        let key = DrawBatchKey::text(self.clip_hash(), 0, z_index);
+        let clip_state = self.clip_state();
+        let key = DrawBatchKey::text(clip_state.hash, 0, z_index);
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Text {
@@ -525,17 +544,20 @@ impl Batcher {
                 font_size,
                 color,
             },
-            clip_rect: self.current_clip(),
+            clip_state,
         });
     }
 
     /// Add an image primitive
+    ///
+    /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     pub fn add_image(&mut self, rect: RectF, texture_id: u64, z_index: ZIndex) {
-        let key = DrawBatchKey::image(self.clip_hash(), texture_id, z_index);
+        let clip_state = self.clip_state();
+        let key = DrawBatchKey::image(clip_state.hash, texture_id, z_index);
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Image { rect, texture_id },
-            clip_rect: self.current_clip(),
+            clip_state,
         });
     }
 
@@ -543,7 +565,8 @@ impl Batcher {
 
     /// Add a circle shape primitive
     ///
-    /// TODO (Stage 2+): Emit SDF geometry for GPU rendering
+    /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
+    /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
     pub fn add_circle(
         &mut self,
         center: crate::utils::math::Point,
@@ -551,7 +574,8 @@ impl Batcher {
         color: Color,
         z_index: ZIndex,
     ) {
-        let key = DrawBatchKey::shape(self.clip_hash(), 0, z_index); // 0 = Circle
+        let clip_state = self.clip_state();
+        let key = DrawBatchKey::shape(clip_state.hash, 0, z_index); // 0 = Circle
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Circle {
@@ -559,13 +583,14 @@ impl Batcher {
                 radius,
                 color,
             },
-            clip_rect: self.current_clip(),
+            clip_state,
         });
     }
 
     /// Add an ellipse shape primitive
     ///
-    /// TODO (Stage 2+): Emit SDF geometry for GPU rendering
+    /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
+    /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
     pub fn add_ellipse(
         &mut self,
         center: crate::utils::math::Point,
@@ -573,7 +598,8 @@ impl Batcher {
         color: Color,
         z_index: ZIndex,
     ) {
-        let key = DrawBatchKey::shape(self.clip_hash(), 1, z_index); // 1 = Ellipse
+        let clip_state = self.clip_state();
+        let key = DrawBatchKey::shape(clip_state.hash, 1, z_index); // 1 = Ellipse
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Ellipse {
@@ -581,13 +607,14 @@ impl Batcher {
                 radii,
                 color,
             },
-            clip_rect: self.current_clip(),
+            clip_state,
         });
     }
 
     /// Add a line segment shape primitive
     ///
-    /// TODO (Stage 2+): Emit SDF geometry for GPU rendering
+    /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
+    /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
     pub fn add_line(
         &mut self,
         a: crate::utils::math::Point,
@@ -596,17 +623,19 @@ impl Batcher {
         color: Color,
         z_index: ZIndex,
     ) {
-        let key = DrawBatchKey::shape(self.clip_hash(), 2, z_index); // 2 = Line
+        let clip_state = self.clip_state();
+        let key = DrawBatchKey::shape(clip_state.hash, 2, z_index); // 2 = Line
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Line { a, b, width, color },
-            clip_rect: self.current_clip(),
+            clip_state,
         });
     }
 
     /// Add a polyline shape primitive
     ///
-    /// TODO (Stage 2+): Emit SDF geometry for GPU rendering
+    /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
+    /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
     pub fn add_polyline(
         &mut self,
         points: Vec<crate::utils::math::Point>,
@@ -614,7 +643,8 @@ impl Batcher {
         color: Color,
         z_index: ZIndex,
     ) {
-        let key = DrawBatchKey::shape(self.clip_hash(), 3, z_index); // 3 = Polyline
+        let clip_state = self.clip_state();
+        let key = DrawBatchKey::shape(clip_state.hash, 3, z_index); // 3 = Polyline
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Polyline {
@@ -622,7 +652,7 @@ impl Batcher {
                 width,
                 color,
             },
-            clip_rect: self.current_clip(),
+            clip_state,
         });
     }
 
@@ -757,9 +787,10 @@ impl Batcher {
                 }
 
                 // Start new batch
+                // RFC-R-001 Stage 2: Use ClipState from primitive
                 current_batch = Some(BatchBuilder::new(
                     prim.key.clone(),
-                    prim.clip_rect,
+                    prim.clip_state,
                     vertex_offset,
                     index_offset,
                 ));
@@ -800,9 +831,11 @@ impl Default for Batcher {
 }
 
 /// Helper for building a single batch
+///
+/// RFC-R-001 Stage 2: Uses ClipState instead of Option<RectF>.
 struct BatchBuilder {
     key: DrawBatchKey,
-    clip_rect: Option<RectF>,
+    clip_state: ClipState,
     vertex_start: u32,
     index_start: u32,
     vertex_count: u32,
@@ -810,15 +843,10 @@ struct BatchBuilder {
 }
 
 impl BatchBuilder {
-    fn new(
-        key: DrawBatchKey,
-        clip_rect: Option<RectF>,
-        vertex_start: u32,
-        index_start: u32,
-    ) -> Self {
+    fn new(key: DrawBatchKey, clip_state: ClipState, vertex_start: u32, index_start: u32) -> Self {
         Self {
             key,
-            clip_rect,
+            clip_state,
             vertex_start,
             index_start,
             vertex_count: 0,
@@ -841,7 +869,7 @@ impl BatchBuilder {
             self.key,
             BufferRange::new(self.vertex_start, self.vertex_count),
             BufferRange::new(self.index_start, self.index_count),
-            self.clip_rect,
+            self.clip_state,
         ))
     }
 }
@@ -1072,5 +1100,142 @@ mod tests {
         let state = batcher.clip_state();
         // Empty intersection should produce zero-area rect
         assert!(state.is_empty() || state.rect.width == 0.0 || state.rect.height == 0.0);
+    }
+
+    // ========================================================================
+    // RFC-R-001 Stage 2: FlatPrimitive ClipState Tests
+    // ========================================================================
+
+    #[test]
+    fn test_primitive_clip_state_invariant() {
+        // Test that primitive.clip_state.hash == primitive.key.clip_hash
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Add primitive without clip
+        batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+
+        // Push clip and add primitive
+        let clip1 = RectF::new(0.0, 0.0, 100.0, 100.0);
+        batcher.push_clip(clip1);
+        batcher.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+
+        // Add another primitive with same clip
+        batcher.add_rect(RectF::new(20.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+        batcher.pop_clip();
+
+        let primitives = batcher.primitives();
+
+        // Verify invariant: clip_state.hash == key.clip_hash for each primitive
+        for prim in primitives {
+            assert_eq!(
+                prim.clip_state.hash, prim.key.clip_hash,
+                "RFC-R-001 Stage 2 invariant: clip_state.hash must equal key.clip_hash"
+            );
+        }
+
+        // First primitive should have no clip (hash = 0)
+        assert!(primitives[0].clip_state.is_none());
+        assert_eq!(primitives[0].key.clip_hash, 0);
+
+        // Second and third primitives should have clip
+        assert!(!primitives[1].clip_state.is_none());
+        assert_eq!(primitives[1].clip_state.rect, clip1);
+        assert_eq!(primitives[2].clip_state.rect, clip1);
+
+        // Both clipped primitives should have same hash
+        assert_eq!(primitives[1].clip_state.hash, primitives[2].clip_state.hash);
+    }
+
+    #[test]
+    fn test_primitive_clip_state_captured_at_insertion() {
+        // Test that clip_state is captured at primitive insertion time
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        let clip1 = RectF::new(0.0, 0.0, 100.0, 100.0);
+        let clip2 = RectF::new(10.0, 10.0, 50.0, 50.0);
+
+        // Capture expected state before adding primitive
+        let expected_state_none = batcher.clip_state();
+        batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+
+        batcher.push_clip(clip1);
+        let expected_state_clip1 = batcher.clip_state();
+        batcher.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+
+        batcher.push_clip(clip2);
+        let expected_state_clip2 = batcher.clip_state();
+        batcher.add_rect(RectF::new(20.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+
+        let primitives = batcher.primitives();
+
+        // Verify each primitive captured the correct clip state
+        assert_eq!(primitives[0].clip_state, expected_state_none);
+        assert_eq!(primitives[1].clip_state, expected_state_clip1);
+        assert_eq!(primitives[2].clip_state, expected_state_clip2);
+    }
+
+    #[test]
+    fn test_two_batchers_produce_identical_clip_states() {
+        // Test that identical sequences produce identical clip states
+        let clip1 = RectF::new(10.0, 20.0, 100.0, 200.0);
+        let clip2 = RectF::new(30.0, 40.0, 50.0, 60.0);
+
+        let mut batcher1 = Batcher::new();
+        let mut batcher2 = Batcher::new();
+
+        batcher1.begin_frame();
+        batcher2.begin_frame();
+
+        // Identical sequence on both batchers
+        batcher1.push_clip(clip1);
+        batcher2.push_clip(clip1);
+        batcher1.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+        batcher2.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+
+        batcher1.push_clip(clip2);
+        batcher2.push_clip(clip2);
+        batcher1.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+        batcher2.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+
+        let prims1 = batcher1.primitives();
+        let prims2 = batcher2.primitives();
+
+        assert_eq!(prims1.len(), prims2.len());
+
+        for (p1, p2) in prims1.iter().zip(prims2.iter()) {
+            assert_eq!(
+                p1.clip_state.hash, p2.clip_state.hash,
+                "RFC-R-001 Stage 2: Identical sequences must produce identical hashes"
+            );
+            assert_eq!(
+                p1.clip_state.rect, p2.clip_state.rect,
+                "RFC-R-001 Stage 2: Identical sequences must produce identical rects"
+            );
+        }
+    }
+
+    #[test]
+    fn test_batch_clip_state_from_primitive() {
+        // Test that DrawBatch gets ClipState from first primitive
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        let clip1 = RectF::new(0.0, 0.0, 100.0, 100.0);
+        batcher.push_clip(clip1);
+        batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+        batcher.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+        batcher.pop_clip();
+
+        let frame_batches = batcher.build_batches();
+
+        // Should have one batch for the two clipped rects
+        assert_eq!(frame_batches.batch_count(), 1);
+
+        let batch = &frame_batches.batches[0];
+        // Batch clip_state should match the primitives
+        assert_eq!(batch.clip_state.rect, clip1);
+        assert_eq!(batch.clip_state.hash, batch.key.clip_hash);
     }
 }

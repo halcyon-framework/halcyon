@@ -637,7 +637,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                         continue;
                     }
 
-                    let (sx, sy, sw, sh) = self.clip_rect_to_scissor(batch.clip_rect.as_ref());
+                    // RFC-R-001 Stage 2: Use ClipState for scissor rect
+                    let clip_ref = if batch.clip_state.is_none() {
+                        None
+                    } else {
+                        Some(&batch.clip_state.rect)
+                    };
+                    let (sx, sy, sw, sh) = self.clip_rect_to_scissor(clip_ref);
                     render_pass.set_scissor_rect(sx, sy, sw, sh);
 
                     let start = batch.index_range.start;
