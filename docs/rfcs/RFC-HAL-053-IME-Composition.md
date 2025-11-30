@@ -2,13 +2,13 @@
 
 Inline Composition, Pre-Edit Text, Candidate Windows, Commit/Cancel Semantics
 
-Status: Draft
+Status: Design – Not Implemented
 Author: Daedalus
 Depends on:
 
 * **RFC-HAL-052** (Interactive Text Editing Model)
 * **RFC-HAL-048** (Paragraph & Text Layout Engine)
-* **RFC-HAL-050** (HarfBuzz Integration)
+* **RFC-HAL-065** (Complex Text Shaping – rustybuzz)
 * **RFC-HAL-033/036** (Input Fusion & Coalescing)
 * **RFC-HAL-009** (Event Routing)
 
@@ -20,9 +20,31 @@ Planned follow-ups:
 
 ---
 
+## Implementation Status
+
+This RFC describes the **planned** IME composition model for Halcyon. It is a pure design specification.
+
+Current implementation status:
+
+| Component | Status |
+|-----------|--------|
+| Paragraph layout (RFC-HAL-048) | Implemented |
+| Font resolution & fallback (RFC-HAL-049) | Implemented |
+| Shaping architecture (RFC-HAL-065) | Implemented |
+| Interactive editing model (RFC-HAL-052) | **Not implemented** |
+| IME composition engine | **Not implemented** |
+| CompositionState type | **Not implemented** |
+| Pre-edit text rendering | **Not implemented** |
+| Composition spans in ParagraphEngine | **Not implemented** |
+| Caret-in-composition logic | **Not implemented** |
+| OS IME event mapping | **Not implemented** |
+| Composition decoration rendering | **Not implemented** |
+
+---
+
 ## 1. Summary
 
-This RFC defines Halcyon’s **IME (Input Method Editor) composition model**, covering:
+This RFC defines Halcyon's **IME (Input Method Editor) composition model**, specifying:
 
 * Pre-edit text (ongoing composition)
 * Composition spans and temporary shaping
@@ -41,7 +63,7 @@ IME is required for:
 * Predictive composition
 * OS-provided autocorrect / candidate systems
 
-This RFC defines **how Halcyon must treat IME events**, and how they integrate into the authoritative editing model defined in RFC-HAL-052.
+This RFC defines **how Halcyon must treat IME events**, and how they will integrate into the authoritative editing model defined in RFC-HAL-052.
 
 ---
 
@@ -62,7 +84,7 @@ Current Halcyon has:
 
 IME MUST NOT be simulated with normal text insertion — that leads to corrupted text, broken clusters, or lost candidate-state metadata.
 
-We need a dedicated IME subsystem.
+A dedicated IME subsystem is required.
 
 ---
 
@@ -70,8 +92,10 @@ We need a dedicated IME subsystem.
 
 ### 3.1 Functional requirements
 
+These are **design requirements** for future IME implementation.
+
 * R1: Support inline pre-edit text with composition styling.
-* R2: Pre-edit glyphs must be shaped normally (HarfBuzz).
+* R2: Pre-edit glyphs must be shaped normally (rustybuzz).
 * R3: Composition does not modify the underlying text until commit.
 * R4: Cancelling composition restores the previous editing state.
 * R5: Cursor must move inside composition region if needed.
@@ -82,6 +106,8 @@ We need a dedicated IME subsystem.
 * R8: Pre-edit region must be visually distinguished (underlines, colors).
 
 ### 3.2 Event invariants
+
+These invariants are **design requirements** for future IME event handling.
 
 * I1: OS IME events are authoritative:
 
@@ -95,21 +121,29 @@ We need a dedicated IME subsystem.
 
 ### 3.3 Editing invariants
 
-* E1: EditingState stores:
+These invariants are **design requirements** for future EditingState extensions.
+
+* E1: EditingState will store:
 
     * underlying text
     * composition text
     * composition cursor
-* E2: Composition text is shaped separately but integrated visually into paragraph.
-* E3: ParagraphEngine sees composition text as a temporary span.
+* E2: Composition text will be shaped separately but integrated visually into paragraph.
+* E3: ParagraphEngine will see composition text as a temporary span.
 
 ---
 
 ## 4. Data Model
 
+> **Implementation status: Not implemented.** This section defines the planned data structures.
+
 ### 4.1 CompositionState
 
-```
+> Status: Planned type. Not present in the current codebase.
+
+This struct defines the contract that future IME handling must implement.
+
+```rust
 pub struct CompositionState {
     pub active: bool,
     pub text: String,              // pre-edit text
@@ -120,7 +154,9 @@ pub struct CompositionState {
 
 ### 4.2 CompositionDecoration
 
-```
+> Status: Planned type. Not present in the current codebase.
+
+```rust
 pub enum CompositionDecoration {
     Underline,
     DotUnderline,
@@ -133,7 +169,11 @@ These indicate IME visual feedback (platform-dependent).
 
 ### 4.3 EditingState extension
 
-```
+> Status: Planned extension to the EditingState type defined in RFC-HAL-052. Not present in the current codebase.
+
+This struct defines the contract that future editing state management must implement.
+
+```rust
 pub struct EditingState {
     pub text: String,
     pub cursor: TextCursor,
@@ -144,7 +184,9 @@ pub struct EditingState {
 
 ### 4.4 ParagraphEngine integration
 
-Composition text becomes an inserted span:
+> Status: Planned behavior. Not implemented.
+
+Composition text will become an inserted span:
 
 ```
 … underlying text before cursor …
@@ -152,19 +194,21 @@ Composition text becomes an inserted span:
 … underlying text after cursor …
 ```
 
-But underlying text does NOT change until commit.
+But underlying text will NOT change until commit.
 
 ---
 
 ## 5. IME Event Model
 
-Halcyon’s internal event model must handle IME-specific types:
+Halcyon's internal event model must handle IME-specific types:
 
 ### 5.1 BeginComposition
 
+> Status: Planned event. Not implemented.
+
 Triggered by OS IME start event.
 
-Behavior:
+Planned behavior:
 
 * If selection exists → delete selection.
 * Create `composition = CompositionState { active=true, text="", cursor=0 }`.
@@ -172,9 +216,11 @@ Behavior:
 
 ### 5.2 UpdateComposition(text, caret_pos, decoration?)
 
+> Status: Planned event. Not implemented.
+
 Triggered when IME updates candidate string.
 
-Behavior:
+Planned behavior:
 
 * composition.active must be true.
 * Replace `composition.text` with new pre-edit string.
@@ -182,13 +228,15 @@ Behavior:
 * Update decoration (underline/highlight).
 * Underlying text remains unchanged.
 
-ParagraphEngine is re-run to display composition visually.
+ParagraphEngine will be re-run to display composition visually.
 
 ### 5.3 CommitComposition(text)
 
+> Status: Planned event. Not implemented.
+
 Triggered when IME finalizes the pre-edit text.
 
-Behavior:
+Planned behavior:
 
 * Delete selection if exists (already done at begin).
 * Insert `text` at cursor.position.
@@ -197,9 +245,11 @@ Behavior:
 
 ### 5.4 CancelComposition
 
+> Status: Planned event. Not implemented.
+
 Triggered when IME abandons pre-edit text.
 
-Behavior:
+Planned behavior:
 
 * composition = None.
 * Underlying text remains unchanged.
@@ -209,10 +259,12 @@ Behavior:
 
 ## 6. Rendering of Composition Text
 
-Composition text must:
+> **Implementation status: Not implemented.** This section defines the planned rendering behavior.
+
+Composition text will:
 
 * Use paragraph shaping with special span style.
-* Typically drawn with:
+* Typically be drawn with:
 
     * underline
     * highlighted background
@@ -220,7 +272,9 @@ Composition text must:
 
 ### 6.1 Special composition span style
 
-```
+> Status: Planned styling. Not implemented.
+
+```rust
 TextStyle {
     families: same as base style,
     weight: same,
@@ -231,11 +285,13 @@ TextStyle {
 }
 ```
 
-Decoration is applied in the renderer (not ParagraphEngine).
+Decoration will be applied in the renderer (not ParagraphEngine).
 
 ### 6.2 Cursor inside composition
 
-Cursor is drawn inside the composition span at:
+> Status: Planned behavior. Not implemented.
+
+Cursor will be drawn inside the composition span at:
 
 ```
 composition.byte_cursor_position → cluster boundary
@@ -245,25 +301,29 @@ composition.byte_cursor_position → cluster boundary
 
 ## 7. Cluster-Safe IME Cursor Handling
 
+> **Implementation status: Not implemented.** This section defines the planned cursor handling.
+
 Cursor inside composition text must follow cluster boundaries determined by:
 
 * Composition text → shaped independently
-* HarfBuzz clusters → authoritative
+* rustybuzz clusters → authoritative
 * ParagraphEngine merges composition glyphs temporarily
 
 Cursor Left/Right inside composition:
 
-* Move within composition text clusters, not underlying text.
+* Will move within composition text clusters, not underlying text.
 
-When exiting composition (commit/cancel), cursor jumps back to underlying text boundary.
+When exiting composition (commit/cancel), cursor will jump back to underlying text boundary.
 
 ---
 
 ## 8. Composition & Selection Interactions
 
+> **Implementation status: Not implemented.** This section defines the planned interaction behavior.
+
 ### 8.1 If selection exists when composition begins:
 
-Behavior:
+Planned behavior:
 
 ```
 delete selection
@@ -273,18 +333,20 @@ start composition at cursor
 
 ### 8.2 During composition
 
-Selections cannot span across composition boundaries.
+Selections will not span across composition boundaries.
 If user tries to select underlying + composition region simultaneously:
 
 * Selection applies only to composition text (expected IME behavior).
 
 ### 8.3 After commit
 
-A new selection is not created; cursor ends at end of committed text.
+A new selection will not be created; cursor ends at end of committed text.
 
 ---
 
 ## 9. Hit-Testing With Composition Text
+
+> **Implementation status: Not implemented.** This section defines the planned hit-testing behavior.
 
 Hit-testing must:
 
@@ -299,26 +361,28 @@ Separate mapping needed for:
 * underlying clusters
 * composition clusters
 
-ParagraphEngine merges both for visual layout; hit-test uses merged cluster list.
+ParagraphEngine will merge both for visual layout; hit-test will use merged cluster list.
 
 ---
 
 ## 10. Integration With ParagraphEngine
 
+> **Implementation status: Not implemented.** This section defines the planned integration.
+
 ParagraphEngine must treat composition text as a temporary span inserted at runtime.
 
-Pipeline:
+Planned pipeline:
 
 ```
-underlying text  
-insert: composition text at cursor.position  
-shaping  
-cluster creation  
-line breaking  
-visual assembly  
+underlying text
+insert: composition text at cursor.position
+shaping
+cluster creation
+line breaking
+visual assembly
 ```
 
-Composition spans should not affect:
+Composition spans will not affect:
 
 * line metrics across paragraphs
 * font fallback caches
@@ -333,7 +397,7 @@ Composition spans are ephemeral.
 IME composition is not backend-specific.
 Native backends (DirectWrite, CoreText, FreeType) have **no awareness** of composition state.
 
-IME handling occurs purely inside:
+IME handling will occur purely inside:
 
 * EditingState
 * ParagraphEngine
@@ -393,7 +457,7 @@ Finish in RFC-HAL-054.
 
 * Composition re-layout is cheap; text size small.
 * Composition updates must be near-instant.
-* Shaping via HarfBuzz is fast enough for real-time IME.
+* Shaping via rustybuzz is fast enough for real-time IME.
 
 ---
 
@@ -402,3 +466,19 @@ Finish in RFC-HAL-054.
 * UTF-8 validation mandatory.
 * Composition text must not escape visual bounds.
 * IME-provided offsets must be validated (no OOB).
+
+---
+
+## 16. Relationships
+
+| RFC | Description | Status |
+|-----|-------------|--------|
+| RFC-HAL-048 | Paragraph & Text Layout Engine | Implemented |
+| RFC-HAL-049 | Font Collections & Fallback Rules | Implemented |
+| RFC-HAL-050 | Unified Text Shaping Architecture | Implemented |
+| RFC-HAL-065 | Complex Text Shaping (rustybuzz) | Implemented |
+| RFC-HAL-052 | Interactive Text Editing Model | Design – depends on this RFC for IME events |
+| RFC-HAL-054 | TextField Widget | Future – will consume this RFC's composition model |
+| RFC-HAL-055 | Clipboard & Undo/Redo | Future |
+
+This RFC (053) serves as the **design foundation** for IME composition handling. It defines contracts and invariants that RFC-054 (TextField) and future editing implementations must follow.
