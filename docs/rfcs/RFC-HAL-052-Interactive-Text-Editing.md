@@ -2,7 +2,7 @@
 
 Cursor, Selection, Graphemes, Clusters, Navigation, Editing Semantics
 
-Status: Draft
+Status: Design – Not Implemented
 Author: Daedalus
 Depends on:
 
@@ -20,9 +20,30 @@ Planned follow-ups:
 
 ---
 
+## Implementation Status
+
+This RFC describes the **planned** interactive text editing model (cursor, selection, cluster-safe editing, text hit-testing).
+
+Current implementation status:
+
+| Component | Status |
+|-----------|--------|
+| Paragraph layout (RFC-HAL-048) | Implemented |
+| Font resolution & fallback (RFC-HAL-049) | Implemented |
+| Shaping architecture (RFC-HAL-050) | Implemented |
+| rustybuzz integration (RFC-HAL-065) | Implemented |
+| Cluster byte offsets (`ShapedCluster.cluster` / `ShapedGlyph.cluster`) | Implemented |
+| Interactive editing structures (`TextCursor`, `TextSelection`, `EditingState`, `ClusterBoundary`) | **Not implemented** |
+| TextField widget and editing behavior | **Not implemented** |
+| Text hit-testing (coords → cluster) | **Not implemented** |
+| Cursor movement logic | **Not implemented** |
+| Selection management | **Not implemented** |
+
+---
+
 ## 1. Summary
 
-This RFC defines Halcyon’s **interactive text editing model**, establishing authoritative rules for:
+This RFC defines Halcyon's **interactive text editing model**, establishing authoritative rules for:
 
 * Cursor movement
 * Selection formation & extension
@@ -37,7 +58,7 @@ This RFC defines Halcyon’s **interactive text editing model**, establishing au
 This RFC does **not** define IME (input method editor) behavior; that is RFC-HAL-053.
 This RFC also does not define the TextField widget; that is RFC-HAL-054.
 
-This RFC defines the **ground truth** for all interactive text editing in Halcyon.
+This RFC defines the **design specification** for all interactive text editing in Halcyon.
 
 ---
 
@@ -45,24 +66,25 @@ This RFC defines the **ground truth** for all interactive text editing in Halcyo
 
 Halcyon needs a deterministic editing model that:
 
-* Matches cluster boundaries from HarfBuzz
+* Matches cluster boundaries from rustybuzz (RFC-HAL-065)
 * Supports multi-language, multi-script text
 * Handles RTL/LTR runs correctly
 * Defines exact cursor motion semantics
 * Ensures deletion/backspace never corrupt clusters
 * Provides selection behavior consistent with modern editors
-* Integrates with ParagraphEngine’s visual line layout
+* Integrates with ParagraphEngine's visual line layout
 * Works identically across platforms
 
 Current state:
 
-* Single-line text only.
-* Cursor logic is ad-hoc.
-* No cluster awareness.
+* Read-only TextBlock widget only.
+* No cursor logic exists.
+* No cluster-aware editing.
 * No multi-line navigation.
-* No explicit selection model.
+* No selection model.
+* No TextField widget.
 
-We need a complete, platform-independent editing model.
+This RFC establishes the complete, platform-independent editing model that future implementations must follow.
 
 ---
 
@@ -71,8 +93,8 @@ We need a complete, platform-independent editing model.
 ### 3.1 Functional requirements
 
 * R1: The editing model must operate in **grapheme-aware** terms.
-* R2: Cursor movement must obey **cluster boundaries** (HarfBuzz).
-* R3: Selection must follow standard “anchor/head” behavior.
+* R2: Cursor movement must obey **cluster boundaries** (rustybuzz).
+* R3: Selection must follow standard "anchor/head" behavior.
 * R4: Editing operations must produce valid UTF-8.
 * R5: Backspace/Delete must remove full clusters, not codepoints.
 * R6: Hit-testing must map physical coordinates → nearest text position reliably.
@@ -81,11 +103,13 @@ We need a complete, platform-independent editing model.
 
 ### 3.2 Invariants
 
+These invariants are **design requirements** for future editing implementations. They are not currently enforced by the code.
+
 * I1: The editing position is always an index into UTF-8 text **between clusters**.
 * I2: No cursor may sit inside a grapheme cluster.
 * I3: Selection ranges always align to cluster boundaries.
 * I4: Deletion of part of a cluster is forbidden.
-* I5: The ParagraphEngine’s shaped glyphs are the sole authority for cluster boundaries.
+* I5: The ParagraphEngine's shaped glyphs are the sole authority for cluster boundaries.
 * I6: Line navigation uses visual-order glyphs, not logical order.
 
 ### 3.3 Safety invariants
@@ -98,9 +122,15 @@ We need a complete, platform-independent editing model.
 
 ## 4. Data Model
 
+> **Implementation status: Not implemented yet.** This section defines the planned data structures.
+
 ### 4.1 TextCursor
 
-```
+> Status: Planned type. Not present in the current codebase.
+
+This struct defines the contract that future TextField / editing engines must implement.
+
+```rust
 pub struct TextCursor {
     pub position: usize,       // UTF-8 byte index, always at cluster boundary
 }
@@ -108,7 +138,11 @@ pub struct TextCursor {
 
 ### 4.2 TextSelection
 
-```
+> Status: Planned type. Not present in the current codebase.
+
+This struct defines the contract that future selection handling must implement.
+
+```rust
 pub struct TextSelection {
     pub anchor: usize,         // fixed boundary
     pub head: usize,           // moving boundary
@@ -119,7 +153,11 @@ If `anchor == head` → no selection.
 
 ### 4.3 EditingState
 
-```
+> Status: Planned type. Not present in the current codebase.
+
+This struct defines the contract that future editing state management must implement.
+
+```rust
 pub struct EditingState {
     pub text: String,
     pub cursor: TextCursor,
@@ -127,11 +165,13 @@ pub struct EditingState {
 }
 ```
 
-### 4.4 Cluster Map (authoritative)
+### 4.4 ClusterBoundary
 
-ParagraphEngine produces:
+> Status: Planned type. Not present in the current codebase.
 
-```
+This struct will expose cluster boundary information from ParagraphEngine to editing code.
+
+```rust
 pub struct ClusterBoundary {
     pub byte_start: usize,
     pub byte_end: usize,        // exclusive
@@ -140,13 +180,13 @@ pub struct ClusterBoundary {
 }
 ```
 
-Cluster boundaries define legal cursor positions.
+Cluster boundaries will define legal cursor positions.
 
 ---
 
 ## 5. Cluster Model
 
-Halcyon’s cluster model comes from HarfBuzz (RFC-050):
+Halcyon's cluster model comes from rustybuzz (RFC-HAL-065):
 
 A cluster may contain:
 
@@ -155,12 +195,24 @@ A cluster may contain:
 * ZWJ + emoji sequences
 * ligatures (multiple codepoints → one glyph)
 
-Cursor movement and editing operate **on clusters**, not Unicode grapheme algorithm alone.
-Reason: HarfBuzz cluster boundaries reflect shaping decisions (ligatures), which override grapheme rules.
+Cursor movement and editing will operate **on clusters**, not Unicode grapheme algorithm alone.
+Reason: rustybuzz cluster boundaries reflect shaping decisions (ligatures), which override grapheme rules.
+
+### 5.1 Current Implementation
+
+Text shaping (RFC-HAL-065) produces `ShapedCluster` / `ShapedGlyph` values with:
+
+* `cluster: u32` = byte offset into the original UTF-8 paragraph text.
+
+Paragraph layout (RFC-HAL-048) uses these cluster offsets for line breaking and glyph placement.
+
+There is **no API yet** to expose structured `ClusterBoundary` values to widgets or editing code. This is required before implementing the editing model.
 
 ---
 
 ## 6. Cursor Movement Rules
+
+> **Implementation status: Not implemented yet.** This section defines the planned behavior.
 
 ### 6.1 Move Left (←)
 
@@ -182,7 +234,7 @@ Reason: HarfBuzz cluster boundaries reflect shaping decisions (ligatures), which
 
 ### 6.3 Move Up (↑)
 
-* Determine current cluster’s **x_logical**.
+* Determine current cluster's **x_logical**.
 * Move to previous line.
 * Choose cluster whose x_logical is closest to original.
 
@@ -192,7 +244,7 @@ Reason: HarfBuzz cluster boundaries reflect shaping decisions (ligatures), which
 
 ### 6.5 Bidi considerations
 
-Visual order is authoritative:
+Visual order will be authoritative:
 
 * Cursor moves visually, not logically.
 * Logical index is computed from cluster.byte_start.
@@ -205,6 +257,8 @@ If moving left/right across RTL/LTR boundaries:
 ---
 
 ## 7. Selection Rules
+
+> **Implementation status: Not implemented yet.** This section defines the planned behavior.
 
 ### 7.1 Start selection
 
@@ -228,7 +282,9 @@ Single movement without Shift → cursor moves, selection cleared.
 
 ## 8. Editing Operations
 
-All operations respect cluster boundaries.
+> **Implementation status: Not implemented yet.** This section defines the planned behavior.
+
+All operations must respect cluster boundaries.
 
 ### 8.1 Insert text
 
@@ -277,6 +333,15 @@ Multi-line insertion:
 
 ## 9. Hit-Testing Model
 
+> **Implementation status: Not implemented yet.** This section defines the planned behavior.
+
+### 9.0 Current State
+
+* `src/core/hit_test.rs` defines **widget-level** hit testing (node rectangles).
+* There is **no** text-level hit-testing that maps physical coords → line → cluster → byte position.
+
+This section defines the planned text hit-testing API and behavior for future work.
+
 ### 9.1 Input → logical space
 
 Hit test coordinates:
@@ -323,21 +388,27 @@ But this RFC does not implement IME logic.
 
 ## 11. Multi-Line Editing Semantics
 
-* Cursor movement between lines uses nearest x position.
-* Selections continue across lines.
+> **Implementation status: Not implemented.** Current ParagraphLayoutEngine only handles layout and painting. Cursor/selection mapping across re-layout is future work.
+
+Planned behavior:
+
+* Cursor movement between lines will use nearest x position.
+* Selections will continue across lines.
 * Delete/backspace can merge lines:
 
     * backspace at start of line → merge with previous
     * delete at end of line → merge with next
 * Insert `\n` splits line.
 
-ParagraphEngine fully owns line-breaking; editor never manipulates visual lines directly—it only manipulates the underlying text.
+ParagraphEngine fully owns line-breaking; editor will never manipulate visual lines directly—it will only manipulate the underlying text.
 
 ---
 
 ## 12. Paragraph Re-Layout Triggers
 
-Any of these cause paragraph to be reshaped:
+> **Implementation status: Not implemented.** This section defines the planned behavior for cursor/selection preservation across re-layout.
+
+Any of these will cause paragraph to be reshaped:
 
 * text mutation
 * style change
@@ -347,8 +418,8 @@ Any of these cause paragraph to be reshaped:
 
 On re-layout:
 
-* cluster boundaries re-generated
-* cursor.position and selection ranges mapped using nearest surviving cluster boundary
+* cluster boundaries will be re-generated
+* cursor.position and selection ranges must be mapped using nearest surviving cluster boundary
 
 ---
 
@@ -403,9 +474,9 @@ Introduce undo/redo model (RFC-055).
 
 ## 15. Performance Notes
 
-* Cursor movement is O(1) with precomputed cluster array.
-* Hit-testing is O(log N) per line using binary search on clusters.
-* Re-layout costs dominated by shaping (HarfBuzz).
+* Cursor movement will be O(1) with precomputed cluster array.
+* Hit-testing will be O(log N) per line using binary search on clusters.
+* Re-layout costs are dominated by shaping (rustybuzz).
 * Caches reduce shaping frequency.
 
 ---
@@ -415,3 +486,19 @@ Introduce undo/redo model (RFC-055).
 * UTF-8 validation must occur at every insert.
 * No unbounded backtracking on cluster determination.
 * Prevent cursor from landing outside text range.
+
+---
+
+## 17. Relationships
+
+| RFC | Description | Status |
+|-----|-------------|--------|
+| RFC-HAL-048 | Paragraph & Text Layout Engine | Implemented |
+| RFC-HAL-049 | Font Collections & Fallback Rules | Implemented |
+| RFC-HAL-050 | Unified Text Shaping Architecture | Implemented |
+| RFC-HAL-065 | Complex Text Shaping (rustybuzz) | Implemented |
+| RFC-HAL-053 | IME Composition Model | Future |
+| RFC-HAL-054 | TextField Widget | Future – will consume this RFC's editing model |
+| RFC-HAL-055 | Clipboard & Undo/Redo | Future |
+
+This RFC (052) serves as the **design foundation** for interactive editing. It defines contracts and invariants that RFC-054 (TextField) and future editing implementations must follow.
