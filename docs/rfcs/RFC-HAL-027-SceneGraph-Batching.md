@@ -2,9 +2,24 @@
 
 **Author:** Daedalus
 **Date:** 2025-11-24
-**Status:** Final
+**Status:** Partially Implemented
 **Scope:** Rendering / Scene Graph
-**Purpose:** Reduce GPU draw calls, batch compatible primitives, and create a stable render pipeline for Halcyon’s high-frequency trading UI.
+**Purpose:** Reduce GPU draw calls, batch compatible primitives, and create a stable render pipeline for Halcyon's high-frequency trading UI.
+
+---
+
+## Implementation Status
+
+**Partially Implemented**
+
+Existing modules/files:
+- `src/renderer/batcher.rs` — Batcher, DrawBatchKey, FrameBatches, clip stack
+- `src/renderer/wgpu_renderer.rs` — Integrates batcher for rect and text batching
+
+Not yet implemented:
+- Image batching
+- Advanced instancing
+- Layer-based compositing
 
 ---
 

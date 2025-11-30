@@ -1,7 +1,7 @@
 # **RFC-R-008 — GPU Composition Graph v1 (Multi-Pass, Ordering, Subpass Fusion)**
 
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -15,6 +15,16 @@
 * RFC-R-007 GPU Blend Engine v1
 * RFC-HAL-024 Unified Coordinate Model
 * RFC-HAL-066 Unified Glyph Raster Pipeline
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+GPU composition graph is not implemented.
+
+---
 
 **Implements:**
 A unified **Composition Graph** layer on top of the renderer, controlling all render passes, ordering, inter-pass dependencies, clip inheritance, and optimization.

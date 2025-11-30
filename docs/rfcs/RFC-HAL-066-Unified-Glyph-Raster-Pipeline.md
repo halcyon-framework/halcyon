@@ -27,6 +27,20 @@ This is the final piece before the renderer-level RFCs (028/034/040/045).
 
 ---
 
+## Implementation Status
+
+**Implemented**
+
+Existing modules/files:
+- `src/renderer/glyph_atlas.rs` — GlyphAtlas, GlyphKey, AtlasEntry, SkylinePacker (R8 format)
+- `src/renderer/wgpu_renderer.rs` — Text vertex building, quad generation, atlas bind groups
+- `src/core/glyph_quad.rs` — GlyphToQuadParams, build_quad_from_glyph
+- `src/platform/native_font_backend_directwrite.rs` — DirectWrite rasterizer (Windows)
+- `src/platform/native_font_backend_coretext.rs` — CoreText rasterizer (macOS)
+- `src/platform/native_font_backend_freetype.rs` — FreeType rasterizer (Linux)
+
+---
+
 ## **1. Motivation**
 
 Now that:

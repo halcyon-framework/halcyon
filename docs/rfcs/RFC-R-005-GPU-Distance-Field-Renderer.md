@@ -1,7 +1,7 @@
 # **RFC-R-005 — GPU Distance Field Renderer (Vector SDF Pipeline v2)**
 
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -11,6 +11,16 @@
 * RFC-HAL-024 Unified Coordinate Model
 * RFC-HAL-066 Unified Glyph Raster Pipeline
 
+---
+
+## Implementation Status
+
+**Not implemented**
+
+SDF vector rendering is not implemented.
+
+---
+
 **Implements:**
 A complete **Signed Distance Field (SDF) vector renderer** for scalable, animated, low-overhead path rendering on the GPU:
 
@@ -18,10 +28,10 @@ A complete **Signed Distance Field (SDF) vector renderer** for scalable, animate
 2. Multi-channel SDFs for crisp curves
 3. GPU SDF sampling and analytic edge evaluation
 4. Resolution-independent rendering (infinite scale)
-5. Integration into Halcyon’s SceneGraph
+5. Integration into Halcyon's SceneGraph
 6. Optional MSAA blend for stroke/fill hybrid precision
 
-This is Halcyon’s alternative vector pipeline for situations where MSAA tessellation is too heavy.
+This is Halcyon's alternative vector pipeline for situations where MSAA tessellation is too heavy.
 
 ---
 

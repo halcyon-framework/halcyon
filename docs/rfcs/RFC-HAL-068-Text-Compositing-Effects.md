@@ -3,7 +3,7 @@
 **RFC-HAL-068**
 **Text Compositing Effects (Shadows, Outlines, Glows)**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -15,6 +15,16 @@
 * RFC-HAL-051 Font Loading / Hot-Swap
 * RFC-HAL-066 Unified Glyph Raster Pipeline
 * RFC-HAL-067 Subpixel & SDF Text Rendering v2
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+Text compositing effects (shadows, outlines, glows) are not implemented.
+
+---
 
 **Implements:**
 Renderer-level GPU text compositing:

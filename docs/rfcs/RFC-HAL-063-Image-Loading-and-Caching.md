@@ -2,7 +2,7 @@
 
 **Unified Pipeline for UI Images, Icons, Emoji, and Inline Assets**
 
-Status: Draft
+Status: Design – Not Implemented
 Author: Daedalus
 Depends on:
 
@@ -15,6 +15,14 @@ Planned follow-ups:
 
 * RFC-HAL-0xx (High-Resolution Icon Packs)
 * RFC-HAL-0xx (Themeable Vector Assets)
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+Image loading, caching, and the async asset pipeline described in this RFC are not implemented. The renderer does not currently support image rendering.
 
 ---
 

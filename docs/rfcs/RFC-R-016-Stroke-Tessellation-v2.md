@@ -3,7 +3,7 @@
 **RFC-R-016**
 **Stroke Tessellation v2**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -16,6 +16,16 @@
 * RFC-R-011 Blend Modes & Composite Operators
 * RFC-R-015 GPU Border Effects v2
 
+---
+
+## Implementation Status
+
+**Not implemented**
+
+Stroke tessellation v2 is not implemented.
+
+---
+
 **Implements:**
 A hybrid stroke-rendering pipeline enabling:
 
@@ -26,7 +36,7 @@ A hybrid stroke-rendering pipeline enabling:
 * perfect consistency with fill SDFs
 * future filled-stroke effects (gradients, animated strokes, textured strokes)
 
-This replaces the previous tessellator prototype and unifies Halcyon’s stroke rendering across the board.
+This replaces the previous tessellator prototype and unifies Halcyon's stroke rendering across the board.
 
 ---
 

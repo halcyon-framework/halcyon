@@ -3,7 +3,7 @@
 **RFC-R-020**
 **GPU Scissoring, Layered Rect Clips & Stencilless Clip Regions**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -14,6 +14,16 @@
 * RFC-R-010 Texture Filters & Pixel Grid Control
 * RFC-R-012 GPU Path Batching
 * RFC-R-014 Layer Ordering v1
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+GPU scissoring and stencilless clip regions are not implemented. Basic scissor clipping is used via the batcher.
+
+---
 
 **Implements:**
 A high-performance, **stencil-free**, **depth-free**, **GPU scissor stack** for rectangular clips and layered cutouts.

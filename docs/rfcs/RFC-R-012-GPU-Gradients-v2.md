@@ -3,7 +3,7 @@
 **RFC-R-012**
 **GPU Gradients v2**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -12,6 +12,16 @@
 * RFC-R-003 GPU Path Rendering Primer
 * RFC-R-010 Texture Filters & Pixel Grid Control
 * RFC-R-011 GPU Blend Modes & Composite Operators
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+GPU gradients v2 is not implemented.
+
+---
 
 **Implements:**
 A robust GPU gradient system with:
@@ -25,7 +35,7 @@ A robust GPU gradient system with:
 * high-DPI correctness
 * per-node gradient parameters
 
-This replaces the simplistic “two-color linear gradient” currently used.
+This replaces the simplistic "two-color linear gradient" currently used.
 
 ---
 

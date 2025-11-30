@@ -2,9 +2,17 @@
 
 **Author:** Daedalus
 **Date:** 2025-11-24
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Scope:** Conceptual boundaries for future vector primitives
 **Purpose:** Define what Halcyon *may* support regarding shapes, paths, and GPU vector rendering — without implementing full path rendering.
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+This is a design/primer document. GPU path rendering is not implemented.
 
 ---
 

@@ -2,10 +2,18 @@
 
 **Author:** Daedalus
 **Date:** 2025-11-24
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Scope:** Renderer Architecture
 **Purpose:** Define a modular, state-driven shader pipeline system to replace the ad-hoc, monolithic WGPU shader setup.
 **Prerequisites:** RFC-HAL-005 (Scene Graph), RFC-HAL-026 (Dirty Flags), RFC-HAL-027 (Scene Graph Batching)
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+The renderer currently uses basic inline WGSL shaders for rect and text pipelines. The modular pipeline registry described in this RFC does not exist.
 
 ---
 

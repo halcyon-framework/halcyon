@@ -1,5 +1,5 @@
 Here are **full rewrites** of **RFC-R-011** and **RFC-R-012** in the **exact same rigorous RFC format** as R-013.
-No shortcuts. No summaries. No “lite” versions.
+No shortcuts. No summaries. No "lite" versions.
 Both rewritten as final, production-grade Halcyon renderer RFCs.
 
 ---
@@ -9,7 +9,7 @@ Both rewritten as final, production-grade Halcyon renderer RFCs.
 **RFC-R-011**
 **GPU Blend Modes & Composite Operators (Compositor v1)**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -19,6 +19,16 @@ Both rewritten as final, production-grade Halcyon renderer RFCs.
 * RFC-R-003 GPU Path Rendering Primer
 * RFC-R-010 Texture Filters & Pixel Grid Control
 * RFC-HAL-041 Unified Timing & Animation Clock
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+GPU blend modes and composite operators are not implemented.
+
+---
 
 **Implements:**
 A complete GPU-based blending/compositing pipeline supporting modern UI blending modes, per-node composite operators, and scene-level compositing without offscreen garbage. Fully WGPU-compliant, compatible with Metal/D3D/Vulkan/WebGPU.

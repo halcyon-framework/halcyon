@@ -2,13 +2,21 @@
 
 **Author:** Daedalus
 **Date:** 2025-11-24
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Depends on:**
 
 * RFC-HAL-005 – Scene Graph
 * RFC-HAL-006 – Text & Font System
 * RFC-HAL-027 – SceneGraph Batching
 * RFC-HAL-029 – Glyph Atlas Cache
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+Text nodes are collected individually in `collect_text_quads`. The advanced merging and path optimization described in this RFC is not implemented.
 
 ---
 

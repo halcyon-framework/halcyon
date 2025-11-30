@@ -3,7 +3,7 @@
 **RFC-R-019**
 **Nine-Patch & Border-Image Rendering (UI Skinning v1)**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -15,6 +15,16 @@
 * RFC-R-011 Blend Modes & Composite Operators
 * RFC-R-014 Layer Ordering v1
 * RFC-R-018 Pattern & Gradient Fill Engine v1
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+Nine-patch and border-image rendering are not implemented.
+
+---
 
 **Implements:**
 A unified nine-patch and border-image rendering subsystem for scalable UI skinning:

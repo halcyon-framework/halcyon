@@ -3,7 +3,7 @@
 **RFC-R-018**
 **Pattern & Gradient Fill Engine v1**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -16,6 +16,16 @@
 * RFC-R-011 Blend Modes & Composite Operators
 * RFC-R-016 Stroke Tessellation v2
 * RFC-R-017 Advanced Fill Tessellation v2
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+Pattern and gradient fill engine is not implemented.
+
+---
 
 **Implements:**
 A unified pattern/gradient fill subsystem supporting:

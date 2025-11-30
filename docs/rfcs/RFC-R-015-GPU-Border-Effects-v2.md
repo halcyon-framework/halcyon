@@ -3,7 +3,7 @@
 **RFC-R-015**
 **GPU Border Effects v2**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -15,6 +15,16 @@
 * RFC-R-011 GPU Blend Modes & Composite Operators
 * RFC-R-012 GPU Gradients v2
 * RFC-R-014 Shadow Engine v1
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+GPU border effects are not implemented.
+
+---
 
 **Implements:**
 A complete GPU-based border/stroke engine supporting:

@@ -2,9 +2,19 @@
 
 **Author:** Daedalus
 **Date:** 2025-11-24
-**Status:** Draft
+**Status:** Implemented
 **Scope:** Text Rendering, GPU Optimization
 **Purpose:** Introduce a persistent glyph atlas to eliminate redundant glyph rasterization and drastically reduce GPU submissions, CPU cost, and text rendering latency.
+
+---
+
+## Implementation Status
+
+**Implemented**
+
+Existing modules/files:
+- `src/renderer/glyph_atlas.rs` — GlyphAtlas, GlyphKey, AtlasEntry, SkylinePacker
+- `src/renderer/wgpu_renderer.rs` — Text pipeline, atlas bind groups, glyph caching
 
 ---
 

@@ -3,7 +3,7 @@
 **RFC-R-013**
 **GPU Shadows & Soft Masking Pipeline**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -12,6 +12,16 @@
 * RFC-R-002 GPU Clip Shaders & Rounded Masks
 * RFC-R-003 GPU Path Rendering Primer
 * RFC-R-010 Texture Filters & Pixel Grid Control
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+GPU shadows and soft masking pipeline are not implemented.
+
+---
 
 **Implements:**
 A unified GPU shadow/mask pipeline based on **SDF distance transforms**, supporting shadow rendering for all vector geometry, rounded-rects, clipped contents, and text.

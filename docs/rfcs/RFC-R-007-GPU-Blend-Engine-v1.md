@@ -1,7 +1,7 @@
 # **RFC-R-007 — GPU Blend Engine v1 (Linear-Light, Premultiplied, Correct Compositing)**
 
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -14,6 +14,16 @@
 * RFC-R-006 GPU Vector Stroke Engine
 * RFC-HAL-024 Unified Coordinate Model
 * RFC-HAL-066 Unified Glyph Raster Pipeline
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+The unified GPU blend engine described in this RFC is not implemented. Basic alpha blending exists.
+
+---
 
 **Implements:**
 A unified **GPU blending pipeline** for Halcyon ensuring all rendering (fills, strokes, SDF, glyphs, clip masks) uses correct, deterministic compositing:

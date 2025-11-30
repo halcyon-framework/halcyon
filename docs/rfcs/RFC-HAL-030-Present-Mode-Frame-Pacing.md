@@ -2,9 +2,17 @@
 
 **Author:** Daedalus
 **Date:** 2025-11-24
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Scope:** Rendering Pipeline, Windowing, Timing
-**Purpose:** Define deterministic, low-latency frame presentation and pacing rules for Halcyon’s renderer to ensure 144–360 Hz stability and prevent jitter across platforms and GPUs.
+**Purpose:** Define deterministic, low-latency frame presentation and pacing rules for Halcyon's renderer to ensure 144–360 Hz stability and prevent jitter across platforms and GPUs.
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+The renderer uses `PresentMode::AutoVsync` but lacks the deterministic frame pacing logic, adaptive refresh rate handling, and frame timing controls described in this RFC.
 
 ---
 

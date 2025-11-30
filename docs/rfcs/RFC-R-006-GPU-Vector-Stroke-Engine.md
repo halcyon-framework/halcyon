@@ -1,7 +1,7 @@
 # **RFC-R-006 — GPU Vector Stroke Engine (Analytic Thick Strokes v1)**
 
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -11,6 +11,16 @@
 * RFC-R-005 GPU Distance Field Renderer (SDF Pipeline v2)
 * RFC-HAL-024 Unified Coordinate Model
 * RFC-HAL-066 Unified Glyph Raster Pipeline
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+GPU vector stroke engine is not implemented.
+
+---
 
 **Implements:**
 A GPU-based **analytic stroke rendering engine** for arbitrary stroke widths, joins, caps, and dash patterns—without full tessellation overhead and without SDF distortions at large widths.

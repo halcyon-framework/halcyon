@@ -3,7 +3,7 @@
 **RFC-HAL-067**
 **Subpixel & SDF Text Rendering v2**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -14,6 +14,16 @@
 * RFC-HAL-050 HarfBuzz Complex Shaping
 * RFC-HAL-051 Font Loading / Hot-Swap
 * RFC-HAL-066 Unified Glyph Raster Pipeline
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+SDF/MSDF text rendering and subpixel LCD-AA paths are not implemented. The renderer uses grayscale (R8) rasterization only.
+
+---
 
 **Implements:**
 A dual-path text renderer:

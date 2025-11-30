@@ -3,7 +3,7 @@
 **RFC-HAL-086**
 **Scroll & Viewport System (Unified Scroll Model v1)**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -22,6 +22,16 @@
 * RFC-HAL-081 The Halcyon Compositor v1
 * RFC-HAL-084 RenderGraph v2
 * RFC-HAL-041 Unified Timing & Animation Clock
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+The unified scroll and viewport system described in this RFC is not implemented.
+
+---
 
 **Implements:**
 A unified **Scroll & Viewport** system:

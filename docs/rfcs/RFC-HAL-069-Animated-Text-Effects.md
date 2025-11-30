@@ -3,7 +3,7 @@
 **RFC-HAL-069**
 **Animated Text Effects**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -13,6 +13,16 @@
 * RFC-HAL-066 Unified Glyph Raster Pipeline
 * RFC-HAL-067 Subpixel & SDF Text Rendering v2
 * RFC-HAL-068 Text Compositing Effects
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+Animated text effects are not implemented.
+
+---
 
 **Implements:**
 Time-based and state-based animated text effects, fully GPU-driven:

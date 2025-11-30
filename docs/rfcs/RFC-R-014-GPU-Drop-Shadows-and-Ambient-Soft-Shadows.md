@@ -3,7 +3,7 @@
 **RFC-R-014**
 **GPU Drop Shadows & Ambient Soft Shadows (Shadow Engine v1)**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -14,6 +14,16 @@
 * RFC-R-010 Texture Filters & Pixel Grid Control
 * RFC-R-011 GPU Blend Modes & Composite Operators
 * RFC-R-012 GPU Gradients v2
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+GPU drop shadows and ambient soft shadows are not implemented.
+
+---
 
 **Implements:**
 A complete GPU shadow system for Halcyon, supporting:

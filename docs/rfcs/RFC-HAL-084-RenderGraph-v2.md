@@ -3,7 +3,7 @@
 **RFC-HAL-084**
 **RenderGraph v2 (GPU Pass Orchestration Law)**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -17,6 +17,16 @@
 * RFC-HAL-081 The Halcyon Compositor v1
 * RFC-HAL-082 Multi-Window Architecture
 * RFC-HAL-083 Unified SceneGraph Diff Engine v2
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+The formal RenderGraph described in this RFC is not implemented. Rendering is currently performed in a single render pass.
+
+---
 
 **Implements:**
 A formal **RenderGraph v2** that drives all GPU work in Halcyon:

@@ -1,7 +1,7 @@
 # **RFC-R-009 — GPU Gradient Pipeline v1 (Linear, Radial, Conical, Repeated)**
 
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -15,6 +15,16 @@
 * RFC-R-007 GPU Blend Engine v1
 * RFC-R-008 GPU Composition Graph v1
 * RFC-HAL-024 Unified Coordinate Model
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+GPU gradient pipeline is not implemented.
+
+---
 
 **Implements:**
 A unified gradient rendering pipeline capable of drawing **linear, radial, conical, sweep, and repeated gradients** inside arbitrary vector shapes using MSAA coverage.

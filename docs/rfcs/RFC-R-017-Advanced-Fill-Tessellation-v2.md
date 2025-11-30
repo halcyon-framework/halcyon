@@ -3,7 +3,7 @@
 **RFC-R-017**
 **Advanced Fill Tessellation v2**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -15,6 +15,16 @@
 * RFC-R-011 Blend Modes & Composite Operators
 * RFC-R-013 Path Boolean Ops v1
 * RFC-R-016 Stroke Tessellation v2
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+Advanced fill tessellation is not implemented.
+
+---
 
 **Implements:**
 A robust, GPU-accelerated fill tessellator supporting:

@@ -3,7 +3,7 @@
 **RFC-HAL-064**
 **macOS Subpixel Text Renderer (Level 3)**
 **Author:** Halcyon Architect
-**Status:** Draft → Ready
+**Status:** Design – Not Implemented
 **Version:** 1.0
 **Depends On:**
 
@@ -15,6 +15,14 @@
 
 **Implements:**
 Pixel-perfect CoreText-quality subpixel text on macOS (RGB LCD, linear-light blending, opaque-only backgrounds).
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+macOS subpixel text rendering is not implemented. The renderer uses grayscale (R8) atlas rendering on all platforms.
 
 ---
 

@@ -1,7 +1,7 @@
 # **RFC-R-004 — GPU Path Renderer (MSAA Vector Pipeline v1)**
 
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -11,6 +11,16 @@
 * RFC-R-003 GPU Path Rendering Primer
 * RFC-HAL-024 Unified Coordinate Model
 * RFC-HAL-066 Unified Glyph Raster Pipeline (for atlas reuse)
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+GPU path rendering is not implemented.
+
+---
 
 **Implements:**
 A complete GPU-accelerated vector path renderer for Halcyon:

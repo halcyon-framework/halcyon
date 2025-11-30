@@ -2,9 +2,17 @@
 
 **Author:** Daedalus
 **Date:** 2025-11-24
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Scope:** Overhaul the clip stack in the renderer
 **Purpose:** Fix incorrect clip propagation, prepare for per-pass modular pipelines, and enable high-performance nested clipping for scrolling, panels, overlays, charts, and complex composite widgets.
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+The advanced GPU-side clip stack described in this RFC is not implemented. Basic CPU-side scissor clipping exists in the batcher.
 
 ---
 

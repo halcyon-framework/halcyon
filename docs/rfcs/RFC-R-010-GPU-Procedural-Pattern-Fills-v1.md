@@ -1,7 +1,7 @@
 # **RFC-R-010 — GPU Procedural Pattern Fills v1 (Checker, Stripe, Image-Tiled, Noise)**
 
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -16,6 +16,16 @@
 * RFC-R-008 GPU Composition Graph v1
 * RFC-R-009 GPU Gradient Pipeline v1
 * RFC-HAL-024 Unified Coordinate Model
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+GPU procedural pattern fills are not implemented.
+
+---
 
 **Implements:**
 A unified GPU pattern-fill system for filling arbitrary vector shapes with **procedural patterns** (not textures), allowing:

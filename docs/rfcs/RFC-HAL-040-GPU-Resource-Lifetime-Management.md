@@ -2,9 +2,17 @@
 
 **Author:** Daedalus
 **Date:** 2025-11-24
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Scope:** Renderer, GPU memory, WGPU internals
 **Purpose:** Define *strict, predictable, crash-proof* lifetimes for all GPU resources: textures, buffers, pipelines, atlases, bind groups, and shader modules. Prevent leaks, stalls, and device-lost spirals during long-running trading sessions.
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+GPU resources are created/destroyed ad-hoc. The formal lifetime model, reference counting, and recovery logic described in this RFC is not implemented.
 
 ---
 

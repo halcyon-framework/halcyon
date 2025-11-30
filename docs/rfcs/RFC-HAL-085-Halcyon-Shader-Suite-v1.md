@@ -3,7 +3,7 @@
 **RFC-HAL-085**
 **Halcyon Shader Suite v1**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Partially Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -17,6 +17,28 @@
 * RFC-HAL-067 Subpixel and SDF Text Rendering v2
 * RFC-HAL-081 The Halcyon Compositor v1
 * RFC-HAL-084 RenderGraph v2
+
+---
+
+## Implementation Status
+
+**Partially Implemented**
+
+Existing modules/files:
+- `src/renderer/wgpu_renderer.rs` — Inline WGSL shaders for rect and text pipelines
+
+Implemented shaders:
+- Rect shader (basic solid fill)
+- Text shader (grayscale alpha, gamma compensation)
+
+Not yet implemented:
+- Rounded-rect shader (SDF)
+- Border & stroke shader
+- Image shader
+- Clip/Mask shader
+- Debug overlay shader
+
+---
 
 **Implements:**
 A **canonical shader suite** for Halcyon:

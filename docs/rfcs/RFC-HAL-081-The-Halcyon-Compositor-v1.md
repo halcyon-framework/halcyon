@@ -3,7 +3,7 @@
 **RFC-HAL-081**
 **Halcyon Compositor v1 — Surfaces, Layers, Overlays, Modal System**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -21,6 +21,16 @@
 * RFC-HAL-079 Unified Event Flow v3
 * RFC-HAL-080 Interaction Engine (HIE v1)
 * RFC-HAL-041 Unified Timing & Animation Clock
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+The multi-surface compositor described in this RFC is not implemented. Currently only a flat scene graph is used.
+
+---
 
 **Implements:**
 A dedicated compositor subsystem responsible for **layering, surfaces, popups, modals, overlays, dialogs, toasts, and window-relative UI**, replacing ad-hoc layering logic with a formal multi-surface model.

@@ -2,9 +2,17 @@
 
 **Author:** Daedalus
 **Date:** 2025-11-24
-**Status:** Draft
+**Status:** Design – Not Implemented
 **Scope:** GPU-level implementation of clip masks
 **Purpose:** Implement shader-side clipping and introduce GPU-fast rounded-rect masking for all clipped regions.
+
+---
+
+## Implementation Status
+
+**Not implemented**
+
+GPU-side clip shaders and rounded-rect masking are not implemented.
 
 ---
 
