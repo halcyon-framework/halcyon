@@ -2,7 +2,7 @@
 
 **Author:** Daedalus
 **Date:** 2025-11-24
-**Status:** Design – Not Implemented
+**Status:** Stage 1 Implemented
 **Scope:** Conceptual boundaries for future vector primitives
 **Purpose:** Define what Halcyon *may* support regarding shapes, paths, and GPU vector rendering — without implementing full path rendering.
 
@@ -10,9 +10,20 @@
 
 ## Implementation Status
 
-**Not implemented**
+**Stage 1 Complete** (Scaffold)
 
-This is a design/primer document. GPU path rendering is not implemented.
+Stage 1 implements the structural foundation for GPU path rendering:
+
+* **SceneNode variants**: `Circle`, `Ellipse`, `Line`, `Polyline` added to scene graph
+* **Batcher integration**: `add_circle/ellipse/line/polyline` methods with proper clip handling
+* **PrimitiveData variants**: Shape data structures ready for geometry generation
+* **PipelineId::Shape**: Batch key support for shape primitives
+* **Clip metadata**: All shapes carry correct `clip_rect` from batcher stack
+
+**Not yet implemented (Stage 2+):**
+* Actual GPU rendering (SDF shaders, geometry generation)
+* Shape pipeline creation in wgpu_renderer
+* Vertex/index buffer generation for shapes
 
 ---
 
