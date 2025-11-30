@@ -1,5 +1,5 @@
 //! RFC-HAL-027: Scene Graph Batching & Draw-Call Minimization
-//! RFC-R-001: Clip Stack Rework (Stage 1 - CPU Clip Stack Formalization)
+//! RFC-R-001: Clip Stack Rework (Stages 1-4 Complete)
 //!
 //! This module provides deterministic batching of scene graph primitives to minimize
 //! GPU draw calls while maintaining correct Z-order and clip semantics.
@@ -14,6 +14,13 @@
 //! - Empty intersections produce zero-area RectF (not None)
 //! - Clip hash is deterministic: depends only on stack depth and rect components
 //! - All primitives (rect, text, shapes) use the same clip propagation logic
+//!
+//! ## RFC-R-001 Implementation Status
+//!
+//! - **Stage 1**: ClipState struct, unified clip stack semantics
+//! - **Stage 2**: FlatPrimitive/DrawBatch use ClipState as single source of truth
+//! - **Stage 3**: Canonical scissor path in renderer with debug invariants
+//! - **Stage 4**: Final cleanup - no legacy clip_rect fields remain in batch/primitive types
 
 use crate::core::scene::{Color, SceneNode, ZIndex};
 use crate::utils::math::RectF;
@@ -1237,5 +1244,66 @@ mod tests {
         // Batch clip_state should match the primitives
         assert_eq!(batch.clip_state.rect, clip1);
         assert_eq!(batch.clip_state.hash, batch.key.clip_hash);
+    }
+
+    // ========================================================================
+    // RFC-R-001 Stage 4: Final Invariant Test
+    // ========================================================================
+
+    #[test]
+    fn test_rfc_r001_batch_invariants() {
+        // RFC-R-001 Stage 4: Verify all batch invariants hold after build
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Mix of clipped and unclipped primitives
+        batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+
+        let clip1 = RectF::new(0.0, 0.0, 100.0, 100.0);
+        batcher.push_clip(clip1);
+        batcher.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+        batcher.add_rect(RectF::new(20.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+
+        let clip2 = RectF::new(25.0, 25.0, 50.0, 50.0);
+        batcher.push_clip(clip2);
+        batcher.add_rect(RectF::new(30.0, 30.0, 10.0, 10.0), Color::WHITE, 0);
+        batcher.pop_clip();
+        batcher.pop_clip();
+
+        batcher.add_rect(RectF::new(40.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+
+        let frame_batches = batcher.build_batches();
+
+        // Verify all batches satisfy RFC-R-001 invariants
+        for batch in &frame_batches.batches {
+            // Invariant 1: clip_state.hash must equal key.clip_hash
+            assert_eq!(
+                batch.clip_state.hash, batch.key.clip_hash,
+                "RFC-R-001: batch clip_state.hash ({}) != key.clip_hash ({})",
+                batch.clip_state.hash, batch.key.clip_hash
+            );
+
+            // Invariant 2: is_none() implies hash == 0
+            if batch.clip_state.is_none() {
+                assert_eq!(
+                    batch.clip_state.hash, 0,
+                    "RFC-R-001: ClipState.is_none() but hash != 0 ({})",
+                    batch.clip_state.hash
+                );
+                assert_eq!(
+                    batch.key.clip_hash, 0,
+                    "RFC-R-001: ClipState.is_none() but key.clip_hash != 0 ({})",
+                    batch.key.clip_hash
+                );
+            }
+
+            // Invariant 3: non-none implies hash != 0
+            if !batch.clip_state.is_none() {
+                assert_ne!(
+                    batch.clip_state.hash, 0,
+                    "RFC-R-001: ClipState has clip but hash == 0"
+                );
+            }
+        }
     }
 }

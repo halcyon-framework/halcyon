@@ -2,7 +2,7 @@
 
 **Author:** Daedalus
 **Date:** 2025-11-24
-**Status:** Design – Not Implemented
+**Status:** Implemented (Stages 1-4 Complete)
 **Scope:** Overhaul the clip stack in the renderer
 **Purpose:** Fix incorrect clip propagation, prepare for per-pass modular pipelines, and enable high-performance nested clipping for scrolling, panels, overlays, charts, and complex composite widgets.
 
@@ -10,9 +10,34 @@
 
 ## Implementation Status
 
-**Not implemented**
+**Fully Implemented** (2025-11-30)
 
-The advanced GPU-side clip stack described in this RFC is not implemented. Basic CPU-side scissor clipping exists in the batcher.
+### Stage 1: CPU Clip Stack Formalization
+- Introduced `ClipState` struct with `rect: RectF` and `hash: u64`
+- Unified clip stack semantics: push intersects with parent, empty intersections produce zero-area RectF
+- Deterministic hash based on stack depth and rect f32 bit components
+- Debug assertions for clip stack invariants (balanced push/pop)
+- Files: `src/renderer/batcher.rs`, `src/core/scene.rs`
+
+### Stage 2: Batch + Renderer ClipState Wiring
+- Changed `FlatPrimitive.clip_rect: Option<RectF>` to `FlatPrimitive.clip_state: ClipState`
+- Changed `DrawBatch.clip_rect` to `DrawBatch.clip_state`
+- Updated `BatchBuilder` to use `ClipState`
+- All `add_*` methods capture clip state at insertion time
+- Files: `src/renderer/batcher.rs`, `src/renderer/wgpu_renderer.rs`
+
+### Stage 3: Canonical Scissor Path
+- All GPU scissor state flows through `clip_rect_to_scissor()`
+- Debug assertion: `batch.clip_state.hash == batch.key.clip_hash`
+- Text path assertions for index bounds
+- Comprehensive documentation of scissor paths
+- Files: `src/renderer/wgpu_renderer.rs`
+
+### Stage 4: Final Cleanup
+- Audited all `clip_rect` references (all valid: TextQuad, widget API, helpers)
+- Module doc updated to document all stages
+- Added `test_rfc_r001_batch_invariants` test (17 total batcher tests)
+- No legacy clip_rect fields remain in batch/primitive types
 
 ---
 
