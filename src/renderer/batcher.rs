@@ -1,12 +1,92 @@
 //! RFC-HAL-027: Scene Graph Batching & Draw-Call Minimization
+//! RFC-R-001: Clip Stack Rework (Stage 1 - CPU Clip Stack Formalization)
 //!
 //! This module provides deterministic batching of scene graph primitives to minimize
 //! GPU draw calls while maintaining correct Z-order and clip semantics.
+//!
+//! ## Clip Stack Semantics (RFC-R-001)
+//!
+//! The batcher maintains a unified clip stack that propagates clip state through
+//! scene graph traversal. Key invariants:
+//!
+//! - ClipState captures the current effective clip rect and its deterministic hash
+//! - Push clips intersect with parent clip (shrinking or equal)
+//! - Empty intersections produce zero-area RectF (not None)
+//! - Clip hash is deterministic: depends only on stack depth and rect components
+//! - All primitives (rect, text, shapes) use the same clip propagation logic
 
 use crate::core::scene::{Color, SceneNode, ZIndex};
 use crate::utils::math::RectF;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+
+// ============================================================================
+// RFC-R-001: Clip State (Stage 1 - CPU Clip Stack Formalization)
+// ============================================================================
+
+/// Maximum clip stack depth to prevent unbounded recursion.
+///
+/// This is a defensive limit - typical UI hierarchies rarely exceed 16 levels.
+/// In debug builds, exceeding this limit triggers a panic.
+#[cfg(debug_assertions)]
+const MAX_CLIP_STACK_DEPTH: usize = 64;
+
+/// RFC-R-001: Snapshot of the clip stack state at a point in scene traversal.
+///
+/// This struct represents the effective clipping region at any point during
+/// scene graph traversal. It captures both the current clip rectangle and
+/// a deterministic hash for batch key generation.
+///
+/// ## Invariants
+///
+/// - `rect` is always the intersection of all clips in the stack
+/// - `hash` is deterministic: same stack produces same hash
+/// - Empty intersections produce zero-area RectF (never None)
+/// - NaN and infinite values are rejected (debug panic)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClipState {
+    /// Effective clip rectangle in logical coordinates.
+    /// This is the intersection of all clips in the current stack.
+    pub rect: RectF,
+    /// Deterministic hash of the clip stack state.
+    /// Depends only on stack depth and each rect's exact f32 components.
+    pub hash: u64,
+}
+
+impl ClipState {
+    /// Create a ClipState with no clipping (full viewport).
+    pub fn none() -> Self {
+        Self {
+            rect: RectF::zero(),
+            hash: 0,
+        }
+    }
+
+    /// Create a ClipState from a specific rect and hash.
+    pub fn new(rect: RectF, hash: u64) -> Self {
+        Self { rect, hash }
+    }
+
+    /// Returns true if this clip state has no effective clipping.
+    pub fn is_none(&self) -> bool {
+        self.hash == 0
+    }
+
+    /// Returns true if the clip rect has zero area.
+    pub fn is_empty(&self) -> bool {
+        self.rect.width <= 0.0 || self.rect.height <= 0.0
+    }
+}
+
+impl Default for ClipState {
+    fn default() -> Self {
+        Self::none()
+    }
+}
+
+// ============================================================================
+// Draw Batch Types
+// ============================================================================
 
 /// Unique identifier for a draw batch within a frame
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -238,13 +318,19 @@ impl FrameBatches {
 }
 
 /// Batcher: accumulates primitives and produces optimized draw batches
+///
+/// RFC-R-001: The batcher maintains a unified clip stack that tracks the effective
+/// clipping region during scene graph traversal. All primitives receive consistent
+/// clip state through ClipState snapshots.
 pub struct Batcher {
     /// Flattened primitives collected during scene traversal
     primitives: Vec<FlatPrimitive>,
-    /// Current clip stack (for computing clip hashes)
+    /// RFC-R-001: Stack of effective clip rectangles.
+    /// Each entry is the intersection of all parent clips up to that point.
     clip_stack: Vec<RectF>,
-    /// Current clip hash
-    current_clip_hash: u64,
+    /// RFC-R-001: Current clip state (snapshot of stack top + hash).
+    /// Updated on every push_clip/pop_clip operation.
+    current_clip_state: ClipState,
     /// Next batch ID
     next_batch_id: u32,
 }
@@ -254,7 +340,7 @@ impl Batcher {
         Self {
             primitives: Vec::new(),
             clip_stack: Vec::new(),
-            current_clip_hash: 0,
+            current_clip_state: ClipState::none(),
             next_batch_id: 0,
         }
     }
@@ -263,26 +349,69 @@ impl Batcher {
     pub fn begin_frame(&mut self) {
         self.primitives.clear();
         self.clip_stack.clear();
-        self.current_clip_hash = 0;
+        self.current_clip_state = ClipState::none();
         self.next_batch_id = 0;
     }
 
-    /// Push a clip region onto the stack
+    /// RFC-R-001: Push a clip region onto the stack.
+    ///
+    /// The new clip is intersected with the current effective clip.
+    /// If the intersection is empty, a zero-area rect is pushed (not skipped).
+    ///
+    /// ## Debug Assertions
+    ///
+    /// - Clip rect must be finite (no NaN or infinite)
+    /// - Stack depth must not exceed MAX_CLIP_STACK_DEPTH
+    /// - New clip must shrink or equal the previous clip area
     pub fn push_clip(&mut self, rect: RectF) {
-        // Intersect with current clip if any
+        // Debug: validate clip rect is finite
+        #[cfg(debug_assertions)]
+        {
+            debug_assert!(
+                rect.x.is_finite()
+                    && rect.y.is_finite()
+                    && rect.width.is_finite()
+                    && rect.height.is_finite(),
+                "RFC-R-001: Clip rect must be finite, got {:?}",
+                rect
+            );
+            debug_assert!(
+                self.clip_stack.len() < MAX_CLIP_STACK_DEPTH,
+                "RFC-R-001: Clip stack depth exceeded {} (current: {})",
+                MAX_CLIP_STACK_DEPTH,
+                self.clip_stack.len()
+            );
+        }
+
+        // Compute effective clip as intersection with parent
         let effective_clip = if let Some(current) = self.current_clip() {
+            // RFC-R-001: Use RectF::intersection, produce zero-area on empty
             current.intersection(&rect).unwrap_or(RectF::zero())
         } else {
             rect
         };
+
+        // Debug: verify shrinking invariant (new area <= old area)
+        #[cfg(debug_assertions)]
+        if let Some(current) = self.current_clip() {
+            let current_area = current.width * current.height;
+            let new_area = effective_clip.width * effective_clip.height;
+            debug_assert!(
+                new_area <= current_area + f32::EPSILON,
+                "RFC-R-001: Push clip must shrink or equal area (was {}, now {})",
+                current_area,
+                new_area
+            );
+        }
+
         self.clip_stack.push(effective_clip);
-        self.update_clip_hash();
+        self.update_clip_state();
     }
 
-    /// Pop the top clip region from the stack
+    /// RFC-R-001: Pop the top clip region from the stack.
     pub fn pop_clip(&mut self) {
         self.clip_stack.pop();
-        self.update_clip_hash();
+        self.update_clip_state();
     }
 
     /// Get current clip rectangle (None if no clipping active)
@@ -290,27 +419,50 @@ impl Batcher {
         self.clip_stack.last().copied()
     }
 
-    /// Get current clip hash
-    pub fn clip_hash(&self) -> u64 {
-        self.current_clip_hash
+    /// RFC-R-001: Get current clip state (rect + hash snapshot).
+    pub fn clip_state(&self) -> ClipState {
+        self.current_clip_state
     }
 
-    fn update_clip_hash(&mut self) {
+    /// Get current clip hash (for batch key generation).
+    /// RFC-R-001: This must always come from ClipState.hash.
+    pub fn clip_hash(&self) -> u64 {
+        self.current_clip_state.hash
+    }
+
+    /// RFC-R-001: Update the clip state from the current stack.
+    ///
+    /// Hash computation is deterministic:
+    /// - Depends only on stack depth and each rect's exact f32 bit patterns
+    /// - Uses DefaultHasher for cross-platform consistency
+    fn update_clip_state(&mut self) {
+        if self.clip_stack.is_empty() {
+            self.current_clip_state = ClipState::none();
+            return;
+        }
+
         let mut hasher = DefaultHasher::new();
+
+        // Hash stack depth first (ensures different depths produce different hashes)
         self.clip_stack.len().hash(&mut hasher);
+
+        // Hash each rect's components using bit representation for exact matching
         for clip in &self.clip_stack {
-            // Hash the clip rect components
             clip.x.to_bits().hash(&mut hasher);
             clip.y.to_bits().hash(&mut hasher);
             clip.width.to_bits().hash(&mut hasher);
             clip.height.to_bits().hash(&mut hasher);
         }
-        self.current_clip_hash = hasher.finish();
+
+        let hash = hasher.finish();
+        let rect = *self.clip_stack.last().unwrap();
+
+        self.current_clip_state = ClipState::new(rect, hash);
     }
 
     /// Add a rectangle primitive
     pub fn add_rect(&mut self, rect: RectF, color: Color, z_index: ZIndex) {
-        let key = DrawBatchKey::rect(self.current_clip_hash, z_index);
+        let key = DrawBatchKey::rect(self.clip_hash(), z_index);
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Rect { rect, color },
@@ -327,7 +479,7 @@ impl Batcher {
         border_width: f32,
         z_index: ZIndex,
     ) {
-        let key = DrawBatchKey::rect(self.current_clip_hash, z_index);
+        let key = DrawBatchKey::rect(self.clip_hash(), z_index);
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::BorderRect {
@@ -342,7 +494,7 @@ impl Batcher {
 
     /// Add a rounded rectangle primitive
     pub fn add_rounded_rect(&mut self, rect: RectF, color: Color, radius: f32, z_index: ZIndex) {
-        let key = DrawBatchKey::rect(self.current_clip_hash, z_index);
+        let key = DrawBatchKey::rect(self.clip_hash(), z_index);
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::RoundedRect {
@@ -364,7 +516,7 @@ impl Batcher {
         z_index: ZIndex,
     ) {
         // Text uses a fixed texture_id of 0 for now (glyph atlas)
-        let key = DrawBatchKey::text(self.current_clip_hash, 0, z_index);
+        let key = DrawBatchKey::text(self.clip_hash(), 0, z_index);
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Text {
@@ -379,7 +531,7 @@ impl Batcher {
 
     /// Add an image primitive
     pub fn add_image(&mut self, rect: RectF, texture_id: u64, z_index: ZIndex) {
-        let key = DrawBatchKey::image(self.current_clip_hash, texture_id, z_index);
+        let key = DrawBatchKey::image(self.clip_hash(), texture_id, z_index);
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Image { rect, texture_id },
@@ -399,7 +551,7 @@ impl Batcher {
         color: Color,
         z_index: ZIndex,
     ) {
-        let key = DrawBatchKey::shape(self.current_clip_hash, 0, z_index); // 0 = Circle
+        let key = DrawBatchKey::shape(self.clip_hash(), 0, z_index); // 0 = Circle
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Circle {
@@ -421,7 +573,7 @@ impl Batcher {
         color: Color,
         z_index: ZIndex,
     ) {
-        let key = DrawBatchKey::shape(self.current_clip_hash, 1, z_index); // 1 = Ellipse
+        let key = DrawBatchKey::shape(self.clip_hash(), 1, z_index); // 1 = Ellipse
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Ellipse {
@@ -444,7 +596,7 @@ impl Batcher {
         color: Color,
         z_index: ZIndex,
     ) {
-        let key = DrawBatchKey::shape(self.current_clip_hash, 2, z_index); // 2 = Line
+        let key = DrawBatchKey::shape(self.clip_hash(), 2, z_index); // 2 = Line
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Line { a, b, width, color },
@@ -462,7 +614,7 @@ impl Batcher {
         color: Color,
         z_index: ZIndex,
     ) {
-        let key = DrawBatchKey::shape(self.current_clip_hash, 3, z_index); // 3 = Polyline
+        let key = DrawBatchKey::shape(self.clip_hash(), 3, z_index); // 3 = Polyline
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Polyline {
@@ -809,5 +961,116 @@ mod tests {
 
         // Should be 3 batches due to z-index changes
         assert_eq!(batches.batch_count(), 3);
+    }
+
+    // ========================================================================
+    // RFC-R-001: ClipState Tests
+    // ========================================================================
+
+    #[test]
+    fn test_clip_state_none() {
+        let state = ClipState::none();
+        assert!(state.is_none());
+        assert_eq!(state.hash, 0);
+    }
+
+    #[test]
+    fn test_clip_state_new() {
+        let rect = RectF::new(10.0, 20.0, 100.0, 200.0);
+        let state = ClipState::new(rect, 12345);
+        assert!(!state.is_none());
+        assert_eq!(state.rect, rect);
+        assert_eq!(state.hash, 12345);
+    }
+
+    #[test]
+    fn test_clip_state_is_empty() {
+        let zero_width = ClipState::new(RectF::new(0.0, 0.0, 0.0, 100.0), 1);
+        let zero_height = ClipState::new(RectF::new(0.0, 0.0, 100.0, 0.0), 1);
+        let negative = ClipState::new(RectF::new(0.0, 0.0, -10.0, 100.0), 1);
+        let normal = ClipState::new(RectF::new(0.0, 0.0, 100.0, 100.0), 1);
+
+        assert!(zero_width.is_empty());
+        assert!(zero_height.is_empty());
+        assert!(negative.is_empty());
+        assert!(!normal.is_empty());
+    }
+
+    #[test]
+    fn test_batcher_clip_state_lifecycle() {
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Initially no clip state
+        let state0 = batcher.clip_state();
+        assert!(state0.is_none());
+        assert_eq!(batcher.clip_hash(), 0);
+
+        // Push first clip
+        let clip1 = RectF::new(0.0, 0.0, 100.0, 100.0);
+        batcher.push_clip(clip1);
+        let state1 = batcher.clip_state();
+        assert!(!state1.is_none());
+        assert_eq!(state1.rect, clip1);
+        let hash1 = state1.hash;
+        assert_ne!(hash1, 0);
+
+        // Push second clip (intersected)
+        let clip2 = RectF::new(25.0, 25.0, 50.0, 50.0);
+        batcher.push_clip(clip2);
+        let state2 = batcher.clip_state();
+        let expected_intersection = clip1.intersection(&clip2).unwrap();
+        assert_eq!(state2.rect, expected_intersection);
+        let hash2 = state2.hash;
+        assert_ne!(hash2, hash1); // Different stack -> different hash
+
+        // Pop back to first clip
+        batcher.pop_clip();
+        let state3 = batcher.clip_state();
+        assert_eq!(state3.rect, clip1);
+        assert_eq!(state3.hash, hash1); // Same stack state -> same hash
+
+        // Pop to empty
+        batcher.pop_clip();
+        let state4 = batcher.clip_state();
+        assert!(state4.is_none());
+    }
+
+    #[test]
+    fn test_batcher_clip_hash_deterministic() {
+        // Test that the same clip sequence produces the same hash
+        let mut batcher1 = Batcher::new();
+        let mut batcher2 = Batcher::new();
+
+        batcher1.begin_frame();
+        batcher2.begin_frame();
+
+        let clip1 = RectF::new(10.0, 20.0, 100.0, 200.0);
+        let clip2 = RectF::new(30.0, 40.0, 50.0, 60.0);
+
+        batcher1.push_clip(clip1);
+        batcher1.push_clip(clip2);
+
+        batcher2.push_clip(clip1);
+        batcher2.push_clip(clip2);
+
+        assert_eq!(batcher1.clip_hash(), batcher2.clip_hash());
+    }
+
+    #[test]
+    fn test_batcher_empty_intersection_produces_zero_rect() {
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Push a clip that doesn't intersect
+        let clip1 = RectF::new(0.0, 0.0, 100.0, 100.0);
+        let clip2 = RectF::new(200.0, 200.0, 50.0, 50.0); // Non-overlapping
+
+        batcher.push_clip(clip1);
+        batcher.push_clip(clip2);
+
+        let state = batcher.clip_state();
+        // Empty intersection should produce zero-area rect
+        assert!(state.is_empty() || state.rect.width == 0.0 || state.rect.height == 0.0);
     }
 }

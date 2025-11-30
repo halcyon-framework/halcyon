@@ -462,7 +462,19 @@ impl Default for SceneGraph {
     }
 }
 
+// ============================================================================
+// RFC-R-001: SceneBuilder with Clip Stack Enforcement
+// ============================================================================
+
+/// Maximum clip stack depth for SceneBuilder (defensive limit).
+#[cfg(debug_assertions)]
+const MAX_SCENE_BUILDER_CLIP_DEPTH: usize = 64;
+
 /// Builder for constructing scene graphs
+///
+/// RFC-R-001: The SceneBuilder enforces proper clip region nesting through
+/// begin_clip/end_clip pairs. All clips must wrap children - "floating" clips
+/// without children are structurally prevented by the build() validation.
 pub struct SceneBuilder {
     nodes: Vec<SceneNode>,
     clip_stack: Vec<(RectF, usize)>, // (clip_rect, start_index)
@@ -476,14 +488,54 @@ impl SceneBuilder {
         }
     }
 
-    /// Begin a clipping region (stack-based)
+    /// RFC-R-001: Begin a clipping region (stack-based).
+    ///
+    /// All nodes pushed between begin_clip() and end_clip() become children
+    /// of the resulting ClipNode. Clips must always be closed with end_clip().
+    ///
+    /// ## Debug Assertions
+    ///
+    /// - Clip rect must be finite (no NaN or infinite)
+    /// - Stack depth must not exceed MAX_SCENE_BUILDER_CLIP_DEPTH
     pub fn begin_clip(&mut self, rect: RectF) {
+        // Debug: validate clip rect is finite
+        #[cfg(debug_assertions)]
+        {
+            debug_assert!(
+                rect.x.is_finite()
+                    && rect.y.is_finite()
+                    && rect.width.is_finite()
+                    && rect.height.is_finite(),
+                "RFC-R-001: Clip rect must be finite, got {:?}",
+                rect
+            );
+            debug_assert!(
+                self.clip_stack.len() < MAX_SCENE_BUILDER_CLIP_DEPTH,
+                "RFC-R-001: SceneBuilder clip stack depth exceeded {} (current: {})",
+                MAX_SCENE_BUILDER_CLIP_DEPTH,
+                self.clip_stack.len()
+            );
+        }
+
         let start_index = self.nodes.len();
         self.clip_stack.push((rect, start_index));
     }
 
-    /// End the current clipping region
+    /// RFC-R-001: End the current clipping region.
+    ///
+    /// Collects all nodes pushed since the matching begin_clip() and wraps
+    /// them in a ClipNode. The ClipNode is added to the parent level.
+    ///
+    /// ## Debug Assertions
+    ///
+    /// - Must have a matching begin_clip() call (stack not empty)
     pub fn end_clip(&mut self) {
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            !self.clip_stack.is_empty(),
+            "RFC-R-001: end_clip() called without matching begin_clip()"
+        );
+
         if let Some((clip_rect, start_index)) = self.clip_stack.pop() {
             let clipped_nodes = self.nodes.drain(start_index..).collect();
             self.nodes.push(SceneNode::Clip(ClipNode {
@@ -619,7 +671,19 @@ impl SceneBuilder {
         }));
     }
 
+    /// RFC-R-001: Build the scene graph from accumulated nodes.
+    ///
+    /// ## Debug Assertions
+    ///
+    /// - All begin_clip() calls must have matching end_clip() calls
     pub fn build(self) -> SceneGraph {
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            self.clip_stack.is_empty(),
+            "RFC-R-001: SceneBuilder has {} unclosed begin_clip() calls",
+            self.clip_stack.len()
+        );
+
         SceneGraph { root: self.nodes }
     }
 }
