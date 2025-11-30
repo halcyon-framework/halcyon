@@ -703,6 +703,19 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 PrimitiveData::Image { .. } => {
                     // Image rendering will be wired once image pipelines land.
                 }
+                // RFC-R-003: Shape primitives (Stage 1 - no rendering yet)
+                PrimitiveData::Circle { .. } => {
+                    // TODO (Stage 2+): SDF-based circle rendering
+                }
+                PrimitiveData::Ellipse { .. } => {
+                    // TODO (Stage 2+): SDF-based ellipse rendering
+                }
+                PrimitiveData::Line { .. } => {
+                    // TODO (Stage 2+): Line segment rendering
+                }
+                PrimitiveData::Polyline { .. } => {
+                    // TODO (Stage 2+): Polyline rendering
+                }
             }
         }
 

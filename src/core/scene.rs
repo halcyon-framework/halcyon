@@ -215,6 +215,15 @@ pub enum SceneNode {
     Clip(ClipNode),
     /// Offscreen layer for compositing
     Layer(LayerNode),
+    // RFC-R-003: GPU Path Rendering Primitives (Stage 1 scaffold)
+    /// Circle shape
+    Circle(CircleNode),
+    /// Ellipse shape
+    Ellipse(EllipseNode),
+    /// Line segment
+    Line(LineNode),
+    /// Polyline (connected line segments)
+    Polyline(PolylineNode),
 }
 
 /// Solid filled rectangle
@@ -308,6 +317,120 @@ pub struct LayerNode {
     pub children: Vec<SceneNode>,
     pub opacity: f32,
     pub z_index: ZIndex,
+}
+
+// ============================================================================
+// RFC-R-003: GPU Path Rendering Primitives (Stage 1 - Non-rendering scaffold)
+// ============================================================================
+
+/// Circle shape primitive
+#[derive(Debug, Clone)]
+pub struct CircleNode {
+    pub center: Point,
+    pub radius: f32,
+    pub color: Color,
+    pub z_index: ZIndex,
+}
+
+impl CircleNode {
+    /// Create a new circle node
+    pub fn new(center: Point, radius: f32, color: Color) -> Self {
+        Self {
+            center,
+            radius,
+            color,
+            z_index: 0,
+        }
+    }
+
+    /// Set the z-index for rendering order
+    pub fn with_z_index(mut self, z_index: ZIndex) -> Self {
+        self.z_index = z_index;
+        self
+    }
+}
+
+/// Ellipse shape primitive
+#[derive(Debug, Clone)]
+pub struct EllipseNode {
+    pub center: Point,
+    pub radii: Point, // x = horizontal radius, y = vertical radius
+    pub color: Color,
+    pub z_index: ZIndex,
+}
+
+impl EllipseNode {
+    /// Create a new ellipse node
+    pub fn new(center: Point, radii: Point, color: Color) -> Self {
+        Self {
+            center,
+            radii,
+            color,
+            z_index: 0,
+        }
+    }
+
+    /// Set the z-index for rendering order
+    pub fn with_z_index(mut self, z_index: ZIndex) -> Self {
+        self.z_index = z_index;
+        self
+    }
+}
+
+/// Line segment primitive
+#[derive(Debug, Clone)]
+pub struct LineNode {
+    pub a: Point,
+    pub b: Point,
+    pub width: f32,
+    pub color: Color,
+    pub z_index: ZIndex,
+}
+
+impl LineNode {
+    /// Create a new line segment node
+    pub fn new(a: Point, b: Point, width: f32, color: Color) -> Self {
+        Self {
+            a,
+            b,
+            width,
+            color,
+            z_index: 0,
+        }
+    }
+
+    /// Set the z-index for rendering order
+    pub fn with_z_index(mut self, z_index: ZIndex) -> Self {
+        self.z_index = z_index;
+        self
+    }
+}
+
+/// Polyline (connected line segments) primitive
+#[derive(Debug, Clone)]
+pub struct PolylineNode {
+    pub points: Vec<Point>,
+    pub width: f32,
+    pub color: Color,
+    pub z_index: ZIndex,
+}
+
+impl PolylineNode {
+    /// Create a new polyline node
+    pub fn new(points: Vec<Point>, width: f32, color: Color) -> Self {
+        Self {
+            points,
+            width,
+            color,
+            z_index: 0,
+        }
+    }
+
+    /// Set the z-index for rendering order
+    pub fn with_z_index(mut self, z_index: ZIndex) -> Self {
+        self.z_index = z_index;
+        self
+    }
 }
 
 /// Scene graph - tree of drawable primitives
@@ -442,6 +565,49 @@ impl SceneBuilder {
             rect,
             children,
             opacity,
+            z_index,
+        }));
+    }
+
+    // RFC-R-003: Shape primitive push methods (Stage 1 scaffold)
+
+    /// Push a circle shape node
+    pub fn push_circle(&mut self, center: Point, radius: f32, color: Color, z_index: ZIndex) {
+        self.nodes.push(SceneNode::Circle(CircleNode {
+            center,
+            radius,
+            color,
+            z_index,
+        }));
+    }
+
+    /// Push an ellipse shape node
+    pub fn push_ellipse(&mut self, center: Point, radii: Point, color: Color, z_index: ZIndex) {
+        self.nodes.push(SceneNode::Ellipse(EllipseNode {
+            center,
+            radii,
+            color,
+            z_index,
+        }));
+    }
+
+    /// Push a line segment node
+    pub fn push_line(&mut self, a: Point, b: Point, width: f32, color: Color, z_index: ZIndex) {
+        self.nodes.push(SceneNode::Line(LineNode {
+            a,
+            b,
+            width,
+            color,
+            z_index,
+        }));
+    }
+
+    /// Push a polyline node
+    pub fn push_polyline(&mut self, points: Vec<Point>, width: f32, color: Color, z_index: ZIndex) {
+        self.nodes.push(SceneNode::Polyline(PolylineNode {
+            points,
+            width,
+            color,
             z_index,
         }));
     }

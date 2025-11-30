@@ -20,6 +20,8 @@ pub enum PipelineId {
     Text = 2,
     Line = 3,
     Image = 4,
+    /// RFC-R-003: Shape pipeline for GPU path rendering primitives
+    Shape = 5,
 }
 
 /// Key that determines batch compatibility
@@ -28,7 +30,7 @@ pub enum PipelineId {
 /// Batch keys capture all GPU state that would require a pipeline/bind group switch.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DrawBatchKey {
-    /// Pipeline type (rect, text, line, image)
+    /// Pipeline type (rect, text, line, image, shape)
     pub pipeline: PipelineId,
     /// Hash of the current clip stack state
     pub clip_hash: u64,
@@ -36,6 +38,13 @@ pub struct DrawBatchKey {
     pub texture_id: Option<u64>,
     /// Z-layer for ordering (batches cannot cross Z boundaries)
     pub z_layer: ZIndex,
+    /// RFC-R-003: Shape type ID for batching different shape types.
+    /// 0 = Circle, 1 = Ellipse, 2 = Line, 3 = Polyline.
+    ///
+    /// INVARIANT: Must be `Some(id)` iff `pipeline == PipelineId::Shape`.
+    /// Shape batches MUST be partitioned by type - different shape types
+    /// cannot share a batch even with matching clip/z-layer.
+    pub shape_type_id: Option<u8>,
 }
 
 impl DrawBatchKey {
@@ -50,6 +59,7 @@ impl DrawBatchKey {
             clip_hash,
             texture_id,
             z_layer,
+            shape_type_id: None,
         }
     }
 
@@ -66,6 +76,17 @@ impl DrawBatchKey {
     /// Create a key for images
     pub fn image(clip_hash: u64, texture_id: u64, z_layer: ZIndex) -> Self {
         Self::new(PipelineId::Image, clip_hash, Some(texture_id), z_layer)
+    }
+
+    /// RFC-R-003: Create a key for shape primitives
+    pub fn shape(clip_hash: u64, shape_type_id: u8, z_layer: ZIndex) -> Self {
+        Self {
+            pipeline: PipelineId::Shape,
+            clip_hash,
+            texture_id: None,
+            z_layer,
+            shape_type_id: Some(shape_type_id),
+        }
     }
 }
 
@@ -159,6 +180,32 @@ pub enum PrimitiveData {
     },
     /// Image quad
     Image { rect: RectF, texture_id: u64 },
+    // RFC-R-003: Shape primitives (Stage 1 scaffold - no rendering yet)
+    /// Circle shape
+    Circle {
+        center: crate::utils::math::Point,
+        radius: f32,
+        color: Color,
+    },
+    /// Ellipse shape
+    Ellipse {
+        center: crate::utils::math::Point,
+        radii: crate::utils::math::Point,
+        color: Color,
+    },
+    /// Line segment
+    Line {
+        a: crate::utils::math::Point,
+        b: crate::utils::math::Point,
+        width: f32,
+        color: Color,
+    },
+    /// Polyline (connected line segments)
+    Polyline {
+        points: Vec<crate::utils::math::Point>,
+        width: f32,
+        color: Color,
+    },
 }
 
 /// Collection of batches for a single frame
@@ -340,6 +387,102 @@ impl Batcher {
         });
     }
 
+    // RFC-R-003: Shape primitive methods (Stage 1 scaffold - no rendering yet)
+
+    /// Add a circle shape primitive
+    ///
+    /// TODO (Stage 2+): Emit SDF geometry for GPU rendering
+    pub fn add_circle(
+        &mut self,
+        center: crate::utils::math::Point,
+        radius: f32,
+        color: Color,
+        z_index: ZIndex,
+    ) {
+        let key = DrawBatchKey::shape(self.current_clip_hash, 0, z_index); // 0 = Circle
+        self.primitives.push(FlatPrimitive {
+            key,
+            data: PrimitiveData::Circle {
+                center,
+                radius,
+                color,
+            },
+            clip_rect: self.current_clip(),
+        });
+    }
+
+    /// Add an ellipse shape primitive
+    ///
+    /// TODO (Stage 2+): Emit SDF geometry for GPU rendering
+    pub fn add_ellipse(
+        &mut self,
+        center: crate::utils::math::Point,
+        radii: crate::utils::math::Point,
+        color: Color,
+        z_index: ZIndex,
+    ) {
+        let key = DrawBatchKey::shape(self.current_clip_hash, 1, z_index); // 1 = Ellipse
+        self.primitives.push(FlatPrimitive {
+            key,
+            data: PrimitiveData::Ellipse {
+                center,
+                radii,
+                color,
+            },
+            clip_rect: self.current_clip(),
+        });
+    }
+
+    /// Add a line segment shape primitive
+    ///
+    /// TODO (Stage 2+): Emit SDF geometry for GPU rendering
+    pub fn add_line(
+        &mut self,
+        a: crate::utils::math::Point,
+        b: crate::utils::math::Point,
+        width: f32,
+        color: Color,
+        z_index: ZIndex,
+    ) {
+        let key = DrawBatchKey::shape(self.current_clip_hash, 2, z_index); // 2 = Line
+        self.primitives.push(FlatPrimitive {
+            key,
+            data: PrimitiveData::Line { a, b, width, color },
+            clip_rect: self.current_clip(),
+        });
+    }
+
+    /// Add a polyline shape primitive
+    ///
+    /// TODO (Stage 2+): Emit SDF geometry for GPU rendering
+    pub fn add_polyline(
+        &mut self,
+        points: Vec<crate::utils::math::Point>,
+        width: f32,
+        color: Color,
+        z_index: ZIndex,
+    ) {
+        let key = DrawBatchKey::shape(self.current_clip_hash, 3, z_index); // 3 = Polyline
+        self.primitives.push(FlatPrimitive {
+            key,
+            data: PrimitiveData::Polyline {
+                points,
+                width,
+                color,
+            },
+            clip_rect: self.current_clip(),
+        });
+    }
+
+    /// Add a generic shape primitive (placeholder for future expansion)
+    ///
+    /// TODO (Stage 2+): This method will be expanded as more shape types are added
+    #[allow(dead_code)]
+    pub fn add_shape(&mut self, _shape_type_id: u8, _z_index: ZIndex) {
+        // TODO: Implement shape-specific handling in Stage 2+
+        // This is a placeholder for the shape pipeline integration
+    }
+
     /// Flatten a scene graph into primitives
     pub fn flatten_scene(&mut self, nodes: &[SceneNode]) {
         for node in nodes {
@@ -394,6 +537,40 @@ impl Batcher {
                 for child in &layer_node.children {
                     self.flatten_node(child);
                 }
+            }
+            // RFC-R-003: Shape primitives (Stage 1 - forward to batcher, no rendering)
+            SceneNode::Circle(circle_node) => {
+                self.add_circle(
+                    circle_node.center,
+                    circle_node.radius,
+                    circle_node.color,
+                    circle_node.z_index,
+                );
+            }
+            SceneNode::Ellipse(ellipse_node) => {
+                self.add_ellipse(
+                    ellipse_node.center,
+                    ellipse_node.radii,
+                    ellipse_node.color,
+                    ellipse_node.z_index,
+                );
+            }
+            SceneNode::Line(line_node) => {
+                self.add_line(
+                    line_node.a,
+                    line_node.b,
+                    line_node.width,
+                    line_node.color,
+                    line_node.z_index,
+                );
+            }
+            SceneNode::Polyline(polyline_node) => {
+                self.add_polyline(
+                    polyline_node.points.clone(),
+                    polyline_node.width,
+                    polyline_node.color,
+                    polyline_node.z_index,
+                );
             }
         }
     }
@@ -525,6 +702,11 @@ fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
         PrimitiveData::RoundedRect { .. } => (4, 6), // Same for now (SDF shader would handle corners)
         PrimitiveData::Text { .. } => (0, 0),        // Text handled separately
         PrimitiveData::Image { .. } => (4, 6),       // Same as rect
+        // RFC-R-003: Shape primitives (Stage 1 - no geometry yet)
+        PrimitiveData::Circle { .. } => (0, 0), // TODO: SDF quad in Stage 2+
+        PrimitiveData::Ellipse { .. } => (0, 0), // TODO: SDF quad in Stage 2+
+        PrimitiveData::Line { .. } => (0, 0),   // TODO: Line geometry in Stage 2+
+        PrimitiveData::Polyline { .. } => (0, 0), // TODO: Polyline geometry in Stage 2+
     }
 }
 
