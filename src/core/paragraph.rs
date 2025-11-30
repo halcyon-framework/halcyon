@@ -231,6 +231,14 @@ impl Paragraph {
             spans: Vec::new(),
         }
     }
+
+    /// Create a paragraph from plain text with uniform styling.
+    ///
+    /// Convenience constructor for TextBlock and similar widgets.
+    pub fn from_plain_text(text: String, size: f32, color: Color) -> Self {
+        let style = TextStyle::default().with_size(size).with_color(color);
+        Self::new(text, style)
+    }
 }
 
 /// A shaped glyph with logical positions.

@@ -238,4 +238,8 @@ impl<B: NativeFontBackend> TextEngine for BackendTextEngine<B> {
         // Push text node to scene builder (same as current implementation)
         builder.push_text(Point::new(x, y), run.text.clone(), run.font_size, color, 0);
     }
+
+    fn shaper(&self) -> Option<&TextShaper> {
+        self.shaper.as_ref().map(|s| s.as_ref())
+    }
 }

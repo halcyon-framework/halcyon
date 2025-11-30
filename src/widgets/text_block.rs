@@ -1,15 +1,20 @@
-// RFC-HAL-025: Multi-line Text Layout - TextBlock Widget
+// RFC-HAL-048: Multi-line Text Layout - TextBlock Widget
+// Migrated from legacy LineBreaker to ParagraphLayoutEngine
 
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::Constraints;
+use crate::core::paragraph::{LayoutParams, Line, Paragraph, ParagraphLayoutEngine, TextAlign};
 use crate::core::scene::Color;
-use crate::core::text_linebreaker::{LineBreaker, LineModel, TextAlign};
 use crate::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
+use std::borrow::Cow;
 
-/// Multi-line text widget with wrapping and alignment
+/// Multi-line text widget with wrapping and alignment.
+///
+/// Uses RFC-048 ParagraphLayoutEngine for line breaking and layout,
+/// while rendering through TextEngine for renderer compatibility.
 pub struct TextBlock {
     id: WidgetId,
     text: String,
@@ -17,8 +22,8 @@ pub struct TextBlock {
     color: Color,
     align: TextAlign,
     wrap: bool,
-    // Internal cache
-    lines: Vec<LineModel>,
+    // Internal cache (RFC-048: uses paragraph::Line instead of LineModel)
+    lines: Vec<Line>,
     cached_width: f32,
     cached_size: Size,
 }
@@ -89,6 +94,38 @@ impl TextBlock {
         self.lines.clear();
         self.cached_size = Size::zero();
     }
+
+    /// Extract the text substring for a given line.
+    ///
+    /// RFC-048: Uses the merged span ranges from all runs in the line.
+    /// Handles non-contiguous ranges by collecting and sorting.
+    fn extract_line_text<'a>(&'a self, line: &Line) -> Option<Cow<'a, str>> {
+        if line.runs.is_empty() {
+            return Some(Cow::Borrowed(""));
+        }
+
+        // Collect all ranges from runs
+        let mut ranges: Vec<_> = line.runs.iter().map(|run| run.range.clone()).collect();
+
+        // Sort by start index
+        ranges.sort_by_key(|r| r.start);
+
+        // If single contiguous range, return borrowed slice
+        if ranges.len() == 1 {
+            let r = &ranges[0];
+            return self.text.get(r.clone()).map(Cow::Borrowed);
+        }
+
+        // Multiple ranges: concatenate into owned string
+        let mut out = String::new();
+        for r in ranges {
+            if let Some(slice) = self.text.get(r.clone()) {
+                out.push_str(slice);
+            }
+        }
+
+        Some(Cow::Owned(out))
+    }
 }
 
 impl Widget for TextBlock {
@@ -102,16 +139,43 @@ impl Widget for TextBlock {
 
         // Detect cache invalidation: width changed OR cache empty
         if self.cached_width != max_width || self.lines.is_empty() {
-            // Re-run line breaking
-            self.lines = LineBreaker::break_lines(
-                &self.text,
-                if self.wrap { max_width } else { f32::INFINITY },
-                self.font_size,
-                cx.text_engine,
-            );
+            // Determine effective width for line breaking
+            let effective_width = if self.wrap {
+                if max_width.is_finite() {
+                    max_width
+                } else {
+                    // "wrap with infinite max" is nonsense: treat as no-wrap
+                    f32::INFINITY
+                }
+            } else {
+                f32::INFINITY
+            };
 
-            // Compute total height from real line metrics
-            let total_height: f32 = self.lines.iter().map(|l| l.line_height).sum();
+            // Get default metrics from text engine for empty lines
+            let default_metrics = cx.text_engine.metrics("", self.font_size);
+
+            // Build layout parameters
+            let params = LayoutParams {
+                max_width: effective_width,
+                scale: 1.0, // UI thread operates in logical space
+                default_metrics,
+            };
+
+            // Build paragraph with uniform styling
+            let paragraph =
+                Paragraph::from_plain_text(self.text.clone(), self.font_size, self.color);
+
+            // Use ParagraphLayoutEngine with the TextEngine's shaper
+            self.lines = if let Some(shaper) = cx.text_engine.shaper() {
+                ParagraphLayoutEngine::layout(&paragraph, shaper, &params)
+            } else {
+                // TODO: TextEngine without shaper - fallback to empty line
+                // This should not happen with FontManagerTextEngine
+                vec![Line::empty(default_metrics)]
+            };
+
+            // Compute total height from paragraph line metrics
+            let total_height: f32 = self.lines.iter().map(|l| l.height).sum();
 
             self.cached_width = max_width;
             self.cached_size = Size::new(max_width, total_height);
@@ -125,22 +189,24 @@ impl Widget for TextBlock {
         let mut cumulative_y = 0.0_f32;
 
         for line in &self.lines {
-            // Compute x offset based on alignment using rect.width only
-            let x_offset = match self.align {
-                TextAlign::Left => 0.0,
-                TextAlign::Center => (container_width - line.width) * 0.5,
-                TextAlign::Right => container_width - line.width,
-            };
+            // Compute x offset based on alignment
+            let x_offset = self.align.offset(line.width, container_width);
 
             let line_x = rect.x + x_offset;
-            // Let renderer handle all Y snapping
             let line_y = rect.y + cumulative_y;
 
-            // Draw the cached shaped run
-            ctx.text_engine
-                .draw(&line.run, line_x, line_y, self.color, ctx.scene);
+            // Extract text range from line's runs and draw via TextEngine
+            // RFC-048: We use TextEngine::shape()+draw() for renderer compatibility,
+            // accepting redundant shaping for architectural integrity.
+            if let Some(line_text) = self.extract_line_text(line) {
+                if !line_text.is_empty() {
+                    let run = ctx.text_engine.shape(&line_text, self.font_size);
+                    ctx.text_engine
+                        .draw(&run, line_x, line_y, self.color, ctx.scene);
+                }
+            }
 
-            cumulative_y += line.line_height;
+            cumulative_y += line.height;
             cumulative_y = cumulative_y.round(); // prevents non-linear accumulation (arc drift)
         }
     }

@@ -1,4 +1,5 @@
 use crate::core::scene::{Color, SceneBuilder};
+use crate::core::text_shaper::TextShaper;
 
 /// A single shaped glyph with position information
 #[derive(Debug, Clone)]
@@ -56,4 +57,12 @@ pub trait TextEngine {
     /// x, y specify the top-left origin position (not baseline).
     /// Baseline-origin semantics will be introduced in the typography overhaul.
     fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, builder: &mut SceneBuilder);
+
+    /// Optional access to the underlying TextShaper implementation.
+    ///
+    /// Default is None. Engines that own a shaper (like FontManagerTextEngine)
+    /// override this to expose their shaper for paragraph layout.
+    fn shaper(&self) -> Option<&TextShaper> {
+        None
+    }
 }

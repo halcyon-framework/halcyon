@@ -331,6 +331,10 @@ impl TextEngine for FontManagerTextEngine {
     fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, builder: &mut SceneBuilder) {
         builder.push_text(Point::new(x, y), run.text.clone(), run.font_size, color, 0);
     }
+
+    fn shaper(&self) -> Option<&TextShaper> {
+        Some(&self.shaper)
+    }
 }
 
 #[cfg(test)]
