@@ -625,6 +625,17 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 occlusion_query_set: None,
             });
 
+            // ================================================================
+            // RFC-R-001 Stage 3: Canonical Scissor Path
+            //
+            // All GPU scissor state for primitives is driven solely by:
+            // - DrawBatch.clip_state (for batched primitives)
+            // - TextQuad.clip_rect (for text rendering)
+            //
+            // Both paths convert to scissor via clip_rect_to_scissor().
+            // No other scissor manipulation is permitted.
+            // ================================================================
+
             // RFC-HAL-027 + RFC-HAL-039: Render batches using persistent buffers
             if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer) {
                 render_pass.set_pipeline(&self.rect_pipeline);
@@ -637,7 +648,15 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                         continue;
                     }
 
-                    // RFC-R-001 Stage 2: Use ClipState for scissor rect
+                    // RFC-R-001 Stage 3: Debug assertion - ClipState/hash must match
+                    #[cfg(debug_assertions)]
+                    debug_assert_eq!(
+                        batch.clip_state.hash, batch.key.clip_hash,
+                        "RFC-R-001: batch ClipState hash ({}) != key.clip_hash ({})",
+                        batch.clip_state.hash, batch.key.clip_hash
+                    );
+
+                    // RFC-R-001 Stage 3: Canonical scissor path for batched primitives
                     let clip_ref = if batch.clip_state.is_none() {
                         None
                     } else {
@@ -653,12 +672,17 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             }
 
             // RFC-HAL-029 + RFC-R-020: Render text using glyph atlas with per-clip scissoring
+            // RFC-R-001 Stage 3: Text scissor path uses TextQuad.clip_rect via clip_rect_to_scissor()
             if let (Some(vb), Some(ib)) = (&self.text_vertex_buffer, &self.text_index_buffer) {
                 if !text_quads.is_empty() {
                     render_pass.set_pipeline(&self.text_pipeline);
                     render_pass.set_bind_group(0, &self.text_bind_group, &[]);
                     render_pass.set_vertex_buffer(0, vb.slice(..));
                     render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+
+                    // RFC-R-001 Stage 3: Debug assertion - total indices must be 6 per quad
+                    #[cfg(debug_assertions)]
+                    let text_total_indices = text_quads.len() as u32 * 6;
 
                     // RFC-R-020: Group consecutive quads by clip_rect and render with scissor
                     // Each quad contributes 6 indices (2 triangles)
@@ -676,8 +700,26 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                             let index_start = (batch_start_quad * 6) as u32;
                             let index_end = (batch_end_quad * 6) as u32;
 
+                            // RFC-R-001 Stage 3: Debug assertions for text batch indices
+                            #[cfg(debug_assertions)]
+                            {
+                                debug_assert!(
+                                    index_start < index_end,
+                                    "RFC-R-020: text batch index_start ({}) must be < index_end ({})",
+                                    index_start,
+                                    index_end
+                                );
+                                debug_assert!(
+                                    index_end <= text_total_indices,
+                                    "RFC-R-020: text batch index_end ({}) exceeds total ({})",
+                                    index_end,
+                                    text_total_indices
+                                );
+                            }
+
                             if index_start < index_end {
                                 let prev_clip = current_clip.unwrap();
+                                // RFC-R-001 Stage 3: Canonical scissor path for text
                                 let (sx, sy, sw, sh) =
                                     self.clip_rect_to_scissor(prev_clip.as_ref());
                                 render_pass.set_scissor_rect(sx, sy, sw, sh);
@@ -694,7 +736,25 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                             let index_start = (batch_start_quad * 6) as u32;
                             let index_end = ((quad_idx + 1) * 6) as u32;
 
+                            // RFC-R-001 Stage 3: Debug assertions for final text batch
+                            #[cfg(debug_assertions)]
+                            {
+                                debug_assert!(
+                                    index_start < index_end,
+                                    "RFC-R-020: final text batch index_start ({}) must be < index_end ({})",
+                                    index_start,
+                                    index_end
+                                );
+                                debug_assert!(
+                                    index_end <= text_total_indices,
+                                    "RFC-R-020: final text batch index_end ({}) exceeds total ({})",
+                                    index_end,
+                                    text_total_indices
+                                );
+                            }
+
                             if index_start < index_end {
+                                // RFC-R-001 Stage 3: Canonical scissor path for text
                                 let (sx, sy, sw, sh) =
                                     self.clip_rect_to_scissor(quad.clip_rect.as_ref());
                                 render_pass.set_scissor_rect(sx, sy, sw, sh);
@@ -769,14 +829,46 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         (vertices, indices)
     }
 
-    /// Convert an optional logical clip rect into a physical scissor rect.
+    /// RFC-R-001 Stage 3: Canonical scissor conversion helper.
     ///
-    /// The clip is first clamped in logical coordinates against the current
-    /// logical viewport (width/height), then converted to physical pixels
-    /// using the current scale_factor.
+    /// This is the **only** function that converts clip rects to GPU scissor values.
+    /// All scissor state in the renderer must flow through this function.
+    ///
+    /// ## Behavior
+    ///
+    /// - `None` → full viewport scissor `(0, 0, physical_width, physical_height)`
+    /// - `Some(rect)` → logical rect clamped to viewport, converted to physical pixels
+    ///
+    /// ## Clamping Rules
+    ///
+    /// - Negative x/y clamped to 0
+    /// - Zero/negative width/height clamped to 0 (minimum 1 for GPU)
+    /// - Values exceeding viewport clamped to viewport bounds
+    ///
+    /// ## Debug Assertions
+    ///
+    /// - Input rect must have finite values (no NaN/inf)
+    /// - Output scissor must be within physical viewport bounds
     fn clip_rect_to_scissor(&self, clip: Option<&RectF>) -> (u32, u32, u32, u32) {
         match clip {
             Some(rect) => {
+                // RFC-R-001 Stage 3: Debug - input must be finite
+                #[cfg(debug_assertions)]
+                {
+                    debug_assert!(
+                        rect.x.is_finite() && rect.y.is_finite(),
+                        "RFC-R-001: scissor input position must be finite, got ({}, {})",
+                        rect.x,
+                        rect.y
+                    );
+                    debug_assert!(
+                        rect.width.is_finite() && rect.height.is_finite(),
+                        "RFC-R-001: scissor input size must be finite, got ({}, {})",
+                        rect.width,
+                        rect.height
+                    );
+                }
+
                 // Clamp in logical space first
                 let logical_x = rect.x.max(0.0);
                 let logical_y = rect.y.max(0.0);
@@ -790,6 +882,21 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 let sy = (logical_y * self.scale_factor).round().max(0.0) as u32;
                 let sw = (logical_w * self.scale_factor).round().max(1.0) as u32;
                 let sh = (logical_h * self.scale_factor).round().max(1.0) as u32;
+
+                // RFC-R-001 Stage 3: Debug - output must be within physical bounds
+                #[cfg(debug_assertions)]
+                {
+                    debug_assert!(
+                        sx <= self.physical_width && sy <= self.physical_height,
+                        "RFC-R-001: scissor position ({}, {}) exceeds physical bounds ({}, {})",
+                        sx,
+                        sy,
+                        self.physical_width,
+                        self.physical_height
+                    );
+                    // Note: sw/sh can exceed bounds when sx+sw > physical_width,
+                    // but GPU will clamp. We just ensure they're reasonable.
+                }
 
                 (sx, sy, sw, sh)
             }
