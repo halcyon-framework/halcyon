@@ -1,5 +1,6 @@
 //! RFC-HAL-027: Scene Graph Batching & Draw-Call Minimization
 //! RFC-R-001: Clip Stack Rework (Stages 1-4 Complete)
+//! RFC-R-002: Z-Index & Ordering Determinism (Stage 1)
 //!
 //! This module provides deterministic batching of scene graph primitives to minimize
 //! GPU draw calls while maintaining correct Z-order and clip semantics.
@@ -21,6 +22,15 @@
 //! - **Stage 2**: FlatPrimitive/DrawBatch use ClipState as single source of truth
 //! - **Stage 3**: Canonical scissor path in renderer with debug invariants
 //! - **Stage 4**: Final cleanup - no legacy clip_rect fields remain in batch/primitive types
+//!
+//! ## RFC-R-002: Z-Index & Ordering Determinism
+//!
+//! Ensures fully deterministic draw ordering for all primitives:
+//!
+//! - Each primitive gets a monotonically increasing `order_key` at insertion time
+//! - OrderKey is NOT part of DrawBatchKey (only used for intra-batch sorting)
+//! - Primitives are sorted by `(z_layer ASC, order_key ASC)` before batching
+//! - This guarantees identical output regardless of scene graph traversal order
 
 use crate::core::scene::{Color, SceneNode, ZIndex};
 use crate::utils::math::RectF;
@@ -236,6 +246,8 @@ impl DrawBatch {
 ///
 /// RFC-R-001 Stage 2: Each primitive carries a ClipState snapshot captured
 /// at insertion time. This ensures clip_state.hash == key.clip_hash.
+///
+/// RFC-R-002: Each primitive has an order_key for deterministic intra-batch sorting.
 #[derive(Debug, Clone)]
 pub struct FlatPrimitive {
     /// Batch key for this primitive
@@ -245,6 +257,10 @@ pub struct FlatPrimitive {
     /// RFC-R-001 Stage 2: ClipState snapshot at primitive insertion time.
     /// Invariant: clip_state.hash == key.clip_hash
     pub clip_state: ClipState,
+    /// RFC-R-002: Monotonically increasing insertion order key.
+    /// Used for deterministic ordering within batches.
+    /// NOT part of DrawBatchKey - only used for intra-batch sorting.
+    pub order_key: u32,
 }
 
 /// Primitive vertex/index data
@@ -336,6 +352,9 @@ impl FrameBatches {
 /// RFC-R-001: The batcher maintains a unified clip stack that tracks the effective
 /// clipping region during scene graph traversal. All primitives receive consistent
 /// clip state through ClipState snapshots.
+///
+/// RFC-R-002: The batcher assigns monotonically increasing order_key values to
+/// primitives at insertion time, enabling deterministic intra-batch sorting.
 pub struct Batcher {
     /// Flattened primitives collected during scene traversal
     primitives: Vec<FlatPrimitive>,
@@ -347,6 +366,9 @@ pub struct Batcher {
     current_clip_state: ClipState,
     /// Next batch ID
     next_batch_id: u32,
+    /// RFC-R-002: Next order key to assign to primitives.
+    /// Incremented after each primitive insertion.
+    next_order_key: u32,
 }
 
 impl Batcher {
@@ -356,6 +378,7 @@ impl Batcher {
             clip_stack: Vec::new(),
             current_clip_state: ClipState::none(),
             next_batch_id: 0,
+            next_order_key: 0,
         }
     }
 
@@ -365,6 +388,7 @@ impl Batcher {
         self.clip_stack.clear();
         self.current_clip_state = ClipState::none();
         self.next_batch_id = 0;
+        self.next_order_key = 0;
     }
 
     /// RFC-R-001: Push a clip region onto the stack.
@@ -444,6 +468,13 @@ impl Batcher {
         self.current_clip_state.hash
     }
 
+    /// RFC-R-002: Get the next order key and increment the counter.
+    fn next_order_key(&mut self) -> u32 {
+        let key = self.next_order_key;
+        self.next_order_key += 1;
+        key
+    }
+
     /// RFC-R-001: Update the clip state from the current stack.
     ///
     /// Hash computation is deterministic:
@@ -477,19 +508,23 @@ impl Batcher {
     /// Add a rectangle primitive
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
+    /// RFC-R-002: Assigns monotonically increasing order_key.
     pub fn add_rect(&mut self, rect: RectF, color: Color, z_index: ZIndex) {
         let clip_state = self.clip_state();
         let key = DrawBatchKey::rect(clip_state.hash, z_index);
+        let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Rect { rect, color },
             clip_state,
+            order_key,
         });
     }
 
     /// Add a border rectangle primitive
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
+    /// RFC-R-002: Assigns monotonically increasing order_key.
     pub fn add_border_rect(
         &mut self,
         rect: RectF,
@@ -500,6 +535,7 @@ impl Batcher {
     ) {
         let clip_state = self.clip_state();
         let key = DrawBatchKey::rect(clip_state.hash, z_index);
+        let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::BorderRect {
@@ -509,15 +545,18 @@ impl Batcher {
                 border_width,
             },
             clip_state,
+            order_key,
         });
     }
 
     /// Add a rounded rectangle primitive
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
+    /// RFC-R-002: Assigns monotonically increasing order_key.
     pub fn add_rounded_rect(&mut self, rect: RectF, color: Color, radius: f32, z_index: ZIndex) {
         let clip_state = self.clip_state();
         let key = DrawBatchKey::rect(clip_state.hash, z_index);
+        let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::RoundedRect {
@@ -526,12 +565,14 @@ impl Batcher {
                 radius,
             },
             clip_state,
+            order_key,
         });
     }
 
     /// Add a text primitive (placeholder - actual text rendering via glyphon)
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
+    /// RFC-R-002: Assigns monotonically increasing order_key.
     pub fn add_text(
         &mut self,
         position: crate::utils::math::Point,
@@ -543,6 +584,7 @@ impl Batcher {
         // Text uses a fixed texture_id of 0 for now (glyph atlas)
         let clip_state = self.clip_state();
         let key = DrawBatchKey::text(clip_state.hash, 0, z_index);
+        let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Text {
@@ -552,19 +594,23 @@ impl Batcher {
                 color,
             },
             clip_state,
+            order_key,
         });
     }
 
     /// Add an image primitive
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
+    /// RFC-R-002: Assigns monotonically increasing order_key.
     pub fn add_image(&mut self, rect: RectF, texture_id: u64, z_index: ZIndex) {
         let clip_state = self.clip_state();
         let key = DrawBatchKey::image(clip_state.hash, texture_id, z_index);
+        let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Image { rect, texture_id },
             clip_state,
+            order_key,
         });
     }
 
@@ -573,6 +619,7 @@ impl Batcher {
     /// Add a circle shape primitive
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
+    /// RFC-R-002: Assigns monotonically increasing order_key.
     /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
     pub fn add_circle(
         &mut self,
@@ -583,6 +630,7 @@ impl Batcher {
     ) {
         let clip_state = self.clip_state();
         let key = DrawBatchKey::shape(clip_state.hash, 0, z_index); // 0 = Circle
+        let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Circle {
@@ -591,12 +639,14 @@ impl Batcher {
                 color,
             },
             clip_state,
+            order_key,
         });
     }
 
     /// Add an ellipse shape primitive
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
+    /// RFC-R-002: Assigns monotonically increasing order_key.
     /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
     pub fn add_ellipse(
         &mut self,
@@ -607,6 +657,7 @@ impl Batcher {
     ) {
         let clip_state = self.clip_state();
         let key = DrawBatchKey::shape(clip_state.hash, 1, z_index); // 1 = Ellipse
+        let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Ellipse {
@@ -615,12 +666,14 @@ impl Batcher {
                 color,
             },
             clip_state,
+            order_key,
         });
     }
 
     /// Add a line segment shape primitive
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
+    /// RFC-R-002: Assigns monotonically increasing order_key.
     /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
     pub fn add_line(
         &mut self,
@@ -632,16 +685,19 @@ impl Batcher {
     ) {
         let clip_state = self.clip_state();
         let key = DrawBatchKey::shape(clip_state.hash, 2, z_index); // 2 = Line
+        let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Line { a, b, width, color },
             clip_state,
+            order_key,
         });
     }
 
     /// Add a polyline shape primitive
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
+    /// RFC-R-002: Assigns monotonically increasing order_key.
     /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
     pub fn add_polyline(
         &mut self,
@@ -652,6 +708,7 @@ impl Batcher {
     ) {
         let clip_state = self.clip_state();
         let key = DrawBatchKey::shape(clip_state.hash, 3, z_index); // 3 = Polyline
+        let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Polyline {
@@ -660,6 +717,7 @@ impl Batcher {
                 color,
             },
             clip_state,
+            order_key,
         });
     }
 
@@ -766,14 +824,25 @@ impl Batcher {
 
     /// Build batches from accumulated primitives
     ///
-    /// Algorithm:
-    /// 1. Iterate primitives in order (preserving Z-order from tree traversal)
-    /// 2. Start a new batch when key changes
-    /// 3. Merge consecutive compatible primitives
+    /// Algorithm (RFC-R-002 updated):
+    /// 1. Sort primitives by (z_layer ASC, order_key ASC) for deterministic ordering
+    /// 2. Iterate sorted primitives
+    /// 3. Start a new batch when key changes
+    /// 4. Merge consecutive compatible primitives
     pub fn build_batches(&mut self) -> FrameBatches {
         if self.primitives.is_empty() {
             return FrameBatches::new();
         }
+
+        // RFC-R-002: Sort primitives by (z_layer ASC, order_key ASC)
+        // This ensures deterministic draw order regardless of scene graph traversal order.
+        // z_layer is the primary sort key (from DrawBatchKey), order_key is the tiebreaker.
+        self.primitives.sort_by(|a, b| {
+            a.key
+                .z_layer
+                .cmp(&b.key.z_layer)
+                .then_with(|| a.order_key.cmp(&b.order_key))
+        });
 
         let mut frame = FrameBatches::new();
         let mut current_batch: Option<BatchBuilder> = None;
@@ -994,8 +1063,14 @@ mod tests {
 
         let batches = batcher.build_batches();
 
-        // Should be 3 batches due to z-index changes
-        assert_eq!(batches.batch_count(), 3);
+        // RFC-R-002: After sorting by (z_layer, order_key), primitives with same z are coalesced.
+        // Before: 3 batches (z=0, z=1, z=0 - separate due to interleaving)
+        // After:  2 batches (z=0 x2 coalesced, z=1)
+        assert_eq!(batches.batch_count(), 2);
+
+        // Verify batch z-layer ordering
+        assert_eq!(batches.batches[0].key.z_layer, 0);
+        assert_eq!(batches.batches[1].key.z_layer, 1);
     }
 
     // ========================================================================
@@ -1305,5 +1380,101 @@ mod tests {
                 );
             }
         }
+    }
+
+    // ========================================================================
+    // RFC-R-002: Z-Index & Ordering Determinism Tests
+    // ========================================================================
+
+    #[test]
+    fn test_rfc_r002_same_z_preserves_insertion_order() {
+        // RFC-R-002: Identical primitives with same Z should preserve insertion order
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Add 5 rects with same Z, same clip - should be batched together
+        // After sorting, order_key should determine order (which equals insertion order)
+        batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+        batcher.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+        batcher.add_rect(RectF::new(20.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+        batcher.add_rect(RectF::new(30.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+        batcher.add_rect(RectF::new(40.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+
+        // Verify order_keys are monotonically increasing
+        let primitives = batcher.primitives();
+        assert_eq!(primitives.len(), 5);
+        for i in 0..primitives.len() {
+            assert_eq!(
+                primitives[i].order_key, i as u32,
+                "RFC-R-002: order_key should equal insertion index"
+            );
+        }
+
+        // Build batches - sorting should preserve order since all have same z_layer
+        let frame_batches = batcher.build_batches();
+
+        // Should all be in one batch
+        assert_eq!(frame_batches.batch_count(), 1);
+        assert_eq!(frame_batches.total_vertices, 20); // 5 rects * 4 vertices
+
+        // Verify primitives are still in insertion order after sort
+        let primitives_after = batcher.primitives();
+        for i in 0..primitives_after.len() {
+            assert_eq!(
+                primitives_after[i].order_key, i as u32,
+                "RFC-R-002: primitives should preserve insertion order after sort (same z_layer)"
+            );
+        }
+    }
+
+    #[test]
+    fn test_rfc_r002_different_z_sorted_before_order_key() {
+        // RFC-R-002: Primitives with different Z must be sorted by Z first, then order_key
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Add primitives in non-Z-order: z=2, z=0, z=1, z=0, z=2
+        // Insertion order: 0, 1, 2, 3, 4
+        batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 2); // order_key=0, z=2
+        batcher.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0); // order_key=1, z=0
+        batcher.add_rect(RectF::new(20.0, 0.0, 10.0, 10.0), Color::WHITE, 1); // order_key=2, z=1
+        batcher.add_rect(RectF::new(30.0, 0.0, 10.0, 10.0), Color::WHITE, 0); // order_key=3, z=0
+        batcher.add_rect(RectF::new(40.0, 0.0, 10.0, 10.0), Color::WHITE, 2); // order_key=4, z=2
+
+        // Build batches - this sorts by (z_layer, order_key)
+        let frame_batches = batcher.build_batches();
+
+        // After sort: z=0 (order 1,3), z=1 (order 2), z=2 (order 0,4)
+        // Should produce 3 batches (one per z-layer)
+        assert_eq!(
+            frame_batches.batch_count(),
+            3,
+            "RFC-R-002: should have 3 batches (one per z-layer)"
+        );
+
+        // Verify primitives are sorted by (z_layer, order_key)
+        let primitives = batcher.primitives();
+        assert_eq!(primitives.len(), 5);
+
+        // Expected order after sort: z=0/ok=1, z=0/ok=3, z=1/ok=2, z=2/ok=0, z=2/ok=4
+        let expected_order = [(0, 1), (0, 3), (1, 2), (2, 0), (2, 4)]; // (z_layer, order_key)
+
+        for (i, (expected_z, expected_ok)) in expected_order.iter().enumerate() {
+            assert_eq!(
+                primitives[i].key.z_layer, *expected_z,
+                "RFC-R-002: primitive {} should have z_layer={}, got {}",
+                i, expected_z, primitives[i].key.z_layer
+            );
+            assert_eq!(
+                primitives[i].order_key, *expected_ok,
+                "RFC-R-002: primitive {} should have order_key={}, got {}",
+                i, expected_ok, primitives[i].order_key
+            );
+        }
+
+        // Verify batches are in z-order
+        assert_eq!(frame_batches.batches[0].key.z_layer, 0);
+        assert_eq!(frame_batches.batches[1].key.z_layer, 1);
+        assert_eq!(frame_batches.batches[2].key.z_layer, 2);
     }
 }
