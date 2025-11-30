@@ -1,8 +1,17 @@
-# RFC-HAL-050: HarfBuzz Integration & Complex Shaping
+**STATUS: SUPERSEDED**
+
+This RFC originally described a planned HarfBuzz (C API) integration.
+Halcyon uses **rustybuzz** instead.
+The authoritative shaping model is documented in **RFC-HAL-065**.
+This RFC remains as high-level architecture and historical context.
+
+---
+
+# RFC-HAL-050: Unified Text Shaping Architecture
 
 Bidirectional Text, Ligatures, Clusters, Scripts, Emoji, OpenType Features
 
-Status: Draft
+Status: Superseded by RFC-HAL-065
 Author: Daedalus
 Depends on:
 
@@ -10,17 +19,18 @@ Depends on:
 * **RFC-HAL-048** (Paragraph & Text Layout Engine)
 * **RFC-HAL-049** (Font Collections & Fallback Rules)
 * **RFC-HAL-006** (Text & Font System)
+* **RFC-HAL-051** (Font Loading & Runtime Font Injection)
+* **RFC-HAL-065** (Complex Text Shaping — rustybuzz)
 
-Planned follow-ups:
+Related:
 
-* RFC-HAL-051 (Font Loading & Runtime Font Injection)
 * RFC-HAL-052 (Interactive Text Editing Model: Cursor, Selection, Graphemes)
 
 ---
 
 ## 1. Summary
 
-This RFC introduces **HarfBuzz** as Halcyon’s authoritative shaping engine for all complex-script and OpenType-dependent text.
+This RFC defines Halcyon's **unified shaping architecture** for all complex-script and OpenType-dependent text.
 
 DirectWrite and CoreText provide shaping for Latin texts, but:
 
@@ -34,15 +44,15 @@ DirectWrite and CoreText provide shaping for Latin texts, but:
     * advanced OpenType features (liga, calt, kern, rlig, etc.)
     * emoji composition (ZWJ sequences)
 
-This RFC defines:
+This RFC establishes:
 
-* A unified **HarfBuzz-based shaping path** for all backends
+* A unified **rustybuzz-based shaping path** for all backends
 * Backend-specific glyph rasterization only
 * A platform-agnostic cluster/glyph pipeline
-* Bidirectional analysis (Unicode TR #9 compliant)
+* Bidirectional text direction handling
 * A final shaping contract for ParagraphEngine
 
-HarfBuzz becomes the **single source of truth** for shaping, even if the rasterizer is DirectWrite/CoreText/FreeType.
+**TextShaper** (using rustybuzz) is the **single source of truth** for shaping, even if the rasterizer is DirectWrite/CoreText/FreeType.
 
 ---
 
@@ -52,7 +62,6 @@ Native APIs differ in too many ways:
 
 * DirectWrite: good Latin support, limited OT feature control.
 * CoreText: inconsistent ligature behavior across macOS versions.
-* FreeType: requires HarfBuzz for shaping already.
 * Emoji composition rules vary by OS version.
 
 Without a unifying shaping engine:
@@ -62,7 +71,12 @@ Without a unifying shaping engine:
 * Fallback fonts intermixed with primary fonts produce unpredictable glyph mapping.
 * Cursor navigation (RFC-052) becomes unimplementable.
 
-HarfBuzz solves all of this.
+rustybuzz (pure Rust HarfBuzz port) solves all of this:
+
+* No C dependencies
+* No platform-specific bindings
+* WASM-compatible
+* Byte-for-byte identical shaping to HarfBuzz
 
 ---
 
@@ -70,15 +84,14 @@ HarfBuzz solves all of this.
 
 ### 3.1 Functional requirements
 
-* R1: All text shaping must go through HarfBuzz regardless of platform.
+* R1: All text shaping must go through TextShaper (rustybuzz) regardless of platform.
 * R2: Native backends are only responsible for:
 
-    * providing font metrics
-    * providing glyph rasterization
-    * exposing native font tables (CMAP / GSUB / GPOS / NAME) to HarfBuzz
+    * providing font metrics (from LoadedFontFace)
+    * providing glyph rasterization (via platform_handle)
 * R3: Shaping must support:
 
-    * Unicode bidi rules
+    * Unicode bidi rules (direction detection)
     * combining marks
     * ligatures
     * contextual alternates
@@ -88,8 +101,8 @@ HarfBuzz solves all of this.
 * R4: Shaping must produce:
 
     * glyph clusters
-    * logical advances
     * physical advances
+    * physical offsets
     * glyph IDs consistent with rasterizer backend
 
 ### 3.2 Cluster invariants
@@ -99,107 +112,110 @@ HarfBuzz solves all of this.
     * line breaking
     * cursor movement
     * selection expansion
-* I2: HarfBuzz cluster boundaries are authoritative.
+* I2: rustybuzz cluster boundaries are authoritative.
 * I3: No backend may split or alter clusters.
 
 ### 3.3 Backend invariants
 
-* B1: Glyph indices produced by HarfBuzz must correspond to glyph indices expected by backend rasterizer.
+* B1: Glyph indices produced by TextShaper must correspond to glyph indices expected by backend rasterizer.
 * B2: Font fallback must occur before shaping (RFC-049).
-* B3: Metrics must be consistently translated from backend units → logical→physical.
+* B3: Metrics must be consistently translated from design units → physical pixels.
+
+### 3.4 Font data invariant
+
+* F1: The same font bytes (`Arc<Vec<u8>>`) must be used by:
+
+    * TextShaper (rustybuzz::Face)
+    * Platform rasterizer (PlatformFontHandle)
+* F2: FontManager (RFC-051) is the sole source of font data.
 
 ---
 
-## 4. HarfBuzz Integration Model
+## 4. Shaping Integration Model
 
-All platforms will use:
+All platforms use:
 
 ```
-Paragraph → Runs → HB_Buffer → HB_Shape → HB_GlyphPositions → ShapedGlyphs
+Paragraph → Runs → TextShaper → Vec<ShapedCluster>
 ```
 
-### 4.1 HarfBuzz setup per font
+### 4.1 TextShaper setup
 
-Each resolved font face (from RFC-049) provides:
+Each LoadedFontFace (from RFC-051) provides:
 
-* Native font tables:
+* `data: Arc<Vec<u8>>` — raw font bytes
+* `units_per_em: u16` — font design units
+* `shaper: Arc<TextShaper>` — pre-constructed rustybuzz shaper
 
-    * `hb_face_t*` constructed from:
+TextShaper internally holds:
 
-        * DirectWrite: via IDWriteFontFace::TryGetFontTable
-        * CoreText: via CTFontCopyTable
-        * FreeType: via FT_Face directly
-* `hb_font_t*` constructed with:
-
-    * Scale = `font_size * scale`
-    * Units-per-EM from native metrics
-    * Custom callback for glyph metrics:
-
-        * Advance width
-        * Vertical metrics (ignored for now)
-        * Kerning
+* `rustybuzz::Face<'static>` — constructed from font bytes
+* `units_per_em` — for coordinate scaling
 
 ### 4.2 Per-run workflow
 
-Given (span_text, ResolvedFontFace):
+Given (span_text, LoadedFontFace):
 
-1. Create HarfBuzz buffer:
+1. Get TextShaper from LoadedFontFace
 
-   ```
-   hb_buffer_create()
-   hb_buffer_add_utf8(text)
-   ```
+2. Build rustybuzz buffer:
 
-2. Set segmentation properties:
-
-    * script
-    * language
-    * direction (after bidi resolution)
-
-3. Apply features:
-
-    * default features: `liga, clig, calt, kern`
-    * user features (future RFC)
-
-4. Shape:
-
-   ```
-   hb_shape(hb_font, hb_buffer, features)
+   ```rust
+   let mut buffer = UnicodeBuffer::new();
+   buffer.set_direction(direction);
+   buffer.push_str(text);
    ```
 
-5. Extract:
+3. Shape:
 
-    * glyph indices
-    * cluster boundaries
-    * x_advance / x_offset
-    * logical cluster-length
+   ```rust
+   let glyph_buffer = rustybuzz::shape(&face, &[], buffer);
+   ```
 
-6. Convert HarfBuzz glyphs → Halcyon `ShapedGlyph`
+4. Extract and scale:
+
+   ```rust
+   let scale = (font_size * device_scale) / units_per_em;
+   for (info, pos) in glyph_buffer.glyph_infos().zip(glyph_positions()) {
+       // info.glyph_id, info.cluster
+       // pos.x_advance * scale, pos.x_offset * scale
+   }
+   ```
+
+5. Produce `Vec<ShapedCluster>`
+
+See RFC-HAL-065 §4 for canonical API documentation.
 
 ---
 
-## 5. Bidi Algorithm (Unicode TR #9)
+## 5. Direction Handling
 
-### 5.1 Paragraph-level bidi resolve
+### 5.1 Current implementation
 
-Each paragraph must run bidi resolve on raw text:
+Direction is detected via first-strong-character heuristic:
 
-```
-embedding_levels = resolve_bidi_levels(text)
-runs = produce_bidi_runs(text, levels)
-```
+* Arabic (U+0600–U+06FF, etc.) → RTL
+* Hebrew (U+0590–U+05FF) → RTL
+* Latin, Cyrillic, Greek → LTR
+* Default → LTR
 
-### 5.2 Reordering runs
+This is implemented in `TextDirection::detect()` (`text_shaper.rs`).
 
-Runs are fed to HarfBuzz with:
+### 5.2 Future work: Full Unicode TR #9
 
-* direction = LTR or RTL depending on run
-* visual-order output is provided directly by HarfBuzz
+Full bidirectional algorithm (UAX #9) is not yet implemented:
 
-ParagraphEngine then:
+* Embedding levels
+* Explicit directional overrides (LRO, RLO, etc.)
+* Paragraph-level bidi resolution
+* Visual reordering of runs
 
-* stores each bidi-run output in visual order
-* line breaking uses visual clusters
+When implemented, ParagraphEngine will:
+
+* Resolve embedding levels per paragraph
+* Split text into bidi runs
+* Shape each run with correct direction
+* Reorder runs for visual display
 
 ### 5.3 Mixed-script cases
 
@@ -209,101 +225,92 @@ Common examples:
 * Arabic + numbers
 * CJK + emojis
 
-HarfBuzz handles all shaping; ParagraphEngine handles:
+rustybuzz handles all shaping; ParagraphEngine handles:
 
 * run grouping
-* logical → visual mapping
+* logical → visual mapping (when TR #9 implemented)
 * line breaking on visual glyph sequence
 
 ---
 
 ## 6. Interaction With Native Backends
 
-Native backends provide:
+Native backends provide **rasterization only**.
 
 ### 6.1 Glyph rasterization
 
-Rasterization is still platform-specific:
+Rasterization is platform-specific:
 
-* Windows: DirectWrite GlyphRunAnalysis
-* macOS: CoreGraphics
-* Linux: FreeType
+* Windows: DirectWrite via `PlatformFontHandle::DirectWrite`
+* macOS: CoreText (future)
+* Linux: FreeType (future)
 
-### 6.2 Font metrics
+Backends receive glyph IDs from TextShaper and render bitmaps.
 
-Native backends expose:
+### 6.2 Font data source
 
-* ascent
-* descent
-* line gap
-* units-per-em
-* glyph metrics (advance, bearings)
+All backends use font data from FontManager:
 
-### 6.3 Glyph index consistency
+* `LoadedFontFace.data` — shared `Arc<Vec<u8>>`
+* `LoadedFontFace.platform_handle` — platform-specific handle created from same bytes
 
-Critical requirement:
+This guarantees glyph ID consistency between shaper and rasterizer.
 
-* HarfBuzz glyph indices = indices given to rasterizer.
-* For DirectWrite:
+### 6.3 No backend shaping
 
-    * IDWriteFontFace and HarfBuzz must share the same font table data.
-* For CoreText:
+Backends must NOT:
 
-    * CTFontRef → copy font tables → HarfBuzz
-* For FreeType:
+* Perform text shaping
+* Query OS for font fallback
+* Use DirectWrite/CoreText shaping APIs
 
-    * HarfBuzz uses FT_Face directly (most native)
+All shaping flows through TextShaper.
 
 ---
 
-## 7. Shaping Output → Halcyon Data Types
+## 7. Shaping Output
 
-For each glyph:
+TextShaper produces `Vec<ShapedCluster>`:
 
-```
-hb_glyph_info_t   → cluster info
-hb_glyph_position → x_advance, x_offset
-```
-
-We compute:
-
-```
-x_phys = x_offset * scale
-y_phys = 0 for horizontal text
-advance_phys = x_advance * scale
-```
-
-Then produce:
-
-```
-ShapedGlyph {
-    key: GlyphKey { font_id, glyph_id, font_size_scaled, dpi_scaled },
-    x_phys,
-    y_phys,
-    advance_phys
+```rust
+pub struct ShapedCluster {
+    pub glyph_id: u32,       // Glyph ID for rasterization
+    pub x_offset_phys: f32,  // X offset from pen position (physical px)
+    pub y_offset_phys: f32,  // Y offset from baseline (physical px)
+    pub advance_phys: f32,   // Horizontal advance (physical px)
+    pub cluster: u32,        // Byte offset in source text
 }
+```
+
+Coordinate conversion:
+
+```
+scale = (font_size * device_scale) / units_per_em
+x_offset_phys = pos.x_offset * scale
+y_offset_phys = pos.y_offset * scale
+advance_phys = pos.x_advance * scale
 ```
 
 Line breaking uses:
 
 * glyph order (visual)
-* cluster boundaries from HarfBuzz
-* logical advances = advance_phys / scale
+* cluster boundaries from rustybuzz
+* cluster byte offsets for text slicing
 
 ---
 
 ## 8. Advanced OpenType Features
 
-HarfBuzz allows enabling/disabling features per run.
+rustybuzz applies default OpenType features:
 
-Defaults ON:
+Defaults ON (via rustybuzz):
 
-* liga
-* clig
-* calt
-* kern
+* liga (standard ligatures)
+* clig (contextual ligatures)
+* calt (contextual alternates)
+* kern (kerning)
 * mark / mkmk (combining marks)
-* rlig
+* rlig (required ligatures)
 
 Defaults OFF:
 
@@ -312,105 +319,97 @@ Defaults OFF:
 * contextual swashes
 * historical forms
 
-Future RFC will allow:
+### Future work: Configurable features
 
-```
+A future RFC will allow per-run feature control:
+
+```rust
 TextStyle { features: Vec<OpenTypeFeature> }
 ```
+
+Current implementation passes empty features slice to rustybuzz.
 
 ---
 
 ## 9. Fallback Interaction
 
-Font fallback (RFC-049) occurs *before shaping*.
+Font fallback (RFC-049) occurs **before shaping**.
 
-But fallback glyphs may require:
+### 9.1 Primary resolution
 
-* new HarfBuzz buffers
-* new runs created mid-line
+FontResolver resolves style → LoadedFontFace before shaping begins.
 
-ParagraphEngine must split runs per fallback event.
+### 9.2 Missing glyph fallback
 
-Shaping pipeline:
+During shaping, if `glyph_id == 0` is detected:
 
-```
+1. ParagraphLayoutEngine identifies missing glyph segment
+2. Calls `FontResolver::find_fallback_for_char()`
+3. Splits run at segment boundary
+4. Re-shapes segment with fallback font
+
+### 9.3 Pipeline
+
+```rust
 for span in spans:
     resolved_face = resolver.resolve(span.style)
-    hb_shape(run)
-    if missing_glyphs:
-        fallback_face = resolver.fallback(codepoint)
-        split run and re-shape fallback part
+    clusters = resolved_face.shaper.shape_auto(text, size, scale)
+    if has_missing_glyphs(clusters):
+        // Split and re-shape with fallback
+        runs.extend(shape_with_fallback(...))
 ```
 
----
-
-## 10. Migration Plan
-
-### Phase 0 — Introduce HarfBuzz bindings
-
-Add:
-
-* `hb_face_t`
-* `hb_font_t`
-* `hb_buffer_t`
-* safe Rust wrappers
-
-### Phase 1 — Hook HarfBuzz to Native Backends
-
-Backends must expose:
-
-* `get_font_table(tag)` → byte slice
-* units-per-em
-* glyph advance metrics
-* face bounding boxes
-
-### Phase 2 — Replace backend shaping with HarfBuzz shaping
-
-* DirectWriteBackend: stop using DWrite shaping
-* CoreTextBackend: stop using CTLine shaping
-* FreeTypeBackend: no change (already relies on HarfBuzz)
-
-### Phase 3 — Enable cluster boundaries + bidi
-
-* Integrate Unicode bidi (tiny library or custom implementation)
-* Pass direction into HarfBuzz shaping
-* Reorder glyphs
-
-### Phase 4 — Integrate into ParagraphEngine (RFC-048)
-
-* ParagraphEngine uses HarfBuzz for all runs
-* Line breaking occurs on HarfBuzz clusters
-
-### Phase 5 — Remove glyphon shaping path entirely
-
-GlyphonBackend remains for compatibility but uses HarfBuzz internally.
+See RFC-HAL-049 §7 for implementation details.
 
 ---
 
-## 11. Testing Strategy
+## 10. Testing Strategy
 
-* Bidi samples for Arabic/Hebrew.
-* Emoji composition sequences (ZWJ).
-* Indic scripts (Devanagari basic smoke tests).
-* CJK shaping sanity checks.
-* OT feature tests (liga, kern).
-* Mixed-style clusters.
-* Line breaking across ligatures.
-* Cross-platform diff tests for same paragraph.
+* Direction detection for Arabic/Hebrew
+* Emoji composition sequences (ZWJ)
+* Indic scripts (Devanagari basic smoke tests)
+* CJK shaping sanity checks
+* OT feature tests (ligatures, kerning)
+* Mixed-script text
+* Line breaking across ligatures
+* Cross-platform rendering consistency
 
----
-
-## 12. Performance Notes
-
-* HarfBuzz shaping is extremely fast; cache per (face, text, size).
-* Bidi resolution is linear.
-* Rasterization remains the bottleneck (unchanged).
-* Reusing HB_Font per resolved face minimizes overhead.
+Validation harness: `examples/shaping.rs`
 
 ---
 
-## 13. Security Considerations
+## 11. Performance Notes
 
-* Font tables may contain malformed data; HarfBuzz defends but we must validate sizes.
-* Avoid exponential fallback loops: max fallback depth=3.
-* Reject invalid UTF sequences before shaping.
+* rustybuzz shaping is extremely fast (pure Rust, no FFI)
+* Shape cache per (text, font_size) in TextEngine implementations
+* Rasterization remains the bottleneck (unchanged)
+* TextShaper reused per LoadedFontFace minimizes overhead
+
+---
+
+## 12. Security Considerations
+
+* Font data validated at load time (RFC-051)
+* rustybuzz is memory-safe (no raw pointers)
+* Avoid exponential fallback loops: max fallback depth=3
+* Reject invalid UTF sequences before shaping
+
+---
+
+## 13. Relationship to RFC-HAL-065
+
+RFC-HAL-065 is the authoritative RFC for the shaping implementation:
+
+* Defines `TextShaper` and `ShapedCluster` data structures
+* Documents rustybuzz integration details
+* Specifies coordinate system and scaling
+* Provides validation test suite
+
+RFC-050 provides:
+
+* High-level architectural context and motivation
+* Cluster invariants for cursor/selection (RFC-052 dependency)
+* Future roadmap (TR #9 bidi, OpenType feature API)
+* Historical record of design decisions
+
+For implementation details, refer to **RFC-HAL-065**.
