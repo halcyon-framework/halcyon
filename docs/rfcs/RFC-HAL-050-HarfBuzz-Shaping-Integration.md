@@ -1,18 +1,14 @@
-**STATUS: SUPERSEDED**
-
-This RFC originally described a planned HarfBuzz (C API) integration.
-Halcyon uses **rustybuzz** instead.
-The authoritative shaping model is documented in **RFC-HAL-065**.
-This RFC remains as high-level architecture and historical context.
-
----
-
 # RFC-HAL-050: Unified Text Shaping Architecture
 
 Bidirectional Text, Ligatures, Clusters, Scripts, Emoji, OpenType Features
 
-Status: Superseded by RFC-HAL-065
+Status: Implemented
 Author: Daedalus
+
+Note: RFC-HAL-050 defines the high-level architecture and invariants of Halcyon's unified shaping model.
+Implementation details are defined in RFC-HAL-065 (rustybuzz integration).
+RFC-050 remains part of the active architecture stack.
+
 Depends on:
 
 * **RFC-HAL-047** (Native Text Rendering Backends)
@@ -398,18 +394,18 @@ Validation harness: `examples/shaping.rs`
 
 ## 13. Relationship to RFC-HAL-065
 
-RFC-HAL-065 is the authoritative RFC for the shaping implementation:
+RFC-HAL-065 provides implementation details for rustybuzz-based shaping:
 
 * Defines `TextShaper` and `ShapedCluster` data structures
 * Documents rustybuzz integration details
 * Specifies coordinate system and scaling
 * Provides validation test suite
 
-RFC-050 provides:
+RFC-HAL-050 defines the architecture and invariants that all implementations follow:
 
 * High-level architectural context and motivation
 * Cluster invariants for cursor/selection (RFC-052 dependency)
+* Backend integration rules (rasterization only, no shaping)
 * Future roadmap (TR #9 bidi, OpenType feature API)
-* Historical record of design decisions
 
-For implementation details, refer to **RFC-HAL-065**.
+Both RFCs are part of the active architecture stack.

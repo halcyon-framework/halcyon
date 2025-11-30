@@ -121,7 +121,7 @@ A family may have multiple weights/styles.
 
 ## **4.3 LoadedFontFace**
 
-Fully constructed font with platform + HarfBuzz state.
+Fully constructed font with platform + shaper state.
 
 ```
 pub struct LoadedFontFace {
@@ -135,26 +135,31 @@ pub struct LoadedFontFace {
     pub data: Arc<Vec<u8>>,
     pub units_per_em: u16,
 
-    pub hb_face: rustybuzz::Face,        // shaping
+    pub shaper: Arc<TextShaper>,              // rustybuzz shaping (RFC-065)
     pub platform_handle: PlatformFontHandle,  // rasterization
-    pub coverage: CoverageMap,           // for fallback
+    pub coverage_map: CoverageMap,            // for fallback (RFC-049)
 }
 ```
 
 **This is the only object backend code ever interacts with.**
 
+Note: `TextShaper` wraps rustybuzz::Face and provides the shaping API per RFC-065.
+
 ## **4.4 PlatformFontHandle**
 
 ```
 pub enum PlatformFontHandle {
-    DirectWrite(IDWriteFontFace),
-    CoreText(CTFontRef),
-    FreeType(FT_Face),
-    WasmWebFont(WebFontHandle),   // browser APIs / CanvasKit / JS-bound
+    #[cfg(windows)]
+    DirectWrite { font_face: dwrote::FontFace },
+    #[cfg(target_os = "macos")]
+    CoreText { /* CTFont from CGDataProvider */ },
+    #[cfg(all(unix, not(target_os = "macos")))]
+    FreeType { /* FT_Face from FT_New_Memory_Face */ },
+    None,  // Fallback for platforms without native handle
 }
 ```
 
-Browser handle is abstract: whatever WASM binding uses for rasterizing.
+Platform handles are conditionally compiled. `None` is used when platform support is incomplete or for WASM (future).
 
 ## **4.5 FontManager**
 
@@ -162,12 +167,12 @@ The main registry.
 
 ```
 pub struct FontManager {
-    pub families: HashMap<String, FontCollection>,
-    pub loaded: HashMap<u64, LoadedFontFace>,
+    loaded: HashMap<u64, Arc<LoadedFontFace>>,
+    families: HashMap<String, Vec<u64>>,  // family name → font_ids
 }
 ```
 
-All resolution (RFC-049) pulls from here.
+All resolution (RFC-049) pulls from here. Uses `Arc` for shared ownership across threads.
 
 ---
 
@@ -184,8 +189,10 @@ The engine must support loading from:
 ### **5.1 Load from file**
 
 ```
-fn load_font_file(path: &str) -> Result<FontAsset>;
+fn load_font_file(&mut self, path: &str) -> Result<u64, FontLoadError>;
 ```
+
+Extracts metadata from font and registers it. Returns `font_id`.
 
 Extracts:
 
@@ -198,22 +205,36 @@ Extracts:
 ### **5.2 Load from memory**
 
 ```
-fn load_font_memory(bytes: Arc<Vec<u8>>) -> Result<FontAsset>;
+fn load_font_memory(
+    &mut self,
+    data: Arc<Vec<u8>>,
+    family_name: Option<String>,
+) -> Result<u64, FontLoadError>;
 ```
 
-### **5.3 Collection registration**
+Loads from bytes, optionally overriding family name. Returns `font_id`.
+
+### **5.3 Load with explicit metadata**
 
 ```
-fn register_family(&mut self, family: &str, assets: Vec<FontAsset>);
+fn load_font_bytes(
+    &mut self,
+    data: Arc<Vec<u8>>,
+    family_name: String,
+    weight: FontWeight,
+    italic: bool,
+) -> u64;
 ```
+
+Convenience method with explicit metadata (panics on failure).
 
 ### **5.4 Individual face registration**
 
 ```
-fn register_font_asset(&mut self, asset: FontAsset) -> u64;
+fn register_font_asset(&mut self, asset: FontAsset) -> Result<u64, FontLoadError>;
 ```
 
-Returns a stable `font_id`.
+Core registration. Returns a stable `font_id` or error.
 
 ---
 
@@ -231,11 +252,13 @@ let postscript = face.post_script_name();
 let upem = face.units_per_em();
 ```
 
-### **6.2 Create rustybuzz::Face**
+### **6.2 Create TextShaper**
 
 ```
-let hb_face = rustybuzz::Face::from_slice(&asset.data, 0)?;
+let shaper = TextShaper::new(asset.data.clone(), units_per_em)?;
 ```
+
+TextShaper wraps rustybuzz::Face internally (RFC-065).
 
 ### **6.3 Create coverage map**
 
@@ -310,7 +333,7 @@ coverage maps
 Missing-glyph fallback uses:
 
 ```
-LoadedFontFace.coverage
+LoadedFontFace.coverage_map
 ```
 
 ---
@@ -333,7 +356,7 @@ font.platform_handle
 Shaping uses:
 
 ```
-font.hb_face
+font.shaper  // TextShaper with rustybuzz
 ```
 
 Always consistent.
@@ -342,11 +365,10 @@ Always consistent.
 
 # **10. WASM behavior**
 
-PlatformFontHandle::WasmWebFont handles:
+WASM support is planned but not yet implemented. When implemented:
 
-* JS `FontFace` API
-* Canvas2D text rendering
-* WASM CanvasKit (Skia)
+* `PlatformFontHandle::None` serves as placeholder
+* JS `FontFace` API or CanvasKit integration
 * Fallback remains engine-controlled, not browser-controlled
 
 No browser fallback chains allowed.
@@ -407,25 +429,32 @@ Live font updates.
 
 # **14. Implementation Notes**
 
-Implemented in `src/platform/font_manager.rs`.
+Implemented in `src/platform/font_manager.rs` and `src/platform/font_resolver.rs`.
 
 ## **14.1 Core Structures**
 
 * `FontAsset` - Raw font resource with family_name, weight, italic, data
-* `LoadedFontFace` - Complete font with shaper, platform handle, and coverage map
-* `FontManager` - Registry with HashMap<u64, Arc<LoadedFontFace>> and family index
-* `PlatformFontHandle` - Windows DirectWrite support via dwrote::FontFace
+* `FontCollection` - Logical grouping (family → faces), used for bulk registration
+* `LoadedFontFace` - Complete font with:
+  - `shaper: Arc<TextShaper>` for rustybuzz shaping (RFC-065)
+  - `platform_handle: PlatformFontHandle` for rasterization
+  - `coverage_map: CoverageMap` for fallback resolution (RFC-049)
+* `FontManager` - Registry with:
+  - `loaded: HashMap<u64, Arc<LoadedFontFace>>`
+  - `families: HashMap<String, Vec<u64>>` (family index)
+* `PlatformFontHandle` - Enum with platform-specific variants + `None` fallback
+* `ResolvedFontFace` - Lightweight subset for resolution results (RFC-049)
 
 ## **14.2 Font Loading Methods**
 
-* `register_font_asset(FontAsset)` - Core registration with ID generation
-* `load_font_file(&str)` - Load from file path with auto-detection
-* `load_font_memory(Arc<Vec<u8>>)` - Load from memory bytes
-* `load_font_bytes(Arc<Vec<u8>>, String, FontWeight, bool)` - Explicit metadata
+* `register_font_asset(FontAsset) -> Result<u64, FontLoadError>` - Core registration
+* `load_font_file(&str) -> Result<u64, FontLoadError>` - Auto-detect metadata
+* `load_font_memory(Arc<Vec<u8>>, Option<String>) -> Result<u64, FontLoadError>` - From bytes
+* `load_font_bytes(Arc<Vec<u8>>, String, FontWeight, bool) -> u64` - Explicit metadata
 
 ## **14.3 Query Methods**
 
-* `get(font_id)` / `get_face(font_id)` - Lookup by ID
+* `get(font_id)` / `get_face(font_id)` - Lookup by ID → `Option<Arc<LoadedFontFace>>`
 * `find(family_name, weight, italic)` - Style-based lookup with weight approximation
 * `faces()` / `all_faces()` - Iterate all loaded faces
 * `family_names()` - Iterate registered family names
@@ -442,6 +471,13 @@ macOS CoreText and Linux FreeType return `PlatformFontHandle::None` (stub).
 
 ## **14.5 Integration with RFC-049**
 
-* `LoadedFontFace` now includes `coverage_map: CoverageMap`
+* `CoverageMap::from_font_data()` builds coverage at load time
 * `font_id` uses SHA-256 of full font data for cross-platform stability
-* FontResolver borrows FontManager for pure resolution logic
+* `FontResolver` borrows `&FontManager` for pure resolution logic
+* `ResolvedFontFace::from_loaded()` extracts lightweight reference for resolution
+
+## **14.6 Integration with RFC-065**
+
+* `TextShaper` wraps rustybuzz::Face with Halcyon's shaping API
+* Created via `TextShaper::new(data, units_per_em)`
+* Provides `shape()`, `shape_auto()`, `measure_width()`
