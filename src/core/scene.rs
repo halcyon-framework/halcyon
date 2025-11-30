@@ -271,6 +271,8 @@ pub struct TextNode {
 ///
 /// This is the GPU-level primitive for text rendering. Each glyph
 /// becomes one TextQuad with UV coordinates into the glyph atlas.
+///
+/// RFC-R-020: Added clip_rect for unified scissor-based clipping.
 #[derive(Debug, Clone, Copy)]
 pub struct TextQuad {
     /// Position rectangle in logical pixels
@@ -279,6 +281,11 @@ pub struct TextQuad {
     pub uv: RectF,
     /// Text color
     pub color: Color,
+    /// Effective clip rectangle in logical pixels (None = full viewport)
+    ///
+    /// RFC-R-020: Text quads now carry their clip rect for consistent
+    /// scissor-based clipping with other primitives.
+    pub clip_rect: Option<RectF>,
 }
 
 /// A batch of text quads sharing the same font size/atlas.

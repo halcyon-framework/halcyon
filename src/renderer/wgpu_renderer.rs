@@ -593,11 +593,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         );
         self.apply_gpu_update(update);
 
-        // RFC-HAL-029: Collect text nodes and build text quads using glyph atlas
+        // RFC-HAL-029 + RFC-R-020: Collect text nodes and build text quads using glyph atlas
+        // RFC-R-020: Start with None clip (full viewport) - same semantics as batcher
         let mut text_quads: Vec<TextQuad> = Vec::new();
-        let initial_clip = RectF::new(0.0, 0.0, self.width as f32, self.height as f32);
         for node in &scene.root {
-            self.collect_text_quads(node, &mut text_quads, initial_clip);
+            self.collect_text_quads(node, &mut text_quads, None);
         }
 
         // Build text vertex/index buffers
@@ -646,15 +646,56 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 }
             }
 
-            // RFC-HAL-029: Render text using glyph atlas
+            // RFC-HAL-029 + RFC-R-020: Render text using glyph atlas with per-clip scissoring
             if let (Some(vb), Some(ib)) = (&self.text_vertex_buffer, &self.text_index_buffer) {
-                if !text_indices.is_empty() {
+                if !text_quads.is_empty() {
                     render_pass.set_pipeline(&self.text_pipeline);
                     render_pass.set_bind_group(0, &self.text_bind_group, &[]);
                     render_pass.set_vertex_buffer(0, vb.slice(..));
                     render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                    render_pass.set_scissor_rect(0, 0, self.physical_width, self.physical_height);
-                    render_pass.draw_indexed(0..text_indices.len() as u32, 0, 0..1);
+
+                    // RFC-R-020: Group consecutive quads by clip_rect and render with scissor
+                    // Each quad contributes 6 indices (2 triangles)
+                    let mut batch_start_quad: usize = 0;
+                    let mut current_clip: Option<Option<RectF>> = None;
+
+                    for (quad_idx, quad) in text_quads.iter().enumerate() {
+                        let is_last = quad_idx == text_quads.len() - 1;
+                        let clip_changed =
+                            current_clip.is_some() && current_clip != Some(quad.clip_rect);
+
+                        if clip_changed {
+                            // Emit draw call for previous batch
+                            let batch_end_quad = quad_idx;
+                            let index_start = (batch_start_quad * 6) as u32;
+                            let index_end = (batch_end_quad * 6) as u32;
+
+                            if index_start < index_end {
+                                let prev_clip = current_clip.unwrap();
+                                let (sx, sy, sw, sh) =
+                                    self.clip_rect_to_scissor(prev_clip.as_ref());
+                                render_pass.set_scissor_rect(sx, sy, sw, sh);
+                                render_pass.draw_indexed(index_start..index_end, 0, 0..1);
+                            }
+
+                            batch_start_quad = quad_idx;
+                        }
+
+                        current_clip = Some(quad.clip_rect);
+
+                        // On last quad, emit final batch
+                        if is_last {
+                            let index_start = (batch_start_quad * 6) as u32;
+                            let index_end = ((quad_idx + 1) * 6) as u32;
+
+                            if index_start < index_end {
+                                let (sx, sy, sw, sh) =
+                                    self.clip_rect_to_scissor(quad.clip_rect.as_ref());
+                                render_pass.set_scissor_rect(sx, sy, sw, sh);
+                                render_pass.draw_indexed(index_start..index_end, 0, 0..1);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -896,12 +937,15 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
-    /// RFC-HAL-029: Collect text nodes and convert them to text quads using the glyph atlas.
+    /// RFC-HAL-029 + RFC-R-020: Collect text nodes and convert them to text quads using the glyph atlas.
+    ///
+    /// RFC-R-020: Now tracks effective clip rect (Option<RectF>) for each text quad,
+    /// enabling unified scissor-based clipping consistent with other primitives.
     fn collect_text_quads(
         &mut self,
         node: &SceneNode,
         text_quads: &mut Vec<TextQuad>,
-        current_clip: RectF,
+        current_clip: Option<RectF>,
     ) {
         match node {
             SceneNode::Text(text_node) => {
@@ -990,6 +1034,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                         build_quad_from_glyph(glyph, &atlas_entry, &quad_params)
                     {
                         // Convert GlyphQuad to TextQuad for renderer
+                        // RFC-R-020: Include clip_rect for unified scissor clipping
                         text_quads.push(TextQuad {
                             pos: RectF::new(
                                 glyph_quad.x,
@@ -999,14 +1044,17 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                             ),
                             uv: atlas_entry.uv_rect,
                             color: text_node.color,
+                            clip_rect: current_clip,
                         });
                     }
                 }
             }
             SceneNode::Clip(clip_node) => {
-                let new_clip = current_clip
-                    .intersection(&clip_node.rect)
-                    .unwrap_or(RectF::zero());
+                // RFC-R-020: Compute effective clip as intersection of parent clip and this node's clip
+                let new_clip = match current_clip {
+                    Some(parent_clip) => parent_clip.intersection(&clip_node.rect),
+                    None => Some(clip_node.rect),
+                };
                 for child in &clip_node.children {
                     self.collect_text_quads(child, text_quads, new_clip);
                 }

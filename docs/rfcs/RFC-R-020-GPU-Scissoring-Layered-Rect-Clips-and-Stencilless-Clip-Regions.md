@@ -3,7 +3,7 @@
 **RFC-R-020**
 **GPU Scissoring, Layered Rect Clips & Stencilless Clip Regions**
 **Author:** Halcyon Architect
-**Status:** Design – Not Implemented
+**Status:** Stage 1 Implemented
 **Version:** 1.0
 
 **Depends On:**
@@ -19,9 +19,23 @@
 
 ## Implementation Status
 
-**Not implemented**
+**Stage 1 Complete** (CPU-only scissor clipping)
 
-GPU scissoring and stencilless clip regions are not implemented. Basic scissor clipping is used via the batcher.
+Stage 1 implements unified CPU-side scissor clipping for all primitives:
+
+* **Batcher clip stack**: Already correctly computes effective clip rect via intersection
+* **Text clipping unified**: `TextQuad` now carries `clip_rect`, text rendered with per-clip-group scissor
+* **Single scissor helper**: All primitives use `clip_rect_to_scissor()` in `wgpu_renderer.rs`
+* **Shape primitives ready**: Carry correct clip metadata for future Stage 2+ rendering
+
+**Files modified:**
+* `src/core/scene.rs` - Added `clip_rect` field to `TextQuad`
+* `src/renderer/wgpu_renderer.rs` - Unified text clipping path with scissor
+
+**Not yet implemented (Stage 2+):**
+* GPU clip stack / ClipNode scene types
+* Non-rectangular clips / rounded mask clipping
+* Multi-pass rendering for complex clip regions
 
 ---
 
