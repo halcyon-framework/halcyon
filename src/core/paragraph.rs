@@ -977,6 +977,9 @@ impl ParagraphLayoutEngine {
     }
 
     /// Slice a run by byte range.
+    ///
+    /// IMPORTANT: Rebases glyph.cluster values to be relative to the new range.start.
+    /// This ensures cluster offsets remain valid when used as indices into the sliced text.
     fn slice_run(run: &Run, range: Range<usize>) -> Run {
         let range_start = range.start.saturating_sub(run.range.start);
         let range_end = range.end.saturating_sub(run.range.start);
@@ -988,7 +991,13 @@ impl ParagraphLayoutEngine {
                 let cluster = g.cluster as usize;
                 cluster >= range_start && cluster < range_end
             })
-            .cloned()
+            .map(|g| {
+                // Rebase cluster to be relative to new range.start
+                ShapedGlyph {
+                    cluster: g.cluster.saturating_sub(range_start as u32),
+                    ..*g
+                }
+            })
             .collect();
 
         let width = glyphs.iter().map(|g| g.advance).sum();
@@ -1004,8 +1013,26 @@ impl ParagraphLayoutEngine {
     }
 
     /// Slice a run by glyph indices and byte range.
+    ///
+    /// IMPORTANT: Rebases glyph.cluster values to be relative to byte_range.start.
+    /// This ensures cluster offsets remain valid when used as indices into the sliced text.
     fn slice_run_by_glyphs(run: &Run, glyph_range: Range<usize>, byte_range: Range<usize>) -> Run {
-        let glyphs: Vec<ShapedGlyph> = run.glyphs[glyph_range].to_vec();
+        // Compute the cluster offset: how much to subtract from cluster values
+        // Original clusters are relative to run.range.start
+        // New clusters must be relative to byte_range.start
+        let cluster_offset = byte_range.start.saturating_sub(run.range.start) as u32;
+
+        let glyphs: Vec<ShapedGlyph> = run.glyphs[glyph_range]
+            .iter()
+            .map(|g| {
+                // Rebase cluster to be relative to new byte_range.start
+                ShapedGlyph {
+                    cluster: g.cluster.saturating_sub(cluster_offset),
+                    ..*g
+                }
+            })
+            .collect();
+
         let width = glyphs.iter().map(|g| g.advance).sum();
 
         Run {
