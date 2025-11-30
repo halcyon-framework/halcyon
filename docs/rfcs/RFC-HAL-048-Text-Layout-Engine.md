@@ -1,9 +1,8 @@
 # RFC-HAL-048: Paragraph & Text Layout Engine
 
-Line Breaking, Runs, Spans, Multi-Line Rendering
-
 Status: Implemented
 Author: Daedalus
+
 Depends on:
 
 * **RFC-HAL-006** (Text & Font System)
@@ -11,120 +10,90 @@ Depends on:
 * **RFC-HAL-001** (Core Architecture)
 * **RFC-HAL-008** (Layout Engine)
 
-Planned follow-ups:
+Related:
 
-* RFC-HAL-049 (Font Collections & Fallback Rules)
-* RFC-HAL-050 (HarfBuzz Integration / Complex Shaping)
+* **RFC-HAL-049** (Font Collections & Fallback Rules)
+* **RFC-HAL-051** (FontManager & Font Resolution)
+* **RFC-HAL-065** (TextShaper)
 
 ---
 
-## 1. Summary
+## 1. Purpose
 
-This RFC introduces Halcyon’s **Paragraph Layout Engine**:
+This RFC defines Halcyon's **Paragraph Layout Engine**:
 
-* Multi-line text layout
-* Word/cluster line breaking
-* Per-span styles (font size, weight, color)
+* Multi-line text layout with word/cluster line breaking
+* Per-span styling (font size, weight, color)
 * Runs grouped by font face
-* Integration with the new NativeFontBackend
-* Pixel-perfect logical-to-physical mapping
-* Deterministic metrics across platforms
+* Integration with TextEngine for shaping
+* Proper baseline alignment across runs
+* Text alignment (left, center, right)
 
-Today Halcyon supports only **single-line** text. Widgets requiring:
-
-* multi-line labels
-* long-form text blocks
-* editors / textfields
-* dynamic wrapping
-
-need a proper paragraph subsystem.
+The ParagraphLayoutEngine is the **canonical** multi-line text layout system. The legacy `LineBreaker` in `text_linebreaker.rs` is deprecated.
 
 ---
 
-## 2. Motivation
+## 2. Architecture Overview
 
-Current limitations:
+The paragraph layout pipeline consists of:
 
-* Only single-line shaping via Glyphon.
-* No word/cluster breaking.
-* No multiple runs per paragraph.
-* No span-level styling.
-* No correct handling of RTL or mixed scripts.
-* No authoritative separation of:
+```
+Paragraph (text + spans)
+    ↓
+ParagraphLayoutEngine::layout()
+    ↓ (receives shaper from TextEngine)
+Vec<Line> (runs with metrics)
+    ↓
+Widget paint() → TextEngine::shape() + draw()
+    ↓
+SceneGraph (push_text only)
+    ↓
+Renderer (glyph rasterization)
+```
 
-    * logical line layout
-    * run shaping
-    * physical glyph placement
-
-We cannot build:
-
-* TextField
-* RichLabel
-* CodeEditor
-* LogView
-* ChatView
-
-until paragraph-level layout is defined.
-
-Native backends will give us accurate shaping + metrics, but **we must define how Halcyon arranges lines**.
-
-This RFC provides the missing middle layer.
+**Key architectural invariant**: The paragraph engine is **font-agnostic**. It receives a shaper from the TextEngine and performs layout operations without embedding, loading, or managing fonts.
 
 ---
 
-## 3. Requirements & Invariants
+## 3. TextEngine as the Sole Shaper Source
 
-### 3.1 Functional requirements
+The **only** allowed source of a `TextShaper` is the `TextEngine`.
 
-* R1: Given a paragraph (text + spans), layout into lines respecting:
+### TextEngine Trait
 
-    * max width constraint
-    * soft breaks (spaces)
-    * hard breaks (`\n`)
-* R2: Each line contains one or more **runs**, each run has:
+```rust
+pub trait TextEngine {
+    fn measure(&mut self, text: &str, font_size: f32) -> (f32, f32);
+    fn metrics(&mut self, text: &str, font_size: f32) -> TextMetrics;
+    fn shape(&mut self, text: &str, font_size: f32) -> GlyphRun;
+    fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, builder: &mut SceneBuilder);
 
-    * font face
-    * style (weight, italic, size)
-    * shaped glyphs
-* R3: Line height = max ascent/descent among runs in that line.
-* R4: Indentation and alignment must be supported later, but design must not block it.
-* R5: Paragraph layout produces:
+    /// Optional access to the underlying TextShaper.
+    /// Engines that own a shaper (like FontManagerTextEngine) override this.
+    fn shaper(&self) -> Option<&TextShaper> {
+        None
+    }
+}
+```
 
-    * logical line positions
-    * logical run positions
-    * physical glyph positions (from backend) expressed as logical space via scale factor
+### Architectural Laws
 
-### 3.2 Styling requirements
+1. **ParagraphLayoutEngine always receives the shaper from the TextEngine.**
+2. **Widgets NEVER construct shapers.**
+3. **Core NEVER includes fonts.** (Font embedding occurs in `platform/`, not `core/`.)
+4. **Shaping only occurs via TextEngine.**
 
-* S1: Paragraph structure contains spans:
-
-  ```
-  [start..end) + style
-  ```
-* S2: Span style includes:
-
-    * font family
-    * weight
-    * italic
-    * font size
-    * color (used at render time)
-* S3: Adjacent spans with identical style are merged.
-
-### 3.3 Invariants
-
-* I1: Line breaking must be **cluster-aware**, not byte/char aware.
-* I2: Shaping always happens **per run**, not per line.
-* I3: Physical glyph x/y must always convert to logical via divide-by-scale.
-* I4: Layout engine owns *line breaking*; backend owns *shaping* only.
-* I5: No backend-dependent logic in line breaking.
+Implementations:
+- `FontManagerTextEngine` returns `Some(&self.shaper)` from `shaper()`
+- `BackendTextEngine` returns `Some(&self.shaper)` from `shaper()`
 
 ---
 
-## 4. Data Model
+## 4. Paragraph Data Model
 
 ### 4.1 Paragraph
 
-```
+```rust
 pub struct Paragraph {
     pub text: String,
     pub spans: Vec<Span>,
@@ -133,19 +102,19 @@ pub struct Paragraph {
 
 ### 4.2 Span
 
-```
+```rust
 pub struct Span {
-    pub range: Range<usize>,
+    pub range: Range<usize>,  // Byte range into paragraph text
     pub style: TextStyle,
 }
 ```
 
 ### 4.3 TextStyle
 
-```
+```rust
 pub struct TextStyle {
     pub font_family: FontFamily,
-    pub font_size: f32,   // logical
+    pub font_size: f32,
     pub weight: FontWeight,
     pub italic: bool,
     pub color: Color,
@@ -154,286 +123,238 @@ pub struct TextStyle {
 
 ### 4.4 Run
 
-A run = contiguous text with uniform style and a single font face.
+A run is contiguous text with uniform style and a single font face.
 
-```
+```rust
 pub struct Run {
     pub range: Range<usize>,
     pub style: TextStyle,
     pub font_id: u64,
-    pub glyphs: Vec<ShapedGlyph>, // physical coords
-    pub metrics: TextMetrics,     // logical
+    pub glyphs: Vec<ShapedGlyph>,  // Logical coordinates
+    pub metrics: TextMetrics,
+    pub width: f32,
 }
 ```
 
 ### 4.5 Line
 
-```
+```rust
 pub struct Line {
     pub runs: Vec<Run>,
-    pub width: f32,       // logical
-    pub ascent: f32,      // logical
-    pub descent: f32,     // logical
-    pub height: f32,      // logical (ascent + descent)
-    pub baseline: f32,    // logical offset from line top
+    pub width: f32,      // Total width in logical pixels
+    pub ascent: f32,     // Maximum ascent among runs
+    pub descent: f32,    // Maximum descent among runs
+    pub height: f32,     // ascent + descent
+    pub baseline: f32,   // Offset from line top (equals ascent)
+}
+```
+
+### 4.6 TextAlign
+
+```rust
+pub enum TextAlign {
+    Left,    // Default for LTR text
+    Center,
+    Right,   // Default for RTL text
+}
+
+impl TextAlign {
+    pub fn offset(&self, line_width: f32, container_width: f32) -> f32;
 }
 ```
 
 ---
 
-## 5. Pipeline Overview
+## 5. Layout Pipeline (with TextEngine::shaper)
 
-The pipeline has four strict stages:
+### Widget Layout Phase
 
-### Stage 1 — Span segmentation
+**TextBlock::layout()** executes:
 
-* Merge adjacent spans with identical style.
-* Ensure coverage of full paragraph.
+1. Build `Paragraph::from_plain_text(text, size, color)`
+2. Get shaper from `cx.text_engine.shaper()`
+3. Call `ParagraphLayoutEngine::layout(&paragraph, shaper, &params)`
+4. Store resulting `Vec<Line>` as paragraph lines
+5. Compute height as sum of `line.height`
 
-### Stage 2 — Run creation
+### ParagraphLayoutEngine::layout()
 
-* For each span:
+```rust
+pub fn layout(
+    paragraph: &Paragraph,
+    shaper: &TextShaper,
+    params: &LayoutParams,
+) -> Vec<Line>
+```
 
-    * Resolve font face → `font_id`
-    * Call backend `shape_text(span_text, font_size, scale)`
-    * Produce `Run { glyphs, metrics }`
+The layout function performs four stages:
 
-### Stage 3 — Line breaking
+**Stage 1 — Span Segmentation**
+- Merge adjacent spans with identical style
+- Ensure coverage of full paragraph
 
-* Iterate runs in order:
+**Stage 2 — Run Creation**
+- For each span:
+  - Shape text using provided shaper
+  - Produce `Run { glyphs, metrics, width }`
 
-    * Walk glyph clusters until width exceeds max logical width.
-    * Break on legal break opportunities.
-    * Hard break on `\n`.
-    * Continue accumulating into next line.
+**Stage 3 — Line Breaking**
+- Cluster-aware breaking (not byte/char aware)
+- Hard breaks on `\n`
+- Soft breaks on whitespace (space, tab)
+- Forced breaks when word exceeds max_width
 
-### Stage 4 — Line assembly
-
-* Compute each line’s:
-
-    * max ascent, descent
-    * height
-    * baseline
-* Normalize run vertical positions within line.
+**Stage 4 — Line Assembly**
+- Compute line metrics: `ascent = max(run.metrics.ascent)`, `descent = max(run.metrics.descent)`
+- `height = ascent + descent`
+- `baseline = ascent`
 
 ---
 
-## 6. Detailed Spec: Line Breaking
+## 6. Paint Pipeline (with TextEngine::shape + draw)
 
-### 6.1 Cluster boundaries
+**TextBlock::paint()** executes:
 
-Line breaking must use **shaping cluster boundaries**, not Unicode graphemes.
+1. For each Line in stored lines:
+   - Compute x_offset via `TextAlign::offset(line.width, container_width)`
+   - Compute line position: `(rect.x + x_offset, rect.y + cumulative_y)`
+2. For each Line, extract text substring via run ranges
+3. Re-shape substring via `ctx.text_engine.shape(&line_text, font_size)`
+4. Draw via `ctx.text_engine.draw(&run, x, y, color, scene)`
+5. Advance cumulative_y by `line.height`
 
-From backend:
+**Note**: No glyph runs are stored in the widget. Shaping occurs at paint time for each line. This accepts redundant shaping for architectural integrity.
 
+---
+
+## 7. Interaction with FontResolver (High-Level Notes)
+
+For multi-font paragraphs with fallback, use:
+
+```rust
+ParagraphLayoutEngine::layout_with_fonts(
+    paragraph: &Paragraph,
+    font_manager: &FontManager,
+    params: &LayoutParams,
+) -> Vec<Line>
 ```
-ShapedGlyph {
-    key,
-    x_phys, y_phys,
-    advance_phys
+
+This integrates with RFC-049/RFC-051:
+
+- Font resolution uses `FontResolver` which queries `FontManager`
+- Missing glyph detection (glyph_id == 0) triggers fallback
+- Runs are split and re-shaped with fallback fonts
+- All font lookup and glyph selection are consistent with FontManager
+
+**ParagraphEngine relies on the TextShaper provided by the active TextEngine. All font fallback, font lookup, and glyph selection are guaranteed to be consistent with FontManager and NativeFontBackend.**
+
+---
+
+## 8. SceneGraph Integration (push_text Only)
+
+### SceneGraph Contract
+
+SceneGraph only stores **logical text nodes** via `push_text`:
+
+```rust
+pub struct TextNode {
+    pub position: Point,
+    pub text: String,
+    pub font_size: f32,
+    pub color: Color,
+    pub z_index: ZIndex,
 }
 ```
 
-Backend provides glyphs in visual order; cluster logic is implicit:
+### SceneGraph Must NOT Store
 
-* Consecutive glyphs with no gap between `range` are same cluster.
-* Line boundary must not split cluster.
+- Glyph IDs
+- Glyph positions
+- Font fallback information
+- Pre-shaped glyph data
+- Per-glyph SceneNode variants
 
-### 6.2 Soft breaks
+**No `PreShapedTextNode` or equivalent structures are ever permitted.**
 
-Soft break positions:
-
-* Space `' '` (U+0020)
-* Tab `\t` (converted to fixed width or 4 spaces)
-* Hyphens that allow line break (later RFC)
-
-### 6.3 Hard breaks
-
-A `\n` always terminates current line.
-
-### 6.4 Width accumulation
-
-For each glyph:
-
-```
-logical_advance = advance_phys / scale
-current_line_width += logical_advance
-```
-
-If `current_line_width > max_width`:
-
-* If there is a soft break between this cluster and the previous one:
-  → break at that soft break.
-* Else:
-  → break before current cluster (forced break).
-
-### 6.5 Empty-line handling
-
-If run starts with `\n` → produce empty line with height = default font line height.
+The SceneGraph is a logical representation. All shaping and glyph-level operations occur in the Renderer.
 
 ---
 
-## 7. Detailed Spec: Line Assembly
+## 9. Renderer Integration (Unchanged)
 
-For each line:
+The Renderer receives `SceneGraph` containing `TextNode` entries.
 
-* Collect all runs in that line.
-* Compute:
+For each TextNode:
 
-  ```
-  ascent  = max(run.metrics.ascent)
-  descent = max(run.metrics.descent)
-  height  = ascent + descent
-  baseline = ascent
-  ```
+1. Shape text using platform backend
+2. Rasterize glyphs on-demand into atlas
+3. Build GPU quads with atlas UV coordinates
+4. Apply pixel-perfect snapping at physical coordinates
 
-Run vertical origin:
-
-```
-run_y_logical = line_top + ascent - run.metrics.ascent
-```
-
-Each glyph position:
-
-```
-x_logical = glyph.x_phys / scale
-y_logical = (glyph.y_phys / scale) + run_y_logical
-```
+The Renderer owns the glyph atlas and performs all physical-coordinate operations.
 
 ---
 
-## 8. Renderer Integration
+## 10. Removed Legacy Mechanisms
 
-Renderer receives:
+The following are **removed** or **deprecated**:
 
-```
-Vec<Line>
-```
-
-For each line:
-
-1. For each run:
-2. For each glyph:
-
-    * Build GlyphKey.
-    * Lookup in atlas.
-    * On miss: rasterize via backend.
-    * Build TextQuad:
-
-      ```
-      pos = RectF::new(
-          x_logical,
-          y_logical,
-          width_phys / scale,
-          height_phys / scale
-      )
-      ```
-
-Color comes from run’s style.
-
-Paragraph widget handles:
-
-* line spacing
-* alignment (future RFC)
-* cursor/selection (enhanced later)
+| Removed | Replacement |
+|---------|-------------|
+| `LineBreaker` | `ParagraphLayoutEngine` |
+| `LineModel` | `Line` struct |
+| Embedded fonts in core | Fonts in `platform/` only |
+| Scene-node-level shaping | Renderer-level shaping |
+| Glyph-level scene nodes | `TextNode` with logical text |
+| `embedded_shaper()` helpers | `TextEngine::shaper()` |
+| OS fallback in layout | `FontResolver` in platform |
+| fontdb/glyphon in paragraph | TextShaper abstraction |
 
 ---
 
-## 9. Migration Plan
+## 11. Implementation Guarantees
 
-### Phase 0 — Implement data structures
+### Positional Invariants
 
-Introduce `Paragraph`, `Span`, `Run`, `Line` without integrating them.
+1. **Shaping produces absolute logical positions inside a Line**
+2. **Drawing uses `(x, y)` based on widget rect**
+3. **Renderer performs pixel snapping at physical coordinates**
+4. **No glyph-level absolute positioning is stored anywhere upstream of Renderer**
 
-### Phase 1 — Migrate single-line text widget
+### Alignment & Measurement Rules
 
-* Replace current shaping logic by ParagraphEngine limited to one line.
+1. Horizontal alignment computed via `TextAlign.offset(width, container_width)`
+2. Lines carry: `width`, `height`, baseline metrics from `TextMetrics`
+3. Layout remains fully in logical pixels throughout the paragraph engine
 
-### Phase 2 — Enable multi-line layout in renderer
+### Strict Warning Clause
 
-* Integrate into SceneNode::Text or new Paragraph node.
-
-### Phase 3 — Add TextBlock widget
-
-* Wraps ParagraphEngine.
-
-### Phase 4 — Integrate into TextField
-
-* Full editor logic requires RFC-049 + RFC-050.
+> **No part of the text system may bypass TextEngine for shaping or font resolution. SceneGraph and Renderer must never contain glyph-level structures. ParagraphEngine is font-agnostic and must never embed or load fonts.**
 
 ---
 
-## 10. Testing Strategy
+## 12. Future Extensions (RichText Spans)
 
-* Soft break tests.
-* Hard break tests (`\n`).
-* Long word forced break tests.
-* Mixed-style spans.
-* Mixed font sizes.
-* RTL (stub for now; real support via RFC-050).
-* Golden glyph positioning tests.
-* Baseline consistency tests.
+Future RFCs will add:
 
----
+- **RFC-HAL-050**: HarfBuzz integration for complex shaping (RTL, ligatures)
+- **Rich text spans**: Mixed styles within paragraphs with proper run splitting
+- **Inline elements**: Images, links, custom widgets within text flow
+- **Selection/editing**: Cursor positioning and text selection APIs
 
-## 11. Performance Notes
-
-* Shaping is cached per run (text + style + size).
-* Line breaking is linear in number of shaped glyphs.
-* Rendering uses atlas fast path.
-* Paragraph layout may be amortized: only re-run layout on text/style changes.
+The current architecture supports these extensions without breaking changes.
 
 ---
 
-## 12. Security Considerations
+## Appendix: Implementation Location
 
-* Unicode text may contain malformed sequences; shaping must validate inputs.
-* No backend-specific logic must leak into line breaking.
-* Avoid uncontrolled allocations for pathological input (e.g., thousands of spans).
-
----
-
-## 13. Implementation Notes
-
-### 13.1 Completed
-
-Implementation in `src/core/paragraph.rs` provides:
-
-#### Data Structures
-* `FontFamily` - Font family identifier (wraps String)
-* `TextStyle` - Per-span styling: family, size, weight, italic, color
-* `Span` - Range + TextStyle for styled text segments
-* `Paragraph` - Container with text + spans
-* `ShapedGlyph` - Shaped glyph with logical coordinates
-* `Run` - Shaped run with glyphs, metrics, style
-* `Line` - Line of runs with width, ascent, descent, height, baseline
-
-#### Pipeline Stages
-* **Stage 1 - Span Segmentation**: `merge_spans()` merges adjacent spans with identical style
-* **Stage 2 - Run Creation**: `create_runs()` shapes each span using `TextShaper` (rustybuzz)
-* **Stage 3 - Line Breaking**: `break_and_assemble()` with cluster-aware breaking
-* **Stage 4 - Line Assembly**: `assemble_line()` computes baseline alignment
-
-#### Line Breaking Features
-* Hard breaks on `\n` (recursive processing for multiple newlines)
-* Soft breaks on whitespace (space, tab)
-* Cluster-aware: uses `ShapedCluster.cluster` field to identify boundaries
-* Forced breaks: when word exceeds max_width, breaks at cluster boundary
-
-### 13.2 Tests Added
-
-* `test_text_style_same_as` - Style comparison for merging
-* `test_span_merging` - Adjacent span consolidation
-* `test_empty_paragraph` - Empty text handling
-* `test_single_line_no_wrap` - Unbounded width layout
-* `test_hard_break_newline` - Multi-line with `\n`
-* `test_line_metrics` - Ascent/descent/baseline computation
-* `test_paragraph_with_spans` - Multi-style spans
-
-### 13.3 Integration Notes
-
-* Uses existing `TextShaper` from RFC-HAL-065 for shaping
-* Uses existing `FontWeight` from RFC-HAL-051
-* Output `Vec<Line>` ready for renderer consumption
-* Does NOT modify existing `text_linebreaker.rs` (backwards compatible)
-* Existing `TextBlock` widget continues to work with old path
+| Component | Location |
+|-----------|----------|
+| TextEngine trait | `src/core/text_engine.rs` |
+| ParagraphLayoutEngine | `src/core/paragraph.rs` |
+| TextShaper | `src/core/text_shaper.rs` |
+| FontManagerTextEngine | `src/platform/font_manager_text_engine.rs` |
+| FontResolver | `src/platform/font_resolver.rs` |
+| FontManager | `src/platform/font_manager.rs` |
+| TextBlock widget | `src/widgets/text_block.rs` |
+| SceneGraph | `src/core/scene.rs` |
