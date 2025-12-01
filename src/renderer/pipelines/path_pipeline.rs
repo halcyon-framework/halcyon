@@ -89,7 +89,7 @@ impl PathBatchOwned {
 /// WGSL shader source for path rendering.
 ///
 /// Stage 4: Basic pass-through shader. Assumes positions are already in NDC.
-/// No clipping, no transform application, no analytic coverage yet.
+/// Stage 13: Added clip rectangle testing in fragment shader.
 const PATH_SHADER_SOURCE: &str = r#"
 // Globals uniform buffer (group 0, binding 0)
 struct Globals {
@@ -146,8 +146,18 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    // Stage 4: Simple output with premultiplied alpha
-    // No clipping, no stroke/fill distinction yet
+    // RFC-R-004 Stage 13: Clip test before any output
+    // Fragment position is in physical pixel coordinates (top-left origin)
+    let frag_pos = input.position.xy;
+    let clip = clips[input.clip_id];
+
+    // Discard fragments outside the clip rectangle
+    if (frag_pos.x < clip.min.x || frag_pos.x > clip.max.x ||
+        frag_pos.y < clip.min.y || frag_pos.y > clip.max.y) {
+        discard;
+    }
+
+    // Output with premultiplied alpha
     let c = input.color;
     return vec4<f32>(c.rgb * c.a, c.a);
 }

@@ -187,6 +187,8 @@ pub struct WgpuRenderer {
     path_globals_bind_group: wgpu::BindGroup,
     path_clips_buffer: wgpu::Buffer,
     path_clips_bind_group: wgpu::BindGroup,
+    /// RFC-R-004 Stage 13: Current capacity of path clips buffer (in ClipRectUniform count)
+    path_clips_capacity: u32,
 
     // RFC-HAL-029: Rasterization counter for debugging
     #[cfg(debug_assertions)]
@@ -312,10 +314,12 @@ impl WgpuRenderer {
             }],
         });
 
-        // Create clips buffer for path rendering (one ClipRect at index 0)
+        // RFC-R-004 Stage 13: Create clips buffer for path rendering with initial capacity
+        const INITIAL_PATH_CLIPS_CAPACITY: u32 = 16;
         let path_clips_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Path Clips Buffer"),
-            size: std::mem::size_of::<ClipRectUniform>() as u64,
+            size: (INITIAL_PATH_CLIPS_CAPACITY as usize * std::mem::size_of::<ClipRectUniform>())
+                as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -361,6 +365,7 @@ impl WgpuRenderer {
             path_globals_bind_group,
             path_clips_buffer,
             path_clips_bind_group,
+            path_clips_capacity: INITIAL_PATH_CLIPS_CAPACITY,
             #[cfg(debug_assertions)]
             rasterization_count: std::cell::Cell::new(0),
         }
@@ -680,7 +685,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
         // RFC-R-004: Upload path uniforms and build GPU batch from frame
         self.upload_path_globals();
-        self.upload_path_fullscreen_clip();
+        self.upload_path_clips(&frame_batches);
         self.build_path_batch_from_frame(&frame_batches);
         self.path_renderer.prepare_frame(&self.device, &self.queue);
 
@@ -1500,14 +1505,68 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             .write_buffer(&self.path_globals_buffer, 0, bytemuck::bytes_of(&globals));
     }
 
-    /// Upload fullscreen clip rect at index 0.
-    fn upload_path_fullscreen_clip(&self) {
-        let clip = ClipRectUniform {
+    /// RFC-R-004 Stage 13: Upload path clip rects from frame to GPU.
+    ///
+    /// - Index 0 is always the fullscreen clip (for paths with clip_id=0, i.e., no clipping).
+    /// - Indices 1..N correspond to frame.path_clips[0..N-1].
+    /// - Resizes the buffer and recreates bind group if capacity is insufficient.
+    fn upload_path_clips(&mut self, frame: &FrameBatches) {
+        // Total clips = 1 (fullscreen) + frame.path_clips.len()
+        let total_clips = 1 + frame.path_clips.len() as u32;
+
+        // Ensure capacity, grow buffer if needed
+        if total_clips > self.path_clips_capacity {
+            let new_capacity = total_clips.max(self.path_clips_capacity * 2).max(16);
+            let new_size = (new_capacity as usize) * std::mem::size_of::<ClipRectUniform>();
+
+            self.path_clips_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Path Clips Buffer"),
+                size: new_size as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+
+            // Recreate bind group with new buffer
+            self.path_clips_bind_group =
+                self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("Path Clips Bind Group"),
+                    layout: &self.path_renderer.pipeline().bind_group_layouts().clips,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.path_clips_buffer.as_entire_binding(),
+                    }],
+                });
+
+            self.path_clips_capacity = new_capacity;
+        }
+
+        // Build clip data: index 0 = fullscreen, then frame.path_clips
+        let mut clip_data: Vec<ClipRectUniform> = Vec::with_capacity(total_clips as usize);
+
+        // Index 0: Fullscreen clip (no clipping)
+        clip_data.push(ClipRectUniform {
             min: [0.0, 0.0],
             max: [self.physical_width as f32, self.physical_height as f32],
-        };
+        });
+
+        // Indices 1..N: Actual clip rects from frame
+        // Convert from logical coordinates to physical coordinates
+        for clip_rect in &frame.path_clips {
+            clip_data.push(ClipRectUniform {
+                min: [
+                    clip_rect.x * self.scale_factor,
+                    clip_rect.y * self.scale_factor,
+                ],
+                max: [
+                    (clip_rect.x + clip_rect.width) * self.scale_factor,
+                    (clip_rect.y + clip_rect.height) * self.scale_factor,
+                ],
+            });
+        }
+
+        // Upload to GPU
         self.queue
-            .write_buffer(&self.path_clips_buffer, 0, bytemuck::bytes_of(&clip));
+            .write_buffer(&self.path_clips_buffer, 0, bytemuck::cast_slice(&clip_data));
     }
 
     /// RFC-R-004 Stage 12: Build path batch from frame's path draws.

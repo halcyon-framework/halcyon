@@ -35,6 +35,7 @@
 use crate::core::scene::{Color, SceneNode, ZIndex};
 use crate::renderer::path::PathDraw;
 use crate::utils::math::RectF;
+use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
@@ -361,6 +362,10 @@ pub struct FrameBatches {
     /// These are handled separately from batched primitives because path rendering
     /// uses a different pipeline with tessellated geometry.
     pub paths: Vec<PathDraw>,
+    /// RFC-R-004 Stage 13: Unique clip rectangles for path rendering.
+    /// Index 0 is always the fullscreen clip (no clipping).
+    /// PathDraw.clip_id indexes into this array.
+    pub path_clips: Vec<RectF>,
 }
 
 impl FrameBatches {
@@ -370,6 +375,7 @@ impl FrameBatches {
             total_vertices: 0,
             total_indices: 0,
             paths: Vec::new(),
+            path_clips: Vec::new(),
         }
     }
 
@@ -413,6 +419,12 @@ pub struct Batcher {
     /// Path draws are kept separate from batched primitives because they use
     /// a different pipeline with tessellated geometry.
     path_draws: Vec<PathDraw>,
+    /// RFC-R-004 Stage 13: Maps ClipState.hash → clip_id for path rendering.
+    /// Index 0 is reserved for "no clip" (fullscreen).
+    path_clip_registry: HashMap<u64, u32>,
+    /// RFC-R-004 Stage 13: Ordered list of unique clip rects for path rendering.
+    /// Index corresponds to clip_id. Index 0 is fullscreen (placeholder).
+    path_clip_rects: Vec<RectF>,
 }
 
 impl Batcher {
@@ -424,6 +436,8 @@ impl Batcher {
             next_batch_id: 0,
             next_order_key: 0,
             path_draws: Vec::new(),
+            path_clip_registry: HashMap::new(),
+            path_clip_rects: Vec::new(),
         }
     }
 
@@ -435,6 +449,8 @@ impl Batcher {
         self.next_batch_id = 0;
         self.next_order_key = 0;
         self.path_draws.clear();
+        self.path_clip_registry.clear();
+        self.path_clip_rects.clear();
     }
 
     /// RFC-R-001: Push a clip region onto the stack.
@@ -776,14 +792,49 @@ impl Batcher {
         // This is a placeholder for the shape pipeline integration
     }
 
+    /// RFC-R-004 Stage 13: Get or create a clip_id for the current clip state.
+    ///
+    /// - If no clip is active (ClipState::is_none()), returns 0 (fullscreen).
+    /// - If the clip hash is already registered, returns the existing clip_id.
+    /// - Otherwise, registers the clip rect and returns a new clip_id.
+    ///
+    /// GPU buffer layout:
+    /// - Index 0: Fullscreen clip (always present, uploaded by renderer)
+    /// - Index 1..N: Registered clip rects from path_clip_rects[0..N-1]
+    ///
+    /// So clip_id = 1 + path_clip_rects_index.
+    fn get_or_create_path_clip_id(&mut self) -> u32 {
+        let clip_state = self.clip_state();
+
+        // No clip active → return 0 (fullscreen placeholder)
+        if clip_state.is_none() {
+            return 0;
+        }
+
+        // Check if this clip hash is already registered
+        if let Some(&clip_id) = self.path_clip_registry.get(&clip_state.hash) {
+            return clip_id;
+        }
+
+        // Register new clip rect
+        // clip_id starts at 1 because index 0 is reserved for fullscreen
+        let clip_id = (self.path_clip_rects.len() + 1) as u32;
+        self.path_clip_registry.insert(clip_state.hash, clip_id);
+        self.path_clip_rects.push(clip_state.rect);
+
+        clip_id
+    }
+
     /// RFC-R-004 Stage 12: Add a path draw primitive.
     ///
     /// Path draws are collected separately from batched primitives because they
     /// use a dedicated pipeline with tessellated geometry. The mesh is pre-computed
     /// by the caller (from Path::to_mesh() or Path::build_stroke_mesh()).
     ///
-    /// The color is converted from scene Color to the shader's [f32; 4] format.
-    pub fn add_path(&mut self, path_draw: PathDraw) {
+    /// RFC-R-004 Stage 13: Assigns clip_id based on current clip stack state.
+    pub fn add_path(&mut self, mut path_draw: PathDraw) {
+        // Assign clip_id from current clip state
+        path_draw.clip_id = self.get_or_create_path_clip_id();
         self.path_draws.push(path_draw);
     }
 
@@ -969,6 +1020,9 @@ impl Batcher {
         // RFC-R-004 Stage 12: Transfer path draws to frame
         frame.paths = std::mem::take(&mut self.path_draws);
 
+        // RFC-R-004 Stage 13: Transfer path clip rects to frame
+        frame.path_clips = std::mem::take(&mut self.path_clip_rects);
+
         frame
     }
 
@@ -980,6 +1034,11 @@ impl Batcher {
     /// RFC-R-004 Stage 12: Get collected path draws.
     pub fn path_draws(&self) -> &[PathDraw] {
         &self.path_draws
+    }
+
+    /// RFC-R-004 Stage 13: Get collected path clip rects.
+    pub fn path_clip_rects(&self) -> &[RectF] {
+        &self.path_clip_rects
     }
 }
 
@@ -1987,5 +2046,167 @@ mod tests {
         // Test with_clip_id builder
         let path_draw2 = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]).with_clip_id(5);
         assert_eq!(path_draw2.clip_id, 5);
+    }
+
+    // ========================================================================
+    // RFC-R-004 Stage 13: Clip ID Propagation Tests
+    // ========================================================================
+
+    #[test]
+    fn test_rfc_r004_stage13_path_clip_id_no_clip() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // No clip active - path should get clip_id = 0
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]));
+
+        // Verify clip_id = 0 (fullscreen)
+        assert_eq!(batcher.path_draws()[0].clip_id, 0);
+
+        // No clip rects should be registered
+        assert!(batcher.path_clip_rects().is_empty());
+    }
+
+    #[test]
+    fn test_rfc_r004_stage13_path_clip_id_with_clip() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Push a clip region
+        batcher.push_clip(RectF::new(10.0, 20.0, 100.0, 200.0));
+
+        // Add path inside clip - should get clip_id = 1
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]));
+
+        // Verify clip_id = 1 (first registered clip)
+        assert_eq!(batcher.path_draws()[0].clip_id, 1);
+
+        // One clip rect should be registered
+        assert_eq!(batcher.path_clip_rects().len(), 1);
+        assert_eq!(batcher.path_clip_rects()[0].x, 10.0);
+        assert_eq!(batcher.path_clip_rects()[0].y, 20.0);
+    }
+
+    #[test]
+    fn test_rfc_r004_stage13_path_clip_id_nested_clips() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        let mesh1 = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+        let mesh2 = mesh1.clone();
+        let mesh3 = mesh1.clone();
+        let mesh4 = mesh1.clone();
+
+        // Path at root level (no clip) → clip_id = 0
+        batcher.add_path(PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0]));
+
+        // Push first clip
+        batcher.push_clip(RectF::new(0.0, 0.0, 500.0, 500.0));
+        // Path inside first clip → clip_id = 1
+        batcher.add_path(PathDraw::fill(mesh2, [0.0, 1.0, 0.0, 1.0]));
+
+        // Push nested clip (intersects with parent)
+        batcher.push_clip(RectF::new(100.0, 100.0, 200.0, 200.0));
+        // Path inside nested clip → clip_id = 2
+        batcher.add_path(PathDraw::fill(mesh3, [0.0, 0.0, 1.0, 1.0]));
+
+        // Pop back to first clip
+        batcher.pop_clip();
+        // Path back at first clip level → clip_id = 1 (reused)
+        batcher.add_path(PathDraw::fill(mesh4, [1.0, 1.0, 0.0, 1.0]));
+
+        // Verify clip_ids
+        assert_eq!(batcher.path_draws()[0].clip_id, 0); // no clip
+        assert_eq!(batcher.path_draws()[1].clip_id, 1); // first clip
+        assert_eq!(batcher.path_draws()[2].clip_id, 2); // nested clip
+        assert_eq!(batcher.path_draws()[3].clip_id, 1); // back to first clip (reused)
+
+        // Should have 2 unique clip rects registered
+        assert_eq!(batcher.path_clip_rects().len(), 2);
+    }
+
+    #[test]
+    fn test_rfc_r004_stage13_path_clips_transfer_to_frame() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+
+        // Push clip and add path
+        batcher.push_clip(RectF::new(50.0, 60.0, 70.0, 80.0));
+        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]));
+
+        let frame = batcher.build_batches();
+
+        // Verify path clips transferred to frame
+        assert_eq!(frame.path_clips.len(), 1);
+        assert_eq!(frame.path_clips[0].x, 50.0);
+        assert_eq!(frame.path_clips[0].y, 60.0);
+        assert_eq!(frame.path_clips[0].width, 70.0);
+        assert_eq!(frame.path_clips[0].height, 80.0);
+
+        // Verify path draw has correct clip_id
+        assert_eq!(frame.paths[0].clip_id, 1);
+
+        // Batcher's path_clip_rects should be cleared after transfer
+        assert!(batcher.path_clip_rects().is_empty());
+    }
+
+    #[test]
+    fn test_rfc_r004_stage13_clip_id_reuse_same_clip() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        let mesh1 = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+        let mesh2 = mesh1.clone();
+
+        // Push clip
+        batcher.push_clip(RectF::new(100.0, 100.0, 200.0, 200.0));
+
+        // Add two paths at same clip level - should get same clip_id
+        batcher.add_path(PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0]));
+        batcher.add_path(PathDraw::fill(mesh2, [0.0, 1.0, 0.0, 1.0]));
+
+        // Both should have same clip_id
+        assert_eq!(
+            batcher.path_draws()[0].clip_id,
+            batcher.path_draws()[1].clip_id
+        );
+        assert_eq!(batcher.path_draws()[0].clip_id, 1);
+
+        // Only one clip rect should be registered (reuse)
+        assert_eq!(batcher.path_clip_rects().len(), 1);
     }
 }
