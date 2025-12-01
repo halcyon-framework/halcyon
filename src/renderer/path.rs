@@ -8,6 +8,7 @@
 //!
 //! CPU-only - no GPU code, batching, or renderer integration.
 
+use crate::renderer::pipelines::path_pipeline::PathInstance;
 use crate::utils::math::RectF;
 
 // ============================================================================
@@ -301,6 +302,19 @@ impl PathDraw {
     pub fn with_z_index(mut self, z_index: u32) -> Self {
         self.z_index = z_index;
         self
+    }
+
+    /// RFC-R-004 Stage 20: Convert PathDraw into the GPU PathInstance.
+    ///
+    /// Only GPU-used fields are transferred (color, transform, clip_id, stroke_flag).
+    /// CPU-only fields (mesh, debug, z_index, insertion_order, bounds) are not included.
+    pub fn to_instance(&self) -> PathInstance {
+        PathInstance {
+            color: self.color,
+            transform: self.transform,
+            clip_id: self.clip_id,
+            stroke_flag: self.stroke_flag,
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 # **RFC-R-004 — GPU Path Renderer (MSAA Vector Pipeline v1)**
 
 **Author:** Halcyon Architect
-**Status:** Design – Not Implemented
+**Status:** Implemented (Stage 20 Complete)
 **Version:** 1.0
 
 **Depends On:**
@@ -16,9 +16,7 @@
 
 ## Implementation Status
 
-**Not implemented**
-
-GPU path rendering is not implemented.
+**Implemented** — All 20 stages complete.
 
 ---
 

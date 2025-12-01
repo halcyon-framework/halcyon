@@ -17,7 +17,7 @@ use crate::platform::native_font_backend_glyphon::GlyphonBackend;
 use crate::renderer::batcher::{Batcher, FrameBatches, PipelineId, PrimitiveData};
 use crate::renderer::glyph_atlas::GlyphAtlas;
 use crate::renderer::path_renderer::PathRenderer;
-use crate::renderer::pipelines::path_pipeline::{PathInstance, PathVertex};
+use crate::renderer::pipelines::path_pipeline::PathVertex;
 use crate::utils::math::RectF;
 use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
@@ -1608,13 +1608,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 batch.indices.push(idx + vertex_offset);
             }
 
-            // 3) Push instance
-            batch.instances.push(PathInstance {
-                color: path_draw.color,
-                transform: path_draw.transform,
-                clip_id: path_draw.clip_id,
-                stroke_flag: path_draw.stroke_flag,
-            });
+            // 3) Push instance (Stage 20: use to_instance() for clean CPU→GPU packaging)
+            batch.instances.push(path_draw.to_instance());
 
             vertex_offset += path_draw.mesh.vertices.len() as u32;
         }
