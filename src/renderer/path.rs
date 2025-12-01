@@ -220,6 +220,9 @@ pub struct PathMesh {
 /// This captures a tessellated mesh along with per-instance data (color, transform,
 /// clip, stroke/fill flag). The batcher collects these and flattens them into
 /// GPU-side PathVertex/PathInstance arrays.
+///
+/// RFC-R-004 Stage 18: Added z_index and insertion_order for deterministic ordering.
+/// Sort key: (z_index ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)
 #[derive(Debug, Clone)]
 pub struct PathDraw {
     /// Tessellated mesh (vertices and indices).
@@ -236,10 +239,16 @@ pub struct PathDraw {
     /// RFC-R-004 Stage 17: Debug visualization mode.
     /// None = no debug overlay. Other modes emit additional primitives.
     pub debug: Option<PathDebugMode>,
+    /// RFC-R-004 Stage 18: Z-index for deterministic ordering.
+    pub z_index: u32,
+    /// RFC-R-004 Stage 18: Insertion order for stable sort tiebreaker.
+    /// Assigned by the batcher at add_path() time.
+    pub insertion_order: u32,
 }
 
 impl PathDraw {
     /// Create a new PathDraw with identity transform and no clip.
+    /// RFC-R-004 Stage 18: z_index and insertion_order default to 0 (assigned by batcher).
     pub fn new(mesh: PathMesh, color: [f32; 4], stroke_flag: u32) -> Self {
         Self {
             mesh,
@@ -248,6 +257,8 @@ impl PathDraw {
             clip_id: 0,
             stroke_flag,
             debug: None,
+            z_index: 0,
+            insertion_order: 0,
         }
     }
 
@@ -276,6 +287,12 @@ impl PathDraw {
     /// RFC-R-004 Stage 17: Set the debug visualization mode.
     pub fn with_debug(mut self, mode: PathDebugMode) -> Self {
         self.debug = Some(mode);
+        self
+    }
+
+    /// RFC-R-004 Stage 18: Set the z-index for deterministic ordering.
+    pub fn with_z_index(mut self, z_index: u32) -> Self {
+        self.z_index = z_index;
         self
     }
 }

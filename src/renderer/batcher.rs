@@ -31,6 +31,16 @@
 //! - OrderKey is NOT part of DrawBatchKey (only used for intra-batch sorting)
 //! - Primitives are sorted by `(z_layer ASC, order_key ASC)` before batching
 //! - This guarantees identical output regardless of scene graph traversal order
+//!
+//! ## RFC-R-004 Stage 18: Path Instance Deterministic Ordering
+//!
+//! Path instances follow a canonical sort key for deterministic GPU submission:
+//! `(z_index ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)`
+//!
+//! This ensures:
+//! - Independent of scene graph traversal order
+//! - Independent of HashMap iteration order
+//! - Stable across multiple runs with identical input
 
 use crate::core::scene::{Color, SceneNode, ZIndex};
 use crate::renderer::path::{PathDebugMode, PathDraw};
@@ -38,6 +48,66 @@ use crate::utils::math::RectF;
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+
+// ============================================================================
+// RFC-R-004 Stage 18: Path Sort Key for Deterministic Ordering
+// ============================================================================
+
+/// RFC-R-004 Stage 18: Canonical sort key for path instances.
+///
+/// Defines the deterministic ordering for all PathDraw entries before GPU submission.
+/// Sort order: `(z_index ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)`
+///
+/// ## Ordering Guarantees
+///
+/// - z_index: Primary ordering by depth layer
+/// - clip_id: Secondary grouping by clip region
+/// - stroke_flag: Fill (0) before stroke (1) when z/clip match
+/// - debug_mode: None (0) < Vertices (1) < Edges (2) < Triangles (3)
+/// - insertion_order: Stable tiebreaker preserving original emission order
+///
+/// ## Invariants
+///
+/// - Two PathDraw with identical (z, clip, stroke, debug) are ordered by insertion
+/// - Debug overlays use z = u32::MAX - 1, ensuring they render after normal paths
+/// - No ordering is influenced by pointer addresses, hash-maps, or floating-point
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PathSortKey {
+    /// Z-index: primary draw order
+    pub z_index: u32,
+    /// Clip buffer index: secondary grouping
+    pub clip_id: u32,
+    /// Stroke flag: 0 = fill, 1 = stroke
+    pub stroke_flag: u32,
+    /// Debug mode as ordinal: 0 = None, 1 = Vertices, 2 = Edges, 3 = Triangles
+    pub debug_mode: u32,
+    /// Insertion order: stable tiebreaker
+    pub insertion_order: u32,
+}
+
+impl PathSortKey {
+    /// Create a sort key from a PathDraw.
+    pub fn from_path_draw(path: &PathDraw) -> Self {
+        Self {
+            z_index: path.z_index,
+            clip_id: path.clip_id,
+            stroke_flag: path.stroke_flag,
+            debug_mode: Self::debug_mode_ordinal(path.debug),
+            insertion_order: path.insertion_order,
+        }
+    }
+
+    /// Convert PathDebugMode to ordinal for deterministic comparison.
+    fn debug_mode_ordinal(mode: Option<PathDebugMode>) -> u32 {
+        match mode {
+            None => 0,
+            Some(PathDebugMode::None) => 0,
+            Some(PathDebugMode::Vertices) => 1,
+            Some(PathDebugMode::Edges) => 2,
+            Some(PathDebugMode::Triangles) => 3,
+        }
+    }
+}
 
 // ============================================================================
 // RFC-R-001: Clip State (Stage 1 - CPU Clip Stack Formalization)
@@ -415,6 +485,9 @@ pub struct Batcher {
     /// RFC-R-002: Next order key to assign to primitives.
     /// Incremented after each primitive insertion.
     next_order_key: u32,
+    /// RFC-R-004 Stage 18: Next insertion order for path draws.
+    /// Incremented after each path insertion for deterministic ordering.
+    next_path_order: u32,
     /// RFC-R-004 Stage 12: Accumulated path draws.
     /// Path draws are kept separate from batched primitives because they use
     /// a different pipeline with tessellated geometry.
@@ -435,6 +508,7 @@ impl Batcher {
             current_clip_state: ClipState::none(),
             next_batch_id: 0,
             next_order_key: 0,
+            next_path_order: 0,
             path_draws: Vec::new(),
             path_clip_registry: HashMap::new(),
             path_clip_rects: Vec::new(),
@@ -448,6 +522,7 @@ impl Batcher {
         self.current_clip_state = ClipState::none();
         self.next_batch_id = 0;
         self.next_order_key = 0;
+        self.next_path_order = 0;
         self.path_draws.clear();
         self.path_clip_registry.clear();
         self.path_clip_rects.clear();
@@ -825,16 +900,21 @@ impl Batcher {
         clip_id
     }
 
-    /// RFC-R-004 Stage 12: Add a path draw primitive.
+    /// RFC-R-004 Stage 12/18: Add a path draw primitive with z-index.
     ///
     /// Path draws are collected separately from batched primitives because they
     /// use a dedicated pipeline with tessellated geometry. The mesh is pre-computed
     /// by the caller (from Path::to_mesh() or Path::build_stroke_mesh()).
     ///
     /// RFC-R-004 Stage 13: Assigns clip_id based on current clip stack state.
-    pub fn add_path(&mut self, mut path_draw: PathDraw) {
+    /// RFC-R-004 Stage 18: Assigns insertion_order for deterministic sorting.
+    pub fn add_path(&mut self, mut path_draw: PathDraw, z_index: ZIndex) {
         // Assign clip_id from current clip state
         path_draw.clip_id = self.get_or_create_path_clip_id();
+        // Stage 18: Assign z_index and insertion_order for deterministic sorting
+        path_draw.z_index = z_index;
+        path_draw.insertion_order = self.next_path_order;
+        self.next_path_order += 1;
         self.path_draws.push(path_draw);
     }
 
@@ -927,7 +1007,7 @@ impl Batcher {
                     polyline_node.z_index,
                 );
             }
-            // RFC-R-004 Stage 12/15/16/17: Path primitive processing with color, stroke flag, and debug
+            // RFC-R-004 Stage 12/15/16/17/18: Path primitive processing with color, stroke flag, debug, and z-index
             SceneNode::Path(path_node) => {
                 // RFC-R-004 Stage 15: Convert Color to [f32; 4]
                 let color = [
@@ -950,7 +1030,8 @@ impl Batcher {
                     } else {
                         PathDraw::fill(mesh.clone(), color)
                     };
-                    self.add_path(path_draw);
+                    // RFC-R-004 Stage 18: Pass z_index for deterministic ordering
+                    self.add_path(path_draw, path_node.z_index);
 
                     // RFC-R-004 Stage 17: Emit debug overlays if requested
                     if let Some(debug_mode) = path_node.debug {
@@ -1098,7 +1179,13 @@ impl Batcher {
         frame.total_vertices = vertex_offset;
         frame.total_indices = index_offset;
 
-        // RFC-R-004 Stage 12: Transfer path draws to frame
+        // RFC-R-004 Stage 18: Sort path draws by canonical sort key for deterministic ordering
+        // Sort key: (z_index ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)
+        // This ensures identical output regardless of scene graph traversal or hash-map iteration order.
+        self.path_draws
+            .sort_by(|a, b| PathSortKey::from_path_draw(a).cmp(&PathSortKey::from_path_draw(b)));
+
+        // RFC-R-004 Stage 12: Transfer sorted path draws to frame
         frame.paths = std::mem::take(&mut self.path_draws);
 
         // RFC-R-004 Stage 13: Transfer path clip rects to frame
@@ -1977,9 +2064,9 @@ mod tests {
             bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
-        // Add path draw
+        // Add path draw (Stage 18: z_index = 0)
         let path_draw = PathDraw::fill(mesh, [1.0, 0.0, 0.0, 1.0]);
-        batcher.add_path(path_draw);
+        batcher.add_path(path_draw, 0);
 
         // Verify path draw was accumulated
         assert_eq!(batcher.path_draws().len(), 1);
@@ -2005,9 +2092,9 @@ mod tests {
             bounds: RectF::new(20.0, 0.0, 10.0, 10.0),
         };
 
-        // Add two path draws
-        batcher.add_path(PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0]));
-        batcher.add_path(PathDraw::stroke(mesh2, [0.0, 1.0, 0.0, 1.0]));
+        // Add two path draws (Stage 18: z_index = 0)
+        batcher.add_path(PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0]), 0);
+        batcher.add_path(PathDraw::stroke(mesh2, [0.0, 1.0, 0.0, 1.0]), 0);
 
         let frame = batcher.build_batches();
 
@@ -2038,7 +2125,7 @@ mod tests {
             indices: vec![0, 1, 2],
             bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
         };
-        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]));
+        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]), 0);
         let frame2 = batcher.build_batches();
         assert!(frame2.has_paths());
     }
@@ -2056,7 +2143,7 @@ mod tests {
             indices: vec![0, 1, 2],
             bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
         };
-        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]));
+        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]), 0);
 
         let frame = batcher.build_batches();
 
@@ -2083,7 +2170,7 @@ mod tests {
             indices: vec![0, 1, 2],
             bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
         };
-        batcher.add_path(PathDraw::fill(mesh, [1.0, 0.0, 0.0, 1.0]));
+        batcher.add_path(PathDraw::fill(mesh, [1.0, 0.0, 0.0, 1.0]), 0);
 
         let frame = batcher.build_batches();
 
@@ -2146,7 +2233,7 @@ mod tests {
             indices: vec![0, 1, 2],
             bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
         };
-        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]));
+        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]), 0);
 
         // Verify clip_id = 0 (fullscreen)
         assert_eq!(batcher.path_draws()[0].clip_id, 0);
@@ -2171,7 +2258,7 @@ mod tests {
             indices: vec![0, 1, 2],
             bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
         };
-        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]));
+        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]), 0);
 
         // Verify clip_id = 1 (first registered clip)
         assert_eq!(batcher.path_draws()[0].clip_id, 1);
@@ -2199,22 +2286,22 @@ mod tests {
         let mesh4 = mesh1.clone();
 
         // Path at root level (no clip) → clip_id = 0
-        batcher.add_path(PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0]));
+        batcher.add_path(PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0]), 0);
 
         // Push first clip
         batcher.push_clip(RectF::new(0.0, 0.0, 500.0, 500.0));
         // Path inside first clip → clip_id = 1
-        batcher.add_path(PathDraw::fill(mesh2, [0.0, 1.0, 0.0, 1.0]));
+        batcher.add_path(PathDraw::fill(mesh2, [0.0, 1.0, 0.0, 1.0]), 0);
 
         // Push nested clip (intersects with parent)
         batcher.push_clip(RectF::new(100.0, 100.0, 200.0, 200.0));
         // Path inside nested clip → clip_id = 2
-        batcher.add_path(PathDraw::fill(mesh3, [0.0, 0.0, 1.0, 1.0]));
+        batcher.add_path(PathDraw::fill(mesh3, [0.0, 0.0, 1.0, 1.0]), 0);
 
         // Pop back to first clip
         batcher.pop_clip();
         // Path back at first clip level → clip_id = 1 (reused)
-        batcher.add_path(PathDraw::fill(mesh4, [1.0, 1.0, 0.0, 1.0]));
+        batcher.add_path(PathDraw::fill(mesh4, [1.0, 1.0, 0.0, 1.0]), 0);
 
         // Verify clip_ids
         assert_eq!(batcher.path_draws()[0].clip_id, 0); // no clip
@@ -2241,7 +2328,7 @@ mod tests {
 
         // Push clip and add path
         batcher.push_clip(RectF::new(50.0, 60.0, 70.0, 80.0));
-        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]));
+        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]), 0);
 
         let frame = batcher.build_batches();
 
@@ -2277,8 +2364,8 @@ mod tests {
         batcher.push_clip(RectF::new(100.0, 100.0, 200.0, 200.0));
 
         // Add two paths at same clip level - should get same clip_id
-        batcher.add_path(PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0]));
-        batcher.add_path(PathDraw::fill(mesh2, [0.0, 1.0, 0.0, 1.0]));
+        batcher.add_path(PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0]), 0);
+        batcher.add_path(PathDraw::fill(mesh2, [0.0, 1.0, 0.0, 1.0]), 0);
 
         // Both should have same clip_id
         assert_eq!(
@@ -2417,7 +2504,7 @@ mod tests {
         let transform = [2.0, 0.5, 100.0, -0.5, 2.0, 200.0];
         let path_draw = PathDraw::fill(mesh, [1.0, 0.0, 0.0, 1.0]).with_transform(transform);
 
-        batcher.add_path(path_draw);
+        batcher.add_path(path_draw, 0);
 
         // Verify transform is preserved unchanged
         assert_eq!(batcher.path_draws()[0].transform, transform);
@@ -2486,6 +2573,7 @@ mod tests {
             color: Color::rgba(0.2, 0.4, 0.8, 0.5),
             is_stroke: false,
             debug: None,
+            z_index: 0,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -2557,6 +2645,7 @@ mod tests {
                     color,
                     is_stroke: false,
                     debug: None,
+                    z_index: 0,
                 })
             })
             .collect();
@@ -2618,6 +2707,7 @@ mod tests {
             color: Color::rgba(0.5, 0.25, 0.75, 0.9),
             is_stroke: false,
             debug: None,
+            z_index: 0,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -2658,7 +2748,7 @@ mod tests {
         path.line_to(50.0, 100.0);
         path.close();
 
-        builder.push_path(path, Color::rgba(0.3, 0.6, 0.9, 1.0));
+        builder.push_path(path, Color::rgba(0.3, 0.6, 0.9, 1.0), 0);
 
         let scene = builder.build();
 
@@ -2708,6 +2798,7 @@ mod tests {
             color: Color::rgba(0.8, 0.2, 0.4, 1.0),
             is_stroke: true, // Stage 16: mark as stroke
             debug: None,
+            z_index: 0,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -2742,7 +2833,7 @@ mod tests {
         path.line_to(50.0, 100.0);
         path.close();
 
-        builder.push_path(path, Color::rgba(0.3, 0.6, 0.9, 1.0));
+        builder.push_path(path, Color::rgba(0.3, 0.6, 0.9, 1.0), 0);
 
         let scene = builder.build();
 
@@ -2790,6 +2881,7 @@ mod tests {
             color,
             is_stroke: false,
             debug: None,
+            z_index: 0,
         };
 
         // Stroke path (identical geometry and color)
@@ -2799,6 +2891,7 @@ mod tests {
             color,
             is_stroke: true,
             debug: None,
+            z_index: 0,
         };
 
         let scene_nodes = vec![SceneNode::Path(fill_node), SceneNode::Path(stroke_node)];
@@ -2855,6 +2948,7 @@ mod tests {
             color: Color::rgba(0.9, 0.1, 0.1, 1.0),
             is_stroke: true,
             debug: None,
+            z_index: 0,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -2906,6 +3000,7 @@ mod tests {
             color: Color::WHITE,
             is_stroke: false,
             debug: Some(PathDebugMode::Vertices),
+            z_index: 0,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -2953,6 +3048,7 @@ mod tests {
             color: Color::WHITE,
             is_stroke: false,
             debug: Some(PathDebugMode::Edges),
+            z_index: 0,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -2996,6 +3092,7 @@ mod tests {
             color: Color::WHITE,
             is_stroke: false,
             debug: Some(PathDebugMode::Triangles),
+            z_index: 0,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -3039,6 +3136,7 @@ mod tests {
             color: Color::WHITE,
             is_stroke: false,
             debug: None, // No debug mode
+            z_index: 0,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -3090,6 +3188,7 @@ mod tests {
             color: Color::WHITE,
             is_stroke: false,
             debug: Some(PathDebugMode::None), // Explicit None mode
+            z_index: 0,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -3125,7 +3224,7 @@ mod tests {
         path1.line_to(5.0, 10.0);
         path1.close();
 
-        builder.push_path_debug(path1, Color::WHITE, PathDebugMode::Vertices);
+        builder.push_path_debug(path1, Color::WHITE, PathDebugMode::Vertices, 0);
 
         let scene = builder.build();
         assert_eq!(scene.root.len(), 1);
@@ -3152,7 +3251,7 @@ mod tests {
             bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
-        builder2.push_path_with_mesh_debug(path2, mesh, Color::WHITE, PathDebugMode::Triangles);
+        builder2.push_path_with_mesh_debug(path2, mesh, Color::WHITE, PathDebugMode::Triangles, 0);
 
         let scene2 = builder2.build();
         assert_eq!(scene2.root.len(), 1);
@@ -3217,6 +3316,7 @@ mod tests {
             color: Color::WHITE,
             is_stroke: false,
             debug: Some(PathDebugMode::Triangles),
+            z_index: 0,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -3230,5 +3330,330 @@ mod tests {
             .count();
 
         assert_eq!(line_count, 6, "should have 6 lines for 2 triangles");
+    }
+
+    // ========================================================================
+    // RFC-R-004 Stage 18: Path Instance Deterministic Ordering Tests
+    // ========================================================================
+
+    #[test]
+    fn test_stage18_path_sort_key_ordering() {
+        // Test that PathSortKey provides correct ordering
+        let key1 = PathSortKey {
+            z_index: 0,
+            clip_id: 0,
+            stroke_flag: 0,
+            debug_mode: 0,
+            insertion_order: 0,
+        };
+        let key2 = PathSortKey {
+            z_index: 1,
+            clip_id: 0,
+            stroke_flag: 0,
+            debug_mode: 0,
+            insertion_order: 0,
+        };
+        let key3 = PathSortKey {
+            z_index: 0,
+            clip_id: 1,
+            stroke_flag: 0,
+            debug_mode: 0,
+            insertion_order: 0,
+        };
+        let key4 = PathSortKey {
+            z_index: 0,
+            clip_id: 0,
+            stroke_flag: 1,
+            debug_mode: 0,
+            insertion_order: 0,
+        };
+
+        // z_index is primary sort key
+        assert!(key1 < key2, "z_index 0 < z_index 1");
+
+        // clip_id is secondary (when z equal)
+        assert!(key1 < key3, "clip_id 0 < clip_id 1 when z equal");
+
+        // stroke_flag is tertiary (when z and clip equal)
+        assert!(
+            key1 < key4,
+            "stroke_flag 0 < stroke_flag 1 when z,clip equal"
+        );
+    }
+
+    #[test]
+    fn test_stage18_deterministic_ordering_multiple_runs() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        // Create identical scenes twice and verify identical path order
+        let create_scene = || {
+            let mut batcher = Batcher::new();
+            batcher.begin_frame();
+
+            let mesh = PathMesh {
+                vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+                indices: vec![0, 1, 2],
+                bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+            };
+
+            // Add paths in specific order with different z values
+            batcher.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0]), 2);
+            batcher.add_path(PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0]), 0);
+            batcher.add_path(PathDraw::fill(mesh.clone(), [0.0, 0.0, 1.0, 1.0]), 1);
+
+            batcher.build_batches()
+        };
+
+        let frame1 = create_scene();
+        let frame2 = create_scene();
+
+        // Verify both frames have same number of paths
+        assert_eq!(frame1.paths.len(), frame2.paths.len());
+
+        // Verify paths are in identical order (sorted by z_index)
+        for i in 0..frame1.paths.len() {
+            assert_eq!(
+                frame1.paths[i].z_index, frame2.paths[i].z_index,
+                "path {} z_index mismatch",
+                i
+            );
+            assert_eq!(
+                frame1.paths[i].color, frame2.paths[i].color,
+                "path {} color mismatch",
+                i
+            );
+        }
+
+        // Verify sorted order: z=0 (green), z=1 (blue), z=2 (red)
+        assert_eq!(frame1.paths[0].z_index, 0);
+        assert_eq!(frame1.paths[1].z_index, 1);
+        assert_eq!(frame1.paths[2].z_index, 2);
+    }
+
+    #[test]
+    fn test_stage18_ordering_unaffected_by_input_order() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+
+        // Create scene with forward order
+        let mut batcher1 = Batcher::new();
+        batcher1.begin_frame();
+        batcher1.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0]), 0);
+        batcher1.add_path(PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0]), 1);
+        batcher1.add_path(PathDraw::fill(mesh.clone(), [0.0, 0.0, 1.0, 1.0]), 2);
+        let frame1 = batcher1.build_batches();
+
+        // Create scene with reverse input order (same z values)
+        let mut batcher2 = Batcher::new();
+        batcher2.begin_frame();
+        batcher2.add_path(PathDraw::fill(mesh.clone(), [0.0, 0.0, 1.0, 1.0]), 2);
+        batcher2.add_path(PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0]), 1);
+        batcher2.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0]), 0);
+        let frame2 = batcher2.build_batches();
+
+        // Both should produce identical z_index ordering
+        assert_eq!(frame1.paths[0].z_index, frame2.paths[0].z_index);
+        assert_eq!(frame1.paths[1].z_index, frame2.paths[1].z_index);
+        assert_eq!(frame1.paths[2].z_index, frame2.paths[2].z_index);
+
+        // Sorted order: z=0, z=1, z=2
+        assert_eq!(frame1.paths[0].z_index, 0);
+        assert_eq!(frame1.paths[1].z_index, 1);
+        assert_eq!(frame1.paths[2].z_index, 2);
+    }
+
+    #[test]
+    fn test_stage18_stroke_after_fill() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Add stroke before fill at same z_index
+        batcher.add_path(PathDraw::stroke(mesh.clone(), [0.0, 1.0, 0.0, 1.0]), 0);
+        batcher.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0]), 0);
+
+        let frame = batcher.build_batches();
+
+        // After sorting: fill (stroke_flag=0) should come before stroke (stroke_flag=1)
+        assert_eq!(frame.paths[0].stroke_flag, 0, "fill should come first");
+        assert_eq!(frame.paths[1].stroke_flag, 1, "stroke should come second");
+    }
+
+    #[test]
+    fn test_stage18_debug_overlays_stable() {
+        use crate::core::scene::{Color, PathNode, SceneNode};
+        use crate::renderer::path::{Path, PathDebugMode, PathMesh};
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Create path with debug overlay
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0);
+        path.line_to(10.0, 0.0);
+        path.line_to(5.0, 10.0);
+        path.close();
+
+        let path_node = PathNode {
+            path,
+            mesh: Some(mesh),
+            color: Color::WHITE,
+            is_stroke: false,
+            debug: Some(PathDebugMode::Vertices),
+            z_index: 0,
+        };
+
+        batcher.flatten_scene(&[SceneNode::Path(path_node)]);
+
+        // Verify path draw at z=0 and debug overlays at high z
+        assert_eq!(batcher.path_draws().len(), 1);
+        assert_eq!(batcher.path_draws()[0].z_index, 0);
+
+        // Debug rects should be at z = u32::MAX - 1
+        for prim in batcher.primitives() {
+            if matches!(prim.data, PrimitiveData::Rect { .. }) {
+                assert_eq!(
+                    prim.key.z_layer,
+                    u32::MAX - 1,
+                    "debug overlay rects should be at z = u32::MAX - 1"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_stage18_mixed_debug_and_non_debug() {
+        use crate::renderer::path::{PathDebugMode, PathDraw, PathMesh};
+
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Add normal path
+        batcher.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0]), 0);
+
+        // Add path with debug mode
+        let mut debug_path = PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0]);
+        debug_path.debug = Some(PathDebugMode::Vertices);
+        batcher.add_path(debug_path, 0);
+
+        let frame = batcher.build_batches();
+
+        // Both paths should be present
+        assert_eq!(frame.paths.len(), 2);
+
+        // Normal path (debug=None → ordinal 0) should come before debug path (ordinal 1)
+        let key0 = PathSortKey::from_path_draw(&frame.paths[0]);
+        let key1 = PathSortKey::from_path_draw(&frame.paths[1]);
+        assert!(key0 <= key1, "paths should be in sorted order");
+    }
+
+    #[test]
+    fn test_stage18_insertion_order_tiebreaker() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Add three paths with identical z, clip, stroke, debug
+        // Only insertion order should differ
+        batcher.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0]), 0);
+        batcher.add_path(PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0]), 0);
+        batcher.add_path(PathDraw::fill(mesh.clone(), [0.0, 0.0, 1.0, 1.0]), 0);
+
+        let frame = batcher.build_batches();
+
+        // Should preserve insertion order as tiebreaker
+        assert_eq!(frame.paths[0].insertion_order, 0);
+        assert_eq!(frame.paths[1].insertion_order, 1);
+        assert_eq!(frame.paths[2].insertion_order, 2);
+
+        // Colors should be in insertion order
+        assert_eq!(frame.paths[0].color, [1.0, 0.0, 0.0, 1.0]); // red first
+        assert_eq!(frame.paths[1].color, [0.0, 1.0, 0.0, 1.0]); // green second
+        assert_eq!(frame.paths[2].color, [0.0, 0.0, 1.0, 1.0]); // blue third
+    }
+
+    #[test]
+    fn test_stage18_z_index_assignment_from_batcher() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Create PathDraw with default z_index=0, pass z=5 to add_path
+        let path_draw = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(path_draw.z_index, 0, "PathDraw default z_index should be 0");
+
+        batcher.add_path(path_draw, 5);
+
+        // After add_path, z_index should be assigned from the parameter
+        assert_eq!(
+            batcher.path_draws()[0].z_index,
+            5,
+            "z_index should be assigned by add_path"
+        );
+    }
+
+    #[test]
+    fn test_stage18_clip_id_secondary_sort() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Add path with no clip (clip_id = 0)
+        batcher.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0]), 0);
+
+        // Push clip and add path (clip_id = 1)
+        batcher.push_clip(RectF::new(0.0, 0.0, 100.0, 100.0));
+        batcher.add_path(PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0]), 0);
+
+        let frame = batcher.build_batches();
+
+        // Both paths at z=0, sorted by clip_id
+        assert_eq!(frame.paths[0].clip_id, 0, "clip_id=0 should come first");
+        assert_eq!(frame.paths[1].clip_id, 1, "clip_id=1 should come second");
     }
 }

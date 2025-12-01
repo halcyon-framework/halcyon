@@ -451,6 +451,7 @@ impl PolylineNode {
 /// Stage 15: Added color field for fill color.
 /// Stage 16: Added is_stroke flag for stroke/fill routing.
 /// Stage 17: Added debug field for visualization overlays.
+/// Stage 18: Added z_index for deterministic ordering.
 ///
 /// Note: `is_stroke` is a routing hint only. Actual stroke rendering
 /// (width, joins, caps, etc.) is handled by RFC-R-006/R-016.
@@ -464,6 +465,8 @@ pub struct PathNode {
     pub is_stroke: bool,
     /// Stage 17: Debug visualization mode. `None` = no debug overlay.
     pub debug: Option<crate::renderer::path::PathDebugMode>,
+    /// Stage 18: Z-index for deterministic draw ordering.
+    pub z_index: ZIndex,
 }
 
 /// Scene graph - tree of drawable primitives
@@ -697,25 +700,27 @@ impl SceneBuilder {
         }));
     }
 
-    /// RFC-R-004 Stage 15/16: Push a path node with fill color.
+    /// RFC-R-004 Stage 15/16/18: Push a path node with fill color and z-index.
     /// Sets `is_stroke = false` (fill mode), `debug = None`.
-    pub fn push_path(&mut self, path: crate::renderer::path::Path, color: Color) {
+    pub fn push_path(&mut self, path: crate::renderer::path::Path, color: Color, z_index: ZIndex) {
         self.nodes.push(SceneNode::Path(PathNode {
             path,
             mesh: None,
             color,
             is_stroke: false,
             debug: None,
+            z_index,
         }));
     }
 
-    /// RFC-R-004 Stage 15/16: Push a path node with pre-computed mesh and fill color.
+    /// RFC-R-004 Stage 15/16/18: Push a path node with pre-computed mesh, fill color, and z-index.
     /// Sets `is_stroke = false` (fill mode), `debug = None`.
     pub fn push_path_with_mesh(
         &mut self,
         path: crate::renderer::path::Path,
         mesh: crate::renderer::path::PathMesh,
         color: Color,
+        z_index: ZIndex,
     ) {
         self.nodes.push(SceneNode::Path(PathNode {
             path,
@@ -723,15 +728,17 @@ impl SceneBuilder {
             color,
             is_stroke: false,
             debug: None,
+            z_index,
         }));
     }
 
-    /// RFC-R-004 Stage 17: Push a path node with debug visualization.
+    /// RFC-R-004 Stage 17/18: Push a path node with debug visualization and z-index.
     pub fn push_path_debug(
         &mut self,
         path: crate::renderer::path::Path,
         color: Color,
         mode: crate::renderer::path::PathDebugMode,
+        z_index: ZIndex,
     ) {
         self.nodes.push(SceneNode::Path(PathNode {
             path,
@@ -739,16 +746,18 @@ impl SceneBuilder {
             color,
             is_stroke: false,
             debug: Some(mode),
+            z_index,
         }));
     }
 
-    /// RFC-R-004 Stage 17: Push a path node with pre-computed mesh and debug visualization.
+    /// RFC-R-004 Stage 17/18: Push a path node with pre-computed mesh, debug visualization, and z-index.
     pub fn push_path_with_mesh_debug(
         &mut self,
         path: crate::renderer::path::Path,
         mesh: crate::renderer::path::PathMesh,
         color: Color,
         mode: crate::renderer::path::PathDebugMode,
+        z_index: ZIndex,
     ) {
         self.nodes.push(SceneNode::Path(PathNode {
             path,
@@ -756,6 +765,7 @@ impl SceneBuilder {
             color,
             is_stroke: false,
             debug: Some(mode),
+            z_index,
         }));
     }
 
