@@ -222,6 +222,7 @@ pub struct PathMesh {
 /// GPU-side PathVertex/PathInstance arrays.
 ///
 /// RFC-R-004 Stage 18: Added z_index and insertion_order for deterministic ordering.
+/// RFC-R-004 Stage 19: Added bounds for debug visualizations and future heuristics.
 /// Sort key: (z_index ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)
 #[derive(Debug, Clone)]
 pub struct PathDraw {
@@ -244,12 +245,17 @@ pub struct PathDraw {
     /// RFC-R-004 Stage 18: Insertion order for stable sort tiebreaker.
     /// Assigned by the batcher at add_path() time.
     pub insertion_order: u32,
+    /// RFC-R-004 Stage 19: Axis-aligned bounding box of the mesh.
+    /// Copied from PathMesh.bounds for debug visualizations and future heuristics.
+    pub bounds: RectF,
 }
 
 impl PathDraw {
     /// Create a new PathDraw with identity transform and no clip.
     /// RFC-R-004 Stage 18: z_index and insertion_order default to 0 (assigned by batcher).
+    /// RFC-R-004 Stage 19: bounds copied from mesh.bounds.
     pub fn new(mesh: PathMesh, color: [f32; 4], stroke_flag: u32) -> Self {
+        let bounds = mesh.bounds;
         Self {
             mesh,
             color,
@@ -259,6 +265,7 @@ impl PathDraw {
             debug: None,
             z_index: 0,
             insertion_order: 0,
+            bounds,
         }
     }
 

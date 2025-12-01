@@ -908,6 +908,7 @@ impl Batcher {
     ///
     /// RFC-R-004 Stage 13: Assigns clip_id based on current clip stack state.
     /// RFC-R-004 Stage 18: Assigns insertion_order for deterministic sorting.
+    /// RFC-R-004 Stage 19: Ensures bounds is synced from mesh.
     pub fn add_path(&mut self, mut path_draw: PathDraw, z_index: ZIndex) {
         // Assign clip_id from current clip state
         path_draw.clip_id = self.get_or_create_path_clip_id();
@@ -915,6 +916,8 @@ impl Batcher {
         path_draw.z_index = z_index;
         path_draw.insertion_order = self.next_path_order;
         self.next_path_order += 1;
+        // Stage 19: Ensure bounds is synced from mesh (defensive, constructor already sets this)
+        path_draw.bounds = path_draw.mesh.bounds;
         self.path_draws.push(path_draw);
     }
 
@@ -3655,5 +3658,197 @@ mod tests {
         // Both paths at z=0, sorted by clip_id
         assert_eq!(frame.paths[0].clip_id, 0, "clip_id=0 should come first");
         assert_eq!(frame.paths[1].clip_id, 1, "clip_id=1 should come second");
+    }
+
+    // ========================================================================
+    // RFC-R-004 Stage 19: Path Instance Bounds Tests
+    // ========================================================================
+
+    #[test]
+    fn test_stage19_bounds_propagation() {
+        // Test A: bounds propagation from PathMesh through PathDraw to Frame
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        // Construct PathMesh with specific bounds
+        let original_bounds = RectF::new(10.0, 20.0, 30.0, 40.0);
+        let mesh = PathMesh {
+            vertices: vec![[10.0, 20.0], [40.0, 20.0], [25.0, 60.0]],
+            indices: vec![0, 1, 2],
+            bounds: original_bounds,
+        };
+
+        // Create PathDraw - bounds should be copied from mesh
+        let path_draw = PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(
+            path_draw.bounds.x, original_bounds.x,
+            "PathDraw.bounds.x should match mesh"
+        );
+        assert_eq!(
+            path_draw.bounds.y, original_bounds.y,
+            "PathDraw.bounds.y should match mesh"
+        );
+        assert_eq!(
+            path_draw.bounds.width, original_bounds.width,
+            "PathDraw.bounds.width should match mesh"
+        );
+        assert_eq!(
+            path_draw.bounds.height, original_bounds.height,
+            "PathDraw.bounds.height should match mesh"
+        );
+
+        // Add to batcher and build
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+        batcher.add_path(path_draw, 0);
+        let frame = batcher.build_batches();
+
+        // Verify bounds propagated to frame
+        assert_eq!(frame.paths.len(), 1);
+        assert_eq!(
+            frame.paths[0].bounds.x, original_bounds.x,
+            "Frame path bounds.x should match original"
+        );
+        assert_eq!(
+            frame.paths[0].bounds.y, original_bounds.y,
+            "Frame path bounds.y should match original"
+        );
+        assert_eq!(
+            frame.paths[0].bounds.width, original_bounds.width,
+            "Frame path bounds.width should match original"
+        );
+        assert_eq!(
+            frame.paths[0].bounds.height, original_bounds.height,
+            "Frame path bounds.height should match original"
+        );
+    }
+
+    #[test]
+    fn test_stage19_bounds_stable_under_sorting() {
+        // Test B: bounds remain attached to their PathDraws after sorting
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        // Three meshes with distinct bounds
+        let bounds1 = RectF::new(0.0, 0.0, 10.0, 10.0);
+        let bounds2 = RectF::new(100.0, 100.0, 20.0, 20.0);
+        let bounds3 = RectF::new(200.0, 200.0, 30.0, 30.0);
+
+        let mesh1 = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: bounds1,
+        };
+        let mesh2 = PathMesh {
+            vertices: vec![[100.0, 100.0], [120.0, 100.0], [110.0, 120.0]],
+            indices: vec![0, 1, 2],
+            bounds: bounds2,
+        };
+        let mesh3 = PathMesh {
+            vertices: vec![[200.0, 200.0], [230.0, 200.0], [215.0, 230.0]],
+            indices: vec![0, 1, 2],
+            bounds: bounds3,
+        };
+
+        // Add paths with different z_index (out of order)
+        // z=2 (red, bounds1), z=0 (green, bounds2), z=1 (blue, bounds3)
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+        batcher.add_path(PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0]), 2); // z=2, bounds1
+        batcher.add_path(PathDraw::fill(mesh2, [0.0, 1.0, 0.0, 1.0]), 0); // z=0, bounds2
+        batcher.add_path(PathDraw::fill(mesh3, [0.0, 0.0, 1.0, 1.0]), 1); // z=1, bounds3
+        let frame = batcher.build_batches();
+
+        // After sorting by z_index: z=0 (green/bounds2), z=1 (blue/bounds3), z=2 (red/bounds1)
+        assert_eq!(frame.paths.len(), 3);
+
+        // z=0 should have bounds2 (green)
+        assert_eq!(frame.paths[0].z_index, 0);
+        assert_eq!(
+            frame.paths[0].bounds.x, bounds2.x,
+            "z=0 path should have bounds2"
+        );
+        assert_eq!(
+            frame.paths[0].color,
+            [0.0, 1.0, 0.0, 1.0],
+            "z=0 should be green"
+        );
+
+        // z=1 should have bounds3 (blue)
+        assert_eq!(frame.paths[1].z_index, 1);
+        assert_eq!(
+            frame.paths[1].bounds.x, bounds3.x,
+            "z=1 path should have bounds3"
+        );
+        assert_eq!(
+            frame.paths[1].color,
+            [0.0, 0.0, 1.0, 1.0],
+            "z=1 should be blue"
+        );
+
+        // z=2 should have bounds1 (red)
+        assert_eq!(frame.paths[2].z_index, 2);
+        assert_eq!(
+            frame.paths[2].bounds.x, bounds1.x,
+            "z=2 path should have bounds1"
+        );
+        assert_eq!(
+            frame.paths[2].color,
+            [1.0, 0.0, 0.0, 1.0],
+            "z=2 should be red"
+        );
+    }
+
+    #[test]
+    fn test_stage19_debug_overlays_unaffected() {
+        // Test C: debug overlays remain primitive-level only, PathDraw bounds don't create duplicates
+        use crate::renderer::path::{PathDebugMode, PathDraw, PathMesh};
+
+        let bounds = RectF::new(50.0, 50.0, 100.0, 100.0);
+        let mesh = PathMesh {
+            vertices: vec![[50.0, 50.0], [150.0, 50.0], [100.0, 150.0]],
+            indices: vec![0, 1, 2],
+            bounds,
+        };
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Add a regular path
+        batcher.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0]), 0);
+
+        // Add a path with debug mode enabled (this uses push_path_debug internally)
+        let debug_path =
+            PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0]).with_debug(PathDebugMode::Triangles);
+        batcher.add_path(debug_path, 0);
+
+        let frame = batcher.build_batches();
+
+        // Verify: exactly 2 PathDraw entries (one regular, one debug)
+        // PathDraw.bounds should be set on both, but no extra bounding box primitives generated
+        assert_eq!(frame.paths.len(), 2, "Should have exactly 2 path draws");
+
+        // Both should have bounds set correctly
+        assert_eq!(
+            frame.paths[0].bounds.x, bounds.x,
+            "Regular path should have bounds"
+        );
+        assert_eq!(
+            frame.paths[1].bounds.x, bounds.x,
+            "Debug path should have bounds"
+        );
+
+        // Debug path should have debug mode set
+        assert!(
+            frame.paths[0].debug.is_none(),
+            "First path should not have debug mode"
+        );
+        assert_eq!(
+            frame.paths[1].debug,
+            Some(PathDebugMode::Triangles),
+            "Second path should have debug mode"
+        );
+
+        // Debug rects (from push_path_debug) are primitive-level overlays,
+        // they don't become additional PathDraw entries. Bounds field is purely data storage.
+        // The debug_rects batch contains the primitive debug overlays, not path-level bounds boxes.
     }
 }
