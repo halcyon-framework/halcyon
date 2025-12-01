@@ -256,11 +256,11 @@ pub fn layout_tree(
 ) -> Size {
     let size = layout_node(tree, root, constraints, theme, text_engine);
 
-    // RFC-HAL-024 Stage 2: absolute_xy (top-left in absolute logical space)
+    // RFC-HAL-024 Stage 2: absolute_xy (layout-only, no scroll)
     compute_absolute_positions(tree, root, Point::zero());
 
-    // RFC-HAL-024 Stage 3: absolute_paint_rect (absolute top-left + size)
-    compute_absolute_paint_rects(tree, root);
+    // RFC-HAL-024 Stage 3B: absolute_paint_rect (visual position + scroll)
+    compute_absolute_paint_rects(tree, root, Point::zero());
 
     size
 }
@@ -336,11 +336,7 @@ fn layout_node(
 ///
 /// Note: This field is "written, never read" in Stage 2 - it's pure plumbing
 /// for future stages that will use it for hit-testing and rendering.
-pub(crate) fn compute_absolute_positions(
-    tree: &mut WidgetTree,
-    node_id: NodeId,
-    parent_abs: Point,
-) {
+pub fn compute_absolute_positions(tree: &mut WidgetTree, node_id: NodeId, parent_abs: Point) {
     // Get the node's relative rect and compute its absolute position
     let (abs_xy, children) = {
         let node = match tree.node(node_id) {
@@ -362,37 +358,54 @@ pub(crate) fn compute_absolute_positions(
     }
 }
 
-/// RFC-HAL-024 Stage 3: Compute `absolute_paint_rect` for all nodes.
+/// RFC-HAL-024 Stage 3B: Compute `absolute_paint_rect` for all nodes.
 ///
-/// Precondition:
-/// - `compute_absolute_positions` has already run, so `node.absolute_xy` is valid.
-/// - `node.rect` contains layout-relative x, y, width, height.
+/// This function mirrors paint traversal semantics:
+/// - Uses layout-relative `rect` plus a propagated `parent_abs` position.
+/// - Applies `widget.scroll_offset()` to determine the visual position of children.
+/// - `absolute_paint_rect` is the **visual** rect used by paint and hit-test;
+///   scroll containers shift children by `-scroll_offset`.
 ///
-/// Definition:
-/// `absolute_paint_rect = RectF::new(absolute_xy.x, absolute_xy.y, rect.width, rect.height)`
-pub(crate) fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId) {
-    // Get this node's rect and absolute_xy and clone the children list in one immutable borrow.
-    let (abs_xy, rect, children) = {
+/// Note: Does NOT use `absolute_xy`. This function is independent of `compute_absolute_positions`.
+pub fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId, parent_abs: Point) {
+    // Get this node's rect, scroll_offset, and children in a single immutable borrow.
+    let (rect, scroll_offset, children) = {
         let node = match tree.node(node_id) {
             Some(n) => n,
             None => return,
         };
 
-        let abs_xy = node.absolute_xy;
         let rect = node.rect;
+        let scroll_offset = node.widget.scroll_offset();
         let children = tree.children(node_id);
 
-        (abs_xy, rect, children)
+        (rect, scroll_offset, children)
     };
+
+    // Compute this node's absolute paint rect from parent_abs + relative rect.
+    let abs_rect = RectF::new(
+        parent_abs.x + rect.x,
+        parent_abs.y + rect.y,
+        rect.width,
+        rect.height,
+    );
 
     // Write absolute_paint_rect in a separate mutable borrow.
     if let Some(node) = tree.node_mut(node_id) {
-        node.absolute_paint_rect = RectF::new(abs_xy.x, abs_xy.y, rect.width, rect.height);
+        node.absolute_paint_rect = abs_rect;
     }
 
-    // Recurse.
+    // Compute the parent absolute for children, applying scroll offset.
+    // Scroll moves content: children are visually shifted by -scroll_offset.
+    let child_parent_abs = if let Some((scroll_x, scroll_y)) = scroll_offset {
+        Point::new(abs_rect.x - scroll_x, abs_rect.y - scroll_y)
+    } else {
+        Point::new(abs_rect.x, abs_rect.y)
+    };
+
+    // Recurse into children with the computed parent_abs.
     for child_id in children {
-        compute_absolute_paint_rects(tree, child_id);
+        compute_absolute_paint_rects(tree, child_id, child_parent_abs);
     }
 }
 

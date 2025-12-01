@@ -1,12 +1,13 @@
 // RFC-HAL-009 Step 8: Minimal Tests
 
+use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
 use halcyon::core::event::*;
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::Constraints;
 use halcyon::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
 use halcyon::core::widget_tree::WidgetTree;
 use halcyon::utils::id::WidgetId;
-use halcyon::utils::math::{RectF, Size};
+use halcyon::utils::math::{Point, RectF, Size};
 
 // ============================================================================
 // Test Widget
@@ -112,6 +113,10 @@ fn test_hit_testing_nested() {
     let child = tree.add_child(root, child_widget, None, 1);
     tree.set_rect(child, RectF::new(10.0, 10.0, 50.0, 50.0));
 
+    // RFC-HAL-024 Stage 3B: Compute absolute_paint_rect for hit-testing
+    compute_absolute_positions(&mut tree, root, Point::zero());
+    compute_absolute_paint_rects(&mut tree, root, Point::zero());
+
     // Hit test inside child
     let result = tree.hit_test(30.0, 30.0);
     assert!(result.is_some());
@@ -147,6 +152,10 @@ fn test_pointer_capture() {
     let widget2 = Box::new(TestWidget::new(WidgetId(2), false, false));
     let child = tree.add_child(root, widget2, None, 1);
     tree.set_rect(child, RectF::new(60.0, 0.0, 50.0, 50.0));
+
+    // RFC-HAL-024 Stage 3B: Compute absolute_paint_rect for hit-testing
+    compute_absolute_positions(&mut tree, root, Point::zero());
+    compute_absolute_paint_rects(&mut tree, root, Point::zero());
 
     // Click on widget1 (should capture)
     let down_event = PointerEvent {
@@ -263,6 +272,10 @@ fn test_event_phases() {
     let child = Box::new(TestWidget::new(WidgetId(2), false, false));
     let child_node = tree.add_child(root, child, None, 1);
     tree.set_rect(child_node, RectF::new(10.0, 10.0, 50.0, 50.0));
+
+    // RFC-HAL-024 Stage 3B: Compute absolute_paint_rect for hit-testing
+    compute_absolute_positions(&mut tree, root, Point::zero());
+    compute_absolute_paint_rects(&mut tree, root, Point::zero());
 
     // Send event to child
     let event = PointerEvent {

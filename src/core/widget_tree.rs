@@ -1104,10 +1104,10 @@ mod tests {
         let grandchild = tree.add_child(child, Box::new(TestWidget::new(3)), None, 0);
         tree.set_rect(grandchild, RectF::new(5.0, 5.0, 10.0, 10.0));
 
-        // Run layout + Stage 2 + Stage 3 plumbing
+        // Run layout + Stage 2 + Stage 3B plumbing
         // (we're testing hit_test semantics, not layout)
         crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
-        crate::core::app::compute_absolute_paint_rects(&mut tree, root);
+        crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
 
         // 1) Point inside grandchild's absolute rect:
         //    abs grandchild = (10+5, 10+5) = (15, 15), size(10,10)
@@ -1156,8 +1156,8 @@ mod tests {
         // Stage 2: absolute_xy
         crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
 
-        // Stage 3: absolute_paint_rect
-        crate::core::app::compute_absolute_paint_rects(&mut tree, root);
+        // Stage 3B: absolute_paint_rect (visual position + scroll)
+        crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
 
         // Root: absolute_paint_rect = (0, 0, 200, 100)
         assert_eq!(
