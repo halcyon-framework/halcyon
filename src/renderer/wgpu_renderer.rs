@@ -51,6 +51,28 @@ impl RectVertex {
 }
 
 // ============================================================================
+// RFC-R-004: Path Pipeline Uniform Types
+// ============================================================================
+
+/// Uniform buffer for path pipeline globals.
+/// Must match WGSL: struct Globals { viewport_size: vec2<f32>, _padding: vec2<f32> }
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct PathGlobalsUniform {
+    viewport_size: [f32; 2],
+    _padding: [f32; 2],
+}
+
+/// Clip rectangle for path pipeline.
+/// Must match WGSL: struct ClipRect { min: vec2<f32>, max: vec2<f32> }
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct ClipRectUniform {
+    min: [f32; 2],
+    max: [f32; 2],
+}
+
+// ============================================================================
 // RFC-HAL-029: Text Vertex for Atlas-Based Rendering
 // ============================================================================
 
@@ -272,10 +294,10 @@ impl WgpuRenderer {
         // RFC-R-004: Create path renderer and its bind groups
         let path_renderer = PathRenderer::new(&device, &queue, &surface_config);
 
-        // Create globals buffer for path rendering (16 bytes: viewport_size vec2 + padding vec2)
+        // Create globals buffer for path rendering
         let path_globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Path Globals Buffer"),
-            size: 16,
+            size: std::mem::size_of::<PathGlobalsUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -289,10 +311,10 @@ impl WgpuRenderer {
             }],
         });
 
-        // Create clips buffer for path rendering (16 bytes minimum: one ClipRect)
+        // Create clips buffer for path rendering (one ClipRect at index 0)
         let path_clips_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Path Clips Buffer"),
-            size: 16,
+            size: std::mem::size_of::<ClipRectUniform>() as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -655,7 +677,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let (text_vertices, text_indices) = self.build_text_buffers(&text_quads);
         self.update_text_gpu_buffers(&text_vertices, &text_indices);
 
-        // RFC-R-004: Prepare path renderer (batch is empty for now - SceneGraph integration later)
+        // RFC-R-004: Upload path uniforms and prepare path renderer
+        self.upload_path_globals();
+        self.upload_path_fullscreen_clip();
         self.path_renderer.clear_batch();
         self.path_renderer.prepare_frame(&self.device, &self.queue);
 
@@ -1459,5 +1483,55 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // Update logical dimensions based on current physical size
         self.width = (self.physical_width as f32 / sf).round() as u32;
         self.height = (self.physical_height as f32 / sf).round() as u32;
+    }
+
+    // ========================================================================
+    // RFC-R-004: Path Pipeline Uniform Uploads
+    // ========================================================================
+
+    /// Upload current viewport size to path globals buffer.
+    fn upload_path_globals(&self) {
+        let globals = PathGlobalsUniform {
+            viewport_size: [self.physical_width as f32, self.physical_height as f32],
+            _padding: [0.0, 0.0],
+        };
+        self.queue
+            .write_buffer(&self.path_globals_buffer, 0, bytemuck::bytes_of(&globals));
+    }
+
+    /// Upload fullscreen clip rect at index 0.
+    fn upload_path_fullscreen_clip(&self) {
+        let clip = ClipRectUniform {
+            min: [0.0, 0.0],
+            max: [self.physical_width as f32, self.physical_height as f32],
+        };
+        self.queue
+            .write_buffer(&self.path_clips_buffer, 0, bytemuck::bytes_of(&clip));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_path_globals_uniform_layout() {
+        let globals = PathGlobalsUniform {
+            viewport_size: [1920.0, 1080.0],
+            _padding: [0.0, 0.0],
+        };
+        assert_eq!(globals.viewport_size, [1920.0, 1080.0]);
+        assert_eq!(std::mem::size_of::<PathGlobalsUniform>(), 16);
+    }
+
+    #[test]
+    fn test_clip_rect_uniform_layout() {
+        let clip = ClipRectUniform {
+            min: [0.0, 0.0],
+            max: [1920.0, 1080.0],
+        };
+        assert_eq!(clip.min, [0.0, 0.0]);
+        assert_eq!(clip.max, [1920.0, 1080.0]);
+        assert_eq!(std::mem::size_of::<ClipRectUniform>(), 16);
     }
 }
