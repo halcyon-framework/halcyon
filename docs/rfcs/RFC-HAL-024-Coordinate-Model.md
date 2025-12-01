@@ -484,4 +484,97 @@ The following MUST hold at all times:
 
 ---
 
+# ============================================================
+
+# **LAYER C — COORDINATE SPACES (CANONICAL)**
+
+# ============================================================
+
+This section defines the canonical coordinate space names used throughout
+the codebase and documentation. All code and comments must use these names.
+
+---
+
+## **Canonical Coordinate Spaces**
+
+### **1. Local**
+
+Widget-local coordinates; origin at the widget's own top-left.
+Used inside widgets during layout and painting.
+
+- Origin: top-left of the widget itself
+- Units: logical pixels
+- Usage: internal widget calculations, event handlers receiving local positions
+
+### **2. Layout Logical**
+
+Coordinates in logical units, relative to the parent widget, with DPI stripped out.
+This is what the layout engine works in.
+
+- Origin: top-left of parent widget
+- Units: logical pixels
+- Usage: layout output (`rect.x`, `rect.y` stored in widget tree)
+- Equivalent to "Relative Logical Space" in Layer A/B
+
+### **3. Absolute Logical**
+
+Coordinates in logical units, relative to the root window.
+This is what hit testing and scene graph use as the "global" space.
+
+- Origin: top-left of root widget / window content area
+- Units: logical pixels
+- Usage: scene graph nodes, hit-testing, paint traversal output
+- Computed only during traversal: `abs = parent_abs + rect`
+
+### **4. Physical**
+
+Pixel / device units, after applying DPI scale.
+This is what the OS / windowing system and GPU surfaces operate in.
+
+- Origin: top-left of window surface
+- Units: physical pixels (device pixels)
+- Usage: scissor rects, glyph rasterization, GPU operations, winit events
+- Conversion: `physical = logical * scale_factor`
+
+### **5. NDC (Normalized Device Coordinates)**
+
+Normalized device coordinates in clip space ([-1, 1]²).
+GPU-only, produced just before the vertex shader writes positions.
+
+- Origin: center of viewport
+- Range: x ∈ [-1, 1], y ∈ [-1, 1]
+- Usage: vertex shader output, GPU clip space
+- Conversion: done in vertex shader from physical coordinates
+
+---
+
+## **Current Code Terms → Canonical Names**
+
+| Current Code Location / Term | Canonical Name |
+|------------------------------|----------------|
+| Widget rects in `widget_tree` (`rect.x`, `rect.y`) | **Layout Logical** |
+| Window/event positions from winit | **Physical** |
+| `RectF` used by renderer batching | **Absolute Logical** (target model) |
+| Scene graph node positions | **Absolute Logical** |
+| Hit-test input coordinates (after `/scale_factor`) | **Absolute Logical** |
+| Event coordinates delivered to widget handlers | **Local** |
+| GPU scissor rect values | **Physical** |
+| Vertex shader position output | **NDC** |
+
+---
+
+## **Conversion Rules**
+
+**Rule:** All layout and widget logic work in **Logical** space (Local, Layout Logical, or Absolute Logical depending on context).
+
+**Rule:** All platform/window/event APIs talk **Physical**.
+
+**Rule:** Conversion between Logical and Physical goes through a **single helper module** (`utils::coords`), not hand-rolled `* scale` math.
+
+**Rule:** Only traversal (paint/hit-test) may convert Layout Logical → Absolute Logical.
+
+**Rule:** Only the renderer may convert Absolute Logical → Physical → NDC.
+
+---
+
 # **END OF RFC-HAL-024**
