@@ -448,10 +448,12 @@ impl PolylineNode {
 // ============================================================================
 
 /// Arbitrary vector path primitive (Stage 1: data container only).
+/// Stage 15: Added color field for fill color.
 #[derive(Debug, Clone)]
 pub struct PathNode {
     pub path: crate::renderer::path::Path,
     pub mesh: Option<crate::renderer::path::PathMesh>,
+    pub color: Color,
 }
 
 /// Scene graph - tree of drawable primitives
@@ -682,6 +684,29 @@ impl SceneBuilder {
             width,
             color,
             z_index,
+        }));
+    }
+
+    /// RFC-R-004 Stage 15: Push a path node with fill color.
+    pub fn push_path(&mut self, path: crate::renderer::path::Path, color: Color) {
+        self.nodes.push(SceneNode::Path(PathNode {
+            path,
+            mesh: None,
+            color,
+        }));
+    }
+
+    /// RFC-R-004 Stage 15: Push a path node with pre-computed mesh and fill color.
+    pub fn push_path_with_mesh(
+        &mut self,
+        path: crate::renderer::path::Path,
+        mesh: crate::renderer::path::PathMesh,
+        color: Color,
+    ) {
+        self.nodes.push(SceneNode::Path(PathNode {
+            path,
+            mesh: Some(mesh),
+            color,
         }));
     }
 

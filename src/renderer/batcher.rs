@@ -927,19 +927,24 @@ impl Batcher {
                     polyline_node.z_index,
                 );
             }
-            // RFC-R-004 Stage 12: Path primitive processing
+            // RFC-R-004 Stage 12/15: Path primitive processing with color
             SceneNode::Path(path_node) => {
+                // RFC-R-004 Stage 15: Convert Color to [f32; 4]
+                let color = [
+                    path_node.color.r,
+                    path_node.color.g,
+                    path_node.color.b,
+                    path_node.color.a,
+                ];
                 // Use pre-computed mesh if available, otherwise tessellate on demand
                 if let Some(ref mesh) = path_node.mesh {
-                    // TODO: Get color from PathNode when it's added
-                    // For now use white as default
-                    let path_draw = PathDraw::fill(mesh.clone(), [1.0, 1.0, 1.0, 1.0]);
+                    let path_draw = PathDraw::fill(mesh.clone(), color);
                     self.add_path(path_draw);
                 } else {
                     // Tessellate on demand (fill only for now)
                     let mesh = path_node.path.to_mesh();
                     if !mesh.vertices.is_empty() && !mesh.indices.is_empty() {
-                        let path_draw = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]);
+                        let path_draw = PathDraw::fill(mesh, color);
                         self.add_path(path_draw);
                     }
                 }
@@ -2377,5 +2382,221 @@ mod tests {
         // transform_1 (float32x2) should be: transform[4..6]
         let transform_1 = &path_draw.transform[4..6];
         assert_eq!(transform_1, [5.0, 6.0]); // [m11, m12]
+    }
+
+    // ========================================================================
+    // RFC-R-004 Stage 15: Path Color Integration Tests
+    // ========================================================================
+
+    #[test]
+    fn test_rfc_r004_stage15_path_color_from_scene_node() {
+        use crate::core::scene::{Color, PathNode, SceneNode};
+        use crate::renderer::path::Path;
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Create a path with a non-white color
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0);
+        path.line_to(100.0, 0.0);
+        path.line_to(100.0, 100.0);
+        path.line_to(0.0, 100.0);
+        path.close();
+
+        let path_node = PathNode {
+            path,
+            mesh: None,
+            color: Color::rgba(0.2, 0.4, 0.8, 0.5),
+        };
+
+        let scene_node = SceneNode::Path(path_node);
+
+        // Flatten the scene node
+        batcher.flatten_scene(&[scene_node]);
+
+        // Build batches to get the frame
+        let frame = batcher.build_batches();
+
+        // Verify path was created
+        assert_eq!(frame.paths.len(), 1);
+
+        // Verify color was propagated correctly
+        let expected_color = [0.2, 0.4, 0.8, 0.5];
+        assert!(
+            (frame.paths[0].color[0] - expected_color[0]).abs() < 1e-6,
+            "color.r mismatch: {} vs {}",
+            frame.paths[0].color[0],
+            expected_color[0]
+        );
+        assert!(
+            (frame.paths[0].color[1] - expected_color[1]).abs() < 1e-6,
+            "color.g mismatch: {} vs {}",
+            frame.paths[0].color[1],
+            expected_color[1]
+        );
+        assert!(
+            (frame.paths[0].color[2] - expected_color[2]).abs() < 1e-6,
+            "color.b mismatch: {} vs {}",
+            frame.paths[0].color[2],
+            expected_color[2]
+        );
+        assert!(
+            (frame.paths[0].color[3] - expected_color[3]).abs() < 1e-6,
+            "color.a mismatch: {} vs {}",
+            frame.paths[0].color[3],
+            expected_color[3]
+        );
+    }
+
+    #[test]
+    fn test_rfc_r004_stage15_multiple_colored_paths() {
+        use crate::core::scene::{Color, PathNode, SceneNode};
+        use crate::renderer::path::Path;
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Create three paths with different colors
+        let colors = [
+            Color::rgba(1.0, 0.0, 0.0, 1.0), // Red
+            Color::rgba(0.0, 1.0, 0.0, 0.8), // Green with alpha
+            Color::rgba(0.0, 0.0, 1.0, 0.5), // Blue with alpha
+        ];
+
+        let scene_nodes: Vec<_> = colors
+            .iter()
+            .map(|&color| {
+                let mut path = Path::new();
+                path.move_to(0.0, 0.0);
+                path.line_to(50.0, 0.0);
+                path.line_to(25.0, 50.0);
+                path.close();
+
+                SceneNode::Path(PathNode {
+                    path,
+                    mesh: None,
+                    color,
+                })
+            })
+            .collect();
+
+        // Flatten all scene nodes
+        batcher.flatten_scene(&scene_nodes);
+
+        // Build batches
+        let frame = batcher.build_batches();
+
+        // Verify all paths were created
+        assert_eq!(frame.paths.len(), 3);
+
+        // Verify colors in correct order
+        let expected_colors: [[f32; 4]; 3] = [
+            [1.0, 0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0, 0.8],
+            [0.0, 0.0, 1.0, 0.5],
+        ];
+
+        for (i, expected) in expected_colors.iter().enumerate() {
+            for j in 0..4 {
+                assert!(
+                    (frame.paths[i].color[j] - expected[j]).abs() < 1e-6,
+                    "path {} color[{}] mismatch: {} vs {}",
+                    i,
+                    j,
+                    frame.paths[i].color[j],
+                    expected[j]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_rfc_r004_stage15_path_with_precomputed_mesh_color() {
+        use crate::core::scene::{Color, PathNode, SceneNode};
+        use crate::renderer::path::{Path, PathMesh};
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Create a path with pre-computed mesh
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0);
+        path.line_to(100.0, 0.0);
+        path.line_to(50.0, 100.0);
+        path.close();
+
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [100.0, 0.0], [50.0, 100.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 100.0, 100.0),
+        };
+
+        let path_node = PathNode {
+            path,
+            mesh: Some(mesh),
+            color: Color::rgba(0.5, 0.25, 0.75, 0.9),
+        };
+
+        let scene_node = SceneNode::Path(path_node);
+
+        // Flatten the scene node
+        batcher.flatten_scene(&[scene_node]);
+
+        // Build batches
+        let frame = batcher.build_batches();
+
+        // Verify path was created with mesh
+        assert_eq!(frame.paths.len(), 1);
+
+        // Verify color from pre-computed mesh path
+        let expected_color = [0.5, 0.25, 0.75, 0.9];
+        for j in 0..4 {
+            assert!(
+                (frame.paths[0].color[j] - expected_color[j]).abs() < 1e-6,
+                "color[{}] mismatch: {} vs {}",
+                j,
+                frame.paths[0].color[j],
+                expected_color[j]
+            );
+        }
+    }
+
+    #[test]
+    fn test_rfc_r004_stage15_scene_builder_push_path() {
+        use crate::core::scene::{Color, SceneBuilder};
+        use crate::renderer::path::Path;
+
+        let mut builder = SceneBuilder::new();
+
+        // Create a path using SceneBuilder
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0);
+        path.line_to(100.0, 0.0);
+        path.line_to(50.0, 100.0);
+        path.close();
+
+        builder.push_path(path, Color::rgba(0.3, 0.6, 0.9, 1.0));
+
+        let scene = builder.build();
+
+        // Flatten and verify
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+        batcher.flatten_scene(&scene.root);
+
+        let frame = batcher.build_batches();
+
+        assert_eq!(frame.paths.len(), 1);
+        let expected_color = [0.3, 0.6, 0.9, 1.0];
+        for j in 0..4 {
+            assert!(
+                (frame.paths[0].color[j] - expected_color[j]).abs() < 1e-6,
+                "color[{}] mismatch: {} vs {}",
+                j,
+                frame.paths[0].color[j],
+                expected_color[j]
+            );
+        }
     }
 }
