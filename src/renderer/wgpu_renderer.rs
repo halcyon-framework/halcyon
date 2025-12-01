@@ -14,6 +14,7 @@ use crate::platform::native_font_backend_freetype::FreeTypeBackend;
 
 #[cfg(target_arch = "wasm32")]
 use crate::platform::native_font_backend_glyphon::GlyphonBackend;
+use crate::renderer::FrameEpoch;
 use crate::renderer::batcher::{Batcher, FrameBatches, PipelineId, PrimitiveData};
 use crate::renderer::glyph_atlas::GlyphAtlas;
 use crate::renderer::path_renderer::PathRenderer;
@@ -195,6 +196,10 @@ pub struct WgpuRenderer {
     // RFC-HAL-029: Rasterization counter for debugging
     #[cfg(debug_assertions)]
     rasterization_count: std::cell::Cell<u32>,
+
+    // RFC-HAL-040 Stage 1: Frame Epoch — monotonically increasing per successful GPU frame.
+    // This is the canonical source of truth for resource lifetimes in later stages of RFC-HAL-040.
+    frame_epoch: FrameEpoch,
 }
 
 impl WgpuRenderer {
@@ -370,6 +375,8 @@ impl WgpuRenderer {
             path_clips_capacity: INITIAL_PATH_CLIPS_CAPACITY,
             #[cfg(debug_assertions)]
             rasterization_count: std::cell::Cell::new(0),
+            // RFC-HAL-040 Stage 1: Initialize epoch to zero for new renderer
+            frame_epoch: FrameEpoch::zero(),
         }
     }
 
@@ -886,6 +893,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
         self.queue.submit(std::iter::once(encoder.finish()));
         output.present();
+
+        // RFC-HAL-040 Stage 1: Advance epoch exactly once per successful GPU frame.
+        // This happens AFTER queue.submit() and output.present() succeed.
+        // The epoch is the canonical source of truth for resource lifetimes.
+        self.frame_epoch = self.frame_epoch.next();
 
         // RFC-HAL-039: remember this frame's batch layout for next diff.
         self.last_batches = Some(frame_batches);
@@ -1459,6 +1471,21 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
     pub fn scale_factor(&self) -> f32 {
         self.scale_factor
+    }
+
+    /// RFC-HAL-040 Stage 1: Get the current frame epoch.
+    ///
+    /// This is a read-only view of the monotonically increasing frame counter.
+    /// The epoch advances by exactly 1 after each successful `render()` call
+    /// that submits GPU work. It does NOT advance on skipped frames (unfocused,
+    /// surface error before submit).
+    ///
+    /// Later stages of RFC-HAL-040 will use this for:
+    /// - Tagging resource creation epoch
+    /// - Tracking last-used epoch
+    /// - Determining safe destruction epoch
+    pub fn frame_epoch(&self) -> FrameEpoch {
+        self.frame_epoch
     }
 
     /// Update the scale factor (DPI scaling).

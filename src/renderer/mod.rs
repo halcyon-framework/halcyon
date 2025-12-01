@@ -6,3 +6,49 @@ pub mod pipelines;
 pub mod wgpu_renderer;
 
 pub use path_renderer::PathRenderer;
+
+// ============================================================================
+// RFC-HAL-040 Stage 1: Frame Epoch Model
+// ============================================================================
+
+/// RFC-HAL-040: Monotonically increasing frame counter for GPU resource lifetimes.
+///
+/// This is the canonical source of truth for resource lifetimes in the renderer.
+/// Each successful call to `WgpuRenderer::render()` that submits GPU work
+/// advances the epoch by exactly 1.
+///
+/// ## Semantics
+///
+/// - Epoch is renderer-local, not tied to wall time.
+/// - Strictly monotonic: each successful frame increments by 1.
+/// - Used to tag: resource creation epoch, last-used epoch, safe destruction epoch.
+/// - Never decremented or intentionally wrapped. Overflow is "undefined behavior /
+///   practically impossible" (would require ~584 billion years at 1M fps).
+///
+/// ## Invariants
+///
+/// - Epoch advances only after `queue.submit()` and `output.present()` succeed.
+/// - Epoch does NOT advance on skipped frames (unfocused, surface error before submit).
+/// - Only `WgpuRenderer::render()` may advance the epoch (via private mutation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FrameEpoch(pub u64);
+
+impl FrameEpoch {
+    /// Create epoch 0 (initial value for new renderer).
+    #[inline]
+    pub const fn zero() -> Self {
+        Self(0)
+    }
+
+    /// Advance to the next epoch.
+    #[inline]
+    pub const fn next(self) -> Self {
+        Self(self.0 + 1)
+    }
+
+    /// Get the raw epoch value.
+    #[inline]
+    pub const fn value(self) -> u64 {
+        self.0
+    }
+}
