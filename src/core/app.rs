@@ -414,6 +414,9 @@ pub fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId, pare
 /// RFC-HAL-035: Caller MUST invoke `tree.recompute_dirty_flags()` before calling
 /// this function to enable the widget diff optimization. If not called, all nodes
 /// will be treated as dirty (safe but suboptimal).
+///
+/// RFC-HAL-024 Stage 7: Uses `absolute_paint_rect` as canonical geometry.
+/// Caller MUST have called `compute_absolute_paint_rects()` after layout.
 pub fn paint_tree(
     tree: &WidgetTree,
     root: NodeId,
@@ -423,28 +426,20 @@ pub fn paint_tree(
     let mut scene_builder = SceneBuilder::new();
     let mut ctx = PaintCtx::new(tree, &mut scene_builder, theme, text_engine);
 
-    // RFC-HAL-024: Paint traversal computes absolute coordinates starting from (0,0)
+    // RFC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
     // RFC-HAL-035: Start with ancestor_dirty=false; root determines its own dirtiness
-    let root_abs_x = 0.0;
-    let root_abs_y = 0.0;
-    paint_node(root, &mut ctx, root_abs_x, root_abs_y, false);
+    paint_node(root, &mut ctx, false);
 
     scene_builder.build()
 }
 
-/// THE HALCYON COORDINATE MODEL - RFC-HAL-024
-/// Paint traversal: computes absolute coordinates from relative rect + parent absolute
-/// This is the ONLY place (along with hit-test) where absolute coordinates are computed
+/// THE HALCYON COORDINATE MODEL - RFC-HAL-024 Stage 7
+/// Paint traversal uses `absolute_paint_rect` as the single source of truth.
+/// Scroll offset is already baked into `absolute_paint_rect` by `compute_absolute_paint_rects()`.
 ///
 /// RFC-HAL-035: ancestor_dirty indicates whether any ancestor is dirty.
 /// If this node AND all ancestors are Unchanged, we can skip painting entirely.
-fn paint_node(
-    node_id: NodeId,
-    ctx: &mut PaintCtx,
-    parent_abs_x: f32,
-    parent_abs_y: f32,
-    ancestor_dirty: bool,
-) {
+fn paint_node(node_id: NodeId, ctx: &mut PaintCtx, ancestor_dirty: bool) {
     // Get node
     let node = match ctx.tree.node(node_id) {
         Some(n) => n,
@@ -462,14 +457,9 @@ fn paint_node(
         return;
     }
 
-    // RFC-HAL-024: Compute absolute rect from parent_abs + relative rect during traversal
-    let rect = node.rect;
-    let abs_rect = RectF::new(
-        parent_abs_x + rect.x,
-        parent_abs_y + rect.y,
-        rect.width,
-        rect.height,
-    );
+    // RFC-HAL-024 Stage 7: Use pre-computed absolute_paint_rect as canonical geometry
+    // This rect is in absolute logical coordinates with scroll already applied
+    let abs_rect = node.absolute_paint_rect;
 
     // Get children before calling widget.paint (to avoid borrow conflicts)
     let children = ctx.tree.children(node_id);
@@ -500,28 +490,11 @@ fn paint_node(
         ctx.scene.begin_clip(abs_clip);
     }
 
-    // RFC-HAL-024: Apply scroll offset for children coordinate space
-    let (child_parent_abs_x, child_parent_abs_y) = if let Some(node) = ctx.tree.node(node_id) {
-        if let Some((scroll_x, scroll_y)) = node.widget.scroll_offset() {
-            // Scroll moves content: subtract scroll offset from absolute position
-            (abs_rect.x - scroll_x, abs_rect.y - scroll_y)
-        } else {
-            (abs_rect.x, abs_rect.y)
-        }
-    } else {
-        (abs_rect.x, abs_rect.y)
-    };
-
-    // SPEC Section 3: Recursively paint children with computed parent absolute
+    // RFC-HAL-024 Stage 7: Children already have their own absolute_paint_rect
+    // computed by compute_absolute_paint_rects() - no parent offset needed
     // RFC-HAL-035: Propagate subtree_dirty to children
     for child_id in children {
-        paint_node(
-            child_id,
-            ctx,
-            child_parent_abs_x,
-            child_parent_abs_y,
-            subtree_dirty,
-        );
+        paint_node(child_id, ctx, subtree_dirty);
     }
 
     // End clipping if we started it

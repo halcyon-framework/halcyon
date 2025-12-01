@@ -1643,4 +1643,102 @@ mod tests {
         assert_eq!(clip.max, [1920.0, 1080.0]);
         assert_eq!(std::mem::size_of::<ClipRectUniform>(), 16);
     }
+
+    // ========================================================================
+    // RFC-HAL-024 Stage 7: Logical→Physical Conversion Contract Tests
+    // ========================================================================
+
+    /// RFC-HAL-024 Stage 7: Test helper to verify logical→physical conversion
+    /// without requiring GPU initialization.
+    ///
+    /// This mirrors the logic in `clip_rect_to_scissor` for testing purposes.
+    fn logical_rect_to_physical(
+        rect: &RectF,
+        logical_width: u32,
+        logical_height: u32,
+        scale_factor: f32,
+    ) -> (u32, u32, u32, u32) {
+        // Clamp in logical space first
+        let logical_x = rect.x.max(0.0);
+        let logical_y = rect.y.max(0.0);
+        let max_logical_w = (logical_width as f32 - logical_x).max(0.0);
+        let max_logical_h = (logical_height as f32 - logical_y).max(0.0);
+        let logical_w = rect.width.max(0.0).min(max_logical_w);
+        let logical_h = rect.height.max(0.0).min(max_logical_h);
+
+        // Convert to physical pixels for GPU
+        let sx = (logical_x * scale_factor).round().max(0.0) as u32;
+        let sy = (logical_y * scale_factor).round().max(0.0) as u32;
+        let sw = (logical_w * scale_factor).round().max(1.0) as u32;
+        let sh = (logical_h * scale_factor).round().max(1.0) as u32;
+
+        (sx, sy, sw, sh)
+    }
+
+    /// RFC-HAL-024 Stage 7: Given an absolute_paint_rect in logical coords,
+    /// verify the physical conversion is exactly (logical * scale_factor).
+    #[test]
+    fn test_stage7_logical_to_physical_conversion() {
+        // Simulate absolute_paint_rect at (10, 20) with size (50, 30) in logical pixels
+        let abs_rect = RectF::new(10.0, 20.0, 50.0, 30.0);
+
+        // Scale factor 2.0 (common for HiDPI displays)
+        let scale_factor = 2.0;
+        let logical_width = 800;
+        let logical_height = 600;
+
+        let (phys_x, phys_y, phys_w, phys_h) =
+            logical_rect_to_physical(&abs_rect, logical_width, logical_height, scale_factor);
+
+        // Expected: (10*2, 20*2, 50*2, 30*2) = (20, 40, 100, 60)
+        assert_eq!(phys_x, 20, "physical x should be logical_x * scale_factor");
+        assert_eq!(phys_y, 40, "physical y should be logical_y * scale_factor");
+        assert_eq!(
+            phys_w, 100,
+            "physical width should be logical_width * scale_factor"
+        );
+        assert_eq!(
+            phys_h, 60,
+            "physical height should be logical_height * scale_factor"
+        );
+    }
+
+    /// RFC-HAL-024 Stage 7: Verify clamping behavior at viewport boundaries.
+    #[test]
+    fn test_stage7_clamp_to_viewport() {
+        // Rect extends beyond viewport (logical viewport is 100x100)
+        let abs_rect = RectF::new(80.0, 90.0, 50.0, 50.0);
+        let scale_factor = 1.5;
+        let logical_width = 100;
+        let logical_height = 100;
+
+        let (phys_x, phys_y, phys_w, phys_h) =
+            logical_rect_to_physical(&abs_rect, logical_width, logical_height, scale_factor);
+
+        // Logical clamped: x=80, y=90, w=20 (100-80), h=10 (100-90)
+        // Physical: 80*1.5=120, 90*1.5=135, 20*1.5=30, 10*1.5=15
+        assert_eq!(phys_x, 120);
+        assert_eq!(phys_y, 135);
+        assert_eq!(phys_w, 30);
+        assert_eq!(phys_h, 15);
+    }
+
+    /// RFC-HAL-024 Stage 7: Negative coords get clamped to 0.
+    #[test]
+    fn test_stage7_clamp_negative_coords() {
+        let abs_rect = RectF::new(-10.0, -5.0, 50.0, 30.0);
+        let scale_factor = 2.0;
+        let logical_width = 800;
+        let logical_height = 600;
+
+        let (phys_x, phys_y, phys_w, phys_h) =
+            logical_rect_to_physical(&abs_rect, logical_width, logical_height, scale_factor);
+
+        // Logical x/y clamped to 0, then converted
+        assert_eq!(phys_x, 0);
+        assert_eq!(phys_y, 0);
+        // Width/height are still positive, converted at scale
+        assert_eq!(phys_w, 100); // 50 * 2
+        assert_eq!(phys_h, 60); // 30 * 2
+    }
 }

@@ -1,12 +1,25 @@
 # **RFC-HAL-024 — Coordinate Model (Authoritative)**
 
 **Status:** Stable
+**Implementation:** Complete
 **Supersedes:** All coordinate-related content in RFC-HAL-001…011
 **Enforced by:** Claude Code, Halcyon Core
 **Scope:** Layout → Paint → Scene → Renderer → Events → Hit-Test
 
 This RFC defines the **only allowed coordinate model** for Halcyon.
 It overrides and replaces all older definitions.
+
+## Implementation Status
+
+| Stage | Description | Status |
+|-------|-------------|--------|
+| Stage 2 | `absolute_xy` layout plumbing | Complete |
+| Stage 3 | `absolute_paint_rect` stored per node | Complete |
+| Stage 3B | Scroll-aware `absolute_paint_rect` for hit-testing | Complete |
+| Stage 4 | Hit-test uses `absolute_paint_rect` | Complete |
+| Stage 5 | Platform boundary normalizes pointer coords | Complete |
+| Stage 6 | Event router uses `absolute_paint_rect` | Complete |
+| Stage 7 | Renderer uses `absolute_paint_rect` as canonical geometry | Complete |
 
 ---
 
