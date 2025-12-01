@@ -622,6 +622,11 @@ impl PathPipeline {
         self.instance_buffer.is_some()
     }
 
+    /// Get readonly access to bind group layouts.
+    pub fn bind_group_layouts(&self) -> &PathBindGroupLayouts {
+        &self.bind_group_layouts
+    }
+
     // ========================================================================
     // Frame API (Stage 6: Real Upload + Draw)
     // ========================================================================
@@ -653,8 +658,18 @@ impl PathPipeline {
 
     /// Encode draw commands into a render pass.
     ///
-    /// Binds pipeline, buffers, and emits indexed draw call.
-    pub fn encode_draws<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+    /// Binds pipeline, bind groups, buffers, and emits indexed draw call.
+    ///
+    /// # Arguments
+    /// * `pass` - The render pass to encode into
+    /// * `globals_bg` - Bind group for globals (group 0)
+    /// * `clips_bg` - Bind group for clip rectangles (group 1)
+    pub fn encode_draws<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        globals_bg: &'a wgpu::BindGroup,
+        clips_bg: &'a wgpu::BindGroup,
+    ) {
         // Skip if nothing to draw
         if self.index_count == 0 || self.instance_count == 0 {
             return;
@@ -674,6 +689,8 @@ impl PathPipeline {
         };
 
         pass.set_pipeline(&self.render_pipeline);
+        pass.set_bind_group(0, globals_bg, &[]);
+        pass.set_bind_group(1, clips_bg, &[]);
         pass.set_vertex_buffer(0, vertex_buffer.slice(..));
         pass.set_vertex_buffer(1, instance_buffer.slice(..));
         pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
@@ -884,8 +901,50 @@ mod tests {
         assert_eq!(pipeline.instance_count, 1);
     }
 
+    /// Helper to create dummy bind groups for testing.
+    fn create_test_bind_groups(
+        device: &wgpu::Device,
+        layouts: &PathBindGroupLayouts,
+    ) -> (wgpu::BindGroup, wgpu::BindGroup) {
+        // Globals buffer: 16 bytes (viewport_size: vec2<f32> + _padding: vec2<f32>)
+        let globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Test Globals Buffer"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let globals_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Test Globals Bind Group"),
+            layout: &layouts.globals,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals_buffer.as_entire_binding(),
+            }],
+        });
+
+        // Clips buffer: minimum 16 bytes for one ClipRect (min: vec2<f32> + max: vec2<f32>)
+        let clips_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Test Clips Buffer"),
+            size: 16,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let clips_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Test Clips Bind Group"),
+            layout: &layouts.clips,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: clips_buffer.as_entire_binding(),
+            }],
+        });
+
+        (globals_bg, clips_bg)
+    }
+
     #[test]
-    fn test_encode_draws_no_panic() {
+    fn test_encode_draws_empty_batch() {
         let Some((device, queue)) = create_test_device() else {
             return;
         };
@@ -902,8 +961,10 @@ mod tests {
         };
 
         let mut pipeline = PathPipeline::create(&device, &queue, &dummy_config);
+        let (globals_bg, clips_bg) =
+            create_test_bind_groups(&device, pipeline.bind_group_layouts());
 
-        // Prepare with empty batch - encode_draws should not panic
+        // Prepare with empty batch - encode_draws should early-return
         let batch = PathBatch {
             vertices: &[],
             indices: &[],
@@ -945,8 +1006,97 @@ mod tests {
                 occlusion_query_set: None,
             });
 
-            // This should not panic with empty data
-            pipeline.encode_draws(&mut pass);
+            // With empty batch, early-returns without drawing
+            pipeline.encode_draws(&mut pass, &globals_bg, &clips_bg);
+        }
+
+        queue.submit(Some(encoder.finish()));
+    }
+
+    #[test]
+    fn test_encode_draws_non_empty_batch() {
+        let Some((device, queue)) = create_test_device() else {
+            return;
+        };
+
+        let dummy_config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            width: 64,
+            height: 64,
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: wgpu::CompositeAlphaMode::Auto,
+            view_formats: vec![wgpu::TextureFormat::Bgra8UnormSrgb],
+        };
+
+        let mut pipeline = PathPipeline::create(&device, &queue, &dummy_config);
+        let (globals_bg, clips_bg) =
+            create_test_bind_groups(&device, pipeline.bind_group_layouts());
+
+        // Prepare with non-empty batch (single triangle)
+        let vertices = [
+            PathVertex {
+                position: [0.0, 0.0],
+            },
+            PathVertex {
+                position: [1.0, 0.0],
+            },
+            PathVertex {
+                position: [0.5, 1.0],
+            },
+        ];
+        let indices = [0u32, 1, 2];
+        let instances = [PathInstance {
+            color: [1.0, 0.0, 0.0, 1.0],
+            transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+            clip_id: 0,
+            stroke_flag: 0,
+        }];
+
+        let batch = PathBatch {
+            vertices: &vertices,
+            indices: &indices,
+            instances: &instances,
+        };
+        pipeline.prepare_frame(&device, &queue, &batch);
+
+        // Create a texture to render into
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Test Texture"),
+            size: wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Test Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+
+            // With non-empty batch and proper bind groups, should draw without panic
+            pipeline.encode_draws(&mut pass, &globals_bg, &clips_bg);
         }
 
         queue.submit(Some(encoder.finish()));
