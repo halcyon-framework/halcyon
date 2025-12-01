@@ -16,6 +16,7 @@ use crate::platform::native_font_backend_freetype::FreeTypeBackend;
 use crate::platform::native_font_backend_glyphon::GlyphonBackend;
 use crate::renderer::batcher::{Batcher, FrameBatches, PipelineId, PrimitiveData};
 use crate::renderer::glyph_atlas::GlyphAtlas;
+use crate::renderer::pipelines::path_pipeline::PathPipeline;
 use crate::utils::math::RectF;
 use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
@@ -156,6 +157,9 @@ pub struct WgpuRenderer {
     text_vertex_capacity: u32,
     text_index_capacity: u32,
 
+    // RFC-R-004: Path rendering pipeline (Stage 3 scaffold)
+    path_pipeline: PathPipeline,
+
     // RFC-HAL-029: Rasterization counter for debugging
     #[cfg(debug_assertions)]
     rasterization_count: std::cell::Cell<u32>,
@@ -260,6 +264,9 @@ impl WgpuRenderer {
         text_engine.set_scale(scale_factor);
         text_engine.set_shaper(shaper, font_id);
 
+        // RFC-R-004: Create path pipeline scaffold
+        let path_pipeline = PathPipeline::create(&device, &queue, &surface_config);
+
         Self {
             device,
             queue,
@@ -287,6 +294,7 @@ impl WgpuRenderer {
             text_index_buffer: None,
             text_vertex_capacity: 0,
             text_index_capacity: 0,
+            path_pipeline,
             #[cfg(debug_assertions)]
             rasterization_count: std::cell::Cell::new(0),
         }
