@@ -9,7 +9,7 @@ use crate::core::theme::Theme;
 use crate::core::widget::{LayoutContext, PaintCtx};
 use crate::core::widget_tree::{NodeId, WidgetDirty, WidgetTree};
 use crate::renderer::wgpu_renderer::WgpuRenderer;
-use crate::utils::math::{RectF, Size};
+use crate::utils::math::{Point, RectF, Size};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -244,6 +244,7 @@ pub fn run_single_frame(
 
 /// Perform layout on the entire widget tree
 /// RFC-HAL-024: Layout computes ONLY relative coordinates
+/// RFC-HAL-024 Stage 2: Also computes absolute_xy for each node after layout
 /// RFC-HAL-026: Honors dirty flags for incremental layout
 pub fn layout_tree(
     tree: &mut WidgetTree,
@@ -252,7 +253,13 @@ pub fn layout_tree(
     theme: &Theme,
     text_engine: &mut dyn TextEngine,
 ) -> Size {
-    layout_node(tree, root, constraints, theme, text_engine)
+    let size = layout_node(tree, root, constraints, theme, text_engine);
+
+    // RFC-HAL-024 Stage 2: Compute absolute positions after layout completes
+    // Root starts at (0, 0) in absolute logical space
+    compute_absolute_positions(tree, root, Point::zero());
+
+    size
 }
 
 /// RFC-HAL-024: Layout computes ONLY relative coordinates, no absolutes
@@ -317,6 +324,39 @@ fn layout_node(
     }
 
     size
+}
+
+/// RFC-HAL-024 Stage 2: Compute absolute_xy for all nodes in the tree.
+///
+/// This is called after layout completes, traversing the tree to compute
+/// each node's absolute position from parent.absolute_xy + node.rect.(x, y).
+///
+/// Note: This field is "written, never read" in Stage 2 - it's pure plumbing
+/// for future stages that will use it for hit-testing and rendering.
+pub(crate) fn compute_absolute_positions(
+    tree: &mut WidgetTree,
+    node_id: NodeId,
+    parent_abs: Point,
+) {
+    // Get the node's relative rect and compute its absolute position
+    let (abs_xy, children) = {
+        let node = match tree.node(node_id) {
+            Some(n) => n,
+            None => return,
+        };
+        let abs_xy = Point::new(parent_abs.x + node.rect.x, parent_abs.y + node.rect.y);
+        (abs_xy, tree.children(node_id))
+    };
+
+    // Store the absolute position
+    if let Some(node) = tree.node_mut(node_id) {
+        node.absolute_xy = abs_xy;
+    }
+
+    // Recurse into children with this node's absolute position as their parent_abs
+    for child_id in children {
+        compute_absolute_positions(tree, child_id, abs_xy);
+    }
 }
 
 /// Paint the entire widget tree into a scene graph

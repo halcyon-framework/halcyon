@@ -51,6 +51,7 @@ pub enum WidgetKey {
 
 /// A node in the widget tree
 /// RFC-HAL-024: Stores ONLY relative logical coordinates (rect)
+/// RFC-HAL-024 Stage 2: Also stores absolute_xy computed during layout traversal
 /// RFC-HAL-026: Stores dirty flags for layout invalidation
 pub struct WidgetNode {
     pub id: WidgetId,
@@ -63,6 +64,10 @@ pub struct WidgetNode {
     pub z_order: i16,
     /// Flex layout parameters for this node
     pub flex: FlexParams,
+    // RFC-HAL-024 Stage 2: Absolute Logical position (top-left)
+    // Computed during layout traversal: parent.absolute_xy + self.rect.(x,y)
+    // Written during layout, not read by other systems yet (Stage 2 plumbing)
+    pub absolute_xy: Point,
     // RFC-HAL-026: Dirty flag fields for layout invalidation
     /// Whether this widget needs layout recomputation
     pub dirty_layout: bool,
@@ -94,6 +99,8 @@ impl WidgetNode {
             rect: RectF::zero(),
             z_order,
             flex: FlexParams::default(),
+            // RFC-HAL-024 Stage 2: Initialize absolute position to origin
+            absolute_xy: Point::zero(),
             // RFC-HAL-026: Initialize dirty flags
             dirty_layout: true,        // New nodes always need initial layout
             last_constraints: None,    // No constraints yet
@@ -982,5 +989,157 @@ impl Widget for DummyWidget {
 
     fn id(&self) -> WidgetId {
         WidgetId(0)
+    }
+}
+
+// ============================================================================
+// RFC-HAL-024 Stage 2: Tests for absolute_xy computation
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Test widget for absolute position tests
+    struct TestWidget {
+        widget_id: WidgetId,
+    }
+
+    impl TestWidget {
+        fn new(id: u64) -> Self {
+            Self {
+                widget_id: WidgetId(id),
+            }
+        }
+    }
+
+    impl Widget for TestWidget {
+        fn layout(
+            &mut self,
+            _cx: &mut LayoutContext,
+            _constraints: Constraints,
+            _children: &[NodeId],
+        ) -> Size {
+            Size::new(100.0, 50.0)
+        }
+
+        fn paint(&self, _ctx: &mut PaintCtx, _rect: RectF, _children: &[NodeId]) {}
+
+        fn id(&self) -> WidgetId {
+            self.widget_id
+        }
+    }
+
+    /// Test A: A tree with parent and children → absolute positions computed correctly
+    #[test]
+    fn test_absolute_positions_tree() {
+        let mut tree = WidgetTree::new();
+
+        // Create root at origin
+        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+
+        // Add child at (10, 20) relative to root
+        let child1 = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        tree.set_rect(child1, RectF::new(10.0, 20.0, 100.0, 50.0));
+
+        // Add grandchild at (5, 10) relative to child1
+        let grandchild = tree.add_child(child1, Box::new(TestWidget::new(3)), None, 0);
+        tree.set_rect(grandchild, RectF::new(5.0, 10.0, 50.0, 25.0));
+
+        // Add another child at (100, 0) relative to root
+        let child2 = tree.add_child(root, Box::new(TestWidget::new(4)), None, 0);
+        tree.set_rect(child2, RectF::new(100.0, 0.0, 100.0, 50.0));
+
+        // Simulate layout_tree's compute_absolute_positions call
+        // We call it directly since we're testing the internal mechanism
+        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+
+        // Verify absolute positions
+        // Root: parent_abs(0,0) + rect(0,0) = (0,0)
+        assert_eq!(tree.node(root).unwrap().absolute_xy, Point::new(0.0, 0.0));
+
+        // Child1: parent_abs(0,0) + rect(10,20) = (10,20)
+        assert_eq!(
+            tree.node(child1).unwrap().absolute_xy,
+            Point::new(10.0, 20.0)
+        );
+
+        // Grandchild: parent_abs(10,20) + rect(5,10) = (15,30)
+        assert_eq!(
+            tree.node(grandchild).unwrap().absolute_xy,
+            Point::new(15.0, 30.0)
+        );
+
+        // Child2: parent_abs(0,0) + rect(100,0) = (100,0)
+        assert_eq!(
+            tree.node(child2).unwrap().absolute_xy,
+            Point::new(100.0, 0.0)
+        );
+    }
+
+    /// Test B: Changing child rect changes absolute_xy
+    #[test]
+    fn test_absolute_positions_after_rect_change() {
+        let mut tree = WidgetTree::new();
+
+        // Create root
+        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+
+        // Add child at initial position
+        let child = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        tree.set_rect(child, RectF::new(10.0, 20.0, 100.0, 50.0));
+
+        // First computation
+        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+        assert_eq!(
+            tree.node(child).unwrap().absolute_xy,
+            Point::new(10.0, 20.0)
+        );
+
+        // Change child rect
+        tree.set_rect(child, RectF::new(50.0, 60.0, 100.0, 50.0));
+
+        // Recompute absolute positions
+        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+
+        // Verify updated absolute position
+        assert_eq!(
+            tree.node(child).unwrap().absolute_xy,
+            Point::new(50.0, 60.0)
+        );
+    }
+
+    /// Test C: Confirm hit-testing and rendering still behave EXACTLY as before
+    /// (absolute_xy is not read by hit-test or render in Stage 2)
+    #[test]
+    fn test_hit_test_unchanged() {
+        let mut tree = WidgetTree::new();
+
+        // Create root
+        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+        tree.set_rect(root, RectF::new(0.0, 0.0, 200.0, 100.0));
+
+        // Add child at (10, 10)
+        let child = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        tree.set_rect(child, RectF::new(10.0, 10.0, 50.0, 30.0));
+
+        // Compute absolute positions
+        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+
+        // Hit-test at (20, 20) - should hit child (inside child bounds: 10-60, 10-40)
+        let result = tree.hit_test(20.0, 20.0);
+        assert!(result.is_some());
+        let hit = result.unwrap();
+        assert_eq!(hit.widget_id, WidgetId(2)); // Child widget
+
+        // Hit-test at (5, 5) - should hit root (inside root, outside child)
+        let result2 = tree.hit_test(5.0, 5.0);
+        assert!(result2.is_some());
+        let hit2 = result2.unwrap();
+        assert_eq!(hit2.widget_id, WidgetId(1)); // Root widget
+
+        // Hit-test at (300, 300) - should miss (outside root)
+        let result3 = tree.hit_test(300.0, 300.0);
+        assert!(result3.is_none());
     }
 }
