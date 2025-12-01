@@ -1,8 +1,8 @@
-//! RFC-R-004: GPU Path Rendering Pipeline — Stage 5
+//! RFC-R-004: GPU Path Rendering Pipeline — Stage 6
 //!
-//! Stage 5 adds: GPU buffer allocation, grow-double management,
-//! and CPU→GPU upload methods. No rendering behavior changes.
-//! prepare_frame/encode_draws remain inert.
+//! Stage 6 adds: Tessellated path upload and draw encoding.
+//! prepare_frame() now accepts PathBatch and uploads to GPU.
+//! encode_draws() now emits real wgpu draw calls.
 
 use bytemuck::{Pod, Zeroable};
 
@@ -24,6 +24,20 @@ const MIN_INDEX_CAPACITY: u32 = 128;
 
 /// Minimum instance buffer capacity
 const MIN_INSTANCE_CAPACITY: u32 = 16;
+
+// ============================================================================
+// Path Batch (CPU-side data container)
+// ============================================================================
+
+/// Temporary container for CPU-side tessellated path data.
+///
+/// This is a simple data holder with no logic. Will be replaced by
+/// Scene Batcher integration in R-010.
+pub struct PathBatch<'a> {
+    pub vertices: &'a [PathVertex],
+    pub indices: &'a [u32],
+    pub instances: &'a [PathInstance],
+}
 
 // ============================================================================
 // Shader Source
@@ -224,8 +238,8 @@ pub struct PathBindGroupLayouts {
 
 /// GPU path rendering pipeline.
 ///
-/// Stage 5: Real GPU pipeline with buffer management. Pipeline is compiled and ready,
-/// buffer upload methods are implemented, but prepare_frame/encode_draws remain no-ops.
+/// Stage 6: Real GPU pipeline with buffer management and draw encoding.
+/// prepare_frame() uploads tessellated data, encode_draws() emits draw calls.
 pub struct PathPipeline {
     /// Pipeline layout
     pub layout: wgpu::PipelineLayout,
@@ -249,6 +263,13 @@ pub struct PathPipeline {
     index_capacity: u32,
     /// Current instance buffer capacity in instances
     instance_capacity: u32,
+
+    /// Actual uploaded vertex count (for draw calls)
+    pub vertex_count: u32,
+    /// Actual uploaded index count (for draw calls)
+    pub index_count: u32,
+    /// Actual uploaded instance count (for draw calls)
+    pub instance_count: u32,
 }
 
 impl PathPipeline {
@@ -369,6 +390,9 @@ impl PathPipeline {
             vertex_capacity: 0,
             index_capacity: 0,
             instance_capacity: 0,
+            vertex_count: 0,
+            index_count: 0,
+            instance_count: 0,
         }
     }
 
@@ -556,21 +580,61 @@ impl PathPipeline {
     }
 
     // ========================================================================
-    // Frame API (Stage 4: Inert)
+    // Frame API (Stage 6: Real Upload + Draw)
     // ========================================================================
 
     /// Prepare frame data for rendering.
     ///
-    /// Stage 4: Intentionally empty. Buffer upload will be added in a later stage.
-    pub fn prepare_frame(&mut self) {
-        // Stage 4: intentionally empty.
+    /// Resizes GPU buffers if needed and uploads tessellated path data.
+    pub fn prepare_frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, batch: &PathBatch) {
+        // Store actual counts for draw calls
+        self.vertex_count = batch.vertices.len() as u32;
+        self.index_count = batch.indices.len() as u32;
+        self.instance_count = batch.instances.len() as u32;
+
+        // Skip if nothing to upload
+        if batch.vertices.is_empty() || batch.indices.is_empty() || batch.instances.is_empty() {
+            return;
+        }
+
+        // Ensure capacity
+        self.ensure_vertex_capacity(device, batch.vertices.len() as u32);
+        self.ensure_index_capacity(device, batch.indices.len() as u32);
+        self.ensure_instance_capacity(device, batch.instances.len() as u32);
+
+        // Upload data
+        self.upload_vertices(queue, batch.vertices);
+        self.upload_indices(queue, batch.indices);
+        self.upload_instances(queue, batch.instances);
     }
 
     /// Encode draw commands into a render pass.
     ///
-    /// Stage 4: Intentionally empty. Draw calls will be added in a later stage.
-    pub fn encode_draws(&self, _pass: &mut wgpu::RenderPass<'_>) {
-        // Stage 4: intentionally empty.
+    /// Binds pipeline, buffers, and emits indexed draw call.
+    pub fn encode_draws<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+        // Skip if nothing to draw
+        if self.index_count == 0 || self.instance_count == 0 {
+            return;
+        }
+
+        let vertex_buffer = match &self.vertex_buffer {
+            Some(b) => b,
+            None => return,
+        };
+        let index_buffer = match &self.index_buffer {
+            Some(b) => b,
+            None => return,
+        };
+        let instance_buffer = match &self.instance_buffer {
+            Some(b) => b,
+            None => return,
+        };
+
+        pass.set_pipeline(&self.render_pipeline);
+        pass.set_vertex_buffer(0, vertex_buffer.slice(..));
+        pass.set_vertex_buffer(1, instance_buffer.slice(..));
+        pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..self.index_count, 0, 0..self.instance_count);
     }
 }
 
@@ -720,5 +784,128 @@ mod tests {
                 stroke_flag: 0,
             }],
         );
+    }
+
+    // ========================================================================
+    // Stage 6 Tests
+    // ========================================================================
+
+    #[test]
+    fn test_prepare_frame_counts() {
+        let Some((device, queue)) = create_test_device() else {
+            return;
+        };
+
+        let dummy_config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            width: 1,
+            height: 1,
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: wgpu::CompositeAlphaMode::Auto,
+            view_formats: vec![wgpu::TextureFormat::Bgra8UnormSrgb],
+        };
+
+        let mut pipeline = PathPipeline::create(&device, &queue, &dummy_config);
+
+        let vertices = [
+            PathVertex {
+                position: [0.0, 0.0],
+            },
+            PathVertex {
+                position: [1.0, 0.0],
+            },
+            PathVertex {
+                position: [0.5, 1.0],
+            },
+        ];
+        let indices = [0u32, 1, 2];
+        let instances = [PathInstance {
+            color: [1.0, 0.0, 0.0, 1.0],
+            transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+            clip_id: 0,
+            stroke_flag: 0,
+        }];
+
+        let batch = PathBatch {
+            vertices: &vertices,
+            indices: &indices,
+            instances: &instances,
+        };
+
+        pipeline.prepare_frame(&device, &queue, &batch);
+
+        assert_eq!(pipeline.vertex_count, 3);
+        assert_eq!(pipeline.index_count, 3);
+        assert_eq!(pipeline.instance_count, 1);
+    }
+
+    #[test]
+    fn test_encode_draws_no_panic() {
+        let Some((device, queue)) = create_test_device() else {
+            return;
+        };
+
+        let dummy_config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            width: 64,
+            height: 64,
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: wgpu::CompositeAlphaMode::Auto,
+            view_formats: vec![wgpu::TextureFormat::Bgra8UnormSrgb],
+        };
+
+        let mut pipeline = PathPipeline::create(&device, &queue, &dummy_config);
+
+        // Prepare with empty batch - encode_draws should not panic
+        let batch = PathBatch {
+            vertices: &[],
+            indices: &[],
+            instances: &[],
+        };
+        pipeline.prepare_frame(&device, &queue, &batch);
+
+        // Create a texture to render into
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Test Texture"),
+            size: wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Test Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+
+            // This should not panic with empty data
+            pipeline.encode_draws(&mut pass);
+        }
+
+        queue.submit(Some(encoder.finish()));
     }
 }
