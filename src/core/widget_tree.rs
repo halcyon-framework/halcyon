@@ -655,13 +655,24 @@ impl WidgetTree {
 
     // ========================================================================
     // RFC-HAL-009: Hit-Testing
+    // RFC-HAL-024 Stage 4: Hit-testing uses absolute_paint_rect
     // RFC-HAL-032: Grid-accelerated hit-testing
     // ========================================================================
 
-    /// Hit-test a point against the widget tree
-    /// Returns the deepest widget that contains the point, along with local coordinates
-    /// RFC-HAL-024: Computes absolute coordinates during hit-test traversal
-    /// RFC-HAL-032: Uses grid acceleration - bucket scan replaces full DFS
+    /// Hit-test a point against the widget tree.
+    ///
+    /// # Arguments
+    /// - `x`, `y`: **Absolute logical coordinates** (not physical, not relative).
+    ///   Caller must have already divided physical coordinates by `scale_factor`.
+    ///
+    /// # Returns
+    /// The deepest widget that contains the point, along with local coordinates.
+    ///
+    /// # Traversal
+    /// Walks widgets in paint order / z-order (highest z first for top-most).
+    ///
+    /// # RFC-HAL-024 Stage 4
+    /// Uses `node.absolute_paint_rect` (computed during layout) for containment tests.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<HitTestResult> {
         let root_id = self.root?;
 
@@ -730,10 +741,9 @@ impl WidgetTree {
         }
 
         // Fallback: original DFS path (for small trees or edge cases)
-        let root_abs_x = 0.0;
-        let root_abs_y = 0.0;
+        // RFC-HAL-024 Stage 4: No longer pass parent_abs; use absolute_paint_rect directly
         let mut path: Vec<(NodeId, RectF)> = Vec::new();
-        let result = self.hit_test_node_with_path(root_id, x, y, root_abs_x, root_abs_y, &mut path);
+        let result = self.hit_test_node_with_path(root_id, x, y, &mut path);
 
         // Log the hit path for debugging
         if let Some(ref hit) = result {
@@ -795,27 +805,21 @@ impl WidgetTree {
         path.reverse();
     }
 
-    /// Hit-test with path tracking for debugging
-    /// RFC-HAL-024: Computes absolute rect during traversal
+    /// Hit-test with path tracking for debugging.
+    ///
+    /// RFC-HAL-024 Stage 4: Uses `node.absolute_paint_rect` directly instead of
+    /// computing absolute coordinates from parent_abs + relative rect.
     fn hit_test_node_with_path(
         &self,
         node_id: NodeId,
         pointer_x: f32,
         pointer_y: f32,
-        parent_abs_x: f32,
-        parent_abs_y: f32,
         path: &mut Vec<(NodeId, RectF)>,
     ) -> Option<HitTestResult> {
         let node = self.node(node_id)?;
 
-        // RFC-HAL-024: Compute absolute rect from parent_abs + relative rect
-        let rect = node.rect;
-        let abs_rect = RectF::new(
-            parent_abs_x + rect.x,
-            parent_abs_y + rect.y,
-            rect.width,
-            rect.height,
-        );
+        // RFC-HAL-024 Stage 4: Use pre-computed absolute_paint_rect
+        let abs_rect = node.absolute_paint_rect;
 
         // Check if point is inside this node's absolute bounds
         if pointer_x < abs_rect.x
@@ -842,25 +846,10 @@ impl WidgetTree {
         }
         children_with_z.sort_by(|a, b| b.1.cmp(&a.1));
 
-        // RFC-HAL-024: Apply scroll offset for children coordinate space
-        let (child_parent_abs_x, child_parent_abs_y) =
-            if let Some((scroll_x, scroll_y)) = node.widget.scroll_offset() {
-                // Scroll moves content: subtract scroll offset from absolute position
-                (abs_rect.x - scroll_x, abs_rect.y - scroll_y)
-            } else {
-                (abs_rect.x, abs_rect.y)
-            };
-
-        // Try children with computed parent absolute coordinates
+        // Try children - they already have absolute_paint_rect computed
         for (child_id, _) in children_with_z {
-            if let Some(result) = self.hit_test_node_with_path(
-                child_id,
-                pointer_x,
-                pointer_y,
-                child_parent_abs_x,
-                child_parent_abs_y,
-                path,
-            ) {
+            if let Some(result) = self.hit_test_node_with_path(child_id, pointer_x, pointer_y, path)
+            {
                 return Some(result);
             }
         }
@@ -882,26 +871,20 @@ impl WidgetTree {
         })
     }
 
-    /// Recursive hit-test helper
-    /// RFC-HAL-024: Computes absolute rect during hit-test traversal, mirrors paint
+    /// Recursive hit-test helper (unused, kept for reference).
+    ///
+    /// RFC-HAL-024 Stage 4: Uses `node.absolute_paint_rect` directly.
+    #[allow(dead_code)]
     fn hit_test_node(
         &self,
         node_id: NodeId,
         pointer_x: f32,
         pointer_y: f32,
-        parent_abs_x: f32,
-        parent_abs_y: f32,
     ) -> Option<HitTestResult> {
         let node = self.node(node_id)?;
 
-        // RFC-HAL-024: Compute absolute rect from parent_abs + relative rect
-        let rect = node.rect;
-        let abs_rect = RectF::new(
-            parent_abs_x + rect.x,
-            parent_abs_y + rect.y,
-            rect.width,
-            rect.height,
-        );
+        // RFC-HAL-024 Stage 4: Use pre-computed absolute_paint_rect
+        let abs_rect = node.absolute_paint_rect;
 
         // Check if point is inside this node's absolute bounds
         if pointer_x < abs_rect.x
@@ -927,24 +910,9 @@ impl WidgetTree {
         // Sort by z-order descending (highest z first)
         children_with_z.sort_by(|a, b| b.1.cmp(&a.1));
 
-        // RFC-HAL-024: Apply scroll offset for children coordinate space
-        let (child_parent_abs_x, child_parent_abs_y) =
-            if let Some((scroll_x, scroll_y)) = node.widget.scroll_offset() {
-                // Scroll moves content: subtract scroll offset from absolute position
-                (abs_rect.x - scroll_x, abs_rect.y - scroll_y)
-            } else {
-                (abs_rect.x, abs_rect.y)
-            };
-
-        // Try children in reverse z-order (top-most first) with computed parent absolute
+        // Try children - they already have absolute_paint_rect computed
         for (child_id, _) in children_with_z {
-            if let Some(result) = self.hit_test_node(
-                child_id,
-                pointer_x,
-                pointer_y,
-                child_parent_abs_x,
-                child_parent_abs_y,
-            ) {
+            if let Some(result) = self.hit_test_node(child_id, pointer_x, pointer_y) {
                 return Some(result);
             }
         }
@@ -1115,38 +1083,53 @@ mod tests {
         );
     }
 
-    /// Test C: Confirm hit-testing and rendering still behave EXACTLY as before
-    /// (absolute_xy is not read by hit-test or render in Stage 2)
+    // ========================================================================
+    // RFC-HAL-024 Stage 4: Tests for hit_test using absolute_paint_rect
+    // ========================================================================
+
+    /// RFC-HAL-024 Stage 4: Verify hit_test uses absolute_paint_rect
     #[test]
-    fn test_hit_test_unchanged() {
+    fn test_hit_test_uses_absolute_paint_rect() {
         let mut tree = WidgetTree::new();
 
-        // Create root
+        // Root at (0, 0, 200, 100)
         let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
         tree.set_rect(root, RectF::new(0.0, 0.0, 200.0, 100.0));
 
-        // Add child at (10, 10)
+        // Child at (10, 10, 50, 30) relative to root
         let child = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
         tree.set_rect(child, RectF::new(10.0, 10.0, 50.0, 30.0));
 
-        // Compute absolute positions
+        // Grandchild at (5, 5, 10, 10) relative to child
+        let grandchild = tree.add_child(child, Box::new(TestWidget::new(3)), None, 0);
+        tree.set_rect(grandchild, RectF::new(5.0, 5.0, 10.0, 10.0));
+
+        // Run layout + Stage 2 + Stage 3 plumbing
+        // (we're testing hit_test semantics, not layout)
         crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+        crate::core::app::compute_absolute_paint_rects(&mut tree, root);
 
-        // Hit-test at (20, 20) - should hit child (inside child bounds: 10-60, 10-40)
-        let result = tree.hit_test(20.0, 20.0);
-        assert!(result.is_some());
-        let hit = result.unwrap();
-        assert_eq!(hit.widget_id, WidgetId(2)); // Child widget
+        // 1) Point inside grandchild's absolute rect:
+        //    abs grandchild = (10+5, 10+5) = (15, 15), size(10,10)
+        //    Point (16,16) must hit grandchild
+        let hit = tree.hit_test(16.0, 16.0).expect("expected a hit");
+        assert_eq!(hit.widget_id, WidgetId(3));
 
-        // Hit-test at (5, 5) - should hit root (inside root, outside child)
-        let result2 = tree.hit_test(5.0, 5.0);
-        assert!(result2.is_some());
-        let hit2 = result2.unwrap();
-        assert_eq!(hit2.widget_id, WidgetId(1)); // Root widget
+        // 2) Point inside child but outside grandchild:
+        //    child abs: (10,10) size (50,30)
+        //    grandchild abs: (15,15..25,25)
+        //    Point (12,12) must hit child
+        let hit_child = tree.hit_test(12.0, 12.0).expect("expected a hit");
+        assert_eq!(hit_child.widget_id, WidgetId(2));
 
-        // Hit-test at (300, 300) - should miss (outside root)
-        let result3 = tree.hit_test(300.0, 300.0);
-        assert!(result3.is_none());
+        // 3) Point inside root but outside both children:
+        //    root abs: (0,0) size (200,100)
+        //    Point (1,1) must hit root
+        let hit_root = tree.hit_test(1.0, 1.0).expect("expected a hit");
+        assert_eq!(hit_root.widget_id, WidgetId(1));
+
+        // 4) Point outside everything returns None
+        assert!(tree.hit_test(500.0, 500.0).is_none());
     }
 
     // ========================================================================
