@@ -17,6 +17,7 @@ use crate::platform::native_font_backend_glyphon::GlyphonBackend;
 use crate::renderer::batcher::{Batcher, FrameBatches, PipelineId, PrimitiveData};
 use crate::renderer::glyph_atlas::GlyphAtlas;
 use crate::renderer::path_renderer::PathRenderer;
+use crate::renderer::pipelines::path_pipeline::{PathInstance, PathVertex};
 use crate::utils::math::RectF;
 use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
@@ -677,10 +678,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let (text_vertices, text_indices) = self.build_text_buffers(&text_quads);
         self.update_text_gpu_buffers(&text_vertices, &text_indices);
 
-        // RFC-R-004: Upload path uniforms and prepare path renderer
+        // RFC-R-004: Upload path uniforms and build GPU batch from frame
         self.upload_path_globals();
         self.upload_path_fullscreen_clip();
-        self.path_renderer.clear_batch();
+        self.build_path_batch_from_frame(&frame_batches);
         self.path_renderer.prepare_frame(&self.device, &self.queue);
 
         {
@@ -1507,6 +1508,53 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         };
         self.queue
             .write_buffer(&self.path_clips_buffer, 0, bytemuck::bytes_of(&clip));
+    }
+
+    /// RFC-R-004 Stage 12: Build path batch from frame's path draws.
+    ///
+    /// Iterates over all PathDraw entries in the frame and flattens them into
+    /// the path renderer's owned batch (vertices, indices, instances).
+    ///
+    /// Each PathDraw produces:
+    /// - N vertices (from mesh.vertices)
+    /// - M indices (from mesh.indices, rebased by vertex offset)
+    /// - 1 instance (color, transform, clip_id, stroke_flag)
+    fn build_path_batch_from_frame(&mut self, frame: &FrameBatches) {
+        let batch = self.path_renderer.batch_mut();
+        batch.clear();
+
+        if frame.paths.is_empty() {
+            return;
+        }
+
+        let mut vertex_offset: u32 = 0;
+
+        for path_draw in &frame.paths {
+            // Skip empty meshes
+            if path_draw.mesh.vertices.is_empty() || path_draw.mesh.indices.is_empty() {
+                continue;
+            }
+
+            // 1) Push vertices
+            for v in &path_draw.mesh.vertices {
+                batch.vertices.push(PathVertex { position: *v });
+            }
+
+            // 2) Push indices (rebased by current vertex offset)
+            for &idx in &path_draw.mesh.indices {
+                batch.indices.push(idx + vertex_offset);
+            }
+
+            // 3) Push instance
+            batch.instances.push(PathInstance {
+                color: path_draw.color,
+                transform: path_draw.transform,
+                clip_id: path_draw.clip_id,
+                stroke_flag: path_draw.stroke_flag,
+            });
+
+            vertex_offset += path_draw.mesh.vertices.len() as u32;
+        }
     }
 }
 

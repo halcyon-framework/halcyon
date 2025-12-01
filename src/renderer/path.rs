@@ -186,6 +186,65 @@ pub struct PathMesh {
 }
 
 // ============================================================================
+// RFC-R-004 Stage 12: PathDraw - CPU-side draw command
+// ============================================================================
+
+/// A single path draw command ready for batching.
+///
+/// This captures a tessellated mesh along with per-instance data (color, transform,
+/// clip, stroke/fill flag). The batcher collects these and flattens them into
+/// GPU-side PathVertex/PathInstance arrays.
+#[derive(Debug, Clone)]
+pub struct PathDraw {
+    /// Tessellated mesh (vertices and indices).
+    pub mesh: PathMesh,
+    /// RGBA color [r, g, b, a] in 0..1 range.
+    pub color: [f32; 4],
+    /// 3x2 affine transform [m00, m01, m02, m10, m11, m12].
+    /// Applied as: x' = m00*x + m01*y + m02, y' = m10*x + m11*y + m12
+    pub transform: [f32; 6],
+    /// Clip buffer index. For now always 0 (fullscreen clip).
+    pub clip_id: u32,
+    /// 0 = fill, 1 = stroke.
+    pub stroke_flag: u32,
+}
+
+impl PathDraw {
+    /// Create a new PathDraw with identity transform and no clip.
+    pub fn new(mesh: PathMesh, color: [f32; 4], stroke_flag: u32) -> Self {
+        Self {
+            mesh,
+            color,
+            transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0], // identity
+            clip_id: 0,
+            stroke_flag,
+        }
+    }
+
+    /// Create a fill PathDraw.
+    pub fn fill(mesh: PathMesh, color: [f32; 4]) -> Self {
+        Self::new(mesh, color, 0)
+    }
+
+    /// Create a stroke PathDraw.
+    pub fn stroke(mesh: PathMesh, color: [f32; 4]) -> Self {
+        Self::new(mesh, color, 1)
+    }
+
+    /// Set the transform.
+    pub fn with_transform(mut self, transform: [f32; 6]) -> Self {
+        self.transform = transform;
+        self
+    }
+
+    /// Set the clip ID.
+    pub fn with_clip_id(mut self, clip_id: u32) -> Self {
+        self.clip_id = clip_id;
+        self
+    }
+}
+
+// ============================================================================
 // Stage 2: Stroke Types
 // ============================================================================
 

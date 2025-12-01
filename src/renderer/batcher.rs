@@ -33,6 +33,7 @@
 //! - This guarantees identical output regardless of scene graph traversal order
 
 use crate::core::scene::{Color, SceneNode, ZIndex};
+use crate::renderer::path::PathDraw;
 use crate::utils::math::RectF;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -119,6 +120,8 @@ pub enum PipelineId {
     Image = 4,
     /// RFC-R-003: Shape pipeline for GPU path rendering primitives
     Shape = 5,
+    /// RFC-R-004: Path pipeline for tessellated vector paths
+    Path = 6,
 }
 
 /// Key that determines batch compatibility
@@ -354,6 +357,10 @@ pub struct FrameBatches {
     pub total_vertices: u32,
     /// Total index count across all batches
     pub total_indices: u32,
+    /// RFC-R-004 Stage 12: Path draws for the path pipeline.
+    /// These are handled separately from batched primitives because path rendering
+    /// uses a different pipeline with tessellated geometry.
+    pub paths: Vec<PathDraw>,
 }
 
 impl FrameBatches {
@@ -362,6 +369,7 @@ impl FrameBatches {
             batches: Vec::new(),
             total_vertices: 0,
             total_indices: 0,
+            paths: Vec::new(),
         }
     }
 
@@ -371,6 +379,11 @@ impl FrameBatches {
 
     pub fn is_empty(&self) -> bool {
         self.batches.is_empty()
+    }
+
+    /// RFC-R-004 Stage 12: Returns true if there are path draws to render.
+    pub fn has_paths(&self) -> bool {
+        !self.paths.is_empty()
     }
 }
 
@@ -396,6 +409,10 @@ pub struct Batcher {
     /// RFC-R-002: Next order key to assign to primitives.
     /// Incremented after each primitive insertion.
     next_order_key: u32,
+    /// RFC-R-004 Stage 12: Accumulated path draws.
+    /// Path draws are kept separate from batched primitives because they use
+    /// a different pipeline with tessellated geometry.
+    path_draws: Vec<PathDraw>,
 }
 
 impl Batcher {
@@ -406,6 +423,7 @@ impl Batcher {
             current_clip_state: ClipState::none(),
             next_batch_id: 0,
             next_order_key: 0,
+            path_draws: Vec::new(),
         }
     }
 
@@ -416,6 +434,7 @@ impl Batcher {
         self.current_clip_state = ClipState::none();
         self.next_batch_id = 0;
         self.next_order_key = 0;
+        self.path_draws.clear();
     }
 
     /// RFC-R-001: Push a clip region onto the stack.
@@ -757,6 +776,17 @@ impl Batcher {
         // This is a placeholder for the shape pipeline integration
     }
 
+    /// RFC-R-004 Stage 12: Add a path draw primitive.
+    ///
+    /// Path draws are collected separately from batched primitives because they
+    /// use a dedicated pipeline with tessellated geometry. The mesh is pre-computed
+    /// by the caller (from Path::to_mesh() or Path::build_stroke_mesh()).
+    ///
+    /// The color is converted from scene Color to the shader's [f32; 4] format.
+    pub fn add_path(&mut self, path_draw: PathDraw) {
+        self.path_draws.push(path_draw);
+    }
+
     /// Flatten a scene graph into primitives
     pub fn flatten_scene(&mut self, nodes: &[SceneNode]) {
         for node in nodes {
@@ -846,7 +876,23 @@ impl Batcher {
                     polyline_node.z_index,
                 );
             }
-            SceneNode::Path(_) => {}
+            // RFC-R-004 Stage 12: Path primitive processing
+            SceneNode::Path(path_node) => {
+                // Use pre-computed mesh if available, otherwise tessellate on demand
+                if let Some(ref mesh) = path_node.mesh {
+                    // TODO: Get color from PathNode when it's added
+                    // For now use white as default
+                    let path_draw = PathDraw::fill(mesh.clone(), [1.0, 1.0, 1.0, 1.0]);
+                    self.add_path(path_draw);
+                } else {
+                    // Tessellate on demand (fill only for now)
+                    let mesh = path_node.path.to_mesh();
+                    if !mesh.vertices.is_empty() && !mesh.indices.is_empty() {
+                        let path_draw = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]);
+                        self.add_path(path_draw);
+                    }
+                }
+            }
         }
     }
 
@@ -858,7 +904,8 @@ impl Batcher {
     /// 3. Start a new batch when key changes
     /// 4. Merge consecutive compatible primitives
     pub fn build_batches(&mut self) -> FrameBatches {
-        if self.primitives.is_empty() {
+        // RFC-R-004 Stage 12: Even with no batched primitives, we may have path draws
+        if self.primitives.is_empty() && self.path_draws.is_empty() {
             return FrameBatches::new();
         }
 
@@ -919,12 +966,20 @@ impl Batcher {
         frame.total_vertices = vertex_offset;
         frame.total_indices = index_offset;
 
+        // RFC-R-004 Stage 12: Transfer path draws to frame
+        frame.paths = std::mem::take(&mut self.path_draws);
+
         frame
     }
 
     /// Get collected primitives (for vertex generation)
     pub fn primitives(&self) -> &[FlatPrimitive] {
         &self.primitives
+    }
+
+    /// RFC-R-004 Stage 12: Get collected path draws.
+    pub fn path_draws(&self) -> &[PathDraw] {
+        &self.path_draws
     }
 }
 
@@ -1762,5 +1817,175 @@ mod tests {
             "Different clip_hash must produce different keys"
         );
         assert!(key_z0 < key_z1, "z_layer=0 must sort before z_layer=1");
+    }
+
+    // ========================================================================
+    // RFC-R-004 Stage 12: Path Batching Tests
+    // ========================================================================
+
+    #[test]
+    fn test_rfc_r004_path_draw_accumulation() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Create a simple triangle mesh
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+
+        // Add path draw
+        let path_draw = PathDraw::fill(mesh, [1.0, 0.0, 0.0, 1.0]);
+        batcher.add_path(path_draw);
+
+        // Verify path draw was accumulated
+        assert_eq!(batcher.path_draws().len(), 1);
+        assert_eq!(batcher.path_draws()[0].color, [1.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn test_rfc_r004_path_draws_transfer_to_frame() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Create two meshes
+        let mesh1 = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+        let mesh2 = PathMesh {
+            vertices: vec![[20.0, 0.0], [30.0, 0.0], [25.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(20.0, 0.0, 10.0, 10.0),
+        };
+
+        // Add two path draws
+        batcher.add_path(PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0]));
+        batcher.add_path(PathDraw::stroke(mesh2, [0.0, 1.0, 0.0, 1.0]));
+
+        let frame = batcher.build_batches();
+
+        // Verify path draws transferred to frame
+        assert_eq!(frame.paths.len(), 2);
+        assert_eq!(frame.paths[0].stroke_flag, 0); // fill
+        assert_eq!(frame.paths[1].stroke_flag, 1); // stroke
+
+        // Verify path_draws were cleared from batcher after transfer
+        assert!(batcher.path_draws().is_empty());
+    }
+
+    #[test]
+    fn test_rfc_r004_frame_batches_has_paths() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mut batcher = Batcher::new();
+
+        // Empty frame - no paths
+        batcher.begin_frame();
+        let frame1 = batcher.build_batches();
+        assert!(!frame1.has_paths());
+
+        // Frame with paths
+        batcher.begin_frame();
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]));
+        let frame2 = batcher.build_batches();
+        assert!(frame2.has_paths());
+    }
+
+    #[test]
+    fn test_rfc_r004_path_only_frame() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Add only paths, no rects
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+        batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]));
+
+        let frame = batcher.build_batches();
+
+        // Frame should have paths but no regular batches
+        assert!(frame.batches.is_empty());
+        assert!(frame.has_paths());
+        assert_eq!(frame.paths.len(), 1);
+    }
+
+    #[test]
+    fn test_rfc_r004_mixed_paths_and_rects() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Add rects
+        batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+        batcher.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+
+        // Add path
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+        batcher.add_path(PathDraw::fill(mesh, [1.0, 0.0, 0.0, 1.0]));
+
+        let frame = batcher.build_batches();
+
+        // Should have both batched rects and paths
+        assert_eq!(frame.batch_count(), 1); // rects batched together
+        assert!(frame.has_paths());
+        assert_eq!(frame.paths.len(), 1);
+    }
+
+    #[test]
+    fn test_rfc_r004_path_draw_transform() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+
+        // Test with_transform builder
+        let path_draw = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0])
+            .with_transform([2.0, 0.0, 100.0, 0.0, 2.0, 200.0]);
+
+        assert_eq!(path_draw.transform, [2.0, 0.0, 100.0, 0.0, 2.0, 200.0]);
+    }
+
+    #[test]
+    fn test_rfc_r004_path_draw_clip_id() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+
+        // Default clip_id is 0
+        let path_draw1 = PathDraw::fill(mesh.clone(), [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(path_draw1.clip_id, 0);
+
+        // Test with_clip_id builder
+        let path_draw2 = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]).with_clip_id(5);
+        assert_eq!(path_draw2.clip_id, 5);
     }
 }
