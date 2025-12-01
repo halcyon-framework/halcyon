@@ -1,9 +1,12 @@
-//! RFC-R-004: GPU Path Renderer - Stage 1 (CPU Path Layer)
+//! RFC-R-004: GPU Path Renderer - CPU Path Layer
 //!
 //! This module implements the CPU-side path subsystem for vector graphics rendering.
-//! It provides path construction, curve flattening, and monotone triangulation.
+//! It provides path construction, curve flattening, monotone triangulation, and stroke generation.
 //!
-//! Stage 1 is CPU-only - no GPU code, batching, or renderer integration.
+//! Stage 1: Path commands, flattening, fill mesh generation.
+//! Stage 2: Stroke mesh generation with caps and joins.
+//!
+//! CPU-only - no GPU code, batching, or renderer integration.
 
 use crate::utils::math::RectF;
 
@@ -179,6 +182,68 @@ pub struct PathMesh {
     /// Triangle indices (groups of 3).
     pub indices: Vec<u32>,
     /// Axis-aligned bounding box of the mesh.
+    pub bounds: RectF,
+}
+
+// ============================================================================
+// Stage 2: Stroke Types
+// ============================================================================
+
+/// Line join style for stroke corners.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StrokeJoin {
+    /// Sharp corner (may be clamped by miter limit).
+    Miter,
+    /// Rounded corner with arc.
+    Round,
+    /// Flat diagonal corner.
+    Bevel,
+}
+
+/// Line cap style for stroke endpoints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StrokeCap {
+    /// No extension beyond endpoint.
+    Butt,
+    /// Semicircular cap.
+    Round,
+    /// Rectangular extension by half stroke width.
+    Square,
+}
+
+/// Parameters controlling stroke appearance.
+#[derive(Debug, Clone, Copy)]
+pub struct StrokeParams {
+    /// Stroke width in logical pixels.
+    pub width: f32,
+    /// Join style for corners.
+    pub join: StrokeJoin,
+    /// Cap style for open path endpoints.
+    pub cap: StrokeCap,
+    /// Miter limit in width units. When miter length exceeds this * width,
+    /// the join falls back to bevel. RFC-R-004 default is 4.0.
+    pub miter_limit: f32,
+}
+
+impl Default for StrokeParams {
+    fn default() -> Self {
+        Self {
+            width: 1.0,
+            join: StrokeJoin::Miter,
+            cap: StrokeCap::Butt,
+            miter_limit: 4.0,
+        }
+    }
+}
+
+/// A triangulated mesh representation of a stroked path.
+#[derive(Debug, Clone)]
+pub struct StrokeMesh {
+    /// Vertex positions as [x, y] pairs.
+    pub vertices: Vec<[f32; 2]>,
+    /// Triangle indices (groups of 3).
+    pub indices: Vec<u32>,
+    /// Axis-aligned bounding box (includes stroke width expansion).
     pub bounds: RectF,
 }
 
@@ -433,6 +498,678 @@ fn compute_bounds(points: &[[f32; 2]]) -> RectF {
 }
 
 // ============================================================================
+// Stage 2: Stroke Mesh Generation
+// ============================================================================
+
+impl Path {
+    /// Build a stroke mesh for this path using the given stroke parameters.
+    ///
+    /// Flattens curves using the standard tolerance (0.25 logical px), then
+    /// generates stroke geometry with the specified caps and joins.
+    ///
+    /// Returns `None` for paths with no drawable segments.
+    pub fn build_stroke_mesh(&self, params: StrokeParams) -> Option<StrokeMesh> {
+        // Use the same flatten() as fills, then split into subpaths
+        let subpaths = split_into_subpaths(&self.commands);
+        if subpaths.is_empty() {
+            return None;
+        }
+
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+
+        for subpath in &subpaths {
+            if subpath.points.len() < 2 {
+                continue;
+            }
+            let base = vertices.len() as u32;
+            build_stroke_for_subpath(
+                &subpath.points,
+                subpath.closed,
+                params,
+                &mut vertices,
+                &mut indices,
+                base,
+            );
+        }
+
+        if vertices.is_empty() || indices.is_empty() {
+            return None;
+        }
+
+        // Bounds = exact min/max of produced vertices, no inflation
+        let bounds = compute_bounds(&vertices);
+
+        Some(StrokeMesh {
+            vertices,
+            indices,
+            bounds,
+        })
+    }
+}
+
+/// Epsilon for point comparison (squared distance threshold).
+const POINT_EPSILON_SQ: f32 = 1e-10;
+
+/// A flattened subpath with its closure state.
+struct Subpath {
+    points: Vec<[f32; 2]>,
+    closed: bool,
+}
+
+/// Check if two points are effectively equal (within epsilon).
+#[inline]
+fn points_equal(a: [f32; 2], b: [f32; 2]) -> bool {
+    let dx = a[0] - b[0];
+    let dy = a[1] - b[1];
+    dx * dx + dy * dy < POINT_EPSILON_SQ
+}
+
+/// Split path commands into subpaths, flattening curves.
+/// Uses the same flattening logic as Path::flatten() for consistency.
+///
+/// Guarantees:
+/// - No subpath contains consecutive duplicate points.
+/// - Closed subpaths end exactly at subpath_start (no duplicate tail).
+/// - Only subpaths with >= 2 unique points are emitted.
+fn split_into_subpaths(commands: &[PathCommand]) -> Vec<Subpath> {
+    let mut subpaths = Vec::new();
+    let mut current_points = Vec::new();
+    let mut current = [0.0f32, 0.0];
+    let mut subpath_start = [0.0f32, 0.0];
+    let mut is_closed = false;
+
+    for cmd in commands {
+        match *cmd {
+            PathCommand::MoveTo(x, y) => {
+                // Finish previous subpath if any
+                if current_points.len() >= 2 {
+                    subpaths.push(Subpath {
+                        points: current_points,
+                        closed: is_closed,
+                    });
+                }
+                current_points = Vec::new();
+                is_closed = false;
+                current = [x, y];
+                subpath_start = current;
+                current_points.push(current);
+            }
+            PathCommand::LineTo(x, y) => {
+                let new_point = [x, y];
+                // Only add if not duplicate of last point
+                if current_points.is_empty()
+                    || !points_equal(*current_points.last().unwrap(), new_point)
+                {
+                    current_points.push(new_point);
+                }
+                current = new_point;
+            }
+            PathCommand::QuadTo(cx, cy, x, y) => {
+                adaptive_flatten_quad(
+                    &mut current_points,
+                    current,
+                    [cx, cy],
+                    [x, y],
+                    FLATTEN_TOLERANCE,
+                );
+                current = [x, y];
+            }
+            PathCommand::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
+                adaptive_flatten_cubic(
+                    &mut current_points,
+                    current,
+                    [c1x, c1y],
+                    [c2x, c2y],
+                    [x, y],
+                    FLATTEN_TOLERANCE,
+                );
+                current = [x, y];
+            }
+            PathCommand::Close => {
+                is_closed = true;
+                // For closed paths, ensure we connect back to start (but avoid duplicate)
+                if !current_points.is_empty() && !points_equal(current, subpath_start) {
+                    // Only push if it wouldn't duplicate the last point
+                    if !points_equal(*current_points.last().unwrap(), subpath_start) {
+                        current_points.push(subpath_start);
+                    }
+                    current = subpath_start;
+                }
+            }
+        }
+    }
+
+    // Finish last subpath
+    if current_points.len() >= 2 {
+        subpaths.push(Subpath {
+            points: current_points,
+            closed: is_closed,
+        });
+    }
+
+    // Post-process: remove any remaining consecutive duplicates
+    for subpath in &mut subpaths {
+        remove_consecutive_duplicates(&mut subpath.points);
+    }
+
+    // Filter out any subpaths that became too small after deduplication
+    subpaths.retain(|s| s.points.len() >= 2);
+
+    subpaths
+}
+
+/// Remove consecutive duplicate points in-place.
+fn remove_consecutive_duplicates(points: &mut Vec<[f32; 2]>) {
+    if points.len() < 2 {
+        return;
+    }
+    let mut write = 1;
+    for read in 1..points.len() {
+        if !points_equal(points[read], points[write - 1]) {
+            points[write] = points[read];
+            write += 1;
+        }
+    }
+    points.truncate(write);
+}
+
+/// Epsilon for segment length (below this, segment is considered degenerate).
+const SEGMENT_EPSILON: f32 = 1e-5;
+const SEGMENT_EPSILON_SQ: f32 = SEGMENT_EPSILON * SEGMENT_EPSILON;
+
+/// Build stroke geometry for a single subpath.
+///
+/// Preconditions (from split_into_subpaths):
+/// - points.len() >= 2
+/// - No consecutive duplicate points
+///
+/// This function additionally filters any remaining near-zero-length segments
+/// and ensures all normals are unit-length. If filtering leaves < 2 points,
+/// the function returns without emitting geometry.
+fn build_stroke_for_subpath(
+    points: &[[f32; 2]],
+    closed: bool,
+    params: StrokeParams,
+    vertices: &mut Vec<[f32; 2]>,
+    indices: &mut Vec<u32>,
+    base: u32,
+) {
+    let n = points.len();
+    if n < 2 {
+        return;
+    }
+
+    // Filter out zero-length segments (stricter than split_into_subpaths)
+    // After this, no two consecutive points should be within SEGMENT_EPSILON
+    let mut filtered: Vec<[f32; 2]> = Vec::with_capacity(n);
+    filtered.push(points[0]);
+    for i in 1..n {
+        let last = filtered.last().unwrap();
+        let dx = points[i][0] - last[0];
+        let dy = points[i][1] - last[1];
+        if dx * dx + dy * dy > SEGMENT_EPSILON_SQ {
+            filtered.push(points[i]);
+        }
+    }
+
+    if filtered.len() < 2 {
+        return;
+    }
+
+    let half_width = params.width * 0.5;
+
+    // Compute unit normals for each segment
+    // Since we filtered zero-length segments, len should always be > SEGMENT_EPSILON
+    let seg_count = filtered.len() - 1;
+    let mut normals: Vec<[f32; 2]> = Vec::with_capacity(seg_count);
+    let mut prev_normal: Option<[f32; 2]> = None;
+
+    for i in 0..seg_count {
+        let dx = filtered[i + 1][0] - filtered[i][0];
+        let dy = filtered[i + 1][1] - filtered[i][1];
+        let len_sq = dx * dx + dy * dy;
+
+        let normal = if len_sq > SEGMENT_EPSILON_SQ {
+            let len = len_sq.sqrt();
+            // Normal is perpendicular to direction (rotated 90° CCW)
+            [-dy / len, dx / len]
+        } else {
+            // Fallback: reuse previous normal, or use default [0, 1] if none
+            prev_normal.unwrap_or([0.0, 1.0])
+        };
+
+        normals.push(normal);
+        prev_normal = Some(normal);
+    }
+
+    // Sanity check: must have exactly seg_count normals
+    if normals.len() != seg_count {
+        return;
+    }
+
+    if closed {
+        build_closed_stroke(
+            &filtered, &normals, half_width, params, vertices, indices, base,
+        );
+    } else {
+        build_open_stroke(
+            &filtered, &normals, half_width, params, vertices, indices, base,
+        );
+    }
+}
+
+/// Build stroke geometry for an open polyline.
+///
+/// Stroke geometry is built as a quad strip with CCW winding:
+/// - Each segment is a quad (2 triangles) connecting left/right vertices
+/// - Joins connect consecutive segments with shared vertices
+/// - Start/end caps extend the stroke at the endpoints
+///
+/// Vertex layout (for a segment):
+/// ```text
+///   left_idx -------- new_left
+///      |    \            |
+///      |     \           |
+///      |      \          |
+///   right_idx ---- new_right
+/// ```
+/// Triangle 1: left_idx → new_left → right_idx (CCW)
+/// Triangle 2: right_idx → new_left → new_right (CCW)
+fn build_open_stroke(
+    points: &[[f32; 2]],
+    normals: &[[f32; 2]],
+    half_width: f32,
+    params: StrokeParams,
+    vertices: &mut Vec<[f32; 2]>,
+    indices: &mut Vec<u32>,
+    base: u32,
+) {
+    let n = points.len();
+
+    // Start cap (may add vertices before the main stroke)
+    let cap_verts = add_cap(
+        points[0], normals[0], half_width, params.cap, true, vertices, indices, base,
+    );
+
+    // Local index tracking relative to base
+    let mut local_idx = cap_verts;
+
+    // First segment start vertices
+    let p0 = points[0];
+    vertices.push([
+        p0[0] + normals[0][0] * half_width,
+        p0[1] + normals[0][1] * half_width,
+    ]); // left
+    vertices.push([
+        p0[0] - normals[0][0] * half_width,
+        p0[1] - normals[0][1] * half_width,
+    ]); // right
+
+    let mut left_idx = base + local_idx;
+    let mut right_idx = base + local_idx + 1;
+    local_idx += 2;
+
+    // Middle segments with joins at each interior vertex
+    for i in 1..n - 1 {
+        let prev_normal = normals[i - 1];
+        let curr_normal = normals[i];
+
+        let (new_left, new_right, added) = add_join_and_segment(
+            points[i],
+            prev_normal,
+            curr_normal,
+            half_width,
+            params,
+            vertices,
+            indices,
+            left_idx,
+            right_idx,
+            base + local_idx,
+        );
+
+        left_idx = new_left;
+        right_idx = new_right;
+        local_idx += added;
+    }
+
+    // Last segment end vertices
+    let last = n - 1;
+    let last_normal = normals[last - 1];
+    let p_last = points[last];
+
+    let new_left = base + local_idx;
+    let new_right = base + local_idx + 1;
+    vertices.push([
+        p_last[0] + last_normal[0] * half_width,
+        p_last[1] + last_normal[1] * half_width,
+    ]);
+    vertices.push([
+        p_last[0] - last_normal[0] * half_width,
+        p_last[1] - last_normal[1] * half_width,
+    ]);
+
+    // Final segment quad (CCW winding)
+    indices.extend_from_slice(&[left_idx, new_left, right_idx]);
+    indices.extend_from_slice(&[right_idx, new_left, new_right]);
+
+    // End cap
+    add_cap(
+        p_last,
+        last_normal,
+        half_width,
+        params.cap,
+        false,
+        vertices,
+        indices,
+        new_left,
+    );
+}
+
+/// Build stroke geometry for a closed polyline.
+///
+/// Closed strokes have no caps; instead, the last segment connects back to
+/// the first segment with a join at the start/end point.
+///
+/// Same CCW winding as open strokes.
+fn build_closed_stroke(
+    points: &[[f32; 2]],
+    normals: &[[f32; 2]],
+    half_width: f32,
+    params: StrokeParams,
+    vertices: &mut Vec<[f32; 2]>,
+    indices: &mut Vec<u32>,
+    base: u32,
+) {
+    let n = points.len();
+    let seg_count = normals.len();
+
+    // Compute normal for the closing segment (last point → first point)
+    let dx = points[0][0] - points[n - 1][0];
+    let dy = points[0][1] - points[n - 1][1];
+    let len_sq = dx * dx + dy * dy;
+    let close_normal = if len_sq > SEGMENT_EPSILON_SQ {
+        let len = len_sq.sqrt();
+        [-dy / len, dx / len]
+    } else {
+        // Degenerate closing segment: reuse last segment's normal
+        normals[seg_count - 1]
+    };
+
+    // First point: join between closing segment and first segment
+    let p0 = points[0];
+    let (left0, right0) = compute_join_offsets(close_normal, normals[0], half_width, params);
+
+    let first_left = base;
+    let first_right = base + 1;
+    vertices.push([p0[0] + left0[0], p0[1] + left0[1]]);
+    vertices.push([p0[0] + right0[0], p0[1] + right0[1]]);
+
+    let mut left_idx = first_left;
+    let mut right_idx = first_right;
+    let mut local_idx: u32 = 2;
+
+    // Process all interior points (each gets a join)
+    for i in 1..n {
+        let prev_normal = normals[i - 1];
+        // For the last point, use the closing segment's normal as curr_normal
+        let curr_normal = if i < seg_count {
+            normals[i]
+        } else {
+            close_normal
+        };
+
+        let (new_left, new_right, added) = add_join_and_segment(
+            points[i],
+            prev_normal,
+            curr_normal,
+            half_width,
+            params,
+            vertices,
+            indices,
+            left_idx,
+            right_idx,
+            base + local_idx,
+        );
+
+        left_idx = new_left;
+        right_idx = new_right;
+        local_idx += added;
+    }
+
+    // Close the loop: connect last vertices back to first vertices (CCW winding)
+    indices.extend_from_slice(&[left_idx, first_left, right_idx]);
+    indices.extend_from_slice(&[right_idx, first_left, first_right]);
+}
+
+/// Add a join between two segments and emit the quad for the incoming segment.
+/// Returns (new_left_idx, new_right_idx, vertices_added).
+fn add_join_and_segment(
+    point: [f32; 2],
+    prev_normal: [f32; 2],
+    curr_normal: [f32; 2],
+    half_width: f32,
+    params: StrokeParams,
+    vertices: &mut Vec<[f32; 2]>,
+    indices: &mut Vec<u32>,
+    left_idx: u32,
+    right_idx: u32,
+    next_idx: u32,
+) -> (u32, u32, u32) {
+    let (left_offset, right_offset) =
+        compute_join_offsets(prev_normal, curr_normal, half_width, params);
+
+    let new_left = next_idx;
+    let new_right = next_idx + 1;
+
+    vertices.push([point[0] + left_offset[0], point[1] + left_offset[1]]);
+    vertices.push([point[0] + right_offset[0], point[1] + right_offset[1]]);
+
+    // Emit quad for the segment
+    indices.extend_from_slice(&[left_idx, new_left, right_idx]);
+    indices.extend_from_slice(&[right_idx, new_left, new_right]);
+
+    // Stage 2: No triangle fans for round joins - shader handles round joins in Stage 3
+    // Round joins use expanded miter offset (same as miter geometry)
+
+    (new_left, new_right, 2)
+}
+
+/// Compute the left and right offset vectors at a join point.
+///
+/// RFC-R-004 §5.1 miter math:
+/// - miter_length = half_width / cos(theta/2)
+/// - cos(theta/2) = sqrt((1 + cos(theta)) / 2)
+///
+/// RFC-R-004 §5.2 miter limit:
+/// - If miter_length > miter_limit * half_width, fall back to bevel.
+/// - miter_limit is expressed in half-widths (default 4.0).
+fn compute_join_offsets(
+    prev_normal: [f32; 2],
+    curr_normal: [f32; 2],
+    half_width: f32,
+    params: StrokeParams,
+) -> ([f32; 2], [f32; 2]) {
+    // Average normal (for miter direction)
+    let avg_x = prev_normal[0] + curr_normal[0];
+    let avg_y = prev_normal[1] + curr_normal[1];
+    let avg_len_sq = avg_x * avg_x + avg_y * avg_y;
+
+    // Dot product: cos(theta) where theta is angle between normals
+    let dot = prev_normal[0] * curr_normal[0] + prev_normal[1] * curr_normal[1];
+
+    // Cross product to determine turn direction:
+    // cross > 0 → left turn (CCW), cross < 0 → right turn (CW)
+    let cross = prev_normal[0] * curr_normal[1] - prev_normal[1] * curr_normal[0];
+
+    // Nearly parallel segments (dot ≈ 1) or collinear (avg_len ≈ 0) - use simple offset
+    if avg_len_sq < 1e-10 || dot > 0.9999 {
+        let offset = [prev_normal[0] * half_width, prev_normal[1] * half_width];
+        return (offset, [-offset[0], -offset[1]]);
+    }
+
+    let avg_len = avg_len_sq.sqrt();
+    let miter_dir = [avg_x / avg_len, avg_y / avg_len];
+
+    // RFC-R-004 miter math: miter_length = half_width / cos(theta/2)
+    // cos(theta/2) = sqrt((1 + cos(theta)) / 2)
+    let cos_half = ((1.0 + dot) * 0.5).clamp(0.0, 1.0).sqrt();
+
+    // miter_factor = 1/cos(theta/2), so miter_length = half_width * miter_factor
+    let miter_factor = if cos_half > 1e-6 {
+        1.0 / cos_half
+    } else {
+        f32::MAX
+    };
+
+    // RFC-R-004 §5.2: if miter_length > miter_limit * half_width → bevel
+    // miter_length = half_width * miter_factor
+    // So: half_width * miter_factor > miter_limit * half_width
+    // Simplifies to: miter_factor > miter_limit
+    let use_bevel = params.join == StrokeJoin::Bevel
+        || (params.join == StrokeJoin::Miter && miter_factor > params.miter_limit);
+
+    if use_bevel {
+        // Bevel join: different offset on each side of the stroke.
+        // Turn direction (cross product sign) determines which side gets beveled.
+        //
+        // For a left turn (cross > 0, CCW):
+        //   - The outside of the turn is on the left
+        //   - Left side uses prev_normal (end of incoming segment)
+        //   - Right side uses -curr_normal (start of outgoing segment)
+        //
+        // For a right turn (cross < 0, CW):
+        //   - The outside of the turn is on the right
+        //   - Left side uses curr_normal (start of outgoing segment)
+        //   - Right side uses -prev_normal (end of incoming segment)
+        if cross > 0.0 {
+            // Left turn (CCW) - bevel on left (outside) side
+            (
+                [prev_normal[0] * half_width, prev_normal[1] * half_width],
+                [-curr_normal[0] * half_width, -curr_normal[1] * half_width],
+            )
+        } else {
+            // Right turn (CW) - bevel on right (outside) side
+            (
+                [curr_normal[0] * half_width, curr_normal[1] * half_width],
+                [-prev_normal[0] * half_width, -prev_normal[1] * half_width],
+            )
+        }
+    } else {
+        // Miter or Round join: symmetric offset using miter direction.
+        // Round geometry is done in shader (Stage 3); CPU just uses miter.
+        let miter_length = half_width * miter_factor;
+        let offset = [miter_dir[0] * miter_length, miter_dir[1] * miter_length];
+        (offset, [-offset[0], -offset[1]])
+    }
+}
+
+/// Add a cap at the start or end of an open path.
+///
+/// Caps are added before/after the main stroke vertices:
+/// - Start cap: vertices are added first, then main stroke connects to them
+/// - End cap: main stroke vertices exist, cap connects to them
+///
+/// Returns the number of vertices added.
+fn add_cap(
+    point: [f32; 2],
+    normal: [f32; 2],
+    half_width: f32,
+    cap: StrokeCap,
+    is_start: bool,
+    vertices: &mut Vec<[f32; 2]>,
+    indices: &mut Vec<u32>,
+    connect_idx: u32,
+) -> u32 {
+    // Direction along the path tangent (perpendicular to normal).
+    // For start cap: points backward (away from path interior).
+    // For end cap: points forward (away from path interior).
+    let dir = if is_start {
+        [-normal[1], normal[0]]
+    } else {
+        [normal[1], -normal[0]]
+    };
+
+    match cap {
+        StrokeCap::Butt => {
+            // No extra geometry needed - stroke ends at the endpoint
+            0
+        }
+        StrokeCap::Square => {
+            // Extend by half_width in the tangent direction (away from path)
+            let ext = [
+                point[0] + dir[0] * half_width,
+                point[1] + dir[1] * half_width,
+            ];
+
+            // Cap vertices: left and right corners of the extended square
+            let idx = vertices.len() as u32;
+            vertices.push([
+                ext[0] + normal[0] * half_width,
+                ext[1] + normal[1] * half_width,
+            ]); // cap_left
+            vertices.push([
+                ext[0] - normal[0] * half_width,
+                ext[1] - normal[1] * half_width,
+            ]); // cap_right
+
+            if is_start {
+                // Start cap: cap vertices come first, main stroke at idx+2, idx+3
+                // Quad connects cap to main stroke (CCW winding)
+                let main_left = idx + 2;
+                let main_right = idx + 3;
+                indices.extend_from_slice(&[idx, main_left, idx + 1]);
+                indices.extend_from_slice(&[idx + 1, main_left, main_right]);
+            } else {
+                // End cap: connect from last segment vertices to cap
+                let last_left = connect_idx;
+                let last_right = connect_idx + 1;
+                indices.extend_from_slice(&[last_left, idx, last_right]);
+                indices.extend_from_slice(&[last_right, idx, idx + 1]);
+            }
+            2
+        }
+        StrokeCap::Round => {
+            // Semicircular cap using triangle fan from center to arc points.
+            // Arc points are at distance half_width from center (endpoint).
+            let segments = 8;
+            let center_idx = vertices.len() as u32;
+            vertices.push(point); // Fan center = path endpoint
+
+            // Start angle: direction of normal (for start cap) or opposite (for end cap)
+            let start_angle = if is_start {
+                normal[1].atan2(normal[0])
+            } else {
+                (-normal[1]).atan2(-normal[0])
+            };
+
+            // Arc direction: CCW for start cap, CW for end cap
+            // This ensures consistent winding with the main stroke strip
+            let mut prev_idx = center_idx;
+            for i in 0..=segments {
+                let t = i as f32 / segments as f32;
+                let angle =
+                    start_angle + std::f32::consts::PI * t * if is_start { 1.0 } else { -1.0 };
+
+                let arc_idx = vertices.len() as u32;
+                vertices.push([
+                    point[0] + angle.cos() * half_width,
+                    point[1] + angle.sin() * half_width,
+                ]);
+
+                if i > 0 {
+                    // Fan triangle: center → prev_arc → curr_arc (CCW winding)
+                    indices.extend_from_slice(&[center_idx, prev_idx, arc_idx]);
+                }
+                prev_idx = arc_idx;
+            }
+            // Total: center (1) + arc points (segments + 1 = 9) = 10 vertices
+            10
+        }
+    }
+}
+
+// ============================================================================
 // Tests
 // ============================================================================
 
@@ -545,5 +1282,359 @@ mod tests {
     fn test_empty_bounds() {
         let bounds = compute_bounds(&[]);
         assert_eq!(bounds, RectF::zero());
+    }
+
+    // ========================================================================
+    // Stage 2: Stroke Tests (RFC-R-004 compliant)
+    // ========================================================================
+
+    #[test]
+    fn test_stroke_params_default() {
+        let params = StrokeParams::default();
+        assert_eq!(params.width, 1.0);
+        assert_eq!(params.join, StrokeJoin::Miter);
+        assert_eq!(params.cap, StrokeCap::Butt);
+        assert_eq!(params.miter_limit, 4.0);
+    }
+
+    #[test]
+    fn test_stroke_horizontal_line_basic() {
+        // Simple horizontal line from (0,0) to (100,0) with width 2.0
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0);
+        path.line_to(100.0, 0.0);
+
+        let params = StrokeParams {
+            width: 2.0,
+            ..Default::default()
+        };
+        let mesh = path.build_stroke_mesh(params).expect("should produce mesh");
+
+        assert!(!mesh.vertices.is_empty());
+        assert!(!mesh.indices.is_empty());
+
+        // Bounds = exact vertex bounds, no inflation
+        // Height should be exactly stroke width (2.0)
+        let height = mesh.bounds.height;
+        assert!(
+            (height - 2.0).abs() < 0.01,
+            "height {} should be exactly 2.0",
+            height
+        );
+
+        // Width should be exactly line length (100.0)
+        let width = mesh.bounds.width;
+        assert!(
+            (width - 100.0).abs() < 0.01,
+            "width {} should be exactly 100.0",
+            width
+        );
+    }
+
+    #[test]
+    fn test_stroke_cap_butt() {
+        let mut path = Path::new();
+        path.move_to(10.0, 10.0);
+        path.line_to(90.0, 10.0);
+
+        let params = StrokeParams {
+            width: 4.0,
+            cap: StrokeCap::Butt,
+            ..Default::default()
+        };
+        let mesh = path.build_stroke_mesh(params).expect("should produce mesh");
+
+        // With butt cap, bounds should match stroke endpoints exactly
+        assert!(
+            (mesh.bounds.x - 10.0).abs() < 0.01,
+            "butt cap x should be 10.0: {}",
+            mesh.bounds.x
+        );
+        assert!(
+            ((mesh.bounds.x + mesh.bounds.width) - 90.0).abs() < 0.01,
+            "butt cap right should be 90.0: {}",
+            mesh.bounds.x + mesh.bounds.width
+        );
+    }
+
+    #[test]
+    fn test_stroke_cap_square() {
+        let mut path = Path::new();
+        path.move_to(10.0, 10.0);
+        path.line_to(90.0, 10.0);
+
+        let params = StrokeParams {
+            width: 4.0,
+            cap: StrokeCap::Square,
+            ..Default::default()
+        };
+        let mesh = path.build_stroke_mesh(params).expect("should produce mesh");
+
+        // Square cap extends by half_width (2.0) beyond each endpoint
+        assert!(
+            (mesh.bounds.x - 8.0).abs() < 0.01,
+            "square cap should extend left to 8.0: {}",
+            mesh.bounds.x
+        );
+        assert!(
+            ((mesh.bounds.x + mesh.bounds.width) - 92.0).abs() < 0.01,
+            "square cap should extend right to 92.0: {}",
+            mesh.bounds.x + mesh.bounds.width
+        );
+    }
+
+    #[test]
+    fn test_stroke_cap_round_extends_bounds() {
+        let mut path = Path::new();
+        path.move_to(10.0, 10.0);
+        path.line_to(90.0, 10.0);
+
+        let butt_params = StrokeParams {
+            width: 4.0,
+            cap: StrokeCap::Butt,
+            ..Default::default()
+        };
+        let round_params = StrokeParams {
+            width: 4.0,
+            cap: StrokeCap::Round,
+            ..Default::default()
+        };
+
+        let butt_mesh = path.build_stroke_mesh(butt_params).expect("butt mesh");
+        let round_mesh = path.build_stroke_mesh(round_params).expect("round mesh");
+
+        // Round caps add vertices for semicircle
+        assert!(
+            round_mesh.vertices.len() > butt_mesh.vertices.len(),
+            "round cap ({}) should have more vertices than butt ({})",
+            round_mesh.vertices.len(),
+            butt_mesh.vertices.len()
+        );
+
+        // Round cap bounds should extend by half_width
+        assert!(
+            round_mesh.bounds.x < butt_mesh.bounds.x,
+            "round cap should extend left"
+        );
+    }
+
+    #[test]
+    fn test_stroke_join_produces_two_vertices_per_join() {
+        // L-shaped path with 90° corner - each join produces exactly 2 vertices
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0);
+        path.line_to(50.0, 0.0);
+        path.line_to(50.0, 50.0);
+
+        let miter_params = StrokeParams {
+            width: 4.0,
+            join: StrokeJoin::Miter,
+            miter_limit: 10.0,
+            ..Default::default()
+        };
+        let bevel_params = StrokeParams {
+            width: 4.0,
+            join: StrokeJoin::Bevel,
+            ..Default::default()
+        };
+        let round_params = StrokeParams {
+            width: 4.0,
+            join: StrokeJoin::Round,
+            ..Default::default()
+        };
+
+        let miter_mesh = path.build_stroke_mesh(miter_params).expect("miter mesh");
+        let bevel_mesh = path.build_stroke_mesh(bevel_params).expect("bevel mesh");
+        let round_mesh = path.build_stroke_mesh(round_params).expect("round mesh");
+
+        // All join types produce same vertex count (2 per join, no fan triangles)
+        assert_eq!(
+            miter_mesh.vertices.len(),
+            bevel_mesh.vertices.len(),
+            "miter and bevel should have same vertex count"
+        );
+        assert_eq!(
+            miter_mesh.vertices.len(),
+            round_mesh.vertices.len(),
+            "miter and round should have same vertex count (no fans in Stage 2)"
+        );
+    }
+
+    #[test]
+    fn test_stroke_miter_limit_clamp() {
+        // Sharp acute angle that would create a huge miter
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0);
+        path.line_to(50.0, 0.0);
+        path.line_to(45.0, 5.0); // Very sharp angle back
+
+        let params = StrokeParams {
+            width: 4.0,
+            join: StrokeJoin::Miter,
+            miter_limit: 4.0,
+            ..Default::default()
+        };
+
+        let mesh = path.build_stroke_mesh(params).expect("should produce mesh");
+
+        // The miter should be clamped - no vertex should be too far from the corner
+        let corner = [50.0, 0.0];
+        let max_allowed_dist = params.miter_limit * params.width;
+
+        for v in &mesh.vertices {
+            let dx = v[0] - corner[0];
+            let dy = v[1] - corner[1];
+            let dist = (dx * dx + dy * dy).sqrt();
+            // Only check vertices near the corner
+            if dist < 20.0 {
+                assert!(
+                    dist <= max_allowed_dist,
+                    "vertex {:?} is {} from corner, max allowed {}",
+                    v,
+                    dist,
+                    max_allowed_dist
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_stroke_closed_rectangle_bounds() {
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0);
+        path.line_to(100.0, 0.0);
+        path.line_to(100.0, 50.0);
+        path.line_to(0.0, 50.0);
+        path.close();
+
+        let params = StrokeParams {
+            width: 4.0,
+            ..Default::default()
+        };
+        let mesh = path.build_stroke_mesh(params).expect("should produce mesh");
+
+        assert!(!mesh.vertices.is_empty());
+        assert!(!mesh.indices.is_empty());
+
+        // Closed stroke bounds should expand by half stroke width from geometry
+        // Miter joins at 90° expand by half_width * sqrt(2) ≈ 2.83 for width 4
+        assert!(mesh.bounds.x < 0.0, "closed stroke should expand left");
+        assert!(mesh.bounds.y < 0.0, "closed stroke should expand top");
+        assert!(
+            mesh.bounds.x + mesh.bounds.width > 100.0,
+            "closed stroke should expand right"
+        );
+        assert!(
+            mesh.bounds.y + mesh.bounds.height > 50.0,
+            "closed stroke should expand bottom"
+        );
+    }
+
+    #[test]
+    fn test_stroke_closed_vs_open_path() {
+        // Closed path
+        let mut closed_path = Path::new();
+        closed_path.move_to(0.0, 0.0);
+        closed_path.line_to(100.0, 0.0);
+        closed_path.line_to(100.0, 100.0);
+        closed_path.close();
+
+        // Open path (no caps since using butt)
+        let mut open_path = Path::new();
+        open_path.move_to(0.0, 0.0);
+        open_path.line_to(100.0, 0.0);
+        open_path.line_to(100.0, 100.0);
+        open_path.line_to(0.0, 0.0);
+
+        let params = StrokeParams {
+            width: 2.0,
+            cap: StrokeCap::Butt,
+            ..Default::default()
+        };
+
+        let closed_mesh = closed_path.build_stroke_mesh(params).expect("closed mesh");
+        let open_mesh = open_path.build_stroke_mesh(params).expect("open mesh");
+
+        // Both should produce geometry
+        assert!(!closed_mesh.vertices.is_empty());
+        assert!(!open_mesh.vertices.is_empty());
+    }
+
+    #[test]
+    fn test_stroke_degenerate_single_point() {
+        let mut path = Path::new();
+        path.move_to(50.0, 50.0);
+
+        let params = StrokeParams::default();
+        let result = path.build_stroke_mesh(params);
+
+        assert!(result.is_none(), "single point path should return None");
+    }
+
+    #[test]
+    fn test_stroke_degenerate_repeated_points() {
+        let mut path = Path::new();
+        path.move_to(50.0, 50.0);
+        path.line_to(50.0, 50.0);
+        path.line_to(50.0, 50.0);
+
+        let params = StrokeParams::default();
+        let result = path.build_stroke_mesh(params);
+
+        assert!(result.is_none(), "repeated points path should return None");
+    }
+
+    #[test]
+    fn test_stroke_empty_path() {
+        let path = Path::new();
+        let params = StrokeParams::default();
+        let result = path.build_stroke_mesh(params);
+
+        assert!(result.is_none(), "empty path should return None");
+    }
+
+    #[test]
+    fn test_stroke_with_curves() {
+        // Path with a quadratic curve - should be flattened and stroked
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0);
+        path.quad_to(50.0, 50.0, 100.0, 0.0);
+
+        let params = StrokeParams {
+            width: 2.0,
+            ..Default::default()
+        };
+        let mesh = path.build_stroke_mesh(params).expect("should produce mesh");
+
+        assert!(!mesh.vertices.is_empty());
+        assert!(!mesh.indices.is_empty());
+
+        // The curve should produce more vertices than a simple line
+        assert!(
+            mesh.vertices.len() > 4,
+            "curved stroke should have multiple segments"
+        );
+    }
+
+    #[test]
+    fn test_stroke_index_count_predictable() {
+        // Simple 2-segment open path with butt caps
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0);
+        path.line_to(50.0, 0.0);
+        path.line_to(100.0, 0.0);
+
+        let params = StrokeParams {
+            width: 2.0,
+            cap: StrokeCap::Butt,
+            ..Default::default()
+        };
+        let mesh = path.build_stroke_mesh(params).expect("should produce mesh");
+
+        // 2 segments = 2 quads = 4 triangles = 12 indices
+        // Plus join produces 1 quad = 2 triangles = 6 indices
+        // But we share vertices at joins, so: 6 vertices, 12 indices for 2 quads
+        assert!(mesh.indices.len() > 0);
+        assert_eq!(mesh.indices.len() % 3, 0, "indices should be multiple of 3");
     }
 }

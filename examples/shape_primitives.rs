@@ -137,6 +137,7 @@ fn main() {
             SceneNode::Image(_) => "Image",
             SceneNode::Clip(_) => "Clip",
             SceneNode::Layer(_) => "Layer",
+            SceneNode::Path(_) => "Path",
         };
         println!("  Node {}: {}", i, node_type);
     }
