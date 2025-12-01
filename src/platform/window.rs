@@ -2,6 +2,7 @@ use crate::core::event::{
     KeyCode as HalcyonKeyCode, KeyState, Modifiers, PointerButton, PointerDevice, RawButtonState,
     RawInputEvent, WheelDelta, WindowEvent,
 };
+use crate::utils::coords::physical_xy_to_logical_point;
 use crate::utils::math::Point;
 use std::time::Instant;
 use winit::event::{ElementState, MouseButton, WindowEvent as WinitWindowEvent};
@@ -97,13 +98,17 @@ pub fn convert_window_event(
 
     match event {
         // Window lifecycle events -> HalcyonEvent::Window
+        // RFC-HAL-024 Stage 5: Use coords helper for Physical → Logical conversion
         WinitWindowEvent::Resized(size) => {
-            let logical_width = (size.width as f32 / scale_factor).round() as u32;
-            let logical_height = (size.height as f32 / scale_factor).round() as u32;
+            let logical = physical_xy_to_logical_point(
+                size.width as f64,
+                size.height as f64,
+                scale_factor as f64,
+            );
 
             Some(HalcyonEvent::Window(WindowEvent::Resized {
-                width: logical_width,
-                height: logical_height,
+                width: logical.x.round() as u32,
+                height: logical.y.round() as u32,
             }))
         }
 
@@ -116,17 +121,21 @@ pub fn convert_window_event(
         }
 
         // Pointer events -> HalcyonEvent::RawInput
+        // RFC-HAL-024 Stage 5: Use coords helper for Physical → Logical conversion
         WinitWindowEvent::CursorMoved { position, .. } => {
-            let global_x = position.x as f32 / scale_factor;
-            let global_y = position.y as f32 / scale_factor;
+            let logical_pos =
+                physical_xy_to_logical_point(position.x, position.y, scale_factor as f64);
 
-            // Compute delta from last position
-            let delta = (global_x - last_cursor_pos.0, global_y - last_cursor_pos.1);
+            // Compute delta from last position (both in logical space)
+            let delta = (
+                logical_pos.x - last_cursor_pos.0,
+                logical_pos.y - last_cursor_pos.1,
+            );
 
             Some(HalcyonEvent::RawInput(RawInputEvent::PointerMoved {
                 time,
                 device: PointerDevice::Mouse,
-                position: Point::new(global_x, global_y),
+                position: logical_pos,
                 delta,
             }))
         }
@@ -153,11 +162,13 @@ pub fn convert_window_event(
             }))
         }
 
+        // RFC-HAL-024 Stage 5: Use coords helper for Physical → Logical conversion
         WinitWindowEvent::MouseWheel { delta, .. } => {
             let wheel_delta = match delta {
                 winit::event::MouseScrollDelta::LineDelta(x, y) => WheelDelta::Lines(*x, *y),
                 winit::event::MouseScrollDelta::PixelDelta(pos) => {
-                    WheelDelta::Pixels(pos.x as f32 / scale_factor, pos.y as f32 / scale_factor)
+                    let logical = physical_xy_to_logical_point(pos.x, pos.y, scale_factor as f64);
+                    WheelDelta::Pixels(logical.x, logical.y)
                 }
             };
 

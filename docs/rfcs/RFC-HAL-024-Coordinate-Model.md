@@ -577,4 +577,19 @@ GPU-only, produced just before the vertex shader writes positions.
 
 ---
 
+## **Stage 5: Platform Boundary Normalization**
+
+All inbound pointer positions from winit (`CursorMoved`, `MouseInput`, `MouseWheel`, `Touch`)
+are in **Physical** coordinates.
+
+**Conversion requirement:** These must be converted to **Absolute Logical** using
+`utils::coords::physical_xy_to_logical_point()` **once** at the platform boundary
+(in `platform/window.rs`), before being passed to any core systems.
+
+**Consumers:** `WidgetTree::hit_test(x, y)` and widget pointer handlers must assume
+all incoming coordinates are **Absolute Logical**. No ad-hoc `/scale_factor` math
+is allowed outside of `utils::coords`.
+
+---
+
 # **END OF RFC-HAL-024**

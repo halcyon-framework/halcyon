@@ -86,6 +86,24 @@ pub fn physical_point_to_logical(point: Point, dpi: DpiScale) -> Point {
     Point::new(point.x / dpi.x, point.y / dpi.y)
 }
 
+/// Convert physical (x, y) coordinates to a logical Point.
+///
+/// RFC-HAL-024 Stage 5: This is the canonical helper for converting winit
+/// physical pointer positions to absolute logical coordinates at the platform
+/// boundary. All pointer coordinate conversion should go through this function.
+///
+/// # Arguments
+/// - `x`, `y`: Physical coordinates (e.g., from winit `PhysicalPosition`)
+/// - `scale_factor`: The window's DPI scale factor
+///
+/// # Returns
+/// A `Point` in absolute logical coordinates, suitable for `hit_test` and event routing.
+#[inline]
+pub fn physical_xy_to_logical_point(x: f64, y: f64, scale_factor: f64) -> Point {
+    let dpi = DpiScale::uniform(scale_factor as f32);
+    physical_point_to_logical(Point::new(x as f32, y as f32), dpi)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,5 +176,30 @@ mod tests {
         // Physical back to logical
         let logical = physical_point_to_logical(physical, dpi);
         assert_eq!(logical, original);
+    }
+
+    // ========================================================================
+    // RFC-HAL-024 Stage 5: Tests for physical_xy_to_logical_point
+    // ========================================================================
+
+    #[test]
+    fn test_physical_xy_to_logical_point_identity() {
+        // scale_factor 1.0 → identity
+        let result = physical_xy_to_logical_point(100.0, 200.0, 1.0);
+        assert_eq!(result, Point::new(100.0, 200.0));
+    }
+
+    #[test]
+    fn test_physical_xy_to_logical_point_scale_2() {
+        // scale_factor 2.0 → halves coords
+        let result = physical_xy_to_logical_point(40.0, 60.0, 2.0);
+        assert_eq!(result, Point::new(20.0, 30.0));
+    }
+
+    #[test]
+    fn test_physical_xy_to_logical_point_fractional_scale() {
+        // scale_factor 1.5 → divides by 1.5
+        let result = physical_xy_to_logical_point(150.0, 300.0, 1.5);
+        assert_eq!(result, Point::new(100.0, 200.0));
     }
 }
