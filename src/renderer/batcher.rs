@@ -1,6 +1,6 @@
 //! RFC-HAL-027: Scene Graph Batching & Draw-Call Minimization
 //! RFC-R-001: Clip Stack Rework (Stages 1-4 Complete)
-//! RFC-R-002: Z-Index & Ordering Determinism (Stage 1)
+//! RFC-R-002: Z-Index & Ordering Determinism (Stages 1-2 Complete)
 //!
 //! This module provides deterministic batching of scene graph primitives to minimize
 //! GPU draw calls while maintaining correct Z-order and clip semantics.
@@ -110,7 +110,7 @@ impl Default for ClipState {
 pub struct DrawBatchId(pub u32);
 
 /// Pipeline types supported by the renderer
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum PipelineId {
     Rect = 1,
@@ -125,16 +125,23 @@ pub enum PipelineId {
 ///
 /// Two primitives can be batched together iff they have identical batch keys.
 /// Batch keys capture all GPU state that would require a pipeline/bind group switch.
+///
+/// ## RFC-R-002 Stage 2: Field Ordering
+///
+/// Fields are ordered with `z_layer` first for emphasis. The `Ord` implementation
+/// compares in order: `(z_layer, clip_hash, pipeline, texture_id, shape_type_id)`.
+/// This ensures batches are strictly grouped by Z-layer first.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DrawBatchKey {
-    /// Pipeline type (rect, text, line, image, shape)
-    pub pipeline: PipelineId,
+    /// Z-layer for ordering (batches cannot cross Z boundaries)
+    /// RFC-R-002: Primary sort key - z_layer is always compared first
+    pub z_layer: ZIndex,
     /// Hash of the current clip stack state
     pub clip_hash: u64,
+    /// Pipeline type (rect, text, line, image, shape)
+    pub pipeline: PipelineId,
     /// Optional texture ID for text/image batches
     pub texture_id: Option<u64>,
-    /// Z-layer for ordering (batches cannot cross Z boundaries)
-    pub z_layer: ZIndex,
     /// RFC-R-003: Shape type ID for batching different shape types.
     /// 0 = Circle, 1 = Ellipse, 2 = Line, 3 = Polyline.
     ///
@@ -142,6 +149,26 @@ pub struct DrawBatchKey {
     /// Shape batches MUST be partitioned by type - different shape types
     /// cannot share a batch even with matching clip/z-layer.
     pub shape_type_id: Option<u8>,
+}
+
+/// RFC-R-002 Stage 2: Explicit ordering with z_layer as primary key.
+///
+/// Comparison order: (z_layer, clip_hash, pipeline, texture_id, shape_type_id)
+impl Ord for DrawBatchKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.z_layer
+            .cmp(&other.z_layer)
+            .then_with(|| self.clip_hash.cmp(&other.clip_hash))
+            .then_with(|| self.pipeline.cmp(&other.pipeline))
+            .then_with(|| self.texture_id.cmp(&other.texture_id))
+            .then_with(|| self.shape_type_id.cmp(&other.shape_type_id))
+    }
+}
+
+impl PartialOrd for DrawBatchKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl DrawBatchKey {
@@ -152,10 +179,10 @@ impl DrawBatchKey {
         z_layer: ZIndex,
     ) -> Self {
         Self {
-            pipeline,
-            clip_hash,
-            texture_id,
             z_layer,
+            clip_hash,
+            pipeline,
+            texture_id,
             shape_type_id: None,
         }
     }
@@ -178,10 +205,10 @@ impl DrawBatchKey {
     /// RFC-R-003: Create a key for shape primitives
     pub fn shape(clip_hash: u64, shape_type_id: u8, z_layer: ZIndex) -> Self {
         Self {
-            pipeline: PipelineId::Shape,
-            clip_hash,
-            texture_id: None,
             z_layer,
+            clip_hash,
+            pipeline: PipelineId::Shape,
+            texture_id: None,
             shape_type_id: Some(shape_type_id),
         }
     }
@@ -1476,5 +1503,63 @@ mod tests {
         assert_eq!(frame_batches.batches[0].key.z_layer, 0);
         assert_eq!(frame_batches.batches[1].key.z_layer, 1);
         assert_eq!(frame_batches.batches[2].key.z_layer, 2);
+    }
+
+    #[test]
+    fn test_rfc_r002_stage2_z_layer_batch_separation() {
+        // RFC-R-002 Stage 2: Primitives with identical everything EXCEPT z_layer
+        // must produce DISTINCT batches, in ascending z-order.
+        use std::cmp::Ordering;
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // All primitives: same clip (none), same pipeline (rect), same color
+        // Only difference is z_layer
+        batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 3);
+        batcher.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 1);
+        batcher.add_rect(RectF::new(20.0, 0.0, 10.0, 10.0), Color::WHITE, 2);
+        batcher.add_rect(RectF::new(30.0, 0.0, 10.0, 10.0), Color::WHITE, 1);
+        batcher.add_rect(RectF::new(40.0, 0.0, 10.0, 10.0), Color::WHITE, 3);
+        batcher.add_rect(RectF::new(50.0, 0.0, 10.0, 10.0), Color::WHITE, 2);
+
+        let frame_batches = batcher.build_batches();
+
+        // Must have exactly 3 distinct batches (one per z-layer: 1, 2, 3)
+        assert_eq!(
+            frame_batches.batch_count(),
+            3,
+            "RFC-R-002 Stage 2: different z_layers must produce distinct batches"
+        );
+
+        // Batches must be in ascending z-order
+        let z_layers: Vec<ZIndex> = frame_batches
+            .batches
+            .iter()
+            .map(|b| b.key.z_layer)
+            .collect();
+        assert_eq!(
+            z_layers,
+            vec![1, 2, 3],
+            "RFC-R-002 Stage 2: batches must be in ascending z-order"
+        );
+
+        // Verify DrawBatchKey ordering: z_layer is primary comparison key
+        let key_z1 = DrawBatchKey::rect(0, 1);
+        let key_z2 = DrawBatchKey::rect(0, 2);
+        let key_z3 = DrawBatchKey::rect(0, 3);
+
+        assert_eq!(key_z1.cmp(&key_z2), Ordering::Less);
+        assert_eq!(key_z2.cmp(&key_z3), Ordering::Less);
+        assert_eq!(key_z1.cmp(&key_z3), Ordering::Less);
+
+        // Verify z_layer trumps clip_hash in ordering
+        let key_z1_clip100 = DrawBatchKey::rect(100, 1);
+        let key_z2_clip0 = DrawBatchKey::rect(0, 2);
+        assert_eq!(
+            key_z1_clip100.cmp(&key_z2_clip0),
+            Ordering::Less,
+            "RFC-R-002 Stage 2: z_layer must be compared before clip_hash"
+        );
     }
 }
