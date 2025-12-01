@@ -39,6 +39,49 @@ pub struct PathBatch<'a> {
     pub instances: &'a [PathInstance],
 }
 
+/// Owned container for tessellated path data.
+///
+/// This is the owned variant of `PathBatch<'a>` that stores data in vectors.
+/// Use `as_batch()` to get a borrowing `PathBatch<'_>` for `prepare_frame`.
+#[derive(Debug, Default)]
+pub struct PathBatchOwned {
+    pub vertices: Vec<PathVertex>,
+    pub indices: Vec<u32>,
+    pub instances: Vec<PathInstance>,
+}
+
+impl PathBatchOwned {
+    /// Returns a borrowing view into the owned buffers.
+    pub fn as_batch(&self) -> PathBatch<'_> {
+        PathBatch {
+            vertices: &self.vertices,
+            indices: &self.indices,
+            instances: &self.instances,
+        }
+    }
+
+    /// Clears all three vectors without shrinking capacity.
+    pub fn clear(&mut self) {
+        self.vertices.clear();
+        self.indices.clear();
+        self.instances.clear();
+    }
+
+    /// Returns `true` only if all three buffers are empty.
+    pub fn is_empty(&self) -> bool {
+        self.vertices.is_empty() && self.indices.is_empty() && self.instances.is_empty()
+    }
+
+    /// Returns `(vertices_len, indices_len, instances_len)`.
+    pub fn len(&self) -> (usize, usize, usize) {
+        (
+            self.vertices.len(),
+            self.indices.len(),
+            self.instances.len(),
+        )
+    }
+}
+
 // ============================================================================
 // Shader Source
 // ============================================================================
@@ -907,5 +950,85 @@ mod tests {
         }
 
         queue.submit(Some(encoder.finish()));
+    }
+
+    // ========================================================================
+    // Stage 7 PathBatchOwned Tests
+    // ========================================================================
+
+    #[test]
+    fn test_path_batch_owned_defaults() {
+        let batch = PathBatchOwned::default();
+        assert!(batch.is_empty());
+        assert_eq!(batch.len(), (0, 0, 0));
+        assert!(batch.as_batch().vertices.is_empty());
+        assert!(batch.as_batch().indices.is_empty());
+        assert!(batch.as_batch().instances.is_empty());
+    }
+
+    #[test]
+    fn test_path_batch_owned_clear_and_len() {
+        let mut batch = PathBatchOwned::default();
+
+        batch.vertices.push(PathVertex {
+            position: [0.0, 0.0],
+        });
+        batch.vertices.push(PathVertex {
+            position: [1.0, 0.0],
+        });
+        batch.vertices.push(PathVertex {
+            position: [0.5, 1.0],
+        });
+        batch.indices.push(0);
+        batch.indices.push(1);
+        batch.indices.push(2);
+        batch.instances.push(PathInstance {
+            color: [1.0, 0.0, 0.0, 1.0],
+            transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+            clip_id: 0,
+            stroke_flag: 0,
+        });
+
+        assert!(!batch.is_empty());
+        assert_eq!(batch.len(), (3, 3, 1));
+
+        batch.clear();
+
+        assert!(batch.is_empty());
+        assert_eq!(batch.len(), (0, 0, 0));
+    }
+
+    #[test]
+    fn test_path_batch_owned_as_batch_view() {
+        let mut batch = PathBatchOwned::default();
+
+        batch.vertices.push(PathVertex {
+            position: [42.0, 99.0],
+        });
+        batch.indices.push(123);
+        batch.instances.push(PathInstance {
+            color: [0.25, 0.5, 0.75, 1.0],
+            transform: [2.0, 0.0, 10.0, 0.0, 2.0, 20.0],
+            clip_id: 7,
+            stroke_flag: 1,
+        });
+
+        let view = batch.as_batch();
+
+        // Verify lengths match
+        assert_eq!(view.vertices.len(), batch.vertices.len());
+        assert_eq!(view.indices.len(), batch.indices.len());
+        assert_eq!(view.instances.len(), batch.instances.len());
+
+        // Verify data matches (same underlying data, not a copy)
+        assert_eq!(view.vertices[0].position, batch.vertices[0].position);
+        assert_eq!(view.indices[0], batch.indices[0]);
+        assert_eq!(view.instances[0].color, batch.instances[0].color);
+        assert_eq!(view.instances[0].transform, batch.instances[0].transform);
+        assert_eq!(view.instances[0].clip_id, batch.instances[0].clip_id);
+        assert_eq!(
+            view.instances[0].stroke_flag,
+            batch.instances[0].stroke_flag
+        );
     }
 }
