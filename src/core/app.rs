@@ -245,6 +245,7 @@ pub fn run_single_frame(
 /// Perform layout on the entire widget tree
 /// RFC-HAL-024: Layout computes ONLY relative coordinates
 /// RFC-HAL-024 Stage 2: Also computes absolute_xy for each node after layout
+/// RFC-HAL-024 Stage 3: Also computes absolute_paint_rect for each node after layout
 /// RFC-HAL-026: Honors dirty flags for incremental layout
 pub fn layout_tree(
     tree: &mut WidgetTree,
@@ -255,9 +256,11 @@ pub fn layout_tree(
 ) -> Size {
     let size = layout_node(tree, root, constraints, theme, text_engine);
 
-    // RFC-HAL-024 Stage 2: Compute absolute positions after layout completes
-    // Root starts at (0, 0) in absolute logical space
+    // RFC-HAL-024 Stage 2: absolute_xy (top-left in absolute logical space)
     compute_absolute_positions(tree, root, Point::zero());
+
+    // RFC-HAL-024 Stage 3: absolute_paint_rect (absolute top-left + size)
+    compute_absolute_paint_rects(tree, root);
 
     size
 }
@@ -356,6 +359,40 @@ pub(crate) fn compute_absolute_positions(
     // Recurse into children with this node's absolute position as their parent_abs
     for child_id in children {
         compute_absolute_positions(tree, child_id, abs_xy);
+    }
+}
+
+/// RFC-HAL-024 Stage 3: Compute `absolute_paint_rect` for all nodes.
+///
+/// Precondition:
+/// - `compute_absolute_positions` has already run, so `node.absolute_xy` is valid.
+/// - `node.rect` contains layout-relative x, y, width, height.
+///
+/// Definition:
+/// `absolute_paint_rect = RectF::new(absolute_xy.x, absolute_xy.y, rect.width, rect.height)`
+pub(crate) fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId) {
+    // Get this node's rect and absolute_xy and clone the children list in one immutable borrow.
+    let (abs_xy, rect, children) = {
+        let node = match tree.node(node_id) {
+            Some(n) => n,
+            None => return,
+        };
+
+        let abs_xy = node.absolute_xy;
+        let rect = node.rect;
+        let children = tree.children(node_id);
+
+        (abs_xy, rect, children)
+    };
+
+    // Write absolute_paint_rect in a separate mutable borrow.
+    if let Some(node) = tree.node_mut(node_id) {
+        node.absolute_paint_rect = RectF::new(abs_xy.x, abs_xy.y, rect.width, rect.height);
+    }
+
+    // Recurse.
+    for child_id in children {
+        compute_absolute_paint_rects(tree, child_id);
     }
 }
 

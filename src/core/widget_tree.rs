@@ -52,6 +52,7 @@ pub enum WidgetKey {
 /// A node in the widget tree
 /// RFC-HAL-024: Stores ONLY relative logical coordinates (rect)
 /// RFC-HAL-024 Stage 2: Also stores absolute_xy computed during layout traversal
+/// RFC-HAL-024 Stage 3: Also stores absolute_paint_rect (absolute_xy + size)
 /// RFC-HAL-026: Stores dirty flags for layout invalidation
 pub struct WidgetNode {
     pub id: WidgetId,
@@ -68,6 +69,9 @@ pub struct WidgetNode {
     // Computed during layout traversal: parent.absolute_xy + self.rect.(x,y)
     // Written during layout, not read by other systems yet (Stage 2 plumbing)
     pub absolute_xy: Point,
+    /// RFC-HAL-024 Stage 3: Absolute Logical paint rect (top-left and size).
+    /// Derived from `absolute_xy` and `rect.width/height` after layout.
+    pub absolute_paint_rect: RectF,
     // RFC-HAL-026: Dirty flag fields for layout invalidation
     /// Whether this widget needs layout recomputation
     pub dirty_layout: bool,
@@ -101,6 +105,8 @@ impl WidgetNode {
             flex: FlexParams::default(),
             // RFC-HAL-024 Stage 2: Initialize absolute position to origin
             absolute_xy: Point::zero(),
+            // RFC-HAL-024 Stage 3: Initialize absolute paint rect to zero
+            absolute_paint_rect: RectF::zero(),
             // RFC-HAL-026: Initialize dirty flags
             dirty_layout: true,        // New nodes always need initial layout
             last_constraints: None,    // No constraints yet
@@ -1141,5 +1147,52 @@ mod tests {
         // Hit-test at (300, 300) - should miss (outside root)
         let result3 = tree.hit_test(300.0, 300.0);
         assert!(result3.is_none());
+    }
+
+    // ========================================================================
+    // RFC-HAL-024 Stage 3: Tests for absolute_paint_rect computation
+    // ========================================================================
+
+    /// Test A: absolute_paint_rect matches absolute position + size
+    #[test]
+    fn test_absolute_paint_rect_matches_position_and_size() {
+        let mut tree = WidgetTree::new();
+
+        // Create root at (0, 0, 200, 100)
+        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+        tree.set_rect(root, RectF::new(0.0, 0.0, 200.0, 100.0));
+
+        // Add child at (10, 20, 50, 30) relative to root
+        let child = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        tree.set_rect(child, RectF::new(10.0, 20.0, 50.0, 30.0));
+
+        // Add grandchild at (5, 10, 20, 10) relative to child
+        let grandchild = tree.add_child(child, Box::new(TestWidget::new(3)), None, 0);
+        tree.set_rect(grandchild, RectF::new(5.0, 10.0, 20.0, 10.0));
+
+        // Stage 2: absolute_xy
+        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+
+        // Stage 3: absolute_paint_rect
+        crate::core::app::compute_absolute_paint_rects(&mut tree, root);
+
+        // Root: absolute_paint_rect = (0, 0, 200, 100)
+        assert_eq!(
+            tree.node(root).unwrap().absolute_paint_rect,
+            RectF::new(0.0, 0.0, 200.0, 100.0),
+        );
+
+        // Child: absolute_xy = (10, 20), size = (50, 30) → absolute_paint_rect = (10, 20, 50, 30)
+        assert_eq!(
+            tree.node(child).unwrap().absolute_paint_rect,
+            RectF::new(10.0, 20.0, 50.0, 30.0),
+        );
+
+        // Grandchild: absolute_xy = (10+5, 20+10) = (15, 30), size = (20, 10)
+        // → absolute_paint_rect = (15, 30, 20, 10)
+        assert_eq!(
+            tree.node(grandchild).unwrap().absolute_paint_rect,
+            RectF::new(15.0, 30.0, 20.0, 10.0),
+        );
     }
 }
