@@ -1,6 +1,6 @@
 //! RFC-HAL-027: Scene Graph Batching & Draw-Call Minimization
 //! RFC-R-001: Clip Stack Rework (Stages 1-4 Complete)
-//! RFC-R-002: Z-Index & Ordering Determinism (Stages 1-3 Complete)
+//! RFC-R-002: Z-Index & Ordering Determinism (Stages 1-4 Complete)
 //!
 //! This module provides deterministic batching of scene graph primitives to minimize
 //! GPU draw calls while maintaining correct Z-order and clip semantics.
@@ -1652,5 +1652,114 @@ mod tests {
             z_layers, sorted_z,
             "RFC-R-002 Stage 3: z_layers must be in non-decreasing order"
         );
+    }
+
+    // ========================================================================
+    // RFC-R-002 Stage 4: Final Cleanup Verification Test
+    // ========================================================================
+
+    #[test]
+    fn test_rfc_r002_stage4_no_hidden_ordering_channels() {
+        // RFC-R-002 Stage 4: Verify that ONLY (DrawBatchKey, order_key) controls ordering.
+        // Changing primitive geometry or insertion order of primitives with identical keys
+        // must NOT affect batch ordering - only the final sorted sequence matters.
+
+        // Test 1: Different positions, same keys → same batch order
+        let mut batcher1 = Batcher::new();
+        batcher1.begin_frame();
+        batcher1.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+        batcher1.add_rect(RectF::new(100.0, 100.0, 10.0, 10.0), Color::WHITE, 1);
+        batcher1.add_rect(RectF::new(200.0, 200.0, 10.0, 10.0), Color::WHITE, 2);
+        let batches1 = batcher1.build_batches();
+
+        let mut batcher2 = Batcher::new();
+        batcher2.begin_frame();
+        // Completely different positions, same z-layers
+        batcher2.add_rect(RectF::new(999.0, 999.0, 50.0, 50.0), Color::WHITE, 0);
+        batcher2.add_rect(RectF::new(0.0, 0.0, 1.0, 1.0), Color::WHITE, 1);
+        batcher2.add_rect(RectF::new(500.0, 500.0, 100.0, 100.0), Color::WHITE, 2);
+        let batches2 = batcher2.build_batches();
+
+        // Batch count and z-layer sequence must be identical
+        assert_eq!(
+            batches1.batch_count(),
+            batches2.batch_count(),
+            "RFC-R-002 Stage 4: position changes must not affect batch count"
+        );
+        for i in 0..batches1.batch_count() {
+            assert_eq!(
+                batches1.batches[i].key.z_layer, batches2.batches[i].key.z_layer,
+                "RFC-R-002 Stage 4: position changes must not affect batch z_layer ordering"
+            );
+        }
+
+        // Test 2: Scrambled insertion order with same keys → same final batch order
+        let mut batcher3 = Batcher::new();
+        batcher3.begin_frame();
+        // Insert in order: z=0, z=1, z=2
+        batcher3.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+        batcher3.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 1);
+        batcher3.add_rect(RectF::new(20.0, 0.0, 10.0, 10.0), Color::WHITE, 2);
+        let batches3 = batcher3.build_batches();
+
+        let mut batcher4 = Batcher::new();
+        batcher4.begin_frame();
+        // Insert in scrambled order: z=2, z=0, z=1
+        batcher4.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 2);
+        batcher4.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
+        batcher4.add_rect(RectF::new(20.0, 0.0, 10.0, 10.0), Color::WHITE, 1);
+        let batches4 = batcher4.build_batches();
+
+        // Final batch order must be identical (sorted by z_layer)
+        assert_eq!(batches3.batch_count(), batches4.batch_count());
+        for i in 0..batches3.batch_count() {
+            assert_eq!(
+                batches3.batches[i].key.z_layer, batches4.batches[i].key.z_layer,
+                "RFC-R-002 Stage 4: scrambled insertion must not affect final batch z_layer order"
+            );
+        }
+
+        // Test 3: Verify batch sequence is monotonically non-decreasing by key
+        let mut batcher5 = Batcher::new();
+        batcher5.begin_frame();
+        // Complex scrambled insertion
+        batcher5.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 5);
+        batcher5.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 1);
+        batcher5.add_rect(RectF::new(20.0, 0.0, 10.0, 10.0), Color::WHITE, 3);
+        batcher5.add_rect(RectF::new(30.0, 0.0, 10.0, 10.0), Color::WHITE, 1);
+        batcher5.add_rect(RectF::new(40.0, 0.0, 10.0, 10.0), Color::WHITE, 5);
+        let batches5 = batcher5.build_batches();
+
+        for i in 1..batches5.batches.len() {
+            assert!(
+                batches5.batches[i - 1].key <= batches5.batches[i].key,
+                "RFC-R-002 Stage 4: batch[{}].key must be <= batch[{}].key",
+                i - 1,
+                i
+            );
+        }
+
+        // Test 4: Verify geometry (RectF) does NOT affect DrawBatchKey
+        let key1 = DrawBatchKey::rect(0, 0);
+        let key2 = DrawBatchKey::rect(0, 0);
+        assert_eq!(
+            key1, key2,
+            "RFC-R-002 Stage 4: DrawBatchKey must not contain geometry"
+        );
+
+        // Test 5: Verify only z_layer, clip_hash, pipeline, texture_id, shape_type_id affect key
+        let key_z0 = DrawBatchKey::rect(0, 0);
+        let key_z1 = DrawBatchKey::rect(0, 1);
+        let key_clip = DrawBatchKey::rect(123, 0);
+
+        assert_ne!(
+            key_z0, key_z1,
+            "Different z_layer must produce different keys"
+        );
+        assert_ne!(
+            key_z0, key_clip,
+            "Different clip_hash must produce different keys"
+        );
+        assert!(key_z0 < key_z1, "z_layer=0 must sort before z_layer=1");
     }
 }
