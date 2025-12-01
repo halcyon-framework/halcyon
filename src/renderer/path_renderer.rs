@@ -1,0 +1,192 @@
+//! RFC-R-004: PathRenderer facade
+//!
+//! Stage 8: Owns PathPipeline + PathBatchOwned and provides a clean API
+//! for the renderer to accumulate path geometry, upload to GPU, and encode draws.
+
+use crate::renderer::pipelines::path_pipeline::{PathBatch, PathBatchOwned, PathPipeline};
+
+/// Facade for GPU path rendering.
+///
+/// Owns the pipeline and an owned batch, exposing a simple API for:
+/// - Accumulating path geometry into the batch
+/// - Uploading to GPU via prepare_frame
+/// - Encoding draws into a render pass
+pub struct PathRenderer {
+    pipeline: PathPipeline,
+    batch: PathBatchOwned,
+}
+
+impl PathRenderer {
+    /// Create a new PathRenderer with a fresh pipeline and empty batch.
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        config: &wgpu::SurfaceConfiguration,
+    ) -> Self {
+        Self {
+            pipeline: PathPipeline::create(device, queue, config),
+            batch: PathBatchOwned::default(),
+        }
+    }
+
+    /// Get a reference to the owned batch.
+    pub fn batch(&self) -> &PathBatchOwned {
+        &self.batch
+    }
+
+    /// Get a mutable reference to the owned batch.
+    pub fn batch_mut(&mut self) -> &mut PathBatchOwned {
+        &mut self.batch
+    }
+
+    /// Clear the batch for start-of-frame or reuse.
+    pub fn clear_batch(&mut self) {
+        self.batch.clear();
+    }
+
+    /// Upload batch data to GPU buffers.
+    pub fn prepare_frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let batch_view: PathBatch<'_> = self.batch.as_batch();
+        self.pipeline.prepare_frame(device, queue, &batch_view);
+    }
+
+    /// Encode draw commands into a render pass.
+    pub fn encode_draws<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+        self.pipeline.encode_draws(pass);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::renderer::pipelines::path_pipeline::{PathInstance, PathVertex};
+
+    fn create_test_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        }))
+        .ok()?;
+
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("Test Device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::downlevel_defaults(),
+            memory_hints: Default::default(),
+            trace: Default::default(),
+        }))
+        .ok()?;
+
+        Some((device, queue))
+    }
+
+    fn create_test_config() -> wgpu::SurfaceConfiguration {
+        wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            width: 64,
+            height: 64,
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: wgpu::CompositeAlphaMode::Auto,
+            view_formats: vec![wgpu::TextureFormat::Bgra8UnormSrgb],
+        }
+    }
+
+    #[test]
+    fn test_path_renderer_batch_clear() {
+        let Some((device, queue)) = create_test_device() else {
+            return;
+        };
+        let config = create_test_config();
+
+        let mut renderer = PathRenderer::new(&device, &queue, &config);
+
+        // Fill the batch
+        {
+            let batch = renderer.batch_mut();
+            batch.vertices.push(PathVertex {
+                position: [0.0, 0.0],
+            });
+            batch.vertices.push(PathVertex {
+                position: [1.0, 0.0],
+            });
+            batch.indices.push(0);
+            batch.indices.push(1);
+            batch.instances.push(PathInstance {
+                color: [1.0, 0.0, 0.0, 1.0],
+                transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                clip_id: 0,
+                stroke_flag: 0,
+            });
+        }
+
+        // Before clear
+        assert!(!renderer.batch().is_empty());
+        assert_eq!(renderer.batch().len(), (2, 2, 1));
+
+        // Clear
+        renderer.clear_batch();
+
+        // After clear
+        assert!(renderer.batch().is_empty());
+        assert_eq!(renderer.batch().len(), (0, 0, 0));
+    }
+
+    #[test]
+    fn test_path_renderer_prepare_and_encode_no_panic() {
+        let Some((device, queue)) = create_test_device() else {
+            return;
+        };
+        let config = create_test_config();
+
+        let mut renderer = PathRenderer::new(&device, &queue, &config);
+
+        // Empty batch - encode_draws early-returns without requiring bind groups.
+        // Non-empty batch draws require globals/clips bind groups which are
+        // not set up in this stage (bind group integration is a future stage).
+        renderer.prepare_frame(&device, &queue);
+
+        // Create render target
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Test Texture"),
+            size: wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+        // Encode draws
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Test Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+
+            renderer.encode_draws(&mut pass);
+        }
+
+        queue.submit(Some(encoder.finish()));
+    }
+}
