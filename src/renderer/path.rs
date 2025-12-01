@@ -10,6 +10,32 @@
 
 use crate::utils::math::RectF;
 
+// ============================================================================
+// RFC-R-004 Stage 17: Path Debug Mode
+// ============================================================================
+
+/// Debug visualization mode for path geometry.
+///
+/// Used to emit CPU-side overlay primitives showing path internals.
+/// This is purely for developer debugging - no shader or pipeline changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathDebugMode {
+    /// No debug visualization.
+    None,
+    /// Show path vertices as small markers.
+    Vertices,
+    /// Show path edges (line segments between vertices).
+    Edges,
+    /// Show triangulation (outline each triangle in the mesh).
+    Triangles,
+}
+
+impl Default for PathDebugMode {
+    fn default() -> Self {
+        Self::None
+    }
+}
+
 /// Flattening tolerance in logical pixels.
 /// Curves are subdivided until the deviation from the true curve is less than this value.
 const FLATTEN_TOLERANCE: f32 = 0.25;
@@ -207,6 +233,9 @@ pub struct PathDraw {
     pub clip_id: u32,
     /// 0 = fill, 1 = stroke.
     pub stroke_flag: u32,
+    /// RFC-R-004 Stage 17: Debug visualization mode.
+    /// None = no debug overlay. Other modes emit additional primitives.
+    pub debug: Option<PathDebugMode>,
 }
 
 impl PathDraw {
@@ -218,6 +247,7 @@ impl PathDraw {
             transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0], // identity
             clip_id: 0,
             stroke_flag,
+            debug: None,
         }
     }
 
@@ -240,6 +270,12 @@ impl PathDraw {
     /// Set the clip ID.
     pub fn with_clip_id(mut self, clip_id: u32) -> Self {
         self.clip_id = clip_id;
+        self
+    }
+
+    /// RFC-R-004 Stage 17: Set the debug visualization mode.
+    pub fn with_debug(mut self, mode: PathDebugMode) -> Self {
+        self.debug = Some(mode);
         self
     }
 }

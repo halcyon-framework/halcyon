@@ -33,7 +33,7 @@
 //! - This guarantees identical output regardless of scene graph traversal order
 
 use crate::core::scene::{Color, SceneNode, ZIndex};
-use crate::renderer::path::PathDraw;
+use crate::renderer::path::{PathDebugMode, PathDraw};
 use crate::utils::math::RectF;
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
@@ -927,7 +927,7 @@ impl Batcher {
                     polyline_node.z_index,
                 );
             }
-            // RFC-R-004 Stage 12/15/16: Path primitive processing with color and stroke flag
+            // RFC-R-004 Stage 12/15/16/17: Path primitive processing with color, stroke flag, and debug
             SceneNode::Path(path_node) => {
                 // RFC-R-004 Stage 15: Convert Color to [f32; 4]
                 let color = [
@@ -937,7 +937,13 @@ impl Batcher {
                     path_node.color.a,
                 ];
                 // Use pre-computed mesh if available, otherwise tessellate on demand
-                if let Some(ref mesh) = path_node.mesh {
+                let mesh = if let Some(ref mesh) = path_node.mesh {
+                    mesh.clone()
+                } else {
+                    path_node.path.to_mesh()
+                };
+
+                if !mesh.vertices.is_empty() && !mesh.indices.is_empty() {
                     // RFC-R-004 Stage 16: Choose fill vs stroke based on is_stroke flag
                     let path_draw = if path_node.is_stroke {
                         PathDraw::stroke(mesh.clone(), color)
@@ -945,17 +951,77 @@ impl Batcher {
                         PathDraw::fill(mesh.clone(), color)
                     };
                     self.add_path(path_draw);
-                } else {
-                    // Tessellate on demand
-                    let mesh = path_node.path.to_mesh();
-                    if !mesh.vertices.is_empty() && !mesh.indices.is_empty() {
-                        // RFC-R-004 Stage 16: Choose fill vs stroke based on is_stroke flag
-                        let path_draw = if path_node.is_stroke {
-                            PathDraw::stroke(mesh, color)
-                        } else {
-                            PathDraw::fill(mesh, color)
-                        };
-                        self.add_path(path_draw);
+
+                    // RFC-R-004 Stage 17: Emit debug overlays if requested
+                    if let Some(debug_mode) = path_node.debug {
+                        self.emit_path_debug_overlays(&mesh, debug_mode);
+                    }
+                }
+            }
+        }
+    }
+
+    /// RFC-R-004 Stage 17: Emit debug overlay primitives for path visualization.
+    ///
+    /// This emits additional primitives (rects for vertices, lines for edges/triangles)
+    /// purely through existing CPU-side batching. No GPU code touched.
+    fn emit_path_debug_overlays(
+        &mut self,
+        mesh: &crate::renderer::path::PathMesh,
+        mode: PathDebugMode,
+    ) {
+        use crate::utils::math::Point;
+
+        // Debug overlay color: bright magenta for visibility
+        let debug_color = Color::rgba(1.0, 0.0, 1.0, 1.0);
+        // Use a high z-index so overlays appear on top
+        let debug_z: ZIndex = u32::MAX - 1;
+
+        match mode {
+            PathDebugMode::None => {
+                // No debug visualization
+            }
+            PathDebugMode::Vertices => {
+                // Emit small rects for each vertex
+                let marker_size = 2.0; // 2x2 logical pixels
+                let half = marker_size * 0.5;
+                for v in &mesh.vertices {
+                    let rect = RectF::new(v[0] - half, v[1] - half, marker_size, marker_size);
+                    self.add_rect(rect, debug_color, debug_z);
+                }
+            }
+            PathDebugMode::Edges => {
+                // Emit line segments between consecutive vertices
+                // This follows the path order (vertex sequence)
+                if mesh.vertices.len() >= 2 {
+                    for i in 0..mesh.vertices.len() - 1 {
+                        let a = Point::new(mesh.vertices[i][0], mesh.vertices[i][1]);
+                        let b = Point::new(mesh.vertices[i + 1][0], mesh.vertices[i + 1][1]);
+                        self.add_line(a, b, 1.0, debug_color, debug_z);
+                    }
+                }
+            }
+            PathDebugMode::Triangles => {
+                // Emit three line segments for each triangle in the mesh
+                let indices = &mesh.indices;
+                let verts = &mesh.vertices;
+                // Triangles are groups of 3 indices
+                for tri in indices.chunks(3) {
+                    if tri.len() == 3 {
+                        let i0 = tri[0] as usize;
+                        let i1 = tri[1] as usize;
+                        let i2 = tri[2] as usize;
+
+                        if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
+                            let p0 = Point::new(verts[i0][0], verts[i0][1]);
+                            let p1 = Point::new(verts[i1][0], verts[i1][1]);
+                            let p2 = Point::new(verts[i2][0], verts[i2][1]);
+
+                            // Three edges of the triangle
+                            self.add_line(p0, p1, 1.0, debug_color, debug_z);
+                            self.add_line(p1, p2, 1.0, debug_color, debug_z);
+                            self.add_line(p2, p0, 1.0, debug_color, debug_z);
+                        }
                     }
                 }
             }
@@ -2419,6 +2485,7 @@ mod tests {
             mesh: None,
             color: Color::rgba(0.2, 0.4, 0.8, 0.5),
             is_stroke: false,
+            debug: None,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -2489,6 +2556,7 @@ mod tests {
                     mesh: None,
                     color,
                     is_stroke: false,
+                    debug: None,
                 })
             })
             .collect();
@@ -2549,6 +2617,7 @@ mod tests {
             mesh: Some(mesh),
             color: Color::rgba(0.5, 0.25, 0.75, 0.9),
             is_stroke: false,
+            debug: None,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -2638,6 +2707,7 @@ mod tests {
             mesh: None,
             color: Color::rgba(0.8, 0.2, 0.4, 1.0),
             is_stroke: true, // Stage 16: mark as stroke
+            debug: None,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -2719,6 +2789,7 @@ mod tests {
             mesh: None,
             color,
             is_stroke: false,
+            debug: None,
         };
 
         // Stroke path (identical geometry and color)
@@ -2727,6 +2798,7 @@ mod tests {
             mesh: None,
             color,
             is_stroke: true,
+            debug: None,
         };
 
         let scene_nodes = vec![SceneNode::Path(fill_node), SceneNode::Path(stroke_node)];
@@ -2782,6 +2854,7 @@ mod tests {
             mesh: Some(mesh),
             color: Color::rgba(0.9, 0.1, 0.1, 1.0),
             is_stroke: true,
+            debug: None,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -2800,5 +2873,362 @@ mod tests {
             frame.paths[0].stroke_flag, 1,
             "stroke path with mesh should have stroke_flag = 1"
         );
+    }
+
+    // ========================================================================
+    // RFC-R-004 Stage 17: Path Debug Geometry Overlay Tests
+    // ========================================================================
+
+    #[test]
+    fn test_stage17_vertices_overlay() {
+        use crate::core::scene::{Color, PathNode, SceneNode};
+        use crate::renderer::path::{Path, PathDebugMode, PathMesh};
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Create a triangle mesh with 3 vertices
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0);
+        path.line_to(100.0, 0.0);
+        path.line_to(50.0, 100.0);
+        path.close();
+
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [100.0, 0.0], [50.0, 100.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 100.0, 100.0),
+        };
+
+        let path_node = PathNode {
+            path,
+            mesh: Some(mesh),
+            color: Color::WHITE,
+            is_stroke: false,
+            debug: Some(PathDebugMode::Vertices),
+        };
+
+        let scene_node = SceneNode::Path(path_node);
+        batcher.flatten_scene(&[scene_node]);
+
+        // Should have path draws + vertex overlay rects
+        // 1 path + 3 vertex markers (rects)
+        assert_eq!(batcher.path_draws().len(), 1, "should have 1 path draw");
+
+        // Vertex overlays are emitted as rects
+        let rect_count = batcher
+            .primitives()
+            .iter()
+            .filter(|p| matches!(p.data, PrimitiveData::Rect { .. }))
+            .count();
+
+        assert_eq!(rect_count, 3, "should have 3 vertex marker rects");
+    }
+
+    #[test]
+    fn test_stage17_edges_overlay() {
+        use crate::core::scene::{Color, PathNode, SceneNode};
+        use crate::renderer::path::{Path, PathDebugMode, PathMesh};
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Create a square with 4 vertices (5 points including close)
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]],
+            indices: vec![0, 1, 2, 0, 2, 3], // 2 triangles
+            bounds: RectF::new(0.0, 0.0, 100.0, 100.0),
+        };
+
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0);
+        path.line_to(100.0, 0.0);
+        path.line_to(100.0, 100.0);
+        path.line_to(0.0, 100.0);
+        path.close();
+
+        let path_node = PathNode {
+            path,
+            mesh: Some(mesh),
+            color: Color::WHITE,
+            is_stroke: false,
+            debug: Some(PathDebugMode::Edges),
+        };
+
+        let scene_node = SceneNode::Path(path_node);
+        batcher.flatten_scene(&[scene_node]);
+
+        // Edges mode: emit lines between consecutive vertices
+        // 4 vertices → 3 edges (between consecutive pairs)
+        let line_count = batcher
+            .primitives()
+            .iter()
+            .filter(|p| matches!(p.data, PrimitiveData::Line { .. }))
+            .count();
+
+        assert_eq!(line_count, 3, "should have 3 edge lines (4 vertices - 1)");
+    }
+
+    #[test]
+    fn test_stage17_triangles_overlay() {
+        use crate::core::scene::{Color, PathNode, SceneNode};
+        use crate::renderer::path::{Path, PathDebugMode, PathMesh};
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Create a single triangle mesh
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [100.0, 0.0], [50.0, 100.0]],
+            indices: vec![0, 1, 2], // 1 triangle
+            bounds: RectF::new(0.0, 0.0, 100.0, 100.0),
+        };
+
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0);
+        path.line_to(100.0, 0.0);
+        path.line_to(50.0, 100.0);
+        path.close();
+
+        let path_node = PathNode {
+            path,
+            mesh: Some(mesh),
+            color: Color::WHITE,
+            is_stroke: false,
+            debug: Some(PathDebugMode::Triangles),
+        };
+
+        let scene_node = SceneNode::Path(path_node);
+        batcher.flatten_scene(&[scene_node]);
+
+        // Triangles mode: emit 3 lines per triangle
+        // 1 triangle → 3 lines
+        let line_count = batcher
+            .primitives()
+            .iter()
+            .filter(|p| matches!(p.data, PrimitiveData::Line { .. }))
+            .count();
+
+        assert_eq!(line_count, 3, "should have exactly 3 lines for 1 triangle");
+    }
+
+    #[test]
+    fn test_stage17_debug_none_no_overlays() {
+        use crate::core::scene::{Color, PathNode, SceneNode};
+        use crate::renderer::path::{Path, PathDebugMode, PathMesh};
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Create a path with debug = None
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [100.0, 0.0], [50.0, 100.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 100.0, 100.0),
+        };
+
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0);
+        path.line_to(100.0, 0.0);
+        path.line_to(50.0, 100.0);
+        path.close();
+
+        let path_node = PathNode {
+            path,
+            mesh: Some(mesh),
+            color: Color::WHITE,
+            is_stroke: false,
+            debug: None, // No debug mode
+        };
+
+        let scene_node = SceneNode::Path(path_node);
+        batcher.flatten_scene(&[scene_node]);
+
+        // Should have path but no overlays
+        assert_eq!(batcher.path_draws().len(), 1);
+
+        // No rect or line primitives should be emitted
+        let overlay_count = batcher
+            .primitives()
+            .iter()
+            .filter(|p| {
+                matches!(p.data, PrimitiveData::Rect { .. })
+                    || matches!(p.data, PrimitiveData::Line { .. })
+            })
+            .count();
+
+        assert_eq!(
+            overlay_count, 0,
+            "should have zero overlays when debug=None"
+        );
+    }
+
+    #[test]
+    fn test_stage17_debug_none_explicit() {
+        use crate::core::scene::{Color, PathNode, SceneNode};
+        use crate::renderer::path::{Path, PathDebugMode, PathMesh};
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Create a path with debug = Some(PathDebugMode::None)
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [100.0, 0.0], [50.0, 100.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 100.0, 100.0),
+        };
+
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0);
+        path.line_to(100.0, 0.0);
+        path.line_to(50.0, 100.0);
+        path.close();
+
+        let path_node = PathNode {
+            path,
+            mesh: Some(mesh),
+            color: Color::WHITE,
+            is_stroke: false,
+            debug: Some(PathDebugMode::None), // Explicit None mode
+        };
+
+        let scene_node = SceneNode::Path(path_node);
+        batcher.flatten_scene(&[scene_node]);
+
+        // Even with Some(None), should produce no overlays
+        let overlay_count = batcher
+            .primitives()
+            .iter()
+            .filter(|p| {
+                matches!(p.data, PrimitiveData::Rect { .. })
+                    || matches!(p.data, PrimitiveData::Line { .. })
+            })
+            .count();
+
+        assert_eq!(
+            overlay_count, 0,
+            "should have zero overlays when debug=Some(None)"
+        );
+    }
+
+    #[test]
+    fn test_stage17_scene_builder_debug() {
+        use crate::core::scene::SceneBuilder;
+        use crate::renderer::path::{Path, PathDebugMode, PathMesh};
+
+        // Test push_path_debug
+        let mut builder = SceneBuilder::new();
+
+        let mut path1 = Path::new();
+        path1.move_to(0.0, 0.0);
+        path1.line_to(10.0, 0.0);
+        path1.line_to(5.0, 10.0);
+        path1.close();
+
+        builder.push_path_debug(path1, Color::WHITE, PathDebugMode::Vertices);
+
+        let scene = builder.build();
+        assert_eq!(scene.root.len(), 1);
+
+        // Verify the PathNode has debug set correctly
+        if let SceneNode::Path(ref path_node) = scene.root[0] {
+            assert_eq!(path_node.debug, Some(PathDebugMode::Vertices));
+        } else {
+            panic!("Expected PathNode");
+        }
+
+        // Test push_path_with_mesh_debug
+        let mut builder2 = SceneBuilder::new();
+
+        let mut path2 = Path::new();
+        path2.move_to(0.0, 0.0);
+        path2.line_to(10.0, 0.0);
+        path2.line_to(5.0, 10.0);
+        path2.close();
+
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+
+        builder2.push_path_with_mesh_debug(path2, mesh, Color::WHITE, PathDebugMode::Triangles);
+
+        let scene2 = builder2.build();
+        assert_eq!(scene2.root.len(), 1);
+
+        // Verify the PathNode has debug and mesh set correctly
+        if let SceneNode::Path(ref path_node) = scene2.root[0] {
+            assert_eq!(path_node.debug, Some(PathDebugMode::Triangles));
+            assert!(path_node.mesh.is_some());
+        } else {
+            panic!("Expected PathNode");
+        }
+    }
+
+    #[test]
+    fn test_stage17_path_draw_with_debug_builder() {
+        use crate::renderer::path::{PathDebugMode, PathDraw, PathMesh};
+
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+
+        // Default has no debug
+        let pd1 = PathDraw::fill(mesh.clone(), [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(pd1.debug, None);
+
+        // with_debug sets the mode
+        let pd2 =
+            PathDraw::fill(mesh.clone(), [1.0, 1.0, 1.0, 1.0]).with_debug(PathDebugMode::Vertices);
+        assert_eq!(pd2.debug, Some(PathDebugMode::Vertices));
+
+        let pd3 = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]).with_debug(PathDebugMode::Triangles);
+        assert_eq!(pd3.debug, Some(PathDebugMode::Triangles));
+    }
+
+    #[test]
+    fn test_stage17_multiple_triangles_overlay() {
+        use crate::core::scene::{Color, PathNode, SceneNode};
+        use crate::renderer::path::{Path, PathDebugMode, PathMesh};
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Create a mesh with 2 triangles (a square)
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]],
+            indices: vec![0, 1, 2, 0, 2, 3], // 2 triangles
+            bounds: RectF::new(0.0, 0.0, 100.0, 100.0),
+        };
+
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0);
+        path.line_to(100.0, 0.0);
+        path.line_to(100.0, 100.0);
+        path.line_to(0.0, 100.0);
+        path.close();
+
+        let path_node = PathNode {
+            path,
+            mesh: Some(mesh),
+            color: Color::WHITE,
+            is_stroke: false,
+            debug: Some(PathDebugMode::Triangles),
+        };
+
+        let scene_node = SceneNode::Path(path_node);
+        batcher.flatten_scene(&[scene_node]);
+
+        // 2 triangles → 6 lines (3 per triangle)
+        let line_count = batcher
+            .primitives()
+            .iter()
+            .filter(|p| matches!(p.data, PrimitiveData::Line { .. }))
+            .count();
+
+        assert_eq!(line_count, 6, "should have 6 lines for 2 triangles");
     }
 }

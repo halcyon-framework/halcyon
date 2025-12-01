@@ -450,6 +450,7 @@ impl PolylineNode {
 /// Arbitrary vector path primitive (Stage 1: data container only).
 /// Stage 15: Added color field for fill color.
 /// Stage 16: Added is_stroke flag for stroke/fill routing.
+/// Stage 17: Added debug field for visualization overlays.
 ///
 /// Note: `is_stroke` is a routing hint only. Actual stroke rendering
 /// (width, joins, caps, etc.) is handled by RFC-R-006/R-016.
@@ -461,6 +462,8 @@ pub struct PathNode {
     /// Stage 16: Stroke intent flag. `false` = fill, `true` = stroke.
     /// This is metadata only; visual behavior is identical until R-006/R-016.
     pub is_stroke: bool,
+    /// Stage 17: Debug visualization mode. `None` = no debug overlay.
+    pub debug: Option<crate::renderer::path::PathDebugMode>,
 }
 
 /// Scene graph - tree of drawable primitives
@@ -695,18 +698,19 @@ impl SceneBuilder {
     }
 
     /// RFC-R-004 Stage 15/16: Push a path node with fill color.
-    /// Sets `is_stroke = false` (fill mode).
+    /// Sets `is_stroke = false` (fill mode), `debug = None`.
     pub fn push_path(&mut self, path: crate::renderer::path::Path, color: Color) {
         self.nodes.push(SceneNode::Path(PathNode {
             path,
             mesh: None,
             color,
             is_stroke: false,
+            debug: None,
         }));
     }
 
     /// RFC-R-004 Stage 15/16: Push a path node with pre-computed mesh and fill color.
-    /// Sets `is_stroke = false` (fill mode).
+    /// Sets `is_stroke = false` (fill mode), `debug = None`.
     pub fn push_path_with_mesh(
         &mut self,
         path: crate::renderer::path::Path,
@@ -718,6 +722,40 @@ impl SceneBuilder {
             mesh: Some(mesh),
             color,
             is_stroke: false,
+            debug: None,
+        }));
+    }
+
+    /// RFC-R-004 Stage 17: Push a path node with debug visualization.
+    pub fn push_path_debug(
+        &mut self,
+        path: crate::renderer::path::Path,
+        color: Color,
+        mode: crate::renderer::path::PathDebugMode,
+    ) {
+        self.nodes.push(SceneNode::Path(PathNode {
+            path,
+            mesh: None,
+            color,
+            is_stroke: false,
+            debug: Some(mode),
+        }));
+    }
+
+    /// RFC-R-004 Stage 17: Push a path node with pre-computed mesh and debug visualization.
+    pub fn push_path_with_mesh_debug(
+        &mut self,
+        path: crate::renderer::path::Path,
+        mesh: crate::renderer::path::PathMesh,
+        color: Color,
+        mode: crate::renderer::path::PathDebugMode,
+    ) {
+        self.nodes.push(SceneNode::Path(PathNode {
+            path,
+            mesh: Some(mesh),
+            color,
+            is_stroke: false,
+            debug: Some(mode),
         }));
     }
 
