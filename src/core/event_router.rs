@@ -1,5 +1,5 @@
 // RFC-HAL-009: Event Routing Implementation
-// RFC-HAL-024: Computes absolute bounds on-demand during event dispatch
+// RFC-HAL-024 Stage 6: Uses absolute_paint_rect for all coordinate conversions
 // RFC-HAL-033: Input Fusion integration
 
 use crate::core::event::{
@@ -28,7 +28,7 @@ impl EventRouter {
 
     /// Route a pointer event through the widget tree
     /// RFC-HAL-009 Section 6.1: Pointer Event Routing
-    /// RFC-HAL-024: Uses absolute bounds from hit-test, not stored node fields
+    /// RFC-HAL-024 Stage 6: Uses absolute_paint_rect for local_pos conversion
     #[deprecated(
         since = "0.1.3",
         note = "Use route_input_event with FusedInputEvent instead"
@@ -37,13 +37,16 @@ impl EventRouter {
         // If pointer is captured, route directly to captured widget
         if let Some(captured_id) = self.pointer_capture.captured_widget {
             tracing::info!("Pointer captured by widget {:?}", captured_id);
-            // RFC-HAL-024: Compute absolute bounds for captured widget to get correct local_pos
+            // RFC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos conversion
             let mut local_event = event.clone();
-            if let Some(abs_rect) = tree.compute_absolute_bounds(captured_id) {
-                local_event.local_pos = (
-                    event.global_pos.0 - abs_rect.x,
-                    event.global_pos.1 - abs_rect.y,
-                );
+            if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
+                if let Some(node) = tree.node(node_id) {
+                    let abs_rect = node.absolute_paint_rect;
+                    local_event.local_pos = (
+                        event.global_pos.0 - abs_rect.x,
+                        event.global_pos.1 - abs_rect.y,
+                    );
+                }
             }
             self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
             return;
@@ -125,7 +128,7 @@ impl EventRouter {
     }
 
     /// Dispatch pointer event through capture/target/bubble phases
-    /// RFC-HAL-024: Uses abs_rect from layout for local_pos computation
+    /// RFC-HAL-024 Stage 6: Uses absolute_paint_rect for local_pos computation
     fn dispatch_pointer_event(
         &mut self,
         tree: &mut WidgetTree,
@@ -149,9 +152,15 @@ impl EventRouter {
                     };
 
                     if wants_scroll {
-                        // RFC-HAL-024: For scroll events, hit-test is already done at event start
-                        // We can just dispatch with global pos - widget doesn't need local for scroll
-                        let local_event = event.clone();
+                        // RFC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
+                        let mut local_event = event.clone();
+                        if let Some(node) = tree.node(node_id) {
+                            let abs_rect = node.absolute_paint_rect;
+                            local_event.local_pos = (
+                                event.global_pos.0 - abs_rect.x,
+                                event.global_pos.1 - abs_rect.y,
+                            );
+                        }
                         self.dispatch_to_widget(
                             tree,
                             widget_id,
@@ -172,13 +181,16 @@ impl EventRouter {
         // Root → parent of target
         for i in 0..target_idx {
             let widget_id = event_path[i];
-            // RFC-HAL-024: Compute absolute bounds on-demand
+            // RFC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
             let mut local_event = event.clone();
-            if let Some(abs_rect) = tree.compute_absolute_bounds(widget_id) {
-                local_event.local_pos = (
-                    event.global_pos.0 - abs_rect.x,
-                    event.global_pos.1 - abs_rect.y,
-                );
+            if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
+                if let Some(node) = tree.node(node_id) {
+                    let abs_rect = node.absolute_paint_rect;
+                    local_event.local_pos = (
+                        event.global_pos.0 - abs_rect.x,
+                        event.global_pos.1 - abs_rect.y,
+                    );
+                }
             }
             if self.dispatch_to_widget(
                 tree,
@@ -192,13 +204,16 @@ impl EventRouter {
 
         // ===== TARGET PHASE =====
         let target_id = event_path[target_idx];
-        // RFC-HAL-024: Compute absolute bounds on-demand
+        // RFC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
         let mut local_event = event.clone();
-        if let Some(abs_rect) = tree.compute_absolute_bounds(target_id) {
-            local_event.local_pos = (
-                event.global_pos.0 - abs_rect.x,
-                event.global_pos.1 - abs_rect.y,
-            );
+        if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
+            if let Some(node) = tree.node(node_id) {
+                let abs_rect = node.absolute_paint_rect;
+                local_event.local_pos = (
+                    event.global_pos.0 - abs_rect.x,
+                    event.global_pos.1 - abs_rect.y,
+                );
+            }
         }
         if self.dispatch_to_widget(
             tree,
@@ -214,13 +229,16 @@ impl EventRouter {
         if target_idx > 0 {
             for i in (0..target_idx).rev() {
                 let widget_id = event_path[i];
-                // RFC-HAL-024: Compute absolute bounds on-demand
+                // RFC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
                 let mut local_event = event.clone();
-                if let Some(abs_rect) = tree.compute_absolute_bounds(widget_id) {
-                    local_event.local_pos = (
-                        event.global_pos.0 - abs_rect.x,
-                        event.global_pos.1 - abs_rect.y,
-                    );
+                if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
+                    if let Some(node) = tree.node(node_id) {
+                        let abs_rect = node.absolute_paint_rect;
+                        local_event.local_pos = (
+                            event.global_pos.0 - abs_rect.x,
+                            event.global_pos.1 - abs_rect.y,
+                        );
+                    }
                 }
                 if self.dispatch_to_widget(
                     tree,
@@ -468,5 +486,172 @@ impl EventRouter {
                 // Can be used for animations in the future
             }
         }
+    }
+}
+
+// ============================================================================
+// RFC-HAL-024 Stage 6: Event Router Tests
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::layout::Constraints;
+    use crate::core::widget::{LayoutContext, PaintCtx, Widget};
+    use crate::core::widget_tree::{NodeId, WidgetTree};
+    use crate::utils::id::WidgetId;
+    use crate::utils::math::{Point, RectF, Size};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// Test widget that records received events for verification
+    struct RecordingWidget {
+        widget_id: WidgetId,
+        received_events: Rc<RefCell<Vec<(f32, f32)>>>,
+    }
+
+    impl RecordingWidget {
+        fn new(id: u64, events: Rc<RefCell<Vec<(f32, f32)>>>) -> Self {
+            Self {
+                widget_id: WidgetId(id),
+                received_events: events,
+            }
+        }
+    }
+
+    impl Widget for RecordingWidget {
+        fn layout(
+            &mut self,
+            _cx: &mut LayoutContext,
+            _constraints: Constraints,
+            _children: &[NodeId],
+        ) -> Size {
+            Size::new(100.0, 50.0)
+        }
+
+        fn paint(&self, _ctx: &mut PaintCtx, _rect: RectF, _children: &[NodeId]) {}
+
+        fn id(&self) -> WidgetId {
+            self.widget_id
+        }
+
+        fn handle_event(
+            &mut self,
+            _ctx: &mut crate::core::widget::EventCtx,
+            event: &Event,
+            _phase: EventPhase,
+        ) -> bool {
+            if let Event::Pointer(pe) = event {
+                self.received_events
+                    .borrow_mut()
+                    .push((pe.local_pos.0, pe.local_pos.1));
+            }
+            false
+        }
+    }
+
+    /// RFC-HAL-024 Stage 6: Verify local_pos is computed from absolute_paint_rect
+    #[test]
+    fn test_local_pos_from_absolute_paint_rect() {
+        let mut tree = WidgetTree::new();
+        let events = Rc::new(RefCell::new(Vec::new()));
+
+        // Root at (0, 0, 200, 100)
+        let root = tree.create_root(Box::new(RecordingWidget::new(1, events.clone())), None, 0);
+        tree.set_rect(root, RectF::new(0.0, 0.0, 200.0, 100.0));
+
+        // Child at (10, 20) relative to root, size (80, 60)
+        let child = tree.add_child(
+            root,
+            Box::new(RecordingWidget::new(2, events.clone())),
+            None,
+            0,
+        );
+        tree.set_rect(child, RectF::new(10.0, 20.0, 80.0, 60.0));
+
+        // Grandchild at (5, 5) relative to child, size (30, 20)
+        let grandchild = tree.add_child(
+            child,
+            Box::new(RecordingWidget::new(3, events.clone())),
+            None,
+            0,
+        );
+        tree.set_rect(grandchild, RectF::new(5.0, 5.0, 30.0, 20.0));
+
+        // Compute absolute_paint_rects (Stage 3B)
+        crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+
+        // Verify absolute_paint_rects are correct:
+        // Root: (0, 0)
+        // Child: (0+10, 0+20) = (10, 20)
+        // Grandchild: (10+5, 20+5) = (15, 25)
+        assert_eq!(
+            tree.node(grandchild).unwrap().absolute_paint_rect,
+            RectF::new(15.0, 25.0, 30.0, 20.0)
+        );
+
+        // Simulate a pointer event at absolute (20, 30) - inside grandchild
+        // Expected local_pos for grandchild: (20-15, 30-25) = (5, 5)
+        let mut router = EventRouter::new();
+        #[allow(deprecated)]
+        {
+            let pointer_event = PointerEvent {
+                global_pos: (20.0, 30.0),
+                local_pos: (20.0, 30.0), // Will be overwritten
+                kind: PointerEventKind::Move,
+                button: None,
+                modifiers: Modifiers::default(),
+            };
+            router.route_pointer_event(&mut tree, pointer_event);
+        }
+
+        // The grandchild should have received local_pos = (5, 5)
+        let received = events.borrow();
+        assert!(
+            received
+                .iter()
+                .any(|(x, y)| (*x - 5.0).abs() < 0.01 && (*y - 5.0).abs() < 0.01),
+            "Expected local_pos (5, 5) for grandchild, got: {:?}",
+            *received
+        );
+    }
+
+    /// RFC-HAL-024 Stage 6: Verify hit_test result is used for routing
+    #[test]
+    fn test_hit_test_determines_target() {
+        let mut tree = WidgetTree::new();
+        let events = Rc::new(RefCell::new(Vec::new()));
+
+        // Root at (0, 0, 200, 100)
+        let root = tree.create_root(Box::new(RecordingWidget::new(1, events.clone())), None, 0);
+        tree.set_rect(root, RectF::new(0.0, 0.0, 200.0, 100.0));
+
+        // Two children side by side
+        let left_child = tree.add_child(
+            root,
+            Box::new(RecordingWidget::new(2, events.clone())),
+            None,
+            0,
+        );
+        tree.set_rect(left_child, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+        let right_child = tree.add_child(
+            root,
+            Box::new(RecordingWidget::new(3, events.clone())),
+            None,
+            0,
+        );
+        tree.set_rect(right_child, RectF::new(100.0, 0.0, 100.0, 100.0));
+
+        // Compute absolute_paint_rects
+        crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+
+        // Hit-test at (50, 50) should hit left_child
+        let hit = tree.hit_test(50.0, 50.0).expect("should hit");
+        assert_eq!(hit.widget_id, WidgetId(2));
+
+        // Hit-test at (150, 50) should hit right_child
+        let hit = tree.hit_test(150.0, 50.0).expect("should hit");
+        assert_eq!(hit.widget_id, WidgetId(3));
     }
 }
