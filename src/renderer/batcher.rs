@@ -927,7 +927,7 @@ impl Batcher {
                     polyline_node.z_index,
                 );
             }
-            // RFC-R-004 Stage 12/15: Path primitive processing with color
+            // RFC-R-004 Stage 12/15/16: Path primitive processing with color and stroke flag
             SceneNode::Path(path_node) => {
                 // RFC-R-004 Stage 15: Convert Color to [f32; 4]
                 let color = [
@@ -938,13 +938,23 @@ impl Batcher {
                 ];
                 // Use pre-computed mesh if available, otherwise tessellate on demand
                 if let Some(ref mesh) = path_node.mesh {
-                    let path_draw = PathDraw::fill(mesh.clone(), color);
+                    // RFC-R-004 Stage 16: Choose fill vs stroke based on is_stroke flag
+                    let path_draw = if path_node.is_stroke {
+                        PathDraw::stroke(mesh.clone(), color)
+                    } else {
+                        PathDraw::fill(mesh.clone(), color)
+                    };
                     self.add_path(path_draw);
                 } else {
-                    // Tessellate on demand (fill only for now)
+                    // Tessellate on demand
                     let mesh = path_node.path.to_mesh();
                     if !mesh.vertices.is_empty() && !mesh.indices.is_empty() {
-                        let path_draw = PathDraw::fill(mesh, color);
+                        // RFC-R-004 Stage 16: Choose fill vs stroke based on is_stroke flag
+                        let path_draw = if path_node.is_stroke {
+                            PathDraw::stroke(mesh, color)
+                        } else {
+                            PathDraw::fill(mesh, color)
+                        };
                         self.add_path(path_draw);
                     }
                 }
@@ -2408,6 +2418,7 @@ mod tests {
             path,
             mesh: None,
             color: Color::rgba(0.2, 0.4, 0.8, 0.5),
+            is_stroke: false,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -2477,6 +2488,7 @@ mod tests {
                     path,
                     mesh: None,
                     color,
+                    is_stroke: false,
                 })
             })
             .collect();
@@ -2536,6 +2548,7 @@ mod tests {
             path,
             mesh: Some(mesh),
             color: Color::rgba(0.5, 0.25, 0.75, 0.9),
+            is_stroke: false,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -2598,5 +2611,194 @@ mod tests {
                 expected_color[j]
             );
         }
+    }
+
+    // ========================================================================
+    // RFC-R-004 Stage 16: Stroke Flag Plumbing Tests
+    // ========================================================================
+
+    #[test]
+    fn test_rfc_r004_stage16_path_stroke_flag_from_scene_node() {
+        use crate::core::scene::{Color, PathNode, SceneNode};
+        use crate::renderer::path::Path;
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Create a path with is_stroke = true
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0);
+        path.line_to(100.0, 0.0);
+        path.line_to(100.0, 100.0);
+        path.line_to(0.0, 100.0);
+        path.close();
+
+        let path_node = PathNode {
+            path,
+            mesh: None,
+            color: Color::rgba(0.8, 0.2, 0.4, 1.0),
+            is_stroke: true, // Stage 16: mark as stroke
+        };
+
+        let scene_node = SceneNode::Path(path_node);
+
+        // Flatten the scene node
+        batcher.flatten_scene(&[scene_node]);
+
+        // Build batches to get the frame
+        let frame = batcher.build_batches();
+
+        // Verify path was created
+        assert_eq!(frame.paths.len(), 1);
+
+        // Verify stroke_flag = 1 (stroke)
+        assert_eq!(
+            frame.paths[0].stroke_flag, 1,
+            "stroke path should have stroke_flag = 1"
+        );
+    }
+
+    #[test]
+    fn test_rfc_r004_stage16_path_fill_stroke_flag_default_zero() {
+        use crate::core::scene::{Color, SceneBuilder};
+        use crate::renderer::path::Path;
+
+        let mut builder = SceneBuilder::new();
+
+        // Create a path using SceneBuilder (which sets is_stroke = false)
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0);
+        path.line_to(100.0, 0.0);
+        path.line_to(50.0, 100.0);
+        path.close();
+
+        builder.push_path(path, Color::rgba(0.3, 0.6, 0.9, 1.0));
+
+        let scene = builder.build();
+
+        // Flatten and verify
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+        batcher.flatten_scene(&scene.root);
+
+        let frame = batcher.build_batches();
+
+        // Verify path was created
+        assert_eq!(frame.paths.len(), 1);
+
+        // Verify stroke_flag = 0 (fill)
+        assert_eq!(
+            frame.paths[0].stroke_flag, 0,
+            "fill path should have stroke_flag = 0"
+        );
+    }
+
+    #[test]
+    fn test_rfc_r004_stage16_stroke_vs_fill_only_flag_differs() {
+        use crate::core::scene::{Color, PathNode, SceneNode};
+        use crate::renderer::path::Path;
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Create identical paths, one fill, one stroke
+        let create_path = || {
+            let mut path = Path::new();
+            path.move_to(10.0, 10.0);
+            path.line_to(90.0, 10.0);
+            path.line_to(50.0, 80.0);
+            path.close();
+            path
+        };
+
+        let color = Color::rgba(0.5, 0.5, 0.5, 1.0);
+
+        // Fill path
+        let fill_node = PathNode {
+            path: create_path(),
+            mesh: None,
+            color,
+            is_stroke: false,
+        };
+
+        // Stroke path (identical geometry and color)
+        let stroke_node = PathNode {
+            path: create_path(),
+            mesh: None,
+            color,
+            is_stroke: true,
+        };
+
+        let scene_nodes = vec![SceneNode::Path(fill_node), SceneNode::Path(stroke_node)];
+
+        // Flatten both
+        batcher.flatten_scene(&scene_nodes);
+
+        let frame = batcher.build_batches();
+
+        // Verify both paths created
+        assert_eq!(frame.paths.len(), 2);
+
+        // Verify colors match
+        assert_eq!(frame.paths[0].color, frame.paths[1].color);
+
+        // Verify transforms match (both identity)
+        assert_eq!(frame.paths[0].transform, frame.paths[1].transform);
+
+        // Verify clip_ids match (both 0)
+        assert_eq!(frame.paths[0].clip_id, frame.paths[1].clip_id);
+
+        // Only stroke_flag differs
+        assert_eq!(frame.paths[0].stroke_flag, 0, "first path should be fill");
+        assert_eq!(
+            frame.paths[1].stroke_flag, 1,
+            "second path should be stroke"
+        );
+    }
+
+    #[test]
+    fn test_rfc_r004_stage16_stroke_with_precomputed_mesh() {
+        use crate::core::scene::{Color, PathNode, SceneNode};
+        use crate::renderer::path::{Path, PathMesh};
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Create a path with pre-computed mesh and is_stroke = true
+        let mut path = Path::new();
+        path.move_to(0.0, 0.0);
+        path.line_to(100.0, 0.0);
+        path.line_to(50.0, 100.0);
+        path.close();
+
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [100.0, 0.0], [50.0, 100.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 100.0, 100.0),
+        };
+
+        let path_node = PathNode {
+            path,
+            mesh: Some(mesh),
+            color: Color::rgba(0.9, 0.1, 0.1, 1.0),
+            is_stroke: true,
+        };
+
+        let scene_node = SceneNode::Path(path_node);
+
+        // Flatten the scene node
+        batcher.flatten_scene(&[scene_node]);
+
+        // Build batches
+        let frame = batcher.build_batches();
+
+        // Verify path was created
+        assert_eq!(frame.paths.len(), 1);
+
+        // Verify stroke_flag = 1 even with pre-computed mesh
+        assert_eq!(
+            frame.paths[0].stroke_flag, 1,
+            "stroke path with mesh should have stroke_flag = 1"
+        );
     }
 }

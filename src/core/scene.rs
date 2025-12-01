@@ -449,11 +449,18 @@ impl PolylineNode {
 
 /// Arbitrary vector path primitive (Stage 1: data container only).
 /// Stage 15: Added color field for fill color.
+/// Stage 16: Added is_stroke flag for stroke/fill routing.
+///
+/// Note: `is_stroke` is a routing hint only. Actual stroke rendering
+/// (width, joins, caps, etc.) is handled by RFC-R-006/R-016.
 #[derive(Debug, Clone)]
 pub struct PathNode {
     pub path: crate::renderer::path::Path,
     pub mesh: Option<crate::renderer::path::PathMesh>,
     pub color: Color,
+    /// Stage 16: Stroke intent flag. `false` = fill, `true` = stroke.
+    /// This is metadata only; visual behavior is identical until R-006/R-016.
+    pub is_stroke: bool,
 }
 
 /// Scene graph - tree of drawable primitives
@@ -687,16 +694,19 @@ impl SceneBuilder {
         }));
     }
 
-    /// RFC-R-004 Stage 15: Push a path node with fill color.
+    /// RFC-R-004 Stage 15/16: Push a path node with fill color.
+    /// Sets `is_stroke = false` (fill mode).
     pub fn push_path(&mut self, path: crate::renderer::path::Path, color: Color) {
         self.nodes.push(SceneNode::Path(PathNode {
             path,
             mesh: None,
             color,
+            is_stroke: false,
         }));
     }
 
-    /// RFC-R-004 Stage 15: Push a path node with pre-computed mesh and fill color.
+    /// RFC-R-004 Stage 15/16: Push a path node with pre-computed mesh and fill color.
+    /// Sets `is_stroke = false` (fill mode).
     pub fn push_path_with_mesh(
         &mut self,
         path: crate::renderer::path::Path,
@@ -707,6 +717,7 @@ impl SceneBuilder {
             path,
             mesh: Some(mesh),
             color,
+            is_stroke: false,
         }));
     }
 
