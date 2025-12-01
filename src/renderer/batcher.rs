@@ -1,6 +1,6 @@
 //! RFC-HAL-027: Scene Graph Batching & Draw-Call Minimization
 //! RFC-R-001: Clip Stack Rework (Stages 1-4 Complete)
-//! RFC-R-002: Z-Index & Ordering Determinism (Stages 1-2 Complete)
+//! RFC-R-002: Z-Index & Ordering Determinism (Stages 1-3 Complete)
 //!
 //! This module provides deterministic batching of scene graph primitives to minimize
 //! GPU draw calls while maintaining correct Z-order and clip semantics.
@@ -861,13 +861,13 @@ impl Batcher {
             return FrameBatches::new();
         }
 
-        // RFC-R-002: Sort primitives by (z_layer ASC, order_key ASC)
+        // RFC-R-002 Stage 3: Sort primitives by (DrawBatchKey ASC, order_key ASC)
         // This ensures deterministic draw order regardless of scene graph traversal order.
-        // z_layer is the primary sort key (from DrawBatchKey), order_key is the tiebreaker.
+        // Full key comparison ensures batches appear in DrawBatchKey order (z_layer first).
+        // order_key is the tiebreaker within identical keys (preserves insertion order).
         self.primitives.sort_by(|a, b| {
             a.key
-                .z_layer
-                .cmp(&b.key.z_layer)
+                .cmp(&b.key)
                 .then_with(|| a.order_key.cmp(&b.order_key))
         });
 
@@ -1075,8 +1075,14 @@ mod tests {
 
         let batches = batcher.build_batches();
 
-        // Should be 3 batches: unclipped, clipped, unclipped
-        assert_eq!(batches.batch_count(), 3);
+        // RFC-R-002 Stage 3: After sorting by full DrawBatchKey, same-key primitives coalesce.
+        // Before: 3 batches (unclipped, clipped, unclipped - interleaved)
+        // After:  2 batches (unclipped x2 coalesced, clipped x1)
+        assert_eq!(batches.batch_count(), 2);
+
+        // Verify batch order: clip_hash=0 (unclipped) comes before clip_hash>0 (clipped)
+        assert_eq!(batches.batches[0].key.clip_hash, 0);
+        assert_ne!(batches.batches[1].key.clip_hash, 0);
     }
 
     #[test]
@@ -1560,6 +1566,91 @@ mod tests {
             key_z1_clip100.cmp(&key_z2_clip0),
             Ordering::Less,
             "RFC-R-002 Stage 2: z_layer must be compared before clip_hash"
+        );
+    }
+
+    #[test]
+    fn test_rfc_r002_stage3_renderer_batch_order_invariant() {
+        // RFC-R-002 Stage 3: Simulate renderer's batch order validation.
+        // Verifies that batch sequence produced by batcher satisfies:
+        //   batch[i-1].key <= batch[i].key for all i > 0
+        //
+        // This is the invariant the renderer's debug_assert checks.
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        // Create a complex scene with mixed z-layers, clips, and pipelines
+        // Insertion order deliberately scrambled to test sorting
+
+        // z=5, no clip
+        batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 5);
+
+        // z=1, no clip
+        batcher.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 1);
+
+        // z=3, with clip
+        batcher.push_clip(RectF::new(0.0, 0.0, 100.0, 100.0));
+        batcher.add_rect(RectF::new(20.0, 0.0, 10.0, 10.0), Color::WHITE, 3);
+        batcher.pop_clip();
+
+        // z=1, no clip (should coalesce with earlier z=1)
+        batcher.add_rect(RectF::new(30.0, 0.0, 10.0, 10.0), Color::WHITE, 1);
+
+        // z=2, no clip
+        batcher.add_rect(RectF::new(40.0, 0.0, 10.0, 10.0), Color::WHITE, 2);
+
+        // z=3, no clip (different from clipped z=3)
+        batcher.add_rect(RectF::new(50.0, 0.0, 10.0, 10.0), Color::WHITE, 3);
+
+        // z=1, with different clip
+        batcher.push_clip(RectF::new(50.0, 50.0, 50.0, 50.0));
+        batcher.add_rect(RectF::new(60.0, 60.0, 10.0, 10.0), Color::WHITE, 1);
+        batcher.pop_clip();
+
+        let frame_batches = batcher.build_batches();
+
+        // Verify: batch sequence is monotonically non-decreasing by key
+        // This is exactly what the renderer's debug_assert checks
+        for i in 1..frame_batches.batches.len() {
+            let prev = &frame_batches.batches[i - 1];
+            let curr = &frame_batches.batches[i];
+
+            assert!(
+                prev.key <= curr.key,
+                "RFC-R-002 Stage 3: batch order invariant violated at index {} - \
+                 batch[{}].key ({:?}) > batch[{}].key ({:?})",
+                i,
+                i - 1,
+                prev.key,
+                i,
+                curr.key
+            );
+
+            // Extra check: verify z_layer is non-decreasing
+            assert!(
+                prev.key.z_layer <= curr.key.z_layer,
+                "RFC-R-002 Stage 3: z_layer order violated at index {} - \
+                 z_layer {} > {}",
+                i,
+                prev.key.z_layer,
+                curr.key.z_layer
+            );
+        }
+
+        // Verify z_layers are in ascending order across the batch sequence
+        let z_layers: Vec<_> = frame_batches
+            .batches
+            .iter()
+            .map(|b| b.key.z_layer)
+            .collect();
+
+        // Verify sorted (non-decreasing)
+        let mut sorted_z = z_layers.clone();
+        sorted_z.sort();
+        assert_eq!(
+            z_layers, sorted_z,
+            "RFC-R-002 Stage 3: z_layers must be in non-decreasing order"
         );
     }
 }

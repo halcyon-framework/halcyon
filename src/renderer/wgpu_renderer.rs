@@ -636,13 +636,35 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             // No other scissor manipulation is permitted.
             // ================================================================
 
+            // ================================================================
+            // RFC-R-002 Stage 3: Renderer-Side Z-Group Enforcement
+            //
+            // The renderer trusts that batches arrive ALREADY SORTED by
+            // DrawBatchKey (z_layer first). No sorting or reordering here.
+            // Batches are drawn in exact iteration order.
+            //
+            // Z-group barrier: when z_layer changes, it's a hard boundary.
+            // Never merge across z_layer boundaries.
+            // ================================================================
+
             // RFC-HAL-027 + RFC-HAL-039: Render batches using persistent buffers
             if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer) {
                 render_pass.set_pipeline(&self.rect_pipeline);
                 render_pass.set_vertex_buffer(0, vb.slice(..));
                 render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
 
-                for batch in &frame_batches.batches {
+                for (batch_idx, batch) in frame_batches.batches.iter().enumerate() {
+                    // RFC-R-002 Stage 3: Verify batch ordering invariant
+                    #[cfg(debug_assertions)]
+                    if batch_idx > 0 {
+                        let prev_batch = &frame_batches.batches[batch_idx - 1];
+                        debug_assert!(
+                            prev_batch.key <= batch.key,
+                            "RFC-R-002: Renderer batch order violated - batch[{}].key > batch[{}].key",
+                            batch_idx - 1,
+                            batch_idx
+                        );
+                    }
                     // Only render rect pipeline batches (text handled separately)
                     if batch.key.pipeline != PipelineId::Rect {
                         continue;
