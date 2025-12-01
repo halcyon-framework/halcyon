@@ -90,11 +90,13 @@ impl PathBatchOwned {
 ///
 /// Stage 4: Basic pass-through shader. Assumes positions are already in NDC.
 /// Stage 13: Added clip rectangle testing in fragment shader.
+/// Stage 14: Transform pipeline - applies affine transform and viewport conversion.
 const PATH_SHADER_SOURCE: &str = r#"
 // Globals uniform buffer (group 0, binding 0)
 struct Globals {
-    viewport_size: vec2<f32>,
-    _padding: vec2<f32>,
+    viewport_size: vec2<f32>,  // Physical pixel dimensions (width, height)
+    scale_factor: f32,         // DPI scale factor (logical → physical)
+    _padding: f32,
 }
 
 @group(0) @binding(0)
@@ -132,11 +134,38 @@ struct VertexOutput {
 fn vs_main(input: VertexInput) -> VertexOutput {
     var out: VertexOutput;
 
-    // Stage 4: Assume position is already in NDC [-1, 1]
-    // No transform application yet
-    let pos = input.position;
-    out.position = vec4<f32>(pos, 0.0, 1.0);
+    // RFC-R-004 Stage 14: Apply affine transform
+    // Transform is stored as [m00, m01, m02, m10, m11, m12]
+    // transform_0 = [m00, m01, m02, m10]
+    // transform_1 = [m11, m12]
+    // Applied as: x' = m00*x + m01*y + m02, y' = m10*x + m11*y + m12
+    let m00 = input.transform_0.x;
+    let m01 = input.transform_0.y;
+    let m02 = input.transform_0.z;
+    let m10 = input.transform_0.w;
+    let m11 = input.transform_1.x;
+    let m12 = input.transform_1.y;
 
+    let local_pos = input.position;
+
+    // Apply affine transform: path-local → logical coordinates
+    let logical_pos = vec2<f32>(
+        m00 * local_pos.x + m01 * local_pos.y + m02,
+        m10 * local_pos.x + m11 * local_pos.y + m12
+    );
+
+    // Logical → physical (apply DPI scale)
+    let physical_pos = logical_pos * globals.scale_factor;
+
+    // Physical → NDC
+    // NDC x: (physical_x / viewport_width) * 2.0 - 1.0
+    // NDC y: 1.0 - (physical_y / viewport_height) * 2.0  (Y-flip for screen coords)
+    let ndc = vec2<f32>(
+        (physical_pos.x / globals.viewport_size.x) * 2.0 - 1.0,
+        1.0 - (physical_pos.y / globals.viewport_size.y) * 2.0
+    );
+
+    out.position = vec4<f32>(ndc, 0.0, 1.0);
     out.color = input.color;
     out.clip_id = input.clip_id;
     out.stroke_flag = input.stroke_flag;
@@ -916,7 +945,7 @@ mod tests {
         device: &wgpu::Device,
         layouts: &PathBindGroupLayouts,
     ) -> (wgpu::BindGroup, wgpu::BindGroup) {
-        // Globals buffer: 16 bytes (viewport_size: vec2<f32> + _padding: vec2<f32>)
+        // Globals buffer: 16 bytes (viewport_size: vec2<f32> + scale_factor: f32 + _padding: f32)
         let globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Test Globals Buffer"),
             size: 16,

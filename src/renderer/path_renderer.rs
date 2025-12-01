@@ -157,7 +157,7 @@ mod tests {
     ) -> (wgpu::BindGroup, wgpu::BindGroup) {
         let layouts = renderer.pipeline().bind_group_layouts();
 
-        // Globals buffer: 16 bytes (viewport_size: vec2<f32> + _padding: vec2<f32>)
+        // Globals buffer: 16 bytes (viewport_size: vec2<f32> + scale_factor: f32 + _padding: f32)
         let globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Test Globals Buffer"),
             size: 16,

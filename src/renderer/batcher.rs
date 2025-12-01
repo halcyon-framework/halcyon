@@ -2209,4 +2209,173 @@ mod tests {
         // Only one clip rect should be registered (reuse)
         assert_eq!(batcher.path_clip_rects().len(), 1);
     }
+
+    // ========================================================================
+    // RFC-R-004 Stage 14: Transform Packing Tests
+    // ========================================================================
+
+    #[test]
+    fn test_rfc_r004_stage14_identity_transform() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mesh = PathMesh {
+            vertices: vec![[10.0, 20.0], [30.0, 20.0], [20.0, 40.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(10.0, 20.0, 20.0, 20.0),
+        };
+
+        // Default PathDraw has identity transform [1, 0, 0, 0, 1, 0]
+        let path_draw = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]);
+
+        // Verify identity transform
+        assert_eq!(path_draw.transform, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+
+        // Apply transform to a point: x' = m00*x + m01*y + m02, y' = m10*x + m11*y + m12
+        let [m00, m01, m02, m10, m11, m12] = path_draw.transform;
+        let (x, y) = (10.0f32, 20.0f32);
+        let x_prime = m00 * x + m01 * y + m02;
+        let y_prime = m10 * x + m11 * y + m12;
+
+        // Identity should not change the point
+        assert!((x_prime - x).abs() < 1e-6);
+        assert!((y_prime - y).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_rfc_r004_stage14_translation_transform() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+
+        // Translation by (100, 200): [1, 0, 100, 0, 1, 200]
+        let path_draw = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0])
+            .with_transform([1.0, 0.0, 100.0, 0.0, 1.0, 200.0]);
+
+        assert_eq!(path_draw.transform, [1.0, 0.0, 100.0, 0.0, 1.0, 200.0]);
+
+        // Apply to origin point
+        let [m00, m01, m02, m10, m11, m12] = path_draw.transform;
+        let (x, y) = (0.0f32, 0.0f32);
+        let x_prime = m00 * x + m01 * y + m02;
+        let y_prime = m10 * x + m11 * y + m12;
+
+        // Should translate to (100, 200)
+        assert!((x_prime - 100.0).abs() < 1e-6);
+        assert!((y_prime - 200.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_rfc_r004_stage14_scale_transform() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+
+        // Scale by 2x: [2, 0, 0, 0, 2, 0]
+        let path_draw = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0])
+            .with_transform([2.0, 0.0, 0.0, 0.0, 2.0, 0.0]);
+
+        assert_eq!(path_draw.transform, [2.0, 0.0, 0.0, 0.0, 2.0, 0.0]);
+
+        // Apply to point (10, 20)
+        let [m00, m01, m02, m10, m11, m12] = path_draw.transform;
+        let (x, y) = (10.0f32, 20.0f32);
+        let x_prime = m00 * x + m01 * y + m02;
+        let y_prime = m10 * x + m11 * y + m12;
+
+        // Should scale to (20, 40)
+        assert!((x_prime - 20.0).abs() < 1e-6);
+        assert!((y_prime - 40.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_rfc_r004_stage14_rotation_90_transform() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+
+        // 90° CCW rotation: [cos(90), -sin(90), 0, sin(90), cos(90), 0] = [0, -1, 0, 1, 0, 0]
+        let path_draw = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0])
+            .with_transform([0.0, -1.0, 0.0, 1.0, 0.0, 0.0]);
+
+        // Apply to point (10, 0) - should rotate to (0, 10)
+        let [m00, m01, m02, m10, m11, m12] = path_draw.transform;
+        let (x, y) = (10.0f32, 0.0f32);
+        let x_prime = m00 * x + m01 * y + m02;
+        let y_prime = m10 * x + m11 * y + m12;
+
+        assert!((x_prime - 0.0).abs() < 1e-6);
+        assert!((y_prime - 10.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_rfc_r004_stage14_transform_preserved_through_batcher() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
+            indices: vec![0, 1, 2],
+            bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
+        };
+
+        // Create path with custom transform
+        let transform = [2.0, 0.5, 100.0, -0.5, 2.0, 200.0];
+        let path_draw = PathDraw::fill(mesh, [1.0, 0.0, 0.0, 1.0]).with_transform(transform);
+
+        batcher.add_path(path_draw);
+
+        // Verify transform is preserved unchanged
+        assert_eq!(batcher.path_draws()[0].transform, transform);
+
+        // Build batches and verify transfer
+        let frame = batcher.build_batches();
+        assert_eq!(frame.paths[0].transform, transform);
+    }
+
+    #[test]
+    fn test_rfc_r004_stage14_transform_layout_matches_wgsl() {
+        // Verify transform layout matches WGSL expectations:
+        // WGSL: transform_0: vec4<f32> = [m00, m01, m02, m10]
+        // WGSL: transform_1: vec2<f32> = [m11, m12]
+        //
+        // Rust: transform: [f32; 6] = [m00, m01, m02, m10, m11, m12]
+        //
+        // The transform is packed as [m00, m01, m02, m10, m11, m12] on CPU,
+        // then split into transform_0 (first 4) and transform_1 (last 2) on GPU.
+
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0]],
+            indices: vec![],
+            bounds: RectF::zero(),
+        };
+
+        // Set up a distinguishable transform
+        let transform = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let path_draw = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]).with_transform(transform);
+
+        // Verify layout interpretation
+        // transform_0 (float32x4) should be: transform[0..4]
+        let transform_0 = &path_draw.transform[0..4];
+        assert_eq!(transform_0, [1.0, 2.0, 3.0, 4.0]); // [m00, m01, m02, m10]
+
+        // transform_1 (float32x2) should be: transform[4..6]
+        let transform_1 = &path_draw.transform[4..6];
+        assert_eq!(transform_1, [5.0, 6.0]); // [m11, m12]
+    }
 }
