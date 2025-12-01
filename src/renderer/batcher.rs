@@ -846,6 +846,7 @@ impl Batcher {
                     polyline_node.z_index,
                 );
             }
+            SceneNode::Path(_) => {}
         }
     }
 

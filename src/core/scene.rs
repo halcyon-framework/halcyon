@@ -224,6 +224,9 @@ pub enum SceneNode {
     Line(LineNode),
     /// Polyline (connected line segments)
     Polyline(PolylineNode),
+    // RFC-R-004: GPU Path Renderer (Stage 1 - CPU path layer)
+    /// Arbitrary vector path (filled)
+    Path(PathNode),
 }
 
 /// Solid filled rectangle
@@ -438,6 +441,17 @@ impl PolylineNode {
         self.z_index = z_index;
         self
     }
+}
+
+// ============================================================================
+// RFC-R-004: GPU Path Renderer (Stage 1 - CPU path layer)
+// ============================================================================
+
+/// Arbitrary vector path primitive (Stage 1: data container only).
+#[derive(Debug, Clone)]
+pub struct PathNode {
+    pub path: crate::renderer::path::Path,
+    pub mesh: Option<crate::renderer::path::PathMesh>,
 }
 
 /// Scene graph - tree of drawable primitives
