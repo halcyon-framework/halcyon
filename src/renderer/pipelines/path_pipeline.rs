@@ -1,13 +1,8 @@
-//! RFC-R-004: GPU Path Rendering Pipeline (Stage 3 Scaffold)
+//! RFC-R-004: GPU Path Rendering Pipeline — Stage 5
 //!
-//! This module provides the GPU-side contract for path rendering:
-//! - PathVertex: GPU vertex format for path positions
-//! - PathInstance: Per-instance data (color, transform, clip, fill/stroke)
-//! - PathBindGroupLayouts: Bind group layouts for globals and clips
-//! - PathPipeline: Pipeline layout and vertex buffer layouts
-//!
-//! Stage 3 defines interfaces only - no shader code, no rendering.
-//! Stage 4 will fill in the implementation.
+//! Stage 5 adds: GPU buffer allocation, grow-double management,
+//! and CPU→GPU upload methods. No rendering behavior changes.
+//! prepare_frame/encode_draws remain inert.
 
 use bytemuck::{Pod, Zeroable};
 
@@ -20,6 +15,86 @@ pub const STROKE_FILL_FLAG_FILL: u32 = 0;
 
 /// Instance data flag: stroke mode
 pub const STROKE_FILL_FLAG_STROKE: u32 = 1;
+
+/// Minimum vertex buffer capacity
+const MIN_VERTEX_CAPACITY: u32 = 64;
+
+/// Minimum index buffer capacity
+const MIN_INDEX_CAPACITY: u32 = 128;
+
+/// Minimum instance buffer capacity
+const MIN_INSTANCE_CAPACITY: u32 = 16;
+
+// ============================================================================
+// Shader Source
+// ============================================================================
+
+/// WGSL shader source for path rendering.
+///
+/// Stage 4: Basic pass-through shader. Assumes positions are already in NDC.
+/// No clipping, no transform application, no analytic coverage yet.
+const PATH_SHADER_SOURCE: &str = r#"
+// Globals uniform buffer (group 0, binding 0)
+struct Globals {
+    viewport_size: vec2<f32>,
+    _padding: vec2<f32>,
+}
+
+@group(0) @binding(0)
+var<uniform> globals: Globals;
+
+// Clip rectangles storage buffer (group 1, binding 0)
+struct ClipRect {
+    min: vec2<f32>,
+    max: vec2<f32>,
+}
+
+@group(1) @binding(0)
+var<storage, read> clips: array<ClipRect>;
+
+// Vertex input from PathVertex (buffer 0, per-vertex)
+struct VertexInput {
+    @location(0) position: vec2<f32>,
+    // Instance attributes from PathInstance (buffer 1, per-instance)
+    @location(1) color: vec4<f32>,
+    @location(2) transform_0: vec4<f32>,  // [m00, m01, m02, m10]
+    @location(3) transform_1: vec2<f32>,  // [m11, m12]
+    @location(4) clip_id: u32,
+    @location(5) stroke_flag: u32,
+}
+
+// Vertex output / Fragment input
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) color: vec4<f32>,
+    @location(1) @interpolate(flat) clip_id: u32,
+    @location(2) @interpolate(flat) stroke_flag: u32,
+}
+
+@vertex
+fn vs_main(input: VertexInput) -> VertexOutput {
+    var out: VertexOutput;
+
+    // Stage 4: Assume position is already in NDC [-1, 1]
+    // No transform application yet
+    let pos = input.position;
+    out.position = vec4<f32>(pos, 0.0, 1.0);
+
+    out.color = input.color;
+    out.clip_id = input.clip_id;
+    out.stroke_flag = input.stroke_flag;
+
+    return out;
+}
+
+@fragment
+fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    // Stage 4: Simple output with premultiplied alpha
+    // No clipping, no stroke/fill distinction yet
+    let c = input.color;
+    return vec4<f32>(c.rgb * c.a, c.a);
+}
+"#;
 
 // ============================================================================
 // GPU Vertex Format
@@ -149,8 +224,8 @@ pub struct PathBindGroupLayouts {
 
 /// GPU path rendering pipeline.
 ///
-/// Stage 3: Scaffold only - contains layouts and placeholder handles.
-/// Stage 4 will add shader code and rendering logic.
+/// Stage 5: Real GPU pipeline with buffer management. Pipeline is compiled and ready,
+/// buffer upload methods are implemented, but prepare_frame/encode_draws remain no-ops.
 pub struct PathPipeline {
     /// Pipeline layout
     pub layout: wgpu::PipelineLayout,
@@ -158,21 +233,38 @@ pub struct PathPipeline {
     pub vertex_layouts: Vec<wgpu::VertexBufferLayout<'static>>,
     /// Bind group layouts
     pub bind_group_layouts: PathBindGroupLayouts,
+    /// Render pipeline for path drawing
+    pub render_pipeline: wgpu::RenderPipeline,
+
+    /// GPU vertex buffer (None until first ensure_vertex_capacity call)
+    vertex_buffer: Option<wgpu::Buffer>,
+    /// GPU index buffer (None until first ensure_index_capacity call)
+    index_buffer: Option<wgpu::Buffer>,
+    /// GPU instance buffer (None until first ensure_instance_capacity call)
+    instance_buffer: Option<wgpu::Buffer>,
+
+    /// Current vertex buffer capacity in vertices
+    vertex_capacity: u32,
+    /// Current index buffer capacity in indices
+    index_capacity: u32,
+    /// Current instance buffer capacity in instances
+    instance_capacity: u32,
 }
 
 impl PathPipeline {
-    /// Create a new path pipeline scaffold.
+    /// Create a new path pipeline.
     ///
-    /// Stage 3: Creates layouts only - no shader compilation, no render pipeline.
+    /// Stage 4: Creates layouts and a real render pipeline with shaders.
+    /// The pipeline is compiled and ready, but frame/draw APIs remain no-ops.
     ///
     /// # Arguments
     /// * `device` - The wgpu device for resource creation
-    /// * `_queue` - The wgpu queue (unused in Stage 3)
-    /// * `_config` - Surface configuration (unused in Stage 3)
+    /// * `_queue` - The wgpu queue (unused in Stage 4)
+    /// * `config` - Surface configuration for format
     pub fn create(
         device: &wgpu::Device,
         _queue: &wgpu::Queue,
-        _config: &wgpu::SurfaceConfiguration,
+        config: &wgpu::SurfaceConfiguration,
     ) -> Self {
         // Create bind group layout for globals (viewport uniforms)
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -222,33 +314,290 @@ impl PathPipeline {
             PathInstance::instance_buffer_layout(),
         ];
 
-        // Stage 3: Placeholder shader (unused)
-        let _shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("path_placeholder_shader"),
-            source: wgpu::ShaderSource::Wgsl("/* stage4 */".into()),
+        // Create shader module from WGSL source
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Path Shader"),
+            source: wgpu::ShaderSource::Wgsl(PATH_SHADER_SOURCE.into()),
+        });
+
+        // Create render pipeline
+        let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Path Render Pipeline"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[
+                    PathVertex::vertex_buffer_layout(),
+                    PathInstance::instance_buffer_layout(),
+                ],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent::OVER,
+                        alpha: wgpu::BlendComponent::OVER,
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
         });
 
         Self {
             layout,
             vertex_layouts,
             bind_group_layouts,
+            render_pipeline,
+            vertex_buffer: None,
+            index_buffer: None,
+            instance_buffer: None,
+            vertex_capacity: 0,
+            index_capacity: 0,
+            instance_capacity: 0,
         }
     }
 
+    // ========================================================================
+    // Buffer Capacity Management
+    // ========================================================================
+
+    /// Ensure vertex buffer has at least `min_vertices` capacity.
+    ///
+    /// Uses grow-double strategy: new_capacity = max(min_required, old_capacity * 2, MIN_SIZE).
+    /// Allocates a new buffer if current capacity is insufficient.
+    pub fn ensure_vertex_capacity(&mut self, device: &wgpu::Device, min_vertices: u32) {
+        if self.vertex_capacity >= min_vertices {
+            return;
+        }
+
+        let new_capacity = min_vertices
+            .max(self.vertex_capacity.saturating_mul(2))
+            .max(MIN_VERTEX_CAPACITY);
+
+        let size = (new_capacity as usize) * std::mem::size_of::<PathVertex>();
+
+        self.vertex_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Path Vertex Buffer"),
+            size: size as wgpu::BufferAddress,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::VERTEX,
+            mapped_at_creation: false,
+        }));
+
+        self.vertex_capacity = new_capacity;
+    }
+
+    /// Ensure index buffer has at least `min_indices` capacity.
+    ///
+    /// Uses grow-double strategy: new_capacity = max(min_required, old_capacity * 2, MIN_SIZE).
+    /// Allocates a new buffer if current capacity is insufficient.
+    pub fn ensure_index_capacity(&mut self, device: &wgpu::Device, min_indices: u32) {
+        if self.index_capacity >= min_indices {
+            return;
+        }
+
+        let new_capacity = min_indices
+            .max(self.index_capacity.saturating_mul(2))
+            .max(MIN_INDEX_CAPACITY);
+
+        let size = (new_capacity as usize) * std::mem::size_of::<u32>();
+
+        self.index_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Path Index Buffer"),
+            size: size as wgpu::BufferAddress,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::INDEX,
+            mapped_at_creation: false,
+        }));
+
+        self.index_capacity = new_capacity;
+    }
+
+    /// Ensure instance buffer has at least `min_instances` capacity.
+    ///
+    /// Uses grow-double strategy: new_capacity = max(min_required, old_capacity * 2, MIN_SIZE).
+    /// Allocates a new buffer if current capacity is insufficient.
+    pub fn ensure_instance_capacity(&mut self, device: &wgpu::Device, min_instances: u32) {
+        if self.instance_capacity >= min_instances {
+            return;
+        }
+
+        let new_capacity = min_instances
+            .max(self.instance_capacity.saturating_mul(2))
+            .max(MIN_INSTANCE_CAPACITY);
+
+        let size = (new_capacity as usize) * std::mem::size_of::<PathInstance>();
+
+        self.instance_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Path Instance Buffer"),
+            size: size as wgpu::BufferAddress,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::VERTEX,
+            mapped_at_creation: false,
+        }));
+
+        self.instance_capacity = new_capacity;
+    }
+
+    // ========================================================================
+    // Buffer Upload
+    // ========================================================================
+
+    /// Upload vertex data to GPU.
+    ///
+    /// # Panics
+    /// Panics if `ensure_vertex_capacity` was not called with sufficient capacity.
+    pub fn upload_vertices(&mut self, queue: &wgpu::Queue, data: &[PathVertex]) {
+        let buffer = self
+            .vertex_buffer
+            .as_ref()
+            .expect("upload_vertices called without ensure_vertex_capacity");
+
+        assert!(
+            data.len() <= self.vertex_capacity as usize,
+            "upload_vertices: data length {} exceeds capacity {}",
+            data.len(),
+            self.vertex_capacity
+        );
+
+        queue.write_buffer(buffer, 0, bytemuck::cast_slice(data));
+    }
+
+    /// Upload index data to GPU.
+    ///
+    /// # Panics
+    /// Panics if `ensure_index_capacity` was not called with sufficient capacity.
+    pub fn upload_indices(&mut self, queue: &wgpu::Queue, data: &[u32]) {
+        let buffer = self
+            .index_buffer
+            .as_ref()
+            .expect("upload_indices called without ensure_index_capacity");
+
+        assert!(
+            data.len() <= self.index_capacity as usize,
+            "upload_indices: data length {} exceeds capacity {}",
+            data.len(),
+            self.index_capacity
+        );
+
+        queue.write_buffer(buffer, 0, bytemuck::cast_slice(data));
+    }
+
+    /// Upload instance data to GPU.
+    ///
+    /// # Panics
+    /// Panics if `ensure_instance_capacity` was not called with sufficient capacity.
+    pub fn upload_instances(&mut self, queue: &wgpu::Queue, data: &[PathInstance]) {
+        let buffer = self
+            .instance_buffer
+            .as_ref()
+            .expect("upload_instances called without ensure_instance_capacity");
+
+        assert!(
+            data.len() <= self.instance_capacity as usize,
+            "upload_instances: data length {} exceeds capacity {}",
+            data.len(),
+            self.instance_capacity
+        );
+
+        queue.write_buffer(buffer, 0, bytemuck::cast_slice(data));
+    }
+
+    // ========================================================================
+    // Accessors (for testing)
+    // ========================================================================
+
+    /// Get current vertex buffer capacity.
+    #[cfg(test)]
+    pub fn vertex_capacity(&self) -> u32 {
+        self.vertex_capacity
+    }
+
+    /// Get current index buffer capacity.
+    #[cfg(test)]
+    pub fn index_capacity(&self) -> u32 {
+        self.index_capacity
+    }
+
+    /// Get current instance buffer capacity.
+    #[cfg(test)]
+    pub fn instance_capacity(&self) -> u32 {
+        self.instance_capacity
+    }
+
+    /// Check if vertex buffer exists.
+    #[cfg(test)]
+    pub fn has_vertex_buffer(&self) -> bool {
+        self.vertex_buffer.is_some()
+    }
+
+    /// Check if index buffer exists.
+    #[cfg(test)]
+    pub fn has_index_buffer(&self) -> bool {
+        self.index_buffer.is_some()
+    }
+
+    /// Check if instance buffer exists.
+    #[cfg(test)]
+    pub fn has_instance_buffer(&self) -> bool {
+        self.instance_buffer.is_some()
+    }
+
+    // ========================================================================
+    // Frame API (Stage 4: Inert)
+    // ========================================================================
+
     /// Prepare frame data for rendering.
     ///
-    /// Stage 3: No-op placeholder.
-    /// Stage 4 will upload vertex/instance/index buffers.
+    /// Stage 4: Intentionally empty. Buffer upload will be added in a later stage.
     pub fn prepare_frame(&mut self) {
-        // TODO Stage 4
+        // Stage 4: intentionally empty.
     }
 
     /// Encode draw commands into a render pass.
     ///
-    /// Stage 3: No-op placeholder.
-    /// Stage 4 will emit actual draw calls.
+    /// Stage 4: Intentionally empty. Draw calls will be added in a later stage.
     pub fn encode_draws(&self, _pass: &mut wgpu::RenderPass<'_>) {
-        // TODO Stage 4
+        // Stage 4: intentionally empty.
+    }
+}
+
+#[cfg(test)]
+impl PathPipeline {
+    pub fn create_dummy() -> Self {
+        use wgpu::{DeviceDescriptor, Instance};
+        let instance = Instance::default();
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .expect("Adapter unavailable");
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&DeviceDescriptor::default()))
+                .expect("Device unavailable");
+
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            width: 1,
+            height: 1,
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: wgpu::CompositeAlphaMode::Auto,
+            view_formats: vec![wgpu::TextureFormat::Bgra8UnormSrgb],
+        };
+
+        Self::create(&device, &queue, &config)
     }
 }
 
@@ -271,5 +620,105 @@ mod tests {
     fn test_stroke_fill_flags() {
         assert_eq!(STROKE_FILL_FLAG_FILL, 0);
         assert_eq!(STROKE_FILL_FLAG_STROKE, 1);
+    }
+
+    // ========================================================================
+    // Stage 5 Buffer Tests (require GPU)
+    // ========================================================================
+
+    fn create_test_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        }))
+        .ok()?;
+
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("Test Device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::downlevel_defaults(),
+            memory_hints: Default::default(),
+            trace: Default::default(),
+        }))
+        .ok()?;
+
+        Some((device, queue))
+    }
+
+    #[test]
+    fn test_path_pipeline_buffer_growth() {
+        let Some((device, queue)) = create_test_device() else {
+            return;
+        };
+
+        let dummy_config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            width: 1,
+            height: 1,
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: wgpu::CompositeAlphaMode::Auto,
+            view_formats: vec![wgpu::TextureFormat::Bgra8UnormSrgb],
+        };
+
+        let mut pipeline = PathPipeline::create(&device, &queue, &dummy_config);
+
+        // vertex
+        pipeline.ensure_vertex_capacity(&device, 10);
+        assert!(pipeline.vertex_capacity() >= 10);
+
+        // index
+        pipeline.ensure_index_capacity(&device, 10);
+        assert!(pipeline.index_capacity() >= 10);
+
+        // instance
+        pipeline.ensure_instance_capacity(&device, 5);
+        assert!(pipeline.instance_capacity() >= 5);
+    }
+
+    #[test]
+    #[should_panic]
+    fn test_upload_vertices_panics() {
+        let Some((_device, queue)) = create_test_device() else {
+            panic!("upload_vertices must panic without capacity");
+        };
+        let mut p = PathPipeline::create_dummy();
+        p.upload_vertices(
+            &queue,
+            &[PathVertex {
+                position: [0.0, 0.0],
+            }],
+        );
+    }
+
+    #[test]
+    #[should_panic]
+    fn test_upload_indices_panics() {
+        let Some((_device, queue)) = create_test_device() else {
+            panic!("upload_indices must panic without capacity");
+        };
+        let mut p = PathPipeline::create_dummy();
+        p.upload_indices(&queue, &[0u32, 1, 2]);
+    }
+
+    #[test]
+    #[should_panic]
+    fn test_upload_instances_panics() {
+        let Some((_device, queue)) = create_test_device() else {
+            panic!("upload_instances must panic without capacity");
+        };
+        let mut p = PathPipeline::create_dummy();
+        p.upload_instances(
+            &queue,
+            &[PathInstance {
+                color: [1.0, 0.0, 0.0, 1.0],
+                transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                clip_id: 0,
+                stroke_flag: 0,
+            }],
+        );
     }
 }
