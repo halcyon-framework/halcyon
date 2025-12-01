@@ -16,7 +16,7 @@ use crate::platform::native_font_backend_freetype::FreeTypeBackend;
 use crate::platform::native_font_backend_glyphon::GlyphonBackend;
 use crate::renderer::batcher::{Batcher, FrameBatches, PipelineId, PrimitiveData};
 use crate::renderer::glyph_atlas::GlyphAtlas;
-use crate::renderer::pipelines::path_pipeline::PathPipeline;
+use crate::renderer::path_renderer::PathRenderer;
 use crate::utils::math::RectF;
 use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
@@ -157,8 +157,13 @@ pub struct WgpuRenderer {
     text_vertex_capacity: u32,
     text_index_capacity: u32,
 
-    // RFC-R-004: Path rendering pipeline (Stage 3 scaffold)
-    path_pipeline: PathPipeline,
+    // RFC-R-004: Path rendering (owns PathPipeline + PathBatchOwned)
+    path_renderer: PathRenderer,
+    // Bind groups for path rendering
+    path_globals_buffer: wgpu::Buffer,
+    path_globals_bind_group: wgpu::BindGroup,
+    path_clips_buffer: wgpu::Buffer,
+    path_clips_bind_group: wgpu::BindGroup,
 
     // RFC-HAL-029: Rasterization counter for debugging
     #[cfg(debug_assertions)]
@@ -264,8 +269,42 @@ impl WgpuRenderer {
         text_engine.set_scale(scale_factor);
         text_engine.set_shaper(shaper, font_id);
 
-        // RFC-R-004: Create path pipeline scaffold
-        let path_pipeline = PathPipeline::create(&device, &queue, &surface_config);
+        // RFC-R-004: Create path renderer and its bind groups
+        let path_renderer = PathRenderer::new(&device, &queue, &surface_config);
+
+        // Create globals buffer for path rendering (16 bytes: viewport_size vec2 + padding vec2)
+        let path_globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Path Globals Buffer"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let path_globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Path Globals Bind Group"),
+            layout: &path_renderer.pipeline().bind_group_layouts().globals,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: path_globals_buffer.as_entire_binding(),
+            }],
+        });
+
+        // Create clips buffer for path rendering (16 bytes minimum: one ClipRect)
+        let path_clips_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Path Clips Buffer"),
+            size: 16,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let path_clips_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Path Clips Bind Group"),
+            layout: &path_renderer.pipeline().bind_group_layouts().clips,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: path_clips_buffer.as_entire_binding(),
+            }],
+        });
 
         Self {
             device,
@@ -294,7 +333,11 @@ impl WgpuRenderer {
             text_index_buffer: None,
             text_vertex_capacity: 0,
             text_index_capacity: 0,
-            path_pipeline,
+            path_renderer,
+            path_globals_buffer,
+            path_globals_bind_group,
+            path_clips_buffer,
+            path_clips_bind_group,
             #[cfg(debug_assertions)]
             rasterization_count: std::cell::Cell::new(0),
         }
@@ -612,6 +655,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let (text_vertices, text_indices) = self.build_text_buffers(&text_quads);
         self.update_text_gpu_buffers(&text_vertices, &text_indices);
 
+        // RFC-R-004: Prepare path renderer (batch is empty for now - SceneGraph integration later)
+        self.path_renderer.clear_batch();
+        self.path_renderer.prepare_frame(&self.device, &self.queue);
+
         {
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Render Pass"),
@@ -700,6 +747,15 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     render_pass.draw_indexed(start..end, 0, 0..1);
                 }
             }
+
+            // RFC-R-004: Encode path draws (batch is empty for now - no geometry will be drawn)
+            // Reset scissor to full viewport for path rendering
+            render_pass.set_scissor_rect(0, 0, self.physical_width, self.physical_height);
+            self.path_renderer.encode_draws(
+                &mut render_pass,
+                &self.path_globals_bind_group,
+                &self.path_clips_bind_group,
+            );
 
             // RFC-HAL-029 + RFC-R-020: Render text using glyph atlas with per-clip scissoring
             // RFC-R-001 Stage 3: Text scissor path uses TextQuad.clip_rect via clip_rect_to_scissor()

@@ -64,11 +64,8 @@ impl PathRenderer {
     ) {
         self.pipeline.encode_draws(pass, globals_bg, clips_bg);
     }
-}
 
-#[cfg(test)]
-impl PathRenderer {
-    /// Get readonly access to the pipeline (for test bind group creation).
+    /// Get readonly access to the pipeline (for bind group creation).
     pub fn pipeline(&self) -> &crate::renderer::pipelines::path_pipeline::PathPipeline {
         &self.pipeline
     }
