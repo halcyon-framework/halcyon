@@ -1464,8 +1464,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let mut indices = Vec::with_capacity(text_quads.len() * 6);
 
         for quad in text_quads {
-            // Fix 3: NO snapping anywhere - positions come from collect_text_quads unsnapped
-            let (x0, y0, x1, y1) = self.rect_to_ndc(&quad.pos);
+            // Use text_quad_to_ndc for pixel-perfect text rendering
+            // This converts using physical dimensions to avoid rounding errors
+            let (x0, y0, x1, y1) = self.text_quad_to_ndc(&quad.pos);
             let base = vertices.len() as u16;
             let color_array = [quad.color.r, quad.color.g, quad.color.b, quad.color.a];
 
@@ -1593,6 +1594,40 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let y0 = 1.0 - (rect.y / self.height as f32) * 2.0;
         let x1 = ((rect.x + rect.width) / self.width as f32) * 2.0 - 1.0;
         let y1 = 1.0 - ((rect.y + rect.height) / self.height as f32) * 2.0;
+        (x0, y0, x1, y1)
+    }
+
+    /// Convert text quad to NDC using physical coordinates.
+    ///
+    /// For text rendering, we need pixel-perfect alignment between atlas bitmaps
+    /// and screen pixels. Using physical coordinates directly avoids rounding
+    /// errors introduced by the logical→physical→logical conversion in self.width/height.
+    ///
+    /// The input rect from GlyphQuad has:
+    /// - Positions in logical pixels (already scaled back from physical)
+    /// - Dimensions in logical pixels (bitmap_px / scale_factor)
+    ///
+    /// We convert everything to physical pixels and then to NDC using
+    /// physical_width/height to ensure exact pixel mapping.
+    fn text_quad_to_ndc(&self, rect: &RectF) -> (f32, f32, f32, f32) {
+        // Convert logical coordinates to physical pixels
+        // Position: logical → physical
+        let px_x = rect.x * self.scale_factor;
+        let px_y = rect.y * self.scale_factor;
+        // Dimensions: logical → physical (restores raw bitmap pixel size)
+        let px_w = rect.width * self.scale_factor;
+        let px_h = rect.height * self.scale_factor;
+
+        // Convert physical pixels to NDC using physical viewport
+        // This avoids rounding errors from logical dimension computation
+        let phys_w = self.physical_width as f32;
+        let phys_h = self.physical_height as f32;
+
+        let x0 = (px_x / phys_w) * 2.0 - 1.0;
+        let y0 = 1.0 - (px_y / phys_h) * 2.0;
+        let x1 = ((px_x + px_w) / phys_w) * 2.0 - 1.0;
+        let y1 = 1.0 - ((px_y + px_h) / phys_h) * 2.0;
+
         (x0, y0, x1, y1)
     }
 
