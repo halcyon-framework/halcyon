@@ -677,15 +677,14 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     ///
     /// Uses the current stored surface_config (which must already have correct
     /// width/height) to configure the surface. This is the ONLY place that
-    /// calls `surface.configure()`.
+    /// calls `surface.configure()` after construction.
     ///
-    /// Safe to call multiple times; it just reconfigures with the latest values.
     /// Called by:
-    /// - `new()` after initial surface_config is set
     /// - `resize()` after updating surface_config dimensions
     /// - `render()` on SurfaceError::Lost or SurfaceError::Outdated
     ///
-    /// RFC-HAL-040 Stage 7: Increments pipeline_generation to trigger revalidation.
+    /// RFC-HAL-040 Stage 7: Increments pipeline_generation to trigger
+    /// pipeline/bind group revalidation.
     fn reconfigure_surface(&mut self) {
         self.surface.configure(&self.device, &self.surface_config);
         // RFC-HAL-040 Stage 7: Surface reconfigure may change format, invalidate pipelines
@@ -1397,16 +1396,19 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                                 epoch,
                             ) {
                                 // RFC-HAL-040 Stage 7: Detect atlas texture change and invalidate
+                                //
+                                // If the atlas grew and swapped textures, texture_id will differ
+                                // from the last tracked one. We bump pipeline_generation once and
+                                // update last_atlas_texture_id so validate_pipelines() can rebuild
+                                // the text pipeline + bind group before the next draw.
                                 if self.glyph_atlas.texture_id != self.last_atlas_texture_id {
                                     self.pipeline_generation += 1;
                                     self.last_atlas_texture_id = self.glyph_atlas.texture_id;
                                 }
-                                // Recreate bind group since atlas texture may have changed
-                                self.text_bind_group = Self::create_text_bind_group(
-                                    &self.device,
-                                    &self.text_bind_group_layout,
-                                    &self.glyph_atlas,
-                                );
+
+                                // NOTE: We no longer recreate text_bind_group here.
+                                // validate_pipelines() handles all pipeline/bind group rebuilds
+                                // in a centralized, idempotent way based on pipeline_generation.
                                 entry
                             } else {
                                 continue; // Skip this glyph if atlas insertion failed
