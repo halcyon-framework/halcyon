@@ -1,8 +1,8 @@
 // ============================================================================
-// RFC-HAL-040 Stage 2: Unified GpuResourceArena (Registration Layer Only)
+// RFC-HAL-040 Stage 2-3: Unified GpuResourceArena
 //
-// Central registry for all GPU resources. This stage implements only the
-// bookkeeping structure - no destruction, pooling, or safety rules yet.
+// Central registry for all GPU resources. Stage 2 implements the bookkeeping
+// structure. Stage 3 adds deferred destruction scheduling (metadata only).
 // ============================================================================
 
 use std::collections::HashMap;
@@ -50,6 +50,9 @@ pub struct GpuResourceMeta {
     pub epoch_created: FrameEpoch,
     /// The frame epoch when this resource was last used.
     pub epoch_last_used: FrameEpoch,
+    /// RFC-HAL-040 Stage 3: Destruction scheduling.
+    /// None = not scheduled; Some(e) = eligible for removal when current_epoch >= e.
+    pub destroy_after: Option<FrameEpoch>,
 }
 
 /// RFC-HAL-040 Stage 2: Central registry for GPU resource metadata.
@@ -104,6 +107,7 @@ impl GpuResourceArena {
             kind,
             epoch_created: epoch,
             epoch_last_used: epoch,
+            destroy_after: None,
         };
 
         self.resources.insert(id, meta);
@@ -130,6 +134,40 @@ impl GpuResourceArena {
     /// Returns `None` if the resource ID is not found.
     pub fn meta(&self, id: GpuResourceId) -> Option<&GpuResourceMeta> {
         self.resources.get(&id)
+    }
+
+    /// RFC-HAL-040 Stage 3: Schedule a resource for destruction.
+    ///
+    /// Marks the resource as eligible for removal after `epoch_last_used.next()`.
+    /// If the resource is already scheduled, this will only bring the destruction
+    /// earlier (never delay it).
+    ///
+    /// Does nothing if the resource ID is not found.
+    pub fn schedule_destroy(&mut self, id: GpuResourceId) {
+        if let Some(meta) = self.resources.get_mut(&id) {
+            let safe_epoch = meta.epoch_last_used.next();
+            meta.destroy_after = Some(match meta.destroy_after {
+                None => safe_epoch,
+                Some(existing) => {
+                    if safe_epoch < existing {
+                        safe_epoch
+                    } else {
+                        existing
+                    }
+                }
+            });
+        }
+    }
+
+    /// RFC-HAL-040 Stage 3: Remove metadata entries whose destruction epoch has matured.
+    ///
+    /// A resource is removed if `destroy_after == Some(e)` and `e <= current_epoch`.
+    /// This only removes metadata - actual GPU destruction happens in Stage 4+.
+    pub fn collect_garbage(&mut self, current_epoch: FrameEpoch) {
+        self.resources.retain(|_, meta| match meta.destroy_after {
+            None => true,
+            Some(e) => e > current_epoch,
+        });
     }
 
     /// Get the number of registered resources.

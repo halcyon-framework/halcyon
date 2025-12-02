@@ -906,6 +906,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // The epoch is the canonical source of truth for resource lifetimes.
         self.frame_epoch = self.frame_epoch.next();
 
+        // RFC-HAL-040 Stage 3: Run metadata GC after advancing epoch.
+        // Removes metadata entries whose destruction epoch has matured.
+        // Actual GPU destruction happens in Stage 4+.
+        self.gpu_arena.collect_garbage(self.frame_epoch);
+
         // RFC-HAL-039: remember this frame's batch layout for next diff.
         self.last_batches = Some(frame_batches);
 
