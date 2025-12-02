@@ -1,5 +1,6 @@
 // RFC-HAL-018 Stage 11: MainScreen
 // RFC-HAL-018 Stage 12B: Incremental Rebuild Integration
+// RFC-HAL-018 Stage 13: Navigation Hub
 //
 // The first real Screen implementation that wraps the legacy root view.
 // This screen reproduces the demo UI that was previously built directly
@@ -9,10 +10,16 @@
 // - Tracks internal needs_rebuild flag
 // - Counter state that changes over frames (incremented on_enter)
 // - Debug visibility into rebuild behavior
+//
+// Stage 13: Navigation hub that can:
+// - Push DebugScreen (D key)
+// - Open SimpleModal (M key)
 
 use crate::core::app::{Screen, ScreenCtx, ScreenFrameCtx};
+use crate::core::event::{FusedInputEvent, KeyCode};
 use crate::core::scene::Color;
 use crate::core::widget::Widget;
+use crate::screens::{DebugScreen, SimpleModal};
 use crate::utils::math::RectF;
 use crate::widgets::label::Label;
 
@@ -95,6 +102,14 @@ impl Screen for MainScreen {
         );
         let info_id = ctx.tree.add_child(root_id, info_label, None, 2);
 
+        // Stage 13: Help label showing navigation keybindings
+        let help_label = Box::new(
+            Label::new("Press D for DebugScreen, M for Modal")
+                .with_size(12.0)
+                .with_color(Color::from_hex(0x888888)),
+        );
+        let help_id = ctx.tree.add_child(root_id, help_label, None, 3);
+
         // Position widgets for visual demo (same positions as legacy builder)
         if let Some(root_node) = ctx.tree.node_mut(root_id) {
             root_node.rect = RectF::new(100.0, 100.0, 800.0, 400.0);
@@ -104,6 +119,9 @@ impl Screen for MainScreen {
         }
         if let Some(node) = ctx.tree.node_mut(info_id) {
             node.rect = RectF::new(0.0, 90.0, 800.0, 20.0);
+        }
+        if let Some(node) = ctx.tree.node_mut(help_id) {
+            node.rect = RectF::new(0.0, 120.0, 800.0, 20.0);
         }
 
         // Return reference to placeholder widget (return value currently unused by AppRoot)
@@ -122,6 +140,32 @@ impl Screen for MainScreen {
     fn on_leave(&mut self, _ctx: &mut ScreenCtx<'_>) {
         #[cfg(debug_assertions)]
         tracing::debug!("MainScreen::on_leave");
+    }
+
+    fn handle_input(&mut self, event: &FusedInputEvent, ctx: &mut ScreenCtx<'_>) -> bool {
+        // Stage 13: Navigation handling
+        if let FusedInputEvent::KeyDown { key_code, .. } = event {
+            match key_code {
+                // D key -> Push DebugScreen
+                KeyCode::Character('d') | KeyCode::Character('D') => {
+                    #[cfg(debug_assertions)]
+                    tracing::debug!("MainScreen: pushing DebugScreen");
+
+                    ctx.nav_push_screen(Box::new(DebugScreen::new()));
+                    return true;
+                }
+                // M key -> Open SimpleModal
+                KeyCode::Character('m') | KeyCode::Character('M') => {
+                    #[cfg(debug_assertions)]
+                    tracing::debug!("MainScreen: opening SimpleModal");
+
+                    ctx.nav_open_modal(Box::new(SimpleModal::new()));
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     fn mark_rebuild(&mut self) {
