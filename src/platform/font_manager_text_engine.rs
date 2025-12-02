@@ -1,7 +1,7 @@
 //! Single-font text engine with FontManager-compatible identity.
 //!
 //! This is a lightweight, Send-safe text engine for the UI thread that:
-//! - Uses the embedded Inter font for all shaping
+//! - Uses the default system font from SystemFontProvider for all shaping
 //! - Computes font_id using the same algorithm as FontManager
 //! - Ensures UI thread shaping and platform thread rasterization use identical font identity
 //!
@@ -15,15 +15,12 @@
 use crate::core::scene::{Color, SceneBuilder};
 use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
 use crate::core::text_shaper::TextShaper;
+use crate::platform::system_font_provider;
 use crate::renderer::glyph_atlas::GlyphKey;
 use crate::utils::math::Point;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
-
-/// Embedded Inter-Regular font (compile-time inclusion).
-/// This is the same data used by FontManager and WgpuRenderer.
-pub static EMBEDDED_INTER_FONT: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
 
 /// Cache key for shaped text results.
 #[derive(Clone)]
@@ -63,14 +60,14 @@ struct ShapeCacheEntry {
     glyph_keys: Vec<GlyphKey>,
 }
 
-/// Single-font text engine using embedded Inter font.
+/// Single-font text engine using the default system font.
 ///
 /// This is a Send-safe TextEngine implementation for the UI thread.
 /// It shapes text using rustybuzz and produces GlyphKeys with a font_id
 /// that matches what FontManager would assign for the same font bytes.
 ///
 /// Key properties:
-/// - Single font only (embedded Inter-Regular)
+/// - Single font only (default system font from SystemFontProvider)
 /// - font_id computed via `compute_font_id_for_inter()` matches FontManager
 /// - Does NOT hold FontManager reference (lightweight, Send-safe)
 /// - Suitable for simple UI text (labels, buttons, etc.)
@@ -92,17 +89,19 @@ pub struct FontManagerTextEngine {
 }
 
 impl FontManagerTextEngine {
-    /// Create a new FontManagerTextEngine with embedded Inter font.
+    /// Create a new FontManagerTextEngine with the default system font.
     ///
     /// The font_id is computed using the same algorithm as FontManager
     /// to ensure consistency between UI thread shaping and platform thread rasterization.
     pub fn new() -> Self {
-        let font_data = Arc::new(EMBEDDED_INTER_FONT.to_vec());
+        let descriptor = system_font_provider::load_default_system_font()
+            .expect("Failed to load default system font");
+        let font_data = descriptor.data.clone();
 
         // Create shaper (from_data infers units_per_em from font)
         let shaper = Arc::new(
             TextShaper::from_data(font_data.clone())
-                .expect("Failed to create shaper for embedded Inter font"),
+                .expect("Failed to create shaper for default system font"),
         );
 
         // Get units_per_em from ttf-parser
@@ -175,11 +174,14 @@ impl FontManagerTextEngine {
         hasher.finish()
     }
 
-    /// Get the embedded Inter font data.
+    /// Get the default system font data.
     ///
     /// Use this to ensure the same font bytes are used everywhere.
+    /// Named `embedded_inter_data` for backward compatibility with existing call sites.
     pub fn embedded_inter_data() -> Arc<Vec<u8>> {
-        Arc::new(EMBEDDED_INTER_FONT.to_vec())
+        system_font_provider::load_default_system_font()
+            .expect("Failed to load default system font")
+            .data
     }
 
     /// Get the font ID.
