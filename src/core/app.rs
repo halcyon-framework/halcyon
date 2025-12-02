@@ -834,6 +834,14 @@ impl<'a> ScreenCtx<'a> {
         self.screens.mark_top_rebuild();
     }
 
+    /// RFC-HAL-018 Stage 12B: Alias for request_screen_rebuild().
+    ///
+    /// Shorthand for requesting a rebuild of the current screen.
+    /// Equivalent to `request_screen_rebuild()`.
+    pub fn invalidate(&mut self) {
+        self.request_screen_rebuild();
+    }
+
     /// RFC-HAL-018 Stage 12: Request a rebuild of the top modal.
     ///
     /// Call this from handle_input when modal state changes require a rebuild.
@@ -877,6 +885,60 @@ impl<'a> ScreenFrameCtx<'a> {
 ///
 /// Stage 4: `build()` uses `ScreenFrameCtx` (build-time only, no navigation).
 /// Lifecycle methods (`on_enter`, `on_leave`, `handle_app_event`) use full `ScreenCtx`.
+///
+/// # Incremental Rebuild Pattern (Stage 12B)
+///
+/// By default, screens rebuild every frame (`take_rebuild_flag()` returns true).
+/// For screens that want incremental rebuild behavior, implement the pattern:
+///
+/// ```ignore
+/// struct MyScreen {
+///     // Screen state
+///     counter: u32,
+///     // Internal rebuild flag
+///     needs_rebuild: bool,
+/// }
+///
+/// impl MyScreen {
+///     fn new() -> Self {
+///         Self {
+///             counter: 0,
+///             needs_rebuild: true, // Initial build required
+///         }
+///     }
+/// }
+///
+/// impl Screen for MyScreen {
+///     fn on_enter(&mut self, _ctx: &mut ScreenCtx<'_>) {
+///         // Reset state on screen entry
+///         self.counter = 0;
+///         self.needs_rebuild = true;
+///     }
+///
+///     fn handle_input(&mut self, event: &FusedInputEvent, ctx: &mut ScreenCtx<'_>) -> bool {
+///         // When state changes, mark for rebuild and notify context
+///         if some_state_change {
+///             self.counter += 1;
+///             self.needs_rebuild = true;
+///             ctx.invalidate(); // or ctx.request_screen_rebuild()
+///             return true;
+///         }
+///         false
+///     }
+///
+///     fn mark_rebuild(&mut self) {
+///         self.needs_rebuild = true;
+///     }
+///
+///     fn take_rebuild_flag(&mut self) -> bool {
+///         std::mem::take(&mut self.needs_rebuild)
+///     }
+///
+///     fn build<'a>(&'a mut self, ctx: &mut ScreenFrameCtx<'a>) -> &'a mut dyn Widget {
+///         // Build widgets based on current state
+///     }
+/// }
+/// ```
 pub trait Screen {
     /// Build and return the root widget for this screen.
     ///
@@ -1534,6 +1596,9 @@ impl AppRoot {
         // Use pop_entry to get the entry with rebuild flag, not just the screen.
         if let Some(mut entry) = self.screens.pop_entry() {
             if entry.needs_rebuild {
+                #[cfg(debug_assertions)]
+                tracing::debug!("rebuild_active_view: base screen REBUILDING");
+
                 // Remove old base screen widget if any (tracked in AppRoot)
                 if let Some(old_node) = self.base_screen_node.take() {
                     tree.remove_node(old_node);
@@ -1554,6 +1619,9 @@ impl AppRoot {
 
                 // Reset rebuild flag
                 entry.needs_rebuild = false;
+            } else {
+                #[cfg(debug_assertions)]
+                tracing::debug!("rebuild_active_view: base screen SKIPPED (no rebuild needed)");
             }
             // Put entry back
             self.screens.push_entry(entry);
@@ -1574,8 +1642,11 @@ impl AppRoot {
             temp_entries.reverse();
 
             // Build each modal in bottom-to-top order (only if needs_rebuild)
-            for entry in temp_entries.iter_mut() {
+            for (idx, entry) in temp_entries.iter_mut().enumerate() {
                 if entry.needs_rebuild {
+                    #[cfg(debug_assertions)]
+                    tracing::debug!("rebuild_active_view: modal[{}] REBUILDING", idx);
+
                     // Remove old mounted widget if any
                     if let Some(old_node) = entry.mounted_node.take() {
                         tree.remove_node(old_node);
@@ -1595,6 +1666,12 @@ impl AppRoot {
 
                     // Reset rebuild flag
                     entry.needs_rebuild = false;
+                } else {
+                    #[cfg(debug_assertions)]
+                    tracing::debug!(
+                        "rebuild_active_view: modal[{}] SKIPPED (no rebuild needed)",
+                        idx
+                    );
                 }
             }
 

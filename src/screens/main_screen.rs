@@ -1,8 +1,14 @@
 // RFC-HAL-018 Stage 11: MainScreen
+// RFC-HAL-018 Stage 12B: Incremental Rebuild Integration
 //
 // The first real Screen implementation that wraps the legacy root view.
 // This screen reproduces the demo UI that was previously built directly
 // in the builder closure passed to run_ui_loop.
+//
+// Stage 12B: Demonstrates stateful screen with incremental rebuild:
+// - Tracks internal needs_rebuild flag
+// - Counter state that changes over frames (incremented on_enter)
+// - Debug visibility into rebuild behavior
 
 use crate::core::app::{Screen, ScreenCtx, ScreenFrameCtx};
 use crate::core::scene::Color;
@@ -18,16 +24,31 @@ use crate::widgets::label::Label;
 /// - Screen owns widget state/configuration
 /// - build() mounts widgets to the tree via ScreenFrameCtx
 /// - Lifecycle methods (on_enter/on_leave) are called appropriately
+///
+/// RFC-HAL-018 Stage 12B: Demonstrates incremental rebuild pattern:
+/// - Internal `needs_rebuild` flag controls when build() is called
+/// - `counter` state shows visible state changes
+/// - Implements mark_rebuild() and take_rebuild_flag()
 pub struct MainScreen {
     /// Placeholder widget owned by the screen to satisfy the build() return type.
     /// The actual UI widgets are created fresh each frame and mounted to the tree.
     placeholder: Label,
+
+    /// Stage 12B: Internal rebuild flag for incremental rebuild.
+    /// When true, build() will be called; when false, build() is skipped.
+    needs_rebuild: bool,
+
+    /// Stage 12B: Counter state to demonstrate stateful screens.
+    /// Incremented on each on_enter call.
+    counter: u32,
 }
 
 impl MainScreen {
     pub fn new() -> Self {
         Self {
             placeholder: Label::new("MainScreen"),
+            needs_rebuild: true, // Initial build required
+            counter: 0,
         }
     }
 }
@@ -42,6 +63,9 @@ impl Screen for MainScreen {
     fn build<'a>(&'a mut self, ctx: &mut ScreenFrameCtx<'a>) -> &'a mut dyn Widget {
         // RFC-HAL-018 Stage 11: Reproduce the legacy demo UI.
         // Create the same widget structure that was in the builder closure.
+
+        #[cfg(debug_assertions)]
+        tracing::debug!("MainScreen::build (counter={})", self.counter);
 
         // Title label (root content widget for this screen)
         let title_label = Box::new(
@@ -59,9 +83,13 @@ impl Screen for MainScreen {
         );
         let subtitle_id = ctx.tree.add_child(root_id, subtitle_label, None, 1);
 
-        // Info label (child of root)
+        // Info label (child of root) - Stage 12B: Show counter to demonstrate state
+        let info_text = format!(
+            "UI thread separated from platform thread (enter count: {})",
+            self.counter
+        );
         let info_label = Box::new(
-            Label::new("UI thread separated from platform thread")
+            Label::new(&info_text)
                 .with_size(14.0)
                 .with_color(Color::WHITE),
         );
@@ -83,10 +111,24 @@ impl Screen for MainScreen {
     }
 
     fn on_enter(&mut self, _ctx: &mut ScreenCtx<'_>) {
-        tracing::debug!("MainScreen::on_enter");
+        // Stage 12B: Increment counter and mark for rebuild on entry
+        self.counter += 1;
+        self.needs_rebuild = true;
+
+        #[cfg(debug_assertions)]
+        tracing::debug!("MainScreen::on_enter (counter now {})", self.counter);
     }
 
     fn on_leave(&mut self, _ctx: &mut ScreenCtx<'_>) {
+        #[cfg(debug_assertions)]
         tracing::debug!("MainScreen::on_leave");
+    }
+
+    fn mark_rebuild(&mut self) {
+        self.needs_rebuild = true;
+    }
+
+    fn take_rebuild_flag(&mut self) -> bool {
+        std::mem::take(&mut self.needs_rebuild)
     }
 }
