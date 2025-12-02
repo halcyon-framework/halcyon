@@ -645,17 +645,22 @@ pub fn run_ui_loop<F>(
             event_router.route_input_event(&mut widget_tree, event);
         }
 
-        // 7. RFC-HAL-018 Stage 4: Rebuild app view under ScreenHost root (screens + modals)
+        // 7. RFC-HAL-018 Stage 9: Process queued navigation commands
+        //    Screens/modals can queue navigation via ScreenCtx helpers (nav_push_screen, etc.)
+        //    Commands are processed here, after input but before rebuild.
+        app_root.process_nav_queue();
+
+        // 8. RFC-HAL-018 Stage 4: Rebuild app view under ScreenHost root (screens + modals)
         //    This calls Screen::build() for active screen and all modals,
         //    populating the ScreenHost's children before layout/paint.
         app_root.rebuild_active_view(&mut widget_tree);
 
-        // 8. Check throttling - just continue, ticker handles pacing
+        // 9. Check throttling - just continue, ticker handles pacing
         if ticker.should_throttle(now) {
             continue;
         }
 
-        // 9. Build scene
+        // 10. Build scene
         let active_root = app_root.active_root_node();
         let scene = build_scene(
             &mut widget_tree,
@@ -665,7 +670,7 @@ pub fn run_ui_loop<F>(
             text_engine.as_mut(),
         );
 
-        // 10. Create and publish SceneFrame to swapchain (RFC-HAL-045)
+        // 11. Create and publish SceneFrame to swapchain (RFC-HAL-045)
         let frame = SceneFrame::new(now, frame_id, scene);
         frame_id += 1;
 
@@ -673,7 +678,7 @@ pub fn run_ui_loop<F>(
         // Non-blocking - always succeeds, overwrites oldest slot
         scene_swapchain.publish(frame);
 
-        // 11. Mark rendered
+        // 12. Mark rendered
         ticker.mark_rendered(now);
 
         // Brief yield to avoid busy-spinning
@@ -696,18 +701,58 @@ pub enum AppEvent {
     Custom(&'static str),
 }
 
+/// RFC-HAL-018 Stage 9: Navigation commands queued by screens/modals.
+///
+/// Screens request navigation via ScreenCtx helpers (nav_push_screen, etc.).
+/// Commands are queued in AppContext and processed by AppRoot::process_nav_queue()
+/// once per frame, after input handling but before rebuild_active_view.
+///
+/// This decouples navigation requests from immediate execution, allowing
+/// screens to request navigation without directly touching ScreenStack/ModalStack.
+pub enum NavCommand {
+    PushScreen(Box<dyn Screen>),
+    PopScreen,
+    ReplaceScreen(Box<dyn Screen>),
+    ClearScreens,
+    OpenModal(Box<dyn Screen>),
+    CloseModal,
+    CloseAllModals,
+}
+
 /// RFC-HAL-018: Global application context.
 ///
 /// In the full RFC this also holds settings, workspace state, data bus,
 /// trading API, session info, etc. Stage 1 only models `theme` so it can
 /// be wired to existing engine code without pulling in placeholder types.
+///
+/// Stage 9: Added nav_queue for deferred navigation commands.
 pub struct AppContext {
     pub theme: Theme,
+    /// RFC-HAL-018 Stage 9: Queue of navigation commands to be processed by AppRoot.
+    nav_queue: Vec<NavCommand>,
 }
 
 impl AppContext {
     pub fn new(theme: Theme) -> Self {
-        Self { theme }
+        Self {
+            theme,
+            nav_queue: Vec::new(),
+        }
+    }
+
+    /// RFC-HAL-018 Stage 9: Queue a navigation command for processing.
+    ///
+    /// Called by ScreenCtx helpers (nav_push_screen, nav_pop_screen, etc.).
+    /// Commands are processed by AppRoot::process_nav_queue() once per frame.
+    pub fn queue_nav(&mut self, cmd: NavCommand) {
+        self.nav_queue.push(cmd);
+    }
+
+    /// RFC-HAL-018 Stage 9: Take all queued navigation commands.
+    ///
+    /// Called by AppRoot::process_nav_queue() to drain the queue.
+    pub fn take_nav_queue(&mut self) -> Vec<NavCommand> {
+        std::mem::take(&mut self.nav_queue)
     }
 }
 
@@ -721,6 +766,60 @@ pub struct ScreenCtx<'a> {
     pub app: &'a mut AppContext,
     pub screens: &'a mut ScreenStack,
     pub modals: &'a mut ModalStack,
+}
+
+// RFC-HAL-018 Stage 9: Navigation helper methods for ScreenCtx
+impl<'a> ScreenCtx<'a> {
+    /// Queue a push_screen navigation command.
+    ///
+    /// The screen will be pushed onto the stack by AppRoot::process_nav_queue()
+    /// after input handling completes. Lifecycle (on_leave/on_enter) is handled
+    /// by AppRoot, not by the caller.
+    pub fn nav_push_screen(&mut self, screen: Box<dyn Screen>) {
+        self.app.queue_nav(NavCommand::PushScreen(screen));
+    }
+
+    /// Queue a pop_screen navigation command.
+    ///
+    /// The top screen will be popped by AppRoot::process_nav_queue().
+    pub fn nav_pop_screen(&mut self) {
+        self.app.queue_nav(NavCommand::PopScreen);
+    }
+
+    /// Queue a replace_screen navigation command.
+    ///
+    /// The top screen will be replaced by AppRoot::process_nav_queue().
+    pub fn nav_replace_screen(&mut self, screen: Box<dyn Screen>) {
+        self.app.queue_nav(NavCommand::ReplaceScreen(screen));
+    }
+
+    /// Queue a clear_screens navigation command.
+    ///
+    /// All screens will be cleared by AppRoot::process_nav_queue().
+    pub fn nav_clear_screens(&mut self) {
+        self.app.queue_nav(NavCommand::ClearScreens);
+    }
+
+    /// Queue an open_modal navigation command.
+    ///
+    /// The modal will be opened by AppRoot::process_nav_queue().
+    pub fn nav_open_modal(&mut self, modal: Box<dyn Screen>) {
+        self.app.queue_nav(NavCommand::OpenModal(modal));
+    }
+
+    /// Queue a close_modal navigation command.
+    ///
+    /// The top modal will be closed by AppRoot::process_nav_queue().
+    pub fn nav_close_modal(&mut self) {
+        self.app.queue_nav(NavCommand::CloseModal);
+    }
+
+    /// Queue a close_all_modals navigation command.
+    ///
+    /// All modals will be closed by AppRoot::process_nav_queue().
+    pub fn nav_close_all_modals(&mut self) {
+        self.app.queue_nav(NavCommand::CloseAllModals);
+    }
 }
 
 /// RFC-HAL-018 Stage 4: Build-time context for Screen::build().
@@ -1448,5 +1547,48 @@ impl AppRoot {
 
         // 5. Not handled - falls through to widget tree
         false
+    }
+
+    /// RFC-HAL-018 Stage 9: Process navigation commands queued by screens/modals.
+    ///
+    /// Executes commands using existing lifecycle-aware methods:
+    /// push_screen/pop_screen/replace_screen/clear_screens,
+    /// open_modal/close_modal/close_all_modals.
+    ///
+    /// Called once per frame in run_ui_loop, after input handling but before
+    /// rebuild_active_view. This ensures navigation requests from screen input
+    /// handlers take effect before the next frame is built.
+    ///
+    /// The queue is always empty initially (no screens use nav_* helpers yet),
+    /// so this is a no-op until screens start using the new API.
+    pub fn process_nav_queue(&mut self) {
+        // Take queued commands from AppContext
+        let cmds = self.context.take_nav_queue();
+
+        for cmd in cmds {
+            match cmd {
+                NavCommand::PushScreen(screen) => {
+                    self.push_screen(screen);
+                }
+                NavCommand::PopScreen => {
+                    self.pop_screen();
+                }
+                NavCommand::ReplaceScreen(screen) => {
+                    self.replace_screen(screen);
+                }
+                NavCommand::ClearScreens => {
+                    self.clear_screens();
+                }
+                NavCommand::OpenModal(modal) => {
+                    self.open_modal(modal);
+                }
+                NavCommand::CloseModal => {
+                    self.close_modal();
+                }
+                NavCommand::CloseAllModals => {
+                    self.close_all_modals();
+                }
+            }
+        }
     }
 }
