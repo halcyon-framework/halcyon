@@ -774,6 +774,25 @@ pub trait Screen {
     ) -> bool {
         false
     }
+
+    /// RFC-HAL-018 Stage 8: Return true if this modal covers the given logical point.
+    ///
+    /// This is used for modal hit-test shielding. When a modal is open, pointer
+    /// events that fall outside the modal's coverage area are consumed (blocked)
+    /// rather than routed to widgets underneath.
+    ///
+    /// Default: full-screen coverage (all points covered).
+    ///
+    /// Override for:
+    /// - Dialog boxes: return true only inside the dialog rect
+    /// - Bottom sheets: return true only in the sheet area
+    /// - Transparent overlays that should pass through clicks
+    /// - Custom modal shapes
+    ///
+    /// Base screens should leave default behavior untouched.
+    fn covers_point(&self, _logical_pos: Point) -> bool {
+        true
+    }
 }
 
 /// RFC-HAL-018: Stack of screens for navigation.
@@ -1333,7 +1352,7 @@ impl AppRoot {
         false
     }
 
-    /// RFC-HAL-018 Stage 7: Modal-priority input routing.
+    /// RFC-HAL-018 Stage 7+8: Modal-priority input routing with pointer shielding.
     ///
     /// Returns true if the event was fully handled and should NOT be routed
     /// to the widget tree.
@@ -1342,13 +1361,16 @@ impl AppRoot {
     /// 1. Top modal (if any) via Screen::handle_input
     /// 2. Base screen (if any) via Screen::handle_input
     /// 3. AppRoot (global shortcuts + ESC)
-    /// 4. Otherwise falls through to widget tree
+    /// 4. Stage 8: Modal pointer shielding (if modal exists)
+    /// 5. Otherwise falls through to widget tree
     #[allow(unused_variables)] // tree reserved for future use
     pub fn handle_fused_input_modal_first(
         &mut self,
         event: &crate::core::event::FusedInputEvent,
         tree: &mut WidgetTree,
     ) -> bool {
+        use crate::core::event::FusedInputEvent;
+
         // 1. Top modal gets first crack (if any)
         //    Use pop-modify-push pattern to avoid borrow conflicts
         if let Some(mut modal) = self.modals.close_top() {
@@ -1391,7 +1413,40 @@ impl AppRoot {
             return true;
         }
 
-        // 4. Not handled - falls through to widget tree
+        // 4. Stage 8: Modal pointer shielding
+        //    If a modal exists and this is a pointer event, check coverage.
+        //    If the modal does NOT cover the point, consume the event to prevent
+        //    it from reaching widgets underneath.
+        if !self.modals.is_empty() {
+            // Extract pointer position from event (if applicable)
+            let pointer_pos: Option<Point> = match event {
+                FusedInputEvent::PointerMove { pos, .. } => Some(*pos),
+                FusedInputEvent::PointerDown { pos, .. } => Some(*pos),
+                FusedInputEvent::PointerUp { pos, .. } => Some(*pos),
+                FusedInputEvent::DragStart { origin, .. } => Some(*origin),
+                FusedInputEvent::DragUpdate { current, .. } => Some(*current),
+                FusedInputEvent::DragEnd { current, .. } => Some(*current),
+                FusedInputEvent::Scroll { pos, .. } => Some(*pos),
+                // Non-pointer events: no shielding needed
+                _ => None,
+            };
+
+            if let Some(pos) = pointer_pos {
+                // Pop modal to check covers_point, then put it back
+                if let Some(modal) = self.modals.close_top() {
+                    let covers = modal.covers_point(pos);
+                    self.modals.open_raw(modal);
+
+                    if !covers {
+                        // Modal doesn't cover this point → consume event
+                        // This prevents clicks outside the modal from reaching base screen widgets
+                        return true;
+                    }
+                }
+            }
+        }
+
+        // 5. Not handled - falls through to widget tree
         false
     }
 }

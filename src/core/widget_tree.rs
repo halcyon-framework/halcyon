@@ -764,6 +764,51 @@ impl WidgetTree {
         result
     }
 
+    /// RFC-HAL-018 Stage 8: Hit-test restricted to a specific subtree.
+    ///
+    /// When a modal is active, hit-testing should be restricted to the modal's
+    /// subtree to prevent hits on widgets underneath the modal.
+    ///
+    /// # Arguments
+    /// - `x`, `y`: **Absolute logical coordinates** (same as hit_test)
+    /// - `subtree_root`: The NodeId to restrict hit-testing to
+    ///
+    /// # Returns
+    /// The deepest widget within the subtree that contains the point, or None
+    /// if the point is outside the subtree or no hit-testable widget is found.
+    ///
+    /// # Usage
+    /// Called from event routing when a modal is active. The subtree_root is
+    /// typically the modal's root node (last child of ScreenHost).
+    pub fn hit_test_in_subtree(
+        &self,
+        x: f32,
+        y: f32,
+        subtree_root: NodeId,
+    ) -> Option<HitTestResult> {
+        // Use the DFS path starting from subtree_root instead of tree root
+        let mut path: Vec<(NodeId, RectF)> = Vec::new();
+        let result = self.hit_test_node_with_path(subtree_root, x, y, &mut path);
+
+        // Log the hit path for debugging (optional)
+        if let Some(ref hit) = result {
+            println!("\nHIT @ ({:.1}, {:.1}) [subtree-restricted DFS]", x, y);
+            for (node_id, rect) in &path {
+                if let Some(node) = self.node(*node_id) {
+                    let name = std::any::type_name_of_val(&*node.widget);
+                    let short_name = name.rsplit("::").next().unwrap_or(name);
+                    println!(
+                        "  {:?} [{}] rect=({:.1}, {:.1}, {:.1}, {:.1})",
+                        node_id, short_name, rect.x, rect.y, rect.width, rect.height
+                    );
+                }
+            }
+            println!("  -> HIT WidgetId({:?})", hit.widget_id.0);
+        }
+
+        result
+    }
+
     /// Build path from node to root by walking parent links.
     /// Path is returned in root-to-leaf order.
     fn build_path_to_root(
