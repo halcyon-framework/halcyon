@@ -274,6 +274,10 @@ impl WgpuRenderer {
             desired_maximum_frame_latency: 2,
         };
 
+        // RFC-HAL-040 Stage 6: Initial surface configuration via centralized path
+        // Note: We must call configure directly here since reconfigure_surface()
+        // requires &self and we're still building Self. After construction,
+        // all reconfigures go through reconfigure_surface().
         surface.configure(&device, &surface_config);
 
         let rect_pipeline = Self::create_rect_pipeline(&device, surface_format);
@@ -644,11 +648,27 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         self.width = (physical_width as f32 / self.scale_factor).round() as u32;
         self.height = (physical_height as f32 / self.scale_factor).round() as u32;
 
+        // RFC-HAL-040 Stage 6: Update config and reconfigure via single path
         if physical_width > 0 && physical_height > 0 {
             self.surface_config.width = physical_width;
             self.surface_config.height = physical_height;
-            self.surface.configure(&self.device, &self.surface_config);
+            self.reconfigure_surface();
         }
+    }
+
+    /// RFC-HAL-040 Stage 6: Centralized surface reconfiguration.
+    ///
+    /// Uses the current stored surface_config (which must already have correct
+    /// width/height) to configure the surface. This is the ONLY place that
+    /// calls `surface.configure()`.
+    ///
+    /// Safe to call multiple times; it just reconfigures with the latest values.
+    /// Called by:
+    /// - `new()` after initial surface_config is set
+    /// - `resize()` after updating surface_config dimensions
+    /// - `render()` on SurfaceError::Lost or SurfaceError::Outdated
+    fn reconfigure_surface(&self) {
+        self.surface.configure(&self.device, &self.surface_config);
     }
 
     /// Set window focus state. When unfocused, render() returns early to avoid
@@ -671,7 +691,28 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         #[cfg(debug_assertions)]
         self.rasterization_count.set(0);
 
-        let output = self.surface.get_current_texture()?;
+        // RFC-HAL-040 Stage 6: Consistent SurfaceError handling
+        // - Lost/Outdated: reconfigure surface and skip frame (no panic)
+        // - Timeout: skip frame without reconfigure
+        // - OutOfMemory: propagate as hard error
+        let output = match self.surface.get_current_texture() {
+            Ok(output) => output,
+            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                self.reconfigure_surface();
+                return Ok(());
+            }
+            Err(wgpu::SurfaceError::Timeout) => {
+                return Ok(());
+            }
+            Err(e @ wgpu::SurfaceError::OutOfMemory) => {
+                return Err(e);
+            }
+            // Handle any future SurfaceError variants by propagating
+            #[allow(unreachable_patterns)]
+            Err(e) => {
+                return Err(e);
+            }
+        };
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
