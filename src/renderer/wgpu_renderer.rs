@@ -20,6 +20,7 @@ use crate::renderer::glyph_atlas::GlyphAtlas;
 use crate::renderer::gpu_arena::GpuResourceArena;
 use crate::renderer::path_renderer::PathRenderer;
 use crate::renderer::pipelines::path_pipeline::PathVertex;
+use crate::renderer::staging_pool::StagingBufferPool;
 use crate::utils::math::RectF;
 use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
@@ -205,6 +206,10 @@ pub struct WgpuRenderer {
     // RFC-HAL-040 Stage 2: Unified GPU resource arena for tracking resource lifetimes.
     // This is the central registry for all GPU resources - holds metadata only, not actual handles.
     gpu_arena: GpuResourceArena,
+
+    // RFC-HAL-040 Stage 4: Staging buffer pool for CPU→GPU uploads.
+    // Reuses buffers across frames instead of allocating new ones each time.
+    staging_pool: StagingBufferPool,
 }
 
 impl WgpuRenderer {
@@ -384,6 +389,8 @@ impl WgpuRenderer {
             frame_epoch: FrameEpoch::zero(),
             // RFC-HAL-040 Stage 2: Initialize empty GPU resource arena
             gpu_arena: GpuResourceArena::new(),
+            // RFC-HAL-040 Stage 4: Initialize empty staging buffer pool
+            staging_pool: StagingBufferPool::new(),
         }
     }
 
@@ -1516,6 +1523,15 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     /// creation happens in Stage 4+.
     fn gpu_arena_mut(&mut self) -> &mut GpuResourceArena {
         &mut self.gpu_arena
+    }
+
+    /// RFC-HAL-040 Stage 4: Get mutable access to the staging buffer pool.
+    ///
+    /// Used internally for allocating and recycling staging buffers during
+    /// CPU→GPU uploads.
+    #[allow(dead_code)]
+    fn staging_pool_mut(&mut self) -> &mut StagingBufferPool {
+        &mut self.staging_pool
     }
 
     /// Update the scale factor (DPI scaling).

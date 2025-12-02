@@ -4,6 +4,7 @@ pub mod gpu_arena;
 pub mod path;
 pub mod path_renderer;
 pub mod pipelines;
+pub mod staging_pool;
 pub mod wgpu_renderer;
 
 pub use path_renderer::PathRenderer;
