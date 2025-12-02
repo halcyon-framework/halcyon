@@ -9,7 +9,6 @@ use crate::core::theme::Theme;
 use crate::core::widget::{LayoutContext, PaintCtx};
 use crate::core::widget_tree::{NodeId, WidgetDirty, WidgetTree};
 use crate::renderer::wgpu_renderer::WgpuRenderer;
-use crate::screens::MainScreen;
 use crate::utils::math::{Point, RectF, Size};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -524,6 +523,11 @@ pub struct UiThreadConfig {
     pub text_engine: Box<dyn TextEngine + Send>,
     /// Initial layout constraints
     pub initial_constraints: Constraints,
+    /// RFC-HAL-018 Stage 14: Optional initial screen builder.
+    /// If provided, this closure is called inside the UI thread to create
+    /// the initial screen, which is then pushed onto the screen stack.
+    /// The closure runs in the UI thread, so the Screen doesn't need to be Send.
+    pub initial_screen: Option<Box<dyn FnOnce() -> Box<dyn Screen> + Send>>,
 }
 
 /// RFC-HAL-044/045: Spawn a UI thread that runs the engine loop.
@@ -581,9 +585,12 @@ pub fn run_ui_loop<F>(
     // RFC-HAL-018 Stage 3: AppRoot now owns the active render root.
     let mut app_root = AppRoot::new(AppContext::new(theme.clone()), root);
 
-    // RFC-HAL-018 Stage 11: Push the initial MainScreen onto the screen stack.
-    // push_screen already handles lifecycle (on_enter), no initialize_screens needed.
-    app_root.push_screen(Box::new(MainScreen::new()));
+    // RFC-HAL-018 Stage 14: Push initial screen if provided via config.
+    // The initial_screen builder runs in the UI thread, so Screen doesn't need Send.
+    if let Some(screen_builder) = config.initial_screen {
+        let initial_screen = screen_builder();
+        app_root.push_screen(initial_screen);
+    }
 
     let mut text_engine = config.text_engine;
     let mut constraints = config.initial_constraints;

@@ -60,6 +60,9 @@ fn main() {
         theme: Theme::dark(),
         text_engine: Box::new(FontManagerTextEngine::new()),
         initial_constraints,
+        // No initial screen - this is a minimal harness.
+        // For the full demo, run: cargo run --example rfc018_demo
+        initial_screen: None,
     };
 
     // ========================================================================

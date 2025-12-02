@@ -1,29 +1,18 @@
-// RFC-HAL-018 Stage 13: SimpleModal
+// RFC-HAL-018 Demo: SimpleModal
 //
 // Modal screen demonstrating modal navigation and incremental rebuild.
-// Uses the same incremental rebuild pattern as MainScreen and DebugScreen.
 
-use crate::core::app::{Screen, ScreenCtx, ScreenFrameCtx};
-use crate::core::event::{FusedInputEvent, KeyCode};
-use crate::core::scene::Color;
-use crate::core::widget::Widget;
-use crate::utils::math::RectF;
-use crate::widgets::label::Label;
+use halcyon::core::app::{Screen, ScreenCtx, ScreenFrameCtx};
+use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::scene::Color;
+use halcyon::core::widget::Widget;
+use halcyon::utils::math::RectF;
+use halcyon::widgets::label::Label;
 
 /// SimpleModal: A modal overlay demonstrating modal navigation.
-///
-/// RFC-HAL-018 Stage 13: This modal demonstrates:
-/// - Modal navigation (open/close via ScreenCtx)
-/// - Incremental rebuild pattern (same as MainScreen)
-/// - Input handling for close on Esc
 pub struct SimpleModal {
-    /// Placeholder widget owned by the screen to satisfy the build() return type.
     placeholder: Label,
-
-    /// Internal rebuild flag for incremental rebuild.
     needs_rebuild: bool,
-
-    /// Counter state incremented on each on_enter call.
     counter: u32,
 }
 
@@ -31,7 +20,7 @@ impl SimpleModal {
     pub fn new() -> Self {
         Self {
             placeholder: Label::new("SimpleModal"),
-            needs_rebuild: true, // Initial build required
+            needs_rebuild: true,
             counter: 0,
         }
     }
@@ -48,11 +37,11 @@ impl Screen for SimpleModal {
         #[cfg(debug_assertions)]
         tracing::debug!("SimpleModal::build (counter={})", self.counter);
 
-        // Modal title - bright color to stand out
+        // Modal title - magenta to stand out
         let title_label = Box::new(
             Label::new("Simple Modal")
                 .with_size(28.0)
-                .with_color(Color::from_hex(0xff66ff)), // Magenta
+                .with_color(Color::from_hex(0xff66ff)),
         );
         let root_id = ctx.mount_child(title_label);
 
@@ -65,7 +54,7 @@ impl Screen for SimpleModal {
         );
         let info_id = ctx.tree.add_child(root_id, info_label, None, 1);
 
-        // Help label for closing
+        // Help label
         let help_label = Box::new(
             Label::new("Press Esc to close modal")
                 .with_size(12.0)
@@ -73,7 +62,7 @@ impl Screen for SimpleModal {
         );
         let help_id = ctx.tree.add_child(root_id, help_label, None, 2);
 
-        // Position widgets - centered area to look like a modal overlay
+        // Position widgets - centered like a modal overlay
         if let Some(root_node) = ctx.tree.node_mut(root_id) {
             root_node.rect = RectF::new(300.0, 250.0, 400.0, 200.0);
         }
@@ -101,7 +90,6 @@ impl Screen for SimpleModal {
     }
 
     fn handle_input(&mut self, event: &FusedInputEvent, ctx: &mut ScreenCtx<'_>) -> bool {
-        // Handle close on Escape
         if let FusedInputEvent::KeyDown { key_code, .. } = event {
             if *key_code == KeyCode::Escape {
                 #[cfg(debug_assertions)]

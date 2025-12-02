@@ -1,0 +1,184 @@
+// RFC-HAL-018 Demo: Navigation and Screen Architecture
+//
+// This example demonstrates:
+// - ScreenHost as root widget
+// - Screen-based UI with incremental rebuild
+// - Navigation between screens (D key → DebugScreen)
+// - Modal overlays (M key → SimpleModal)
+// - Back navigation (Backspace/Esc)
+
+mod screens;
+
+use halcyon::core::app::{UiThreadConfig, spawn_ui_thread};
+use halcyon::core::event::Modifiers;
+use halcyon::core::scene::SceneSwapchain;
+use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+use halcyon::platform::window::{HalcyonEvent, convert_modifiers, convert_window_event};
+use halcyon::prelude::*;
+use halcyon::widgets::screen_host::ScreenHost;
+use screens::MainScreen;
+use std::sync::Arc;
+use std::sync::mpsc;
+use winit::event::{Event as WinitEvent, StartCause, WindowEvent as WinitWindowEvent};
+use winit::event_loop::ControlFlow;
+
+fn main() {
+    tracing_subscriber::fmt::init();
+
+    let event_loop = create_event_loop();
+    let window_obj = Window::new(
+        &event_loop,
+        "RFC-HAL-018 Demo: Screens & Navigation",
+        1280,
+        720,
+    );
+    let mut scale_factor = window_obj.scale_factor;
+    let window = Arc::new(window_obj.winit_window);
+
+    // Create renderer
+    let physical_size = window.inner_size();
+    let mut renderer = pollster::block_on(WgpuRenderer::new(
+        window.clone(),
+        physical_size.width,
+        physical_size.height,
+    ));
+
+    // Channel and swapchain setup
+    let (input_tx, input_rx) = mpsc::channel::<RawInputEvent>();
+    let scene_swapchain = SceneSwapchain::new();
+
+    // UI thread configuration
+    let logical_size = window.inner_size();
+    let initial_constraints = Constraints::loose(Size::new(
+        logical_size.width as f32 / scale_factor,
+        logical_size.height as f32 / scale_factor,
+    ));
+
+    let config = UiThreadConfig {
+        theme: Theme::dark(),
+        text_engine: Box::new(FontManagerTextEngine::new()),
+        initial_constraints,
+        // RFC-HAL-018: Provide initial screen via builder closure
+        initial_screen: Some(Box::new(|| Box::new(MainScreen::new()))),
+    };
+
+    // Spawn UI thread with ScreenHost as root
+    let _ui_thread = spawn_ui_thread(
+        config,
+        || {
+            let mut widget_tree = WidgetTree::new();
+            let screen_host = Box::new(ScreenHost::new());
+            let root = widget_tree.create_root(screen_host, None, 0);
+            (widget_tree, root)
+        },
+        input_rx,
+        scene_swapchain.clone(),
+    );
+
+    // Platform thread (winit event loop)
+    let mut last_cursor_pos = (0.0, 0.0);
+    let mut current_modifiers = Modifiers::default();
+
+    event_loop
+        .run(move |event, elwt| {
+            elwt.set_control_flow(ControlFlow::Poll);
+
+            match event {
+                WinitEvent::WindowEvent {
+                    event: win_event, ..
+                } => {
+                    // Track focus state
+                    if let WinitWindowEvent::Focused(focused) = &win_event {
+                        renderer.set_focused(*focused);
+                    }
+
+                    // Track modifier key state
+                    if let WinitWindowEvent::ModifiersChanged(mods) = &win_event {
+                        current_modifiers = convert_modifiers(&mods.state());
+                    }
+
+                    // Track cursor position for delta calculation
+                    if let WinitWindowEvent::CursorMoved { position, .. } = &win_event {
+                        let new_pos = (
+                            position.x as f32 / scale_factor,
+                            position.y as f32 / scale_factor,
+                        );
+
+                        if let Some(halcyon_event) = convert_window_event(
+                            &win_event,
+                            scale_factor,
+                            last_cursor_pos,
+                            current_modifiers,
+                        ) {
+                            if let HalcyonEvent::RawInput(raw) = halcyon_event {
+                                let _ = input_tx.send(raw);
+                            }
+                        }
+
+                        last_cursor_pos = new_pos;
+                    } else if let Some(halcyon_event) = convert_window_event(
+                        &win_event,
+                        scale_factor,
+                        last_cursor_pos,
+                        current_modifiers,
+                    ) {
+                        if let HalcyonEvent::RawInput(raw) = halcyon_event {
+                            let _ = input_tx.send(raw);
+                        }
+                    }
+
+                    match win_event {
+                        WinitWindowEvent::CloseRequested => {
+                            elwt.exit();
+                        }
+                        WinitWindowEvent::Resized(size) => {
+                            renderer.resize(size.width, size.height);
+
+                            let logical_w = size.width as f32 / scale_factor;
+                            let logical_h = size.height as f32 / scale_factor;
+                            let _ = input_tx.send(RawInputEvent::Resize {
+                                width: logical_w,
+                                height: logical_h,
+                            });
+
+                            window.request_redraw();
+                        }
+                        WinitWindowEvent::ScaleFactorChanged {
+                            scale_factor: new_scale_factor,
+                            ..
+                        } => {
+                            renderer.set_scale_factor(new_scale_factor);
+                            scale_factor = new_scale_factor as f32;
+
+                            let physical_size = window.inner_size();
+                            let logical_w = physical_size.width as f32 / scale_factor;
+                            let logical_h = physical_size.height as f32 / scale_factor;
+
+                            let _ = input_tx.send(RawInputEvent::Resize {
+                                width: logical_w,
+                                height: logical_h,
+                            });
+
+                            window.request_redraw();
+                        }
+                        WinitWindowEvent::RedrawRequested => {
+                            if let Some(frame) = scene_swapchain.latest() {
+                                if let Err(e) = renderer.render(&frame.scene) {
+                                    tracing::error!("Render error: {:?}", e);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                WinitEvent::NewEvents(StartCause::Init) => {
+                    window.request_redraw();
+                }
+                WinitEvent::AboutToWait => {
+                    window.request_redraw();
+                }
+                _ => {}
+            }
+        })
+        .unwrap();
+}
