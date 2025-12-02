@@ -576,6 +576,10 @@ pub fn run_ui_loop<F>(
     let (mut widget_tree, root) = builder();
 
     let theme = config.theme.clone();
+
+    // RFC-HAL-018 Stage 3: AppRoot now owns the active render root.
+    let mut app_root = AppRoot::new(AppContext::new(theme.clone()), root);
+
     let mut text_engine = config.text_engine;
     let mut constraints = config.initial_constraints;
 
@@ -625,8 +629,15 @@ pub fn run_ui_loop<F>(
         // 5. Process input fusion (momentum, flush coalesced events)
         input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
 
-        // 6. Route fused events to widgets
+        // 6. Route fused events through AppRoot (global shortcuts) then widgets
         for event in fused_events.drain(..) {
+            // Stage 2: AppRoot gets first shot (global shortcuts etc.)
+            if app_root.handle_fused_input_pre(&event) {
+                // Event fully handled at app level – do not send to widgets
+                continue;
+            }
+
+            // Fallback: normal widget routing
             event_router.route_input_event(&mut widget_tree, event);
         }
 
@@ -636,9 +647,10 @@ pub fn run_ui_loop<F>(
         }
 
         // 8. Build scene
+        let active_root = app_root.active_root_node();
         let scene = build_scene(
             &mut widget_tree,
-            root,
+            active_root,
             constraints,
             &theme,
             text_engine.as_mut(),
@@ -911,24 +923,39 @@ impl Default for GlobalShortcuts {
 /// RFC-HAL-018: Application root container.
 ///
 /// Owns global context, screen stack, modal stack, and shortcuts.
-/// Stage 1 keeps this as a pure data + API shell; integration with the
-/// engine loop and fused input routing is done in a later step.
+/// Stage 3: Also owns the active render root NodeId.
 pub struct AppRoot {
     pub context: AppContext,
     pub screens: ScreenStack,
     pub modals: ModalStack,
     pub shortcuts: GlobalShortcuts,
+    root_node: NodeId,
 }
 
 impl AppRoot {
-    /// Create a new AppRoot with the given context.
-    pub fn new(context: AppContext) -> Self {
+    /// Create a new AppRoot with the given context and initial root node.
+    pub fn new(context: AppContext, root_node: NodeId) -> Self {
         Self {
             context,
             screens: ScreenStack::new(),
             modals: ModalStack::new(),
             shortcuts: GlobalShortcuts::new(),
+            root_node,
         }
+    }
+
+    /// Set the base/root node used for rendering.
+    ///
+    /// Future stages will let screens/modals update this.
+    pub fn set_root_node(&mut self, node: NodeId) {
+        self.root_node = node;
+    }
+
+    /// Get the currently active root node for rendering.
+    ///
+    /// Stage 3: just returns the base root. Modal/screen composition comes later.
+    pub fn active_root_node(&self) -> NodeId {
+        self.root_node
     }
 
     /// Screen stack operations.
@@ -967,5 +994,40 @@ impl AppRoot {
         F: for<'a> Fn(&mut ScreenCtx<'a>) -> bool + 'static,
     {
         self.shortcuts.bind(shortcut, handler);
+    }
+
+    /// RFC-HAL-018 Stage 2: High-level input routing entrypoint.
+    ///
+    /// Returns true if the event was fully handled at the app layer and
+    /// should NOT be routed further into the widget tree.
+    ///
+    /// Stage 2 handles only raw key-down → global shortcuts.
+    /// Modal + screen-level routing stays for the next stage.
+    pub fn handle_fused_input_pre(&mut self, event: &crate::core::event::FusedInputEvent) -> bool {
+        use crate::core::event::FusedInputEvent;
+
+        // 1. (Reserved) modal + screen routing: future stage
+        //    For now we keep behavior identical and skip screen dispatch.
+
+        // 2. Global shortcuts on raw KeyDown
+        if let FusedInputEvent::KeyDown {
+            key_code,
+            modifiers,
+            ..
+        } = event
+        {
+            let mut ctx = ScreenCtx {
+                app: &mut self.context,
+                screens: &mut self.screens,
+                modals: &mut self.modals,
+            };
+
+            if self.shortcuts.try_handle(*key_code, *modifiers, &mut ctx) {
+                return true;
+            }
+        }
+
+        // Not handled at app level
+        false
     }
 }
