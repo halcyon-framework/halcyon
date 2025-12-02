@@ -11,14 +11,16 @@ use crate::renderer::glyph_atlas::{GlyphKey, GlyphMetrics};
 
 use core_foundation::base::TCFType;
 use core_graphics::context::CGContext;
-use core_graphics::font::CGGlyph;
+use core_graphics::data_provider::CGDataProvider;
+use core_graphics::font::{CGFont, CGGlyph};
 use core_graphics::geometry::{CGPoint, CGSize};
-use core_text::font::{CTFont, CTFontRef, kCTFontSystemFontType, new_from_name};
+use core_text::font::{CTFont, CTFontRef, kCTFontSystemFontType, new_from_CGFont, new_from_name};
 use core_text::font_descriptor::kCTFontOrientationHorizontal;
 use foreign_types::ForeignTypeRef;
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 // FFI declarations for CoreText functions not properly exposed by core-text crate
 unsafe extern "C" {
@@ -38,16 +40,52 @@ unsafe extern "C" {
 }
 
 /// macOS CoreText implementation of `NativeFontBackend`.
-#[derive(Debug)]
 pub struct CoreTextBackend {
     font_id: u64,
+    /// Optional embedded font data for RFC-HAL-065 unified shaping.
+    /// When present, create_font() uses this instead of the system font.
+    font_data: Option<Arc<Vec<u8>>>,
+}
+
+impl std::fmt::Debug for CoreTextBackend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CoreTextBackend")
+            .field("font_id", &self.font_id)
+            .field(
+                "font_data",
+                &self
+                    .font_data
+                    .as_ref()
+                    .map(|d| format!("{} bytes", d.len())),
+            )
+            .finish()
+    }
 }
 
 impl CoreTextBackend {
+    /// Create a CoreTextBackend using the system UI font.
+    /// NOTE: This should NOT be used with rustybuzz shaping as glyph IDs won't match.
     pub fn new() -> Self {
         Self {
             font_id: Self::hash_font_name("system-ui"),
+            font_data: None,
         }
+    }
+
+    /// Create a CoreTextBackend from raw font data.
+    ///
+    /// This is the preferred constructor for RFC-HAL-065 integration, as it ensures
+    /// the backend rasterizes using the same font data that rustybuzz uses for shaping.
+    /// This prevents glyph ID mismatches between shaping and rasterization.
+    pub fn new_from_data(font_data: Arc<Vec<u8>>, font_id: u64) -> Option<Self> {
+        // Validate font data by trying to create a CGFont
+        let data_provider = CGDataProvider::from_buffer(font_data.clone());
+        let _cg_font = CGFont::from_data_provider(data_provider).ok()?;
+
+        Some(Self {
+            font_id,
+            font_data: Some(font_data),
+        })
     }
 
     fn hash_font_name(name: &str) -> u64 {
@@ -57,7 +95,16 @@ impl CoreTextBackend {
     }
 
     fn create_font(&self, font_size: f32) -> CTFont {
-        // Use macOS system UI font via proper CoreText API (with fallback)
+        // If we have embedded font data, use it
+        if let Some(data) = &self.font_data {
+            let data_provider = CGDataProvider::from_buffer(data.clone());
+            if let Ok(cg_font) = CGFont::from_data_provider(data_provider) {
+                // new_from_CGFont creates a CTFont at the given size
+                return new_from_CGFont(&cg_font, font_size as f64);
+            }
+        }
+
+        // Fallback to macOS system UI font
         unsafe {
             let font_ref = CTFontCreateUIFontForLanguage(
                 kCTFontSystemFontType,

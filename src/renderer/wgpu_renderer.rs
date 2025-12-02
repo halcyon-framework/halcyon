@@ -319,7 +319,8 @@ impl WgpuRenderer {
 
         // Create backend from the SAME font data (ensures glyph ID match)
         #[cfg(target_os = "macos")]
-        let backend = CoreTextBackend::new(); // TODO: CoreTextBackend::new_from_data
+        let backend = CoreTextBackend::new_from_data(font_data.clone(), font_id)
+            .unwrap_or_else(|| CoreTextBackend::new()); // Fallback to system font
         #[cfg(target_os = "windows")]
         let backend = DirectWriteBackend::new_from_data(font_data, font_id)
             .unwrap_or_else(|| DirectWriteBackend::new()); // Fallback to system font
