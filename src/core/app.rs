@@ -827,8 +827,26 @@ impl<'a> ScreenCtx<'a> {
 /// This context is used ONLY during the build phase (constructing widget trees).
 /// It deliberately excludes screens/modals to avoid borrow conflicts.
 /// Navigation must happen in event handlers, not during build.
+///
+/// Stage 10: Extended with tree access for widget mounting.
 pub struct ScreenFrameCtx<'a> {
     pub app: &'a mut AppContext,
+    /// RFC-HAL-018 Stage 10: Tree access for mounting widgets.
+    pub tree: &'a mut WidgetTree,
+    /// RFC-HAL-018 Stage 10: Parent node to mount screen widgets under.
+    pub parent_node: NodeId,
+}
+
+impl<'a> ScreenFrameCtx<'a> {
+    /// RFC-HAL-018 Stage 10: Mount a widget as a child of the current parent node.
+    ///
+    /// Called by Screen::build() implementations to add their root widget
+    /// (and its subtree) to the tree under ScreenHost.
+    ///
+    /// Returns the NodeId of the newly mounted widget.
+    pub fn mount_child(&mut self, widget: Box<dyn crate::core::widget::Widget>) -> NodeId {
+        self.tree.add_child(self.parent_node, widget, None, 0)
+    }
 }
 
 /// RFC-HAL-018: A full-screen UI state.
@@ -1359,13 +1377,18 @@ impl AppRoot {
     ///
     /// When screens/modals are empty: returns immediately, no tree changes.
     /// When screens/modals exist: calls build() to validate the API, but does
-    /// NOT modify the tree. Actual mounting deferred to a later stage with
-    /// proper tree builder/diff machinery.
+    /// mounts the returned widgets under root_node (ScreenHost).
     ///
     /// # Important
-    /// - ScreenFrameCtx only borrows AppContext, NOT screens/modals
+    /// - ScreenFrameCtx borrows AppContext + tree, NOT screens/modals
     /// - Navigation must NOT happen inside Screen::build()
-    #[allow(unused_variables)] // tree is unused until mounting is implemented
+    /// - Screen::build() should use ctx.mount_child() to add widgets to tree
+    ///
+    /// # Stage 10 behavior
+    /// - Clears all children of root_node (ScreenHost) each frame
+    /// - Calls Screen::build() for base screen, which mounts child[0]
+    /// - Calls Screen::build() for each modal (bottom-to-top), mounting child[1..N]
+    /// - Order: base screen first, then modals in stack order
     pub fn rebuild_active_view(&mut self, tree: &mut WidgetTree) {
         // Early return: if no screens and no modals, nothing to rebuild.
         // This preserves the existing legacy UI built by the builder closure.
@@ -1373,30 +1396,55 @@ impl AppRoot {
             return;
         }
 
-        // Stage 4: Call build() on screens/modals to validate API surface,
-        // but do NOT modify the WidgetTree yet. Actual mounting requires
-        // a tree builder/diff mechanism not yet implemented.
-        //
-        // Note on borrow checker: We use split borrowing here.
-        // `self.context` is borrowed mutably for ScreenFrameCtx,
-        // while `self.screens` and `self.modals` are borrowed separately.
+        // Stage 10: Clear all children of ScreenHost before rebuilding.
+        // This ensures we don't have stale widget nodes from previous frames.
+        tree.clear_children(self.root_node);
 
-        // Build base screen (if any)
-        if let Some(screen) = self.screens.current_mut() {
-            let mut frame_ctx = ScreenFrameCtx {
-                app: &mut self.context,
-            };
-            let _root_widget = screen.build(&mut frame_ctx);
-            // TODO (future stage): Mount root_widget under self.root_node
+        // Stage 10: Build + mount base screen (if any).
+        // Use pop-modify-push pattern to avoid simultaneous borrows of
+        // self.context, self.screens, and tree.
+        if let Some(mut screen) = self.screens.pop() {
+            {
+                let mut frame_ctx = ScreenFrameCtx {
+                    app: &mut self.context,
+                    tree,
+                    parent_node: self.root_node,
+                };
+                // Screen::build() should call ctx.mount_child() to add widgets
+                let _root_widget = screen.build(&mut frame_ctx);
+            }
+            // Put screen back
+            self.screens.push(screen);
         }
 
-        // Build modals (bottom-to-top order)
-        for modal in self.modals.iter_mut() {
-            let mut frame_ctx = ScreenFrameCtx {
-                app: &mut self.context,
-            };
-            let _modal_widget = modal.build(&mut frame_ctx);
-            // TODO (future stage): Mount modal_widget as sibling child under self.root_node
+        // Stage 10: Build + mount modals (bottom-to-top order).
+        // Pop all modals, build each one, push them all back.
+        let modal_count = self.modals.len();
+        if modal_count > 0 {
+            // Collect all modals (close_top returns top first, so we get reverse order)
+            let mut temp_modals: Vec<Box<dyn Screen>> = Vec::with_capacity(modal_count);
+            for _ in 0..modal_count {
+                if let Some(m) = self.modals.close_top() {
+                    temp_modals.push(m);
+                }
+            }
+            // temp_modals is now top-to-bottom; reverse to get bottom-to-top
+            temp_modals.reverse();
+
+            // Build each modal in bottom-to-top order
+            for modal in temp_modals.iter_mut() {
+                let mut frame_ctx = ScreenFrameCtx {
+                    app: &mut self.context,
+                    tree,
+                    parent_node: self.root_node,
+                };
+                let _modal_widget = modal.build(&mut frame_ctx);
+            }
+
+            // Push all modals back in order (bottom-to-top)
+            for m in temp_modals {
+                self.modals.open_raw(m);
+            }
         }
     }
 

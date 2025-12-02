@@ -280,6 +280,25 @@ impl WidgetTree {
         result
     }
 
+    /// RFC-HAL-018 Stage 10: Remove all children of a node, keeping the node itself.
+    ///
+    /// Used by ScreenHost to clear old screen/modal subtrees before rebuilding.
+    /// Each child subtree is fully removed (including their descendants).
+    pub fn clear_children(&mut self, parent_id: NodeId) {
+        // Snapshot children to avoid borrow issues during removal
+        let children_to_remove = self.children(parent_id);
+
+        // Remove each child subtree
+        for child_id in children_to_remove {
+            self.remove_node(child_id);
+        }
+
+        // Clear the parent's first_child pointer
+        if let Some(parent) = self.node_mut(parent_id) {
+            parent.first_child = None;
+        }
+    }
+
     /// Get parent of a node
     pub fn parent(&self, node_id: NodeId) -> Option<NodeId> {
         self.node(node_id).and_then(|n| n.parent)
