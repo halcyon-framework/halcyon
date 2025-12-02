@@ -12,6 +12,7 @@ use halcyon::core::scene::SceneSwapchain;
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::platform::window::{HalcyonEvent, convert_modifiers, convert_window_event};
 use halcyon::prelude::*;
+use halcyon::widgets::screen_host::ScreenHost;
 use std::sync::Arc;
 use std::sync::mpsc;
 use winit::event::{Event as WinitEvent, StartCause, WindowEvent as WinitWindowEvent};
@@ -63,52 +64,17 @@ fn main() {
 
     // ========================================================================
     // RFC-HAL-044/045: Spawn UI Thread with Builder Closure
+    // RFC-HAL-018 Stage 11: Builder now creates ScreenHost as root.
+    // The actual UI content is built by MainScreen via rebuild_active_view().
     // ========================================================================
-    // Widget tree is built INSIDE the UI thread - widgets don't need Send
     let _ui_thread = spawn_ui_thread(
         config,
         || {
-            // This closure runs inside the UI thread
+            // RFC-HAL-018 Stage 11: Create ScreenHost as the tree root.
+            // MainScreen will mount its content under this ScreenHost each frame.
             let mut widget_tree = WidgetTree::new();
-
-            // Demonstrate text rendering with Label widgets
-            let title_label = Box::new(
-                Label::new("Halcyon UI Framework")
-                    .with_size(32.0)
-                    .with_color(Color::from_hex(0x5bc0ff)),
-            );
-            let root = widget_tree.create_root(title_label, None, 0);
-
-            let subtitle_label = Box::new(
-                Label::new("RFC-045: Triple-Buffer Scene Streaming")
-                    .with_size(18.0)
-                    .with_color(Color::from_hex(0xff4d4f)),
-            );
-            widget_tree.add_child(root, subtitle_label, None, 1);
-
-            let info_label = Box::new(
-                Label::new("UI thread separated from platform thread")
-                    .with_size(14.0)
-                    .with_color(Color::WHITE),
-            );
-            widget_tree.add_child(root, info_label, None, 2);
-
-            // Position widgets for visual demo
-            if let Some(root_node) = widget_tree.node_mut(root) {
-                root_node.rect = RectF::new(100.0, 100.0, 800.0, 400.0);
-            }
-
-            let children = widget_tree.children(root);
-            if let Some(&child1) = children.first() {
-                if let Some(node) = widget_tree.node_mut(child1) {
-                    node.rect = RectF::new(0.0, 50.0, 800.0, 30.0);
-                }
-            }
-            if let Some(&child2) = children.get(1) {
-                if let Some(node) = widget_tree.node_mut(child2) {
-                    node.rect = RectF::new(0.0, 90.0, 800.0, 20.0);
-                }
-            }
+            let screen_host = Box::new(ScreenHost::new());
+            let root = widget_tree.create_root(screen_host, None, 0);
 
             (widget_tree, root)
         },

@@ -9,6 +9,7 @@ use crate::core::theme::Theme;
 use crate::core::widget::{LayoutContext, PaintCtx};
 use crate::core::widget_tree::{NodeId, WidgetDirty, WidgetTree};
 use crate::renderer::wgpu_renderer::WgpuRenderer;
+use crate::screens::MainScreen;
 use crate::utils::math::{Point, RectF, Size};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -579,6 +580,10 @@ pub fn run_ui_loop<F>(
 
     // RFC-HAL-018 Stage 3: AppRoot now owns the active render root.
     let mut app_root = AppRoot::new(AppContext::new(theme.clone()), root);
+
+    // RFC-HAL-018 Stage 11: Push the initial MainScreen onto the screen stack.
+    // push_screen already handles lifecycle (on_enter), no initialize_screens needed.
+    app_root.push_screen(Box::new(MainScreen::new()));
 
     let mut text_engine = config.text_engine;
     let mut constraints = config.initial_constraints;
