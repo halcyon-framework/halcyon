@@ -17,6 +17,7 @@ use crate::platform::native_font_backend_glyphon::GlyphonBackend;
 use crate::renderer::FrameEpoch;
 use crate::renderer::batcher::{Batcher, FrameBatches, PipelineId, PrimitiveData};
 use crate::renderer::glyph_atlas::GlyphAtlas;
+use crate::renderer::gpu_arena::GpuResourceArena;
 use crate::renderer::path_renderer::PathRenderer;
 use crate::renderer::pipelines::path_pipeline::PathVertex;
 use crate::utils::math::RectF;
@@ -200,6 +201,10 @@ pub struct WgpuRenderer {
     // RFC-HAL-040 Stage 1: Frame Epoch — monotonically increasing per successful GPU frame.
     // This is the canonical source of truth for resource lifetimes in later stages of RFC-HAL-040.
     frame_epoch: FrameEpoch,
+
+    // RFC-HAL-040 Stage 2: Unified GPU resource arena for tracking resource lifetimes.
+    // This is the central registry for all GPU resources - holds metadata only, not actual handles.
+    gpu_arena: GpuResourceArena,
 }
 
 impl WgpuRenderer {
@@ -377,6 +382,8 @@ impl WgpuRenderer {
             rasterization_count: std::cell::Cell::new(0),
             // RFC-HAL-040 Stage 1: Initialize epoch to zero for new renderer
             frame_epoch: FrameEpoch::zero(),
+            // RFC-HAL-040 Stage 2: Initialize empty GPU resource arena
+            gpu_arena: GpuResourceArena::new(),
         }
     }
 
@@ -1486,6 +1493,24 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     /// - Determining safe destruction epoch
     pub fn frame_epoch(&self) -> FrameEpoch {
         self.frame_epoch
+    }
+
+    /// RFC-HAL-040 Stage 2: Get read-only access to the GPU resource arena.
+    ///
+    /// The arena holds metadata for all registered GPU resources, including
+    /// their creation epoch and last-used epoch. This is useful for debugging
+    /// and profiling resource lifetimes.
+    pub fn gpu_arena(&self) -> &GpuResourceArena {
+        &self.gpu_arena
+    }
+
+    /// RFC-HAL-040 Stage 2: Get mutable access to the GPU resource arena.
+    ///
+    /// Used internally for registering new resources and updating last-used epochs.
+    /// Stage 2 does NOT call this anywhere - actual integration with resource
+    /// creation happens in Stage 4+.
+    fn gpu_arena_mut(&mut self) -> &mut GpuResourceArena {
+        &mut self.gpu_arena
     }
 
     /// Update the scale factor (DPI scaling).
