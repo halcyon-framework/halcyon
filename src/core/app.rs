@@ -641,12 +641,17 @@ pub fn run_ui_loop<F>(
             event_router.route_input_event(&mut widget_tree, event);
         }
 
-        // 7. Check throttling - just continue, ticker handles pacing
+        // 7. RFC-HAL-018 Stage 4: Rebuild app view under ScreenHost root (screens + modals)
+        //    This calls Screen::build() for active screen and all modals,
+        //    populating the ScreenHost's children before layout/paint.
+        app_root.rebuild_active_view(&mut widget_tree);
+
+        // 8. Check throttling - just continue, ticker handles pacing
         if ticker.should_throttle(now) {
             continue;
         }
 
-        // 8. Build scene
+        // 9. Build scene
         let active_root = app_root.active_root_node();
         let scene = build_scene(
             &mut widget_tree,
@@ -656,7 +661,7 @@ pub fn run_ui_loop<F>(
             text_engine.as_mut(),
         );
 
-        // 9. Create and publish SceneFrame to swapchain (RFC-HAL-045)
+        // 10. Create and publish SceneFrame to swapchain (RFC-HAL-045)
         let frame = SceneFrame::new(now, frame_id, scene);
         frame_id += 1;
 
@@ -664,7 +669,7 @@ pub fn run_ui_loop<F>(
         // Non-blocking - always succeeds, overwrites oldest slot
         scene_swapchain.publish(frame);
 
-        // 10. Mark rendered
+        // 11. Mark rendered
         ticker.mark_rendered(now);
 
         // Brief yield to avoid busy-spinning
@@ -714,16 +719,34 @@ pub struct ScreenCtx<'a> {
     pub modals: &'a mut ModalStack,
 }
 
+/// RFC-HAL-018 Stage 4: Build-time context for Screen::build().
+///
+/// This context is used ONLY during the build phase (constructing widget trees).
+/// It deliberately excludes screens/modals to avoid borrow conflicts.
+/// Navigation must happen in event handlers, not during build.
+pub struct ScreenFrameCtx<'a> {
+    pub app: &'a mut AppContext,
+}
+
 /// RFC-HAL-018: A full-screen UI state.
 ///
 /// Each screen owns its own widget tree and exposes its root widget via
 /// `build()`. Navigation and app-level logic go through `ScreenCtx`.
+///
+/// Stage 4: `build()` uses `ScreenFrameCtx` (build-time only, no navigation).
+/// Lifecycle methods (`on_enter`, `on_leave`, `handle_app_event`) use full `ScreenCtx`.
 pub trait Screen {
     /// Build and return the root widget for this screen.
     ///
     /// The returned reference must point into widget state owned by the
     /// screen itself.
-    fn build<'a>(&'a mut self, ctx: &mut ScreenCtx<'a>) -> &'a mut dyn crate::core::widget::Widget;
+    ///
+    /// Stage 4: Uses `ScreenFrameCtx` which only provides app context.
+    /// Navigation (push/pop/replace) must NOT happen inside build().
+    fn build<'a>(
+        &'a mut self,
+        ctx: &mut ScreenFrameCtx<'a>,
+    ) -> &'a mut dyn crate::core::widget::Widget;
 
     /// Called when this screen becomes the active (top) screen.
     fn on_enter(&mut self, _ctx: &mut ScreenCtx<'_>) {}
@@ -829,6 +852,13 @@ impl ModalStack {
     /// Close all modals.
     pub fn clear(&mut self) {
         self.stack.clear();
+    }
+
+    /// Iterate over all modals mutably (bottom-to-top order).
+    ///
+    /// Stage 4: Used by AppRoot::rebuild_active_view to call build() on each modal.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Box<dyn Screen>> {
+        self.stack.iter_mut()
     }
 }
 
@@ -986,6 +1016,61 @@ impl AppRoot {
 
     pub fn close_all_modals(&mut self) {
         self.modals.clear();
+    }
+
+    /// RFC-HAL-018 Stage 4: Rebuild the subtree under `root_node` to reflect
+    /// the current base screen + modals.
+    ///
+    /// Model A1: stateless host, screens own their internal widget state.
+    /// This is called once per frame BEFORE layout/paint.
+    ///
+    /// # Stage 4 Behavior (safe no-op)
+    ///
+    /// Stage 4 establishes the API surface but does NOT yet mount screen widgets
+    /// into the WidgetTree. This keeps existing UI (which doesn't use real screens)
+    /// working exactly as before.
+    ///
+    /// When screens/modals are empty: returns immediately, no tree changes.
+    /// When screens/modals exist: calls build() to validate the API, but does
+    /// NOT modify the tree. Actual mounting deferred to a later stage with
+    /// proper tree builder/diff machinery.
+    ///
+    /// # Important
+    /// - ScreenFrameCtx only borrows AppContext, NOT screens/modals
+    /// - Navigation must NOT happen inside Screen::build()
+    #[allow(unused_variables)] // tree is unused until mounting is implemented
+    pub fn rebuild_active_view(&mut self, tree: &mut WidgetTree) {
+        // Early return: if no screens and no modals, nothing to rebuild.
+        // This preserves the existing legacy UI built by the builder closure.
+        if self.screens.is_empty() && self.modals.is_empty() {
+            return;
+        }
+
+        // Stage 4: Call build() on screens/modals to validate API surface,
+        // but do NOT modify the WidgetTree yet. Actual mounting requires
+        // a tree builder/diff mechanism not yet implemented.
+        //
+        // Note on borrow checker: We use split borrowing here.
+        // `self.context` is borrowed mutably for ScreenFrameCtx,
+        // while `self.screens` and `self.modals` are borrowed separately.
+
+        // Build base screen (if any)
+        if let Some(screen) = self.screens.current_mut() {
+            let mut frame_ctx = ScreenFrameCtx {
+                app: &mut self.context,
+            };
+            let _root_widget = screen.build(&mut frame_ctx);
+            // TODO (future stage): Mount root_widget under self.root_node
+        }
+
+        // Build modals (bottom-to-top order)
+        for modal in self.modals.iter_mut() {
+            let mut frame_ctx = ScreenFrameCtx {
+                app: &mut self.context,
+            };
+            let _modal_widget = modal.build(&mut frame_ctx);
+            // TODO (future stage): Mount modal_widget as sibling child under self.root_node
+        }
     }
 
     /// Bind a global keyboard shortcut on the app root.

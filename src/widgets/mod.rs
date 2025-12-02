@@ -9,6 +9,7 @@ pub mod label;
 pub mod legend;
 pub mod panel;
 pub mod row;
+pub mod screen_host;
 pub mod scroll_area;
 pub mod spacer;
 pub mod text_block;
