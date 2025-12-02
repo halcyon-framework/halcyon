@@ -1081,26 +1081,26 @@ impl AppRoot {
         self.shortcuts.bind(shortcut, handler);
     }
 
-    /// RFC-HAL-018 Stage 2: High-level input routing entrypoint.
+    /// RFC-HAL-018 Stage 2+5: High-level input routing entrypoint.
     ///
     /// Returns true if the event was fully handled at the app layer and
     /// should NOT be routed further into the widget tree.
     ///
-    /// Stage 2 handles only raw key-down → global shortcuts.
-    /// Modal + screen-level routing stays for the next stage.
+    /// Routing order:
+    /// 1. Global shortcuts (Stage 2)
+    /// 2. ESC closes top modal if any exist (Stage 5)
+    /// 3. Otherwise, event falls through to widget tree
     pub fn handle_fused_input_pre(&mut self, event: &crate::core::event::FusedInputEvent) -> bool {
-        use crate::core::event::FusedInputEvent;
+        use crate::core::event::{FusedInputEvent, KeyCode};
 
-        // 1. (Reserved) modal + screen routing: future stage
-        //    For now we keep behavior identical and skip screen dispatch.
-
-        // 2. Global shortcuts on raw KeyDown
+        // Only handle KeyDown events at app level
         if let FusedInputEvent::KeyDown {
             key_code,
             modifiers,
             ..
         } = event
         {
+            // 1. Global shortcuts get first crack
             let mut ctx = ScreenCtx {
                 app: &mut self.context,
                 screens: &mut self.screens,
@@ -1108,6 +1108,12 @@ impl AppRoot {
             };
 
             if self.shortcuts.try_handle(*key_code, *modifiers, &mut ctx) {
+                return true;
+            }
+
+            // 2. Stage 5: ESC closes top modal (if any)
+            if *key_code == KeyCode::Escape && !self.modals.is_empty() {
+                self.modals.close_top();
                 return true;
             }
         }
