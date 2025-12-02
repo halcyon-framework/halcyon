@@ -278,8 +278,13 @@ impl WgpuRenderer {
 
         let rect_pipeline = Self::create_rect_pipeline(&device, surface_format);
 
+        // RFC-HAL-040: Initialize arena and epoch early so GlyphAtlas can register its texture
+        let mut gpu_arena = GpuResourceArena::new();
+        let frame_epoch = FrameEpoch::zero();
+
         // RFC-HAL-029: Create glyph atlas and text pipeline
-        let glyph_atlas = GlyphAtlas::new(&device, 1024, 1024);
+        // RFC-HAL-040 Stage 5: Pass arena/epoch for texture registration
+        let glyph_atlas = GlyphAtlas::new(&device, 1024, 1024, &mut gpu_arena, frame_epoch);
         let (text_pipeline, text_bind_group_layout) =
             Self::create_text_pipeline(&device, surface_format);
         let text_bind_group =
@@ -385,10 +390,9 @@ impl WgpuRenderer {
             path_clips_capacity: INITIAL_PATH_CLIPS_CAPACITY,
             #[cfg(debug_assertions)]
             rasterization_count: std::cell::Cell::new(0),
-            // RFC-HAL-040 Stage 1: Initialize epoch to zero for new renderer
-            frame_epoch: FrameEpoch::zero(),
-            // RFC-HAL-040 Stage 2: Initialize empty GPU resource arena
-            gpu_arena: GpuResourceArena::new(),
+            // RFC-HAL-040: Use arena/epoch created earlier (glyph atlas texture already registered)
+            frame_epoch,
+            gpu_arena,
             // RFC-HAL-040 Stage 4: Initialize empty staging buffer pool
             staging_pool: StagingBufferPool::new(),
         }
@@ -705,6 +709,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // Build text vertex/index buffers
         let (text_vertices, text_indices) = self.build_text_buffers(&text_quads);
         self.update_text_gpu_buffers(&text_vertices, &text_indices);
+
+        // RFC-HAL-040 Stage 5: Touch atlas texture if text is being drawn this frame.
+        // This updates epoch_last_used for lifetime tracking.
+        if !text_quads.is_empty() {
+            let atlas_texture_id = self.glyph_atlas.texture_id;
+            self.gpu_arena.touch(atlas_texture_id, self.frame_epoch);
+        }
 
         // RFC-R-004: Upload path uniforms and build GPU batch from frame
         self.upload_path_globals();
@@ -1269,12 +1280,16 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                                 self.rasterization_count.set(count + 1);
                             }
 
+                            // RFC-HAL-040 Stage 5: Pass arena/epoch for texture growth tracking
+                            let epoch = self.frame_epoch;
                             if let Some(entry) = self.glyph_atlas.insert_glyph(
                                 *key,
                                 &bitmap.pixels,
                                 bitmap.metrics,
                                 &self.device,
                                 &self.queue,
+                                &mut self.gpu_arena,
+                                epoch,
                             ) {
                                 // Recreate bind group since atlas texture may have changed
                                 self.text_bind_group = Self::create_text_bind_group(

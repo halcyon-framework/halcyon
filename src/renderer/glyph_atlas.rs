@@ -7,6 +7,8 @@
 //! glyph formats, keyed by (font_id, glyph_id, px_size, format).
 
 use crate::platform::native_font_backend::GlyphFormat;
+use crate::renderer::FrameEpoch;
+use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId, GpuResourceKind};
 use crate::utils::math::{RectF, Size};
 use std::collections::HashMap;
 
@@ -284,6 +286,9 @@ pub struct GlyphAtlas {
     pub view: wgpu::TextureView,
     /// Sampler for texture filtering
     pub sampler: wgpu::Sampler,
+    /// RFC-HAL-040 Stage 5: Arena ID for the current atlas texture.
+    /// Used for lifetime tracking and scheduled destruction on growth.
+    pub texture_id: GpuResourceId,
     /// Bin packer for allocation
     packer: SkylinePacker,
     /// Cached glyph entries
@@ -303,8 +308,20 @@ impl GlyphAtlas {
     pub const MAX_SIZE: u32 = 8192;
 
     /// Create a new glyph atlas with the given initial size.
-    pub fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+    ///
+    /// RFC-HAL-040 Stage 5: The atlas texture is registered in the GPU arena
+    /// for lifetime tracking.
+    pub fn new(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        arena: &mut GpuResourceArena,
+        epoch: FrameEpoch,
+    ) -> Self {
         let (texture, view) = Self::create_texture(device, width, height);
+
+        // RFC-HAL-040 Stage 5: Register texture in arena for lifetime tracking
+        let texture_id = arena.register(GpuResourceKind::Texture, epoch);
 
         // Point sampling (Nearest) for crisp text - no filtering blur
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -322,6 +339,7 @@ impl GlyphAtlas {
             texture,
             view,
             sampler,
+            texture_id,
             packer: SkylinePacker::new(width, height),
             entries: HashMap::new(),
             width,
@@ -370,6 +388,9 @@ impl GlyphAtlas {
     ///
     /// Returns the atlas entry with UV coordinates.
     /// If the atlas is full, it will attempt to grow.
+    ///
+    /// RFC-HAL-040 Stage 5: Arena and epoch are passed through for texture
+    /// lifetime tracking on growth.
     pub fn insert_glyph(
         &mut self,
         key: GlyphKey,
@@ -377,6 +398,8 @@ impl GlyphAtlas {
         metrics: GlyphMetrics,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        arena: &mut GpuResourceArena,
+        epoch: FrameEpoch,
     ) -> Option<AtlasEntry> {
         // Check if already cached
         if let Some(entry) = self.entries.get(&key) {
@@ -396,7 +419,7 @@ impl GlyphAtlas {
             Some(pos) => pos,
             None => {
                 // Try to grow the atlas
-                if !self.grow(device, queue) {
+                if !self.grow(device, queue, arena, epoch) {
                     tracing::error!("Glyph atlas full and cannot grow further");
                     return None;
                 }
@@ -500,7 +523,16 @@ impl GlyphAtlas {
     /// Attempt to grow the atlas by doubling dimensions.
     ///
     /// Returns true if growth succeeded, false if already at max size.
-    fn grow(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> bool {
+    ///
+    /// RFC-HAL-040 Stage 5: On growth, the old texture is scheduled for destruction
+    /// and the new texture is registered in the arena.
+    fn grow(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        arena: &mut GpuResourceArena,
+        epoch: FrameEpoch,
+    ) -> bool {
         let new_width = (self.width * 2).min(Self::MAX_SIZE);
         let new_height = (self.height * 2).min(Self::MAX_SIZE);
 
@@ -517,8 +549,16 @@ impl GlyphAtlas {
             new_height
         );
 
+        // RFC-HAL-040 Stage 5: Schedule destruction of old texture metadata.
+        // The actual GPU texture will be dropped when self.texture is replaced,
+        // but the metadata destruction is deferred until the epoch matures.
+        arena.schedule_destroy(self.texture_id);
+
         // Create new texture
         let (new_texture, new_view) = Self::create_texture(device, new_width, new_height);
+
+        // RFC-HAL-040 Stage 5: Register new texture in arena
+        let new_texture_id = arena.register(GpuResourceKind::Texture, epoch);
 
         // Create new CPU buffer
         let mut new_cpu_data = vec![0u8; (new_width * new_height) as usize];
@@ -596,6 +636,7 @@ impl GlyphAtlas {
         // Update state
         self.texture = new_texture;
         self.view = new_view;
+        self.texture_id = new_texture_id;
         self.width = new_width;
         self.height = new_height;
         self.cpu_data = new_cpu_data;
