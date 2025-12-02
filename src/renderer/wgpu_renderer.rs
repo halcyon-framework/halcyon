@@ -17,7 +17,7 @@ use crate::platform::native_font_backend_glyphon::GlyphonBackend;
 use crate::renderer::FrameEpoch;
 use crate::renderer::batcher::{Batcher, FrameBatches, PipelineId, PrimitiveData};
 use crate::renderer::glyph_atlas::GlyphAtlas;
-use crate::renderer::gpu_arena::GpuResourceArena;
+use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId};
 use crate::renderer::path_renderer::PathRenderer;
 use crate::renderer::pipelines::path_pipeline::PathVertex;
 use crate::renderer::staging_pool::StagingBufferPool;
@@ -210,6 +210,16 @@ pub struct WgpuRenderer {
     // RFC-HAL-040 Stage 4: Staging buffer pool for CPU→GPU uploads.
     // Reuses buffers across frames instead of allocating new ones each time.
     staging_pool: StagingBufferPool,
+
+    // RFC-HAL-040 Stage 7: Pipeline & BindGroup revalidation tracking.
+    // Incremented when any event occurs that may invalidate pipelines/bind groups.
+    pipeline_generation: u64,
+    // The generation at which pipelines were last validated/rebuilt.
+    last_validated_pipeline_generation: u64,
+    // Track atlas texture ID to detect when it changes (growth).
+    last_atlas_texture_id: GpuResourceId,
+    // Track surface format to detect when it changes (reconfigure).
+    last_surface_format: wgpu::TextureFormat,
 }
 
 impl WgpuRenderer {
@@ -289,6 +299,8 @@ impl WgpuRenderer {
         // RFC-HAL-029: Create glyph atlas and text pipeline
         // RFC-HAL-040 Stage 5: Pass arena/epoch for texture registration
         let glyph_atlas = GlyphAtlas::new(&device, 1024, 1024, &mut gpu_arena, frame_epoch);
+        // RFC-HAL-040 Stage 7: Capture texture ID before moving glyph_atlas
+        let initial_atlas_texture_id = glyph_atlas.texture_id;
         let (text_pipeline, text_bind_group_layout) =
             Self::create_text_pipeline(&device, surface_format);
         let text_bind_group =
@@ -399,6 +411,11 @@ impl WgpuRenderer {
             gpu_arena,
             // RFC-HAL-040 Stage 4: Initialize empty staging buffer pool
             staging_pool: StagingBufferPool::new(),
+            // RFC-HAL-040 Stage 7: Pipeline revalidation tracking
+            pipeline_generation: 0,
+            last_validated_pipeline_generation: 0,
+            last_atlas_texture_id: initial_atlas_texture_id,
+            last_surface_format: surface_format,
         }
     }
 
@@ -667,8 +684,50 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     /// - `new()` after initial surface_config is set
     /// - `resize()` after updating surface_config dimensions
     /// - `render()` on SurfaceError::Lost or SurfaceError::Outdated
-    fn reconfigure_surface(&self) {
+    ///
+    /// RFC-HAL-040 Stage 7: Increments pipeline_generation to trigger revalidation.
+    fn reconfigure_surface(&mut self) {
         self.surface.configure(&self.device, &self.surface_config);
+        // RFC-HAL-040 Stage 7: Surface reconfigure may change format, invalidate pipelines
+        self.pipeline_generation += 1;
+    }
+
+    /// RFC-HAL-040 Stage 7: Central pipeline/bind group validation.
+    ///
+    /// Checks if any GPU resource has changed in a way that requires pipeline
+    /// or bind group rebuilding. If `pipeline_generation` has advanced since
+    /// last validation, rebuilds all affected resources.
+    ///
+    /// This method is:
+    /// - **Always cheap**: returns immediately if nothing changed
+    /// - **Always correct**: rebuilds everything needed
+    /// - **Idempotent**: safe to call multiple times
+    ///
+    /// Called once per frame at the start of `render()`, before encoding passes.
+    fn validate_pipelines(&mut self) {
+        if self.last_validated_pipeline_generation == self.pipeline_generation {
+            return; // Everything up to date
+        }
+
+        // Rebuild rect pipeline with current surface format
+        self.rect_pipeline = Self::create_rect_pipeline(&self.device, self.surface_config.format);
+
+        // Rebuild text pipeline with current surface format
+        let (text_pipeline, text_bind_group_layout) =
+            Self::create_text_pipeline(&self.device, self.surface_config.format);
+        self.text_pipeline = text_pipeline;
+        self.text_bind_group_layout = text_bind_group_layout;
+
+        // Rebuild atlas bind group with current atlas texture view
+        self.text_bind_group = Self::create_text_bind_group(
+            &self.device,
+            &self.text_bind_group_layout,
+            &self.glyph_atlas,
+        );
+
+        // Update tracking
+        self.last_surface_format = self.surface_config.format;
+        self.last_validated_pipeline_generation = self.pipeline_generation;
     }
 
     /// Set window focus state. When unfocused, render() returns early to avoid
@@ -713,6 +772,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 return Err(e);
             }
         };
+
+        // RFC-HAL-040 Stage 7: Validate pipelines before encoding passes.
+        // This rebuilds pipelines/bind groups if surface format or atlas changed.
+        self.validate_pipelines();
+
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -1332,6 +1396,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                                 &mut self.gpu_arena,
                                 epoch,
                             ) {
+                                // RFC-HAL-040 Stage 7: Detect atlas texture change and invalidate
+                                if self.glyph_atlas.texture_id != self.last_atlas_texture_id {
+                                    self.pipeline_generation += 1;
+                                    self.last_atlas_texture_id = self.glyph_atlas.texture_id;
+                                }
                                 // Recreate bind group since atlas texture may have changed
                                 self.text_bind_group = Self::create_text_bind_group(
                                     &self.device,
