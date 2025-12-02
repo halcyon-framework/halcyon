@@ -825,6 +825,22 @@ impl<'a> ScreenCtx<'a> {
     pub fn nav_close_all_modals(&mut self) {
         self.app.queue_nav(NavCommand::CloseAllModals);
     }
+
+    /// RFC-HAL-018 Stage 12: Request a rebuild of the current screen.
+    ///
+    /// Call this from handle_input when screen state changes require a rebuild.
+    /// The rebuild will happen on the next frame in rebuild_active_view.
+    pub fn request_screen_rebuild(&mut self) {
+        self.screens.mark_top_rebuild();
+    }
+
+    /// RFC-HAL-018 Stage 12: Request a rebuild of the top modal.
+    ///
+    /// Call this from handle_input when modal state changes require a rebuild.
+    /// The rebuild will happen on the next frame in rebuild_active_view.
+    pub fn request_modal_rebuild(&mut self) {
+        self.modals.mark_top_rebuild();
+    }
 }
 
 /// RFC-HAL-018 Stage 4: Build-time context for Screen::build().
@@ -915,6 +931,45 @@ pub trait Screen {
     fn covers_point(&self, _logical_pos: Point) -> bool {
         true
     }
+
+    /// RFC-HAL-018 Stage 12: Mark this screen for rebuild.
+    ///
+    /// Called when screen state changes require a rebuild. Override to track
+    /// internal state for incremental rebuild behavior.
+    fn mark_rebuild(&mut self) {}
+
+    /// RFC-HAL-018 Stage 12: Check and consume the rebuild flag.
+    ///
+    /// Default returns true (always rebuild). Screens that want incremental
+    /// behavior should override to track and return their internal needs_rebuild state.
+    fn take_rebuild_flag(&mut self) -> bool {
+        true
+    }
+}
+
+/// RFC-HAL-018 Stage 12: Wrapper for screens/modals with rebuild tracking.
+///
+/// Each entry tracks whether the screen needs to be rebuilt on the next frame.
+/// This enables incremental rebuilds: only screens that changed are rebuilt.
+pub(crate) struct ScreenEntry {
+    screen: Box<dyn Screen>,
+    needs_rebuild: bool,
+    /// The NodeId of this screen's mounted root widget (if any).
+    /// Used for per-screen conditional rebuild: we remove only this node
+    /// when rebuilding, not all children of ScreenHost.
+    mounted_node: Option<NodeId>,
+}
+
+impl ScreenEntry {
+    fn new(screen: Box<dyn Screen>) -> Self {
+        Self {
+            screen,
+            // New screens always need initial build
+            needs_rebuild: true,
+            // No mounted widget yet
+            mounted_node: None,
+        }
+    }
 }
 
 /// RFC-HAL-018: Stack of screens for navigation.
@@ -922,7 +977,7 @@ pub trait Screen {
 /// Represents the primary "where am I" navigation stack: dashboards,
 /// detail views, etc.
 pub struct ScreenStack {
-    stack: Vec<Box<dyn Screen>>,
+    stack: Vec<ScreenEntry>,
 }
 
 impl ScreenStack {
@@ -940,23 +995,23 @@ impl ScreenStack {
 
     /// Get mutable reference to the current (top) screen.
     pub fn current_mut(&mut self) -> Option<&mut Box<dyn Screen>> {
-        self.stack.last_mut()
+        self.stack.last_mut().map(|e| &mut e.screen)
     }
 
     /// Push a new screen onto the stack.
     pub fn push(&mut self, screen: Box<dyn Screen>) {
-        self.stack.push(screen);
+        self.stack.push(ScreenEntry::new(screen));
     }
 
     /// Pop the top screen from the stack.
     pub fn pop(&mut self) -> Option<Box<dyn Screen>> {
-        self.stack.pop()
+        self.stack.pop().map(|e| e.screen)
     }
 
     /// Replace the top screen with a new one.
     pub fn replace(&mut self, screen: Box<dyn Screen>) -> Option<Box<dyn Screen>> {
-        let old = self.stack.pop();
-        self.stack.push(screen);
+        let old = self.stack.pop().map(|e| e.screen);
+        self.stack.push(ScreenEntry::new(screen));
         old
     }
 
@@ -964,9 +1019,32 @@ impl ScreenStack {
     ///
     /// Stage 6: Returns screens so AppRoot can call on_leave on each.
     pub fn drain_reverse(&mut self) -> Vec<Box<dyn Screen>> {
-        let mut result: Vec<_> = self.stack.drain(..).collect();
+        let mut result: Vec<_> = self.stack.drain(..).map(|e| e.screen).collect();
         result.reverse();
         result
+    }
+
+    /// RFC-HAL-018 Stage 12: Mark the top screen for rebuild.
+    ///
+    /// Called when screen state changes require a rebuild.
+    pub fn mark_top_rebuild(&mut self) {
+        if let Some(entry) = self.stack.last_mut() {
+            entry.needs_rebuild = true;
+        }
+    }
+
+    /// RFC-HAL-018 Stage 12: Pop the top entry (screen + rebuild flag).
+    ///
+    /// Used by rebuild_active_view for conditional rebuild logic.
+    pub(crate) fn pop_entry(&mut self) -> Option<ScreenEntry> {
+        self.stack.pop()
+    }
+
+    /// RFC-HAL-018 Stage 12: Push an entry back (screen + rebuild flag).
+    ///
+    /// Used by rebuild_active_view after building.
+    pub(crate) fn push_entry(&mut self, entry: ScreenEntry) {
+        self.stack.push(entry);
     }
 }
 
@@ -981,7 +1059,7 @@ impl Default for ScreenStack {
 /// Stage 1 models modals as screens layered above the active screen,
 /// which matches the conceptual RFC design.
 pub struct ModalStack {
-    stack: Vec<Box<dyn Screen>>,
+    stack: Vec<ScreenEntry>,
 }
 
 impl ModalStack {
@@ -999,28 +1077,35 @@ impl ModalStack {
 
     /// Get mutable reference to the top modal.
     pub fn top_mut(&mut self) -> Option<&mut Box<dyn Screen>> {
-        self.stack.last_mut()
+        self.stack.last_mut().map(|e| &mut e.screen)
     }
 
     /// Open a new modal on top of the stack (raw, no lifecycle).
     ///
     /// Note: AppRoot::open_modal wraps this with lifecycle calls.
     pub fn open(&mut self, modal: Box<dyn Screen>) {
-        self.stack.push(modal);
+        self.stack.push(ScreenEntry::new(modal));
     }
 
-    /// Stage 7: Re-add a modal without lifecycle (for pop-modify-push pattern).
+    /// Stage 7: Re-add a modal entry without lifecycle (for pop-modify-push pattern).
     ///
     /// Used internally when temporarily removing a modal to call methods on it
     /// without borrow conflicts, then putting it back.
-    pub(crate) fn open_raw(&mut self, modal: Box<dyn Screen>) {
-        self.stack.push(modal);
+    pub(crate) fn open_entry(&mut self, entry: ScreenEntry) {
+        self.stack.push(entry);
     }
 
     /// Close the top modal. Returns the closed modal if any.
     ///
     /// Stage 6: Returns the modal so AppRoot can call on_leave.
     pub fn close_top(&mut self) -> Option<Box<dyn Screen>> {
+        self.stack.pop().map(|e| e.screen)
+    }
+
+    /// RFC-HAL-018 Stage 12: Pop the top entry (modal + rebuild flag).
+    ///
+    /// Used by rebuild_active_view for conditional rebuild logic.
+    pub(crate) fn pop_entry(&mut self) -> Option<ScreenEntry> {
         self.stack.pop()
     }
 
@@ -1028,7 +1113,7 @@ impl ModalStack {
     ///
     /// Stage 6: Returns modals so AppRoot can call on_leave on each.
     pub fn drain_reverse(&mut self) -> Vec<Box<dyn Screen>> {
-        let mut result: Vec<_> = self.stack.drain(..).collect();
+        let mut result: Vec<_> = self.stack.drain(..).map(|e| e.screen).collect();
         result.reverse();
         result
     }
@@ -1037,7 +1122,25 @@ impl ModalStack {
     ///
     /// Stage 4: Used by AppRoot::rebuild_active_view to call build() on each modal.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Box<dyn Screen>> {
-        self.stack.iter_mut()
+        self.stack.iter_mut().map(|e| &mut e.screen)
+    }
+
+    /// RFC-HAL-018 Stage 12: Mark the top modal for rebuild.
+    ///
+    /// Called when modal state changes require a rebuild.
+    pub fn mark_top_rebuild(&mut self) {
+        if let Some(entry) = self.stack.last_mut() {
+            entry.needs_rebuild = true;
+        }
+    }
+
+    /// RFC-HAL-018 Stage 12: Drain all entries, returning them in reverse order.
+    ///
+    /// Used by close_all_modals to get mounted_nodes for cleanup.
+    pub(crate) fn drain_entries_reverse(&mut self) -> Vec<ScreenEntry> {
+        let mut result: Vec<_> = self.stack.drain(..).collect();
+        result.reverse();
+        result
     }
 }
 
@@ -1139,6 +1242,14 @@ pub struct AppRoot {
     pub modals: ModalStack,
     pub shortcuts: GlobalShortcuts,
     root_node: NodeId,
+    /// RFC-HAL-018 Stage 12: The currently mounted base screen widget.
+    /// Only ONE base screen widget should be in the tree at a time.
+    /// When the screen stack changes (push/pop/replace), this is updated.
+    base_screen_node: Option<NodeId>,
+    /// RFC-HAL-018 Stage 12: Nodes pending removal from tree.
+    /// When modals are closed, their mounted_nodes are queued here.
+    /// rebuild_active_view processes these before building.
+    pending_removals: Vec<NodeId>,
 }
 
 impl AppRoot {
@@ -1150,6 +1261,8 @@ impl AppRoot {
             modals: ModalStack::new(),
             shortcuts: GlobalShortcuts::new(),
             root_node,
+            base_screen_node: None,
+            pending_removals: Vec::new(),
         }
     }
 
@@ -1210,6 +1323,7 @@ impl AppRoot {
     /// Pop the top screen from the stack.
     ///
     /// Stage 6: Calls on_leave on popped screen, then on_enter on new top (if any).
+    /// Stage 12: Marks the new top for rebuild (so it will mount its widget).
     pub fn pop_screen(&mut self) -> Option<Box<dyn Screen>> {
         // 1. Pop and call on_leave
         let mut popped = self.screens.pop()?;
@@ -1235,6 +1349,10 @@ impl AppRoot {
             // Put it back
             self.screens.push(new_top);
         }
+
+        // Stage 12: Mark the new top for rebuild
+        // When a screen is popped, the screen underneath needs to rebuild its widget
+        self.screens.mark_top_rebuild();
 
         Some(popped)
     }
@@ -1317,14 +1435,21 @@ impl AppRoot {
     /// Close the top modal.
     ///
     /// Stage 6: Calls on_leave on the closed modal. Returns true if a modal was closed.
+    /// Stage 12: Queues the modal's mounted widget for removal.
     pub fn close_modal(&mut self) -> bool {
-        if let Some(mut modal) = self.modals.close_top() {
+        // Stage 12: Use pop_entry to get mounted_node for cleanup
+        if let Some(mut entry) = self.modals.pop_entry() {
+            // Queue mounted widget for removal
+            if let Some(node) = entry.mounted_node {
+                self.pending_removals.push(node);
+            }
+
             let mut ctx = ScreenCtx {
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
             };
-            modal.on_leave(&mut ctx);
+            entry.screen.on_leave(&mut ctx);
             true
         } else {
             false
@@ -1334,14 +1459,21 @@ impl AppRoot {
     /// Close all modals.
     ///
     /// Stage 6: Calls on_leave on each modal in reverse order (top-to-bottom).
+    /// Stage 12: Queues all modal mounted widgets for removal.
     pub fn close_all_modals(&mut self) {
-        for mut modal in self.modals.drain_reverse() {
+        // Stage 12: Use drain_entries_reverse to get mounted_nodes
+        for mut entry in self.modals.drain_entries_reverse() {
+            // Queue mounted widget for removal
+            if let Some(node) = entry.mounted_node {
+                self.pending_removals.push(node);
+            }
+
             let mut ctx = ScreenCtx {
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
             };
-            modal.on_leave(&mut ctx);
+            entry.screen.on_leave(&mut ctx);
         }
     }
 
@@ -1368,87 +1500,107 @@ impl AppRoot {
         }
     }
 
-    /// RFC-HAL-018 Stage 4: Rebuild the subtree under `root_node` to reflect
+    /// RFC-HAL-018 Stage 4/10/12: Rebuild the subtree under `root_node` to reflect
     /// the current base screen + modals.
     ///
     /// Model A1: stateless host, screens own their internal widget state.
     /// This is called once per frame BEFORE layout/paint.
-    ///
-    /// # Stage 4 Behavior (safe no-op)
-    ///
-    /// Stage 4 establishes the API surface but does NOT yet mount screen widgets
-    /// into the WidgetTree. This keeps existing UI (which doesn't use real screens)
-    /// working exactly as before.
-    ///
-    /// When screens/modals are empty: returns immediately, no tree changes.
-    /// When screens/modals exist: calls build() to validate the API, but does
-    /// mounts the returned widgets under root_node (ScreenHost).
     ///
     /// # Important
     /// - ScreenFrameCtx borrows AppContext + tree, NOT screens/modals
     /// - Navigation must NOT happen inside Screen::build()
     /// - Screen::build() should use ctx.mount_child() to add widgets to tree
     ///
-    /// # Stage 10 behavior
-    /// - Clears all children of root_node (ScreenHost) each frame
-    /// - Calls Screen::build() for base screen, which mounts child[0]
-    /// - Calls Screen::build() for each modal (bottom-to-top), mounting child[1..N]
-    /// - Order: base screen first, then modals in stack order
+    /// # Stage 12 behavior (incremental rebuild)
+    /// - Only rebuilds screens/modals that have needs_rebuild = true
+    /// - Base screen widget tracked in AppRoot::base_screen_node
+    /// - Modal widgets tracked per-entry in ScreenEntry::mounted_node
+    /// - When rebuilding, removes only that screen's subtree (not all children)
+    /// - Skips build entirely for screens that don't need rebuild
+    /// - Order: base screen first, then modals in stack order (bottom-to-top)
     pub fn rebuild_active_view(&mut self, tree: &mut WidgetTree) {
+        // Stage 12: Process pending widget removals first.
+        // These are from modals that were closed since the last frame.
+        for node in self.pending_removals.drain(..) {
+            tree.remove_node(node);
+        }
+
         // Early return: if no screens and no modals, nothing to rebuild.
-        // This preserves the existing legacy UI built by the builder closure.
         if self.screens.is_empty() && self.modals.is_empty() {
             return;
         }
 
-        // Stage 10: Clear all children of ScreenHost before rebuilding.
-        // This ensures we don't have stale widget nodes from previous frames.
-        tree.clear_children(self.root_node);
+        // Stage 12: Build base screen conditionally.
+        // Use pop_entry to get the entry with rebuild flag, not just the screen.
+        if let Some(mut entry) = self.screens.pop_entry() {
+            if entry.needs_rebuild {
+                // Remove old base screen widget if any (tracked in AppRoot)
+                if let Some(old_node) = self.base_screen_node.take() {
+                    tree.remove_node(old_node);
+                }
 
-        // Stage 10: Build + mount base screen (if any).
-        // Use pop-modify-push pattern to avoid simultaneous borrows of
-        // self.context, self.screens, and tree.
-        if let Some(mut screen) = self.screens.pop() {
-            {
+                // Build and mount new widget
                 let mut frame_ctx = ScreenFrameCtx {
                     app: &mut self.context,
                     tree,
                     parent_node: self.root_node,
                 };
-                // Screen::build() should call ctx.mount_child() to add widgets
-                let _root_widget = screen.build(&mut frame_ctx);
+                let _root_widget = entry.screen.build(&mut frame_ctx);
+
+                // Store the mounted node in AppRoot (not in entry)
+                // The base screen widget is the first child after modals
+                let children = tree.children(self.root_node);
+                self.base_screen_node = children.first().copied();
+
+                // Reset rebuild flag
+                entry.needs_rebuild = false;
             }
-            // Put screen back
-            self.screens.push(screen);
+            // Put entry back
+            self.screens.push_entry(entry);
         }
 
-        // Stage 10: Build + mount modals (bottom-to-top order).
-        // Pop all modals, build each one, push them all back.
+        // Stage 12: Build modals conditionally (bottom-to-top order).
+        // Pop all entries, conditionally build each one, push them all back.
         let modal_count = self.modals.len();
         if modal_count > 0 {
-            // Collect all modals (close_top returns top first, so we get reverse order)
-            let mut temp_modals: Vec<Box<dyn Screen>> = Vec::with_capacity(modal_count);
+            // Collect all modal entries (pop_entry returns top first)
+            let mut temp_entries: Vec<ScreenEntry> = Vec::with_capacity(modal_count);
             for _ in 0..modal_count {
-                if let Some(m) = self.modals.close_top() {
-                    temp_modals.push(m);
+                if let Some(entry) = self.modals.pop_entry() {
+                    temp_entries.push(entry);
                 }
             }
-            // temp_modals is now top-to-bottom; reverse to get bottom-to-top
-            temp_modals.reverse();
+            // temp_entries is now top-to-bottom; reverse to get bottom-to-top
+            temp_entries.reverse();
 
-            // Build each modal in bottom-to-top order
-            for modal in temp_modals.iter_mut() {
-                let mut frame_ctx = ScreenFrameCtx {
-                    app: &mut self.context,
-                    tree,
-                    parent_node: self.root_node,
-                };
-                let _modal_widget = modal.build(&mut frame_ctx);
+            // Build each modal in bottom-to-top order (only if needs_rebuild)
+            for entry in temp_entries.iter_mut() {
+                if entry.needs_rebuild {
+                    // Remove old mounted widget if any
+                    if let Some(old_node) = entry.mounted_node.take() {
+                        tree.remove_node(old_node);
+                    }
+
+                    // Build and mount new widget
+                    let mut frame_ctx = ScreenFrameCtx {
+                        app: &mut self.context,
+                        tree,
+                        parent_node: self.root_node,
+                    };
+                    let _modal_widget = entry.screen.build(&mut frame_ctx);
+
+                    // Store the mounted node (last child of root_node after build)
+                    let children = tree.children(self.root_node);
+                    entry.mounted_node = children.last().copied();
+
+                    // Reset rebuild flag
+                    entry.needs_rebuild = false;
+                }
             }
 
-            // Push all modals back in order (bottom-to-top)
-            for m in temp_modals {
-                self.modals.open_raw(m);
+            // Push all entries back in order (bottom-to-top)
+            for entry in temp_entries {
+                self.modals.open_entry(entry);
             }
         }
     }
@@ -1525,17 +1677,18 @@ impl AppRoot {
 
         // 1. Top modal gets first crack (if any)
         //    Use pop-modify-push pattern to avoid borrow conflicts
-        if let Some(mut modal) = self.modals.close_top() {
+        //    Stage 12: Use pop_entry/open_entry to preserve mounted_node
+        if let Some(mut entry) = self.modals.pop_entry() {
             let handled = {
                 let mut ctx = ScreenCtx {
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
                 };
-                modal.handle_input(event, &mut ctx)
+                entry.screen.handle_input(event, &mut ctx)
             };
             // Put it back
-            self.modals.open_raw(modal);
+            self.modals.open_entry(entry);
 
             if handled {
                 return true;
@@ -1543,17 +1696,18 @@ impl AppRoot {
         }
 
         // 2. Base screen gets next shot (if any)
-        if let Some(mut screen) = self.screens.pop() {
+        //    Stage 12: Use pop_entry/push_entry to preserve rebuild flag
+        if let Some(mut entry) = self.screens.pop_entry() {
             let handled = {
                 let mut ctx = ScreenCtx {
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
                 };
-                screen.handle_input(event, &mut ctx)
+                entry.screen.handle_input(event, &mut ctx)
             };
             // Put it back
-            self.screens.push(screen);
+            self.screens.push_entry(entry);
 
             if handled {
                 return true;
@@ -1585,9 +1739,10 @@ impl AppRoot {
 
             if let Some(pos) = pointer_pos {
                 // Pop modal to check covers_point, then put it back
-                if let Some(modal) = self.modals.close_top() {
-                    let covers = modal.covers_point(pos);
-                    self.modals.open_raw(modal);
+                // Stage 12: Use pop_entry/open_entry to preserve mounted_node
+                if let Some(entry) = self.modals.pop_entry() {
+                    let covers = entry.screen.covers_point(pos);
+                    self.modals.open_entry(entry);
 
                     if !covers {
                         // Modal doesn't cover this point → consume event
