@@ -893,9 +893,13 @@ impl<'a> ScreenFrameCtx<'a> {
 /// Stage 4: `build()` uses `ScreenFrameCtx` (build-time only, no navigation).
 /// Lifecycle methods (`on_enter`, `on_leave`, `handle_app_event`) use full `ScreenCtx`.
 ///
-/// # Incremental Rebuild Pattern (Stage 12B)
+/// # Incremental Rebuild Pattern (Stage 12B/15)
 ///
-/// By default, screens rebuild every frame (`take_rebuild_flag()` returns true).
+/// The engine rebuilds a screen when **either**:
+/// - The stack entry's `needs_rebuild` flag is set (via `ScreenCtx::invalidate()`), **or**
+/// - `screen.take_rebuild_flag()` returns true.
+///
+/// By default, `take_rebuild_flag()` returns true (always rebuild).
 /// For screens that want incremental rebuild behavior, implement the pattern:
 ///
 /// ```ignore
@@ -1093,12 +1097,14 @@ impl ScreenStack {
         result
     }
 
-    /// RFC-HAL-018 Stage 12: Mark the top screen for rebuild.
+    /// RFC-HAL-018 Stage 12/15: Mark the top screen for rebuild.
     ///
     /// Called when screen state changes require a rebuild.
+    /// Stage 15: Also calls screen.mark_rebuild() to sync internal flag.
     pub fn mark_top_rebuild(&mut self) {
         if let Some(entry) = self.stack.last_mut() {
             entry.needs_rebuild = true;
+            entry.screen.mark_rebuild();
         }
     }
 
@@ -1194,12 +1200,14 @@ impl ModalStack {
         self.stack.iter_mut().map(|e| &mut e.screen)
     }
 
-    /// RFC-HAL-018 Stage 12: Mark the top modal for rebuild.
+    /// RFC-HAL-018 Stage 12/15: Mark the top modal for rebuild.
     ///
     /// Called when modal state changes require a rebuild.
+    /// Stage 15: Also calls screen.mark_rebuild() to sync internal flag.
     pub fn mark_top_rebuild(&mut self) {
         if let Some(entry) = self.stack.last_mut() {
             entry.needs_rebuild = true;
+            entry.screen.mark_rebuild();
         }
     }
 
@@ -1599,10 +1607,17 @@ impl AppRoot {
             return;
         }
 
-        // Stage 12: Build base screen conditionally.
+        // Stage 12/15: Build base screen conditionally.
         // Use pop_entry to get the entry with rebuild flag, not just the screen.
+        // Stage 15: OR entry.needs_rebuild with screen.take_rebuild_flag() so screens
+        // can trigger rebuild purely via their internal flag.
         if let Some(mut entry) = self.screens.pop_entry() {
-            if entry.needs_rebuild {
+            let mut needs = entry.needs_rebuild;
+            if !needs {
+                needs = entry.screen.take_rebuild_flag();
+            }
+
+            if needs {
                 #[cfg(debug_assertions)]
                 tracing::debug!("rebuild_active_view: base screen REBUILDING");
 
@@ -1649,8 +1664,14 @@ impl AppRoot {
             temp_entries.reverse();
 
             // Build each modal in bottom-to-top order (only if needs_rebuild)
+            // Stage 15: OR entry.needs_rebuild with screen.take_rebuild_flag()
             for (idx, entry) in temp_entries.iter_mut().enumerate() {
-                if entry.needs_rebuild {
+                let mut needs = entry.needs_rebuild;
+                if !needs {
+                    needs = entry.screen.take_rebuild_flag();
+                }
+
+                if needs {
                     #[cfg(debug_assertions)]
                     tracing::debug!("rebuild_active_view: modal[{}] REBUILDING", idx);
 
