@@ -629,11 +629,15 @@ pub fn run_ui_loop<F>(
         // 5. Process input fusion (momentum, flush coalesced events)
         input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
 
-        // 6. Route fused events through AppRoot (global shortcuts) then widgets
+        // 6. Route fused events through AppRoot then widgets
+        //    Stage 7: Modal-first routing order:
+        //    1. Top modal (handle_input)
+        //    2. Base screen (handle_input)
+        //    3. AppRoot (global shortcuts, ESC)
+        //    4. Widget tree
         for event in fused_events.drain(..) {
-            // Stage 2: AppRoot gets first shot (global shortcuts etc.)
-            if app_root.handle_fused_input_pre(&event) {
-                // Event fully handled at app level – do not send to widgets
+            if app_root.handle_fused_input_modal_first(&event, &mut widget_tree) {
+                // Event fully handled at app/screen level – do not send to widgets
                 continue;
             }
 
@@ -756,6 +760,20 @@ pub trait Screen {
 
     /// Handle application-level events not routed through the widget tree.
     fn handle_app_event(&mut self, _event: &AppEvent, _ctx: &mut ScreenCtx<'_>) {}
+
+    /// RFC-HAL-018 Stage 7: Handle fused input events before widget tree routing.
+    ///
+    /// Called on modals (top-first) and base screen before global shortcuts.
+    /// Return true if the event was fully consumed and should not propagate.
+    ///
+    /// Navigation via ctx is allowed here (unlike build()).
+    fn handle_input(
+        &mut self,
+        _event: &crate::core::event::FusedInputEvent,
+        _ctx: &mut ScreenCtx<'_>,
+    ) -> bool {
+        false
+    }
 }
 
 /// RFC-HAL-018: Stack of screens for navigation.
@@ -843,8 +861,18 @@ impl ModalStack {
         self.stack.last_mut()
     }
 
-    /// Open a new modal on top of the stack.
+    /// Open a new modal on top of the stack (raw, no lifecycle).
+    ///
+    /// Note: AppRoot::open_modal wraps this with lifecycle calls.
     pub fn open(&mut self, modal: Box<dyn Screen>) {
+        self.stack.push(modal);
+    }
+
+    /// Stage 7: Re-add a modal without lifecycle (for pop-modify-push pattern).
+    ///
+    /// Used internally when temporarily removing a modal to call methods on it
+    /// without borrow conflicts, then putting it back.
+    pub(crate) fn open_raw(&mut self, modal: Box<dyn Screen>) {
         self.stack.push(modal);
     }
 
@@ -1262,7 +1290,7 @@ impl AppRoot {
         self.shortcuts.bind(shortcut, handler);
     }
 
-    /// RFC-HAL-018 Stage 2+5: High-level input routing entrypoint.
+    /// RFC-HAL-018 Stage 2+5: High-level input routing (shortcuts + ESC).
     ///
     /// Returns true if the event was fully handled at the app layer and
     /// should NOT be routed further into the widget tree.
@@ -1270,8 +1298,10 @@ impl AppRoot {
     /// Routing order:
     /// 1. Global shortcuts (Stage 2)
     /// 2. ESC closes top modal if any exist (Stage 5)
-    /// 3. Otherwise, event falls through to widget tree
-    pub fn handle_fused_input_pre(&mut self, event: &crate::core::event::FusedInputEvent) -> bool {
+    /// 3. Otherwise, event falls through
+    ///
+    /// Note: Stage 7 introduces handle_fused_input_modal_first which wraps this.
+    fn handle_fused_input_pre(&mut self, event: &crate::core::event::FusedInputEvent) -> bool {
         use crate::core::event::{FusedInputEvent, KeyCode};
 
         // Only handle KeyDown events at app level
@@ -1294,12 +1324,74 @@ impl AppRoot {
 
             // 2. Stage 5: ESC closes top modal (if any)
             if *key_code == KeyCode::Escape && !self.modals.is_empty() {
-                self.modals.close_top();
+                self.close_modal();
                 return true;
             }
         }
 
         // Not handled at app level
+        false
+    }
+
+    /// RFC-HAL-018 Stage 7: Modal-priority input routing.
+    ///
+    /// Returns true if the event was fully handled and should NOT be routed
+    /// to the widget tree.
+    ///
+    /// Routing order:
+    /// 1. Top modal (if any) via Screen::handle_input
+    /// 2. Base screen (if any) via Screen::handle_input
+    /// 3. AppRoot (global shortcuts + ESC)
+    /// 4. Otherwise falls through to widget tree
+    #[allow(unused_variables)] // tree reserved for future use
+    pub fn handle_fused_input_modal_first(
+        &mut self,
+        event: &crate::core::event::FusedInputEvent,
+        tree: &mut WidgetTree,
+    ) -> bool {
+        // 1. Top modal gets first crack (if any)
+        //    Use pop-modify-push pattern to avoid borrow conflicts
+        if let Some(mut modal) = self.modals.close_top() {
+            let handled = {
+                let mut ctx = ScreenCtx {
+                    app: &mut self.context,
+                    screens: &mut self.screens,
+                    modals: &mut self.modals,
+                };
+                modal.handle_input(event, &mut ctx)
+            };
+            // Put it back
+            self.modals.open_raw(modal);
+
+            if handled {
+                return true;
+            }
+        }
+
+        // 2. Base screen gets next shot (if any)
+        if let Some(mut screen) = self.screens.pop() {
+            let handled = {
+                let mut ctx = ScreenCtx {
+                    app: &mut self.context,
+                    screens: &mut self.screens,
+                    modals: &mut self.modals,
+                };
+                screen.handle_input(event, &mut ctx)
+            };
+            // Put it back
+            self.screens.push(screen);
+
+            if handled {
+                return true;
+            }
+        }
+
+        // 3. AppRoot-level handling (global shortcuts, ESC)
+        if self.handle_fused_input_pre(event) {
+            return true;
+        }
+
+        // 4. Not handled - falls through to widget tree
         false
     }
 }
