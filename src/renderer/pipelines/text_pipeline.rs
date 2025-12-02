@@ -1,53 +1,9 @@
 //! Text Rendering Pipeline
 //!
 //! Dedicated pipeline for rendering text using glyph atlas textures.
-//! This separates text rendering from generic quad rendering to enable
-//! proper glyph-mask blending and gamma correction.
 
-use bytemuck::{Pod, Zeroable};
+pub use crate::renderer::text_vertex::TextVertex;
 
-/// Vertex for text quad rendering (uses atlas texture)
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Pod, Zeroable)]
-pub struct TextVertex {
-    /// Position in NDC
-    pub position: [f32; 2],
-    /// UV coordinates in atlas space (0..1)
-    pub uv: [f32; 2],
-    /// Color as packed RGBA (r, g, b, a)
-    pub color: [f32; 4],
-}
-
-impl TextVertex {
-    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<TextVertex>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &[
-                wgpu::VertexAttribute {
-                    offset: 0,
-                    shader_location: 0,
-                    format: wgpu::VertexFormat::Float32x2, // position
-                },
-                wgpu::VertexAttribute {
-                    offset: 8,
-                    shader_location: 1,
-                    format: wgpu::VertexFormat::Float32x2, // uv
-                },
-                wgpu::VertexAttribute {
-                    offset: 16,
-                    shader_location: 2,
-                    format: wgpu::VertexFormat::Float32x4, // color
-                },
-            ],
-        }
-    }
-}
-
-/// WGSL shader for text rendering.
-///
-/// Linear pass-through shader that samples the glyph atlas mask (R8)
-/// and outputs color * mask with premultiplied alpha.
 const TEXT_SHADER: &str = r#"
 struct VertexInput {
     @location(0) position: vec2<f32>,
@@ -55,8 +11,8 @@ struct VertexInput {
     @location(2) color: vec4<f32>,
 }
 
-struct VertexOutput {
-    @builtin(position) position: vec4<f32>,
+struct VSOut {
+    @builtin(position) pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
 }
@@ -68,20 +24,18 @@ var atlas_tex: texture_2d<f32>;
 var atlas_sampler: sampler;
 
 @vertex
-fn vs_main(input: VertexInput) -> VertexOutput {
-    var output: VertexOutput;
-    output.position = vec4<f32>(input.position, 0.0, 1.0);
+fn vs_main(input: VertexInput) -> VSOut {
+    var output: VSOut;
+    output.pos = vec4<f32>(input.position, 0.0, 1.0);
     output.uv = input.uv;
     output.color = input.color;
     return output;
 }
 
 @fragment
-fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    // Sample coverage from R channel of grayscale atlas
-    let mask = textureSample(atlas_tex, atlas_sampler, input.uv).r;
-    // Premultiplied alpha output: RGB * mask, A * mask
-    return vec4<f32>(input.color.rgb * mask, input.color.a * mask);
+fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
+    let mask = textureSample(atlas_tex, atlas_sampler, in.uv).r;
+    return vec4(in.color.rgb * mask, in.color.a * mask);
 }
 "#;
 
@@ -92,11 +46,6 @@ pub struct TextPipeline {
 }
 
 /// Create the text rendering pipeline.
-///
-/// The pipeline uses:
-/// - Bind group 0, binding 0: atlas texture (texture_2d<f32>)
-/// - Bind group 0, binding 1: sampler
-/// - Premultiplied alpha blending
 pub fn create_text_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> TextPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("Text Shader"),
