@@ -659,3 +659,313 @@ pub fn run_ui_loop<F>(
         std::thread::yield_now();
     }
 }
+
+// ============================================================================
+// RFC-HAL-018: App Framework - Stage 1
+// Screens, Navigation Stack, Modal Stack, App Context, Global Shortcuts
+// ============================================================================
+
+/// RFC-HAL-018: Application-level events.
+///
+/// Stage 1: only a simple custom marker; extended by later RFCs when
+/// concrete app-level events are introduced.
+#[derive(Debug, Clone)]
+pub enum AppEvent {
+    /// Custom named event for extensibility.
+    Custom(&'static str),
+}
+
+/// RFC-HAL-018: Global application context.
+///
+/// In the full RFC this also holds settings, workspace state, data bus,
+/// trading API, session info, etc. Stage 1 only models `theme` so it can
+/// be wired to existing engine code without pulling in placeholder types.
+pub struct AppContext {
+    pub theme: Theme,
+}
+
+impl AppContext {
+    pub fn new(theme: Theme) -> Self {
+        Self { theme }
+    }
+}
+
+/// RFC-HAL-018: Per-screen context.
+///
+/// Stage 1: gives access to app context, screen stack, and modal stack.
+/// Global shortcuts are *not* exposed through `ScreenCtx` yet to avoid
+/// the self-borrow pattern that made the first attempt unworkable.
+/// Shortcuts are accessed through `AppRoot` directly.
+pub struct ScreenCtx<'a> {
+    pub app: &'a mut AppContext,
+    pub screens: &'a mut ScreenStack,
+    pub modals: &'a mut ModalStack,
+}
+
+/// RFC-HAL-018: A full-screen UI state.
+///
+/// Each screen owns its own widget tree and exposes its root widget via
+/// `build()`. Navigation and app-level logic go through `ScreenCtx`.
+pub trait Screen {
+    /// Build and return the root widget for this screen.
+    ///
+    /// The returned reference must point into widget state owned by the
+    /// screen itself.
+    fn build<'a>(&'a mut self, ctx: &mut ScreenCtx<'a>) -> &'a mut dyn crate::core::widget::Widget;
+
+    /// Called when this screen becomes the active (top) screen.
+    fn on_enter(&mut self, _ctx: &mut ScreenCtx<'_>) {}
+
+    /// Called when this screen is no longer the active screen.
+    fn on_leave(&mut self, _ctx: &mut ScreenCtx<'_>) {}
+
+    /// Handle application-level events not routed through the widget tree.
+    fn handle_app_event(&mut self, _event: &AppEvent, _ctx: &mut ScreenCtx<'_>) {}
+}
+
+/// RFC-HAL-018: Stack of screens for navigation.
+///
+/// Represents the primary "where am I" navigation stack: dashboards,
+/// detail views, etc.
+pub struct ScreenStack {
+    stack: Vec<Box<dyn Screen>>,
+}
+
+impl ScreenStack {
+    pub fn new() -> Self {
+        Self { stack: Vec::new() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.stack.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.stack.len()
+    }
+
+    /// Get mutable reference to the current (top) screen.
+    pub fn current_mut(&mut self) -> Option<&mut Box<dyn Screen>> {
+        self.stack.last_mut()
+    }
+
+    /// Push a new screen onto the stack.
+    pub fn push(&mut self, screen: Box<dyn Screen>) {
+        self.stack.push(screen);
+    }
+
+    /// Pop the top screen from the stack.
+    pub fn pop(&mut self) -> Option<Box<dyn Screen>> {
+        self.stack.pop()
+    }
+
+    /// Replace the top screen with a new one.
+    pub fn replace(&mut self, screen: Box<dyn Screen>) -> Option<Box<dyn Screen>> {
+        let old = self.stack.pop();
+        self.stack.push(screen);
+        old
+    }
+
+    /// Clear all screens.
+    pub fn clear(&mut self) {
+        self.stack.clear();
+    }
+}
+
+impl Default for ScreenStack {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// RFC-HAL-018: Stack of modal overlays.
+///
+/// Stage 1 models modals as screens layered above the active screen,
+/// which matches the conceptual RFC design.
+pub struct ModalStack {
+    stack: Vec<Box<dyn Screen>>,
+}
+
+impl ModalStack {
+    pub fn new() -> Self {
+        Self { stack: Vec::new() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.stack.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.stack.len()
+    }
+
+    /// Get mutable reference to the top modal.
+    pub fn top_mut(&mut self) -> Option<&mut Box<dyn Screen>> {
+        self.stack.last_mut()
+    }
+
+    /// Open a new modal on top of the stack.
+    pub fn open(&mut self, modal: Box<dyn Screen>) {
+        self.stack.push(modal);
+    }
+
+    /// Close the top modal. Returns true if a modal was closed.
+    pub fn close_top(&mut self) -> bool {
+        self.stack.pop().is_some()
+    }
+
+    /// Close all modals.
+    pub fn clear(&mut self) {
+        self.stack.clear();
+    }
+}
+
+impl Default for ModalStack {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// RFC-HAL-018: Keyboard shortcut (key + modifier state).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Shortcut {
+    pub key: crate::core::event::KeyCode,
+    pub modifiers: crate::core::event::Modifiers,
+}
+
+impl Shortcut {
+    pub fn new(key: crate::core::event::KeyCode, modifiers: crate::core::event::Modifiers) -> Self {
+        Self { key, modifiers }
+    }
+
+    /// Convenience: shortcut with no modifiers.
+    pub fn key(key: crate::core::event::KeyCode) -> Self {
+        Self {
+            key,
+            modifiers: crate::core::event::Modifiers::default(),
+        }
+    }
+}
+
+/// RFC-HAL-018: Shortcut handler.
+///
+/// Uses a higher-ranked lifetime so a single handler can operate with any
+/// temporary `ScreenCtx<'_>` constructed by the caller.
+pub type ShortcutHandler = Box<dyn for<'a> Fn(&mut ScreenCtx<'a>) -> bool>;
+
+/// RFC-HAL-018: Global keyboard shortcuts registry.
+///
+/// Stage 1: simple linear scan, no grouping or categories.
+pub struct GlobalShortcuts {
+    bindings: Vec<(Shortcut, ShortcutHandler)>,
+}
+
+impl GlobalShortcuts {
+    pub fn new() -> Self {
+        Self {
+            bindings: Vec::new(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.bindings.is_empty()
+    }
+
+    /// Bind a keyboard shortcut to a handler.
+    ///
+    /// Handler returns true if the shortcut was consumed.
+    pub fn bind<F>(&mut self, shortcut: Shortcut, handler: F)
+    where
+        F: for<'a> Fn(&mut ScreenCtx<'a>) -> bool + 'static,
+    {
+        self.bindings.push((shortcut, Box::new(handler)));
+    }
+
+    /// Try to handle a key event. Returns true if handled.
+    ///
+    /// Note: This is not yet wired into the engine loop; Stage 2 will
+    /// integrate this with `FusedInputEvent` routing.
+    pub fn try_handle(
+        &self,
+        key: crate::core::event::KeyCode,
+        modifiers: crate::core::event::Modifiers,
+        ctx: &mut ScreenCtx<'_>,
+    ) -> bool {
+        for (shortcut, handler) in &self.bindings {
+            if shortcut.key == key && shortcut.modifiers == modifiers {
+                if handler(ctx) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+impl Default for GlobalShortcuts {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// RFC-HAL-018: Application root container.
+///
+/// Owns global context, screen stack, modal stack, and shortcuts.
+/// Stage 1 keeps this as a pure data + API shell; integration with the
+/// engine loop and fused input routing is done in a later step.
+pub struct AppRoot {
+    pub context: AppContext,
+    pub screens: ScreenStack,
+    pub modals: ModalStack,
+    pub shortcuts: GlobalShortcuts,
+}
+
+impl AppRoot {
+    /// Create a new AppRoot with the given context.
+    pub fn new(context: AppContext) -> Self {
+        Self {
+            context,
+            screens: ScreenStack::new(),
+            modals: ModalStack::new(),
+            shortcuts: GlobalShortcuts::new(),
+        }
+    }
+
+    /// Screen stack operations.
+    pub fn push_screen(&mut self, screen: Box<dyn Screen>) {
+        self.screens.push(screen);
+    }
+
+    pub fn pop_screen(&mut self) -> Option<Box<dyn Screen>> {
+        self.screens.pop()
+    }
+
+    pub fn replace_screen(&mut self, screen: Box<dyn Screen>) -> Option<Box<dyn Screen>> {
+        self.screens.replace(screen)
+    }
+
+    pub fn clear_screens(&mut self) {
+        self.screens.clear();
+    }
+
+    /// Modal stack operations.
+    pub fn open_modal(&mut self, modal: Box<dyn Screen>) {
+        self.modals.open(modal);
+    }
+
+    pub fn close_modal(&mut self) -> bool {
+        self.modals.close_top()
+    }
+
+    pub fn close_all_modals(&mut self) {
+        self.modals.clear();
+    }
+
+    /// Bind a global keyboard shortcut on the app root.
+    pub fn bind_shortcut<F>(&mut self, shortcut: Shortcut, handler: F)
+    where
+        F: for<'a> Fn(&mut ScreenCtx<'a>) -> bool + 'static,
+    {
+        self.shortcuts.bind(shortcut, handler);
+    }
+}
