@@ -801,9 +801,13 @@ impl ScreenStack {
         old
     }
 
-    /// Clear all screens.
-    pub fn clear(&mut self) {
-        self.stack.clear();
+    /// Clear all screens, returning them in reverse order (top-to-bottom).
+    ///
+    /// Stage 6: Returns screens so AppRoot can call on_leave on each.
+    pub fn drain_reverse(&mut self) -> Vec<Box<dyn Screen>> {
+        let mut result: Vec<_> = self.stack.drain(..).collect();
+        result.reverse();
+        result
     }
 }
 
@@ -844,14 +848,20 @@ impl ModalStack {
         self.stack.push(modal);
     }
 
-    /// Close the top modal. Returns true if a modal was closed.
-    pub fn close_top(&mut self) -> bool {
-        self.stack.pop().is_some()
+    /// Close the top modal. Returns the closed modal if any.
+    ///
+    /// Stage 6: Returns the modal so AppRoot can call on_leave.
+    pub fn close_top(&mut self) -> Option<Box<dyn Screen>> {
+        self.stack.pop()
     }
 
-    /// Close all modals.
-    pub fn clear(&mut self) {
-        self.stack.clear();
+    /// Close all modals, returning them in reverse order (top-to-bottom).
+    ///
+    /// Stage 6: Returns modals so AppRoot can call on_leave on each.
+    pub fn drain_reverse(&mut self) -> Vec<Box<dyn Screen>> {
+        let mut result: Vec<_> = self.stack.drain(..).collect();
+        result.reverse();
+        result
     }
 
     /// Iterate over all modals mutably (bottom-to-top order).
@@ -988,34 +998,205 @@ impl AppRoot {
         self.root_node
     }
 
-    /// Screen stack operations.
+    // ========================================================================
+    // RFC-HAL-018 Stage 6: Screen Stack Operations (with lifecycle)
+    // ========================================================================
+
+    /// Push a new screen onto the stack.
+    ///
+    /// Stage 6: Calls on_leave on old top (if any), then on_enter on new screen.
     pub fn push_screen(&mut self, screen: Box<dyn Screen>) {
+        // 1. Pop old top temporarily to call on_leave (avoids double borrow)
+        if let Some(mut old_top) = self.screens.pop() {
+            {
+                let mut ctx = ScreenCtx {
+                    app: &mut self.context,
+                    screens: &mut self.screens,
+                    modals: &mut self.modals,
+                };
+                old_top.on_leave(&mut ctx);
+            }
+            // Put it back
+            self.screens.push(old_top);
+        }
+
+        // 2. Push new screen
         self.screens.push(screen);
+
+        // 3. Pop new screen temporarily to call on_enter
+        if let Some(mut new_top) = self.screens.pop() {
+            {
+                let mut ctx = ScreenCtx {
+                    app: &mut self.context,
+                    screens: &mut self.screens,
+                    modals: &mut self.modals,
+                };
+                new_top.on_enter(&mut ctx);
+            }
+            // Put it back
+            self.screens.push(new_top);
+        }
     }
 
+    /// Pop the top screen from the stack.
+    ///
+    /// Stage 6: Calls on_leave on popped screen, then on_enter on new top (if any).
     pub fn pop_screen(&mut self) -> Option<Box<dyn Screen>> {
-        self.screens.pop()
+        // 1. Pop and call on_leave
+        let mut popped = self.screens.pop()?;
+        {
+            let mut ctx = ScreenCtx {
+                app: &mut self.context,
+                screens: &mut self.screens,
+                modals: &mut self.modals,
+            };
+            popped.on_leave(&mut ctx);
+        }
+
+        // 2. Pop new top temporarily to call on_enter (if any)
+        if let Some(mut new_top) = self.screens.pop() {
+            {
+                let mut ctx = ScreenCtx {
+                    app: &mut self.context,
+                    screens: &mut self.screens,
+                    modals: &mut self.modals,
+                };
+                new_top.on_enter(&mut ctx);
+            }
+            // Put it back
+            self.screens.push(new_top);
+        }
+
+        Some(popped)
     }
 
+    /// Replace the top screen with a new one.
+    ///
+    /// Stage 6: Calls on_leave on old screen, then on_enter on new screen.
     pub fn replace_screen(&mut self, screen: Box<dyn Screen>) -> Option<Box<dyn Screen>> {
-        self.screens.replace(screen)
+        // 1. Pop old and call on_leave
+        let old = if let Some(mut old_screen) = self.screens.pop() {
+            {
+                let mut ctx = ScreenCtx {
+                    app: &mut self.context,
+                    screens: &mut self.screens,
+                    modals: &mut self.modals,
+                };
+                old_screen.on_leave(&mut ctx);
+            }
+            Some(old_screen)
+        } else {
+            None
+        };
+
+        // 2. Push new screen
+        self.screens.push(screen);
+
+        // 3. Pop new screen temporarily to call on_enter
+        if let Some(mut new_top) = self.screens.pop() {
+            {
+                let mut ctx = ScreenCtx {
+                    app: &mut self.context,
+                    screens: &mut self.screens,
+                    modals: &mut self.modals,
+                };
+                new_top.on_enter(&mut ctx);
+            }
+            // Put it back
+            self.screens.push(new_top);
+        }
+
+        old
     }
 
+    /// Clear all screens.
+    ///
+    /// Stage 6: Calls on_leave on each screen in reverse order (top-to-bottom).
     pub fn clear_screens(&mut self) {
-        self.screens.clear();
+        for mut screen in self.screens.drain_reverse() {
+            let mut ctx = ScreenCtx {
+                app: &mut self.context,
+                screens: &mut self.screens,
+                modals: &mut self.modals,
+            };
+            screen.on_leave(&mut ctx);
+        }
     }
 
-    /// Modal stack operations.
-    pub fn open_modal(&mut self, modal: Box<dyn Screen>) {
+    // ========================================================================
+    // RFC-HAL-018 Stage 6: Modal Stack Operations (with lifecycle)
+    // ========================================================================
+
+    /// Open a new modal on top of the stack.
+    ///
+    /// Stage 6: Calls on_enter on the new modal.
+    pub fn open_modal(&mut self, mut modal: Box<dyn Screen>) {
+        // 1. Call on_enter before adding to stack
+        {
+            let mut ctx = ScreenCtx {
+                app: &mut self.context,
+                screens: &mut self.screens,
+                modals: &mut self.modals,
+            };
+            modal.on_enter(&mut ctx);
+        }
+
+        // 2. Add to stack
         self.modals.open(modal);
     }
 
+    /// Close the top modal.
+    ///
+    /// Stage 6: Calls on_leave on the closed modal. Returns true if a modal was closed.
     pub fn close_modal(&mut self) -> bool {
-        self.modals.close_top()
+        if let Some(mut modal) = self.modals.close_top() {
+            let mut ctx = ScreenCtx {
+                app: &mut self.context,
+                screens: &mut self.screens,
+                modals: &mut self.modals,
+            };
+            modal.on_leave(&mut ctx);
+            true
+        } else {
+            false
+        }
     }
 
+    /// Close all modals.
+    ///
+    /// Stage 6: Calls on_leave on each modal in reverse order (top-to-bottom).
     pub fn close_all_modals(&mut self) {
-        self.modals.clear();
+        for mut modal in self.modals.drain_reverse() {
+            let mut ctx = ScreenCtx {
+                app: &mut self.context,
+                screens: &mut self.screens,
+                modals: &mut self.modals,
+            };
+            modal.on_leave(&mut ctx);
+        }
+    }
+
+    /// Stage 6: Initialize the first screen's lifecycle.
+    ///
+    /// Call this after pushing the initial screen (via raw ScreenStack::push)
+    /// to fire on_enter exactly once. This should be called before the first frame.
+    ///
+    /// Note: This is for bootstrapping only. Normal screen operations via
+    /// push_screen/pop_screen/replace_screen handle lifecycle automatically.
+    pub fn initialize_screens(&mut self) {
+        // Pop screen temporarily to call on_enter (avoids double borrow)
+        if let Some(mut screen) = self.screens.pop() {
+            {
+                let mut ctx = ScreenCtx {
+                    app: &mut self.context,
+                    screens: &mut self.screens,
+                    modals: &mut self.modals,
+                };
+                screen.on_enter(&mut ctx);
+            }
+            // Put it back
+            self.screens.push(screen);
+        }
     }
 
     /// RFC-HAL-018 Stage 4: Rebuild the subtree under `root_node` to reflect
