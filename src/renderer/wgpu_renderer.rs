@@ -20,6 +20,7 @@ use crate::renderer::glyph_atlas::GlyphAtlas;
 use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId};
 use crate::renderer::path_renderer::PathRenderer;
 use crate::renderer::pipelines::path_pipeline::PathVertex;
+use crate::renderer::pipelines::text_pipeline::{TextPipeline, TextVertex, create_text_pipeline};
 use crate::renderer::staging_pool::StagingBufferPool;
 use crate::utils::math::RectF;
 use bytemuck::{Pod, Zeroable};
@@ -79,46 +80,8 @@ struct ClipRectUniform {
 }
 
 // ============================================================================
-// RFC-HAL-029: Text Vertex for Atlas-Based Rendering
+// RFC-HAL-029: Text Vertex imported from pipelines::text_pipeline
 // ============================================================================
-
-/// Vertex for text quad rendering (uses atlas texture)
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Pod, Zeroable)]
-struct TextVertex {
-    /// Position in NDC
-    position: [f32; 2],
-    /// UV coordinates in atlas space (0..1)
-    uv: [f32; 2],
-    /// Color as packed RGBA (r, g, b, a)
-    color: [f32; 4],
-}
-
-impl TextVertex {
-    fn desc() -> wgpu::VertexBufferLayout<'static> {
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<TextVertex>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &[
-                wgpu::VertexAttribute {
-                    offset: 0,
-                    shader_location: 0,
-                    format: wgpu::VertexFormat::Float32x2, // position
-                },
-                wgpu::VertexAttribute {
-                    offset: 8,
-                    shader_location: 1,
-                    format: wgpu::VertexFormat::Float32x2, // uv
-                },
-                wgpu::VertexAttribute {
-                    offset: 16,
-                    shader_location: 2,
-                    format: wgpu::VertexFormat::Float32x4, // color
-                },
-            ],
-        }
-    }
-}
 
 /// RFC-HAL-039: GPU buffer update strategy for a frame.
 enum GpuUpdate {
@@ -177,8 +140,7 @@ pub struct WgpuRenderer {
 
     // RFC-HAL-029: Glyph atlas and text rendering pipeline
     glyph_atlas: GlyphAtlas,
-    text_pipeline: wgpu::RenderPipeline,
-    text_bind_group_layout: wgpu::BindGroupLayout,
+    text_pipeline: TextPipeline,
     text_bind_group: wgpu::BindGroup,
     text_vertex_buffer: Option<wgpu::Buffer>,
     text_index_buffer: Option<wgpu::Buffer>,
@@ -301,10 +263,9 @@ impl WgpuRenderer {
         let glyph_atlas = GlyphAtlas::new(&device, 1024, 1024, &mut gpu_arena, frame_epoch);
         // RFC-HAL-040 Stage 7: Capture texture ID before moving glyph_atlas
         let initial_atlas_texture_id = glyph_atlas.texture_id;
-        let (text_pipeline, text_bind_group_layout) =
-            Self::create_text_pipeline(&device, surface_format);
+        let text_pipeline = create_text_pipeline(&device, surface_format);
         let text_bind_group =
-            Self::create_text_bind_group(&device, &text_bind_group_layout, &glyph_atlas);
+            Self::create_text_bind_group(&device, &text_pipeline.bind_group_layout, &glyph_atlas);
 
         // Load Inter font for RFC-HAL-065 unified shaping
         // Use shared embedded font data and FontManager-compatible font_id computation
@@ -393,7 +354,6 @@ impl WgpuRenderer {
             window_focused: true,
             glyph_atlas,
             text_pipeline,
-            text_bind_group_layout,
             text_bind_group,
             text_vertex_buffer: None,
             text_index_buffer: None,
@@ -497,146 +457,6 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         })
     }
 
-    /// RFC-HAL-029: Create the text rendering pipeline for atlas-based text.
-    fn create_text_pipeline(
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
-    ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Text Shader"),
-            source: wgpu::ShaderSource::Wgsl(
-                r#"
-struct VertexInput {
-    @location(0) position: vec2<f32>,
-    @location(1) uv: vec2<f32>,
-    @location(2) color: vec4<f32>,
-}
-
-struct VertexOutput {
-    @builtin(position) position: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-    @location(1) color: vec4<f32>,
-}
-
-@group(0) @binding(0)
-var atlas_texture: texture_2d<f32>;
-@group(0) @binding(1)
-var atlas_sampler: sampler;
-
-// sRGB <-> linear conversion for gamma-correct text blending
-fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
-    let cutoff = vec3<f32>(0.04045);
-    let lo = c / 12.92;
-    let hi = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
-    return select(lo, hi, c > cutoff);
-}
-
-fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
-    let cutoff = vec3<f32>(0.0031308);
-    let lo = c * 12.92;
-    let hi = 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055;
-    return select(lo, hi, c > cutoff);
-}
-
-@vertex
-fn vs_main(input: VertexInput) -> VertexOutput {
-    var output: VertexOutput;
-    output.position = vec4<f32>(input.position, 0.0, 1.0);
-    output.uv = input.uv;
-    output.color = input.color;
-    return output;
-}
-
-@fragment
-fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    // Sample coverage from R channel of grayscale atlas
-    let coverage = textureSample(atlas_texture, atlas_sampler, input.uv).r;
-
-    // Gamma compensation: grayscale AA coverage is ~gamma 2.2, edges overweight
-    // Apply pow(coverage, 1.45) to thin perceived strokes without losing crispness
-    let coverage_corrected = pow(coverage, 1.45);
-
-    return vec4<f32>(input.color.rgb, input.color.a * coverage_corrected);
-}
-"#
-                .into(),
-            ),
-        });
-
-        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Text Bind Group Layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
-
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Text Pipeline Layout"),
-            bind_group_layouts: &[&bind_group_layout],
-            push_constant_ranges: &[],
-        });
-
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Text Pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[TextVertex::desc()],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState {
-                        color: wgpu::BlendComponent {
-                            src_factor: wgpu::BlendFactor::SrcAlpha,
-                            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                            operation: wgpu::BlendOperation::Add,
-                        },
-                        alpha: wgpu::BlendComponent {
-                            src_factor: wgpu::BlendFactor::One,
-                            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                            operation: wgpu::BlendOperation::Add,
-                        },
-                    }),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        });
-
-        (pipeline, bind_group_layout)
-    }
-
     /// RFC-HAL-029: Create bind group for text pipeline.
     fn create_text_bind_group(
         device: &wgpu::Device,
@@ -713,15 +533,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         self.rect_pipeline = Self::create_rect_pipeline(&self.device, self.surface_config.format);
 
         // Rebuild text pipeline with current surface format
-        let (text_pipeline, text_bind_group_layout) =
-            Self::create_text_pipeline(&self.device, self.surface_config.format);
-        self.text_pipeline = text_pipeline;
-        self.text_bind_group_layout = text_bind_group_layout;
+        self.text_pipeline = create_text_pipeline(&self.device, self.surface_config.format);
 
         // Rebuild atlas bind group with current atlas texture view
         self.text_bind_group = Self::create_text_bind_group(
             &self.device,
-            &self.text_bind_group_layout,
+            &self.text_pipeline.bind_group_layout,
             &self.glyph_atlas,
         );
 
@@ -930,7 +747,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             // RFC-R-001 Stage 3: Text scissor path uses TextQuad.clip_rect via clip_rect_to_scissor()
             if let (Some(vb), Some(ib)) = (&self.text_vertex_buffer, &self.text_index_buffer) {
                 if !text_quads.is_empty() {
-                    render_pass.set_pipeline(&self.text_pipeline);
+                    render_pass.set_pipeline(&self.text_pipeline.pipeline);
                     render_pass.set_bind_group(0, &self.text_bind_group, &[]);
                     render_pass.set_vertex_buffer(0, vb.slice(..));
                     render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
@@ -1717,7 +1534,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // Recreate bind group since atlas was cleared
         self.text_bind_group = Self::create_text_bind_group(
             &self.device,
-            &self.text_bind_group_layout,
+            &self.text_pipeline.bind_group_layout,
             &self.glyph_atlas,
         );
 
