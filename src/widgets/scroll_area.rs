@@ -196,9 +196,9 @@ impl Widget for ScrollArea {
         ))
     }
 
-    /// RFC-R-020 Stage 6: Hardcoded 4.0px radius for validation
+    /// RFC-R-020 Stage 6: Disabled for now (pipeline validated, no forced rounding)
     fn clip_bounds_rounded(&self) -> Option<crate::core::scene::RoundedCorners> {
-        Some(crate::core::scene::RoundedCorners::uniform(4.0))
+        None
     }
 
     fn scroll_offset(&self) -> Option<(f32, f32)> {
