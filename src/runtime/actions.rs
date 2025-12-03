@@ -280,6 +280,141 @@ impl ActionRegistry {
             }
         }
     }
+
+    /// Stage 5: Fuzzy matching score for a query against text.
+    ///
+    /// Returns a positive score if the query matches the text, 0 otherwise.
+    ///
+    /// # Scoring hierarchy:
+    /// - Prefix match: +300
+    /// - Substring match: +150
+    /// - Fuzzy (ordered character match): +10 per matched char, +1 per small gap
+    ///   - Breaks if gap > 6 characters
+    ///
+    /// All matching is case-insensitive.
+    fn fuzzy_score(query: &str, text: &str) -> i32 {
+        if query.is_empty() {
+            return 1;
+        }
+
+        let query_lower = query.to_lowercase();
+        let text_lower = text.to_lowercase();
+
+        // 1. Prefix match: +300
+        if text_lower.starts_with(&query_lower) {
+            return 300;
+        }
+
+        // 2. Substring match: +150
+        if text_lower.contains(&query_lower) {
+            return 150;
+        }
+
+        // 3. Fuzzy (ordered character match)
+        let query_chars: Vec<char> = query_lower.chars().collect();
+        let text_chars: Vec<char> = text_lower.chars().collect();
+
+        let mut score = 0;
+        let mut text_idx = 0;
+        let mut last_match_idx = 0;
+
+        for (query_idx, &q_char) in query_chars.iter().enumerate() {
+            // Find next occurrence of query char in text
+            let mut found = false;
+            while text_idx < text_chars.len() {
+                if text_chars[text_idx] == q_char {
+                    found = true;
+                    // Check gap since last match
+                    if query_idx > 0 {
+                        let gap = text_idx - last_match_idx - 1;
+                        if gap > 6 {
+                            // Gap too large, break fuzzy scoring
+                            return 0;
+                        }
+                        score += 1; // Small gap bonus
+                    }
+                    score += 10; // Character match
+                    last_match_idx = text_idx;
+                    text_idx += 1;
+                    break;
+                }
+                text_idx += 1;
+            }
+
+            if !found {
+                // Character not found in remaining text
+                return 0;
+            }
+        }
+
+        score
+    }
+
+    /// Stage 5: Fuzzy search with ranked results.
+    ///
+    /// Returns actions sorted by relevance score (descending).
+    /// Each result is a tuple of (action reference, score).
+    ///
+    /// # Scoring:
+    /// - Name match score × 2
+    /// - Description match score × 1
+    /// - Actions with score > 0 are included
+    /// - Results sorted by total score (descending)
+    /// - Equal scores preserve registration order (stable sort)
+    ///
+    /// Empty query returns all actions with score=1.
+    pub fn search_fuzzy<'a>(&'a self, query: &str, out: &mut Vec<(&'a Action, i32)>) {
+        out.clear();
+
+        if query.is_empty() {
+            // Empty query: return all actions with score=1
+            for id in &self.list {
+                if let Some(a) = self.actions.get(id) {
+                    out.push((a, 1));
+                }
+            }
+            return;
+        }
+
+        // Score each action
+        for id in &self.list {
+            let a = match self.actions.get(id) {
+                Some(a) => a,
+                None => continue,
+            };
+
+            let name_score = Self::fuzzy_score(query, a.name);
+            let desc_score = Self::fuzzy_score(query, a.description);
+            let total_score = (name_score * 2) + desc_score;
+
+            if total_score > 0 {
+                out.push((a, total_score));
+            }
+        }
+
+        // Sort by score descending (stable sort preserves registration order for equal scores)
+        out.sort_by(|a, b| b.1.cmp(&a.1));
+    }
+
+    /// Stage 5: Unified search interface.
+    ///
+    /// Dispatches to basic or fuzzy search based on query length:
+    /// - Query length < 2: uses basic search (Stage 4)
+    /// - Query length >= 2: uses fuzzy search (Stage 5)
+    ///
+    /// Returns only action references (scores discarded).
+    pub fn search<'a>(&'a self, query: &str, out: &mut Vec<&'a Action>) {
+        if query.len() < 2 {
+            // Short query: use basic search
+            self.search_basic(query, out);
+        } else {
+            // Longer query: use fuzzy search
+            let mut ranked: Vec<(&Action, i32)> = Vec::new();
+            self.search_fuzzy(query, &mut ranked);
+            out.clear();
+            out.extend(ranked.iter().map(|(action, _score)| *action));
+        }
+    }
 }
 
 impl Default for ActionRegistry {
