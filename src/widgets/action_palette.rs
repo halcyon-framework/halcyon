@@ -153,6 +153,47 @@ impl ActionPalette {
     pub fn selected_action_id(&self) -> Option<ActionId> {
         self.result_ids.get(self.selected).copied()
     }
+
+    /// Stage 8: Set the selected index directly.
+    pub fn set_selected(&mut self, idx: usize) {
+        if idx < self.result_names.len() {
+            self.selected = idx;
+        }
+    }
+
+    /// Stage 8: Hit-test a point to determine which result row was clicked.
+    ///
+    /// Returns the row index if the point is inside a result row.
+    /// Does NOT mutate state. Does NOT close modal. Does NOT execute actions.
+    /// Palette remains strictly presentation + internal state.
+    pub fn hit_row(&self, point: crate::utils::math::Point, palette_rect: RectF) -> Option<usize> {
+        // Input area: top 40px (10px padding + 30px input + gap)
+        let input_height = 50.0; // 10px top + 30px input + 10px gap
+        let results_y = palette_rect.y + input_height;
+        let row_height = 30.0;
+        let max_visible = 20;
+
+        // Check if point is within palette bounds
+        if !palette_rect.contains(point) {
+            return None;
+        }
+
+        // Check if point is in results area (not input area)
+        if point.y < results_y {
+            return None;
+        }
+
+        // Calculate which row was clicked
+        let relative_y = point.y - results_y;
+        let row_idx = (relative_y / row_height) as usize;
+
+        // Return row index if it's valid and within visible results
+        if row_idx < self.result_names.len().min(max_visible) {
+            Some(row_idx)
+        } else {
+            None
+        }
+    }
 }
 
 impl Widget for ActionPalette {

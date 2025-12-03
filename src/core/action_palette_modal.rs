@@ -1,12 +1,67 @@
 // ============================================================================
-// RFC-HAL-020 Stage 7: Action Palette Modal
+// RFC-HAL-020 Stage 7-8: Action Palette Modal
 // ============================================================================
 
 use crate::core::app::{Screen, ScreenCtx, ScreenFrameCtx};
 use crate::core::event::{FusedInputEvent, KeyCode};
-use crate::core::widget::Widget;
-use crate::utils::math::RectF;
+use crate::core::layout::Constraints;
+use crate::core::scene::Color;
+use crate::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
+use crate::core::widget_tree::NodeId;
+use crate::utils::id::WidgetId;
+use crate::utils::math::{Point, RectF, Size};
 use crate::widgets::ActionPalette;
+
+// ============================================================================
+// Stage 8: Dim Background Layer Widget
+// ============================================================================
+
+/// Dim layer widget: Fills entire window with semi-transparent black.
+/// Does NOT render the palette. Does NOT contain the palette.
+/// Only paints the dim overlay.
+struct DimLayerWidget {
+    id: WidgetId,
+}
+
+impl DimLayerWidget {
+    fn new() -> Self {
+        Self {
+            id: WidgetId::new(),
+        }
+    }
+}
+
+impl Widget for DimLayerWidget {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> Size {
+        // Fill available space (entire window)
+        Size::new(constraints.max_width, constraints.max_height)
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
+        // Paint semi-transparent black overlay
+        ctx.scene
+            .push_rect(rect, Color::rgba(0.0, 0.0, 0.0, 0.67), 0);
+    }
+
+    fn handle_event(
+        &mut self,
+        _ctx: &mut EventCtx,
+        _event: &crate::core::event::Event,
+        _phase: crate::core::event::EventPhase,
+    ) -> bool {
+        // Receives no input
+        false
+    }
+
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+}
 
 /// Action Palette Modal: Searchable action list overlay.
 ///
@@ -14,9 +69,13 @@ use crate::widgets::ActionPalette;
 /// - Keyboard input routing (text, arrows, Enter, Esc)
 /// - Action execution on Enter
 /// - Modal close on Esc or after execution
+///
+/// Stage 8: Extended with dim layer, mouse interaction, and scroll navigation
 pub struct ActionPaletteModal {
     palette: ActionPalette,
     needs_rebuild: bool,
+    /// Stage 8: Palette rect for hit-testing (set during build)
+    palette_rect: RectF,
 }
 
 impl ActionPaletteModal {
@@ -24,6 +83,7 @@ impl ActionPaletteModal {
         Self {
             palette: ActionPalette::new(),
             needs_rebuild: true,
+            palette_rect: RectF::zero(),
         }
     }
 }
@@ -39,19 +99,34 @@ impl Screen for ActionPaletteModal {
         // Update search results from registry
         self.palette.update_search(&ctx.app.registry);
 
-        // Mount palette widget
-        let root_id = ctx.mount_child(Box::new(ActionPalette::new()));
+        // Stage 8: Get real window size from parent node
+        let (window_width, window_height) =
+            if let Some(parent_rect) = ctx.tree.get_rect(ctx.parent_node) {
+                (parent_rect.width, parent_rect.height)
+            } else {
+                // Fallback if parent rect not available
+                (1000.0, 800.0)
+            };
 
-        // Center the palette (600x400 as defined in ActionPalette::layout)
-        if let Some(root_node) = ctx.tree.node_mut(root_id) {
-            let window_width = 1000.0; // TODO: Get actual window size from context
-            let window_height = 800.0;
-            let palette_width = 600.0;
-            let palette_height = 400.0;
-            let x = (window_width - palette_width) / 2.0;
-            let y = (window_height - palette_height) / 2.0;
-            root_node.rect = RectF::new(x, y, palette_width, palette_height);
+        // Stage 8: Mount dim layer first (fills entire window)
+        let _dim_layer_id = ctx.mount_child(Box::new(DimLayerWidget::new()));
+
+        // Stage 8: Mount palette second (appears on top)
+        let palette_id = ctx.mount_child(Box::new(ActionPalette::new()));
+
+        // Stage 8: Center the palette (600x400 as defined in ActionPalette::layout)
+        let palette_width = 600.0;
+        let palette_height = 400.0;
+        let x = (window_width - palette_width) / 2.0;
+        let y = (window_height - palette_height) / 2.0;
+        let palette_rect = RectF::new(x, y, palette_width, palette_height);
+
+        if let Some(palette_node) = ctx.tree.node_mut(palette_id) {
+            palette_node.rect = palette_rect;
         }
+
+        // Store palette rect for hit-testing
+        self.palette_rect = palette_rect;
 
         &mut self.palette
     }
@@ -64,6 +139,35 @@ impl Screen for ActionPaletteModal {
 
     fn handle_input(&mut self, event: &FusedInputEvent, ctx: &mut ScreenCtx<'_>) -> bool {
         match event {
+            // Stage 8: Mouse click handling
+            FusedInputEvent::PointerDown { pos, .. } => {
+                let point = Point::new(pos.x, pos.y);
+                // Check if click is inside palette
+                if self.palette_rect.contains(point) {
+                    // Hit-test row
+                    if let Some(row_idx) = self.palette.hit_row(point, self.palette_rect) {
+                        self.palette.set_selected(row_idx);
+                        self.needs_rebuild = true;
+                    }
+                } else {
+                    // Click outside palette - close modal
+                    ctx.nav_close_modal();
+                }
+                return true;
+            }
+            // Stage 8: Scroll wheel handling
+            FusedInputEvent::Scroll { delta, .. } => {
+                if delta.1 < 0.0 {
+                    // Scroll up - move selection up
+                    self.palette.on_move_up();
+                    self.needs_rebuild = true;
+                } else if delta.1 > 0.0 {
+                    // Scroll down - move selection down
+                    self.palette.on_move_down();
+                    self.needs_rebuild = true;
+                }
+                return true;
+            }
             FusedInputEvent::KeyDown { key_code, .. } => {
                 match key_code {
                     KeyCode::Escape => {
