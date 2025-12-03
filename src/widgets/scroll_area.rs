@@ -196,6 +196,11 @@ impl Widget for ScrollArea {
         ))
     }
 
+    /// RFC-R-020 Stage 6: Hardcoded 4.0px radius for validation
+    fn clip_bounds_rounded(&self) -> Option<crate::core::scene::RoundedCorners> {
+        Some(crate::core::scene::RoundedCorners::uniform(4.0))
+    }
+
     fn scroll_offset(&self) -> Option<(f32, f32)> {
         // RFC-HAL-024: Traversal applies scroll offset when descending into content
         // Use smooth values for rendering

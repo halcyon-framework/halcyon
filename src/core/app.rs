@@ -495,6 +495,18 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
             clip_rect.width,
             clip_rect.height,
         );
+        // RFC-R-020 Stage 6: Debug logging for rounded clips (debug builds only)
+        #[cfg(debug_assertions)]
+        if let Some(rounded) = &clip_rounded {
+            log::debug!(
+                "[R020-Stage6] Rounded clip active: rect = ({:.1}, {:.1}, {:.1}, {:.1}), radius = {:.1}",
+                abs_clip.x,
+                abs_clip.y,
+                abs_clip.width,
+                abs_clip.height,
+                rounded.tl
+            );
+        }
         // RFC-R-020 Stage 5: Pass rounded corners to scene builder
         cx.scene.begin_clip(abs_clip, clip_rounded);
     }
