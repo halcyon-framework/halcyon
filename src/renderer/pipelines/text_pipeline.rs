@@ -23,6 +23,41 @@ var atlas_tex: texture_2d<f32>;
 @group(0) @binding(1)
 var atlas_sampler: sampler;
 
+// RFC-HAL-064 Phase 3: sRGB↔linear conversion helpers
+// Standard sRGB transfer function with 0.04045 / 12.92 / 2.4 constants
+
+fn srgb_to_linear_channel(s: f32) -> f32 {
+    if s <= 0.04045 {
+        return s / 12.92;
+    } else {
+        return pow((s + 0.055) / 1.055, 2.4);
+    }
+}
+
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        srgb_to_linear_channel(c.r),
+        srgb_to_linear_channel(c.g),
+        srgb_to_linear_channel(c.b)
+    );
+}
+
+fn linear_to_srgb_channel(l: f32) -> f32 {
+    if l <= 0.0031308 {
+        return l * 12.92;
+    } else {
+        return 1.055 * pow(l, 1.0 / 2.4) - 0.055;
+    }
+}
+
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        linear_to_srgb_channel(c.r),
+        linear_to_srgb_channel(c.g),
+        linear_to_srgb_channel(c.b)
+    );
+}
+
 @vertex
 fn vs_main(input: VertexInput) -> VSOut {
     var output: VSOut;
@@ -32,11 +67,35 @@ fn vs_main(input: VertexInput) -> VSOut {
     return output;
 }
 
+// RFC-HAL-064 Phase 3: Per-channel LCD subpixel compositing
+//
+// Atlas semantics:
+// - SubpixelRgb glyphs: cov.rgb = per-channel LCD coverage
+// - Grayscale glyphs: cov.r == cov.g == cov.b == coverage (degenerates cleanly)
+//
+// Linear-light compositing:
+// 1. Convert foreground color from sRGB to linear
+// 2. Multiply by per-channel coverage
+// 3. Convert back to sRGB
+// 4. Output premultiplied RGBA for blend state
 @fragment
 fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let cov = textureSample(atlas_tex, atlas_sampler, in.uv);
-    let mask = (cov.r + cov.g + cov.b) / 3.0;   // temporary neutral blend
-    return vec4(in.color.rgb * mask, in.color.a * mask);
+
+    // Convert foreground color to linear space
+    let fg_linear = srgb_to_linear(in.color.rgb);
+
+    // Per-channel coverage multiplication in linear space
+    let out_linear = fg_linear * cov.rgb;
+
+    // Convert back to sRGB
+    let out_srgb = linear_to_srgb(out_linear);
+
+    // Alpha = max channel coverage (visible coverage for blending)
+    let alpha = in.color.a * max(max(cov.r, cov.g), cov.b);
+
+    // Output premultiplied RGBA
+    return vec4(out_srgb, alpha);
 }
 "#;
 
