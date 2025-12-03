@@ -565,7 +565,12 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // RFC-R-020 Stage 4: GPU rounded clip in logical coordinates
-    let frag_physical = input.position.xy;
+    // input.position is in NDC clip space [-1,1], convert to physical pixels
+    let ndc = input.position.xy;
+    let frag_physical = vec2<f32>(
+        0.5 * (ndc.x + 1.0) * globals.viewport_size.x,
+        0.5 * (1.0 - ndc.y) * globals.viewport_size.y
+    );
     let frag_logical = frag_physical / globals.scale_factor;
     let local = frag_logical - rounded_clip.rect_logical.xy;
 
@@ -1009,27 +1014,39 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     }
 
                     // RFC-R-020 Stage 4: Upload rounded clip uniform and bind group 1
-                    let rounded_clip_uniform = if let Some(rounded) = &batch.clip_state.rounded {
-                        RoundedClipUniform {
-                            rect_logical: [
+                    let (rect_logical, radii_logical) = if batch.clip_state.is_none() {
+                        // No clip at all: use full logical viewport, radii = 0
+                        (
+                            [0.0, 0.0, self.width as f32, self.height as f32],
+                            [0.0, 0.0, 0.0, 0.0],
+                        )
+                    } else if let Some(rounded) = &batch.clip_state.rounded {
+                        // Rounded clip: use clip rect + radii
+                        (
+                            [
                                 batch.clip_state.rect.x,
                                 batch.clip_state.rect.y,
                                 batch.clip_state.rect.width,
                                 batch.clip_state.rect.height,
                             ],
-                            radii_logical: [rounded.tl, rounded.tr, rounded.bl, rounded.br],
-                        }
+                            [rounded.tl, rounded.tr, rounded.bl, rounded.br],
+                        )
                     } else {
-                        // No rounding - zero radii
-                        RoundedClipUniform {
-                            rect_logical: [
+                        // Rect-only clip: use clip rect, radii = 0
+                        (
+                            [
                                 batch.clip_state.rect.x,
                                 batch.clip_state.rect.y,
                                 batch.clip_state.rect.width,
                                 batch.clip_state.rect.height,
                             ],
-                            radii_logical: [0.0, 0.0, 0.0, 0.0],
-                        }
+                            [0.0, 0.0, 0.0, 0.0],
+                        )
+                    };
+
+                    let rounded_clip_uniform = RoundedClipUniform {
+                        rect_logical,
+                        radii_logical,
                     };
                     self.queue.write_buffer(
                         &self.rounded_clip_buffer,
@@ -1139,27 +1156,39 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     );
 
                     // RFC-R-020 Stage 4: Upload rounded clip uniform and bind group 1
-                    let rounded_clip_uniform = if let Some(rounded) = &batch.clip_state.rounded {
-                        RoundedClipUniform {
-                            rect_logical: [
+                    let (rect_logical, radii_logical) = if batch.clip_state.is_none() {
+                        // No clip at all: use full logical viewport, radii = 0
+                        (
+                            [0.0, 0.0, self.width as f32, self.height as f32],
+                            [0.0, 0.0, 0.0, 0.0],
+                        )
+                    } else if let Some(rounded) = &batch.clip_state.rounded {
+                        // Rounded clip: use clip rect + radii
+                        (
+                            [
                                 batch.clip_state.rect.x,
                                 batch.clip_state.rect.y,
                                 batch.clip_state.rect.width,
                                 batch.clip_state.rect.height,
                             ],
-                            radii_logical: [rounded.tl, rounded.tr, rounded.bl, rounded.br],
-                        }
+                            [rounded.tl, rounded.tr, rounded.bl, rounded.br],
+                        )
                     } else {
-                        // No rounding - zero radii
-                        RoundedClipUniform {
-                            rect_logical: [
+                        // Rect-only clip: use clip rect, radii = 0
+                        (
+                            [
                                 batch.clip_state.rect.x,
                                 batch.clip_state.rect.y,
                                 batch.clip_state.rect.width,
                                 batch.clip_state.rect.height,
                             ],
-                            radii_logical: [0.0, 0.0, 0.0, 0.0],
-                        }
+                            [0.0, 0.0, 0.0, 0.0],
+                        )
+                    };
+
+                    let rounded_clip_uniform = RoundedClipUniform {
+                        rect_logical,
+                        radii_logical,
                     };
                     self.queue.write_buffer(
                         &self.rounded_clip_buffer,
