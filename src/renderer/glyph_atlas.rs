@@ -279,8 +279,12 @@ impl SkylinePacker {
 ///
 /// Stores rasterized glyph bitmaps in a GPU texture and provides
 /// UV coordinates for rendering text as textured quads.
+///
+/// RFC-HAL-064 Phase 2: Uses RGBA8 format to support LCD subpixel coverage.
+/// Each pixel stores {cov_r, cov_g, cov_b, 255} for subpixel glyphs,
+/// or {gray, gray, gray, 255} for grayscale glyphs.
 pub struct GlyphAtlas {
-    /// GPU texture holding glyph bitmaps (R8 format)
+    /// GPU texture holding glyph bitmaps (RGBA8 format for LCD subpixel)
     pub texture: wgpu::Texture,
     /// Texture view for shader binding
     pub view: wgpu::TextureView,
@@ -344,7 +348,8 @@ impl GlyphAtlas {
             entries: HashMap::new(),
             width,
             height,
-            cpu_data: vec![0; (width * height) as usize],
+            // RFC-HAL-064 Phase 2: 4 bytes per pixel for RGBA8
+            cpu_data: vec![0; (width * height * 4) as usize],
             glyph_locations: Vec::new(),
         }
     }
@@ -354,6 +359,7 @@ impl GlyphAtlas {
         width: u32,
         height: u32,
     ) -> (wgpu::Texture, wgpu::TextureView) {
+        // RFC-HAL-064 Phase 2: Use RGBA8 for LCD subpixel coverage
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Glyph Atlas Texture"),
             size: wgpu::Extent3d {
@@ -364,7 +370,7 @@ impl GlyphAtlas {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -391,10 +397,18 @@ impl GlyphAtlas {
     ///
     /// RFC-HAL-040 Stage 5: Arena and epoch are passed through for texture
     /// lifetime tracking on growth.
+    ///
+    /// RFC-HAL-064 Phase 2: Handles both grayscale and SubpixelRgb formats.
+    /// Grayscale glyphs are converted to RGBA {g,g,g,255}.
+    /// SubpixelRgb glyphs are stored as {R,G,B,255}.
+    ///
+    /// `bitmap_format` specifies the actual format of the bitmap pixels,
+    /// which may differ from the key's format field.
     pub fn insert_glyph(
         &mut self,
         key: GlyphKey,
         bitmap: &[u8],
+        bitmap_format: GlyphFormat,
         metrics: GlyphMetrics,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -429,22 +443,44 @@ impl GlyphAtlas {
         };
 
         // Upload bitmap to GPU with padding offset
+        // RFC-HAL-064 Phase 2: All pixels are now 4 bytes (RGBA)
         if src_w > 0 && src_h > 0 {
             // GPU row pitch must be 256-byte aligned for write_texture
-            let row_pitch = align_to_copy_row(dst_w);
+            // Each pixel is 4 bytes (RGBA)
+            let row_pitch = align_to_copy_row(dst_w * 4);
             let mut padded_buf = vec![0u8; (row_pitch * dst_h) as usize];
+
+            // Determine if input is grayscale (1 byte/pixel) or SubpixelRgb (4 bytes/pixel)
+            let is_subpixel = bitmap_format == GlyphFormat::SubpixelRgb;
 
             // Copy source bitmap into padded buffer at (ATLAS_PAD_LEFT, ATLAS_PAD_TOP)
             for row in 0..src_h {
-                let src_start = (row * src_w) as usize;
-                let src_end = src_start + src_w as usize;
                 // Destination row in padded buffer (offset by ATLAS_PAD_TOP rows)
                 let dst_row = row + ATLAS_PAD_TOP;
-                // Destination column offset by ATLAS_PAD_LEFT
-                let dst_start = (dst_row * row_pitch + ATLAS_PAD_LEFT) as usize;
-                if src_end <= bitmap.len() {
-                    padded_buf[dst_start..dst_start + src_w as usize]
-                        .copy_from_slice(&bitmap[src_start..src_end]);
+
+                for col in 0..src_w {
+                    let dst_px = (dst_row * row_pitch + (ATLAS_PAD_LEFT + col) * 4) as usize;
+
+                    if is_subpixel {
+                        // SubpixelRgb: 4 bytes per pixel (R, G, B, X)
+                        let src_px = ((row * src_w + col) * 4) as usize;
+                        if src_px + 3 < bitmap.len() && dst_px + 3 < padded_buf.len() {
+                            padded_buf[dst_px] = bitmap[src_px]; // R
+                            padded_buf[dst_px + 1] = bitmap[src_px + 1]; // G
+                            padded_buf[dst_px + 2] = bitmap[src_px + 2]; // B
+                            padded_buf[dst_px + 3] = 255; // A = 255
+                        }
+                    } else {
+                        // Grayscale: 1 byte per pixel, convert to RGBA {g,g,g,255}
+                        let src_px = (row * src_w + col) as usize;
+                        if src_px < bitmap.len() && dst_px + 3 < padded_buf.len() {
+                            let g = bitmap[src_px];
+                            padded_buf[dst_px] = g; // R
+                            padded_buf[dst_px + 1] = g; // G
+                            padded_buf[dst_px + 2] = g; // B
+                            padded_buf[dst_px + 3] = 255; // A = 255
+                        }
+                    }
                 }
             }
 
@@ -468,18 +504,16 @@ impl GlyphAtlas {
                 },
             );
 
-            // Store in CPU data for potential repacking
-            // Store the full padded rectangle (including padding pixels as zeros)
+            // Store in CPU data for potential repacking (4 bytes per pixel)
             for row in 0..dst_h {
-                let dst_atlas_start = ((y + row) * self.width + x) as usize;
-                if dst_atlas_start + dst_w as usize <= self.cpu_data.len() {
-                    // For rows within the source bitmap area, copy from padded_buf
-                    // For padding rows, they're already zero
-                    let src_buf_start = (row * row_pitch) as usize;
-                    // Copy only dst_w pixels (not the full row_pitch)
-                    for col in 0..dst_w {
-                        self.cpu_data[dst_atlas_start + col as usize] =
-                            padded_buf[src_buf_start + col as usize];
+                for col in 0..dst_w {
+                    let dst_atlas_px = (((y + row) * self.width + x + col) * 4) as usize;
+                    let src_buf_px = ((row * row_pitch) + col * 4) as usize;
+                    if dst_atlas_px + 3 < self.cpu_data.len() && src_buf_px + 3 < padded_buf.len() {
+                        self.cpu_data[dst_atlas_px] = padded_buf[src_buf_px];
+                        self.cpu_data[dst_atlas_px + 1] = padded_buf[src_buf_px + 1];
+                        self.cpu_data[dst_atlas_px + 2] = padded_buf[src_buf_px + 2];
+                        self.cpu_data[dst_atlas_px + 3] = padded_buf[src_buf_px + 3];
                     }
                 }
             }
@@ -560,8 +594,8 @@ impl GlyphAtlas {
         // RFC-HAL-040 Stage 5: Register new texture in arena
         let new_texture_id = arena.register(GpuResourceKind::Texture, epoch);
 
-        // Create new CPU buffer
-        let mut new_cpu_data = vec![0u8; (new_width * new_height) as usize];
+        // Create new CPU buffer (4 bytes per pixel for RGBA)
+        let mut new_cpu_data = vec![0u8; (new_width * new_height * 4) as usize];
 
         // Reset packer and re-insert all glyphs
         self.packer.reset(new_width, new_height);
@@ -571,15 +605,17 @@ impl GlyphAtlas {
         // Re-pack all glyphs
         for (key, old_x, old_y, w, h) in old_locations {
             if let Some((new_x, new_y)) = self.packer.alloc(w, h) {
-                // Copy from old CPU data to new CPU data
+                // Copy from old CPU data to new CPU data (4 bytes per pixel)
                 for row in 0..h {
-                    let src_start = ((old_y + row) * self.width + old_x) as usize;
-                    let dst_start = ((new_y + row) * new_width + new_x) as usize;
-                    if src_start + w as usize <= self.cpu_data.len()
-                        && dst_start + w as usize <= new_cpu_data.len()
-                    {
-                        new_cpu_data[dst_start..dst_start + w as usize]
-                            .copy_from_slice(&self.cpu_data[src_start..src_start + w as usize]);
+                    for col in 0..w {
+                        let src_px = (((old_y + row) * self.width + old_x + col) * 4) as usize;
+                        let dst_px = (((new_y + row) * new_width + new_x + col) * 4) as usize;
+                        if src_px + 3 < self.cpu_data.len() && dst_px + 3 < new_cpu_data.len() {
+                            new_cpu_data[dst_px] = self.cpu_data[src_px];
+                            new_cpu_data[dst_px + 1] = self.cpu_data[src_px + 1];
+                            new_cpu_data[dst_px + 2] = self.cpu_data[src_px + 2];
+                            new_cpu_data[dst_px + 3] = self.cpu_data[src_px + 3];
+                        }
                     }
                 }
 
@@ -607,11 +643,11 @@ impl GlyphAtlas {
         }
 
         // Upload entire new CPU data to GPU
-        // Note: atlas dimensions are always powers of 2 >= 1024, so new_width is always
+        // Note: atlas dimensions are always powers of 2 >= 1024, so new_width * 4 is always
         // a multiple of 256 and no padding is needed here.
         debug_assert!(
-            new_width % WGPU_COPY_BYTES_PER_ROW_ALIGNMENT == 0,
-            "Atlas width must be aligned to 256 bytes"
+            (new_width * 4) % WGPU_COPY_BYTES_PER_ROW_ALIGNMENT == 0,
+            "Atlas width * 4 must be aligned to 256 bytes"
         );
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -623,7 +659,7 @@ impl GlyphAtlas {
             &new_cpu_data,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(new_width),
+                bytes_per_row: Some(new_width * 4), // 4 bytes per pixel
                 rows_per_image: Some(new_height),
             },
             wgpu::Extent3d {
@@ -671,8 +707,8 @@ impl GlyphAtlas {
         // Clear CPU data
         self.cpu_data.fill(0);
 
-        // Clear GPU texture by uploading zeroed data
-        let zeroed = vec![0u8; (self.width * self.height) as usize];
+        // Clear GPU texture by uploading zeroed data (4 bytes per pixel)
+        let zeroed = vec![0u8; (self.width * self.height * 4) as usize];
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.texture,
@@ -683,7 +719,7 @@ impl GlyphAtlas {
             &zeroed,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(self.width),
+                bytes_per_row: Some(self.width * 4), // 4 bytes per pixel
                 rows_per_image: Some(self.height),
             },
             wgpu::Extent3d {

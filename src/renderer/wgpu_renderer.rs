@@ -1208,6 +1208,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                             if let Some(entry) = self.glyph_atlas.insert_glyph(
                                 *key,
                                 &bitmap.pixels,
+                                bitmap.format,
                                 bitmap.metrics,
                                 &self.device,
                                 &self.queue,
