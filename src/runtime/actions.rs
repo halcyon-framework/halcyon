@@ -141,9 +141,14 @@ pub struct Action {
 /// Stage 1: Just storage. No lookup logic beyond basic insertion.
 /// - `actions`: Maps ActionId to Action definition
 /// - `shortcut_map`: Maps Shortcut to ActionId for quick shortcut resolution
+///
+/// Stage 4: Added metadata index for querying and search.
+/// - `list`: Stable, ordered list of all ActionIds (registration order)
 pub struct ActionRegistry {
     pub actions: HashMap<ActionId, Action>,
     pub shortcut_map: HashMap<Shortcut, ActionId>,
+    /// Stage 4: Ordered list of action IDs for stable iteration and search.
+    pub list: Vec<ActionId>,
 }
 
 impl ActionRegistry {
@@ -152,12 +157,14 @@ impl ActionRegistry {
         Self {
             actions: HashMap::new(),
             shortcut_map: HashMap::new(),
+            list: Vec::new(),
         }
     }
 
     /// Add an action to the registry.
     ///
     /// If the action has a shortcut, also registers the shortcut mapping.
+    /// Stage 4: Also adds to the ordered list for stable iteration.
     pub fn add(&mut self, action: Action) {
         let id = action.id;
 
@@ -168,6 +175,9 @@ impl ActionRegistry {
 
         // Insert the action
         self.actions.insert(id, action);
+
+        // Stage 4: Add to ordered list
+        self.list.push(id);
     }
 
     /// Stage 2: Find an action ID by its keyboard shortcut.
@@ -204,6 +214,70 @@ impl ActionRegistry {
             true
         } else {
             false
+        }
+    }
+
+    /// Stage 4: Return all registered actions in registration order.
+    ///
+    /// This iterator respects the order in which actions were added via `add()`.
+    /// No allocations are performed; the iterator filters over the action list.
+    pub fn all(&self) -> impl Iterator<Item = &Action> {
+        self.list.iter().filter_map(|id| self.actions.get(id))
+    }
+
+    /// Stage 4: Return actions filtered by scope.
+    ///
+    /// Returns an iterator over actions matching the given scope (Global, Screen, or Widget).
+    /// Actions are returned in registration order.
+    pub fn by_scope(&self, scope: ActionScope) -> impl Iterator<Item = &Action> {
+        self.list
+            .iter()
+            .filter_map(|id| self.actions.get(id))
+            .filter(move |a| a.scope == scope)
+    }
+
+    /// Stage 4: Case-insensitive prefix/substring search on name and description.
+    ///
+    /// This is a basic search implementation for Stage 4. Fuzzy matching will be added in Stage 5.
+    ///
+    /// # Search behavior:
+    /// - Empty query: returns all actions in registration order
+    /// - Non-empty query: case-insensitive match on:
+    ///   - Name starts with query (prefix match)
+    ///   - Name contains query (substring match)
+    ///   - Description contains query (substring match)
+    ///
+    /// # Performance:
+    /// - No allocations except for `to_lowercase()` conversions
+    /// - Caller provides a mutable Vec buffer for output
+    /// - Results respect registration order
+    pub fn search_basic<'a>(&'a self, query: &str, out: &mut Vec<&'a Action>) {
+        out.clear();
+
+        if query.is_empty() {
+            // Empty query: return all actions
+            for id in &self.list {
+                if let Some(a) = self.actions.get(id) {
+                    out.push(a);
+                }
+            }
+            return;
+        }
+
+        let q = query.to_lowercase();
+
+        for id in &self.list {
+            let a = match self.actions.get(id) {
+                Some(a) => a,
+                None => continue,
+            };
+
+            let name = a.name.to_lowercase();
+            let desc = a.description.to_lowercase();
+
+            if name.starts_with(&q) || name.contains(&q) || desc.contains(&q) {
+                out.push(a);
+            }
         }
     }
 }
