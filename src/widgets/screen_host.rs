@@ -5,7 +5,7 @@
 // where AppRoot rebuilds the active view subtree each frame.
 
 use crate::core::layout::Constraints;
-use crate::core::widget::{LayoutContext, PaintCtx, Widget};
+use crate::core::widget::{LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -64,7 +64,7 @@ impl Widget for ScreenHost {
         size
     }
 
-    fn paint(&self, _ctx: &mut PaintCtx, _rect: RectF, _children: &[NodeId]) {
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
         // ScreenHost does not paint anything itself.
         // Children (base screen, modals) are painted by the standard traversal.
     }

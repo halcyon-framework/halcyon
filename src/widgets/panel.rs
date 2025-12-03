@@ -5,7 +5,7 @@ use crate::core::layout::{
     Borders, Constraints, CornerRadius, Margins, Padding, compute_box_model, shrink_constraints,
 };
 use crate::core::scene::Color;
-use crate::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -95,7 +95,7 @@ impl Widget for Panel {
         compute_box_model(child_size, self.margin, self.border, self.padding).size
     }
 
-    fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // RFC-HAL-010: Paint uses rect from traversal
         // Apply margin inset to get visual panel rect
         let panel_rect = RectF::new(
@@ -108,16 +108,16 @@ impl Widget for Panel {
         // Draw background
         let radius = self.radius.uniform();
         if radius > 0.0 {
-            ctx.scene
+            cx.scene
                 .push_rounded_rect(panel_rect, self.background, radius, 2);
         } else {
-            ctx.scene.push_rect(panel_rect, self.background, 2);
+            cx.scene.push_rect(panel_rect, self.background, 2);
         }
 
         // Draw border
         let border_width = self.border.width.left; // Use uniform border width
         if border_width > 0.0 {
-            ctx.scene.push_border_rect(
+            cx.scene.push_border_rect(
                 panel_rect,
                 Color::TRANSPARENT,
                 self.border.color,
@@ -127,7 +127,7 @@ impl Widget for Panel {
         }
     }
 
-    fn handle_event(&mut self, _ctx: &mut EventCtx, _event: &Event, _phase: EventPhase) -> bool {
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
         // RFC-HAL-011: Transparent, does not intercept events
         false
     }

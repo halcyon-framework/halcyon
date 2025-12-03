@@ -2,7 +2,7 @@
 
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::Constraints;
-use crate::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -113,7 +113,7 @@ impl Widget for Column {
         Size::new(final_width, final_height)
     }
 
-    fn paint(&self, _ctx: &mut PaintCtx, _rect: RectF, _children: &[NodeId]) {
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
         // RFC-HAL-011 Section 3.3: Column paints nothing itself
         // SPEC Section 6: Widget must paint ONLY itself, NOT its children
         // Children are painted by traversal in app::paint_node()
@@ -123,7 +123,7 @@ impl Widget for Column {
         // with absolute rects computed from their relative positions
     }
 
-    fn handle_event(&mut self, _ctx: &mut EventCtx, _event: &Event, _phase: EventPhase) -> bool {
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
         // RFC-HAL-011: Transparent, does not intercept events
         false
     }

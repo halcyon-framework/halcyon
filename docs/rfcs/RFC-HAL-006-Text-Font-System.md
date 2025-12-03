@@ -67,7 +67,7 @@ Existing modules touched:
 
 * `theme.rs` – extend with text styles
 * `scene.rs` – refine `Primitive::Text`
-* `layout.rs` – add text measurement hook to `LayoutCtx`
+* `layout.rs` – add text measurement hook to `LayoutContext`
 * `renderer_wgpu.rs` – backend implementation (later RFC wiring)
 
 ---
@@ -374,23 +374,23 @@ impl<'a> SceneBuilder<'a> {
 
 ---
 
-## 7. LayoutCtx Text Measuring Hook — `layout.rs`
+## 7. LayoutContext Text Measuring Hook — `layout.rs`
 
 Widgets must be able to compute their size from text content.
 
-Extend `LayoutCtx` with a text engine reference:
+Extend `LayoutContext` with a text engine reference:
 
 ```rust
 // src/layout.rs
 
 use crate::text::{TextEngine, TextMetrics, TextStyle};
 
-pub struct LayoutCtx<'a> {
+pub struct LayoutContext<'a> {
     text_engine: &'a mut dyn TextEngine,
     // later: theme, scale_factor, etc.
 }
 
-impl<'a> LayoutCtx<'a> {
+impl<'a> LayoutContext<'a> {
     pub fn new(text_engine: &'a mut dyn TextEngine) -> Self {
         Self { text_engine }
     }
@@ -404,9 +404,9 @@ impl<'a> LayoutCtx<'a> {
 Widget `layout` methods can then do:
 
 ```rust
-fn layout(&mut self, ctx: &mut LayoutCtx, constraints: Constraints) -> Size {
+fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints) -> Size {
     let style = theme.text_styles.normal; // via some Theme access
-    let metrics = ctx.measure_text(&self.label, &style);
+    let metrics = cx.measure_text(&self.label, &style);
     Size {
         width: metrics.width,
         height: metrics.height,
@@ -414,7 +414,7 @@ fn layout(&mut self, ctx: &mut LayoutCtx, constraints: Constraints) -> Size {
 }
 ```
 
-Integration of `Theme` into `LayoutCtx` is a separate RFC; for now, assume widgets can access it somehow (e.g. via context or injection).
+Integration of `Theme` into `LayoutContext` is a separate RFC; for now, assume widgets can access it somehow (e.g. via context or injection).
 
 ---
 
@@ -426,7 +426,7 @@ A simple `Label` widget:
 // src/widgets/label.rs (conceptual)
 
 use crate::{
-    layout::{Constraints, LayoutCtx, Size},
+    layout::{Constraints, LayoutContext, Size},
     scene::{SceneBuilder},
     text::{TextAlignHorizontal, TextAlignVertical},
     theme::Theme,
@@ -450,8 +450,8 @@ impl Label {
 }
 
 impl Widget for Label {
-    fn layout(&mut self, ctx: &mut LayoutCtx, constraints: Constraints) -> Size {
-        let metrics = ctx.measure_text(&self.text, &self.style);
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints) -> Size {
+        let metrics = cx.measure_text(&self.text, &self.style);
         // basic: respect min and max
         let width = metrics.width.clamp(constraints.min_width, constraints.max_width);
         let height = metrics.height.clamp(constraints.min_height, constraints.max_height);
@@ -525,7 +525,7 @@ impl TextEngine for WgpuTextEngine {
 
 `RendererWgpu` holds a `WgpuTextEngine` instance and uses it both:
 
-* when building `LayoutCtx` each frame
+* when building `LayoutContext` each frame
 * when rendering `Primitive::Text` primitives
 
 ---
@@ -569,7 +569,7 @@ impl TextEngine for WgpuTextEngine {
 
 * Refine `Primitive::Text` and `SceneBuilder::text`.
 
-* Extend `LayoutCtx` with `measure_text`.
+* Extend `LayoutContext` with `measure_text`.
 
 ### Phase T2 — Backend Wiring
 

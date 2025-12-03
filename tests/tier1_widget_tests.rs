@@ -5,7 +5,7 @@ use halcyon::core::event::{
 };
 use halcyon::core::layout::Constraints;
 use halcyon::core::theme::Theme;
-use halcyon::core::widget::{EventCtx, LayoutContext, Widget};
+use halcyon::core::widget::{EventContext, LayoutContext, Widget};
 use halcyon::core::widget_tree::WidgetTree;
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::math::Size;
@@ -96,7 +96,7 @@ fn test_button_state_machine() {
     assert_eq!(button.state, ButtonState::Normal);
 
     // Simulate PointerDown event
-    let mut ctx = EventCtx::new(button.id(), std::ptr::null_mut());
+    let mut cx = EventContext::new(button.id(), std::ptr::null_mut());
     let down_event = Event::Pointer(PointerEvent {
         global_pos: (50.0, 50.0),
         local_pos: (50.0, 50.0),
@@ -105,12 +105,12 @@ fn test_button_state_machine() {
         modifiers: Modifiers::default(),
     });
 
-    button.handle_event(&mut ctx, &down_event, EventPhase::Target);
+    button.handle_event(&mut cx, &down_event, EventPhase::Target);
     assert_eq!(button.state, ButtonState::Pressed);
-    assert!(ctx.is_capture_requested().is_some());
+    assert!(cx.is_capture_requested().is_some());
 
     // Simulate PointerUp event
-    let mut ctx = EventCtx::new(button.id(), std::ptr::null_mut());
+    let mut cx = EventContext::new(button.id(), std::ptr::null_mut());
     let up_event = Event::Pointer(PointerEvent {
         global_pos: (50.0, 50.0),
         local_pos: (50.0, 50.0),
@@ -119,9 +119,9 @@ fn test_button_state_machine() {
         modifiers: Modifiers::default(),
     });
 
-    button.handle_event(&mut ctx, &up_event, EventPhase::Target);
+    button.handle_event(&mut cx, &up_event, EventPhase::Target);
     assert_eq!(button.state, ButtonState::Normal);
-    assert!(ctx.is_release_requested());
+    assert!(cx.is_release_requested());
 }
 
 // ============================================================================
@@ -149,7 +149,7 @@ fn test_scroll_area_bounds() {
 
     // Test scroll clamping: Try to scroll beyond max
     scroll_area.scroll_y = -10.0; // Below min
-    let mut event_ctx = EventCtx::new(scroll_area.id(), std::ptr::null_mut());
+    let mut event_cx = EventContext::new(scroll_area.id(), std::ptr::null_mut());
     let scroll_event = Event::Pointer(PointerEvent {
         global_pos: (50.0, 50.0),
         local_pos: (50.0, 50.0),
@@ -161,7 +161,7 @@ fn test_scroll_area_bounds() {
         modifiers: Modifiers::default(),
     });
 
-    scroll_area.handle_event(&mut event_ctx, &scroll_event, EventPhase::Target);
+    scroll_area.handle_event(&mut event_cx, &scroll_event, EventPhase::Target);
 
     // Scroll should be clamped to [0, max_scroll]
     assert!(scroll_area.scroll_y >= 0.0);

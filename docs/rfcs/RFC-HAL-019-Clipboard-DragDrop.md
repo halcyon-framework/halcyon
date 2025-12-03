@@ -53,10 +53,10 @@ impl HalClipboard {
 }
 ```
 
-**Widgets or screens access via ScreenCtx:**
+**Widgets or screens access via ScreenContext:**
 
 ```rust
-ctx.clipboard.set("BTCUSDT");
+cx.clipboard.set("BTCUSDT");
 ```
 
 ---
@@ -82,10 +82,10 @@ Any widget may opt to copy/paste:
 The main API:
 
 ```rust
-fn handle_event(&mut self, event: &Event, phase: EventPhase, ctx: &mut ScreenCtx) -> bool {
+fn handle_event(&mut self, event: &Event, phase: EventPhase, cx: &mut ScreenContext) -> bool {
     if let Event::Key(k) = event {
         if k.is_down && k.key_code == KeyCode::C && k.modifiers.ctrl {
-            ctx.clipboard.set(self.to_copy_string());
+            cx.clipboard.set(self.to_copy_string());
             return true;
         }
     }
@@ -125,7 +125,7 @@ pub enum CursorIcon {
 A widget signals cursor changes via:
 
 ```rust
-ctx.platform.set_cursor(CursorIcon::Crosshair);
+cx.platform.set_cursor(CursorIcon::Crosshair);
 ```
 
 This call simply forwards the request to `winit` on each frame.
@@ -180,9 +180,9 @@ pub struct DragState {
 Access through:
 
 ```rust
-ctx.drag.start(payload)
-ctx.drag.update(...)
-ctx.drag.end()
+cx.drag.start(payload)
+cx.drag.update(...)
+cx.drag.end()
 ```
 
 Widgets can implement:
@@ -225,15 +225,15 @@ pub enum FileDropEvent {
 Then dispatches to the **current screen** via:
 
 ```rust
-fn handle_app_event(&mut self, event: &AppEvent, ctx: &mut ScreenCtx);
+fn handle_app_event(&mut self, event: &AppEvent, cx: &mut ScreenContext);
 ```
 
 Trading example:
 
 ```rust
-fn handle_app_event(&mut self, evt: &AppEvent, ctx: &mut ScreenCtx) {
+fn handle_app_event(&mut self, evt: &AppEvent, cx: &mut ScreenContext) {
     if let AppEvent::FileDrop(FileDropEvent::Drop(path)) = evt {
-        self.import_file(path, ctx);
+        self.import_file(path, cx);
     }
 }
 ```
@@ -251,8 +251,8 @@ Already covered in HAL-005; clipboard and drag/drop use window-space coordinates
 Halcyon exposes minimal functionality:
 
 ```rust
-ctx.platform.set_window_title("Halcyon Workspace");
-ctx.platform.set_window_icon(path);
+cx.platform.set_window_title("Halcyon Workspace");
+cx.platform.set_window_icon(path);
 ```
 
 Trading apps may dynamically set the title (e.g., “BINANCE – LIVE – LATENCY 23ms”).
@@ -289,14 +289,14 @@ Cursor updates:
 
 * [ ] Introduce `ClipboardProvider` trait
 * [ ] Implement platform clipboard via winit
-* [ ] Add `clipboard` field to `ScreenCtx`
+* [ ] Add `clipboard` field to `ScreenContext`
 * [ ] Support TextField copy/paste
 * [ ] Add minimal tests (copy text, paste text)
 
 ### Cursor Control
 
 * [ ] Define `CursorIcon` enum
-* [ ] Add `set_cursor()` on `PlatformCtx`
+* [ ] Add `set_cursor()` on `PlatformContext`
 * [ ] Modify event loop to update cursor per-frame
 * [ ] Test cursor switching on buttons/textfields
 
@@ -304,7 +304,7 @@ Cursor updates:
 
 * [ ] Add `DragState`
 * [ ] Add `DragData`
-* [ ] Expose start/update/end API through ScreenCtx
+* [ ] Expose start/update/end API through ScreenContext
 * [ ] Ensure integration with pointer capture
 * [ ] Add simple example (drag rectangles)
 

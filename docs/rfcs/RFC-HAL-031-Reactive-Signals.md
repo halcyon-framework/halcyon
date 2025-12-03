@@ -107,7 +107,7 @@ pub struct SignalStore {
 
 * Lives inside App / Root context, not global static
 * Created once per app
-* Accessible via `LayoutCtx` / `EventCtx` for subscription
+* Accessible via `LayoutContext` / `EventContext` for subscription
 * Provides methods:
 
 ```rust
@@ -160,19 +160,19 @@ impl App {
 }
 ```
 
-### 4.2 In LayoutCtx / EventCtx
+### 4.2 In LayoutContext / EventContext
 
 To allow widgets to subscribe without touching App directly:
 
 ```rust
-pub struct LayoutCtx<'a> {
+pub struct LayoutContext<'a> {
     pub tree: &'a mut WidgetTree,
     pub text_engine: &'a mut dyn TextEngine,
     pub theme: &'a Theme,
     pub signals: &'a mut SignalStore,   // NEW
 }
 
-pub struct EventCtx<'a> {
+pub struct EventContext<'a> {
     pub tree: &'a mut WidgetTree,
     pub signals: &'a mut SignalStore,   // NEW
     // ...
@@ -193,9 +193,9 @@ pub struct PriceLabel {
 In `layout()`:
 
 ```rust
-fn layout(&mut self, ctx: &mut LayoutCtx, constraints: Constraints, _children: &[NodeId]) -> Size {
+fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> Size {
     // subscribe + fetch current value
-    let current_price: f64 = ctx.signals.watch(self.price_signal, ctx.tree.current_node_id());
+    let current_price: f64 = cx.signals.watch(self.price_signal, cx.tree.current_node_id());
 
     self.formatted = format!("{:.2}", current_price);
     // measure text etc...
@@ -205,7 +205,7 @@ fn layout(&mut self, ctx: &mut LayoutCtx, constraints: Constraints, _children: &
 In `paint()`:
 
 ```rust
-fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
+fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
     // just use self.formatted; no signal access here
 }
 ```
@@ -260,10 +260,10 @@ impl SignalStore {
 }
 ```
 
-`LayoutCtx` wires:
+`LayoutContext` wires:
 
 ```rust
-impl<'a> LayoutCtx<'a> {
+impl<'a> LayoutContext<'a> {
     pub fn watch<T: 'static + Clone>(&mut self, signal: SignalHandle<T>) -> T {
         let node_id = self.tree.current_node_id();
         self.signals.watch(signal, node_id)
@@ -274,7 +274,7 @@ impl<'a> LayoutCtx<'a> {
 So widget in `layout()` just does:
 
 ```rust
-let value = ctx.watch(self.price_signal);
+let value = cx.watch(self.price_signal);
 ```
 
 ---
@@ -354,18 +354,18 @@ impl PriceLabel {
 impl Widget for PriceLabel {
     fn layout(
         &mut self,
-        ctx: &mut LayoutCtx,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> Size {
-        let value: f64 = ctx.watch(self.price);
+        let value: f64 = cx.watch(self.price);
         self.text = format!("{:.2}", value);
 
         // measure text via TextEngine and return Size
         // ...
     }
 
-    fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // draw self.text
     }
 }
@@ -409,8 +409,8 @@ Widgets that care about dark mode subscribe in layout and adjust their theme usa
 
 ### Phase 2 — Context Integration
 
-* [ ] Add `signals: &mut SignalStore` to `LayoutCtx` and `EventCtx`
-* [ ] Add `LayoutCtx::watch()` helper
+* [ ] Add `signals: &mut SignalStore` to `LayoutContext` and `EventContext`
+* [ ] Add `LayoutContext::watch()` helper
 * [ ] Ensure `WidgetTree` exposes `current_node_id()` or similar
 
 ### Phase 3 — Dirty Integration

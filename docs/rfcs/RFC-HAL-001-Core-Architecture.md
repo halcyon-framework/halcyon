@@ -157,9 +157,9 @@ Widgets are retained objects:
 
 ```rust
 pub trait Widget {
-    fn layout(&mut self, ctx: &mut LayoutCtx, constraints: Constraints) -> Size;
-    fn paint(&self, ctx: &mut PaintCtx);
-    fn handle_event(&mut self, ctx: &mut EventCtx, event: &Event);
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints) -> Size;
+    fn paint(&self, cx: &mut PaintContext);
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event);
 }
 ```
 

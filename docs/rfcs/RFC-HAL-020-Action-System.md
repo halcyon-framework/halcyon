@@ -144,8 +144,8 @@ ActionId(“halcyon.show_palette”)
 Handler:
 
 ```rust
-fn show_palette(ctx: &mut AppContext) {
-    ctx.navigator.push_modal(Modal::CommandPalette);
+fn show_palette(cx: &mut AppContext) {
+    cx.navigator.push_modal(Modal::CommandPalette);
 }
 ```
 
@@ -223,7 +223,7 @@ This is flexible and covers every trading environment need.
 
 ---
 
-# 7. Action Context (`AppContext`, `ScreenCtx`, `WidgetCtx`)
+# 7. Action Context (`AppContext`, `ScreenContext`, `WidgetContext`)
 
 To run an action, Halcyon passes the proper context:
 
@@ -242,15 +242,15 @@ AppContext exposes:
 * runtime globals
 * ability to modify app state
 
-ScreenCtx and WidgetCtx are derived subsets:
+ScreenContext and WidgetContext are derived subsets:
 
-* ScreenCtx → access to screen state
-* WidgetCtx → access to specific widget
+* ScreenContext → access to screen state
+* WidgetContext → access to specific widget
 
 Executed via:
 
 ```rust
-(action.handler)(ctx);
+(action.handler)(cx);
 ```
 
 ---
@@ -308,8 +308,8 @@ fn register_actions(reg: &mut ActionRegistry) {
         description: "Open a new chart panel",
         category: "Workspace",
         shortcut: Some(Shortcut::ctrl('N')),
-        handler: |ctx| {
-            ctx.workspace.open_chart();
+        handler: |cx| {
+            cx.workspace.open_chart();
         },
     });
 
@@ -319,8 +319,8 @@ fn register_actions(reg: &mut ActionRegistry) {
         description: "Switch between light and dark theme",
         category: "System",
         shortcut: Some(Shortcut::ctrl_shift('L')),
-        handler: |ctx| {
-            ctx.theme.toggle();
+        handler: |cx| {
+            cx.theme.toggle();
         },
     });
 }
@@ -366,7 +366,7 @@ Palette search is O(N) where N = number of actions (tiny, typically < 200).
 
 ### Context
 
-* [ ] Implement `AppContext`, `ScreenCtx`, `WidgetCtx`
+* [ ] Implement `AppContext`, `ScreenContext`, `WidgetContext`
 * [ ] Route correct context to handler functions
 
 ### Integration

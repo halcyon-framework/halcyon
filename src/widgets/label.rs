@@ -3,7 +3,7 @@
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::Constraints;
 use crate::core::scene::Color;
-use crate::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -60,19 +60,19 @@ impl Widget for Label {
         Size::new(final_width, final_height)
     }
 
-    fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Skip if parent (e.g., Button) handles text rendering
         if self.paint_disabled {
             return;
         }
 
         // RFC-HAL-011 Section 3.5: Single text draw at rect.x/y (top-left origin)
-        let run = ctx.text_engine.shape(&self.text, self.size);
-        ctx.text_engine
-            .draw(&run, rect.x, rect.y, self.color, ctx.scene);
+        let run = cx.text_engine.shape(&self.text, self.size);
+        cx.text_engine
+            .draw(&run, rect.x, rect.y, self.color, cx.scene);
     }
 
-    fn handle_event(&mut self, _ctx: &mut EventCtx, _event: &Event, _phase: EventPhase) -> bool {
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
         // RFC-HAL-011 Section 3.5: No event handling
         false
     }

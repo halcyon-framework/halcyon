@@ -1008,7 +1008,7 @@ impl Default for WidgetTree {
 // DummyWidget - Temporary placeholder for take/restore pattern
 // ============================================================================
 
-use crate::core::widget::{LayoutContext, PaintCtx};
+use crate::core::widget::{LayoutContext, PaintContext};
 
 /// Dummy widget used as temporary placeholder during take/restore
 struct DummyWidget;
@@ -1023,7 +1023,7 @@ impl Widget for DummyWidget {
         Size::zero()
     }
 
-    fn paint(&self, _ctx: &mut PaintCtx, _rect: RectF, _children: &[NodeId]) {}
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
 
     fn id(&self) -> WidgetId {
         WidgetId(0)
@@ -1061,7 +1061,7 @@ mod tests {
             Size::new(100.0, 50.0)
         }
 
-        fn paint(&self, _ctx: &mut PaintCtx, _rect: RectF, _children: &[NodeId]) {}
+        fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
 
         fn id(&self) -> WidgetId {
             self.widget_id

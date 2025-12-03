@@ -114,7 +114,7 @@ pub trait Widget {
     /// Layout within given constraints.
     ///
     /// Returns the size this widget wants to occupy.
-    fn layout(&mut self, ctx: &mut LayoutCtx, constraints: Constraints) -> Size;
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints) -> Size;
 
     /// Paint at previously established position.
     ///
@@ -344,7 +344,7 @@ These will live in `src/widgets/row.rs`, `src/widgets/column.rs` later, but we d
 // src/widgets/row.rs (conceptual)
 
 use crate::{
-    layout::{Axis, AlignMain, AlignCross, Constraints, LayoutCtx, Rect, Size},
+    layout::{Axis, AlignMain, AlignCross, Constraints, LayoutContext, Rect, Size},
     scene::SceneBuilder,
     widget::Widget,
 };
@@ -402,11 +402,11 @@ impl Row {
 
 ```rust
 impl Widget for Row {
-    fn layout(&mut self, ctx: &mut LayoutCtx, constraints: Constraints) -> Size {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints) -> Size {
         // 1. Derive inner constraints by subtracting padding.
         // 2. For each child:
         //    - compute child constraints
-        //    - call child.layout(ctx, child_constraints)
+        //    - call child.layout(cx, child_constraints)
         //    - store intrinsic sizes
         // 3. Run flex algorithm (Section 6).
         // 4. Assign child rects (x,y,width,height).

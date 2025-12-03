@@ -261,7 +261,7 @@ impl EventRouter {
         event: &Event,
         phase: EventPhase,
     ) -> bool {
-        use crate::core::widget::EventCtx;
+        use crate::core::widget::EventContext;
 
         // RFC-HAL-026: Get tree pointer before mutable borrow of node
         let tree_ptr = tree as *mut WidgetTree;
@@ -275,17 +275,17 @@ impl EventRouter {
                         phase
                     );
                 }
-                let mut ctx = EventCtx::new(widget_id, tree_ptr);
-                let handled = node.widget.handle_event(&mut ctx, event, phase);
+                let mut cx = EventContext::new(widget_id, tree_ptr);
+                let handled = node.widget.handle_event(&mut cx, event, phase);
 
                 // Process capture/focus requests from widget
-                if let Some(button) = ctx.is_capture_requested() {
+                if let Some(button) = cx.is_capture_requested() {
                     self.pointer_capture.capture(widget_id, button);
                 }
-                if ctx.is_release_requested() {
+                if cx.is_release_requested() {
                     self.pointer_capture.release();
                 }
-                if ctx.is_focus_requested() {
+                if cx.is_focus_requested() {
                     self.focus_manager.set_focus(Some(widget_id));
                 }
 
@@ -497,7 +497,7 @@ impl EventRouter {
 mod tests {
     use super::*;
     use crate::core::layout::Constraints;
-    use crate::core::widget::{LayoutContext, PaintCtx, Widget};
+    use crate::core::widget::{LayoutContext, PaintContext, Widget};
     use crate::core::widget_tree::{NodeId, WidgetTree};
     use crate::utils::id::WidgetId;
     use crate::utils::math::{Point, RectF, Size};
@@ -529,7 +529,7 @@ mod tests {
             Size::new(100.0, 50.0)
         }
 
-        fn paint(&self, _ctx: &mut PaintCtx, _rect: RectF, _children: &[NodeId]) {}
+        fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
 
         fn id(&self) -> WidgetId {
             self.widget_id
@@ -537,7 +537,7 @@ mod tests {
 
         fn handle_event(
             &mut self,
-            _ctx: &mut crate::core::widget::EventCtx,
+            _cx: &mut crate::core::widget::EventContext,
             event: &Event,
             _phase: EventPhase,
         ) -> bool {

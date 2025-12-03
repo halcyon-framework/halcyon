@@ -18,11 +18,11 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         category: "System",
         shortcut: Some(Shortcut::ctrl_shift(KeyCode::Character('l'))),
         scope: ActionScope::Global,
-        handler: |ctx| {
-            ctx.theme.toggle();
+        handler: |cx| {
+            cx.theme.toggle();
             tracing::info!(
                 "Theme toggled to {}",
-                if ctx.theme.is_dark { "dark" } else { "light" }
+                if cx.theme.is_dark { "dark" } else { "light" }
             );
         },
     });
@@ -35,9 +35,9 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         category: "System",
         shortcut: Some(Shortcut::platform_command(KeyCode::Character('p'), true)),
         scope: ActionScope::Global,
-        handler: |ctx| {
+        handler: |cx| {
             let modal = Box::new(crate::core::action_palette_modal::ActionPaletteModal::new());
-            ctx.queue_nav(crate::core::app::NavCommand::OpenModal(modal));
+            cx.queue_nav(crate::core::app::NavCommand::OpenModal(modal));
         },
     });
 }

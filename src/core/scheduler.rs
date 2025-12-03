@@ -273,7 +273,7 @@ impl HighFreqScheduler {
             // Run all active jobs
             for job in &mut self.jobs {
                 if job.active {
-                    let mut ctx = HFContext {
+                    let mut cx = HFContext {
                         dt: self.fixed_dt,
                         virtual_time: self.virtual_time.0,
                         events: &mut self.event_bus,
@@ -283,7 +283,7 @@ impl HighFreqScheduler {
                         frame_index: frame_time.frame_index,
                         job_id: job.id,
                     };
-                    (job.callback)(&mut ctx);
+                    (job.callback)(&mut cx);
                 }
             }
         }
@@ -328,8 +328,8 @@ mod tests {
         let times = Rc::new(RefCell::new(Vec::new()));
         let times_clone = times.clone();
 
-        scheduler.register_hfj(move |ctx| {
-            times_clone.borrow_mut().push(ctx.virtual_time);
+        scheduler.register_hfj(move |cx| {
+            times_clone.borrow_mut().push(cx.virtual_time);
         });
 
         let start = Instant::now();
@@ -372,7 +372,7 @@ mod tests {
         let step_count = Rc::new(RefCell::new(0u32));
         let step_clone = step_count.clone();
 
-        scheduler.register_hfj(move |_ctx| {
+        scheduler.register_hfj(move |_cx| {
             *step_clone.borrow_mut() += 1;
         });
 
@@ -399,8 +399,8 @@ mod tests {
         let times = Rc::new(RefCell::new(Vec::new()));
         let times_clone = times.clone();
 
-        scheduler.register_hfj(move |ctx| {
-            times_clone.borrow_mut().push(ctx.virtual_time);
+        scheduler.register_hfj(move |cx| {
+            times_clone.borrow_mut().push(cx.virtual_time);
         });
 
         let start = Instant::now();

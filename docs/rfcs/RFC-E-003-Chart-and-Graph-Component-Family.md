@@ -90,7 +90,7 @@ Every chart component must conform to:
 trait ChartComponent {
     fn update_data(&mut self, data: &ChartDataSlice);
     fn tick(&mut self, dt: f32);
-    fn render(&self, ctx: &mut RenderCtx);
+    fn render(&self, cx: &mut RenderContext);
 }
 ```
 
@@ -158,7 +158,7 @@ enum InterpolateMode {
 All chart components use:
 
 * **component-local logical coordinates**
-* **RenderCtx primitives** (arcs, lines, quads, SDF shapes)
+* **RenderContext primitives** (arcs, lines, quads, SDF shapes)
 * **SceneGraph batching**
 * **optional offscreen rendering** for effects like:
 

@@ -5,7 +5,7 @@ use crate::core::event::{Event, EventPhase};
 use crate::core::layout::Constraints;
 use crate::core::paragraph::{LayoutParams, Line, Paragraph, ParagraphLayoutEngine, TextAlign};
 use crate::core::scene::Color;
-use crate::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -86,7 +86,7 @@ impl TextBlock {
     /// Internal cache invalidation
     ///
     /// RFC-HAL-026: When used with runtime state changes (after widget is mounted),
-    /// callers must also call `ctx.invalidate_layout(self.id())` to propagate layout
+    /// callers must also call `cx.invalidate_layout(self.id())` to propagate layout
     /// dirtiness up the tree. Builder-time methods (with_size, with_wrap, etc.) do not
     /// need this since the widget is not yet in the tree.
     fn invalidate_cache(&mut self) {
@@ -184,7 +184,7 @@ impl Widget for TextBlock {
         self.cached_size
     }
 
-    fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let container_width = rect.width;
         let mut cumulative_y = 0.0_f32;
 
@@ -200,9 +200,9 @@ impl Widget for TextBlock {
             // accepting redundant shaping for architectural integrity.
             if let Some(line_text) = self.extract_line_text(line) {
                 if !line_text.is_empty() {
-                    let run = ctx.text_engine.shape(&line_text, self.font_size);
-                    ctx.text_engine
-                        .draw(&run, line_x, line_y, self.color, ctx.scene);
+                    let run = cx.text_engine.shape(&line_text, self.font_size);
+                    cx.text_engine
+                        .draw(&run, line_x, line_y, self.color, cx.scene);
                 }
             }
 
@@ -211,7 +211,7 @@ impl Widget for TextBlock {
         }
     }
 
-    fn handle_event(&mut self, _ctx: &mut EventCtx, _event: &Event, _phase: EventPhase) -> bool {
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
         // TextBlock is non-interactive
         false
     }

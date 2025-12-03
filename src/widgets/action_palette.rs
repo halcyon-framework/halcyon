@@ -5,7 +5,7 @@
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::Constraints;
 use crate::core::scene::Color;
-use crate::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::runtime::actions::{Action, ActionId, ActionRegistry};
 use crate::utils::id::WidgetId;
@@ -210,27 +210,27 @@ impl Widget for ActionPalette {
         Size::new(width, height)
     }
 
-    fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Stage 6: Minimal palette rendering
         // Background
-        ctx.scene.push_rect(rect, Color::from_hex(0x2a2a2a), 0);
+        cx.scene.push_rect(rect, Color::from_hex(0x2a2a2a), 0);
 
         // Search input area (top 40px)
         let input_rect = RectF::new(rect.x + 10.0, rect.y + 10.0, rect.width - 20.0, 30.0);
-        ctx.scene
+        cx.scene
             .push_rect(input_rect, Color::from_hex(0x1e1e1e), 1);
 
         // Render query text
         let text_size = 16.0;
         let text_color = Color::WHITE;
         if !self.query.is_empty() {
-            let run = ctx.text_engine.shape(&self.query, text_size);
-            ctx.text_engine.draw(
+            let run = cx.text_engine.shape(&self.query, text_size);
+            cx.text_engine.draw(
                 &run,
                 input_rect.x + 8.0,
                 input_rect.y + 8.0,
                 text_color,
-                ctx.scene,
+                cx.scene,
             );
         }
 
@@ -245,22 +245,22 @@ impl Widget for ActionPalette {
 
             // Highlight selected row
             if idx == self.selected {
-                ctx.scene.push_rect(row_rect, Color::from_hex(0x3a3a3a), 2);
+                cx.scene.push_rect(row_rect, Color::from_hex(0x3a3a3a), 2);
             }
 
             // Result text (action name + shortcut if present)
-            let name_run = ctx.text_engine.shape(result_name, text_size);
-            ctx.text_engine.draw(
+            let name_run = cx.text_engine.shape(result_name, text_size);
+            cx.text_engine.draw(
                 &name_run,
                 row_rect.x + 8.0,
                 row_rect.y + 6.0,
                 text_color,
-                ctx.scene,
+                cx.scene,
             );
         }
     }
 
-    fn handle_event(&mut self, _ctx: &mut EventCtx, _event: &Event, _phase: EventPhase) -> bool {
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
         // Stage 6: No event handling in widget itself
         // Events will be handled by parent/modal logic in Stage 7
         false

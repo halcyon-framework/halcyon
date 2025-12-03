@@ -258,12 +258,12 @@ Existing trait (from RFC-002 / RFC-004) becomes:
 pub trait Widget {
     /// Called during layout pass:
     /// - constraints: bounds we must fit into.
-    /// - ctx: layout context (theme, text metrics, etc.).
+    /// - cx: layout context (theme, text metrics, etc.).
     ///
     /// Implementation must:
     /// - set its own desired Size
     /// - perform layout on children (if any) and set their rects.
-    fn layout(&mut self, ctx: &mut LayoutCtx, constraints: Constraints) -> Size;
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints) -> Size;
 
     /// Called during scene building:
     /// - builder: scene builder that adds primitives.
@@ -450,15 +450,15 @@ Layout pass (from RFC-HAL-008) is refined:
 Pseudo-code:
 
 ```rust
-fn layout_tree(tree: &mut WidgetTree, root: NodeId, constraints: Constraints, ctx: &mut LayoutCtx) -> Size {
-    layout_node(tree, root, constraints, ctx)
+fn layout_tree(tree: &mut WidgetTree, root: NodeId, constraints: Constraints, cx: &mut LayoutContext) -> Size {
+    layout_node(tree, root, constraints, cx)
 }
 
-fn layout_node(tree: &mut WidgetTree, node_id: NodeId, constraints: Constraints, ctx: &mut LayoutCtx) -> Size {
+fn layout_node(tree: &mut WidgetTree, node_id: NodeId, constraints: Constraints, cx: &mut LayoutContext) -> Size {
     let node = tree.node_mut(node_id);
 
-    // Ask widget to lay out itself and its children (by accessing WidgetTree via ctx if needed).
-    let size = node.widget.layout(ctx, constraints);
+    // Ask widget to lay out itself and its children (by accessing WidgetTree via cx if needed).
+    let size = node.widget.layout(cx, constraints);
 
     // Node rect in parent space will be set by parent; for root, we can set it directly.
     node.rect.width = size.width;
@@ -475,10 +475,10 @@ Composite widgets:
     * call layout on child nodes (with appropriate constraints),
     * position children by setting their rects inside the tree.
 
-We need to give `LayoutCtx` a handle to `WidgetTree`:
+We need to give `LayoutContext` a handle to `WidgetTree`:
 
 ```rust
-pub struct LayoutCtx<'a> {
+pub struct LayoutContext<'a> {
     pub tree: &'a mut WidgetTree,
     pub theme: &'a Theme,
     // text measurement, dpi, etc.
@@ -543,7 +543,7 @@ pub struct ChartWidget {
 }
 
 impl Widget for ChartWidget {
-    fn layout(&mut self, ctx: &mut LayoutCtx, constraints: Constraints) -> Size {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints) -> Size {
         // Typically: take all available space (tight constraints from parent)
         Size {
             width: constraints.max_width,
@@ -606,7 +606,7 @@ When you/CC implement RFC-009:
     * parent/child/sibling relationships,
     * id-to-node map.
 
-3. **Extend `LayoutCtx` to carry `&mut WidgetTree`**:
+3. **Extend `LayoutContext` to carry `&mut WidgetTree`**:
 
     * so composite widgets can access children.
 

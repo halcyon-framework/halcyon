@@ -190,7 +190,7 @@ Used for:
 ### **7.1 Registering Jobs**
 
 ```rust
-let id = scheduler.register_hfj(|ctx: &mut HFContext| {
+let id = scheduler.register_hfj(|cx: &mut HFContext| {
     // dt = fixed step
 });
 ```

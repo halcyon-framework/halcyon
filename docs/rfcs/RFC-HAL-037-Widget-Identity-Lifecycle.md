@@ -180,7 +180,7 @@ We standardize two hooks (one already exists in the code):
 ```rust
 trait Widget {
     // Called once when the widget enters the tree with a fresh WidgetId
-    fn on_mount(&mut self, _ctx: &mut MountCtx) {}
+    fn on_mount(&mut self, _cx: &mut MountContext) {}
 
     // Called once when the widget is removed from the tree
     fn on_unmount(&mut self) {}
@@ -224,7 +224,7 @@ On `create_root()` / `add_child()`:
 
 1. Allocate a new `WidgetId`
 2. Bind it to the node (NodeId + Widget)
-3. Call `widget.on_mount(&mut MountCtx { widget_id, tree, ... })`
+3. Call `widget.on_mount(&mut MountContext { widget_id, tree, ... })`
 
 ### 6.3. Node Removal
 

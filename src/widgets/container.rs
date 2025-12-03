@@ -4,7 +4,7 @@ use crate::core::layout::{
     Borders, Constraints, CornerRadius, Margins, Padding, compute_box_model, shrink_constraints,
 };
 use crate::core::scene::Color;
-use crate::core::widget::{LayoutContext, PaintCtx, Widget};
+use crate::core::widget::{LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -110,14 +110,14 @@ impl Widget for Container {
         )
     }
 
-    fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // RFC-HAL-010: Paint uses rect directly from traversal
         if let Some(bg_color) = self.background {
             let radius = self.radius.uniform();
             if radius > 0.0 {
-                ctx.scene.push_rounded_rect(rect, bg_color, radius, 1);
+                cx.scene.push_rounded_rect(rect, bg_color, radius, 1);
             } else {
-                ctx.scene.push_rect(rect, bg_color, 1);
+                cx.scene.push_rect(rect, bg_color, 1);
             }
         }
     }

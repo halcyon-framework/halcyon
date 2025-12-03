@@ -5,7 +5,7 @@ use crate::core::layout::{
     compute_box_model, shrink_constraints,
 };
 use crate::core::scene::Color;
-use crate::core::widget::{LayoutContext, PaintCtx, Widget};
+use crate::core::widget::{LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -737,10 +737,10 @@ impl Widget for Flex {
         }
     }
 
-    fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Paint background if set
         if let Some(color) = self.background {
-            ctx.scene.push_rect(rect, color, 0);
+            cx.scene.push_rect(rect, color, 0);
         }
         // Children are painted by traversal
     }

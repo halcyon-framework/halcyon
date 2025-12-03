@@ -6,7 +6,7 @@ use crate::core::scene::{SceneBuilder, SceneFrame, SceneGraph, SceneSwapchain};
 use crate::core::scheduler::HighFreqScheduler;
 use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
-use crate::core::widget::{LayoutContext, PaintCtx};
+use crate::core::widget::{LayoutContext, PaintContext};
 use crate::core::widget_tree::{NodeId, WidgetDirty, WidgetTree};
 use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::runtime::ActionRegistry;
@@ -425,11 +425,11 @@ pub fn paint_tree(
     text_engine: &mut dyn TextEngine,
 ) -> SceneGraph {
     let mut scene_builder = SceneBuilder::new();
-    let mut ctx = PaintCtx::new(tree, &mut scene_builder, theme, text_engine);
+    let mut cx = PaintContext::new(tree, &mut scene_builder, theme, text_engine);
 
     // RFC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
     // RFC-HAL-035: Start with ancestor_dirty=false; root determines its own dirtiness
-    paint_node(root, &mut ctx, false);
+    paint_node(root, &mut cx, false);
 
     scene_builder.build()
 }
@@ -440,9 +440,9 @@ pub fn paint_tree(
 ///
 /// RFC-HAL-035: ancestor_dirty indicates whether any ancestor is dirty.
 /// If this node AND all ancestors are Unchanged, we can skip painting entirely.
-fn paint_node(node_id: NodeId, ctx: &mut PaintCtx, ancestor_dirty: bool) {
+fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // Get node
-    let node = match ctx.tree.node(node_id) {
+    let node = match cx.tree.node(node_id) {
         Some(n) => n,
         None => return,
     };
@@ -463,10 +463,10 @@ fn paint_node(node_id: NodeId, ctx: &mut PaintCtx, ancestor_dirty: bool) {
     let abs_rect = node.absolute_paint_rect;
 
     // Get children before calling widget.paint (to avoid borrow conflicts)
-    let children = ctx.tree.children(node_id);
+    let children = cx.tree.children(node_id);
 
     // Check if widget needs clipping for its children
-    let clip_bounds = if let Some(node) = ctx.tree.node(node_id) {
+    let clip_bounds = if let Some(node) = cx.tree.node(node_id) {
         node.widget.clip_bounds()
     } else {
         None
@@ -474,8 +474,8 @@ fn paint_node(node_id: NodeId, ctx: &mut PaintCtx, ancestor_dirty: bool) {
 
     // SPEC Section 6: Call widget.paint with ABSOLUTE rect
     // Widget must paint ONLY itself, NOT its children
-    if let Some(node) = ctx.tree.node(node_id) {
-        node.widget.paint(ctx, abs_rect, &children);
+    if let Some(node) = cx.tree.node(node_id) {
+        node.widget.paint(cx, abs_rect, &children);
     }
 
     // SPEC Section 5: Paint traversal applies clipping, not widgets
@@ -488,24 +488,24 @@ fn paint_node(node_id: NodeId, ctx: &mut PaintCtx, ancestor_dirty: bool) {
             clip_rect.width,
             clip_rect.height,
         );
-        ctx.scene.begin_clip(abs_clip);
+        cx.scene.begin_clip(abs_clip);
     }
 
     // RFC-HAL-024 Stage 7: Children already have their own absolute_paint_rect
     // computed by compute_absolute_paint_rects() - no parent offset needed
     // RFC-HAL-035: Propagate subtree_dirty to children
     for child_id in children {
-        paint_node(child_id, ctx, subtree_dirty);
+        paint_node(child_id, cx, subtree_dirty);
     }
 
     // End clipping if we started it
     if clip_bounds.is_some() {
-        ctx.scene.end_clip();
+        cx.scene.end_clip();
     }
 
     // Paint overlay elements (e.g., scrollbars) after children
-    if let Some(node) = ctx.tree.node(node_id) {
-        node.widget.paint_overlay(ctx, abs_rect);
+    if let Some(node) = cx.tree.node(node_id) {
+        node.widget.paint_overlay(cx, abs_rect);
     }
 }
 
@@ -659,7 +659,7 @@ pub fn run_ui_loop<F>(
         }
 
         // 7. RFC-HAL-018 Stage 9: Process queued navigation commands
-        //    Screens/modals can queue navigation via ScreenCtx helpers (nav_push_screen, etc.)
+        //    Screens/modals can queue navigation via ScreenContext helpers (nav_push_screen, etc.)
         //    Commands are processed here, after input but before rebuild.
         app_root.process_nav_queue();
 
@@ -716,7 +716,7 @@ pub enum AppEvent {
 
 /// RFC-HAL-018 Stage 9: Navigation commands queued by screens/modals.
 ///
-/// Screens request navigation via ScreenCtx helpers (nav_push_screen, etc.).
+/// Screens request navigation via ScreenContext helpers (nav_push_screen, etc.).
 /// Commands are queued in AppContext and processed by AppRoot::process_nav_queue()
 /// once per frame, after input handling but before rebuild_active_view.
 ///
@@ -759,7 +759,7 @@ impl AppContext {
 
     /// RFC-HAL-018 Stage 9: Queue a navigation command for processing.
     ///
-    /// Called by ScreenCtx helpers (nav_push_screen, nav_pop_screen, etc.).
+    /// Called by ScreenContext helpers (nav_push_screen, nav_pop_screen, etc.).
     /// Commands are processed by AppRoot::process_nav_queue() once per frame.
     pub fn queue_nav(&mut self, cmd: NavCommand) {
         self.nav_queue.push(cmd);
@@ -776,17 +776,17 @@ impl AppContext {
 /// RFC-HAL-018: Per-screen context.
 ///
 /// Stage 1: gives access to app context, screen stack, and modal stack.
-/// Global shortcuts are *not* exposed through `ScreenCtx` yet to avoid
+/// Global shortcuts are *not* exposed through `ScreenContext` yet to avoid
 /// the self-borrow pattern that made the first attempt unworkable.
 /// Shortcuts are accessed through `AppRoot` directly.
-pub struct ScreenCtx<'a> {
+pub struct ScreenContext<'a> {
     pub app: &'a mut AppContext,
     pub screens: &'a mut ScreenStack,
     pub modals: &'a mut ModalStack,
 }
 
-// RFC-HAL-018 Stage 9: Navigation helper methods for ScreenCtx
-impl<'a> ScreenCtx<'a> {
+// RFC-HAL-018 Stage 9: Navigation helper methods for ScreenContext
+impl<'a> ScreenContext<'a> {
     /// Queue a push_screen navigation command.
     ///
     /// The screen will be pushed onto the stack by AppRoot::process_nav_queue()
@@ -870,7 +870,7 @@ impl<'a> ScreenCtx<'a> {
 /// Navigation must happen in event handlers, not during build.
 ///
 /// Stage 10: Extended with tree access for widget mounting.
-pub struct ScreenFrameCtx<'a> {
+pub struct ScreenFrameContext<'a> {
     pub app: &'a mut AppContext,
     /// RFC-HAL-018 Stage 10: Tree access for mounting widgets.
     pub tree: &'a mut WidgetTree,
@@ -878,7 +878,7 @@ pub struct ScreenFrameCtx<'a> {
     pub parent_node: NodeId,
 }
 
-impl<'a> ScreenFrameCtx<'a> {
+impl<'a> ScreenFrameContext<'a> {
     /// RFC-HAL-018 Stage 10: Mount a widget as a child of the current parent node.
     ///
     /// Called by Screen::build() implementations to add their root widget
@@ -893,15 +893,15 @@ impl<'a> ScreenFrameCtx<'a> {
 /// RFC-HAL-018: A full-screen UI state.
 ///
 /// Each screen owns its own widget tree and exposes its root widget via
-/// `build()`. Navigation and app-level logic go through `ScreenCtx`.
+/// `build()`. Navigation and app-level logic go through `ScreenContext`.
 ///
-/// Stage 4: `build()` uses `ScreenFrameCtx` (build-time only, no navigation).
-/// Lifecycle methods (`on_enter`, `on_leave`, `handle_app_event`) use full `ScreenCtx`.
+/// Stage 4: `build()` uses `ScreenFrameContext` (build-time only, no navigation).
+/// Lifecycle methods (`on_enter`, `on_leave`, `handle_app_event`) use full `ScreenContext`.
 ///
 /// # Incremental Rebuild Pattern (Stage 12B/15)
 ///
 /// The engine rebuilds a screen when **either**:
-/// - The stack entry's `needs_rebuild` flag is set (via `ScreenCtx::invalidate()`), **or**
+/// - The stack entry's `needs_rebuild` flag is set (via `ScreenContext::invalidate()`), **or**
 /// - `screen.take_rebuild_flag()` returns true.
 ///
 /// By default, `take_rebuild_flag()` returns true (always rebuild).
@@ -925,18 +925,18 @@ impl<'a> ScreenFrameCtx<'a> {
 /// }
 ///
 /// impl Screen for MyScreen {
-///     fn on_enter(&mut self, _ctx: &mut ScreenCtx<'_>) {
+///     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {
 ///         // Reset state on screen entry
 ///         self.counter = 0;
 ///         self.needs_rebuild = true;
 ///     }
 ///
-///     fn handle_input(&mut self, event: &FusedInputEvent, ctx: &mut ScreenCtx<'_>) -> bool {
+///     fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
 ///         // When state changes, mark for rebuild and notify context
 ///         if some_state_change {
 ///             self.counter += 1;
 ///             self.needs_rebuild = true;
-///             ctx.invalidate(); // or ctx.request_screen_rebuild()
+///             cx.invalidate(); // or cx.request_screen_rebuild()
 ///             return true;
 ///         }
 ///         false
@@ -950,7 +950,7 @@ impl<'a> ScreenFrameCtx<'a> {
 ///         std::mem::take(&mut self.needs_rebuild)
 ///     }
 ///
-///     fn build<'a>(&'a mut self, ctx: &mut ScreenFrameCtx<'a>) -> &'a mut dyn Widget {
+///     fn build<'a>(&'a mut self, cx: &mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
 ///         // Build widgets based on current state
 ///     }
 /// }
@@ -961,32 +961,32 @@ pub trait Screen {
     /// The returned reference must point into widget state owned by the
     /// screen itself.
     ///
-    /// Stage 4: Uses `ScreenFrameCtx` which only provides app context.
+    /// Stage 4: Uses `ScreenFrameContext` which only provides app context.
     /// Navigation (push/pop/replace) must NOT happen inside build().
     fn build<'a>(
         &'a mut self,
-        ctx: &mut ScreenFrameCtx<'a>,
+        cx: &mut ScreenFrameContext<'a>,
     ) -> &'a mut dyn crate::core::widget::Widget;
 
     /// Called when this screen becomes the active (top) screen.
-    fn on_enter(&mut self, _ctx: &mut ScreenCtx<'_>) {}
+    fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {}
 
     /// Called when this screen is no longer the active screen.
-    fn on_leave(&mut self, _ctx: &mut ScreenCtx<'_>) {}
+    fn on_leave(&mut self, _cx: &mut ScreenContext<'_>) {}
 
     /// Handle application-level events not routed through the widget tree.
-    fn handle_app_event(&mut self, _event: &AppEvent, _ctx: &mut ScreenCtx<'_>) {}
+    fn handle_app_event(&mut self, _event: &AppEvent, _cx: &mut ScreenContext<'_>) {}
 
     /// RFC-HAL-018 Stage 7: Handle fused input events before widget tree routing.
     ///
     /// Called on modals (top-first) and base screen before global shortcuts.
     /// Return true if the event was fully consumed and should not propagate.
     ///
-    /// Navigation via ctx is allowed here (unlike build()).
+    /// Navigation via cx is allowed here (unlike build()).
     fn handle_input(
         &mut self,
         _event: &crate::core::event::FusedInputEvent,
-        _ctx: &mut ScreenCtx<'_>,
+        _cx: &mut ScreenContext<'_>,
     ) -> bool {
         false
     }
@@ -1256,8 +1256,8 @@ impl Shortcut {
 /// RFC-HAL-018: Shortcut handler.
 ///
 /// Uses a higher-ranked lifetime so a single handler can operate with any
-/// temporary `ScreenCtx<'_>` constructed by the caller.
-pub type ShortcutHandler = Box<dyn for<'a> Fn(&mut ScreenCtx<'a>) -> bool>;
+/// temporary `ScreenContext<'_>` constructed by the caller.
+pub type ShortcutHandler = Box<dyn for<'a> Fn(&mut ScreenContext<'a>) -> bool>;
 
 /// RFC-HAL-018: Global keyboard shortcuts registry.
 ///
@@ -1282,7 +1282,7 @@ impl GlobalShortcuts {
     /// Handler returns true if the shortcut was consumed.
     pub fn bind<F>(&mut self, shortcut: Shortcut, handler: F)
     where
-        F: for<'a> Fn(&mut ScreenCtx<'a>) -> bool + 'static,
+        F: for<'a> Fn(&mut ScreenContext<'a>) -> bool + 'static,
     {
         self.bindings.push((shortcut, Box::new(handler)));
     }
@@ -1295,11 +1295,11 @@ impl GlobalShortcuts {
         &self,
         key: crate::core::event::KeyCode,
         modifiers: crate::core::event::Modifiers,
-        ctx: &mut ScreenCtx<'_>,
+        cx: &mut ScreenContext<'_>,
     ) -> bool {
         for (shortcut, handler) in &self.bindings {
             if shortcut.key == key && shortcut.modifiers == modifiers {
-                if handler(ctx) {
+                if handler(cx) {
                     return true;
                 }
             }
@@ -1378,12 +1378,12 @@ impl AppRoot {
         // 1. Pop old top temporarily to call on_leave (avoids double borrow)
         if let Some(mut old_top) = self.screens.pop() {
             {
-                let mut ctx = ScreenCtx {
+                let mut cx = ScreenContext {
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
                 };
-                old_top.on_leave(&mut ctx);
+                old_top.on_leave(&mut cx);
             }
             // Put it back
             self.screens.push(old_top);
@@ -1395,12 +1395,12 @@ impl AppRoot {
         // 3. Pop new screen temporarily to call on_enter
         if let Some(mut new_top) = self.screens.pop() {
             {
-                let mut ctx = ScreenCtx {
+                let mut cx = ScreenContext {
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
                 };
-                new_top.on_enter(&mut ctx);
+                new_top.on_enter(&mut cx);
             }
             // Put it back
             self.screens.push(new_top);
@@ -1415,23 +1415,23 @@ impl AppRoot {
         // 1. Pop and call on_leave
         let mut popped = self.screens.pop()?;
         {
-            let mut ctx = ScreenCtx {
+            let mut cx = ScreenContext {
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
             };
-            popped.on_leave(&mut ctx);
+            popped.on_leave(&mut cx);
         }
 
         // 2. Pop new top temporarily to call on_enter (if any)
         if let Some(mut new_top) = self.screens.pop() {
             {
-                let mut ctx = ScreenCtx {
+                let mut cx = ScreenContext {
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
                 };
-                new_top.on_enter(&mut ctx);
+                new_top.on_enter(&mut cx);
             }
             // Put it back
             self.screens.push(new_top);
@@ -1451,12 +1451,12 @@ impl AppRoot {
         // 1. Pop old and call on_leave
         let old = if let Some(mut old_screen) = self.screens.pop() {
             {
-                let mut ctx = ScreenCtx {
+                let mut cx = ScreenContext {
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
                 };
-                old_screen.on_leave(&mut ctx);
+                old_screen.on_leave(&mut cx);
             }
             Some(old_screen)
         } else {
@@ -1469,12 +1469,12 @@ impl AppRoot {
         // 3. Pop new screen temporarily to call on_enter
         if let Some(mut new_top) = self.screens.pop() {
             {
-                let mut ctx = ScreenCtx {
+                let mut cx = ScreenContext {
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
                 };
-                new_top.on_enter(&mut ctx);
+                new_top.on_enter(&mut cx);
             }
             // Put it back
             self.screens.push(new_top);
@@ -1488,12 +1488,12 @@ impl AppRoot {
     /// Stage 6: Calls on_leave on each screen in reverse order (top-to-bottom).
     pub fn clear_screens(&mut self) {
         for mut screen in self.screens.drain_reverse() {
-            let mut ctx = ScreenCtx {
+            let mut cx = ScreenContext {
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
             };
-            screen.on_leave(&mut ctx);
+            screen.on_leave(&mut cx);
         }
     }
 
@@ -1507,12 +1507,12 @@ impl AppRoot {
     pub fn open_modal(&mut self, mut modal: Box<dyn Screen>) {
         // 1. Call on_enter before adding to stack
         {
-            let mut ctx = ScreenCtx {
+            let mut cx = ScreenContext {
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
             };
-            modal.on_enter(&mut ctx);
+            modal.on_enter(&mut cx);
         }
 
         // 2. Add to stack
@@ -1531,12 +1531,12 @@ impl AppRoot {
                 self.pending_removals.push(node);
             }
 
-            let mut ctx = ScreenCtx {
+            let mut cx = ScreenContext {
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
             };
-            entry.screen.on_leave(&mut ctx);
+            entry.screen.on_leave(&mut cx);
             true
         } else {
             false
@@ -1555,12 +1555,12 @@ impl AppRoot {
                 self.pending_removals.push(node);
             }
 
-            let mut ctx = ScreenCtx {
+            let mut cx = ScreenContext {
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
             };
-            entry.screen.on_leave(&mut ctx);
+            entry.screen.on_leave(&mut cx);
         }
     }
 
@@ -1584,12 +1584,12 @@ impl AppRoot {
         // Pop screen temporarily to call on_enter (avoids double borrow)
         if let Some(mut screen) = self.screens.pop() {
             {
-                let mut ctx = ScreenCtx {
+                let mut cx = ScreenContext {
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
                 };
-                screen.on_enter(&mut ctx);
+                screen.on_enter(&mut cx);
             }
             // Put it back
             self.screens.push(screen);
@@ -1603,9 +1603,9 @@ impl AppRoot {
     /// This is called once per frame BEFORE layout/paint.
     ///
     /// # Important
-    /// - ScreenFrameCtx borrows AppContext + tree, NOT screens/modals
+    /// - ScreenFrameContext borrows AppContext + tree, NOT screens/modals
     /// - Navigation must NOT happen inside Screen::build()
-    /// - Screen::build() should use ctx.mount_child() to add widgets to tree
+    /// - Screen::build() should use cx.mount_child() to add widgets to tree
     ///
     /// # Stage 12 behavior (incremental rebuild)
     /// - Only rebuilds screens/modals that have needs_rebuild = true
@@ -1646,12 +1646,12 @@ impl AppRoot {
                 }
 
                 // Build and mount new widget
-                let mut frame_ctx = ScreenFrameCtx {
+                let mut frame_cx = ScreenFrameContext {
                     app: &mut self.context,
                     tree,
                     parent_node: self.root_node,
                 };
-                let _root_widget = entry.screen.build(&mut frame_ctx);
+                let _root_widget = entry.screen.build(&mut frame_cx);
 
                 // Store the mounted node in AppRoot (not in entry)
                 // The base screen widget is the first child after modals
@@ -1700,12 +1700,12 @@ impl AppRoot {
                     }
 
                     // Build and mount new widget
-                    let mut frame_ctx = ScreenFrameCtx {
+                    let mut frame_cx = ScreenFrameContext {
                         app: &mut self.context,
                         tree,
                         parent_node: self.root_node,
                     };
-                    let _modal_widget = entry.screen.build(&mut frame_ctx);
+                    let _modal_widget = entry.screen.build(&mut frame_cx);
 
                     // Store the mounted node (last child of root_node after build)
                     let children = tree.children(self.root_node);
@@ -1732,7 +1732,7 @@ impl AppRoot {
     /// Bind a global keyboard shortcut on the app root.
     pub fn bind_shortcut<F>(&mut self, shortcut: Shortcut, handler: F)
     where
-        F: for<'a> Fn(&mut ScreenCtx<'a>) -> bool + 'static,
+        F: for<'a> Fn(&mut ScreenContext<'a>) -> bool + 'static,
     {
         self.shortcuts.bind(shortcut, handler);
     }
@@ -1759,13 +1759,13 @@ impl AppRoot {
         } = event
         {
             // 1. Global shortcuts get first crack
-            let mut ctx = ScreenCtx {
+            let mut cx = ScreenContext {
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
             };
 
-            if self.shortcuts.try_handle(*key_code, *modifiers, &mut ctx) {
+            if self.shortcuts.try_handle(*key_code, *modifiers, &mut cx) {
                 return true;
             }
 
@@ -1804,12 +1804,12 @@ impl AppRoot {
         //    Stage 12: Use pop_entry/open_entry to preserve mounted_node
         if let Some(mut entry) = self.modals.pop_entry() {
             let handled = {
-                let mut ctx = ScreenCtx {
+                let mut cx = ScreenContext {
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
                 };
-                entry.screen.handle_input(event, &mut ctx)
+                entry.screen.handle_input(event, &mut cx)
             };
             // Put it back
             self.modals.open_entry(entry);
@@ -1823,12 +1823,12 @@ impl AppRoot {
         //    Stage 12: Use pop_entry/push_entry to preserve rebuild flag
         if let Some(mut entry) = self.screens.pop_entry() {
             let handled = {
-                let mut ctx = ScreenCtx {
+                let mut cx = ScreenContext {
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
                 };
-                entry.screen.handle_input(event, &mut ctx)
+                entry.screen.handle_input(event, &mut cx)
             };
             // Put it back
             self.screens.push_entry(entry);

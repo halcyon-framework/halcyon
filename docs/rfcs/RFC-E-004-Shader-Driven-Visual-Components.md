@@ -147,7 +147,7 @@ struct ShaderLocalState {
 
 # **6. Rendering Flow**
 
-1. Widget calls `component.render(&mut ctx)`
+1. Widget calls `component.render(&mut cx)`
 2. Component determines rect bounds
 3. Component binds shader pipelines
 4. Component sets uniform buffers and textures

@@ -2,7 +2,7 @@
 
 use crate::core::layout::{Constraints, Padding};
 use crate::core::scene::Color;
-use crate::core::widget::{LayoutContext, PaintCtx, Widget};
+use crate::core::widget::{LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -135,10 +135,10 @@ impl Widget for Legend {
         constraints.constrain(Size::new(width, height))
     }
 
-    fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // 1. Calculate label geometry (must match layout exactly)
         let label_font_size = self.label_size * 0.85;
-        let metrics = ctx.text_engine.metrics(&self.label, label_font_size);
+        let metrics = cx.text_engine.metrics(&self.label, label_font_size);
         let label_height = metrics.line_height;
         let extra_above = ((label_height - self.border_thickness) / 2.0).max(0.0);
 
@@ -148,7 +148,7 @@ impl Widget for Legend {
 
         // 3. Draw background (inside border area only)
         if let Some(bg_color) = self.background {
-            ctx.scene.push_rect(
+            cx.scene.push_rect(
                 RectF::new(rect.x, border_y, rect.width, border_rect_height),
                 bg_color,
                 1,
@@ -156,7 +156,7 @@ impl Widget for Legend {
         }
 
         // 4. Calculate label position - baseline-correct vertical placement
-        let (label_width, _) = ctx.text_engine.measure(&self.label, label_font_size);
+        let (label_width, _) = cx.text_engine.measure(&self.label, label_font_size);
         let label_x = rect.x + self.label_margin_left + self.label_gap;
 
         // Baseline in logical coordinates - centered on border
@@ -174,7 +174,7 @@ impl Widget for Legend {
 
         // Left segment of top border
         if gap_start > rect.x {
-            ctx.scene.push_rect(
+            cx.scene.push_rect(
                 RectF::new(rect.x, border_y, gap_start - rect.x, bt),
                 self.border_color,
                 2,
@@ -183,7 +183,7 @@ impl Widget for Legend {
 
         // Right segment of top border (after gap)
         if gap_end < rect.x + rect.width {
-            ctx.scene.push_rect(
+            cx.scene.push_rect(
                 RectF::new(gap_end, border_y, rect.x + rect.width - gap_end, bt),
                 self.border_color,
                 2,
@@ -191,30 +191,30 @@ impl Widget for Legend {
         }
 
         // Bottom border
-        ctx.scene.push_rect(
+        cx.scene.push_rect(
             RectF::new(rect.x, rect.y + rect.height - bt, rect.width, bt),
             self.border_color,
             2,
         );
 
         // Left border
-        ctx.scene.push_rect(
+        cx.scene.push_rect(
             RectF::new(rect.x, border_y, bt, border_rect_height),
             self.border_color,
             2,
         );
 
         // Right border
-        ctx.scene.push_rect(
+        cx.scene.push_rect(
             RectF::new(rect.x + rect.width - bt, border_y, bt, border_rect_height),
             self.border_color,
             2,
         );
 
         // 6. Draw label text (on top of border, not clipped)
-        let run = ctx.text_engine.shape(&self.label, label_font_size);
-        ctx.text_engine
-            .draw(&run, label_x, label_y, self.label_color, ctx.scene);
+        let run = cx.text_engine.shape(&self.label, label_font_size);
+        cx.text_engine
+            .draw(&run, label_x, label_y, self.label_color, cx.scene);
 
         // Children are painted by tree traversal
     }

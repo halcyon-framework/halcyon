@@ -2,7 +2,7 @@
 //
 // Primary application screen for the navigation demo.
 
-use halcyon::core::app::{Screen, ScreenCtx, ScreenFrameCtx};
+use halcyon::core::app::{Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::scene::Color;
 use halcyon::core::widget::Widget;
@@ -37,7 +37,7 @@ impl Default for MainScreen {
 }
 
 impl Screen for MainScreen {
-    fn build<'a>(&'a mut self, ctx: &mut ScreenFrameCtx<'a>) -> &'a mut dyn Widget {
+    fn build<'a>(&'a mut self, cx: &mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         #[cfg(debug_assertions)]
         tracing::debug!("MainScreen::build (counter={})", self.counter);
 
@@ -47,7 +47,7 @@ impl Screen for MainScreen {
                 .with_size(32.0)
                 .with_color(Color::from_hex(0x5bc0ff)),
         );
-        let root_id = ctx.mount_child(title_label);
+        let root_id = cx.mount_child(title_label);
 
         // Subtitle label
         let subtitle_label = Box::new(
@@ -55,7 +55,7 @@ impl Screen for MainScreen {
                 .with_size(18.0)
                 .with_color(Color::from_hex(0xff4d4f)),
         );
-        let subtitle_id = ctx.tree.add_child(root_id, subtitle_label, None, 1);
+        let subtitle_id = cx.tree.add_child(root_id, subtitle_label, None, 1);
 
         // Info label with counter
         let info_text = format!(
@@ -67,7 +67,7 @@ impl Screen for MainScreen {
                 .with_size(14.0)
                 .with_color(Color::WHITE),
         );
-        let info_id = ctx.tree.add_child(root_id, info_label, None, 2);
+        let info_id = cx.tree.add_child(root_id, info_label, None, 2);
 
         // Help label showing navigation keybindings
         let help_label = Box::new(
@@ -75,26 +75,26 @@ impl Screen for MainScreen {
                 .with_size(12.0)
                 .with_color(Color::from_hex(0x888888)),
         );
-        let help_id = ctx.tree.add_child(root_id, help_label, None, 3);
+        let help_id = cx.tree.add_child(root_id, help_label, None, 3);
 
         // Position widgets
-        if let Some(root_node) = ctx.tree.node_mut(root_id) {
+        if let Some(root_node) = cx.tree.node_mut(root_id) {
             root_node.rect = RectF::new(100.0, 100.0, 800.0, 400.0);
         }
-        if let Some(node) = ctx.tree.node_mut(subtitle_id) {
+        if let Some(node) = cx.tree.node_mut(subtitle_id) {
             node.rect = RectF::new(0.0, 50.0, 800.0, 30.0);
         }
-        if let Some(node) = ctx.tree.node_mut(info_id) {
+        if let Some(node) = cx.tree.node_mut(info_id) {
             node.rect = RectF::new(0.0, 90.0, 800.0, 20.0);
         }
-        if let Some(node) = ctx.tree.node_mut(help_id) {
+        if let Some(node) = cx.tree.node_mut(help_id) {
             node.rect = RectF::new(0.0, 120.0, 800.0, 20.0);
         }
 
         &mut self.placeholder
     }
 
-    fn on_enter(&mut self, _ctx: &mut ScreenCtx<'_>) {
+    fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {
         self.counter += 1;
         self.needs_rebuild = true;
 
@@ -102,26 +102,26 @@ impl Screen for MainScreen {
         tracing::debug!("MainScreen::on_enter (counter now {})", self.counter);
     }
 
-    fn on_leave(&mut self, _ctx: &mut ScreenCtx<'_>) {
+    fn on_leave(&mut self, _cx: &mut ScreenContext<'_>) {
         #[cfg(debug_assertions)]
         tracing::debug!("MainScreen::on_leave");
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, ctx: &mut ScreenCtx<'_>) -> bool {
+    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
         if let FusedInputEvent::KeyDown { key_code, .. } = event {
             match key_code {
                 KeyCode::Character('d') | KeyCode::Character('D') => {
                     #[cfg(debug_assertions)]
                     tracing::debug!("MainScreen: pushing DebugScreen");
 
-                    ctx.nav_push_screen(Box::new(DebugScreen::new()));
+                    cx.nav_push_screen(Box::new(DebugScreen::new()));
                     return true;
                 }
                 KeyCode::Character('m') | KeyCode::Character('M') => {
                     #[cfg(debug_assertions)]
                     tracing::debug!("MainScreen: opening SimpleModal");
 
-                    ctx.nav_open_modal(Box::new(SimpleModal::new()));
+                    cx.nav_open_modal(Box::new(SimpleModal::new()));
                     return true;
                 }
                 _ => {}

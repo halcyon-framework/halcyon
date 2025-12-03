@@ -258,10 +258,10 @@ trait Widget {
     }
 
     /// Called when this widget becomes focused
-    fn on_focus(&mut self, _ctx: &mut EventCtx) {}
+    fn on_focus(&mut self, _cx: &mut EventContext) {}
 
     /// Called when this widget loses focus
-    fn on_blur(&mut self, _ctx: &mut EventCtx) {}
+    fn on_blur(&mut self, _cx: &mut EventContext) {}
 }
 ```
 
@@ -411,8 +411,8 @@ Focus-aware widgets:
 
 Paint logic must check:
 
-* `ctx.focus_manager.is_focused(self.id())`
-  (or equivalent accessor out of `PaintCtx`).
+* `cx.focus_manager.is_focused(self.id())`
+  (or equivalent accessor out of `PaintContext`).
 
 ---
 
@@ -458,8 +458,8 @@ No code, just exact steps and targets.
     * Add to `Widget` trait:
 
         * `fn focusable(&self) -> bool { false }`
-        * `fn on_focus(&mut self, _ctx: &mut EventCtx) {}`
-        * `fn on_blur(&mut self, _ctx: &mut EventCtx) {}`
+        * `fn on_focus(&mut self, _cx: &mut EventContext) {}`
+        * `fn on_blur(&mut self, _cx: &mut EventContext) {}`
         * `fn is_focus_scope_root(&self) -> bool { false }`
 
     * Do **not** change existing behavior in widgets yet (no-op defaults).
@@ -486,9 +486,9 @@ No code, just exact steps and targets.
 
         * `fn set_active_scope(&mut self, root: WidgetId)`
         * `fn rebuild_scopes(&mut self, tree: &WidgetTree)`
-        * `fn request_focus(&mut self, id: WidgetId, tree: &mut WidgetTree, ctx: &mut EventCtx)`
-        * `fn clear_focus(&mut self, tree: &mut WidgetTree, ctx: &mut EventCtx)`
-        * `fn handle_tab_navigation(&mut self, shift: bool, tree: &mut WidgetTree, ctx: &mut EventCtx)`
+        * `fn request_focus(&mut self, id: WidgetId, tree: &mut WidgetTree, cx: &mut EventContext)`
+        * `fn clear_focus(&mut self, tree: &mut WidgetTree, cx: &mut EventContext)`
+        * `fn handle_tab_navigation(&mut self, shift: bool, tree: &mut WidgetTree, cx: &mut EventContext)`
 
     * Inside `request_focus`:
 
@@ -550,7 +550,7 @@ No code, just exact steps and targets.
     * Implement `focusable() -> true`.
     * Optionally, in `paint()`:
 
-        * check via `PaintCtx` (once focus info is exposed) and draw a simple focus indicator:
+        * check via `PaintContext` (once focus info is exposed) and draw a simple focus indicator:
 
             * e.g. inner/outer border.
 

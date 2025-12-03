@@ -302,18 +302,18 @@ match node {
 Pseudo:
 
 ```rust
-fn draw_text_batch(batch: &TextBatchNode, ctx: &mut RendererCtx) {
+fn draw_text_batch(batch: &TextBatchNode, cx: &mut RendererContext) {
     // 1. Bind text pipeline (shader, samplers, etc.)
-    ctx.bind_text_pipeline(batch.key);
+    cx.bind_text_pipeline(batch.key);
 
     // 2. For each item, build glyph quads
     for item in &batch.items {
         atlas.ensure_glyphs(&item.text, batch.key.font_size);
-        ctx.push_glyphs(item.position, &item.text, &batch.key);
+        cx.push_glyphs(item.position, &item.text, &batch.key);
     }
 
     // 3. Submit combined draw call(s)
-    ctx.flush_glyphs();
+    cx.flush_glyphs();
 }
 ```
 
@@ -442,7 +442,7 @@ When you implement this RFC:
     * [ ] In `src/platform/wgpu_renderer.rs`:
 
         * Extend the main draw loop to handle `SceneNode::TextBatchNode`.
-        * Implement `draw_text_batch(&TextBatchNode, &mut RendererCtx)`:
+        * Implement `draw_text_batch(&TextBatchNode, &mut RendererContext)`:
 
             * Use glyph atlas to ensure glyphs.
             * Append glyph quads to a shared buffer.

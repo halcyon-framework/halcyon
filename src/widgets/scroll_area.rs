@@ -3,7 +3,7 @@
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::Constraints;
 use crate::core::scene::Color;
-use crate::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -117,7 +117,7 @@ impl Widget for ScrollArea {
         self.viewport_size
     }
 
-    fn paint(&self, _ctx: &mut PaintCtx, _rect: RectF, _children: &[NodeId]) {
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
         // Smooth scrolling: ease toward target scroll position
         let k = 0.25; // smoothing factor
         let smooth_x = self.smooth_scroll_x.get();
@@ -134,14 +134,14 @@ impl Widget for ScrollArea {
         // Scrollbars are painted in paint_overlay() to render on top of children
     }
 
-    fn paint_overlay(&self, ctx: &mut PaintCtx, rect: RectF) {
+    fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF) {
         // Paint scrollbars AFTER children so they render on top
         if self.show_scrollbars {
-            self.paint_scrollbars(ctx, rect);
+            self.paint_scrollbars(cx, rect);
         }
     }
 
-    fn handle_event(&mut self, _ctx: &mut EventCtx, event: &Event, phase: EventPhase) -> bool {
+    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         // RFC-HAL-011 Section 3.9: Handle scroll events
         // Handle scroll in Bubble phase (events bubble up from content)
         match event {
@@ -208,7 +208,7 @@ impl Widget for ScrollArea {
 }
 
 impl ScrollArea {
-    fn paint_scrollbars(&self, ctx: &mut PaintCtx, rect: RectF) {
+    fn paint_scrollbars(&self, cx: &mut PaintContext, rect: RectF) {
         // Simple scrollbar rendering
         let scrollbar_width = 8.0;
         let scrollbar_color = Color::from_hex(0x606060);
@@ -227,7 +227,7 @@ impl ScrollArea {
                 scrollbar_height,
             );
 
-            ctx.scene
+            cx.scene
                 .push_rounded_rect(scrollbar_rect, scrollbar_color, 4.0, 3);
         }
 
@@ -245,7 +245,7 @@ impl ScrollArea {
                 scrollbar_width,
             );
 
-            ctx.scene
+            cx.scene
                 .push_rounded_rect(scrollbar_rect, scrollbar_color, 4.0, 3);
         }
     }

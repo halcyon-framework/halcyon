@@ -164,7 +164,7 @@ pub enum EventPhase {
 }
 
 pub trait Widget {
-    fn layout(&mut self, ctx: &mut LayoutCtx, constraints: Constraints) -> Size;
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints) -> Size;
 
     fn paint(&self, builder: &mut SceneBuilder);
 

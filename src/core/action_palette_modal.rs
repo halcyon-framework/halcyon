@@ -2,11 +2,11 @@
 // RFC-HAL-020 Stage 7-8: Action Palette Modal
 // ============================================================================
 
-use crate::core::app::{Screen, ScreenCtx, ScreenFrameCtx};
+use crate::core::app::{Screen, ScreenContext, ScreenFrameContext};
 use crate::core::event::{FusedInputEvent, KeyCode};
 use crate::core::layout::Constraints;
 use crate::core::scene::Color;
-use crate::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{Point, RectF, Size};
@@ -42,15 +42,15 @@ impl Widget for DimLayerWidget {
         Size::new(constraints.max_width, constraints.max_height)
     }
 
-    fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Paint semi-transparent black overlay
-        ctx.scene
+        cx.scene
             .push_rect(rect, Color::rgba(0.0, 0.0, 0.0, 0.67), 0);
     }
 
     fn handle_event(
         &mut self,
-        _ctx: &mut EventCtx,
+        _cx: &mut EventContext,
         _event: &crate::core::event::Event,
         _phase: crate::core::event::EventPhase,
     ) -> bool {
@@ -95,13 +95,13 @@ impl Default for ActionPaletteModal {
 }
 
 impl Screen for ActionPaletteModal {
-    fn build<'a>(&'a mut self, ctx: &mut ScreenFrameCtx<'a>) -> &'a mut dyn Widget {
+    fn build<'a>(&'a mut self, cx: &mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         // Update search results from registry
-        self.palette.update_search(&ctx.app.registry);
+        self.palette.update_search(&cx.app.registry);
 
         // Stage 8: Get real window size from parent node
         let (window_width, window_height) =
-            if let Some(parent_rect) = ctx.tree.get_rect(ctx.parent_node) {
+            if let Some(parent_rect) = cx.tree.get_rect(cx.parent_node) {
                 (parent_rect.width, parent_rect.height)
             } else {
                 // Fallback if parent rect not available
@@ -109,10 +109,10 @@ impl Screen for ActionPaletteModal {
             };
 
         // Stage 8: Mount dim layer first (fills entire window)
-        let _dim_layer_id = ctx.mount_child(Box::new(DimLayerWidget::new()));
+        let _dim_layer_id = cx.mount_child(Box::new(DimLayerWidget::new()));
 
         // Stage 8: Mount palette second (appears on top)
-        let palette_id = ctx.mount_child(Box::new(ActionPalette::new()));
+        let palette_id = cx.mount_child(Box::new(ActionPalette::new()));
 
         // Stage 8: Center the palette (600x400 as defined in ActionPalette::layout)
         let palette_width = 600.0;
@@ -121,7 +121,7 @@ impl Screen for ActionPaletteModal {
         let y = (window_height - palette_height) / 2.0;
         let palette_rect = RectF::new(x, y, palette_width, palette_height);
 
-        if let Some(palette_node) = ctx.tree.node_mut(palette_id) {
+        if let Some(palette_node) = cx.tree.node_mut(palette_id) {
             palette_node.rect = palette_rect;
         }
 
@@ -131,13 +131,13 @@ impl Screen for ActionPaletteModal {
         &mut self.palette
     }
 
-    fn on_enter(&mut self, _ctx: &mut ScreenCtx<'_>) {
+    fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {
         self.needs_rebuild = true;
         // Clear any previous search state
         self.palette.set_query(String::new());
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, ctx: &mut ScreenCtx<'_>) -> bool {
+    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
         match event {
             // Stage 8: Mouse click handling
             FusedInputEvent::PointerDown { pos, .. } => {
@@ -151,7 +151,7 @@ impl Screen for ActionPaletteModal {
                     }
                 } else {
                     // Click outside palette - close modal
-                    ctx.nav_close_modal();
+                    cx.nav_close_modal();
                 }
                 return true;
             }
@@ -172,7 +172,7 @@ impl Screen for ActionPaletteModal {
                 match key_code {
                     KeyCode::Escape => {
                         // Close modal
-                        ctx.nav_close_modal();
+                        cx.nav_close_modal();
                         return true;
                     }
                     KeyCode::Enter => {
@@ -180,7 +180,7 @@ impl Screen for ActionPaletteModal {
                         if let Some(action_id) = self.palette.selected_action_id() {
                             // Get handler (immutable borrow ends in this block)
                             let handler_opt = {
-                                ctx.app
+                                cx.app
                                     .registry
                                     .actions
                                     .get(&action_id)
@@ -188,10 +188,10 @@ impl Screen for ActionPaletteModal {
                             };
                             // Execute handler if found (mutable borrow, no conflict)
                             if let Some(handler) = handler_opt {
-                                handler(&mut ctx.app);
+                                handler(&mut cx.app);
                             }
                         }
-                        ctx.nav_close_modal();
+                        cx.nav_close_modal();
                         return true;
                     }
                     KeyCode::Up => {

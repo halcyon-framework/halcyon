@@ -229,7 +229,7 @@ Triggered by:
 Theme is a special global scope.
 
 ```
-ctx.scope = "dark" → whole tree invalidated
+cx.scope = "dark" → whole tree invalidated
 ```
 
 ### **7.2 Variant Toggle**
@@ -311,7 +311,7 @@ One per widget:
 
 ```
 struct StyleNode {
-    ctx: StyleContext,
+    cx: StyleContext,
     snapshot: StyleSnapshot,
     diff: StyleDiff,
 }

@@ -476,7 +476,7 @@ Renderer may NOT:
 * reorder Clips
 * generate logical coords
 
-LayoutCtx may NOT:
+LayoutContext may NOT:
 
 * access renderer
 * use scale_factor

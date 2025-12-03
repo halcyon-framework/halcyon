@@ -153,21 +153,21 @@ impl<'a> LayoutContext<'a> {
     }
 
     /// RFC-HAL-026: Mark this widget as needing layout, propagating up to ancestors
-    /// Widgets call this via `ctx.invalidate_layout(self.id())` when internal state changes
+    /// Widgets call this via `cx.invalidate_layout(self.id())` when internal state changes
     pub fn invalidate_layout(&mut self, widget_id: crate::utils::id::WidgetId) {
         self.tree.mark_layout_dirty_by_widget_id(widget_id);
     }
 }
 
 /// Context provided during paint phase
-pub struct PaintCtx<'a> {
+pub struct PaintContext<'a> {
     pub tree: &'a WidgetTree,
     pub scene: &'a mut SceneBuilder,
     pub theme: &'a Theme,
     pub text_engine: &'a mut dyn TextEngine,
 }
 
-impl<'a> PaintCtx<'a> {
+impl<'a> PaintContext<'a> {
     pub fn new(
         tree: &'a WidgetTree,
         scene: &'a mut SceneBuilder,
@@ -185,7 +185,7 @@ impl<'a> PaintCtx<'a> {
 
 /// Context provided during event handling (RFC-HAL-009)
 /// Allows widgets to request pointer capture and keyboard focus
-pub struct EventCtx<'a> {
+pub struct EventContext<'a> {
     pub widget_id: WidgetId,
     capture_requested: Option<crate::core::event::PointerButton>,
     focus_requested: bool,
@@ -209,7 +209,7 @@ pub struct EventCtx<'a> {
     fused_modifiers: Option<crate::core::event::Modifiers>,
 }
 
-impl<'a> EventCtx<'a> {
+impl<'a> EventContext<'a> {
     pub fn new(widget_id: WidgetId, tree: *mut WidgetTree) -> Self {
         Self {
             widget_id,
@@ -228,7 +228,7 @@ impl<'a> EventCtx<'a> {
         }
     }
 
-    /// RFC-HAL-033 Phase 2: Create EventCtx with fused event data populated
+    /// RFC-HAL-033 Phase 2: Create EventContext with fused event data populated
     pub(crate) fn with_fused_data(
         widget_id: WidgetId,
         tree: *mut WidgetTree,
@@ -312,18 +312,18 @@ pub trait Widget {
     /// Paint this widget into the scene graph
     /// Called after layout, with final rect position
     /// children: NodeIds of this widget's children from the tree
-    fn paint(&self, ctx: &mut PaintCtx, rect: RectF, children: &[crate::core::widget_tree::NodeId]);
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[crate::core::widget_tree::NodeId]);
 
     /// Paint overlay elements after children have been painted
     /// Used for elements that must render on top of children (e.g., scrollbars)
     /// Default implementation does nothing
-    fn paint_overlay(&self, _ctx: &mut PaintCtx, _rect: RectF) {}
+    fn paint_overlay(&self, _cx: &mut PaintContext, _rect: RectF) {}
 
     /// Handle an input event with phase-aware routing
     /// Return true if event was handled and should stop propagation
-    /// Use ctx to request pointer capture or keyboard focus
-    fn handle_event(&mut self, ctx: &mut EventCtx, event: &Event, phase: EventPhase) -> bool {
-        let _ = (ctx, event, phase);
+    /// Use cx to request pointer capture or keyboard focus
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        let _ = (cx, event, phase);
         false
     }
 

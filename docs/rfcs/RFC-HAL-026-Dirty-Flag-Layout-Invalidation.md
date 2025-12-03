@@ -97,7 +97,7 @@ Then the parent becomes dirty.
 Widgets may explicitly invalidate themselves:
 
 ```
-ctx.invalidate_layout();
+cx.invalidate_layout();
 ```
 
 Used for:

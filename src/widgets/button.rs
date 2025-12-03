@@ -4,7 +4,7 @@ use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{
     Borders, Constraints, Margins, Padding, compute_box_model, shrink_constraints,
 };
-use crate::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
@@ -94,26 +94,26 @@ impl Widget for Button {
         box_model.size
     }
 
-    fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // RFC-HAL-011 Section 3.6: Draw background based on state
 
         let bg_color = match self.state {
-            ButtonState::Normal => ctx.theme.button.background,
-            ButtonState::Hovered => ctx.theme.button.hover_background,
-            ButtonState::Pressed => ctx.theme.button.active_background,
+            ButtonState::Normal => cx.theme.button.background,
+            ButtonState::Hovered => cx.theme.button.hover_background,
+            ButtonState::Pressed => cx.theme.button.active_background,
         };
 
         // Draw background with border radius from theme
         // rect is already absolute coordinates from paint_node()
-        ctx.scene
-            .push_rounded_rect(rect, bg_color, ctx.theme.button.border_radius, 2);
+        cx.scene
+            .push_rounded_rect(rect, bg_color, cx.theme.button.border_radius, 2);
 
         // Paint text with proper vertical centering
         // Get text info from child Label if available
-        if let Some(node) = ctx.tree.node(self.child) {
+        if let Some(node) = cx.tree.node(self.child) {
             if let Some((text, font_size, color)) = node.widget.text_info() {
                 // Measure text to compute centered position
-                let metrics = ctx.text_engine.metrics(text, font_size);
+                let metrics = cx.text_engine.metrics(text, font_size);
                 let text_height = metrics.line_height;
 
                 // Compute vertical centering offset
@@ -121,20 +121,20 @@ impl Widget for Button {
                 let label_y = rect.y + vertical_offset;
 
                 // Horizontal centering
-                let (text_width, _) = ctx.text_engine.measure(text, font_size);
+                let (text_width, _) = cx.text_engine.measure(text, font_size);
                 let horizontal_offset = (rect.width - text_width) * 0.5;
                 let label_x = rect.x + horizontal_offset;
 
                 // Draw text at centered position using top-left origin
-                let run = ctx.text_engine.shape(text, font_size);
-                ctx.text_engine
-                    .draw(&run, label_x, label_y, color, ctx.scene);
+                let run = cx.text_engine.shape(text, font_size);
+                cx.text_engine
+                    .draw(&run, label_x, label_y, color, cx.scene);
             }
         }
         // Note: Child Label traversal paint will be skipped since we painted it here
     }
 
-    fn handle_event(&mut self, ctx: &mut EventCtx, event: &Event, phase: EventPhase) -> bool {
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         // RFC-HAL-011 Section 3.6: Full state machine with pointer capture
 
         // Only handle events in Target phase
@@ -149,7 +149,7 @@ impl Widget for Button {
                     tracing::info!("Button received PointerDown at {:?}", pe.global_pos);
                     self.state = ButtonState::Pressed;
                     if let Some(button) = pe.button {
-                        ctx.capture_pointer(button);
+                        cx.capture_pointer(button);
                     }
                     true
                 }
@@ -192,7 +192,7 @@ impl Widget for Button {
                 PointerEventKind::Up => {
                     // RFC-HAL-011: On PointerUp → release capture, fire on_click if still inside
                     tracing::info!("Button received PointerUp, state={:?}", self.state);
-                    ctx.release_pointer();
+                    cx.release_pointer();
 
                     if self.state == ButtonState::Pressed {
                         tracing::info!("Firing button callback");

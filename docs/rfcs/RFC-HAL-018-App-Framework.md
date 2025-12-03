@@ -100,12 +100,12 @@ A **Screen** is a small wrapper around a Halcyon widget tree:
 
 ```rust
 pub trait Screen {
-    fn build(&mut self, ctx: &mut ScreenCtx) -> &mut dyn Widget;
+    fn build(&mut self, cx: &mut ScreenContext) -> &mut dyn Widget;
 
-    fn on_enter(&mut self, _ctx: &mut ScreenCtx) {}
-    fn on_leave(&mut self, _ctx: &mut ScreenCtx) {}
+    fn on_enter(&mut self, _cx: &mut ScreenContext) {}
+    fn on_leave(&mut self, _cx: &mut ScreenContext) {}
 
-    fn handle_app_event(&mut self, _event: &AppEvent, _ctx: &mut ScreenCtx) {}
+    fn handle_app_event(&mut self, _event: &AppEvent, _cx: &mut ScreenContext) {}
 }
 ```
 
@@ -115,12 +115,12 @@ pub trait Screen {
 
 ---
 
-# 5. ScreenCtx (Context per Screen)
+# 5. ScreenContext (Context per Screen)
 
 Allows screen to interact with the app environment:
 
 ```rust
-pub struct ScreenCtx<'a> {
+pub struct ScreenContext<'a> {
     pub app: &'a mut AppContext,
     pub screens: &'a mut ScreenStack,
     pub modals: &'a mut ModalStack,
@@ -131,10 +131,10 @@ pub struct ScreenCtx<'a> {
 A screen can:
 
 ```rust
-ctx.screens.push(Box::new(SettingsScreen::new()));
-ctx.modals.open(Box::new(ConfirmDialog::new("Delete user?")));
-ctx.app.set_workspace_layout(new_layout);
-ctx.shortcuts.register(...);
+cx.screens.push(Box::new(SettingsScreen::new()));
+cx.modals.open(Box::new(ConfirmDialog::new("Delete user?")));
+cx.app.set_workspace_layout(new_layout);
+cx.shortcuts.register(...);
 ```
 
 ---
@@ -236,19 +236,19 @@ pub enum Shortcut {
     Key(KeyCode, Modifiers),
 }
 
-pub type ShortcutHandler = Box<dyn Fn(&mut ScreenCtx) -> bool>;
+pub type ShortcutHandler = Box<dyn Fn(&mut ScreenContext) -> bool>;
 ```
 
 Example registration:
 
 ```rust
-ctx.shortcuts.bind(
+cx.shortcuts.bind(
     Shortcut::Key(KeyCode::Escape, Modifiers::NONE),
-    |ctx| {
-        if ctx.modals.close_top() {
+    |cx| {
+        if cx.modals.close_top() {
             return true;
         }
-        ctx.screens.pop();
+        cx.screens.pop();
         true
     },
 );
@@ -282,7 +282,7 @@ It implements Halcyon’s `App` trait:
 ```rust
 impl App for AppRoot {
     fn handle_event(&mut self, event: &Event) {
-        let mut screen_ctx = ScreenCtx {
+        let mut screen_cx = ScreenContext {
             app: &mut self.context,
             screens: &mut self.screens,
             modals: &mut self.modals,
@@ -291,25 +291,25 @@ impl App for AppRoot {
 
         // 1. Modal first
         if let Some(modal) = self.modals.top_mut() {
-            if modal.handle_event(event, &mut screen_ctx) {
+            if modal.handle_event(event, &mut screen_cx) {
                 return;
             }
         }
 
         // 2. Active screen
         if let Some(scr) = self.screens.current_mut() {
-            scr.handle_event(event, &mut screen_ctx);
+            scr.handle_event(event, &mut screen_cx);
         }
 
         // 3. Global shortcuts (keyboard only)
         if let Event::Key(k) = event {
-            self.shortcuts.try_handle(k, &mut screen_ctx);
+            self.shortcuts.try_handle(k, &mut screen_cx);
         }
     }
 
     fn root_widget(&mut self) -> &mut dyn Widget {
         // Delegates to current screen’s widget
-        self.screens.current_mut().build(&mut ScreenCtx {
+        self.screens.current_mut().build(&mut ScreenContext {
             app: &mut self.context,
             screens: &mut self.screens,
             modals: &mut self.modals,

@@ -107,7 +107,7 @@ pub mod platform_winit;
 
 pub use app::{App, AppRunner};
 pub use event::{Event, PointerEvent, KeyEvent, WidgetId};
-pub use layout::{Constraints, LayoutCtx, Size};
+pub use layout::{Constraints, LayoutContext, Size};
 pub use scene::{Scene, SceneBuilder};
 pub use theme::Theme;
 pub use widget::Widget;
@@ -122,7 +122,7 @@ Widget trait + IDs. This is the backbone; everything else builds on this.
 ```rust
 // src/widget.rs
 
-use crate::{event::Event, layout::{Constraints, LayoutCtx, Size}, scene::SceneBuilder};
+use crate::{event::Event, layout::{Constraints, LayoutContext, Size}, scene::SceneBuilder};
 
 /// Stable identity for widgets within a single UI tree.
 ///
@@ -137,7 +137,7 @@ pub struct WidgetId(pub usize);
 /// They are responsible for layout, painting, and event handling.
 pub trait Widget {
     /// Layout yourself within given constraints.
-    fn layout(&mut self, ctx: &mut LayoutCtx, constraints: Constraints) -> Size;
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints) -> Size;
 
     /// Paint yourself into the scene graph.
     fn paint(&self, builder: &mut SceneBuilder);
@@ -209,11 +209,11 @@ impl Constraints {
 /// - access to theme
 /// - text measurement APIs
 /// - DPI / scale factor
-pub struct LayoutCtx {
+pub struct LayoutContext {
     // Placeholder for now – will hold references to layout engine state.
 }
 
-impl LayoutCtx {
+impl LayoutContext {
     pub fn new() -> Self {
         Self {}
     }
@@ -564,7 +564,7 @@ This doesn’t run yet (because renderer/platform are unimplemented), but it sho
 use halcyon::{
     app::{App, AppRunner},
     event::Event,
-    layout::{Constraints, LayoutCtx, Size},
+    layout::{Constraints, LayoutContext, Size},
     scene::{Color, Scene, SceneBuilder},
     widget::Widget,
 };
@@ -593,7 +593,7 @@ impl App for MyApp {
 struct RootWidget;
 
 impl Widget for RootWidget {
-    fn layout(&mut self, _ctx: &mut LayoutCtx, _constraints: Constraints) -> Size {
+    fn layout(&mut self, _cx: &mut LayoutContext, _constraints: Constraints) -> Size {
         // For now, just pretend we take all available space
         Size { width: 800.0, height: 600.0 }
     }
@@ -636,7 +636,7 @@ Next logical steps:
 1. **RFC-HAL-008: Layout Engine & Flexbox Containers**
 
     * Define `Row`, `Column`, flex properties.
-    * Define `LayoutCtx` responsibilities.
+    * Define `LayoutContext` responsibilities.
     * Describe exact layout algorithm you want.
 
 2. **RFC-HAL-009: Event Routing & Hit-Testing**

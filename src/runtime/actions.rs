@@ -230,9 +230,9 @@ impl ActionRegistry {
     ///
     /// Looks up the action in the registry and calls its handler with the given context.
     /// If the action is not found, this is a silent no-op.
-    pub fn execute(&self, id: ActionId, ctx: &mut crate::core::app::AppContext) {
+    pub fn execute(&self, id: ActionId, cx: &mut crate::core::app::AppContext) {
         if let Some(action) = self.actions.get(&id) {
-            (action.handler)(ctx);
+            (action.handler)(cx);
         }
     }
 
@@ -245,10 +245,10 @@ impl ActionRegistry {
     pub fn try_execute_shortcut(
         &self,
         shortcut: &Shortcut,
-        ctx: &mut crate::core::app::AppContext,
+        cx: &mut crate::core::app::AppContext,
     ) -> bool {
         if let Some(id) = self.find_action_by_shortcut(shortcut) {
-            self.execute(id, ctx);
+            self.execute(id, cx);
             true
         } else {
             false

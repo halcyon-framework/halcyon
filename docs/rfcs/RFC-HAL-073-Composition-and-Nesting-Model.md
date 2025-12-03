@@ -98,10 +98,10 @@ effective_style = inherited + variant_rules + local_overrides
 At widget creation:
 
 ```
-child.ctx.scope    = parent.ctx.scope
-child.ctx.variant  = parent.ctx.variant (unless child sets one)
-child.ctx.mixes    = parent.ctx.mixes + child mixes
-child.ctx.inherited = parent.effective_style (unless property marked non-inheritable)
+child.cx.scope    = parent.cx.scope
+child.cx.variant  = parent.cx.variant (unless child sets one)
+child.cx.mixes    = parent.cx.mixes + child mixes
+child.cx.inherited = parent.effective_style (unless property marked non-inheritable)
 ```
 
 This gives Halcyon true **hierarchical style behavior**.

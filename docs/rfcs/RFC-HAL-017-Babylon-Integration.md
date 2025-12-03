@@ -78,7 +78,7 @@ pub struct ChartConfig {
 
 ```rust
 impl Widget for ChartWidget {
-    fn layout(&mut self, ctx: &mut LayoutCtx, constraints: Constraints) -> Size {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints) -> Size {
         // For charts we generally expand to max allowed.
         let w = constraints.max_width;
         let h = constraints.max_height;
@@ -157,7 +157,7 @@ for prim in &scene.primitives {
         Primitive::Text { .. } => draw_text(…),
         Primitive::External(ext) => match ext {
             ExternalNodeKind::Chart { widget_id, viewport } => {
-                self.chart_renderer.render_chart(*widget_id, *viewport, &frame_ctx);
+                self.chart_renderer.render_chart(*widget_id, *viewport, &frame_cx);
             }
         },
     }
@@ -400,7 +400,7 @@ fn render_chart(
     &mut self,
     widget_id: WidgetId,
     viewport: RectF,
-    frame_ctx: &FrameCtx,
+    frame_cx: &FrameContext,
 );
 ```
 
@@ -439,7 +439,7 @@ struct TradingAppState {
 On build:
 
 ```rust
-fn build_ui(state: &TradingAppState, ctx: &mut Ctx) -> impl Widget {
+fn build_ui(state: &TradingAppState, cx: &mut Context) -> impl Widget {
     Workspace::new()
         .with_panel("Chart 1", || ChartWidget::new(state.charts[0].clone()))
         .with_panel("Chart 2", || ChartWidget::new(state.charts[1].clone()))

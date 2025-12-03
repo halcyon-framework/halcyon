@@ -119,9 +119,9 @@ Two kinds:
 Widgets request clipping through:
 
 ```rust
-ctx.scene.push_clip(rect, radius);
+cx.scene.push_clip(rect, radius);
 ...
-ctx.scene.pop_clip();
+cx.scene.pop_clip();
 ```
 
 They **do not** draw clipped content by themselves.

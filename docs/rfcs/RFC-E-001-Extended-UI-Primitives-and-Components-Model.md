@@ -113,7 +113,7 @@ struct Component {
 Optional. Defaults to “use widget size”.
 Used only by Components that influence widget content (rare).
 
-#### **render(&self, ctx: &mut RenderCtx)**
+#### **render(&self, cx: &mut RenderContext)**
 
 Mandatory.
 Emits primitives or invokes pipelines.
@@ -130,8 +130,8 @@ Used for animations, oscillators, gauges, etc.
 ### **4.1 Rendering Flow**
 
 1. Widget layout sets the component’s `bounds`.
-2. Widget’s `paint()` invokes `component.render(&mut ctx)`.
-3. Component uses `RenderCtx` to emit primitives.
+2. Widget’s `paint()` invokes `component.render(&mut cx)`.
+3. Component uses `RenderContext` to emit primitives.
 4. Primitives join the batching pipeline.
 5. Batcher groups them (RFC-HAL-027).
 6. Shader Suite renders them (RFC-HAL-085).
@@ -263,7 +263,7 @@ Component boundaries are not scene graph nodes.
 
 1. Components must not allocate GPU resources per frame except via the renderer’s managed pools.
 2. Components must not mutate global renderer state.
-3. Components must not issue their own render passes unless explicitly requested via RenderCtx.
+3. Components must not issue their own render passes unless explicitly requested via RenderContext.
 4. Components must not trigger layout recalculation.
 5. Components must not perform CPU-heavy mapping inside `render()`.
 

@@ -255,7 +255,7 @@ RFC-075/081 ensure:
 
 * Implement StableSceneId
 * Integrate into all SceneNodes
-* PaintCtx assigns identity slots
+* PaintContext assigns identity slots
 
 ### **Phase 2 — Diff Core**
 

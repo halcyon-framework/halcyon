@@ -41,7 +41,7 @@ All widgets must follow:
 
 * **Constraints in → Size out**.
 * Respect min/max constraints.
-* Use `LayoutCtx` for text metrics & theme.
+* Use `LayoutContext` for text metrics & theme.
 
 ### 2.2 Event Rules
 
@@ -198,7 +198,7 @@ pub struct Label {
 
 ### Layout:
 
-1. Use `LayoutCtx` text metrics → measure text.
+1. Use `LayoutContext` text metrics → measure text.
 2. Size = text width/height.
 
 ### Paint:

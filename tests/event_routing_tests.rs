@@ -4,7 +4,7 @@ use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_position
 use halcyon::core::event::*;
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::Constraints;
-use halcyon::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
+use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use halcyon::core::widget_tree::WidgetTree;
 use halcyon::utils::id::WidgetId;
 use halcyon::utils::math::{Point, RectF, Size};
@@ -51,13 +51,13 @@ impl Widget for TestWidget {
 
     fn paint(
         &self,
-        _ctx: &mut PaintCtx,
+        _cx: &mut PaintContext,
         _rect: RectF,
         _children: &[halcyon::core::widget_tree::NodeId],
     ) {
     }
 
-    fn handle_event(&mut self, ctx: &mut EventCtx, event: &Event, phase: EventPhase) -> bool {
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         let event_desc = match event {
             Event::Pointer(pe) => format!("Pointer({:?})", pe.kind),
             Event::Key(ke) => format!("Key({:?})", ke.key_code),
@@ -75,15 +75,15 @@ impl Widget for TestWidget {
             if matches!(pe.kind, PointerEventKind::Down) {
                 if self.capture_on_down {
                     if let Some(button) = pe.button {
-                        ctx.capture_pointer(button);
+                        cx.capture_pointer(button);
                     }
                 }
                 if self.request_focus_on_down {
-                    ctx.request_focus();
+                    cx.request_focus();
                 }
             }
             if matches!(pe.kind, PointerEventKind::Up) && self.capture_on_down {
-                ctx.release_pointer();
+                cx.release_pointer();
             }
         }
 

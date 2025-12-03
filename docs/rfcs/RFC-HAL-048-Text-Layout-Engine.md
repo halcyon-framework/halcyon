@@ -219,8 +219,8 @@ The layout function performs four stages:
    - Compute x_offset via `TextAlign::offset(line.width, container_width)`
    - Compute line position: `(rect.x + x_offset, rect.y + cumulative_y)`
 2. For each Line, extract text substring via run ranges
-3. Re-shape substring via `ctx.text_engine.shape(&line_text, font_size)`
-4. Draw via `ctx.text_engine.draw(&run, x, y, color, scene)`
+3. Re-shape substring via `cx.text_engine.shape(&line_text, font_size)`
+4. Draw via `cx.text_engine.draw(&run, x, y, color, scene)`
 5. Advance cumulative_y by `line.height`
 
 **Note**: No glyph runs are stored in the widget. Shaping occurs at paint time for each line. This accepts redundant shaping for architectural integrity.
