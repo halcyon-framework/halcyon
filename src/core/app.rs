@@ -1829,7 +1829,34 @@ impl AppRoot {
             return true;
         }
 
-        // 4. Stage 8: Modal pointer shielding
+        // 4. RFC-HAL-020 Stage 2: Action system shortcut dispatch
+        //    After global shortcuts but before modal pointer shielding.
+        //    Only handles KeyDown events.
+        if let FusedInputEvent::KeyDown {
+            key_code,
+            modifiers,
+            ..
+        } = event
+        {
+            // Build a shortcut from the key event
+            let shortcut =
+                crate::runtime::actions::Shortcut::from_key_and_modifiers(*key_code, *modifiers);
+            // Look up action and copy handler function pointer (immutable borrow ends in this block)
+            let handler_opt = {
+                self.context
+                    .registry
+                    .find_action_by_shortcut(&shortcut)
+                    .and_then(|id| self.context.registry.actions.get(&id))
+                    .map(|action| action.handler)
+            };
+            // If found, call handler with mutable context (no borrow conflict)
+            if let Some(handler) = handler_opt {
+                handler(&mut self.context);
+                return true;
+            }
+        }
+
+        // 5. Stage 8: Modal pointer shielding
         //    If a modal exists and this is a pointer event, check coverage.
         //    If the modal does NOT cover the point, consume the event to prevent
         //    it from reaching widgets underneath.
@@ -1863,7 +1890,7 @@ impl AppRoot {
             }
         }
 
-        // 5. Not handled - falls through to widget tree
+        // 6. Not handled - falls through to widget tree
         false
     }
 
