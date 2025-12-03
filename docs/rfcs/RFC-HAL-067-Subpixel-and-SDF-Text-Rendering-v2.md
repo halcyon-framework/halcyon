@@ -130,7 +130,25 @@ Subpixel AA for small/medium UI text, SDF/MSDF for large/dynamic text.
 * Multi-channel SDF (MSDF) for sharp corners
 * Output stored as `GlyphBitmap` with `GlyphFormat::Sdf`
 
-### **4.3 Decision Rule**
+### **4.3 Background Stability Constraint**
+
+Native LCD-AA *requires* stable opaque backgrounds.
+Renderer must detect:
+
+* background opacity
+* overlapping translucent widgets
+* animation/transforms
+* complex compositing
+
+If the background cannot be sampled reliably:
+
+```
+RenderMode::Grayscale
+```
+
+This mirrors macOS, Windows, Chrome, Safari, and Skia behavior.
+
+### **4.4 Decision Rule**
 
 ```
 if text_size <= threshold_px && transform == identity:
@@ -273,6 +291,25 @@ struct TextInstance {
 * Compute signed distance
 * Run smoothstep
 * Output color
+
+### **8.4 Correct LCD-AA Compositing Contract**
+
+Native subpixel glyphs are *not* alpha masks.
+They require:
+
+1. Sampling the background
+2. Linear-light RGB compositing
+3. Per-channel coverage
+
+Explicit formula:
+
+```
+fg_lin = srgb_to_linear(fg_color)
+bg_lin = srgb_to_linear(bg_color)
+out_lin = bg_lin * (1 - cov.rgb) + fg_lin * cov.rgb
+out = linear_to_srgb(out_lin)
+alpha = max(cov.r, cov.g, cov.b)
+```
 
 ---
 

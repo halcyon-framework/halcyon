@@ -227,7 +227,21 @@ The layout function performs four stages:
 
 ---
 
-## 7. Interaction with FontResolver (High-Level Notes)
+## 7. Renderer Background Bounds Request
+
+Text layout must expose a method:
+
+```rust
+fn text_background_bounds(&self) -> Rect
+```
+
+Renderer uses this to know the minimal region whose background must be rasterized into the background prepass texture.
+
+This does NOT change shaping or metrics.
+
+---
+
+## 8. Interaction with FontResolver (High-Level Notes)
 
 For multi-font paragraphs with fallback, use:
 
@@ -250,7 +264,7 @@ This integrates with RFC-049/RFC-051:
 
 ---
 
-## 8. SceneGraph Integration (push_text Only)
+## 9. SceneGraph Integration (push_text Only)
 
 ### SceneGraph Contract
 
@@ -280,7 +294,7 @@ The SceneGraph is a logical representation. All shaping and glyph-level operatio
 
 ---
 
-## 9. Renderer Integration (Unchanged)
+## 10. Renderer Integration (Unchanged)
 
 The Renderer receives `SceneGraph` containing `TextNode` entries.
 
@@ -295,7 +309,7 @@ The Renderer owns the glyph atlas and performs all physical-coordinate operation
 
 ---
 
-## 10. Removed Legacy Mechanisms
+## 11. Removed Legacy Mechanisms
 
 The following are **removed** or **deprecated**:
 
@@ -312,7 +326,7 @@ The following are **removed** or **deprecated**:
 
 ---
 
-## 11. Implementation Guarantees
+## 12. Implementation Guarantees
 
 ### Positional Invariants
 
@@ -333,7 +347,7 @@ The following are **removed** or **deprecated**:
 
 ---
 
-## 12. Future Extensions (RichText Spans)
+## 13. Future Extensions (RichText Spans)
 
 Future RFCs will add:
 

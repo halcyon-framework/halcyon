@@ -167,13 +167,27 @@ R8Unorm        // grayscale
 RGBA8Unorm     // subpixel RGB (RFC-064)
 ```
 
-### **5.2 Atlas Key**
+### **5.2 Subpixel Bitmap Semantics**
+
+`GlyphBitmap::SubpixelRgb` does **not** represent a complete visual glyph.
+It represents LCD coverage only.
+Final appearance depends on sampling the background color and running the platform compositing equations.
+
+Atlas stores coverage; renderer must composite using:
+
+* background color via sampling
+* linear-light math
+* per-channel coverage
+
+This prevents developers from assuming SubpixelRgb is a normal texture.
+
+### **5.3 Atlas Key**
 
 ```
 (font_id, glyph_id, px_size, format)
 ```
 
-### **5.3 Structure**
+### **5.4 Structure**
 
 ```
 pub struct GlyphAtlas {
@@ -183,14 +197,14 @@ pub struct GlyphAtlas {
 }
 ```
 
-### **5.4 Insertion Algorithm**
+### **5.5 Insertion Algorithm**
 
 1. Check if atlas contains key
 2. If not → allocate shelf region
 3. Upload bitmap to correct channel format
 4. Store `uv_min`, `uv_max`, `advance`, bearings
 
-### **5.5 Eviction (Future RFC)**
+### **5.6 Eviction (Future RFC)**
 
 066 requires no eviction.
 Atlas grows until full.

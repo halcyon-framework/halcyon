@@ -146,6 +146,68 @@ After drawing:
 
 ---
 
+## **4b. Background Sampling Requirement**
+
+LCD subpixel AA cannot be composed correctly using premultiplied alpha alone.
+The glyph mask must be combined with the *actual background color* under the text.
+Therefore, the renderer must adopt a **two-pass text pipeline**:
+
+### **Pass 1 — Background Prepass**
+
+Render the background under the text region into an offscreen texture:
+
+```
+bg_texture = render_background(bounds)
+```
+
+### **Pass 2 — LCD-AA Text Pass**
+
+Sample both:
+
+```
+cov.rgb     → glyph LCD coverage (from atlas)
+bg_srgb     → background color under pixel (from bg_texture)
+fg_srgb     → text color
+```
+
+Convert bg_srgb and fg_srgb to linear:
+
+```
+bg = srgb_to_linear(bg_srgb)
+fg = srgb_to_linear(fg_srgb)
+```
+
+Perform correct LCD compositing in linear:
+
+```
+out_linear.r = lerp(bg.r, fg.r, cov.r)
+out_linear.g = lerp(bg.g, fg.g, cov.g)
+out_linear.b = lerp(bg.b, fg.b, cov.b)
+```
+
+Convert back to sRGB:
+
+```
+out = linear_to_srgb(out_linear)
+```
+
+Output premultiplied:
+
+```
+alpha = max(cov.r, cov.g, cov.b)
+return vec4(out, alpha)
+```
+
+### **Fallback Rule**
+
+If the widget's background is not opaque or cannot be isolated:
+
+```
+use grayscale AA path
+```
+
+---
+
 ## **5. GPU Pipeline**
 
 ### **5.1 Shader Contract**
