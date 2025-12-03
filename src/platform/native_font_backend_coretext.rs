@@ -181,7 +181,7 @@ impl NativeFontBackend for CoreTextBackend {
 
         let advance = advances[0].width as f32;
 
-        // Empty glyph check
+        // Empty glyph check - use grayscale fallback
         if rect.size.width <= 0.0 || rect.size.height <= 0.0 || glyph_id == 0 {
             let metrics = GlyphMetrics {
                 advance,
@@ -212,22 +212,26 @@ impl NativeFontBackend for CoreTextBackend {
         let width = (rect.size.width.ceil() as u32).max(1) + 2;
         let height = (ascent_px + descent_px) as u32 + 2;
 
-        // Create CGContext for rasterization
-        let color_space = core_graphics::color_space::CGColorSpace::create_device_gray();
+        // RFC-HAL-064 Phase 1: Create RGB CGContext for LCD subpixel AA
+        // Using DeviceRGB colorspace with kCGImageAlphaNoneSkipLast (RGBx format)
+        let color_space = core_graphics::color_space::CGColorSpace::create_device_rgb();
+        let bytes_per_row = width as usize * 4; // 4 bytes per pixel (RGBx)
         let mut context = CGContext::create_bitmap_context(
             None,
             width as usize,
             height as usize,
-            8,
-            width as usize,
+            8,             // bits per component
+            bytes_per_row, // bytes per row
             &color_space,
-            core_graphics::base::kCGImageAlphaNone,
+            core_graphics::base::kCGImageAlphaNoneSkipLast, // RGBx format
         );
 
-        // Set up context for drawing
+        // Set up context for LCD AA drawing
         context.set_allows_antialiasing(true);
         context.set_should_antialias(true);
-        context.set_gray_fill_color(1.0, 1.0);
+        context.set_should_smooth_fonts(true); // Enable LCD subpixel AA
+        // Draw white text on black background to get coverage values
+        context.set_rgb_fill_color(1.0, 1.0, 1.0, 1.0);
 
         // Position glyph by baseline, not bounding box
         let draw_x = -bearing_x + 1.0;
@@ -248,10 +252,10 @@ impl NativeFontBackend for CoreTextBackend {
             );
         }
 
-        // Extract pixel data
+        // Extract RGB pixel data (4 bytes per pixel: R, G, B, X)
         let data = context.data();
         let pixels: Vec<u8> = unsafe {
-            std::slice::from_raw_parts(data.as_ptr(), (width * height) as usize).to_vec()
+            std::slice::from_raw_parts(data.as_ptr(), (width * height * 4) as usize).to_vec()
         };
 
         let metrics = GlyphMetrics {
@@ -269,7 +273,7 @@ impl NativeFontBackend for CoreTextBackend {
             key: *key,
             metrics,
             pixels,
-            format: GlyphFormat::Grayscale,
+            format: GlyphFormat::SubpixelRgb,
         })
     }
 }
