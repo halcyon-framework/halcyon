@@ -545,7 +545,8 @@ const MAX_SCENE_BUILDER_CLIP_DEPTH: usize = 64;
 /// without children are structurally prevented by the build() validation.
 pub struct SceneBuilder {
     nodes: Vec<SceneNode>,
-    clip_stack: Vec<(RectF, usize)>, // (clip_rect, start_index)
+    /// RFC-R-020 Stage 5: Stack stores (rect, rounded, start_index) for clip regions
+    clip_stack: Vec<(RectF, Option<RoundedCorners>, usize)>,
 }
 
 impl SceneBuilder {
@@ -565,7 +566,8 @@ impl SceneBuilder {
     ///
     /// - Clip rect must be finite (no NaN or infinite)
     /// - Stack depth must not exceed MAX_SCENE_BUILDER_CLIP_DEPTH
-    pub fn begin_clip(&mut self, rect: RectF) {
+    /// RFC-R-020 Stage 5: Begin a clipping region with optional rounded corners
+    pub fn begin_clip(&mut self, rect: RectF, rounded: Option<RoundedCorners>) {
         // Debug: validate clip rect is finite
         #[cfg(debug_assertions)]
         {
@@ -586,7 +588,7 @@ impl SceneBuilder {
         }
 
         let start_index = self.nodes.len();
-        self.clip_stack.push((rect, start_index));
+        self.clip_stack.push((rect, rounded, start_index));
     }
 
     /// RFC-R-001: End the current clipping region.
@@ -604,11 +606,11 @@ impl SceneBuilder {
             "RFC-R-001: end_clip() called without matching begin_clip()"
         );
 
-        if let Some((clip_rect, start_index)) = self.clip_stack.pop() {
+        if let Some((clip_rect, rounded, start_index)) = self.clip_stack.pop() {
             let clipped_nodes = self.nodes.drain(start_index..).collect();
             self.nodes.push(SceneNode::Clip(ClipNode {
                 rect: clip_rect,
-                rounded: None, // RFC-R-020 Stage 3: No rounding by default
+                rounded, // RFC-R-020 Stage 5: Use rounded from begin_clip()
                 children: clipped_nodes,
                 z_index: 1,
             }));

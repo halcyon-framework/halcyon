@@ -312,7 +312,12 @@ pub trait Widget {
     /// Paint this widget into the scene graph
     /// Called after layout, with final rect position
     /// children: NodeIds of this widget's children from the tree
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[crate::core::widget_tree::NodeId]);
+    fn paint(
+        &self,
+        cx: &mut PaintContext,
+        rect: RectF,
+        children: &[crate::core::widget_tree::NodeId],
+    );
 
     /// Paint overlay elements after children have been painted
     /// Used for elements that must render on top of children (e.g., scrollbars)
@@ -341,6 +346,14 @@ pub trait Widget {
     /// Bounds are relative to the widget's own coordinate space (0,0 = top-left)
     /// Used by ScrollArea to clip scrolling content to viewport
     fn clip_bounds(&self) -> Option<RectF> {
+        None
+    }
+
+    /// RFC-R-020 Stage 5: Return rounded corners for clip region if needed
+    /// Returns None for no rounding (fast scissor path)
+    /// Returns Some(RoundedCorners) for GPU-based rounded clipping
+    /// Only called when clip_bounds() returns Some(_)
+    fn clip_bounds_rounded(&self) -> Option<crate::core::scene::RoundedCorners> {
         None
     }
 

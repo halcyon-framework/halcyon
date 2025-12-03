@@ -466,10 +466,17 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     let children = cx.tree.children(node_id);
 
     // Check if widget needs clipping for its children
-    let clip_bounds = if let Some(node) = cx.tree.node(node_id) {
-        node.widget.clip_bounds()
+    let (clip_bounds, clip_rounded) = if let Some(node) = cx.tree.node(node_id) {
+        let bounds = node.widget.clip_bounds();
+        // RFC-R-020 Stage 5: Query rounded corners only if clipping is active
+        let rounded = if bounds.is_some() {
+            node.widget.clip_bounds_rounded()
+        } else {
+            None
+        };
+        (bounds, rounded)
     } else {
-        None
+        (None, None)
     };
 
     // SPEC Section 6: Call widget.paint with ABSOLUTE rect
@@ -488,7 +495,8 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
             clip_rect.width,
             clip_rect.height,
         );
-        cx.scene.begin_clip(abs_clip);
+        // RFC-R-020 Stage 5: Pass rounded corners to scene builder
+        cx.scene.begin_clip(abs_clip, clip_rounded);
     }
 
     // RFC-HAL-024 Stage 7: Children already have their own absolute_paint_rect
