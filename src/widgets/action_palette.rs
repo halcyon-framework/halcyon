@@ -1,0 +1,226 @@
+// ============================================================================
+// RFC-HAL-020 Stage 6: Action Palette Widget
+// ============================================================================
+
+use crate::core::event::{Event, EventPhase};
+use crate::core::layout::Constraints;
+use crate::core::scene::Color;
+use crate::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
+use crate::core::widget_tree::NodeId;
+use crate::runtime::actions::{Action, ActionRegistry};
+use crate::utils::id::WidgetId;
+use crate::utils::math::{RectF, Size};
+
+/// Action palette widget for searching and selecting actions.
+///
+/// Stage 6: Self-contained widget with search input and results list.
+/// Does NOT handle opening/closing itself or modal logic (that's Stage 7).
+pub struct ActionPalette {
+    id: WidgetId,
+    /// Search query text
+    query: String,
+    /// Cursor position within query (for text editing)
+    cursor: usize,
+    /// Current search results (action names for display)
+    result_names: Vec<String>,
+    /// Selected result index (for keyboard navigation)
+    selected: usize,
+    /// Dirty flag: true if search needs to run
+    needs_search: bool,
+}
+
+impl ActionPalette {
+    /// Create a new action palette widget.
+    pub fn new() -> Self {
+        Self {
+            id: WidgetId::new(),
+            query: String::new(),
+            cursor: 0,
+            result_names: Vec::new(),
+            selected: 0,
+            needs_search: true,
+        }
+    }
+
+    /// Update search results from the action registry.
+    ///
+    /// Only runs if needs_search flag is set. Clamps selection to valid range.
+    pub fn update_search(&mut self, registry: &ActionRegistry) {
+        if !self.needs_search {
+            return;
+        }
+
+        // Get search results
+        let mut buf: Vec<&Action> = Vec::new();
+        registry.search(&self.query, &mut buf);
+
+        // Store action names for display
+        self.result_names.clear();
+        for action in buf {
+            let display = if let Some(shortcut) = action.shortcut {
+                format!("{} ({:?})", action.name, shortcut.key)
+            } else {
+                action.name.to_string()
+            };
+            self.result_names.push(display);
+        }
+
+        // Clamp selected index to valid range
+        if !self.result_names.is_empty() {
+            self.selected = self.selected.min(self.result_names.len() - 1);
+        } else {
+            self.selected = 0;
+        }
+
+        self.needs_search = false;
+    }
+
+    /// Set the search query and mark for re-search.
+    pub fn set_query(&mut self, s: String) {
+        self.cursor = s.len();
+        self.query = s;
+        self.needs_search = true;
+    }
+
+    /// Handle text input character.
+    pub fn on_text_input(&mut self, ch: char) {
+        self.query.insert(self.cursor, ch);
+        self.cursor += 1;
+        self.needs_search = true;
+    }
+
+    /// Handle backspace key (delete character before cursor).
+    pub fn on_backspace(&mut self) {
+        if self.cursor > 0 {
+            self.cursor -= 1;
+            self.query.remove(self.cursor);
+            self.needs_search = true;
+        }
+    }
+
+    /// Handle delete key (delete character at cursor).
+    pub fn on_delete(&mut self) {
+        if self.cursor < self.query.len() {
+            self.query.remove(self.cursor);
+            self.needs_search = true;
+        }
+    }
+
+    /// Move cursor left.
+    pub fn on_move_left(&mut self) {
+        if self.cursor > 0 {
+            self.cursor -= 1;
+        }
+    }
+
+    /// Move cursor right.
+    pub fn on_move_right(&mut self) {
+        if self.cursor < self.query.len() {
+            self.cursor += 1;
+        }
+    }
+
+    /// Move selection up (previous result).
+    pub fn on_move_up(&mut self) {
+        if self.selected > 0 {
+            self.selected -= 1;
+        }
+    }
+
+    /// Move selection down (next result).
+    pub fn on_move_down(&mut self) {
+        if self.selected + 1 < self.result_names.len() {
+            self.selected += 1;
+        }
+    }
+
+    /// Get the currently selected result index, if any.
+    pub fn selected_index(&self) -> Option<usize> {
+        if self.selected < self.result_names.len() {
+            Some(self.selected)
+        } else {
+            None
+        }
+    }
+}
+
+impl Widget for ActionPalette {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> Size {
+        // Fixed size for now: 600x400
+        // Clamp to constraints if needed
+        let width = 600.0_f32.clamp(constraints.min_width, constraints.max_width);
+        let height = 400.0_f32.clamp(constraints.min_height, constraints.max_height);
+        Size::new(width, height)
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx, rect: RectF, _children: &[NodeId]) {
+        // Stage 6: Minimal palette rendering
+        // Background
+        ctx.scene.push_rect(rect, Color::from_hex(0x2a2a2a), 0);
+
+        // Search input area (top 40px)
+        let input_rect = RectF::new(rect.x + 10.0, rect.y + 10.0, rect.width - 20.0, 30.0);
+        ctx.scene
+            .push_rect(input_rect, Color::from_hex(0x1e1e1e), 1);
+
+        // Render query text
+        let text_size = 16.0;
+        let text_color = Color::WHITE;
+        if !self.query.is_empty() {
+            let run = ctx.text_engine.shape(&self.query, text_size);
+            ctx.text_engine.draw(
+                &run,
+                input_rect.x + 8.0,
+                input_rect.y + 8.0,
+                text_color,
+                ctx.scene,
+            );
+        }
+
+        // Results area (below input)
+        let results_y = input_rect.y + input_rect.height + 10.0;
+        let row_height = 30.0;
+        let max_visible = 20; // Show first 20 results max
+
+        for (idx, result_name) in self.result_names.iter().take(max_visible).enumerate() {
+            let row_y = results_y + (idx as f32 * row_height);
+            let row_rect = RectF::new(rect.x + 10.0, row_y, rect.width - 20.0, row_height - 2.0);
+
+            // Highlight selected row
+            if idx == self.selected {
+                ctx.scene.push_rect(row_rect, Color::from_hex(0x3a3a3a), 2);
+            }
+
+            // Result text (action name + shortcut if present)
+            let name_run = ctx.text_engine.shape(result_name, text_size);
+            ctx.text_engine.draw(
+                &name_run,
+                row_rect.x + 8.0,
+                row_rect.y + 6.0,
+                text_color,
+                ctx.scene,
+            );
+        }
+    }
+
+    fn handle_event(&mut self, _ctx: &mut EventCtx, _event: &Event, _phase: EventPhase) -> bool {
+        // Stage 6: No event handling in widget itself
+        // Events will be handled by parent/modal logic in Stage 7
+        false
+    }
+
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+}
+
+impl Default for ActionPalette {
+    fn default() -> Self {
+        Self::new()
+    }
+}
