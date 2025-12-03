@@ -565,12 +565,18 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // RFC-R-020 Stage 4: GPU rounded clip in logical coordinates
-    // input.position is in NDC clip space [-1,1], convert to physical pixels
-    let ndc = input.position.xy;
-    let frag_physical = vec2<f32>(
-        0.5 * (ndc.x + 1.0) * globals.viewport_size.x,
-        0.5 * (1.0 - ndc.y) * globals.viewport_size.y
-    );
+    // Skip all clipping if no rounded corners are active
+    let has_rounding = rounded_clip.radii_logical.x > 0.0 ||
+                       rounded_clip.radii_logical.y > 0.0 ||
+                       rounded_clip.radii_logical.z > 0.0 ||
+                       rounded_clip.radii_logical.w > 0.0;
+
+    if (!has_rounding) {
+        return input.color;
+    }
+
+    // @builtin(position) is already in framebuffer pixel coordinates (physical)
+    let frag_physical = input.position.xy;
     let frag_logical = frag_physical / globals.scale_factor;
     let local = frag_logical - rounded_clip.rect_logical.xy;
 
