@@ -13,7 +13,7 @@ use core_foundation::base::TCFType;
 use core_graphics::context::CGContext;
 use core_graphics::data_provider::CGDataProvider;
 use core_graphics::font::{CGFont, CGGlyph};
-use core_graphics::geometry::{CGPoint, CGSize};
+use core_graphics::geometry::{CGPoint, CGRect, CGSize};
 use core_text::font::{CTFont, CTFontRef, kCTFontSystemFontType, new_from_CGFont, new_from_name};
 use core_text::font_descriptor::kCTFontOrientationHorizontal;
 use foreign_types::ForeignTypeRef;
@@ -230,8 +230,21 @@ impl NativeFontBackend for CoreTextBackend {
         context.set_allows_antialiasing(true);
         context.set_should_antialias(true);
         context.set_should_smooth_fonts(true); // Enable LCD subpixel AA
-        // Draw white text on black background to get coverage values
+
+        // RFC-HAL-064 Phase 4: Correct LCD rasterization polarity
+        // LCD masks must be BLACK text on WHITE background for correct coverage weights.
+        // White-on-black produces inverted/heavier coverage → fat strokes.
+
+        // Fill background with white first
         context.set_rgb_fill_color(1.0, 1.0, 1.0, 1.0);
+        let bg_rect = CGRect::new(
+            &CGPoint::new(0.0, 0.0),
+            &CGSize::new(width as f64, height as f64),
+        );
+        context.fill_rect(bg_rect);
+
+        // Set fill color to BLACK for glyph
+        context.set_rgb_fill_color(0.0, 0.0, 0.0, 1.0);
 
         // Position glyph by baseline, not bounding box
         let draw_x = -bearing_x + 1.0;
@@ -254,9 +267,20 @@ impl NativeFontBackend for CoreTextBackend {
 
         // Extract RGB pixel data (4 bytes per pixel: R, G, B, X)
         let data = context.data();
-        let pixels: Vec<u8> = unsafe {
+        let mut pixels: Vec<u8> = unsafe {
             std::slice::from_raw_parts(data.as_ptr(), (width * height * 4) as usize).to_vec()
         };
+
+        // RFC-HAL-064 Phase 4: Invert coverage to get correct values
+        // Black-on-white gives us: white (255) where no glyph, black (0) where glyph
+        // Coverage = 255 - pixel_value (so glyph area becomes high coverage)
+        for i in 0..(width * height) as usize {
+            let base = i * 4;
+            pixels[base] = 255 - pixels[base]; // R
+            pixels[base + 1] = 255 - pixels[base + 1]; // G
+            pixels[base + 2] = 255 - pixels[base + 2]; // B
+            // pixels[base + 3] is X (padding), leave unchanged
+        }
 
         let metrics = GlyphMetrics {
             advance,

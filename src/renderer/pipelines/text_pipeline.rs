@@ -82,17 +82,20 @@ fn vs_main(input: VertexInput) -> VSOut {
 fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let cov = textureSample(atlas_tex, atlas_sampler, in.uv);
 
+    // RFC-HAL-064 Phase 3.5: LCD edge-shaping (coverage thinning)
+    let cov_shaped = pow(cov.rgb, vec3<f32>(1.40, 1.40, 1.40));
+
     // Convert foreground color to linear space
     let fg_linear = srgb_to_linear(in.color.rgb);
 
-    // Per-channel coverage multiplication in linear space
-    let out_linear = fg_linear * cov.rgb;
+    // Per-channel coverage multiplication in linear space (using shaped coverage)
+    let out_linear = fg_linear * cov_shaped;
 
     // Convert back to sRGB
     let out_srgb = linear_to_srgb(out_linear);
 
-    // Alpha = max channel coverage (visible coverage for blending)
-    let alpha = in.color.a * max(max(cov.r, cov.g), cov.b);
+    // Alpha = max shaped channel coverage (visible coverage for blending)
+    let alpha = in.color.a * max(max(cov_shaped.r, cov_shaped.g), cov_shaped.b);
 
     // Output premultiplied RGBA
     return vec4(out_srgb, alpha);
