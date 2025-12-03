@@ -93,6 +93,44 @@ impl Shortcut {
             meta: false,
         }
     }
+
+    /// Stage 7: Create a platform-aware command shortcut.
+    ///
+    /// Uses Cmd (meta) on macOS, Ctrl on Windows/Linux.
+    /// This respects platform conventions for standard shortcuts.
+    ///
+    /// # Arguments
+    /// * `key` - The key code (e.g., KeyCode::Character('p'))
+    /// * `shift` - Whether Shift is required
+    ///
+    /// # Examples
+    /// ```
+    /// // Command Palette: Cmd+Shift+P (macOS) or Ctrl+Shift+P (Windows/Linux)
+    /// let shortcut = Shortcut::platform_command('p', true);
+    /// ```
+    pub fn platform_command(key: KeyCode, shift: bool) -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            Self {
+                key,
+                ctrl: false,
+                alt: false,
+                shift,
+                meta: true, // Cmd on macOS
+            }
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            Self {
+                key,
+                ctrl: true,
+                alt: false,
+                shift,
+                meta: false,
+            }
+        }
+    }
 }
 
 // ============================================================================

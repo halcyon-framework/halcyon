@@ -7,14 +7,14 @@ use crate::core::layout::Constraints;
 use crate::core::scene::Color;
 use crate::core::widget::{EventCtx, LayoutContext, PaintCtx, Widget};
 use crate::core::widget_tree::NodeId;
-use crate::runtime::actions::{Action, ActionRegistry};
+use crate::runtime::actions::{Action, ActionId, ActionRegistry};
 use crate::utils::id::WidgetId;
 use crate::utils::math::{RectF, Size};
 
 /// Action palette widget for searching and selecting actions.
 ///
 /// Stage 6: Self-contained widget with search input and results list.
-/// Does NOT handle opening/closing itself or modal logic (that's Stage 7).
+/// Stage 7: Extended to store action IDs for execution.
 pub struct ActionPalette {
     id: WidgetId,
     /// Search query text
@@ -23,6 +23,8 @@ pub struct ActionPalette {
     cursor: usize,
     /// Current search results (action names for display)
     result_names: Vec<String>,
+    /// Action IDs corresponding to results (Stage 7)
+    result_ids: Vec<ActionId>,
     /// Selected result index (for keyboard navigation)
     selected: usize,
     /// Dirty flag: true if search needs to run
@@ -37,6 +39,7 @@ impl ActionPalette {
             query: String::new(),
             cursor: 0,
             result_names: Vec::new(),
+            result_ids: Vec::new(),
             selected: 0,
             needs_search: true,
         }
@@ -45,6 +48,7 @@ impl ActionPalette {
     /// Update search results from the action registry.
     ///
     /// Only runs if needs_search flag is set. Clamps selection to valid range.
+    /// Stage 7: Also stores action IDs for execution.
     pub fn update_search(&mut self, registry: &ActionRegistry) {
         if !self.needs_search {
             return;
@@ -54,8 +58,9 @@ impl ActionPalette {
         let mut buf: Vec<&Action> = Vec::new();
         registry.search(&self.query, &mut buf);
 
-        // Store action names for display
+        // Store action names and IDs
         self.result_names.clear();
+        self.result_ids.clear();
         for action in buf {
             let display = if let Some(shortcut) = action.shortcut {
                 format!("{} ({:?})", action.name, shortcut.key)
@@ -63,6 +68,7 @@ impl ActionPalette {
                 action.name.to_string()
             };
             self.result_names.push(display);
+            self.result_ids.push(action.id);
         }
 
         // Clamp selected index to valid range
@@ -141,6 +147,11 @@ impl ActionPalette {
         } else {
             None
         }
+    }
+
+    /// Stage 7: Get the action ID of the currently selected action.
+    pub fn selected_action_id(&self) -> Option<ActionId> {
+        self.result_ids.get(self.selected).copied()
     }
 }
 

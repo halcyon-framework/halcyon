@@ -1564,6 +1564,15 @@ impl AppRoot {
         }
     }
 
+    /// RFC-HAL-020 Stage 7: Open the action palette modal.
+    ///
+    /// Convenience method for opening the action palette as a modal overlay.
+    /// The palette allows searching and executing actions via keyboard shortcuts.
+    pub fn open_action_palette(&mut self) {
+        let modal = Box::new(crate::core::action_palette_modal::ActionPaletteModal::new());
+        self.open_modal(modal);
+    }
+
     /// Stage 6: Initialize the first screen's lifecycle.
     ///
     /// Call this after pushing the initial screen (via raw ScreenStack::push)
