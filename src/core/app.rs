@@ -9,6 +9,7 @@ use crate::core::theme::Theme;
 use crate::core::widget::{LayoutContext, PaintCtx};
 use crate::core::widget_tree::{NodeId, WidgetDirty, WidgetTree};
 use crate::renderer::wgpu_renderer::WgpuRenderer;
+use crate::runtime::ActionRegistry;
 use crate::utils::math::{Point, RectF, Size};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -738,10 +739,13 @@ pub enum NavCommand {
 /// be wired to existing engine code without pulling in placeholder types.
 ///
 /// Stage 9: Added nav_queue for deferred navigation commands.
+/// RFC-HAL-020 Stage 1: Added registry for action system (placeholder, unused yet).
 pub struct AppContext {
     pub theme: Theme,
     /// RFC-HAL-018 Stage 9: Queue of navigation commands to be processed by AppRoot.
     nav_queue: Vec<NavCommand>,
+    /// RFC-HAL-020 Stage 1: Action registry (placeholder, not yet used in event routing).
+    pub registry: ActionRegistry,
 }
 
 impl AppContext {
@@ -749,6 +753,7 @@ impl AppContext {
         Self {
             theme,
             nav_queue: Vec::new(),
+            registry: ActionRegistry::new(),
         }
     }
 
