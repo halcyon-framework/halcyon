@@ -81,6 +81,31 @@ struct ClipRectUniform {
 }
 
 // ============================================================================
+// RFC-R-020 Stage 4: Rect Pipeline Uniform Types
+// ============================================================================
+
+/// Uniform buffer for rect pipeline globals.
+/// Must match WGSL: struct RectGlobals { viewport_size: vec2<f32>, scale_factor: f32, _padding: f32 }
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct RectGlobalsUniform {
+    viewport_size: [f32; 2],
+    scale_factor: f32,
+    _padding: f32,
+}
+
+/// Rounded clip parameters for rect pipeline.
+/// Must match WGSL: struct RoundedClip { rect_logical: vec4<f32>, radii_logical: vec4<f32> }
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct RoundedClipUniform {
+    /// Clip rectangle in logical coordinates: [x, y, width, height]
+    rect_logical: [f32; 4],
+    /// Corner radii in logical coordinates: [tl, tr, bl, br]
+    radii_logical: [f32; 4],
+}
+
+// ============================================================================
 // RFC-HAL-029: Text Vertex imported from pipelines::text_pipeline
 // ============================================================================
 
@@ -110,6 +135,11 @@ pub struct WgpuRenderer {
     surface: wgpu::Surface<'static>,
     surface_config: wgpu::SurfaceConfiguration,
     rect_pipeline: wgpu::RenderPipeline,
+    // RFC-R-020 Stage 4: Rect pipeline uniform buffers and bind groups
+    rect_globals_buffer: wgpu::Buffer,
+    rect_globals_bind_group: wgpu::BindGroup,
+    rounded_clip_buffer: wgpu::Buffer,
+    rounded_clip_bind_group: wgpu::BindGroup,
     #[cfg(target_os = "macos")]
     text_engine: BackendTextEngine<CoreTextBackend>,
     #[cfg(target_os = "windows")]
@@ -262,7 +292,41 @@ impl WgpuRenderer {
         // all reconfigures go through reconfigure_surface().
         surface.configure(&device, &surface_config);
 
-        let rect_pipeline = Self::create_rect_pipeline(&device, surface_format);
+        let (rect_pipeline, rect_globals_layout, rect_rounded_clip_layout) =
+            Self::create_rect_pipeline(&device, surface_format);
+
+        // RFC-R-020 Stage 4: Create rect pipeline uniform buffers and bind groups
+        let rect_globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Rect Globals Buffer"),
+            size: std::mem::size_of::<RectGlobalsUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let rect_globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Rect Globals Bind Group"),
+            layout: &rect_globals_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: rect_globals_buffer.as_entire_binding(),
+            }],
+        });
+
+        let rounded_clip_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Rounded Clip Buffer"),
+            size: std::mem::size_of::<RoundedClipUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let rounded_clip_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Rounded Clip Bind Group"),
+            layout: &rect_rounded_clip_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: rounded_clip_buffer.as_entire_binding(),
+            }],
+        });
 
         // RFC-HAL-040: Initialize arena and epoch early so GlyphAtlas can register its texture
         let mut gpu_arena = GpuResourceArena::new();
@@ -373,6 +437,10 @@ impl WgpuRenderer {
             surface,
             surface_config,
             rect_pipeline,
+            rect_globals_buffer,
+            rect_globals_bind_group,
+            rounded_clip_buffer,
+            rounded_clip_bind_group,
             text_engine,
             width: logical_width,
             height: logical_height,
@@ -421,11 +489,61 @@ impl WgpuRenderer {
     fn create_rect_pipeline(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
-    ) -> wgpu::RenderPipeline {
+    ) -> (
+        wgpu::RenderPipeline,
+        wgpu::BindGroupLayout,
+        wgpu::BindGroupLayout,
+    ) {
+        // RFC-R-020 Stage 4: Create bind group layouts for rect pipeline uniforms
+        let globals_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Rect Globals Bind Group Layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+
+        let rounded_clip_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Rounded Clip Bind Group Layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Rect Shader"),
             source: wgpu::ShaderSource::Wgsl(
                 r#"
+// RFC-R-020 Stage 4: Uniform definitions
+struct RectGlobals {
+    viewport_size: vec2<f32>,
+    scale_factor: f32,
+    _padding: f32,
+}
+
+struct RoundedClip {
+    rect_logical: vec4<f32>,   // x, y, w, h (logical)
+    radii_logical: vec4<f32>,  // tl, tr, bl, br (logical)
+}
+
+@group(0) @binding(0) var<uniform> globals: RectGlobals;
+@group(1) @binding(0) var<uniform> rounded_clip: RoundedClip;
+
 struct VertexInput {
     @location(0) position: vec2<f32>,
     @location(1) color: vec4<f32>,
@@ -446,6 +564,49 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    // RFC-R-020 Stage 4: GPU rounded clip in logical coordinates
+    let frag_physical = input.position.xy;
+    let frag_logical = frag_physical / globals.scale_factor;
+    let local = frag_logical - rounded_clip.rect_logical.xy;
+
+    // AABB reject
+    if (local.x < 0.0 || local.y < 0.0 ||
+        local.x > rounded_clip.rect_logical.z || local.y > rounded_clip.rect_logical.w) {
+        discard;
+    }
+
+    // Top-left corner
+    let tl_r = rounded_clip.radii_logical.x;
+    if (tl_r > 0.0 &&
+        local.x < tl_r && local.y < tl_r &&
+        distance(local, vec2<f32>(tl_r, tl_r)) > tl_r) {
+        discard;
+    }
+
+    // Top-right corner
+    let tr_r = rounded_clip.radii_logical.y;
+    if (tr_r > 0.0 &&
+        local.x > rounded_clip.rect_logical.z - tr_r && local.y < tr_r &&
+        distance(local, vec2<f32>(rounded_clip.rect_logical.z - tr_r, tr_r)) > tr_r) {
+        discard;
+    }
+
+    // Bottom-left corner
+    let bl_r = rounded_clip.radii_logical.z;
+    if (bl_r > 0.0 &&
+        local.x < bl_r && local.y > rounded_clip.rect_logical.w - bl_r &&
+        distance(local, vec2<f32>(bl_r, rounded_clip.rect_logical.w - bl_r)) > bl_r) {
+        discard;
+    }
+
+    // Bottom-right corner
+    let br_r = rounded_clip.radii_logical.w;
+    if (br_r > 0.0 &&
+        local.x > rounded_clip.rect_logical.z - br_r && local.y > rounded_clip.rect_logical.w - br_r &&
+        distance(local, vec2<f32>(rounded_clip.rect_logical.z - br_r, rounded_clip.rect_logical.w - br_r)) > br_r) {
+        discard;
+    }
+
     return input.color;
 }
 "#
@@ -455,11 +616,11 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Rect Pipeline Layout"),
-            bind_group_layouts: &[],
+            bind_group_layouts: &[&globals_bind_group_layout, &rounded_clip_bind_group_layout],
             push_constant_ranges: &[],
         });
 
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Rect Pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
@@ -492,7 +653,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             multisample: wgpu::MultisampleState::default(),
             multiview: None,
             cache: None,
-        })
+        });
+
+        (
+            pipeline,
+            globals_bind_group_layout,
+            rounded_clip_bind_group_layout,
+        )
     }
 
     /// RFC-HAL-064 Phase 5: Create background prepass texture.
@@ -636,7 +803,28 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         }
 
         // Rebuild rect pipeline with current surface format
-        self.rect_pipeline = Self::create_rect_pipeline(&self.device, self.surface_config.format);
+        let (rect_pipeline, rect_globals_layout, rect_rounded_clip_layout) =
+            Self::create_rect_pipeline(&self.device, self.surface_config.format);
+        self.rect_pipeline = rect_pipeline;
+
+        // RFC-R-020 Stage 4: Recreate rect bind groups with new layouts
+        self.rect_globals_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Rect Globals Bind Group"),
+            layout: &rect_globals_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: self.rect_globals_buffer.as_entire_binding(),
+            }],
+        });
+
+        self.rounded_clip_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Rounded Clip Bind Group"),
+            layout: &rect_rounded_clip_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: self.rounded_clip_buffer.as_entire_binding(),
+            }],
+        });
 
         // Rebuild text pipeline with current surface format
         self.text_pipeline = create_text_pipeline(&self.device, self.surface_config.format);
@@ -713,6 +901,18 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // RFC-HAL-040 Stage 7: Validate pipelines before encoding passes.
         // This rebuilds pipelines/bind groups if surface format or atlas changed.
         self.validate_pipelines();
+
+        // RFC-R-020 Stage 4: Upload rect globals uniform (viewport + scale)
+        let rect_globals = RectGlobalsUniform {
+            viewport_size: [self.physical_width as f32, self.physical_height as f32],
+            scale_factor: self.scale_factor,
+            _padding: 0.0,
+        };
+        self.queue.write_buffer(
+            &self.rect_globals_buffer,
+            0,
+            bytemuck::bytes_of(&rect_globals),
+        );
 
         let view = output
             .texture
@@ -794,6 +994,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 bg_pass.set_pipeline(&self.rect_pipeline);
                 bg_pass.set_vertex_buffer(0, vb.slice(..));
                 bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                // RFC-R-020 Stage 4: Bind rect globals (group 0) once
+                bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[]);
 
                 for batch in frame_batches.batches.iter() {
                     // Skip text batches - background prepass is for non-text only
@@ -806,16 +1008,35 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                         continue;
                     }
 
-                    // RFC-R-020 Stage 3: Check for rounded clips
-                    // TODO: Implement GPU mask shader for rounded clips (RFC-R-002)
-                    // For now, fall back to scissor-only rendering
-                    if batch.clip_state.rounded.is_some() {
-                        // TODO(RFC-R-002): Render with rounded mask shader
-                        // - Set up mask pipeline
-                        // - Bind rounded corner uniforms
-                        // - Use mask shader for fragment clipping
-                        // For Stage 3, we fall back to rect scissor as coarse clip
-                    }
+                    // RFC-R-020 Stage 4: Upload rounded clip uniform and bind group 1
+                    let rounded_clip_uniform = if let Some(rounded) = &batch.clip_state.rounded {
+                        RoundedClipUniform {
+                            rect_logical: [
+                                batch.clip_state.rect.x,
+                                batch.clip_state.rect.y,
+                                batch.clip_state.rect.width,
+                                batch.clip_state.rect.height,
+                            ],
+                            radii_logical: [rounded.tl, rounded.tr, rounded.bl, rounded.br],
+                        }
+                    } else {
+                        // No rounding - zero radii
+                        RoundedClipUniform {
+                            rect_logical: [
+                                batch.clip_state.rect.x,
+                                batch.clip_state.rect.y,
+                                batch.clip_state.rect.width,
+                                batch.clip_state.rect.height,
+                            ],
+                            radii_logical: [0.0, 0.0, 0.0, 0.0],
+                        }
+                    };
+                    self.queue.write_buffer(
+                        &self.rounded_clip_buffer,
+                        0,
+                        bytemuck::bytes_of(&rounded_clip_uniform),
+                    );
+                    bg_pass.set_bind_group(1, &self.rounded_clip_bind_group, &[]);
 
                     let clip_ref = if batch.clip_state.is_none() {
                         None
@@ -889,6 +1110,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 render_pass.set_pipeline(&self.rect_pipeline);
                 render_pass.set_vertex_buffer(0, vb.slice(..));
                 render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                // RFC-R-020 Stage 4: Bind rect globals (group 0) once
+                render_pass.set_bind_group(0, &self.rect_globals_bind_group, &[]);
 
                 for (batch_idx, batch) in frame_batches.batches.iter().enumerate() {
                     // RFC-R-002 Stage 3: Verify batch ordering invariant
@@ -915,16 +1138,35 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                         batch.clip_state.hash, batch.key.clip_hash
                     );
 
-                    // RFC-R-020 Stage 3: Check for rounded clips
-                    // TODO: Implement GPU mask shader for rounded clips (RFC-R-002)
-                    // For now, fall back to scissor-only rendering
-                    if batch.clip_state.rounded.is_some() {
-                        // TODO(RFC-R-002): Render with rounded mask shader
-                        // - Set up mask pipeline
-                        // - Bind rounded corner uniforms
-                        // - Use mask shader for fragment clipping
-                        // For Stage 3, we fall back to rect scissor as coarse clip
-                    }
+                    // RFC-R-020 Stage 4: Upload rounded clip uniform and bind group 1
+                    let rounded_clip_uniform = if let Some(rounded) = &batch.clip_state.rounded {
+                        RoundedClipUniform {
+                            rect_logical: [
+                                batch.clip_state.rect.x,
+                                batch.clip_state.rect.y,
+                                batch.clip_state.rect.width,
+                                batch.clip_state.rect.height,
+                            ],
+                            radii_logical: [rounded.tl, rounded.tr, rounded.bl, rounded.br],
+                        }
+                    } else {
+                        // No rounding - zero radii
+                        RoundedClipUniform {
+                            rect_logical: [
+                                batch.clip_state.rect.x,
+                                batch.clip_state.rect.y,
+                                batch.clip_state.rect.width,
+                                batch.clip_state.rect.height,
+                            ],
+                            radii_logical: [0.0, 0.0, 0.0, 0.0],
+                        }
+                    };
+                    self.queue.write_buffer(
+                        &self.rounded_clip_buffer,
+                        0,
+                        bytemuck::bytes_of(&rounded_clip_uniform),
+                    );
+                    render_pass.set_bind_group(1, &self.rounded_clip_bind_group, &[]);
 
                     // RFC-R-001 Stage 3: Canonical scissor path for batched primitives
                     let clip_ref = if batch.clip_state.is_none() {
