@@ -1336,7 +1336,12 @@ pub struct AppRoot {
 
 impl AppRoot {
     /// Create a new AppRoot with the given context and initial root node.
-    pub fn new(context: AppContext, root_node: NodeId) -> Self {
+    ///
+    /// RFC-HAL-020 Stage 3: Automatically registers built-in actions.
+    pub fn new(mut context: AppContext, root_node: NodeId) -> Self {
+        // RFC-HAL-020 Stage 3: Register built-in actions at startup
+        crate::runtime::register_builtin_actions(&mut context.registry);
+
         Self {
             context,
             screens: ScreenStack::new(),

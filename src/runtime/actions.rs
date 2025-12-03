@@ -80,6 +80,19 @@ impl Shortcut {
             meta: modifiers.meta,
         }
     }
+
+    /// Stage 3: Create a Ctrl+Shift+key shortcut.
+    ///
+    /// Convenience helper for registering common shortcut patterns.
+    pub fn ctrl_shift(key: KeyCode) -> Self {
+        Self {
+            key,
+            ctrl: true,
+            alt: false,
+            shift: true,
+            meta: false,
+        }
+    }
 }
 
 // ============================================================================

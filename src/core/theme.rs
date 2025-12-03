@@ -177,6 +177,8 @@ pub struct Theme {
     pub button: ButtonStyle,
     pub text_field: TextFieldStyle,
     pub ui_scale: f32, // UI-wide scaling multiplier (1.0 = normal)
+    /// RFC-HAL-020 Stage 3: Track whether this is a dark or light theme
+    pub is_dark: bool,
 }
 
 impl Theme {
@@ -195,6 +197,7 @@ impl Theme {
             text,
             spacing,
             ui_scale: 1.0,
+            is_dark: true,
         }
     }
 
@@ -218,7 +221,20 @@ impl Theme {
             text,
             spacing,
             ui_scale: 1.0,
+            is_dark: false,
         }
+    }
+
+    /// RFC-HAL-020 Stage 3: Toggle between dark and light themes.
+    ///
+    /// This method replaces the current theme in-place with its opposite variant.
+    /// Used by the "Toggle Theme" built-in action.
+    pub fn toggle(&mut self) {
+        *self = if self.is_dark {
+            Self::light()
+        } else {
+            Self::dark()
+        };
     }
 }
 
