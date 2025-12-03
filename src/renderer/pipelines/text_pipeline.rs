@@ -35,7 +35,11 @@ fn vs_main(input: VertexInput) -> VSOut {
 @fragment
 fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let mask = textureSample(atlas_tex, atlas_sampler, in.uv).r;
-    return vec4(in.color.rgb * mask, in.color.a * mask);
+
+    // macOS-like gamma correction to slim text edges
+    let corrected = pow(mask, 1.45);
+
+    return vec4(in.color.rgb * corrected, in.color.a * corrected);
 }
 "#;
 
