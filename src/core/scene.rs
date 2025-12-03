@@ -157,6 +157,40 @@ impl<'a> std::ops::Deref for SceneFrameRef<'a> {
     }
 }
 
+/// Per-corner radii for rounded rectangles
+///
+/// RFC-R-020 Stage 3: Individual corner radii for precise rounded clipping.
+/// All values in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RoundedCorners {
+    pub tl: f32, // top-left
+    pub tr: f32, // top-right
+    pub bl: f32, // bottom-left
+    pub br: f32, // bottom-right
+}
+
+impl RoundedCorners {
+    /// Create uniform rounded corners (all corners same radius)
+    pub fn uniform(radius: f32) -> Self {
+        Self {
+            tl: radius,
+            tr: radius,
+            bl: radius,
+            br: radius,
+        }
+    }
+
+    /// Create rounded corners with individual radii
+    pub fn new(tl: f32, tr: f32, bl: f32, br: f32) -> Self {
+        Self { tl, tr, bl, br }
+    }
+
+    /// Check if all corners are zero (no rounding)
+    pub fn is_zero(&self) -> bool {
+        self.tl == 0.0 && self.tr == 0.0 && self.bl == 0.0 && self.br == 0.0
+    }
+}
+
 /// Color in RGBA format (0.0-1.0 range)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Color {
@@ -313,9 +347,14 @@ pub struct ImageNode {
 }
 
 /// Clip region - children are clipped to this rect
+///
+/// RFC-R-020 Stage 3: Added optional rounded corners for mask-based clipping.
+/// - If rounded is None: use fast scissor-only path
+/// - If rounded is Some: use GPU mask shader (with scissor as coarse clip)
 #[derive(Debug, Clone)]
 pub struct ClipNode {
     pub rect: RectF,
+    pub rounded: Option<RoundedCorners>,
     pub children: Vec<SceneNode>,
     pub z_index: ZIndex,
 }
@@ -569,6 +608,7 @@ impl SceneBuilder {
             let clipped_nodes = self.nodes.drain(start_index..).collect();
             self.nodes.push(SceneNode::Clip(ClipNode {
                 rect: clip_rect,
+                rounded: None, // RFC-R-020 Stage 3: No rounding by default
                 children: clipped_nodes,
                 z_index: 1,
             }));
@@ -637,6 +677,7 @@ impl SceneBuilder {
     pub fn push_clip(&mut self, rect: RectF, children: Vec<SceneNode>, z_index: ZIndex) {
         self.nodes.push(SceneNode::Clip(ClipNode {
             rect,
+            rounded: None, // RFC-R-020 Stage 3: No rounding by default
             children,
             z_index,
         }));

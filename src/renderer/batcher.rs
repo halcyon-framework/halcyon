@@ -132,13 +132,22 @@ const MAX_CLIP_STACK_DEPTH: usize = 64;
 /// - `hash` is deterministic: same stack produces same hash
 /// - Empty intersections produce zero-area RectF (never None)
 /// - NaN and infinite values are rejected (debug panic)
+///
+/// RFC-R-020 Stage 3: Added `rounded` field for rounded clip support.
+/// - Rounded corners are NOT intersected (only rects are)
+/// - Hash incorporates rounded values for batch splitting
+/// - None = fast scissor path, Some = GPU mask pipeline
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ClipState {
     /// Effective clip rectangle in logical coordinates.
     /// This is the intersection of all clips in the current stack.
     pub rect: RectF,
+    /// RFC-R-020 Stage 3: Optional rounded corners for the current clip.
+    /// Only the topmost rounded clip in the stack is tracked (no nesting yet).
+    pub rounded: Option<crate::core::scene::RoundedCorners>,
     /// Deterministic hash of the clip stack state.
     /// Depends only on stack depth and each rect's exact f32 components.
+    /// RFC-R-020 Stage 3: Also incorporates rounded corner values if present.
     pub hash: u64,
 }
 
@@ -147,13 +156,31 @@ impl ClipState {
     pub fn none() -> Self {
         Self {
             rect: RectF::zero(),
+            rounded: None,
             hash: 0,
         }
     }
 
     /// Create a ClipState from a specific rect and hash.
     pub fn new(rect: RectF, hash: u64) -> Self {
-        Self { rect, hash }
+        Self {
+            rect,
+            rounded: None,
+            hash,
+        }
+    }
+
+    /// RFC-R-020 Stage 3: Create a ClipState with rounded corners.
+    pub fn with_rounded(
+        rect: RectF,
+        rounded: Option<crate::core::scene::RoundedCorners>,
+        hash: u64,
+    ) -> Self {
+        Self {
+            rect,
+            rounded,
+            hash,
+        }
     }
 
     /// Returns true if this clip state has no effective clipping.
@@ -171,6 +198,13 @@ impl Default for ClipState {
     fn default() -> Self {
         Self::none()
     }
+}
+
+/// RFC-R-020 Stage 3: Internal clip stack entry with rect + optional rounded corners.
+#[derive(Debug, Clone, Copy)]
+struct ClipStackEntry {
+    rect: RectF,
+    rounded: Option<crate::core::scene::RoundedCorners>,
 }
 
 // ============================================================================
@@ -476,7 +510,8 @@ pub struct Batcher {
     primitives: Vec<FlatPrimitive>,
     /// RFC-R-001: Stack of effective clip rectangles.
     /// Each entry is the intersection of all parent clips up to that point.
-    clip_stack: Vec<RectF>,
+    /// RFC-R-020 Stage 3: Now stores rect + optional rounded corners.
+    clip_stack: Vec<ClipStackEntry>,
     /// RFC-R-001: Current clip state (snapshot of stack top + hash).
     /// Updated on every push_clip/pop_clip operation.
     current_clip_state: ClipState,
@@ -533,12 +568,16 @@ impl Batcher {
     /// The new clip is intersected with the current effective clip.
     /// If the intersection is empty, a zero-area rect is pushed (not skipped).
     ///
+    /// RFC-R-020 Stage 3: Added rounded parameter for rounded clipping.
+    /// - Rounded corners are NOT intersected (only rects are)
+    /// - Only the topmost rounded clip is tracked
+    ///
     /// ## Debug Assertions
     ///
     /// - Clip rect must be finite (no NaN or infinite)
     /// - Stack depth must not exceed MAX_CLIP_STACK_DEPTH
     /// - New clip must shrink or equal the previous clip area
-    pub fn push_clip(&mut self, rect: RectF) {
+    pub fn push_clip(&mut self, rect: RectF, rounded: Option<crate::core::scene::RoundedCorners>) {
         // Debug: validate clip rect is finite
         #[cfg(debug_assertions)]
         {
@@ -579,7 +618,11 @@ impl Batcher {
             );
         }
 
-        self.clip_stack.push(effective_clip);
+        // RFC-R-020 Stage 3: Push clip with optional rounded corners
+        self.clip_stack.push(ClipStackEntry {
+            rect: effective_clip,
+            rounded,
+        });
         self.update_clip_state();
     }
 
@@ -591,7 +634,7 @@ impl Batcher {
 
     /// Get current clip rectangle (None if no clipping active)
     pub fn current_clip(&self) -> Option<RectF> {
-        self.clip_stack.last().copied()
+        self.clip_stack.last().map(|entry| entry.rect)
     }
 
     /// RFC-R-001: Get current clip state (rect + hash snapshot).
@@ -616,6 +659,7 @@ impl Batcher {
     ///
     /// Hash computation is deterministic:
     /// - Depends only on stack depth and each rect's exact f32 bit patterns
+    /// - RFC-R-020 Stage 3: Also hashes rounded corner values if present
     /// - Uses DefaultHasher for cross-platform consistency
     fn update_clip_state(&mut self) {
         if self.clip_stack.is_empty() {
@@ -629,17 +673,28 @@ impl Batcher {
         self.clip_stack.len().hash(&mut hasher);
 
         // Hash each rect's components using bit representation for exact matching
-        for clip in &self.clip_stack {
-            clip.x.to_bits().hash(&mut hasher);
-            clip.y.to_bits().hash(&mut hasher);
-            clip.width.to_bits().hash(&mut hasher);
-            clip.height.to_bits().hash(&mut hasher);
+        for entry in &self.clip_stack {
+            entry.rect.x.to_bits().hash(&mut hasher);
+            entry.rect.y.to_bits().hash(&mut hasher);
+            entry.rect.width.to_bits().hash(&mut hasher);
+            entry.rect.height.to_bits().hash(&mut hasher);
+        }
+
+        // RFC-R-020 Stage 3: Hash rounded corners of the topmost clip
+        let top_entry = self.clip_stack.last().unwrap();
+        if let Some(rounded) = top_entry.rounded {
+            // Hash each corner radius
+            rounded.tl.to_bits().hash(&mut hasher);
+            rounded.tr.to_bits().hash(&mut hasher);
+            rounded.bl.to_bits().hash(&mut hasher);
+            rounded.br.to_bits().hash(&mut hasher);
         }
 
         let hash = hasher.finish();
-        let rect = *self.clip_stack.last().unwrap();
+        let rect = top_entry.rect;
+        let rounded = top_entry.rounded;
 
-        self.current_clip_state = ClipState::new(rect, hash);
+        self.current_clip_state = ClipState::with_rounded(rect, rounded, hash);
     }
 
     /// Add a rectangle primitive
@@ -963,7 +1018,8 @@ impl Batcher {
                 self.add_image(image_node.rect, image_node.texture_id, image_node.z_index);
             }
             SceneNode::Clip(clip_node) => {
-                self.push_clip(clip_node.rect);
+                // RFC-R-020 Stage 3: Pass rounded corners to push_clip
+                self.push_clip(clip_node.rect, clip_node.rounded);
                 for child in &clip_node.children {
                     self.flatten_node(child);
                 }
@@ -1309,11 +1365,11 @@ mod tests {
         assert!(batcher.current_clip().is_none());
 
         let clip1 = RectF::new(0.0, 0.0, 100.0, 100.0);
-        batcher.push_clip(clip1);
+        batcher.push_clip(clip1, None);
         assert_eq!(batcher.current_clip(), Some(clip1));
 
         let clip2 = RectF::new(25.0, 25.0, 50.0, 50.0);
-        batcher.push_clip(clip2);
+        batcher.push_clip(clip2, None);
         // Should be intersection
         let expected = clip1.intersection(&clip2).unwrap();
         assert_eq!(batcher.current_clip(), Some(expected));
@@ -1352,7 +1408,7 @@ mod tests {
         batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
 
         // Push clip and add rect
-        batcher.push_clip(RectF::new(0.0, 0.0, 50.0, 50.0));
+        batcher.push_clip(RectF::new(0.0, 0.0, 50.0, 50.0), None);
         batcher.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
         batcher.pop_clip();
 
@@ -1437,7 +1493,7 @@ mod tests {
 
         // Push first clip
         let clip1 = RectF::new(0.0, 0.0, 100.0, 100.0);
-        batcher.push_clip(clip1);
+        batcher.push_clip(clip1, None);
         let state1 = batcher.clip_state();
         assert!(!state1.is_none());
         assert_eq!(state1.rect, clip1);
@@ -1446,7 +1502,7 @@ mod tests {
 
         // Push second clip (intersected)
         let clip2 = RectF::new(25.0, 25.0, 50.0, 50.0);
-        batcher.push_clip(clip2);
+        batcher.push_clip(clip2, None);
         let state2 = batcher.clip_state();
         let expected_intersection = clip1.intersection(&clip2).unwrap();
         assert_eq!(state2.rect, expected_intersection);
@@ -1477,11 +1533,11 @@ mod tests {
         let clip1 = RectF::new(10.0, 20.0, 100.0, 200.0);
         let clip2 = RectF::new(30.0, 40.0, 50.0, 60.0);
 
-        batcher1.push_clip(clip1);
-        batcher1.push_clip(clip2);
+        batcher1.push_clip(clip1, None);
+        batcher1.push_clip(clip2, None);
 
-        batcher2.push_clip(clip1);
-        batcher2.push_clip(clip2);
+        batcher2.push_clip(clip1, None);
+        batcher2.push_clip(clip2, None);
 
         assert_eq!(batcher1.clip_hash(), batcher2.clip_hash());
     }
@@ -1495,8 +1551,8 @@ mod tests {
         let clip1 = RectF::new(0.0, 0.0, 100.0, 100.0);
         let clip2 = RectF::new(200.0, 200.0, 50.0, 50.0); // Non-overlapping
 
-        batcher.push_clip(clip1);
-        batcher.push_clip(clip2);
+        batcher.push_clip(clip1, None);
+        batcher.push_clip(clip2, None);
 
         let state = batcher.clip_state();
         // Empty intersection should produce zero-area rect
@@ -1518,7 +1574,7 @@ mod tests {
 
         // Push clip and add primitive
         let clip1 = RectF::new(0.0, 0.0, 100.0, 100.0);
-        batcher.push_clip(clip1);
+        batcher.push_clip(clip1, None);
         batcher.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
 
         // Add another primitive with same clip
@@ -1561,11 +1617,11 @@ mod tests {
         let expected_state_none = batcher.clip_state();
         batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
 
-        batcher.push_clip(clip1);
+        batcher.push_clip(clip1, None);
         let expected_state_clip1 = batcher.clip_state();
         batcher.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
 
-        batcher.push_clip(clip2);
+        batcher.push_clip(clip2, None);
         let expected_state_clip2 = batcher.clip_state();
         batcher.add_rect(RectF::new(20.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
 
@@ -1590,13 +1646,13 @@ mod tests {
         batcher2.begin_frame();
 
         // Identical sequence on both batchers
-        batcher1.push_clip(clip1);
-        batcher2.push_clip(clip1);
+        batcher1.push_clip(clip1, None);
+        batcher2.push_clip(clip1, None);
         batcher1.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
         batcher2.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
 
-        batcher1.push_clip(clip2);
-        batcher2.push_clip(clip2);
+        batcher1.push_clip(clip2, None);
+        batcher2.push_clip(clip2, None);
         batcher1.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
         batcher2.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
 
@@ -1624,7 +1680,7 @@ mod tests {
         batcher.begin_frame();
 
         let clip1 = RectF::new(0.0, 0.0, 100.0, 100.0);
-        batcher.push_clip(clip1);
+        batcher.push_clip(clip1, None);
         batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
         batcher.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
         batcher.pop_clip();
@@ -1654,12 +1710,12 @@ mod tests {
         batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
 
         let clip1 = RectF::new(0.0, 0.0, 100.0, 100.0);
-        batcher.push_clip(clip1);
+        batcher.push_clip(clip1, None);
         batcher.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
         batcher.add_rect(RectF::new(20.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
 
         let clip2 = RectF::new(25.0, 25.0, 50.0, 50.0);
-        batcher.push_clip(clip2);
+        batcher.push_clip(clip2, None);
         batcher.add_rect(RectF::new(30.0, 30.0, 10.0, 10.0), Color::WHITE, 0);
         batcher.pop_clip();
         batcher.pop_clip();
@@ -1876,7 +1932,7 @@ mod tests {
         batcher.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 1);
 
         // z=3, with clip
-        batcher.push_clip(RectF::new(0.0, 0.0, 100.0, 100.0));
+        batcher.push_clip(RectF::new(0.0, 0.0, 100.0, 100.0), None);
         batcher.add_rect(RectF::new(20.0, 0.0, 10.0, 10.0), Color::WHITE, 3);
         batcher.pop_clip();
 
@@ -1890,7 +1946,7 @@ mod tests {
         batcher.add_rect(RectF::new(50.0, 0.0, 10.0, 10.0), Color::WHITE, 3);
 
         // z=1, with different clip
-        batcher.push_clip(RectF::new(50.0, 50.0, 50.0, 50.0));
+        batcher.push_clip(RectF::new(50.0, 50.0, 50.0, 50.0), None);
         batcher.add_rect(RectF::new(60.0, 60.0, 10.0, 10.0), Color::WHITE, 1);
         batcher.pop_clip();
 
@@ -2253,7 +2309,7 @@ mod tests {
         batcher.begin_frame();
 
         // Push a clip region
-        batcher.push_clip(RectF::new(10.0, 20.0, 100.0, 200.0));
+        batcher.push_clip(RectF::new(10.0, 20.0, 100.0, 200.0), None);
 
         // Add path inside clip - should get clip_id = 1
         let mesh = PathMesh {
@@ -2292,12 +2348,12 @@ mod tests {
         batcher.add_path(PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0]), 0);
 
         // Push first clip
-        batcher.push_clip(RectF::new(0.0, 0.0, 500.0, 500.0));
+        batcher.push_clip(RectF::new(0.0, 0.0, 500.0, 500.0), None);
         // Path inside first clip → clip_id = 1
         batcher.add_path(PathDraw::fill(mesh2, [0.0, 1.0, 0.0, 1.0]), 0);
 
         // Push nested clip (intersects with parent)
-        batcher.push_clip(RectF::new(100.0, 100.0, 200.0, 200.0));
+        batcher.push_clip(RectF::new(100.0, 100.0, 200.0, 200.0), None);
         // Path inside nested clip → clip_id = 2
         batcher.add_path(PathDraw::fill(mesh3, [0.0, 0.0, 1.0, 1.0]), 0);
 
@@ -2330,7 +2386,7 @@ mod tests {
         };
 
         // Push clip and add path
-        batcher.push_clip(RectF::new(50.0, 60.0, 70.0, 80.0));
+        batcher.push_clip(RectF::new(50.0, 60.0, 70.0, 80.0), None);
         batcher.add_path(PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]), 0);
 
         let frame = batcher.build_batches();
@@ -2364,7 +2420,7 @@ mod tests {
         let mesh2 = mesh1.clone();
 
         // Push clip
-        batcher.push_clip(RectF::new(100.0, 100.0, 200.0, 200.0));
+        batcher.push_clip(RectF::new(100.0, 100.0, 200.0, 200.0), None);
 
         // Add two paths at same clip level - should get same clip_id
         batcher.add_path(PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0]), 0);
@@ -3650,7 +3706,7 @@ mod tests {
         batcher.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0]), 0);
 
         // Push clip and add path (clip_id = 1)
-        batcher.push_clip(RectF::new(0.0, 0.0, 100.0, 100.0));
+        batcher.push_clip(RectF::new(0.0, 0.0, 100.0, 100.0), None);
         batcher.add_path(PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0]), 0);
 
         let frame = batcher.build_batches();

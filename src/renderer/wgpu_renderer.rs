@@ -806,6 +806,17 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                         continue;
                     }
 
+                    // RFC-R-020 Stage 3: Check for rounded clips
+                    // TODO: Implement GPU mask shader for rounded clips (RFC-R-002)
+                    // For now, fall back to scissor-only rendering
+                    if batch.clip_state.rounded.is_some() {
+                        // TODO(RFC-R-002): Render with rounded mask shader
+                        // - Set up mask pipeline
+                        // - Bind rounded corner uniforms
+                        // - Use mask shader for fragment clipping
+                        // For Stage 3, we fall back to rect scissor as coarse clip
+                    }
+
                     let clip_ref = if batch.clip_state.is_none() {
                         None
                     } else {
@@ -903,6 +914,17 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                         "RFC-R-001: batch ClipState hash ({}) != key.clip_hash ({})",
                         batch.clip_state.hash, batch.key.clip_hash
                     );
+
+                    // RFC-R-020 Stage 3: Check for rounded clips
+                    // TODO: Implement GPU mask shader for rounded clips (RFC-R-002)
+                    // For now, fall back to scissor-only rendering
+                    if batch.clip_state.rounded.is_some() {
+                        // TODO(RFC-R-002): Render with rounded mask shader
+                        // - Set up mask pipeline
+                        // - Bind rounded corner uniforms
+                        // - Use mask shader for fragment clipping
+                        // For Stage 3, we fall back to rect scissor as coarse clip
+                    }
 
                     // RFC-R-001 Stage 3: Canonical scissor path for batched primitives
                     let clip_ref = if batch.clip_state.is_none() {
