@@ -3,6 +3,9 @@
 use bytemuck::{Pod, Zeroable};
 
 /// Vertex for text quad rendering (uses atlas texture)
+///
+/// RFC-HAL-064 Phase 5: Added screen_uv for background sampling.
+/// screen_uv is computed on CPU for pixel-perfect alignment.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct TextVertex {
@@ -12,6 +15,9 @@ pub struct TextVertex {
     pub uv: [f32; 2],
     /// Color as packed RGBA (r, g, b, a)
     pub color: [f32; 4],
+    /// RFC-HAL-064 Phase 5: Screen-space UV for background texture sampling
+    /// Computed on CPU as (phys_x / surface_width, phys_y / surface_height)
+    pub screen_uv: [f32; 2],
 }
 
 impl TextVertex {
@@ -34,6 +40,12 @@ impl TextVertex {
                     offset: 16,
                     shader_location: 2,
                     format: wgpu::VertexFormat::Float32x4, // color
+                },
+                // RFC-HAL-064 Phase 5: screen_uv for background sampling
+                wgpu::VertexAttribute {
+                    offset: 32, // 16 (color offset) + 16 (color size)
+                    shader_location: 3,
+                    format: wgpu::VertexFormat::Float32x2, // screen_uv
                 },
             ],
         }

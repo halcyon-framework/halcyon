@@ -212,10 +212,10 @@ impl NativeFontBackend for CoreTextBackend {
         let width = (rect.size.width.ceil() as u32).max(1) + 2;
         let height = (ascent_px + descent_px) as u32 + 2;
 
-        // RFC-HAL-064 Phase 1: Create RGB CGContext for LCD subpixel AA
-        // Using DeviceRGB colorspace with kCGImageAlphaNoneSkipLast (RGBx format)
-        let color_space = core_graphics::color_space::CGColorSpace::create_device_rgb();
-        let bytes_per_row = width as usize * 4; // 4 bytes per pixel (RGBx)
+        // True grayscale AA: 8-bit single-channel bitmap
+        // Using DeviceGray colorspace with kCGImageAlphaNone (1 byte per pixel)
+        let color_space = core_graphics::color_space::CGColorSpace::create_device_gray();
+        let bytes_per_row = width as usize; // 1 byte per pixel (grayscale)
         let mut context = CGContext::create_bitmap_context(
             None,
             width as usize,
@@ -223,20 +223,17 @@ impl NativeFontBackend for CoreTextBackend {
             8,             // bits per component
             bytes_per_row, // bytes per row
             &color_space,
-            core_graphics::base::kCGImageAlphaNoneSkipLast, // RGBx format
+            core_graphics::base::kCGImageAlphaNone, // Grayscale, no alpha
         );
 
-        // Set up context for LCD AA drawing
+        // Set up context for grayscale AA drawing (no LCD smoothing)
         context.set_allows_antialiasing(true);
         context.set_should_antialias(true);
-        context.set_should_smooth_fonts(true); // Enable LCD subpixel AA
+        context.set_should_smooth_fonts(false); // Disable LCD subpixel AA
 
-        // RFC-HAL-064 Phase 4: Correct LCD rasterization polarity
-        // LCD masks must be BLACK text on WHITE background for correct coverage weights.
-        // White-on-black produces inverted/heavier coverage → fat strokes.
-
+        // Grayscale rasterization: BLACK text on WHITE background
         // Fill background with white first
-        context.set_rgb_fill_color(1.0, 1.0, 1.0, 1.0);
+        context.set_gray_fill_color(1.0, 1.0); // white
         let bg_rect = CGRect::new(
             &CGPoint::new(0.0, 0.0),
             &CGSize::new(width as f64, height as f64),
@@ -244,7 +241,7 @@ impl NativeFontBackend for CoreTextBackend {
         context.fill_rect(bg_rect);
 
         // Set fill color to BLACK for glyph
-        context.set_rgb_fill_color(0.0, 0.0, 0.0, 1.0);
+        context.set_gray_fill_color(0.0, 1.0); // black
 
         // Position glyph by baseline, not bounding box
         let draw_x = -bearing_x + 1.0;
@@ -265,21 +262,17 @@ impl NativeFontBackend for CoreTextBackend {
             );
         }
 
-        // Extract RGB pixel data (4 bytes per pixel: R, G, B, X)
+        // Extract grayscale pixel data (1 byte per pixel)
         let data = context.data();
         let mut pixels: Vec<u8> = unsafe {
-            std::slice::from_raw_parts(data.as_ptr(), (width * height * 4) as usize).to_vec()
+            std::slice::from_raw_parts(data.as_ptr(), (width * height) as usize).to_vec()
         };
 
-        // RFC-HAL-064 Phase 4: Invert coverage to get correct values
-        // Black-on-white gives us: white (255) where no glyph, black (0) where glyph
+        // Invert coverage: black-on-white → coverage mask
+        // White (255) = no glyph, Black (0) = full glyph
         // Coverage = 255 - pixel_value (so glyph area becomes high coverage)
-        for i in 0..(width * height) as usize {
-            let base = i * 4;
-            pixels[base] = 255 - pixels[base]; // R
-            pixels[base + 1] = 255 - pixels[base + 1]; // G
-            pixels[base + 2] = 255 - pixels[base + 2]; // B
-            // pixels[base + 3] is X (padding), leave unchanged
+        for pixel in pixels.iter_mut() {
+            *pixel = 255 - *pixel;
         }
 
         let metrics = GlyphMetrics {
@@ -297,7 +290,7 @@ impl NativeFontBackend for CoreTextBackend {
             key: *key,
             metrics,
             pixels,
-            format: GlyphFormat::SubpixelRgb,
+            format: GlyphFormat::Grayscale,
         })
     }
 }

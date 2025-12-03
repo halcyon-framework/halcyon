@@ -148,6 +148,15 @@ pub struct WgpuRenderer {
     text_vertex_capacity: u32,
     text_index_capacity: u32,
 
+    // RFC-HAL-064 Phase 5: Background prepass texture for LCD-AA compositing
+    // Format = same as swapchain, Size = physical surface size
+    // Usage = TEXTURE_BINDING | RENDER_ATTACHMENT
+    text_bg_texture: wgpu::Texture,
+    text_bg_view: wgpu::TextureView,
+    // Dedicated sampler for background (NOT atlas sampler)
+    // Linear filtering, ClampToEdge addressing
+    text_bg_sampler: wgpu::Sampler,
+
     // RFC-R-004: Path rendering (owns PathPipeline + PathBatchOwned)
     path_renderer: PathRenderer,
     // Bind groups for path rendering
@@ -265,8 +274,32 @@ impl WgpuRenderer {
         // RFC-HAL-040 Stage 7: Capture texture ID before moving glyph_atlas
         let initial_atlas_texture_id = glyph_atlas.texture_id;
         let text_pipeline = create_text_pipeline(&device, surface_format);
-        let text_bind_group =
-            Self::create_text_bind_group(&device, &text_pipeline.bind_group_layout, &glyph_atlas);
+
+        // RFC-HAL-064 Phase 5: Create background prepass texture for LCD-AA compositing
+        let (text_bg_texture, text_bg_view) =
+            Self::create_bg_texture(&device, physical_width, physical_height, surface_format);
+
+        // RFC-HAL-064 Phase 5: Create dedicated background sampler
+        // MUST be separate from atlas sampler - Linear filtering, ClampToEdge
+        let text_bg_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Text Background Sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+
+        // RFC-HAL-064 Phase 5: Create text bind group with all 4 bindings
+        let text_bind_group = Self::create_text_bind_group(
+            &device,
+            &text_pipeline.bind_group_layout,
+            &glyph_atlas,
+            &text_bg_view,
+            &text_bg_sampler,
+        );
 
         // Load Inter font for RFC-HAL-065 unified shaping
         // Use shared embedded font data and FontManager-compatible font_id computation
@@ -360,6 +393,10 @@ impl WgpuRenderer {
             text_index_buffer: None,
             text_vertex_capacity: 0,
             text_index_capacity: 0,
+            // RFC-HAL-064 Phase 5: Background prepass texture + sampler
+            text_bg_texture,
+            text_bg_view,
+            text_bg_sampler,
             path_renderer,
             path_globals_buffer,
             path_globals_bind_group,
@@ -458,23 +495,71 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         })
     }
 
-    /// RFC-HAL-029: Create bind group for text pipeline.
+    /// RFC-HAL-064 Phase 5: Create background prepass texture.
+    ///
+    /// Format = same as swapchain
+    /// Size = physical surface size
+    /// Usage = TEXTURE_BINDING | RENDER_ATTACHMENT
+    fn create_bg_texture(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+    ) -> (wgpu::Texture, wgpu::TextureView) {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Text Background Texture"),
+            size: wgpu::Extent3d {
+                width: width.max(1),
+                height: height.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        (texture, view)
+    }
+
+    /// RFC-HAL-064 Phase 5: Create bind group for text pipeline with 4 bindings.
+    ///
+    /// @binding(0) atlas_tex - glyph atlas texture
+    /// @binding(1) atlas_sampler - atlas sampler
+    /// @binding(2) bg_tex - background prepass texture
+    /// @binding(3) bg_sampler - dedicated background sampler
     fn create_text_bind_group(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
         atlas: &GlyphAtlas,
+        bg_view: &wgpu::TextureView,
+        bg_sampler: &wgpu::Sampler,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Text Bind Group"),
             layout,
             entries: &[
+                // @binding(0) atlas_tex
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: wgpu::BindingResource::TextureView(&atlas.view),
                 },
+                // @binding(1) atlas_sampler
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&atlas.sampler),
+                },
+                // @binding(2) bg_tex
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(bg_view),
+                },
+                // @binding(3) bg_sampler
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(bg_sampler),
                 },
             ],
         })
@@ -491,6 +576,26 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         if physical_width > 0 && physical_height > 0 {
             self.surface_config.width = physical_width;
             self.surface_config.height = physical_height;
+
+            // RFC-HAL-064 Phase 5: Recreate background texture to match new surface size
+            let (new_bg_texture, new_bg_view) = Self::create_bg_texture(
+                &self.device,
+                physical_width,
+                physical_height,
+                self.surface_config.format,
+            );
+            self.text_bg_texture = new_bg_texture;
+            self.text_bg_view = new_bg_view;
+
+            // RFC-HAL-064 Phase 5: Rebuild text bind group with new background view
+            self.text_bind_group = Self::create_text_bind_group(
+                &self.device,
+                &self.text_pipeline.bind_group_layout,
+                &self.glyph_atlas,
+                &self.text_bg_view,
+                &self.text_bg_sampler,
+            );
+
             self.reconfigure_surface();
         }
     }
@@ -536,11 +641,25 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // Rebuild text pipeline with current surface format
         self.text_pipeline = create_text_pipeline(&self.device, self.surface_config.format);
 
-        // Rebuild atlas bind group with current atlas texture view
+        // RFC-HAL-064 Phase 5: Recreate BG texture if surface format changed
+        // Background texture must match swapchain format for correct sampling
+        let (new_bg_tex, new_bg_view) = Self::create_bg_texture(
+            &self.device,
+            self.surface_config.width,
+            self.surface_config.height,
+            self.surface_config.format,
+        );
+        self.text_bg_texture = new_bg_tex;
+        self.text_bg_view = new_bg_view;
+
+        // RFC-HAL-064 Phase 5: Rebuild text bind group with all 4 bindings
+        // (atlas_tex, atlas_sampler, bg_tex, bg_sampler)
         self.text_bind_group = Self::create_text_bind_group(
             &self.device,
             &self.text_pipeline.bind_group_layout,
             &self.glyph_atlas,
+            &self.text_bg_view,
+            &self.text_bg_sampler,
         );
 
         // Update tracking
@@ -646,19 +765,84 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         self.build_path_batch_from_frame(&frame_batches);
         self.path_renderer.prepare_frame(&self.device, &self.queue);
 
+        // ====================================================================
+        // RFC-HAL-064 Phase 5: Background Prepass
+        //
+        // Render ALL non-text batches to the background texture.
+        // This texture is sampled by the text shader for LCD-AA compositing.
+        // ====================================================================
+        {
+            let mut bg_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Background Prepass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.text_bg_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        // RFC-HAL-064 Phase 5: Use same clear color as main pass
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+
+            // Render ALL non-text pipelines to background texture
+            // This includes: Rect, Line, Image, Shape, Path
+            if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer) {
+                bg_pass.set_pipeline(&self.rect_pipeline);
+                bg_pass.set_vertex_buffer(0, vb.slice(..));
+                bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+
+                for batch in frame_batches.batches.iter() {
+                    // Skip text batches - background prepass is for non-text only
+                    if batch.key.pipeline == PipelineId::Text {
+                        continue;
+                    }
+
+                    // Only render rect pipeline for now (others have their own pipelines)
+                    if batch.key.pipeline != PipelineId::Rect {
+                        continue;
+                    }
+
+                    let clip_ref = if batch.clip_state.is_none() {
+                        None
+                    } else {
+                        Some(&batch.clip_state.rect)
+                    };
+                    let (sx, sy, sw, sh) = self.clip_rect_to_scissor(clip_ref);
+                    bg_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                    let start = batch.index_range.start;
+                    let end = batch.index_range.end();
+                    bg_pass.draw_indexed(start..end, 0, 0..1);
+                }
+            }
+
+            // Render path draws to background texture
+            bg_pass.set_scissor_rect(0, 0, self.physical_width, self.physical_height);
+            self.path_renderer.encode_draws(
+                &mut bg_pass,
+                &self.path_globals_bind_group,
+                &self.path_clips_bind_group,
+            );
+        }
+
+        // ====================================================================
+        // RFC-HAL-064 Phase 5: Main Pass (to swapchain)
+        //
+        // 1. Render all non-text batches to swapchain
+        // 2. Render text using background texture for LCD-AA compositing
+        // ====================================================================
         {
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Render Pass"),
+                label: Some("Main Render Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.1,
-                            g: 0.1,
-                            b: 0.1,
-                            a: 1.0,
-                        }),
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -744,7 +928,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 &self.path_clips_bind_group,
             );
 
-            // RFC-HAL-029 + RFC-R-020: Render text using glyph atlas with per-clip scissoring
+            // RFC-HAL-064 Phase 5 + RFC-HAL-029 + RFC-R-020: Render text with LCD-AA
+            // Text shader samples background texture for per-channel compositing
             // RFC-R-001 Stage 3: Text scissor path uses TextQuad.clip_rect via clip_rect_to_scissor()
             if let (Some(vb), Some(ib)) = (&self.text_vertex_buffer, &self.text_index_buffer) {
                 if !text_quads.is_empty() {
@@ -1278,9 +1463,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     /// RFC-HAL-029: Build text vertex and index buffers from text quads.
+    /// RFC-HAL-064 Phase 5: Now computes screen_uv on CPU for pixel-perfect background sampling.
     fn build_text_buffers(&self, text_quads: &[TextQuad]) -> (Vec<TextVertex>, Vec<u16>) {
         let mut vertices = Vec::with_capacity(text_quads.len() * 4);
         let mut indices = Vec::with_capacity(text_quads.len() * 6);
+
+        let phys_w = self.physical_width as f32;
+        let phys_h = self.physical_height as f32;
 
         for quad in text_quads {
             // Use text_quad_to_ndc for pixel-perfect text rendering
@@ -1289,32 +1478,48 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             let base = vertices.len() as u16;
             let color_array = [quad.color.r, quad.color.g, quad.color.b, quad.color.a];
 
-            // UV coordinates
+            // UV coordinates (atlas space)
             let u0 = quad.uv.x;
             let v0 = quad.uv.y;
             let u1 = quad.uv.x + quad.uv.width;
             let v1 = quad.uv.y + quad.uv.height;
+
+            // RFC-HAL-064 Phase 5: Compute screen_uv on CPU for pixel-perfect background sampling
+            // Convert quad position to physical pixels, then normalize to [0,1]
+            let px_x = quad.pos.x * self.scale_factor;
+            let px_y = quad.pos.y * self.scale_factor;
+            let px_w = quad.pos.width * self.scale_factor;
+            let px_h = quad.pos.height * self.scale_factor;
+
+            let su0 = px_x / phys_w;
+            let sv0 = px_y / phys_h;
+            let su1 = (px_x + px_w) / phys_w;
+            let sv1 = (px_y + px_h) / phys_h;
 
             // Add vertices (top-left, top-right, bottom-right, bottom-left)
             vertices.push(TextVertex {
                 position: [x0, y0],
                 uv: [u0, v0],
                 color: color_array,
+                screen_uv: [su0, sv0],
             });
             vertices.push(TextVertex {
                 position: [x1, y0],
                 uv: [u1, v0],
                 color: color_array,
+                screen_uv: [su1, sv0],
             });
             vertices.push(TextVertex {
                 position: [x1, y1],
                 uv: [u1, v1],
                 color: color_array,
+                screen_uv: [su1, sv1],
             });
             vertices.push(TextVertex {
                 position: [x0, y1],
                 uv: [u0, v1],
                 color: color_array,
+                screen_uv: [su0, sv1],
             });
 
             // Add indices for two triangles
@@ -1533,11 +1738,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // Invalidate glyph atlas - all glyphs are scale-dependent
         self.glyph_atlas.clear(&self.queue);
 
-        // Recreate bind group since atlas was cleared
+        // RFC-HAL-064 Phase 5: Recreate bind group with all 4 bindings
         self.text_bind_group = Self::create_text_bind_group(
             &self.device,
             &self.text_pipeline.bind_group_layout,
             &self.glyph_atlas,
+            &self.text_bg_view,
+            &self.text_bg_sampler,
         );
 
         // Update text engine scale (clears its internal shape cache)

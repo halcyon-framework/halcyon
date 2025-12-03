@@ -1,14 +1,23 @@
 //! Text Rendering Pipeline
 //!
 //! Dedicated pipeline for rendering text using glyph atlas textures.
+//!
+//! Platform-specific shader selection:
+//! - macOS: Simple grayscale mask shader (CoreText provides native AA)
+//! - Other: LCD-AA with background sampling (RFC-HAL-064 Phase 5)
 
 pub use crate::renderer::text_vertex::TextVertex;
 
+/// macOS: Simple grayscale mask shader.
+/// CoreText already provides high-quality anti-aliased glyphs.
+/// We just need to apply coverage as alpha mask.
+#[cfg(target_os = "macos")]
 const TEXT_SHADER: &str = r#"
 struct VertexInput {
     @location(0) position: vec2<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) color: vec4<f32>,
+    @location(3) screen_uv: vec2<f32>,  // Unused on macOS but kept for vertex layout compatibility
 }
 
 struct VSOut {
@@ -23,40 +32,12 @@ var atlas_tex: texture_2d<f32>;
 @group(0) @binding(1)
 var atlas_sampler: sampler;
 
-// RFC-HAL-064 Phase 3: sRGB↔linear conversion helpers
-// Standard sRGB transfer function with 0.04045 / 12.92 / 2.4 constants
+// Bindings 2-3 declared but unused on macOS (kept for bind group compatibility)
+@group(0) @binding(2)
+var bg_tex: texture_2d<f32>;
 
-fn srgb_to_linear_channel(s: f32) -> f32 {
-    if s <= 0.04045 {
-        return s / 12.92;
-    } else {
-        return pow((s + 0.055) / 1.055, 2.4);
-    }
-}
-
-fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(
-        srgb_to_linear_channel(c.r),
-        srgb_to_linear_channel(c.g),
-        srgb_to_linear_channel(c.b)
-    );
-}
-
-fn linear_to_srgb_channel(l: f32) -> f32 {
-    if l <= 0.0031308 {
-        return l * 12.92;
-    } else {
-        return 1.055 * pow(l, 1.0 / 2.4) - 0.055;
-    }
-}
-
-fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(
-        linear_to_srgb_channel(c.r),
-        linear_to_srgb_channel(c.g),
-        linear_to_srgb_channel(c.b)
-    );
-}
+@group(0) @binding(3)
+var bg_sampler: sampler;
 
 @vertex
 fn vs_main(input: VertexInput) -> VSOut {
@@ -67,38 +48,87 @@ fn vs_main(input: VertexInput) -> VSOut {
     return output;
 }
 
-// RFC-HAL-064 Phase 3: Per-channel LCD subpixel compositing
-//
-// Atlas semantics:
-// - SubpixelRgb glyphs: cov.rgb = per-channel LCD coverage
-// - Grayscale glyphs: cov.r == cov.g == cov.b == coverage (degenerates cleanly)
-//
-// Linear-light compositing:
-// 1. Convert foreground color from sRGB to linear
-// 2. Multiply by per-channel coverage
-// 3. Convert back to sRGB
-// 4. Output premultiplied RGBA for blend state
+// Simple grayscale mask shader for macOS
+// CoreText rasterizes high-quality AA glyphs - we just apply as mask
 @fragment
 fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
+    // Sample coverage from atlas (RGB channels contain coverage)
     let cov = textureSample(atlas_tex, atlas_sampler, in.uv);
 
-    // RFC-HAL-064 Phase 3.5: LCD edge-shaping (coverage thinning)
+    // Average RGB to get grayscale coverage
+    // (CoreText LCD glyphs have per-channel values, averaging gives smooth AA)
+    let alpha = (cov.r + cov.g + cov.b) / 3.0;
+
+    // Foreground color from vertex
+    let fg = in.color.rgb;
+
+    // Simple mask: fg * alpha, with premultiplied output
+    return vec4(fg * alpha, alpha);
+}
+"#;
+
+/// Non-macOS: LCD-AA shader with background sampling (RFC-HAL-064 Phase 5)
+#[cfg(not(target_os = "macos"))]
+const TEXT_SHADER: &str = r#"
+struct VertexInput {
+    @location(0) position: vec2<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) screen_uv: vec2<f32>,
+}
+
+struct VSOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) color: vec4<f32>,
+    @location(2) screen_uv: vec2<f32>,
+}
+
+@group(0) @binding(0)
+var atlas_tex: texture_2d<f32>;
+
+@group(0) @binding(1)
+var atlas_sampler: sampler;
+
+@group(0) @binding(2)
+var bg_tex: texture_2d<f32>;
+
+@group(0) @binding(3)
+var bg_sampler: sampler;
+
+@vertex
+fn vs_main(input: VertexInput) -> VSOut {
+    var output: VSOut;
+    output.pos = vec4<f32>(input.position, 0.0, 1.0);
+    output.uv = input.uv;
+    output.color = input.color;
+    output.screen_uv = input.screen_uv;
+    return output;
+}
+
+// LCD-AA compositing with background sampling
+@fragment
+fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
+    // Sample glyph coverage from atlas
+    let cov = textureSample(atlas_tex, atlas_sampler, in.uv);
+
+    // LCD edge-shaping (coverage thinning)
     let cov_shaped = pow(cov.rgb, vec3<f32>(1.40, 1.40, 1.40));
 
-    // Convert foreground color to linear space
-    let fg_linear = srgb_to_linear(in.color.rgb);
+    // Sample background from prepass texture
+    let bg = textureSample(bg_tex, bg_sampler, in.screen_uv).rgb;
 
-    // Per-channel coverage multiplication in linear space (using shaped coverage)
-    let out_linear = fg_linear * cov_shaped;
+    // Foreground color from vertex
+    let fg = in.color.rgb;
 
-    // Convert back to sRGB
-    let out_srgb = linear_to_srgb(out_linear);
+    // Per-channel LCD compositing
+    let out_rgb = mix(bg, fg, cov_shaped);
 
-    // Alpha = max shaped channel coverage (visible coverage for blending)
-    let alpha = in.color.a * max(max(cov_shaped.r, cov_shaped.g), cov_shaped.b);
+    // Alpha = max coverage channel
+    let alpha = max(max(cov_shaped.r, cov_shaped.g), cov_shaped.b);
 
     // Output premultiplied RGBA
-    return vec4(out_srgb, alpha);
+    return vec4(out_rgb * alpha, alpha);
 }
 "#;
 
@@ -115,9 +145,11 @@ pub fn create_text_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) 
         source: wgpu::ShaderSource::Wgsl(TEXT_SHADER.into()),
     });
 
+    // Bind group layout with 4 bindings (all platforms, for compatibility)
     let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("Text Bind Group Layout"),
         entries: &[
+            // @binding(0) atlas_tex
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::FRAGMENT,
@@ -128,8 +160,27 @@ pub fn create_text_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) 
                 },
                 count: None,
             },
+            // @binding(1) atlas_sampler
             wgpu::BindGroupLayoutEntry {
                 binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            // @binding(2) bg_tex
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            // @binding(3) bg_sampler
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
