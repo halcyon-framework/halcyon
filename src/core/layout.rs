@@ -10,23 +10,53 @@ use crate::utils::math::Size;
 /// RFC-HAL-086 Stage 2: Extends layout protocol to report both the rendered
 /// viewport size and the natural content size (which may overflow).
 ///
+/// RFC-HAL-086 Stage 5: Adds viewport_size and scroll_offset for scroll containers.
+/// These enable the layout engine to apply scroll offsets during position computation.
+///
 /// - `size`: The final rendered size of this widget (respects constraints)
 /// - `content_size`: The natural/unconstrained content size (may exceed `size`)
+/// - `viewport_size`: For scroll containers, the visible viewport size (None for non-scroll)
+/// - `scroll_offset`: For scroll containers, current visual scroll offset (None for non-scroll)
 ///
-/// For non-scrollable widgets, `content_size == size`.
-/// For scrollable widgets, `content_size` may exceed `size`, enabling scroll bounds.
+/// For non-scrollable widgets, `content_size == size` and scroll fields are None.
+/// For scrollable widgets, `content_size` may exceed `size`, and scroll fields are set.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LayoutResult {
     /// Final rendered size of the widget (constrained to parent bounds)
     pub size: Size,
     /// Natural content size (may overflow the rendered size)
     pub content_size: Size,
+    /// RFC-HAL-086 Stage 5: Viewport size for scroll containers (None for non-scroll widgets)
+    pub viewport_size: Option<Size>,
+    /// RFC-HAL-086 Stage 5: Current visual scroll offset (None for non-scroll widgets)
+    pub scroll_offset: Option<(f32, f32)>,
 }
 
 impl LayoutResult {
     /// Create a new LayoutResult with explicit size and content_size.
+    /// For non-scroll widgets (viewport_size and scroll_offset are None).
     pub const fn new(size: Size, content_size: Size) -> Self {
-        Self { size, content_size }
+        Self {
+            size,
+            content_size,
+            viewport_size: None,
+            scroll_offset: None,
+        }
+    }
+
+    /// RFC-HAL-086 Stage 5: Create a LayoutResult for a scroll container.
+    /// Reports viewport size, content size, and current scroll offset.
+    pub const fn scroll(
+        viewport_size: Size,
+        content_size: Size,
+        scroll_offset: (f32, f32),
+    ) -> Self {
+        Self {
+            size: viewport_size,
+            content_size,
+            viewport_size: Some(viewport_size),
+            scroll_offset: Some(scroll_offset),
+        }
     }
 
     /// Create a LayoutResult where content fits exactly (no overflow).
@@ -35,6 +65,8 @@ impl LayoutResult {
         Self {
             size,
             content_size: size,
+            viewport_size: None,
+            scroll_offset: None,
         }
     }
 
@@ -43,6 +75,8 @@ impl LayoutResult {
         Self {
             size: Size::zero(),
             content_size: Size::zero(),
+            viewport_size: None,
+            scroll_offset: None,
         }
     }
 }
@@ -57,7 +91,12 @@ impl From<Size> for LayoutResult {
     /// Convert a Size to LayoutResult with content_size == size.
     /// Provides backward compatibility for widgets that don't overflow.
     fn from(size: Size) -> Self {
-        Self::fit(size)
+        Self {
+            size,
+            content_size: size,
+            viewport_size: None,
+            scroll_offset: None,
+        }
     }
 }
 

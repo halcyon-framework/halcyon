@@ -42,6 +42,12 @@ However, a pragmatic `ScrollContainer` model provides working scroll functionali
   - Runs after event routing, before layout/scene build
   - `ScrollArea` event handlers only set target offset; visual smoothing is centralized
   - Compliant with RFC-041/042 timing model
+- **Stage 5**: ScrollableViewport rewriter in layout phase
+  - `LayoutResult` extended with `viewport_size` and `scroll_offset` fields
+  - `WidgetNode` stores `layout_scroll_offset` from layout result
+  - `ScrollArea::layout()` reports scroll info via `LayoutResult::scroll()`
+  - `compute_absolute_positions()` applies scroll offset to shift children
+  - Children of scroll containers have `absolute_xy` shifted by visual scroll offset
 
 ### Not Yet Implemented
 

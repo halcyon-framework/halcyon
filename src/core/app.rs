@@ -328,10 +328,12 @@ fn layout_node(
     tree.restore_widget(node_id, widget, new_rect);
 
     // RFC-HAL-026: Update cached values and clear dirty flag
+    // RFC-HAL-086 Stage 5: Store scroll_offset from layout result for position computation
     if let Some(node) = tree.node_mut(node_id) {
         node.cached_size = size;
         node.last_constraints = Some(constraints);
         node.dirty_layout = false;
+        node.layout_scroll_offset = result.scroll_offset;
     }
 
     // RFC-HAL-026: Size change propagation - mark parent dirty if size changed
@@ -349,17 +351,23 @@ fn layout_node(
 /// This is called after layout completes, traversing the tree to compute
 /// each node's absolute position from parent.absolute_xy + node.rect.(x, y).
 ///
+/// RFC-HAL-086 Stage 5: Applies scroll offset from layout to shift children.
+/// When a node has layout_scroll_offset set, its children's absolute positions
+/// are shifted by subtracting the scroll offset (scroll moves content up/left).
+///
 /// Note: This field is "written, never read" in Stage 2 - it's pure plumbing
 /// for future stages that will use it for hit-testing and rendering.
 pub fn compute_absolute_positions(tree: &mut WidgetTree, node_id: NodeId, parent_abs: Point) {
-    // Get the node's relative rect and compute its absolute position
-    let (abs_xy, children) = {
+    // Get the node's relative rect, scroll offset, and compute its absolute position
+    let (abs_xy, scroll_offset, children) = {
         let node = match tree.node(node_id) {
             Some(n) => n,
             None => return,
         };
         let abs_xy = Point::new(parent_abs.x + node.rect.x, parent_abs.y + node.rect.y);
-        (abs_xy, tree.children(node_id))
+        // RFC-HAL-086 Stage 5: Get scroll offset from layout result
+        let scroll_offset = node.layout_scroll_offset;
+        (abs_xy, scroll_offset, tree.children(node_id))
     };
 
     // Store the absolute position
@@ -367,9 +375,17 @@ pub fn compute_absolute_positions(tree: &mut WidgetTree, node_id: NodeId, parent
         node.absolute_xy = abs_xy;
     }
 
-    // Recurse into children with this node's absolute position as their parent_abs
+    // RFC-HAL-086 Stage 5: Compute parent_abs for children, applying scroll offset.
+    // Scroll moves content: children are shifted by -scroll_offset.
+    let child_parent_abs = if let Some((scroll_x, scroll_y)) = scroll_offset {
+        Point::new(abs_xy.x - scroll_x, abs_xy.y - scroll_y)
+    } else {
+        abs_xy
+    };
+
+    // Recurse into children with the computed parent_abs
     for child_id in children {
-        compute_absolute_positions(tree, child_id, abs_xy);
+        compute_absolute_positions(tree, child_id, child_parent_abs);
     }
 }
 

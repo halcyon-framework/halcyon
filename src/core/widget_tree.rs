@@ -54,6 +54,7 @@ pub enum WidgetKey {
 /// RFC-HAL-024 Stage 2: Also stores absolute_xy computed during layout traversal
 /// RFC-HAL-024 Stage 3: Also stores absolute_paint_rect (absolute_xy + size)
 /// RFC-HAL-026: Stores dirty flags for layout invalidation
+/// RFC-HAL-086 Stage 5: Stores layout_scroll_offset for scroll-aware position computation
 pub struct WidgetNode {
     pub id: WidgetId,
     pub key: Option<WidgetKey>,
@@ -84,6 +85,10 @@ pub struct WidgetNode {
     pub last_snapshot: Option<NodeSnapshot>,
     /// Last computed dirty classification for this node.
     pub dirty_flags: WidgetDirty,
+    /// RFC-HAL-086 Stage 5: Scroll offset from layout result.
+    /// Used during absolute position computation to shift children.
+    /// None for non-scroll widgets.
+    pub layout_scroll_offset: Option<(f32, f32)>,
 }
 
 impl WidgetNode {
@@ -114,6 +119,8 @@ impl WidgetNode {
             // RFC-HAL-035: Initialize diff optimizer fields
             last_snapshot: None, // No snapshot yet (first frame)
             dirty_flags: WidgetDirty::LayoutAndPaint, // Treat as fully dirty initially
+            // RFC-HAL-086 Stage 5: Initialize scroll offset to None
+            layout_scroll_offset: None,
         }
     }
 }

@@ -98,8 +98,10 @@ impl Widget for ScrollArea {
         // RFC-HAL-086 Stage 3: Clamp target offset after size changes
         self.scroll.clamp_target();
 
-        // RFC-HAL-086 Stage 2: Return LayoutResult with viewport as size, content as content_size
-        LayoutResult::new(viewport_size, content_size)
+        // RFC-HAL-086 Stage 5: Return LayoutResult with scroll info for position computation
+        // Reports viewport_size, content_size, and current visual scroll offset.
+        // The layout engine uses scroll_offset to shift children during absolute position computation.
+        LayoutResult::scroll(viewport_size, content_size, self.scroll.visual_offset())
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
