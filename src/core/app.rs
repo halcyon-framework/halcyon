@@ -135,10 +135,23 @@ impl EngineTicker {
 
     /// Begin a new frame. Returns timing info for all subsystems.
     /// Call this once at the start of each frame.
+    ///
+    /// RFC-HAL-041: This is the ONLY place that calls Instant::now() for frame timing.
+    /// All subsystems must use the returned FrameTime, never call Instant::now() directly.
+    ///
     /// RFC-HAL-043: Includes the pending reason and resets it to Tick.
     /// RFC-HAL-043 Phase 2: Updates activity state based on Tick→Tick detection.
     /// NOTE: Does NOT update last_render_time; caller must call mark_rendered().
-    pub fn begin_frame(&mut self, now: Instant) -> FrameTime {
+    pub fn begin_frame(&mut self) -> FrameTime {
+        let now = Instant::now();
+        self.begin_frame_at(now)
+    }
+
+    /// Begin a new frame with a specific timestamp (for testing).
+    ///
+    /// Production code should use `begin_frame()` which calls `Instant::now()` internally.
+    /// This method is provided for deterministic testing only.
+    pub fn begin_frame_at(&mut self, now: Instant) -> FrameTime {
         let dt = now.saturating_duration_since(self.last_frame_time);
         self.last_frame_time = now;
         let prev_index = self.frame_index;
@@ -626,8 +639,6 @@ pub fn run_ui_loop<F>(
     let mut fused_events = Vec::new();
 
     loop {
-        let now = Instant::now();
-
         // 1. Drain all available RawInputEvents, handle resize
         let mut had_input = false;
         loop {
@@ -655,7 +666,9 @@ pub fn run_ui_loop<F>(
         // Note: Animation reason is set by input_fusion.process_frame when momentum is active
 
         // 3. Begin frame timing
-        let frame_time = ticker.begin_frame(now);
+        // RFC-HAL-041: begin_frame() is the ONLY place that calls Instant::now()
+        // All timing below uses frame_time.now exclusively
+        let frame_time = ticker.begin_frame();
 
         // 4. RFC-HAL-046: Run high-frequency scheduler (animations, charts)
         scheduler.run(&frame_time);
@@ -690,7 +703,8 @@ pub fn run_ui_loop<F>(
         app_root.rebuild_active_view(&mut widget_tree);
 
         // 9. Check throttling - just continue, ticker handles pacing
-        if ticker.should_throttle(now) {
+        // RFC-HAL-041: Use frame_time.now, not a separate Instant::now() call
+        if ticker.should_throttle(frame_time.now) {
             continue;
         }
 
@@ -705,7 +719,8 @@ pub fn run_ui_loop<F>(
         );
 
         // 11. Create and publish SceneFrame to swapchain (RFC-HAL-045)
-        let frame = SceneFrame::new(now, frame_id, scene);
+        // RFC-HAL-041: Use frame_time.now for scene timestamp
+        let frame = SceneFrame::new(frame_time.now, frame_id, scene);
         frame_id += 1;
 
         // RFC-HAL-045: Publish to triple-buffer swapchain
@@ -713,7 +728,8 @@ pub fn run_ui_loop<F>(
         scene_swapchain.publish(frame);
 
         // 12. Mark rendered
-        ticker.mark_rendered(now);
+        // RFC-HAL-041: Use frame_time.now consistently
+        ticker.mark_rendered(frame_time.now);
 
         // Brief yield to avoid busy-spinning
         std::thread::yield_now();

@@ -130,8 +130,8 @@ fn main() {
                         WinitWindowEvent::RedrawRequested => {
                             let constraints = Constraints::loose(Size::new(400.0, 300.0));
 
-                            // RFC-HAL-042: Canonical frame timing and input processing
-                            let frame_time = ticker.begin_frame(Instant::now());
+                            // RFC-HAL-041/042: Canonical frame timing (begin_frame calls Instant::now internally)
+                            let frame_time = ticker.begin_frame();
                             input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
                             for fused in fused_events.drain(..) {
                                 log_fused_event(&fused);
