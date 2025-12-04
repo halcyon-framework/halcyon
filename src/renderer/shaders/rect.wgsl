@@ -1,8 +1,8 @@
-// RFC-R-020 Stage 4: Uniform definitions
+// RFC-R-020 Stage 4+10: Uniform definitions
 struct RectGlobals {
-    viewport_size: vec2<f32>,
-    scale_factor: f32,
-    _padding: f32,
+    viewport_size: vec2<f32>,   // physical
+    scale_factor: f32,          // logical→physical
+    rounded_clip_enabled: f32,  // 1.0 = enabled, 0.0 = disabled
 }
 
 struct RoundedClip {
@@ -38,8 +38,14 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    // RFC-R-020 Stage 4+7+9: GPU rounded clip with AA in logical coordinates
+    // RFC-R-020 Stage 4+7+9+10: GPU rounded clip with AA in logical coordinates
     // Stage 9: Uses CPU-precomputed corner zone bounds for optimization
+    // Stage 10: Global toggle for GPU rounded clipping
+
+    // RFC-R-020 Stage 10: Global toggle - when disabled, skip all clipping and AA
+    if (globals.rounded_clip_enabled < 0.5) {
+        return input.color;
+    }
 
     // Skip all clipping if no rounded corners are active
     let has_rounding = rounded_clip.radii_logical.x > 0.0 ||

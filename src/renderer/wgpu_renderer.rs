@@ -85,13 +85,15 @@ struct ClipRectUniform {
 // ============================================================================
 
 /// Uniform buffer for rect pipeline globals.
-/// Must match WGSL: struct RectGlobals { viewport_size: vec2<f32>, scale_factor: f32, _padding: f32 }
+/// Must match WGSL: struct RectGlobals
+/// RFC-R-020 Stage 10: Added rounded_clip_enabled toggle
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct RectGlobalsUniform {
     viewport_size: [f32; 2],
     scale_factor: f32,
-    _padding: f32,
+    /// RFC-R-020 Stage 10: Global toggle for GPU rounded clipping (1.0 = enabled, 0.0 = disabled)
+    rounded_clip_enabled: f32,
 }
 
 /// Rounded clip parameters for rect pipeline.
@@ -212,6 +214,9 @@ pub struct WgpuRenderer {
 
     // Window focus state - skip rendering when unfocused to avoid macOS 1s throttle
     window_focused: bool,
+
+    // RFC-R-020 Stage 10: Global toggle for GPU rounded clipping
+    gpu_rounded_clips_enabled: bool,
 
     // RFC-HAL-029: Glyph atlas and text rendering pipeline
     glyph_atlas: GlyphAtlas,
@@ -498,6 +503,7 @@ impl WgpuRenderer {
             index_capacity: 0,
             last_batches: None,
             window_focused: true,
+            gpu_rounded_clips_enabled: true, // RFC-R-020 Stage 10: Default enabled
             glyph_atlas,
             text_pipeline,
             text_bind_group,
@@ -727,6 +733,16 @@ impl WgpuRenderer {
         }
     }
 
+    /// RFC-R-020 Stage 10: Enable or disable GPU rounded clipping globally.
+    ///
+    /// When disabled, the shader takes a trivial pass-through path and clipping
+    /// degenerates to scissor-only (using existing scissor logic).
+    ///
+    /// Default is `true` (enabled).
+    pub fn set_gpu_rounded_clips_enabled(&mut self, enabled: bool) {
+        self.gpu_rounded_clips_enabled = enabled;
+    }
+
     /// RFC-HAL-040 Stage 6: Centralized surface reconfiguration.
     ///
     /// Uses the current stored surface_config (which must already have correct
@@ -862,11 +878,15 @@ impl WgpuRenderer {
         // This rebuilds pipelines/bind groups if surface format or atlas changed.
         self.validate_pipelines();
 
-        // RFC-R-020 Stage 4: Upload rect globals uniform (viewport + scale)
+        // RFC-R-020 Stage 4+10: Upload rect globals uniform (viewport + scale + rounded clip toggle)
         let rect_globals = RectGlobalsUniform {
             viewport_size: [self.physical_width as f32, self.physical_height as f32],
             scale_factor: self.scale_factor,
-            _padding: 0.0,
+            rounded_clip_enabled: if self.gpu_rounded_clips_enabled {
+                1.0
+            } else {
+                0.0
+            },
         };
         self.queue.write_buffer(
             &self.rect_globals_buffer,
