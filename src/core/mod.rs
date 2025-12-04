@@ -9,6 +9,7 @@ pub mod layout;
 pub mod paragraph;
 pub mod scene;
 pub mod scheduler;
+pub mod scroll_container;
 pub mod text_engine;
 pub mod text_linebreaker;
 pub mod text_shaper;

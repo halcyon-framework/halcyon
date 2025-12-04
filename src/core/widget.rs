@@ -1,6 +1,7 @@
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::Constraints;
 use crate::core::scene::SceneBuilder;
+use crate::core::scroll_container::ScrollContainer;
 use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
 use crate::core::widget_tree::WidgetTree;
@@ -361,6 +362,18 @@ pub trait Widget {
     /// Traversal applies these when descending into children
     /// RFC-HAL-024: Scroll offsets applied ONLY by traversal, never in layout
     fn scroll_offset(&self) -> Option<(f32, f32)> {
+        None
+    }
+
+    /// RFC-HAL-086 Stage 1: Return reference to scroll container if this widget is scrollable
+    /// Used by compute_absolute_paint_rects() to get scroll offset from unified container
+    fn scroll_container(&self) -> Option<&ScrollContainer> {
+        None
+    }
+
+    /// RFC-HAL-086 Stage 1: Return mutable reference to scroll container
+    /// Used for programmatic scroll offset manipulation
+    fn scroll_container_mut(&mut self) -> Option<&mut ScrollContainer> {
         None
     }
 

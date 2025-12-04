@@ -1,8 +1,10 @@
 // RFC-HAL-011: ScrollArea (Scrolling Container)
+// RFC-HAL-086 Stage 1: Uses unified ScrollContainer model
 
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::Constraints;
 use crate::core::scene::Color;
+use crate::core::scroll_container::ScrollContainer;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
@@ -10,19 +12,16 @@ use crate::utils::math::{RectF, Size};
 use std::cell::Cell;
 
 /// Scrolling container for large content
+///
+/// RFC-HAL-086 Stage 1: Internal scroll state is now managed via `ScrollContainer`.
 pub struct ScrollArea {
     id: WidgetId,
     pub content: NodeId,
-    pub scroll_x: f32,
-    pub scroll_y: f32,
-    pub max_scroll_x: f32,
-    pub max_scroll_y: f32,
+    /// RFC-HAL-086: Unified scroll container holding content_size, viewport_size, scroll_offset
+    scroll: ScrollContainer,
     pub show_scrollbars: bool,
     // Configured viewport size (if set, enforces fixed viewport)
     configured_viewport: Option<Size>,
-    // Actual viewport and content sizes after layout
-    viewport_size: Size,
-    content_size: Size,
     // Smooth scrolling: interpolated values for rendering (Cell for interior mutability in paint)
     smooth_scroll_x: Cell<f32>,
     smooth_scroll_y: Cell<f32>,
@@ -33,14 +32,9 @@ impl ScrollArea {
         Self {
             id: WidgetId::new(),
             content,
-            scroll_x: 0.0,
-            scroll_y: 0.0,
-            max_scroll_x: 0.0,
-            max_scroll_y: 0.0,
+            scroll: ScrollContainer::new(),
             show_scrollbars: true,
             configured_viewport: None,
-            viewport_size: Size::zero(),
-            content_size: Size::zero(),
             smooth_scroll_x: Cell::new(0.0),
             smooth_scroll_y: Cell::new(0.0),
         }
@@ -72,7 +66,7 @@ impl Widget for ScrollArea {
         // 3. Compute max_scroll = content_size - viewport_size
         // 4. Return viewport size (NOT content size)
 
-        self.viewport_size = if let Some(config) = self.configured_viewport {
+        let viewport_size = if let Some(config) = self.configured_viewport {
             Size::new(
                 config.width.min(constraints.max_width),
                 config.height.min(constraints.max_height),
@@ -80,13 +74,13 @@ impl Widget for ScrollArea {
         } else {
             Size::new(constraints.max_width, constraints.max_height)
         };
+        self.scroll.set_viewport_size(viewport_size);
 
         // Content gets infinite vertical space to determine its natural size
         // Width is constrained to viewport width so horizontal scrolling works correctly
-        let content_constraints =
-            Constraints::new(0.0, self.viewport_size.width, 0.0, f32::INFINITY);
+        let content_constraints = Constraints::new(0.0, viewport_size.width, 0.0, f32::INFINITY);
 
-        self.content_size = if let Some((mut content_widget, content_children, _rect)) =
+        let content_size = if let Some((mut content_widget, content_children, _rect)) =
             cx.tree.take_widget(self.content)
         {
             let size = content_widget.layout(cx, content_constraints, &content_children);
@@ -101,31 +95,29 @@ impl Widget for ScrollArea {
         } else {
             Size::zero()
         };
+        self.scroll.set_content_size(content_size);
 
-        // Compute max scroll offsets
-        self.max_scroll_x = (self.content_size.width - self.viewport_size.width).max(0.0);
-        self.max_scroll_y = (self.content_size.height - self.viewport_size.height).max(0.0);
-
-        // Clamp current scroll to valid range
-        self.scroll_x = self.scroll_x.clamp(0.0, self.max_scroll_x);
-        self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll_y);
+        // RFC-HAL-086: set_scroll_offset clamps to [0, max_scroll] automatically
+        self.scroll.set_scroll_offset(self.scroll.scroll_offset);
 
         // Initialize smooth scroll to match target (no easing on first frame)
-        self.smooth_scroll_x.set(self.scroll_x);
-        self.smooth_scroll_y.set(self.scroll_y);
+        let (scroll_x, scroll_y) = self.scroll.scroll_offset;
+        self.smooth_scroll_x.set(scroll_x);
+        self.smooth_scroll_y.set(scroll_y);
 
-        self.viewport_size
+        viewport_size
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
         // Smooth scrolling: ease toward target scroll position
         let k = 0.25; // smoothing factor
+        let (scroll_x, scroll_y) = self.scroll.scroll_offset;
         let smooth_x = self.smooth_scroll_x.get();
         let smooth_y = self.smooth_scroll_y.get();
         self.smooth_scroll_x
-            .set(smooth_x + (self.scroll_x - smooth_x) * k);
+            .set(smooth_x + (scroll_x - smooth_x) * k);
         self.smooth_scroll_y
-            .set(smooth_y + (self.scroll_y - smooth_y) * k);
+            .set(smooth_y + (scroll_y - smooth_y) * k);
 
         // RFC-HAL-011 Section 3.9: ScrollArea paints nothing in main paint pass
         // SPEC Section 5: ScrollArea must NOT perform its own clipping
@@ -154,14 +146,17 @@ impl Widget for ScrollArea {
 
                     println!("SCROLL EVENT: dx={} dy={}", delta_x, delta_y);
 
-                    // RFC-HAL-011: Modify scroll offsets and clamp to [0, max_scroll]
+                    // RFC-HAL-086: Update scroll offset via ScrollContainer
                     // Classic scroll: negate delta (wheel down = content up)
-                    self.scroll_x = (self.scroll_x - delta_x).clamp(0.0, self.max_scroll_x);
-                    self.scroll_y = (self.scroll_y - delta_y).clamp(0.0, self.max_scroll_y);
+                    let (cur_x, cur_y) = self.scroll.scroll_offset;
+                    self.scroll
+                        .set_scroll_offset((cur_x - delta_x, cur_y - delta_y));
 
+                    let (new_x, new_y) = self.scroll.scroll_offset;
+                    let (_, max_y) = self.scroll.max_scroll();
                     println!(
                         "SCROLL OFFSET: scroll_x={} scroll_y={} max_y={}",
-                        self.scroll_x, self.scroll_y, self.max_scroll_y
+                        new_x, new_y, max_y
                     );
 
                     true
@@ -191,8 +186,8 @@ impl Widget for ScrollArea {
         Some(RectF::new(
             0.0,
             0.0,
-            self.viewport_size.width,
-            self.viewport_size.height,
+            self.scroll.viewport_size.width,
+            self.scroll.viewport_size.height,
         ))
     }
 
@@ -207,6 +202,16 @@ impl Widget for ScrollArea {
         Some((self.smooth_scroll_x.get(), self.smooth_scroll_y.get()))
     }
 
+    /// RFC-HAL-086 Stage 1: Expose scroll container for unified access
+    fn scroll_container(&self) -> Option<&ScrollContainer> {
+        Some(&self.scroll)
+    }
+
+    /// RFC-HAL-086 Stage 1: Expose mutable scroll container
+    fn scroll_container_mut(&mut self) -> Option<&mut ScrollContainer> {
+        Some(&mut self.scroll)
+    }
+
     fn wants_scroll(&self) -> bool {
         true
     }
@@ -218,12 +223,16 @@ impl ScrollArea {
         let scrollbar_width = 8.0;
         let scrollbar_color = Color::from_hex(0x606060);
 
+        let (scroll_x, scroll_y) = self.scroll.scroll_offset;
+        let (max_scroll_x, max_scroll_y) = self.scroll.max_scroll();
+        let viewport_size = self.scroll.viewport_size;
+        let content_size = self.scroll.content_size;
+
         // Vertical scrollbar
-        if self.max_scroll_y > 0.0 {
+        if max_scroll_y > 0.0 {
             let scrollbar_height =
-                (self.viewport_size.height / self.content_size.height) * self.viewport_size.height;
-            let scrollbar_y = (self.scroll_y / self.max_scroll_y)
-                * (self.viewport_size.height - scrollbar_height);
+                (viewport_size.height / content_size.height) * viewport_size.height;
+            let scrollbar_y = (scroll_y / max_scroll_y) * (viewport_size.height - scrollbar_height);
 
             let scrollbar_rect = RectF::new(
                 rect.x + rect.width - scrollbar_width,
@@ -237,11 +246,10 @@ impl ScrollArea {
         }
 
         // Horizontal scrollbar
-        if self.max_scroll_x > 0.0 {
+        if max_scroll_x > 0.0 {
             let scrollbar_width_h =
-                (self.viewport_size.width / self.content_size.width) * self.viewport_size.width;
-            let scrollbar_x = (self.scroll_x / self.max_scroll_x)
-                * (self.viewport_size.width - scrollbar_width_h);
+                (viewport_size.width / content_size.width) * viewport_size.width;
+            let scrollbar_x = (scroll_x / max_scroll_x) * (viewport_size.width - scrollbar_width_h);
 
             let scrollbar_rect = RectF::new(
                 rect.x + scrollbar_x,
