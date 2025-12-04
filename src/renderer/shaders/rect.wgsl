@@ -8,6 +8,11 @@ struct RectGlobals {
 struct RoundedClip {
     rect_logical: vec4<f32>,   // x, y, w, h (logical)
     radii_logical: vec4<f32>,  // tl, tr, bl, br (logical)
+    // RFC-R-020 Stage 9: CPU-precomputed corner zone bounds
+    inner_min: vec2<f32>,      // safe zone start (local coords)
+    inner_max: vec2<f32>,      // safe zone end (local coords)
+    outer_min: vec2<f32>,      // AA-expanded rect start (local coords)
+    outer_max: vec2<f32>,      // AA-expanded rect end (local coords)
 }
 
 @group(0) @binding(0) var<uniform> globals: RectGlobals;
@@ -33,7 +38,9 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    // RFC-R-020 Stage 4+7: GPU rounded clip with AA in logical coordinates
+    // RFC-R-020 Stage 4+7+9: GPU rounded clip with AA in logical coordinates
+    // Stage 9: Uses CPU-precomputed corner zone bounds for optimization
+
     // Skip all clipping if no rounded corners are active
     let has_rounding = rounded_clip.radii_logical.x > 0.0 ||
                        rounded_clip.radii_logical.y > 0.0 ||
@@ -53,10 +60,16 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let local = frag_logical - rounded_clip.rect_logical.xy;
     let rect_size = rounded_clip.rect_logical.zw;
 
-    // AABB reject (hard discard beyond AA band)
-    if (local.x < -aa || local.y < -aa ||
-        local.x > rect_size.x + aa || local.y > rect_size.y + aa) {
+    // RFC-R-020 Stage 9: AABB reject using precomputed outer bounds
+    if (local.x < rounded_clip.outer_min.x || local.y < rounded_clip.outer_min.y ||
+        local.x > rounded_clip.outer_max.x || local.y > rounded_clip.outer_max.y) {
         discard;
+    }
+
+    // RFC-R-020 Stage 9: Early accept for inner safe zone (no corner testing needed)
+    if (local.x >= rounded_clip.inner_min.x && local.x <= rounded_clip.inner_max.x &&
+        local.y >= rounded_clip.inner_min.y && local.y <= rounded_clip.inner_max.y) {
+        return input.color;
     }
 
     // Start with full coverage

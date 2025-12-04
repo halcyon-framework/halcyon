@@ -95,7 +95,8 @@ struct RectGlobalsUniform {
 }
 
 /// Rounded clip parameters for rect pipeline.
-/// Must match WGSL: struct RoundedClip { rect_logical: vec4<f32>, radii_logical: vec4<f32> }
+/// Must match WGSL: struct RoundedClip
+/// RFC-R-020 Stage 9: Added precomputed corner zone bounds for GPU optimization
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct RoundedClipUniform {
@@ -103,6 +104,49 @@ struct RoundedClipUniform {
     rect_logical: [f32; 4],
     /// Corner radii in logical coordinates: [tl, tr, bl, br]
     radii_logical: [f32; 4],
+    /// RFC-R-020 Stage 9: Precomputed inner safe zone start (local coords)
+    /// inner_min.x = max(tl, bl), inner_min.y = max(tl, tr)
+    inner_min: [f32; 2],
+    /// RFC-R-020 Stage 9: Precomputed inner safe zone end (local coords)
+    /// inner_max.x = width - max(tr, br), inner_max.y = height - max(bl, br)
+    inner_max: [f32; 2],
+    /// RFC-R-020 Stage 9: Precomputed outer bounds start (local coords, AA-expanded)
+    /// outer_min = [-aa, -aa] where aa = 1.0
+    outer_min: [f32; 2],
+    /// RFC-R-020 Stage 9: Precomputed outer bounds end (local coords, AA-expanded)
+    /// outer_max = [width + aa, height + aa] where aa = 1.0
+    outer_max: [f32; 2],
+}
+
+impl RoundedClipUniform {
+    /// RFC-R-020 Stage 9: Construct uniform with CPU-precomputed corner zone bounds
+    ///
+    /// # Arguments
+    /// * `rect_logical` - [x, y, width, height] in logical coordinates
+    /// * `radii_logical` - [tl, tr, bl, br] corner radii in logical coordinates
+    fn new(rect_logical: [f32; 4], radii_logical: [f32; 4]) -> Self {
+        const AA: f32 = 1.0; // Hardcoded AA band width (matches WGSL)
+
+        let [_x, _y, width, height] = rect_logical;
+        let [tl, tr, bl, br] = radii_logical;
+
+        // Inner safe zone (where no corner testing needed)
+        let inner_min = [tl.max(bl), tl.max(tr)];
+        let inner_max = [width - tr.max(br), height - bl.max(br)];
+
+        // Outer bounds (AA-expanded rect for early reject)
+        let outer_min = [-AA, -AA];
+        let outer_max = [width + AA, height + AA];
+
+        Self {
+            rect_logical,
+            radii_logical,
+            inner_min,
+            inner_max,
+            outer_min,
+            outer_max,
+        }
+    }
 }
 
 // ============================================================================
@@ -955,10 +999,8 @@ impl WgpuRenderer {
                         )
                     };
 
-                    let rounded_clip_uniform = RoundedClipUniform {
-                        rect_logical,
-                        radii_logical,
-                    };
+                    // RFC-R-020 Stage 9: Use constructor for CPU precomputation
+                    let rounded_clip_uniform = RoundedClipUniform::new(rect_logical, radii_logical);
                     self.queue.write_buffer(
                         &self.rounded_clip_buffer,
                         0,
@@ -1097,10 +1139,8 @@ impl WgpuRenderer {
                         )
                     };
 
-                    let rounded_clip_uniform = RoundedClipUniform {
-                        rect_logical,
-                        radii_logical,
-                    };
+                    // RFC-R-020 Stage 9: Use constructor for CPU precomputation
+                    let rounded_clip_uniform = RoundedClipUniform::new(rect_logical, radii_logical);
                     self.queue.write_buffer(
                         &self.rounded_clip_buffer,
                         0,
