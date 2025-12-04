@@ -48,11 +48,17 @@ However, a pragmatic `ScrollContainer` model provides working scroll functionali
   - `ScrollArea::layout()` reports scroll info via `LayoutResult::scroll()`
   - `compute_absolute_positions()` applies scroll offset to shift children
   - Children of scroll containers have `absolute_xy` shifted by visual scroll offset
+- **Stage 6**: Scroll viewport clipping
+  - `ScrollArea.clip_bounds()` returns viewport rect for clipping
+  - `paint_node()` wraps scroll container children in `ClipNode` via `begin_clip()`
+  - `Batcher.flatten_node()` processes `ClipNode` with `push_clip()`/`pop_clip()`
+  - Primitives inside scroll containers capture `ClipState` at insertion time
+  - Renderer applies scissor rect via `clip_rect_to_scissor()` during batch rendering
+  - Content outside viewport is clipped at GPU level via scissor test
 
 ### Not Yet Implemented
 
 - Full `ScrollModel` with velocity and physics
-- `ScrollNode` in SceneGraph
 - Nested scroll resolution
 - Declarative overflow styles
 - Scrollbar model separate from view

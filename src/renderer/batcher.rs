@@ -1018,6 +1018,23 @@ impl Batcher {
                 self.add_image(image_node.rect, image_node.texture_id, image_node.z_index);
             }
             SceneNode::Clip(clip_node) => {
+                // RFC-HAL-086 Stage 6: Debug logging for clip processing (debug builds only)
+                #[cfg(debug_assertions)]
+                {
+                    use std::sync::atomic::{AtomicU64, Ordering};
+                    static BATCHER_CLIP_LOG: AtomicU64 = AtomicU64::new(0);
+                    let count = BATCHER_CLIP_LOG.fetch_add(1, Ordering::Relaxed) + 1;
+                    if count <= 5 {
+                        eprintln!(
+                            "[HAL086-Stage6] Batcher ClipNode: rect = ({:.1}, {:.1}, {:.1}, {:.1}), children = {}",
+                            clip_node.rect.x,
+                            clip_node.rect.y,
+                            clip_node.rect.width,
+                            clip_node.rect.height,
+                            clip_node.children.len()
+                        );
+                    }
+                }
                 // RFC-R-020 Stage 3: Pass rounded corners to push_clip
                 self.push_clip(clip_node.rect, clip_node.rounded);
                 for child in &clip_node.children {

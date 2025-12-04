@@ -169,8 +169,9 @@ impl Widget for ScrollArea {
     }
 
     fn clip_bounds(&self) -> Option<RectF> {
-        // Return viewport bounds relative to self (0, 0, width, height)
-        // Paint traversal will convert to absolute and apply clipping
+        // RFC-HAL-086 Stage 6: Return viewport bounds relative to self (0, 0, width, height)
+        // paint_node() converts to absolute coordinates and wraps children in ClipNode.
+        // Batcher captures clip state, renderer applies scissor for GPU clipping.
         Some(RectF::new(
             0.0,
             0.0,

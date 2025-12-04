@@ -1267,6 +1267,20 @@ impl WgpuRenderer {
                         Some(&batch.clip_state.rect)
                     };
                     let (sx, sy, sw, sh) = self.clip_rect_to_scissor(clip_ref);
+                    // RFC-HAL-086 Stage 6: Debug logging for scissor application (debug builds only)
+                    #[cfg(debug_assertions)]
+                    if clip_ref.is_some() {
+                        use std::sync::atomic::{AtomicU64, Ordering};
+                        static SCISSOR_LOG: AtomicU64 = AtomicU64::new(0);
+                        let count = SCISSOR_LOG.fetch_add(1, Ordering::Relaxed) + 1;
+                        if count <= 5 {
+                            let r = clip_ref.unwrap();
+                            eprintln!(
+                                "[HAL086-Stage6] Scissor applied: logical=({:.1},{:.1},{:.1},{:.1}) -> physical=({},{},{},{})",
+                                r.x, r.y, r.width, r.height, sx, sy, sw, sh
+                            );
+                        }
+                    }
                     render_pass.set_scissor_rect(sx, sy, sw, sh);
 
                     let start = batch.index_range.start;
