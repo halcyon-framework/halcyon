@@ -496,7 +496,7 @@ impl EventRouter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::layout::Constraints;
+    use crate::core::layout::{Constraints, LayoutResult};
     use crate::core::widget::{LayoutContext, PaintContext, Widget};
     use crate::core::widget_tree::{NodeId, WidgetTree};
     use crate::utils::id::WidgetId;
@@ -525,8 +525,9 @@ mod tests {
             _cx: &mut LayoutContext,
             _constraints: Constraints,
             _children: &[NodeId],
-        ) -> Size {
-            Size::new(100.0, 50.0)
+        ) -> LayoutResult {
+            // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+            LayoutResult::fit(Size::new(100.0, 50.0))
         }
 
         fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}

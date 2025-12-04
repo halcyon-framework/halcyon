@@ -2,7 +2,7 @@
 
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{
-    Borders, Constraints, Margins, Padding, compute_box_model, shrink_constraints,
+    Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints,
 };
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
@@ -59,7 +59,7 @@ impl Widget for Button {
         cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
-    ) -> Size {
+    ) -> LayoutResult {
         // RFC-HAL-010: Use canonical box model
         let child_constraints =
             shrink_constraints(constraints, Margins::zero(), Borders::none(), self.padding);
@@ -67,7 +67,9 @@ impl Widget for Button {
         let child_size = if let Some((mut child_widget, child_children, _)) =
             cx.tree.take_widget(self.child)
         {
-            let size = child_widget.layout(cx, child_constraints, &child_children);
+            // RFC-HAL-086 Stage 2: Extract size from LayoutResult
+            let result = child_widget.layout(cx, child_constraints, &child_children);
+            let size = result.size;
 
             // Disable child Label painting - Button handles text rendering with centering
             child_widget.set_paint_disabled(true);
@@ -91,7 +93,8 @@ impl Widget for Button {
         let box_model =
             compute_box_model(child_size, Margins::zero(), Borders::none(), self.padding);
         self.bounds = box_model.size;
-        box_model.size
+        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        LayoutResult::fit(box_model.size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

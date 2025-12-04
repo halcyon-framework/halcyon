@@ -1,7 +1,7 @@
 // RFC-HAL-011: Spacer (Empty Flexible Element)
 
 use crate::core::event::{Event, EventPhase};
-use crate::core::layout::Constraints;
+use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
@@ -40,7 +40,7 @@ impl Widget for Spacer {
         _cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
-    ) -> Size {
+    ) -> LayoutResult {
         // RFC-HAL-011 Section 3.7: Return min size; parent Row/Column distributes extra space
         // For now, return min size clamped to constraints
         let width = self.min.clamp(constraints.min_width, constraints.max_width);
@@ -48,7 +48,8 @@ impl Widget for Spacer {
             .min
             .clamp(constraints.min_height, constraints.max_height);
 
-        Size::new(width, height)
+        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        LayoutResult::fit(Size::new(width, height))
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {

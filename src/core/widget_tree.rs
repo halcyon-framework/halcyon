@@ -2,7 +2,7 @@ use crate::core::event::HitTestResult;
 use crate::core::hit_test::{
     HIT_TEST_ACCEL_THRESHOLD, HIT_TEST_CELL_HEIGHT, HIT_TEST_CELL_WIDTH, HitTestGrid,
 };
-use crate::core::layout::{Constraints, FlexParams};
+use crate::core::layout::{Constraints, FlexParams, LayoutResult};
 use crate::core::widget::{Widget, WidgetContentKey};
 use crate::utils::id::WidgetId;
 use crate::utils::math::{Point, RectF, Size};
@@ -1019,8 +1019,9 @@ impl Widget for DummyWidget {
         _cx: &mut LayoutContext,
         _constraints: Constraints,
         _children: &[NodeId],
-    ) -> Size {
-        Size::zero()
+    ) -> LayoutResult {
+        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        LayoutResult::zero()
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
@@ -1057,8 +1058,9 @@ mod tests {
             _cx: &mut LayoutContext,
             _constraints: Constraints,
             _children: &[NodeId],
-        ) -> Size {
-            Size::new(100.0, 50.0)
+        ) -> LayoutResult {
+            // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+            LayoutResult::fit(Size::new(100.0, 50.0))
         }
 
         fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}

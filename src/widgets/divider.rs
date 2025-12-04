@@ -1,7 +1,7 @@
 // RFC-HAL-011: Divider (Thin Line)
 
 use crate::core::event::{Event, EventPhase};
-use crate::core::layout::Constraints;
+use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
@@ -53,9 +53,9 @@ impl Widget for Divider {
         _cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
-    ) -> Size {
+    ) -> LayoutResult {
         // RFC-HAL-011 Section 3.8: Layout based on orientation
-        match self.orientation {
+        let size = match self.orientation {
             Orientation::Horizontal => {
                 // height = thickness, width = max constraint
                 Size::new(
@@ -72,7 +72,9 @@ impl Widget for Divider {
                     constraints.max_height,
                 )
             }
-        }
+        };
+        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        LayoutResult::fit(size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

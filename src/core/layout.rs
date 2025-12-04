@@ -1,6 +1,66 @@
 use crate::core::scene::Color;
 use crate::utils::math::Size;
 
+// ============================================================================
+// RFC-HAL-086 Stage 2: Viewport-Aware Layout Protocol
+// ============================================================================
+
+/// Result of widget layout computation.
+///
+/// RFC-HAL-086 Stage 2: Extends layout protocol to report both the rendered
+/// viewport size and the natural content size (which may overflow).
+///
+/// - `size`: The final rendered size of this widget (respects constraints)
+/// - `content_size`: The natural/unconstrained content size (may exceed `size`)
+///
+/// For non-scrollable widgets, `content_size == size`.
+/// For scrollable widgets, `content_size` may exceed `size`, enabling scroll bounds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LayoutResult {
+    /// Final rendered size of the widget (constrained to parent bounds)
+    pub size: Size,
+    /// Natural content size (may overflow the rendered size)
+    pub content_size: Size,
+}
+
+impl LayoutResult {
+    /// Create a new LayoutResult with explicit size and content_size.
+    pub const fn new(size: Size, content_size: Size) -> Self {
+        Self { size, content_size }
+    }
+
+    /// Create a LayoutResult where content fits exactly (no overflow).
+    /// Used by most non-scrollable widgets.
+    pub const fn fit(size: Size) -> Self {
+        Self {
+            size,
+            content_size: size,
+        }
+    }
+
+    /// Create a zero-sized LayoutResult.
+    pub const fn zero() -> Self {
+        Self {
+            size: Size::zero(),
+            content_size: Size::zero(),
+        }
+    }
+}
+
+impl Default for LayoutResult {
+    fn default() -> Self {
+        Self::zero()
+    }
+}
+
+impl From<Size> for LayoutResult {
+    /// Convert a Size to LayoutResult with content_size == size.
+    /// Provides backward compatibility for widgets that don't overflow.
+    fn from(size: Size) -> Self {
+        Self::fit(size)
+    }
+}
+
 /// Layout constraints passed down the widget tree
 /// Defines min/max bounds for width and height
 #[derive(Debug, Clone, Copy, PartialEq)]

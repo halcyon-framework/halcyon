@@ -2,7 +2,7 @@
 // RFC-HAL-086 Stage 1: Uses unified ScrollContainer model
 
 use crate::core::event::{Event, EventPhase, PointerEventKind};
-use crate::core::layout::Constraints;
+use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::scene::Color;
 use crate::core::scroll_container::ScrollContainer;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
@@ -59,7 +59,7 @@ impl Widget for ScrollArea {
         cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
-    ) -> Size {
+    ) -> LayoutResult {
         // RFC-HAL-011 Section 3.9:
         // 1. Determine viewport (configured or from constraints)
         // 2. Layout content with constrained width, infinite height
@@ -80,10 +80,12 @@ impl Widget for ScrollArea {
         // Width is constrained to viewport width so horizontal scrolling works correctly
         let content_constraints = Constraints::new(0.0, viewport_size.width, 0.0, f32::INFINITY);
 
+        // RFC-HAL-086 Stage 2: Get content size from child layout result
         let content_size = if let Some((mut content_widget, content_children, _rect)) =
             cx.tree.take_widget(self.content)
         {
-            let size = content_widget.layout(cx, content_constraints, &content_children);
+            let result = content_widget.layout(cx, content_constraints, &content_children);
+            let size = result.size;
 
             // RFC-HAL-024: Content rect at (0,0) relative to ScrollArea
             // Scroll offsets applied by traversal, not layout
@@ -105,7 +107,8 @@ impl Widget for ScrollArea {
         self.smooth_scroll_x.set(scroll_x);
         self.smooth_scroll_y.set(scroll_y);
 
-        viewport_size
+        // RFC-HAL-086 Stage 2: Return LayoutResult with viewport as size, content as content_size
+        LayoutResult::new(viewport_size, content_size)
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {

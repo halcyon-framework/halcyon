@@ -1,7 +1,8 @@
 // RFC-HAL-011: Container Widget
 
 use crate::core::layout::{
-    Borders, Constraints, CornerRadius, Margins, Padding, compute_box_model, shrink_constraints,
+    Borders, Constraints, CornerRadius, LayoutResult, Margins, Padding, compute_box_model,
+    shrink_constraints,
 };
 use crate::core::scene::Color;
 use crate::core::widget::{LayoutContext, PaintContext, Widget};
@@ -60,7 +61,7 @@ impl Widget for Container {
         cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
-    ) -> Size {
+    ) -> LayoutResult {
         // Apply fixed width/height if specified
         let mut effective_constraints = constraints;
         if let Some(width) = self.fixed_width {
@@ -84,7 +85,9 @@ impl Widget for Container {
         let child_size = if let Some((mut child_widget, child_children, _)) =
             cx.tree.take_widget(self.child)
         {
-            let size = child_widget.layout(cx, child_constraints, &child_children);
+            // RFC-HAL-086 Stage 2: Extract size from LayoutResult
+            let result = child_widget.layout(cx, child_constraints, &child_children);
+            let size = result.size;
 
             // RFC-HAL-010: Compute box model and position child
             let box_model = compute_box_model(size, Margins::zero(), Borders::none(), self.padding);
@@ -104,10 +107,12 @@ impl Widget for Container {
         // RFC-HAL-010: Final size from box model, or fixed dimensions if specified
         let box_model =
             compute_box_model(child_size, Margins::zero(), Borders::none(), self.padding);
-        Size::new(
+        let size = Size::new(
             self.fixed_width.unwrap_or(box_model.size.width),
             self.fixed_height.unwrap_or(box_model.size.height),
-        )
+        );
+        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        LayoutResult::fit(size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

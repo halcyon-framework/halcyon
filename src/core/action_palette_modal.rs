@@ -4,7 +4,7 @@
 
 use crate::core::app::{Screen, ScreenContext, ScreenFrameContext};
 use crate::core::event::{FusedInputEvent, KeyCode};
-use crate::core::layout::Constraints;
+use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
@@ -37,9 +37,10 @@ impl Widget for DimLayerWidget {
         _cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
-    ) -> Size {
+    ) -> LayoutResult {
         // Fill available space (entire window)
-        Size::new(constraints.max_width, constraints.max_height)
+        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        LayoutResult::fit(Size::new(constraints.max_width, constraints.max_height))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

@@ -4,7 +4,7 @@
 // ScreenHost itself does not know about AppRoot or screens - it's just a conduit
 // where AppRoot rebuilds the active view subtree each frame.
 
-use crate::core::layout::Constraints;
+use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::widget::{LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
@@ -47,7 +47,7 @@ impl Widget for ScreenHost {
         cx: &mut LayoutContext,
         constraints: Constraints,
         children: &[NodeId],
-    ) -> Size {
+    ) -> LayoutResult {
         // ScreenHost fills available space
         let size = Size::new(constraints.max_width, constraints.max_height);
 
@@ -61,7 +61,8 @@ impl Widget for ScreenHost {
             );
         }
 
-        size
+        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        LayoutResult::fit(size)
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {

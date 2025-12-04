@@ -3,7 +3,7 @@
 // ============================================================================
 
 use crate::core::event::{Event, EventPhase};
-use crate::core::layout::Constraints;
+use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
@@ -202,12 +202,13 @@ impl Widget for ActionPalette {
         _cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
-    ) -> Size {
+    ) -> LayoutResult {
         // Fixed size for now: 600x400
         // Clamp to constraints if needed
         let width = 600.0_f32.clamp(constraints.min_width, constraints.max_width);
         let height = 400.0_f32.clamp(constraints.min_height, constraints.max_height);
-        Size::new(width, height)
+        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        LayoutResult::fit(Size::new(width, height))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

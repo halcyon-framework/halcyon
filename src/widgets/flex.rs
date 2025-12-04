@@ -1,8 +1,8 @@
 // Flex layout widgets (FlexRow / FlexColumn)
 
 use crate::core::layout::{
-    Alignment, Axis, Borders, Constraints, EdgeInsets, FlexWrap, Justification, Margins,
-    compute_box_model, shrink_constraints,
+    Alignment, Axis, Borders, Constraints, EdgeInsets, FlexWrap, Justification, LayoutResult,
+    Margins, compute_box_model, shrink_constraints,
 };
 use crate::core::scene::Color;
 use crate::core::widget::{LayoutContext, PaintContext, Widget};
@@ -730,11 +730,13 @@ impl Widget for Flex {
         cx: &mut LayoutContext,
         constraints: Constraints,
         children: &[NodeId],
-    ) -> Size {
-        match self.wrap {
+    ) -> LayoutResult {
+        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        let size = match self.wrap {
             FlexWrap::NoWrap => self.layout_no_wrap(cx, constraints, children),
             FlexWrap::Wrap => self.layout_wrap(cx, constraints, children),
-        }
+        };
+        LayoutResult::fit(size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

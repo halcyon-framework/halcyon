@@ -3,7 +3,7 @@
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
 use halcyon::core::event::*;
 use halcyon::core::event_router::EventRouter;
-use halcyon::core::layout::Constraints;
+use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use halcyon::core::widget_tree::WidgetTree;
 use halcyon::utils::id::WidgetId;
@@ -45,8 +45,9 @@ impl Widget for TestWidget {
         _cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[halcyon::core::widget_tree::NodeId],
-    ) -> Size {
-        Size::new(constraints.max_width, constraints.max_height)
+    ) -> LayoutResult {
+        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        LayoutResult::fit(Size::new(constraints.max_width, constraints.max_height))
     }
 
     fn paint(

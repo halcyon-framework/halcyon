@@ -1,6 +1,6 @@
 // Legend Widget - Fieldset-style group box with inline caption
 
-use crate::core::layout::{Constraints, Padding};
+use crate::core::layout::{Constraints, LayoutResult, Padding};
 use crate::core::scene::Color;
 use crate::core::widget::{LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
@@ -80,7 +80,7 @@ impl Widget for Legend {
         cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
-    ) -> Size {
+    ) -> LayoutResult {
         // 1. Measure label text (85% of configured size)
         let label_font_size = self.label_size * 0.85;
         let metrics = cx.text_engine.metrics(&self.label, label_font_size);
@@ -107,8 +107,10 @@ impl Widget for Legend {
         );
 
         // 5. Layout content
+        // RFC-HAL-086 Stage 2: Extract size from LayoutResult
         if let Some((mut content_widget, content_children, _)) = cx.tree.take_widget(self.content) {
-            let size = content_widget.layout(cx, inner_constraints, &content_children);
+            let result = content_widget.layout(cx, inner_constraints, &content_children);
+            let size = result.size;
 
             // 6. Position content
             let content_rect = RectF::new(self.padding.left, content_y, size.width, size.height);
@@ -132,7 +134,9 @@ impl Widget for Legend {
         let width = content_width + self.padding.left + self.padding.right;
         let height = content_bottom + self.padding.bottom;
 
-        constraints.constrain(Size::new(width, height))
+        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        let size = constraints.constrain(Size::new(width, height));
+        LayoutResult::fit(size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

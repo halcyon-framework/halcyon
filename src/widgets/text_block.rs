@@ -2,7 +2,7 @@
 // Migrated from legacy LineBreaker to ParagraphLayoutEngine
 
 use crate::core::event::{Event, EventPhase};
-use crate::core::layout::Constraints;
+use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::paragraph::{LayoutParams, Line, Paragraph, ParagraphLayoutEngine, TextAlign};
 use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
@@ -134,7 +134,7 @@ impl Widget for TextBlock {
         cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
-    ) -> Size {
+    ) -> LayoutResult {
         let max_width = constraints.max_width;
 
         // Detect cache invalidation: width changed OR cache empty
@@ -181,7 +181,8 @@ impl Widget for TextBlock {
             self.cached_size = Size::new(max_width, total_height);
         }
 
-        self.cached_size
+        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        LayoutResult::fit(self.cached_size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

@@ -304,8 +304,9 @@ fn layout_node(
     // Create context with mutable tree reference
     let mut cx = LayoutContext::new(tree, text_engine, theme);
 
-    // Call layout with children slice
-    let size = widget.layout(&mut cx, constraints, &children);
+    // RFC-HAL-086 Stage 2: Call layout with children slice, extract size from LayoutResult
+    let result = widget.layout(&mut cx, constraints, &children);
+    let size = result.size;
 
     // Update rect with new size (relative to parent)
     let new_rect = RectF::new(rect.x, rect.y, size.width, size.height);

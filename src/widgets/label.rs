@@ -1,7 +1,7 @@
 // RFC-HAL-011: Label (Text Display)
 
 use crate::core::event::{Event, EventPhase};
-use crate::core::layout::Constraints;
+use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
@@ -45,7 +45,7 @@ impl Widget for Label {
         cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
-    ) -> Size {
+    ) -> LayoutResult {
         // RFC-HAL-011 Section 3.5: Use LayoutContext text metrics to measure text
         let (width, _) = cx.text_engine.measure(&self.text, self.size);
 
@@ -57,7 +57,8 @@ impl Widget for Label {
         let final_width = width.clamp(constraints.min_width, constraints.max_width);
         let final_height = height.clamp(constraints.min_height, constraints.max_height);
 
-        Size::new(final_width, final_height)
+        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        LayoutResult::fit(Size::new(final_width, final_height))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

@@ -3,12 +3,12 @@
 // FlowGrid provides a simple API for creating responsive grids where items
 // automatically wrap to new rows as the container width changes.
 
-use crate::core::layout::{Alignment, FlexParams};
+use crate::core::layout::{Alignment, FlexParams, LayoutResult};
 use crate::core::scene::Color;
 use crate::core::widget::{LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
-use crate::utils::math::{RectF, Size};
+use crate::utils::math::RectF;
 use crate::widgets::flex::Flex;
 
 /// A responsive grid that wraps items into rows
@@ -77,14 +77,14 @@ impl Widget for FlowGrid {
         cx: &mut LayoutContext,
         constraints: crate::core::layout::Constraints,
         children: &[NodeId],
-    ) -> Size {
+    ) -> LayoutResult {
         // Configure each child with flow grid flex params
         let params = self.item_flex_params();
         for &child_id in children {
             cx.tree.set_flex(child_id, params);
         }
 
-        // Delegate to internal Flex
+        // RFC-HAL-086 Stage 2: Delegate to internal Flex (returns LayoutResult)
         self.flex.layout(cx, constraints, children)
     }
 

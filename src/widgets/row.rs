@@ -1,7 +1,7 @@
 // RFC-HAL-011: Row (Horizontal Flex Layout)
 
 use crate::core::event::{Event, EventPhase};
-use crate::core::layout::Constraints;
+use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
@@ -49,9 +49,10 @@ impl Widget for Row {
         cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
-    ) -> Size {
+    ) -> LayoutResult {
         if self.children.is_empty() {
-            return Size::zero();
+            // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+            return LayoutResult::zero();
         }
 
         // RFC-HAL-011 Section 3.2: Query each child's intrinsic width with loose constraints
@@ -110,7 +111,8 @@ impl Widget for Row {
             x_offset += child_size.width + self.spacing;
         }
 
-        Size::new(final_width, final_height)
+        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        LayoutResult::fit(Size::new(final_width, final_height))
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {

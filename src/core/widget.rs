@@ -1,5 +1,5 @@
 use crate::core::event::{Event, EventPhase};
-use crate::core::layout::Constraints;
+use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::scene::SceneBuilder;
 use crate::core::scroll_container::ScrollContainer;
 use crate::core::text_engine::TextEngine;
@@ -36,6 +36,7 @@ impl<'a> LayoutContext<'a> {
     /// Layout a child widget with given constraints
     /// Returns the size the child wants to be
     /// RFC-HAL-026: Honors dirty flags - skips re-layout if child is clean and constraints unchanged
+    /// RFC-HAL-086 Stage 2: Internally uses LayoutResult, returns .size for compatibility
     pub fn layout_child(
         &mut self,
         child_id: crate::core::widget_tree::NodeId,
@@ -58,8 +59,9 @@ impl<'a> LayoutContext<'a> {
             None => return Size::zero(),
         };
 
-        // Call layout on child
-        let size = widget.layout(self, constraints, &children);
+        // RFC-HAL-086 Stage 2: Call layout on child, returns LayoutResult
+        let result = widget.layout(self, constraints, &children);
+        let size = result.size;
 
         // Restore widget with placeholder rect (Flex will set final rect)
         let new_rect = RectF::new(rect.x, rect.y, size.width, size.height);
@@ -84,6 +86,7 @@ impl<'a> LayoutContext<'a> {
     /// Used for two-pass layout: pass 1 measures, pass 2 re-layouts with final sizes
     /// This preserves x/y position, only recomputes internal layout of child
     /// RFC-HAL-026: Updates cache after relayout
+    /// RFC-HAL-086 Stage 2: Internally uses LayoutResult
     pub fn relayout_child_with_size(
         &mut self,
         child_id: crate::core::widget_tree::NodeId,
@@ -103,7 +106,7 @@ impl<'a> LayoutContext<'a> {
 
         // Re-layout with tight constraints
         let constraints = Constraints::tight(size);
-        widget.layout(self, constraints, &children);
+        let _result = widget.layout(self, constraints, &children);
 
         // Restore widget with same x/y, new width/height
         let new_rect = RectF::new(old_rect.x, old_rect.y, size.width, size.height);
@@ -121,6 +124,7 @@ impl<'a> LayoutContext<'a> {
     /// Used for Flex v2 pass 2: tight width, loose height so child can compute own height
     /// This preserves x/y position from the old rect
     /// RFC-HAL-026: Updates cache after relayout
+    /// RFC-HAL-086 Stage 2: Internally uses LayoutResult
     pub fn relayout_child_with_constraints(
         &mut self,
         child_id: crate::core::widget_tree::NodeId,
@@ -138,8 +142,9 @@ impl<'a> LayoutContext<'a> {
             None => return,
         };
 
-        // Re-layout with provided constraints
-        let size = widget.layout(self, constraints, &children);
+        // RFC-HAL-086 Stage 2: Re-layout with provided constraints, extract size
+        let result = widget.layout(self, constraints, &children);
+        let size = result.size;
 
         // Restore widget with same x/y, new computed size
         let new_rect = RectF::new(old_rect.x, old_rect.y, size.width, size.height);
@@ -300,15 +305,20 @@ impl<'a> EventContext<'a> {
 
 /// Core widget trait - all UI components implement this
 pub trait Widget {
-    /// Compute size given constraints
-    /// Returns the size this widget wants to be
+    /// Compute layout given constraints.
+    ///
+    /// RFC-HAL-086 Stage 2: Returns LayoutResult containing both:
+    /// - `size`: the final rendered size (respects constraints)
+    /// - `content_size`: natural content size (may overflow for scrollables)
+    ///
+    /// For non-scrollable widgets, use `LayoutResult::fit(size)` where content_size == size.
     /// children: NodeIds of this widget's children from the tree
     fn layout(
         &mut self,
         cx: &mut LayoutContext,
         constraints: Constraints,
         children: &[crate::core::widget_tree::NodeId],
-    ) -> Size;
+    ) -> LayoutResult;
 
     /// Paint this widget into the scene graph
     /// Called after layout, with final rect position

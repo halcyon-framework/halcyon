@@ -2,7 +2,8 @@
 
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{
-    Borders, Constraints, CornerRadius, Margins, Padding, compute_box_model, shrink_constraints,
+    Borders, Constraints, CornerRadius, LayoutResult, Margins, Padding, compute_box_model,
+    shrink_constraints,
 };
 use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
@@ -66,7 +67,7 @@ impl Widget for Panel {
         cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
-    ) -> Size {
+    ) -> LayoutResult {
         // RFC-HAL-010: Use canonical box model
         let child_constraints =
             shrink_constraints(constraints, self.margin, self.border, self.padding);
@@ -74,7 +75,9 @@ impl Widget for Panel {
         // Layout child
         let child_size =
             if let Some((mut child_widget, child_children, _)) = cx.tree.take_widget(self.child) {
-                let size = child_widget.layout(cx, child_constraints, &child_children);
+                // RFC-HAL-086 Stage 2: Extract size from LayoutResult
+                let result = child_widget.layout(cx, child_constraints, &child_children);
+                let size = result.size;
 
                 // RFC-HAL-010: Compute box model and position child
                 let box_model = compute_box_model(size, self.margin, self.border, self.padding);
@@ -92,7 +95,9 @@ impl Widget for Panel {
             };
 
         // RFC-HAL-010: Final size from box model
-        compute_box_model(child_size, self.margin, self.border, self.padding).size
+        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        let size = compute_box_model(child_size, self.margin, self.border, self.padding).size;
+        LayoutResult::fit(size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
