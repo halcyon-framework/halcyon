@@ -564,7 +564,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    // RFC-R-020 Stage 4: GPU rounded clip in logical coordinates
+    // RFC-R-020 Stage 4+7: GPU rounded clip with AA in logical coordinates
     // Skip all clipping if no rounded corners are active
     let has_rounding = rounded_clip.radii_logical.x > 0.0 ||
                        rounded_clip.radii_logical.y > 0.0 ||
@@ -575,50 +575,75 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         return input.color;
     }
 
+    // RFC-R-020 Stage 7: AA band width in logical pixels (hardcoded)
+    let aa = 1.0;
+
     // @builtin(position) is already in framebuffer pixel coordinates (physical)
     let frag_physical = input.position.xy;
     let frag_logical = frag_physical / globals.scale_factor;
     let local = frag_logical - rounded_clip.rect_logical.xy;
+    let rect_size = rounded_clip.rect_logical.zw;
 
-    // AABB reject
-    if (local.x < 0.0 || local.y < 0.0 ||
-        local.x > rounded_clip.rect_logical.z || local.y > rounded_clip.rect_logical.w) {
+    // AABB reject (hard discard beyond AA band)
+    if (local.x < -aa || local.y < -aa ||
+        local.x > rect_size.x + aa || local.y > rect_size.y + aa) {
         discard;
     }
 
+    // Start with full coverage
+    var coverage = 1.0;
+
     // Top-left corner
     let tl_r = rounded_clip.radii_logical.x;
-    if (tl_r > 0.0 &&
-        local.x < tl_r && local.y < tl_r &&
-        distance(local, vec2<f32>(tl_r, tl_r)) > tl_r) {
-        discard;
+    if (tl_r > 0.0 && local.x < tl_r && local.y < tl_r) {
+        let center = vec2<f32>(tl_r, tl_r);
+        let dist = distance(local, center);
+        if (dist > tl_r + aa) {
+            discard;
+        }
+        coverage = min(coverage, 1.0 - smoothstep(tl_r, tl_r + aa, dist));
     }
 
     // Top-right corner
     let tr_r = rounded_clip.radii_logical.y;
-    if (tr_r > 0.0 &&
-        local.x > rounded_clip.rect_logical.z - tr_r && local.y < tr_r &&
-        distance(local, vec2<f32>(rounded_clip.rect_logical.z - tr_r, tr_r)) > tr_r) {
-        discard;
+    if (tr_r > 0.0 && local.x > rect_size.x - tr_r && local.y < tr_r) {
+        let center = vec2<f32>(rect_size.x - tr_r, tr_r);
+        let dist = distance(local, center);
+        if (dist > tr_r + aa) {
+            discard;
+        }
+        coverage = min(coverage, 1.0 - smoothstep(tr_r, tr_r + aa, dist));
     }
 
     // Bottom-left corner
     let bl_r = rounded_clip.radii_logical.z;
-    if (bl_r > 0.0 &&
-        local.x < bl_r && local.y > rounded_clip.rect_logical.w - bl_r &&
-        distance(local, vec2<f32>(bl_r, rounded_clip.rect_logical.w - bl_r)) > bl_r) {
-        discard;
+    if (bl_r > 0.0 && local.x < bl_r && local.y > rect_size.y - bl_r) {
+        let center = vec2<f32>(bl_r, rect_size.y - bl_r);
+        let dist = distance(local, center);
+        if (dist > bl_r + aa) {
+            discard;
+        }
+        coverage = min(coverage, 1.0 - smoothstep(bl_r, bl_r + aa, dist));
     }
 
     // Bottom-right corner
     let br_r = rounded_clip.radii_logical.w;
-    if (br_r > 0.0 &&
-        local.x > rounded_clip.rect_logical.z - br_r && local.y > rounded_clip.rect_logical.w - br_r &&
-        distance(local, vec2<f32>(rounded_clip.rect_logical.z - br_r, rounded_clip.rect_logical.w - br_r)) > br_r) {
+    if (br_r > 0.0 && local.x > rect_size.x - br_r && local.y > rect_size.y - br_r) {
+        let center = vec2<f32>(rect_size.x - br_r, rect_size.y - br_r);
+        let dist = distance(local, center);
+        if (dist > br_r + aa) {
+            discard;
+        }
+        coverage = min(coverage, 1.0 - smoothstep(br_r, br_r + aa, dist));
+    }
+
+    // Discard fully transparent fragments
+    if (coverage <= 0.0) {
         discard;
     }
 
-    return input.color;
+    // Modulate alpha only, preserve RGB
+    return vec4<f32>(input.color.rgb, input.color.a * coverage);
 }
 "#
                 .into(),
