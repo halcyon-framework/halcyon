@@ -42,12 +42,12 @@ However, a pragmatic `ScrollContainer` model provides working scroll functionali
   - Runs after event routing, before layout/scene build
   - `ScrollArea` event handlers only set target offset; visual smoothing is centralized
   - Compliant with RFC-041/042 timing model
-- **Stage 5**: ScrollableViewport rewriter in layout phase
+- **Stage 5**: ScrollableViewport rewriter in layout phase (SUPERSEDED by Stage 7)
   - `LayoutResult` extended with `viewport_size` and `scroll_offset` fields
   - `WidgetNode` stores `layout_scroll_offset` from layout result
   - `ScrollArea::layout()` reports scroll info via `LayoutResult::scroll()`
-  - `compute_absolute_positions()` applies scroll offset to shift children
-  - Children of scroll containers have `absolute_xy` shifted by visual scroll offset
+  - ~~`compute_absolute_positions()` applies scroll offset to shift children~~ (removed in Stage 7)
+  - ~~Children of scroll containers have `absolute_xy` shifted by visual scroll offset~~ (removed in Stage 7)
 - **Stage 6**: Scroll viewport clipping
   - `ScrollArea.clip_bounds()` returns viewport rect for clipping
   - `paint_node()` wraps scroll container children in `ClipNode` via `begin_clip()`
@@ -55,6 +55,15 @@ However, a pragmatic `ScrollContainer` model provides working scroll functionali
   - Primitives inside scroll containers capture `ClipState` at insertion time
   - Renderer applies scissor rect via `clip_rect_to_scissor()` during batch rendering
   - Content outside viewport is clipped at GPU level via scissor test
+- **Stage 7**: ScrollNode integration into SceneGraph
+  - `SceneNode::Scroll(ScrollNode)` added to scene graph
+  - `ScrollNode` wraps children with translation offset
+  - `SceneBuilder::begin_scroll()`/`end_scroll()` create scroll transforms
+  - `paint_node()` wraps scroll container children in `ScrollNode` (inside `ClipNode`)
+  - `Batcher` maintains scroll offset stack (`push_scroll`/`pop_scroll`)
+  - All `add_*` methods apply `current_scroll_offset` to primitive positions
+  - `compute_absolute_positions()` and `compute_absolute_paint_rects()` NO LONGER apply scroll
+  - Scroll transforms are now canonical scene graph nodes, not layout hacks
 
 ### Not Yet Implemented
 

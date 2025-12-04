@@ -1007,9 +1007,10 @@ impl WgpuRenderer {
 
         // RFC-HAL-029 + RFC-R-020: Collect text nodes and build text quads using glyph atlas
         // RFC-R-020: Start with None clip (full viewport) - same semantics as batcher
+        // RFC-HAL-086 Stage 7: Start with (0,0) scroll offset
         let mut text_quads: Vec<TextQuad> = Vec::new();
         for node in &scene.root {
-            self.collect_text_quads(node, &mut text_quads, None);
+            self.collect_text_quads(node, &mut text_quads, None, (0.0, 0.0));
         }
 
         // Build text vertex/index buffers
@@ -1692,11 +1693,14 @@ impl WgpuRenderer {
     ///
     /// RFC-R-020: Now tracks effective clip rect (Option<RectF>) for each text quad,
     /// enabling unified scissor-based clipping consistent with other primitives.
+    ///
+    /// RFC-HAL-086 Stage 7: Also tracks cumulative scroll offset to apply to text positions.
     fn collect_text_quads(
         &mut self,
         node: &SceneNode,
         text_quads: &mut Vec<TextQuad>,
         current_clip: Option<RectF>,
+        scroll_offset: (f32, f32),
     ) {
         match node {
             SceneNode::Text(text_node) => {
@@ -1712,9 +1716,13 @@ impl WgpuRenderer {
                     .backend_mut()
                     .font_metrics(text_node.font_size, self.scale_factor);
 
+                // RFC-HAL-086 Stage 7: Apply scroll offset to text position (content shifts by -offset)
+                let scrolled_x = text_node.position.x - scroll_offset.0;
+                let scrolled_y = text_node.position.y - scroll_offset.1;
+
                 // RFC-066 Fix: single-snap model - snap origin ONCE here
-                let origin_phys_x = (text_node.position.x * self.scale_factor).floor();
-                let origin_phys_y = (text_node.position.y * self.scale_factor).floor();
+                let origin_phys_x = (scrolled_x * self.scale_factor).floor();
+                let origin_phys_y = (scrolled_y * self.scale_factor).floor();
 
                 // RFC-HAL-066: Build quad params once per text node
                 let quad_params = GlyphToQuadParams {
@@ -1820,12 +1828,22 @@ impl WgpuRenderer {
                     None => Some(clip_node.rect),
                 };
                 for child in &clip_node.children {
-                    self.collect_text_quads(child, text_quads, new_clip);
+                    self.collect_text_quads(child, text_quads, new_clip, scroll_offset);
                 }
             }
             SceneNode::Layer(layer_node) => {
                 for child in &layer_node.children {
-                    self.collect_text_quads(child, text_quads, current_clip);
+                    self.collect_text_quads(child, text_quads, current_clip, scroll_offset);
+                }
+            }
+            // RFC-HAL-086 Stage 7: Handle ScrollNode - accumulate scroll offset
+            SceneNode::Scroll(scroll_node) => {
+                let new_scroll = (
+                    scroll_offset.0 + scroll_node.offset.0,
+                    scroll_offset.1 + scroll_node.offset.1,
+                );
+                for child in &scroll_node.children {
+                    self.collect_text_quads(child, text_quads, current_clip, new_scroll);
                 }
             }
             _ => {}

@@ -70,13 +70,21 @@ impl EventRouter {
                     );
 
                     // Compute local_pos relative to captured widget
+                    // RFC-HAL-086 Stage 7: Account for scroll offset when computing local_pos
                     let mut local_event = event.clone();
                     if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
+                        // Get cumulative scroll offset from all ancestor scroll containers
+                        let scroll_offset = tree.cumulative_scroll_offset(node_id);
+
                         if let Some(node) = tree.node(node_id) {
                             let abs_rect = node.absolute_paint_rect;
+                            // Transform global_pos to content coordinates, then compute local
+                            // global_pos is screen coords, abs_rect is unscrolled content coords
+                            // content_pos = global_pos + scroll_offset
+                            // local_pos = content_pos - abs_rect
                             local_event.local_pos = (
-                                event.global_pos.0 - abs_rect.x,
-                                event.global_pos.1 - abs_rect.y,
+                                event.global_pos.0 + scroll_offset.0 - abs_rect.x,
+                                event.global_pos.1 + scroll_offset.1 - abs_rect.y,
                             );
                         }
                     }

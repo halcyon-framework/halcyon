@@ -44,7 +44,7 @@
 
 use crate::core::scene::{Color, SceneNode, ZIndex};
 use crate::renderer::path::{PathDebugMode, PathDraw};
-use crate::utils::math::RectF;
+use crate::utils::math::{Point, RectF};
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -505,6 +505,9 @@ impl FrameBatches {
 ///
 /// RFC-R-002: The batcher assigns monotonically increasing order_key values to
 /// primitives at insertion time, enabling deterministic intra-batch sorting.
+///
+/// RFC-HAL-086 Stage 7: The batcher also maintains a scroll offset stack that applies
+/// translation to all primitives within scroll containers.
 pub struct Batcher {
     /// Flattened primitives collected during scene traversal
     primitives: Vec<FlatPrimitive>,
@@ -515,6 +518,12 @@ pub struct Batcher {
     /// RFC-R-001: Current clip state (snapshot of stack top + hash).
     /// Updated on every push_clip/pop_clip operation.
     current_clip_state: ClipState,
+    /// RFC-HAL-086 Stage 7: Stack of scroll offsets for nested scroll containers.
+    /// Each entry is a single scroll container's offset.
+    scroll_offset_stack: Vec<(f32, f32)>,
+    /// RFC-HAL-086 Stage 7: Current cumulative scroll offset (sum of stack).
+    /// Applied to all primitive positions during insertion.
+    current_scroll_offset: (f32, f32),
     /// Next batch ID
     next_batch_id: u32,
     /// RFC-R-002: Next order key to assign to primitives.
@@ -541,6 +550,8 @@ impl Batcher {
             primitives: Vec::new(),
             clip_stack: Vec::new(),
             current_clip_state: ClipState::none(),
+            scroll_offset_stack: Vec::new(),
+            current_scroll_offset: (0.0, 0.0),
             next_batch_id: 0,
             next_order_key: 0,
             next_path_order: 0,
@@ -555,6 +566,9 @@ impl Batcher {
         self.primitives.clear();
         self.clip_stack.clear();
         self.current_clip_state = ClipState::none();
+        // RFC-HAL-086 Stage 7: Clear scroll offset state
+        self.scroll_offset_stack.clear();
+        self.current_scroll_offset = (0.0, 0.0);
         self.next_batch_id = 0;
         self.next_order_key = 0;
         self.next_path_order = 0;
@@ -632,6 +646,48 @@ impl Batcher {
         self.update_clip_state();
     }
 
+    /// RFC-HAL-086 Stage 7: Push a scroll offset onto the stack.
+    ///
+    /// The offset is added to the cumulative scroll offset. All primitives
+    /// added while this offset is on the stack will have their positions
+    /// shifted by -offset (scroll moves content up/left).
+    pub fn push_scroll(&mut self, offset: (f32, f32)) {
+        self.scroll_offset_stack.push(offset);
+        self.current_scroll_offset.0 += offset.0;
+        self.current_scroll_offset.1 += offset.1;
+    }
+
+    /// RFC-HAL-086 Stage 7: Pop the top scroll offset from the stack.
+    pub fn pop_scroll(&mut self) {
+        if let Some(offset) = self.scroll_offset_stack.pop() {
+            self.current_scroll_offset.0 -= offset.0;
+            self.current_scroll_offset.1 -= offset.1;
+        }
+    }
+
+    /// RFC-HAL-086 Stage 7: Get current cumulative scroll offset.
+    pub fn current_scroll(&self) -> (f32, f32) {
+        self.current_scroll_offset
+    }
+
+    /// RFC-HAL-086 Stage 7: Apply scroll offset to a rectangle.
+    /// Content is shifted by -offset (scroll moves content up/left).
+    fn apply_scroll_to_rect(&self, rect: RectF) -> RectF {
+        let (scroll_x, scroll_y) = self.current_scroll_offset;
+        RectF::new(
+            rect.x - scroll_x,
+            rect.y - scroll_y,
+            rect.width,
+            rect.height,
+        )
+    }
+
+    /// RFC-HAL-086 Stage 7: Apply scroll offset to a point.
+    fn apply_scroll_to_point(&self, point: Point) -> Point {
+        let (scroll_x, scroll_y) = self.current_scroll_offset;
+        Point::new(point.x - scroll_x, point.y - scroll_y)
+    }
+
     /// Get current clip rectangle (None if no clipping active)
     pub fn current_clip(&self) -> Option<RectF> {
         self.clip_stack.last().map(|entry| entry.rect)
@@ -701,13 +757,19 @@ impl Batcher {
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     /// RFC-R-002: Assigns monotonically increasing order_key.
+    /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
     pub fn add_rect(&mut self, rect: RectF, color: Color, z_index: ZIndex) {
+        // RFC-HAL-086 Stage 7: Apply scroll offset (content shifts by -offset)
+        let scrolled_rect = self.apply_scroll_to_rect(rect);
         let clip_state = self.clip_state();
         let key = DrawBatchKey::rect(clip_state.hash, z_index);
         let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
-            data: PrimitiveData::Rect { rect, color },
+            data: PrimitiveData::Rect {
+                rect: scrolled_rect,
+                color,
+            },
             clip_state,
             order_key,
         });
@@ -717,6 +779,7 @@ impl Batcher {
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     /// RFC-R-002: Assigns monotonically increasing order_key.
+    /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
     pub fn add_border_rect(
         &mut self,
         rect: RectF,
@@ -725,13 +788,14 @@ impl Batcher {
         border_width: f32,
         z_index: ZIndex,
     ) {
+        let scrolled_rect = self.apply_scroll_to_rect(rect);
         let clip_state = self.clip_state();
         let key = DrawBatchKey::rect(clip_state.hash, z_index);
         let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::BorderRect {
-                rect,
+                rect: scrolled_rect,
                 fill_color,
                 border_color,
                 border_width,
@@ -745,14 +809,16 @@ impl Batcher {
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     /// RFC-R-002: Assigns monotonically increasing order_key.
+    /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
     pub fn add_rounded_rect(&mut self, rect: RectF, color: Color, radius: f32, z_index: ZIndex) {
+        let scrolled_rect = self.apply_scroll_to_rect(rect);
         let clip_state = self.clip_state();
         let key = DrawBatchKey::rect(clip_state.hash, z_index);
         let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::RoundedRect {
-                rect,
+                rect: scrolled_rect,
                 color,
                 radius,
             },
@@ -765,6 +831,7 @@ impl Batcher {
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     /// RFC-R-002: Assigns monotonically increasing order_key.
+    /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
     pub fn add_text(
         &mut self,
         position: crate::utils::math::Point,
@@ -773,6 +840,7 @@ impl Batcher {
         color: Color,
         z_index: ZIndex,
     ) {
+        let scrolled_position = self.apply_scroll_to_point(position);
         // Text uses a fixed texture_id of 0 for now (glyph atlas)
         let clip_state = self.clip_state();
         let key = DrawBatchKey::text(clip_state.hash, 0, z_index);
@@ -780,7 +848,7 @@ impl Batcher {
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Text {
-                position,
+                position: scrolled_position,
                 text,
                 font_size,
                 color,
@@ -794,13 +862,18 @@ impl Batcher {
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     /// RFC-R-002: Assigns monotonically increasing order_key.
+    /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
     pub fn add_image(&mut self, rect: RectF, texture_id: u64, z_index: ZIndex) {
+        let scrolled_rect = self.apply_scroll_to_rect(rect);
         let clip_state = self.clip_state();
         let key = DrawBatchKey::image(clip_state.hash, texture_id, z_index);
         let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
-            data: PrimitiveData::Image { rect, texture_id },
+            data: PrimitiveData::Image {
+                rect: scrolled_rect,
+                texture_id,
+            },
             clip_state,
             order_key,
         });
@@ -812,6 +885,7 @@ impl Batcher {
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     /// RFC-R-002: Assigns monotonically increasing order_key.
+    /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
     /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
     pub fn add_circle(
         &mut self,
@@ -820,13 +894,14 @@ impl Batcher {
         color: Color,
         z_index: ZIndex,
     ) {
+        let scrolled_center = self.apply_scroll_to_point(center);
         let clip_state = self.clip_state();
         let key = DrawBatchKey::shape(clip_state.hash, 0, z_index); // 0 = Circle
         let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Circle {
-                center,
+                center: scrolled_center,
                 radius,
                 color,
             },
@@ -839,6 +914,7 @@ impl Batcher {
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     /// RFC-R-002: Assigns monotonically increasing order_key.
+    /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
     /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
     pub fn add_ellipse(
         &mut self,
@@ -847,13 +923,14 @@ impl Batcher {
         color: Color,
         z_index: ZIndex,
     ) {
+        let scrolled_center = self.apply_scroll_to_point(center);
         let clip_state = self.clip_state();
         let key = DrawBatchKey::shape(clip_state.hash, 1, z_index); // 1 = Ellipse
         let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Ellipse {
-                center,
+                center: scrolled_center,
                 radii,
                 color,
             },
@@ -866,6 +943,7 @@ impl Batcher {
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     /// RFC-R-002: Assigns monotonically increasing order_key.
+    /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
     /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
     pub fn add_line(
         &mut self,
@@ -875,12 +953,19 @@ impl Batcher {
         color: Color,
         z_index: ZIndex,
     ) {
+        let scrolled_a = self.apply_scroll_to_point(a);
+        let scrolled_b = self.apply_scroll_to_point(b);
         let clip_state = self.clip_state();
         let key = DrawBatchKey::shape(clip_state.hash, 2, z_index); // 2 = Line
         let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
-            data: PrimitiveData::Line { a, b, width, color },
+            data: PrimitiveData::Line {
+                a: scrolled_a,
+                b: scrolled_b,
+                width,
+                color,
+            },
             clip_state,
             order_key,
         });
@@ -890,6 +975,7 @@ impl Batcher {
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     /// RFC-R-002: Assigns monotonically increasing order_key.
+    /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
     /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
     pub fn add_polyline(
         &mut self,
@@ -898,13 +984,18 @@ impl Batcher {
         color: Color,
         z_index: ZIndex,
     ) {
+        // RFC-HAL-086 Stage 7: Apply scroll offset to all points
+        let scrolled_points: Vec<_> = points
+            .iter()
+            .map(|p| self.apply_scroll_to_point(*p))
+            .collect();
         let clip_state = self.clip_state();
         let key = DrawBatchKey::shape(clip_state.hash, 3, z_index); // 3 = Polyline
         let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Polyline {
-                points,
+                points: scrolled_points,
                 width,
                 color,
             },
@@ -1048,6 +1139,29 @@ impl Batcher {
                 for child in &layer_node.children {
                     self.flatten_node(child);
                 }
+            }
+            // RFC-HAL-086 Stage 7: Scroll transform node
+            SceneNode::Scroll(scroll_node) => {
+                #[cfg(debug_assertions)]
+                {
+                    use std::sync::atomic::{AtomicU64, Ordering};
+                    static BATCHER_SCROLL_LOG: AtomicU64 = AtomicU64::new(0);
+                    let count = BATCHER_SCROLL_LOG.fetch_add(1, Ordering::Relaxed) + 1;
+                    if count <= 5 {
+                        eprintln!(
+                            "[HAL086-Stage7] Batcher ScrollNode: offset = ({:.1}, {:.1}), children = {}",
+                            scroll_node.offset.0,
+                            scroll_node.offset.1,
+                            scroll_node.children.len()
+                        );
+                    }
+                }
+                // Push scroll offset, flatten children, pop offset
+                self.push_scroll(scroll_node.offset);
+                for child in &scroll_node.children {
+                    self.flatten_node(child);
+                }
+                self.pop_scroll();
             }
             // RFC-R-003: Shape primitives (Stage 1 - forward to batcher, no rendering)
             SceneNode::Circle(circle_node) => {

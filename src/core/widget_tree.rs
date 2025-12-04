@@ -340,6 +340,38 @@ impl WidgetTree {
         self.id_to_node.get(&widget_id).copied()
     }
 
+    /// RFC-HAL-086 Stage 7: Compute cumulative scroll offset from root to a node.
+    ///
+    /// Walks from the node up to the root, accumulating scroll offsets from
+    /// all ancestor scroll containers. Returns the total scroll offset that
+    /// affects this node's visual position.
+    ///
+    /// Used by event routing to compute local_pos for captured events.
+    pub fn cumulative_scroll_offset(&self, node_id: NodeId) -> (f32, f32) {
+        let mut offset = (0.0_f32, 0.0_f32);
+        let mut current = Some(node_id);
+
+        // Walk up to root, checking each ancestor for scroll offset
+        while let Some(nid) = current {
+            if let Some(node) = self.node(nid) {
+                // Check if parent is a scroll container (scroll affects children)
+                if let Some(parent_id) = node.parent {
+                    if let Some(parent) = self.node(parent_id) {
+                        if let Some((sx, sy)) = parent.widget.scroll_offset() {
+                            offset.0 += sx;
+                            offset.1 += sy;
+                        }
+                    }
+                }
+                current = node.parent;
+            } else {
+                break;
+            }
+        }
+
+        offset
+    }
+
     // ========================================================================
     // RFC-HAL-026: Dirty Flag Layout Invalidation
     // ========================================================================
@@ -768,8 +800,9 @@ impl WidgetTree {
 
         // Fallback: original DFS path (for small trees or edge cases)
         // RFC-HAL-024 Stage 4: No longer pass parent_abs; use absolute_paint_rect directly
+        // RFC-HAL-086 Stage 7: Start with (0,0) scroll offset
         let mut path: Vec<(NodeId, RectF)> = Vec::new();
-        let result = self.hit_test_node_with_path(root_id, x, y, &mut path);
+        let result = self.hit_test_node_with_path(root_id, x, y, (0.0, 0.0), &mut path);
 
         // Log the hit path for debugging
         if let Some(ref hit) = result {
@@ -813,8 +846,10 @@ impl WidgetTree {
         subtree_root: NodeId,
     ) -> Option<HitTestResult> {
         // Use the DFS path starting from subtree_root instead of tree root
+        // RFC-HAL-086 Stage 7: Start with (0,0) scroll offset
+        // Note: If subtree is inside a scroll container, caller should compute cumulative offset
         let mut path: Vec<(NodeId, RectF)> = Vec::new();
-        let result = self.hit_test_node_with_path(subtree_root, x, y, &mut path);
+        let result = self.hit_test_node_with_path(subtree_root, x, y, (0.0, 0.0), &mut path);
 
         // Log the hit path for debugging (optional)
         if let Some(ref hit) = result {
@@ -880,11 +915,15 @@ impl WidgetTree {
     ///
     /// RFC-HAL-024 Stage 4: Uses `node.absolute_paint_rect` directly instead of
     /// computing absolute coordinates from parent_abs + relative rect.
+    ///
+    /// RFC-HAL-086 Stage 7: Takes cumulative scroll offset to transform pointer
+    /// coordinates when testing inside scroll containers.
     fn hit_test_node_with_path(
         &self,
         node_id: NodeId,
         pointer_x: f32,
         pointer_y: f32,
+        scroll_offset: (f32, f32),
         path: &mut Vec<(NodeId, RectF)>,
     ) -> Option<HitTestResult> {
         let node = self.node(node_id)?;
@@ -892,17 +931,30 @@ impl WidgetTree {
         // RFC-HAL-024 Stage 4: Use pre-computed absolute_paint_rect
         let abs_rect = node.absolute_paint_rect;
 
-        // Check if point is inside this node's absolute bounds
-        if pointer_x < abs_rect.x
-            || pointer_x >= abs_rect.x + abs_rect.width
-            || pointer_y < abs_rect.y
-            || pointer_y >= abs_rect.y + abs_rect.height
+        // RFC-HAL-086 Stage 7: Transform pointer to content coordinates
+        // Content is at (abs_rect.x, abs_rect.y) but visually shifted by -scroll_offset
+        // So screen point (pointer_x, pointer_y) corresponds to content point (pointer_x + scroll_x, pointer_y + scroll_y)
+        let content_x = pointer_x + scroll_offset.0;
+        let content_y = pointer_y + scroll_offset.1;
+
+        // Check if point is inside this node's absolute bounds (in content coordinates)
+        if content_x < abs_rect.x
+            || content_x >= abs_rect.x + abs_rect.width
+            || content_y < abs_rect.y
+            || content_y >= abs_rect.y + abs_rect.height
         {
             return None;
         }
 
         // Add to path
         path.push((node_id, abs_rect));
+
+        // RFC-HAL-086 Stage 7: Check if this node has scroll offset for its children
+        let child_scroll_offset = if let Some((sx, sy)) = node.widget.scroll_offset() {
+            (scroll_offset.0 + sx, scroll_offset.1 + sy)
+        } else {
+            scroll_offset
+        };
 
         // Collect children and sort by z-order
         let mut children_with_z: Vec<(NodeId, i16)> = Vec::new();
@@ -917,10 +969,15 @@ impl WidgetTree {
         }
         children_with_z.sort_by(|a, b| b.1.cmp(&a.1));
 
-        // Try children - they already have absolute_paint_rect computed
+        // Try children with accumulated scroll offset
         for (child_id, _) in children_with_z {
-            if let Some(result) = self.hit_test_node_with_path(child_id, pointer_x, pointer_y, path)
-            {
+            if let Some(result) = self.hit_test_node_with_path(
+                child_id,
+                pointer_x,
+                pointer_y,
+                child_scroll_offset,
+                path,
+            ) {
                 return Some(result);
             }
         }
@@ -932,8 +989,9 @@ impl WidgetTree {
         }
 
         // This node is the target
-        let local_x = pointer_x - abs_rect.x;
-        let local_y = pointer_y - abs_rect.y;
+        // RFC-HAL-086 Stage 7: local_pos is in content coordinates relative to abs_rect
+        let local_x = content_x - abs_rect.x;
+        let local_y = content_y - abs_rect.y;
 
         Some(HitTestResult {
             widget_id: node.id,

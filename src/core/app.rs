@@ -351,23 +351,21 @@ fn layout_node(
 /// This is called after layout completes, traversing the tree to compute
 /// each node's absolute position from parent.absolute_xy + node.rect.(x, y).
 ///
-/// RFC-HAL-086 Stage 5: Applies scroll offset from layout to shift children.
-/// When a node has layout_scroll_offset set, its children's absolute positions
-/// are shifted by subtracting the scroll offset (scroll moves content up/left).
+/// RFC-HAL-086 Stage 7: Scroll offset is NO LONGER applied here.
+/// Scroll transforms are now part of the scene graph via ScrollNode.
+/// This function computes canonical absolute positions (unscrolled).
 ///
-/// Note: This field is "written, never read" in Stage 2 - it's pure plumbing
-/// for future stages that will use it for hit-testing and rendering.
+/// Note: layout_scroll_offset is still stored for use in hit-testing,
+/// but is not applied during position computation.
 pub fn compute_absolute_positions(tree: &mut WidgetTree, node_id: NodeId, parent_abs: Point) {
-    // Get the node's relative rect, scroll offset, and compute its absolute position
-    let (abs_xy, scroll_offset, children) = {
+    // Get the node's relative rect and compute its absolute position
+    let (abs_xy, children) = {
         let node = match tree.node(node_id) {
             Some(n) => n,
             None => return,
         };
         let abs_xy = Point::new(parent_abs.x + node.rect.x, parent_abs.y + node.rect.y);
-        // RFC-HAL-086 Stage 5: Get scroll offset from layout result
-        let scroll_offset = node.layout_scroll_offset;
-        (abs_xy, scroll_offset, tree.children(node_id))
+        (abs_xy, tree.children(node_id))
     };
 
     // Store the absolute position
@@ -375,17 +373,12 @@ pub fn compute_absolute_positions(tree: &mut WidgetTree, node_id: NodeId, parent
         node.absolute_xy = abs_xy;
     }
 
-    // RFC-HAL-086 Stage 5: Compute parent_abs for children, applying scroll offset.
-    // Scroll moves content: children are shifted by -scroll_offset.
-    let child_parent_abs = if let Some((scroll_x, scroll_y)) = scroll_offset {
-        Point::new(abs_xy.x - scroll_x, abs_xy.y - scroll_y)
-    } else {
-        abs_xy
-    };
+    // RFC-HAL-086 Stage 7: Children use parent's absolute position directly.
+    // Scroll offset is NOT applied here - it's in the scene graph.
 
     // Recurse into children with the computed parent_abs
     for child_id in children {
-        compute_absolute_positions(tree, child_id, child_parent_abs);
+        compute_absolute_positions(tree, child_id, abs_xy);
     }
 }
 
@@ -393,24 +386,25 @@ pub fn compute_absolute_positions(tree: &mut WidgetTree, node_id: NodeId, parent
 ///
 /// This function mirrors paint traversal semantics:
 /// - Uses layout-relative `rect` plus a propagated `parent_abs` position.
-/// - Applies `widget.scroll_offset()` to determine the visual position of children.
-/// - `absolute_paint_rect` is the **visual** rect used by paint and hit-test;
-///   scroll containers shift children by `-scroll_offset`.
+/// - `absolute_paint_rect` is the **logical** rect used by paint.
+///
+/// RFC-HAL-086 Stage 7: Scroll offsets are NO LONGER applied here.
+/// Scroll transforms are now part of the scene graph via ScrollNode.
+/// The batcher applies scroll offsets during primitive insertion.
 ///
 /// Note: Does NOT use `absolute_xy`. This function is independent of `compute_absolute_positions`.
 pub fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId, parent_abs: Point) {
-    // Get this node's rect, scroll_offset, and children in a single immutable borrow.
-    let (rect, scroll_offset, children) = {
+    // Get this node's rect and children in a single immutable borrow.
+    let (rect, children) = {
         let node = match tree.node(node_id) {
             Some(n) => n,
             None => return,
         };
 
         let rect = node.rect;
-        let scroll_offset = node.widget.scroll_offset();
         let children = tree.children(node_id);
 
-        (rect, scroll_offset, children)
+        (rect, children)
     };
 
     // Compute this node's absolute paint rect from parent_abs + relative rect.
@@ -426,13 +420,9 @@ pub fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId, pare
         node.absolute_paint_rect = abs_rect;
     }
 
-    // Compute the parent absolute for children, applying scroll offset.
-    // Scroll moves content: children are visually shifted by -scroll_offset.
-    let child_parent_abs = if let Some((scroll_x, scroll_y)) = scroll_offset {
-        Point::new(abs_rect.x - scroll_x, abs_rect.y - scroll_y)
-    } else {
-        Point::new(abs_rect.x, abs_rect.y)
-    };
+    // RFC-HAL-086 Stage 7: Children use parent's absolute position directly.
+    // Scroll offset is NOT applied here - it's applied during scene building/batching.
+    let child_parent_abs = Point::new(abs_rect.x, abs_rect.y);
 
     // Recurse into children with the computed parent_abs.
     for child_id in children {
@@ -489,14 +479,15 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     }
 
     // RFC-HAL-024 Stage 7: Use pre-computed absolute_paint_rect as canonical geometry
-    // This rect is in absolute logical coordinates with scroll already applied
+    // RFC-HAL-086 Stage 7: This rect is in absolute logical coordinates WITHOUT scroll applied.
+    // Scroll transforms are now in the scene graph via ScrollNode, not baked into positions.
     let abs_rect = node.absolute_paint_rect;
 
     // Get children before calling widget.paint (to avoid borrow conflicts)
     let children = cx.tree.children(node_id);
 
-    // Check if widget needs clipping for its children
-    let (clip_bounds, clip_rounded) = if let Some(node) = cx.tree.node(node_id) {
+    // Check if widget needs clipping and/or scrolling for its children
+    let (clip_bounds, clip_rounded, scroll_offset) = if let Some(node) = cx.tree.node(node_id) {
         let bounds = node.widget.clip_bounds();
         // RFC-R-020 Stage 5: Query rounded corners only if clipping is active
         let rounded = if bounds.is_some() {
@@ -504,9 +495,11 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
         } else {
             None
         };
-        (bounds, rounded)
+        // RFC-HAL-086 Stage 7: Get scroll offset for scene graph scroll node
+        let scroll = node.widget.scroll_offset();
+        (bounds, rounded, scroll)
     } else {
-        (None, None)
+        (None, None, None)
     };
 
     // SPEC Section 6: Call widget.paint with ABSOLUTE rect
@@ -546,11 +539,35 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
         cx.scene.begin_clip(abs_clip, clip_rounded);
     }
 
+    // RFC-HAL-086 Stage 7: If widget has scroll offset, wrap children in ScrollNode
+    // ScrollNode applies translation during batcher flattening, not during layout
+    if let Some(offset) = scroll_offset {
+        #[cfg(debug_assertions)]
+        {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static SCROLL_LOG_COUNT: AtomicU64 = AtomicU64::new(0);
+            let count = SCROLL_LOG_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+            if count <= 5 {
+                eprintln!(
+                    "[HAL086-Stage7] ScrollNode: offset = ({:.1}, {:.1})",
+                    offset.0, offset.1
+                );
+            }
+        }
+        cx.scene.begin_scroll(offset);
+    }
+
     // RFC-HAL-024 Stage 7: Children already have their own absolute_paint_rect
-    // computed by compute_absolute_paint_rects() - no parent offset needed
+    // RFC-HAL-086 Stage 7: Children's absolute_paint_rect no longer has scroll baked in.
+    // Scroll transform is applied by ScrollNode during batcher flattening.
     // RFC-HAL-035: Propagate subtree_dirty to children
     for child_id in children {
         paint_node(child_id, cx, subtree_dirty);
+    }
+
+    // RFC-HAL-086 Stage 7: End scroll transform if we started one
+    if scroll_offset.is_some() {
+        cx.scene.end_scroll();
     }
 
     // End clipping if we started it

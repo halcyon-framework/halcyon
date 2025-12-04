@@ -249,6 +249,9 @@ pub enum SceneNode {
     Clip(ClipNode),
     /// Offscreen layer for compositing
     Layer(LayerNode),
+    /// RFC-HAL-086 Stage 7: Scroll transform for scroll containers
+    /// Children are translated by -offset (scroll moves content up/left)
+    Scroll(ScrollNode),
     // RFC-R-003: GPU Path Rendering Primitives (Stage 1 scaffold)
     /// Circle shape
     Circle(CircleNode),
@@ -366,6 +369,29 @@ pub struct LayerNode {
     pub children: Vec<SceneNode>,
     pub opacity: f32,
     pub z_index: ZIndex,
+}
+
+/// RFC-HAL-086 Stage 7: Scroll transform node
+///
+/// Wraps children of a scroll container and applies a translation offset.
+/// Children are translated by (-offset.0, -offset.1) during rendering.
+/// This is the canonical location for scroll transforms in the scene graph.
+#[derive(Debug, Clone)]
+pub struct ScrollNode {
+    /// Scroll offset (content is shifted by -offset)
+    pub offset: (f32, f32),
+    /// Children to be rendered with scroll offset applied
+    pub children: Vec<SceneNode>,
+}
+
+impl ScrollNode {
+    /// Create a new scroll node with the given offset
+    pub fn new(offset: (f32, f32)) -> Self {
+        Self {
+            offset,
+            children: Vec::new(),
+        }
+    }
 }
 
 // ============================================================================
@@ -543,10 +569,14 @@ const MAX_SCENE_BUILDER_CLIP_DEPTH: usize = 64;
 /// RFC-R-001: The SceneBuilder enforces proper clip region nesting through
 /// begin_clip/end_clip pairs. All clips must wrap children - "floating" clips
 /// without children are structurally prevented by the build() validation.
+///
+/// RFC-HAL-086 Stage 7: Also supports begin_scroll/end_scroll for scroll transforms.
 pub struct SceneBuilder {
     nodes: Vec<SceneNode>,
     /// RFC-R-020 Stage 5: Stack stores (rect, rounded, start_index) for clip regions
     clip_stack: Vec<(RectF, Option<RoundedCorners>, usize)>,
+    /// RFC-HAL-086 Stage 7: Stack stores (offset, start_index) for scroll transforms
+    scroll_stack: Vec<((f32, f32), usize)>,
 }
 
 impl SceneBuilder {
@@ -554,6 +584,7 @@ impl SceneBuilder {
         Self {
             nodes: Vec::new(),
             clip_stack: Vec::new(),
+            scroll_stack: Vec::new(),
         }
     }
 
@@ -613,6 +644,35 @@ impl SceneBuilder {
                 rounded, // RFC-R-020 Stage 5: Use rounded from begin_clip()
                 children: clipped_nodes,
                 z_index: 1,
+            }));
+        }
+    }
+
+    /// RFC-HAL-086 Stage 7: Begin a scroll transform region.
+    ///
+    /// All nodes pushed between begin_scroll() and end_scroll() become children
+    /// of a ScrollNode. The scroll offset is applied to all children during rendering.
+    pub fn begin_scroll(&mut self, offset: (f32, f32)) {
+        let start_index = self.nodes.len();
+        self.scroll_stack.push((offset, start_index));
+    }
+
+    /// RFC-HAL-086 Stage 7: End the current scroll transform region.
+    ///
+    /// Collects all nodes pushed since the matching begin_scroll() and wraps
+    /// them in a ScrollNode. The ScrollNode is added to the parent level.
+    pub fn end_scroll(&mut self) {
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            !self.scroll_stack.is_empty(),
+            "RFC-HAL-086: end_scroll() called without matching begin_scroll()"
+        );
+
+        if let Some((offset, start_index)) = self.scroll_stack.pop() {
+            let scrolled_nodes = self.nodes.drain(start_index..).collect();
+            self.nodes.push(SceneNode::Scroll(ScrollNode {
+                offset,
+                children: scrolled_nodes,
             }));
         }
     }
@@ -817,13 +877,21 @@ impl SceneBuilder {
     /// ## Debug Assertions
     ///
     /// - All begin_clip() calls must have matching end_clip() calls
+    /// - All begin_scroll() calls must have matching end_scroll() calls (RFC-HAL-086 Stage 7)
     pub fn build(self) -> SceneGraph {
         #[cfg(debug_assertions)]
-        debug_assert!(
-            self.clip_stack.is_empty(),
-            "RFC-R-001: SceneBuilder has {} unclosed begin_clip() calls",
-            self.clip_stack.len()
-        );
+        {
+            debug_assert!(
+                self.clip_stack.is_empty(),
+                "RFC-R-001: SceneBuilder has {} unclosed begin_clip() calls",
+                self.clip_stack.len()
+            );
+            debug_assert!(
+                self.scroll_stack.is_empty(),
+                "RFC-HAL-086: SceneBuilder has {} unclosed begin_scroll() calls",
+                self.scroll_stack.len()
+            );
+        }
 
         SceneGraph { root: self.nodes }
     }
