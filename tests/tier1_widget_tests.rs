@@ -121,7 +121,8 @@ fn test_button_state_machine() {
 
     button.handle_event(&mut cx, &up_event, EventPhase::Target);
     assert_eq!(button.state, ButtonState::Normal);
-    assert!(cx.is_release_requested());
+    // Note: Router auto-releases capture on PointerUp, so button doesn't request release
+    // (Previously: assert!(cx.is_release_requested());)
 }
 
 // ============================================================================

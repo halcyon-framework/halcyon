@@ -29,62 +29,109 @@ impl EventRouter {
     /// Route a pointer event through the widget tree
     /// RFC-HAL-009 Section 6.1: Pointer Event Routing
     /// RFC-HAL-024 Stage 6: Uses absolute_paint_rect for local_pos conversion
+    ///
+    /// Pointer capture semantics:
+    /// - On PointerDown: hit-test to find target, set capture to that widget
+    /// - On Move/Up while captured: route ONLY to captured widget (no hit-test)
+    /// - On PointerUp: auto-release capture after delivery
+    /// - Scroll/Wheel: never capture, always hit-test
     #[deprecated(
         since = "0.1.3",
         note = "Use route_input_event with FusedInputEvent instead"
     )]
     pub fn route_pointer_event(&mut self, tree: &mut WidgetTree, event: PointerEvent) {
-        // If pointer is captured, route directly to captured widget
-        if let Some(captured_id) = self.pointer_capture.captured_widget {
-            tracing::info!("Pointer captured by widget {:?}", captured_id);
-            // RFC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos conversion
-            let mut local_event = event.clone();
-            if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
-                if let Some(node) = tree.node(node_id) {
-                    let abs_rect = node.absolute_paint_rect;
-                    local_event.local_pos = (
-                        event.global_pos.0 - abs_rect.x,
-                        event.global_pos.1 - abs_rect.y,
-                    );
+        match event.kind {
+            // Scroll events: never capture, always hit-test
+            PointerEventKind::Scroll { .. } => {
+                self.route_scroll_event(tree, event);
+            }
+
+            // Down event: hit-test to find target, capture will be set by widget
+            PointerEventKind::Down | PointerEventKind::DoubleClick => {
+                let (global_x, global_y) = event.global_pos;
+                if let Some(hit_result) = tree.hit_test(global_x, global_y) {
+                    let target_id = hit_result.widget_id;
+                    tracing::info!("PointerDown: hit-test found WidgetId({:?})", target_id.0);
+
+                    // Build event path and dispatch through phases
+                    let event_path = self.build_event_path(tree, target_id);
+                    self.dispatch_pointer_event(tree, &event_path, event);
                 }
             }
-            self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
-            return;
-        }
 
-        // Otherwise, hit-test to find target
+            // Move/Up events: if captured, route ONLY to captured widget
+            PointerEventKind::Move | PointerEventKind::Up => {
+                if let Some(captured_id) = self.pointer_capture.captured_widget {
+                    // Exclusive capture: route directly to captured widget, no hit-testing
+                    tracing::info!(
+                        "Pointer captured by WidgetId({:?}), routing {:?} event",
+                        captured_id.0,
+                        event.kind
+                    );
+
+                    // Compute local_pos relative to captured widget
+                    let mut local_event = event.clone();
+                    if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
+                        if let Some(node) = tree.node(node_id) {
+                            let abs_rect = node.absolute_paint_rect;
+                            local_event.local_pos = (
+                                event.global_pos.0 - abs_rect.x,
+                                event.global_pos.1 - abs_rect.y,
+                            );
+                        }
+                    }
+
+                    // Dispatch to captured widget
+                    self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
+
+                    // Auto-release capture on Up
+                    if matches!(event.kind, PointerEventKind::Up) {
+                        tracing::info!("Auto-releasing capture after PointerUp");
+                        self.pointer_capture.release();
+                    }
+                } else {
+                    // No capture: hit-test for Move (hover tracking), drop Up events
+                    if matches!(event.kind, PointerEventKind::Move) {
+                        let (global_x, global_y) = event.global_pos;
+                        if let Some(hit_result) = tree.hit_test(global_x, global_y) {
+                            let target_id = hit_result.widget_id;
+
+                            // Track hover state changes
+                            if self.hovered_widget != Some(target_id) {
+                                if let Some(old_id) = self.hovered_widget {
+                                    tracing::info!("MOUSE EXIT:  WidgetId({:?})", old_id.0);
+                                }
+
+                                let (abs_x, abs_y, width, height) = hit_result.absolute_bounds;
+                                tracing::info!(
+                                    "MOUSE ENTER: WidgetId({:?}) at absolute rect ({:.1}, {:.1}, {:.1}x{:.1})",
+                                    target_id.0,
+                                    abs_x,
+                                    abs_y,
+                                    width,
+                                    height
+                                );
+
+                                self.hovered_widget = Some(target_id);
+                            }
+
+                            // Dispatch hover event
+                            let event_path = self.build_event_path(tree, target_id);
+                            self.dispatch_pointer_event(tree, &event_path, event);
+                        }
+                    }
+                    // PointerUp without capture: drop (no widget to receive it)
+                }
+            }
+        }
+    }
+
+    /// Route scroll events (never captured, always hit-test)
+    fn route_scroll_event(&mut self, tree: &mut WidgetTree, event: PointerEvent) {
         let (global_x, global_y) = event.global_pos;
         if let Some(hit_result) = tree.hit_test(global_x, global_y) {
             let target_id = hit_result.widget_id;
-
-            // Track hover state changes for Move events
-            if matches!(event.kind, PointerEventKind::Move) {
-                if self.hovered_widget != Some(target_id) {
-                    // Log exit from old widget
-                    if let Some(old_id) = self.hovered_widget {
-                        tracing::info!("MOUSE EXIT:  WidgetId({:?})", old_id.0);
-                    }
-
-                    // Log enter to new widget with absolute bounds
-                    let (abs_x, abs_y, width, height) = hit_result.absolute_bounds;
-                    tracing::info!(
-                        "MOUSE ENTER: WidgetId({:?}) at absolute rect ({:.1}, {:.1}, {:.1}x{:.1})",
-                        target_id.0,
-                        abs_x,
-                        abs_y,
-                        width,
-                        height
-                    );
-
-                    // Update tracked hover
-                    self.hovered_widget = Some(target_id);
-                }
-            }
-
-            // Build event path from root to target
             let event_path = self.build_event_path(tree, target_id);
-
-            // RFC-HAL-024: Dispatch through phases using abs_rect
             self.dispatch_pointer_event(tree, &event_path, event);
         }
     }

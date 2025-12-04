@@ -138,6 +138,7 @@ impl Widget for Button {
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         // RFC-HAL-011 Section 3.6: Full state machine with pointer capture
+        // Cancellation semantics: click fires only if pointer is inside on Up
 
         // Only handle events in Target phase
         if phase != EventPhase::Target {
@@ -148,7 +149,7 @@ impl Widget for Button {
             Event::Pointer(pe) => match pe.kind {
                 PointerEventKind::Down => {
                     // RFC-HAL-011: On PointerDown inside rect → Pressed + capture
-                    tracing::info!("Button received PointerDown at {:?}", pe.global_pos);
+                    tracing::info!("Button {:?}: PointerDown at {:?}", self.id.0, pe.global_pos);
                     self.state = ButtonState::Pressed;
                     if let Some(button) = pe.button {
                         cx.capture_pointer(button);
@@ -158,16 +159,12 @@ impl Widget for Button {
                 PointerEventKind::Move => {
                     // Handle hover state when not pressed
                     if self.state != ButtonState::Pressed {
-                        tracing::info!(
-                            "BUTTON {:?}: received Move event, setting to Hovered (phase={:?})",
-                            self.id.0,
-                            phase
-                        );
+                        tracing::debug!("Button {:?}: Move event, setting Hovered", self.id.0);
                         self.state = ButtonState::Hovered;
                         return false;
                     }
 
-                    // During capture → update state based on position
+                    // During capture: update visual state based on position (for feedback)
                     let (local_x, local_y) = pe.local_pos;
                     let inside = local_x >= 0.0
                         && local_x <= self.bounds.width
@@ -175,35 +172,56 @@ impl Widget for Button {
                         && local_y <= self.bounds.height;
 
                     tracing::debug!(
-                        "Button bounds check: local=({:.1}, {:.1}), bounds={:.1}x{:.1}, inside={}",
+                        "Button {:?}: Move during press, local=({:.1}, {:.1}), inside={}",
+                        self.id.0,
                         local_x,
                         local_y,
-                        self.bounds.width,
-                        self.bounds.height,
                         inside
                     );
 
+                    // Visual feedback: show pressed state only when inside
                     if inside {
                         self.state = ButtonState::Pressed;
                     } else {
                         self.state = ButtonState::Normal;
                     }
 
-                    false
+                    true // Consume while captured
                 }
                 PointerEventKind::Up => {
-                    // RFC-HAL-011: On PointerUp → release capture, fire on_click if still inside
-                    tracing::info!("Button received PointerUp, state={:?}", self.state);
-                    cx.release_pointer();
+                    // RFC-HAL-011: On PointerUp → check if inside for click
+                    // Router auto-releases capture after Up, so we don't call release_pointer()
 
-                    if self.state == ButtonState::Pressed {
-                        tracing::info!("Firing button callback");
-                        // Fire callback
+                    // Check if pointer is inside bounds at release time
+                    let (local_x, local_y) = pe.local_pos;
+                    let inside = local_x >= 0.0
+                        && local_x <= self.bounds.width
+                        && local_y >= 0.0
+                        && local_y <= self.bounds.height;
+
+                    tracing::info!(
+                        "Button {:?}: PointerUp at local=({:.1}, {:.1}), inside={}, was_pressed={}",
+                        self.id.0,
+                        local_x,
+                        local_y,
+                        inside,
+                        self.state == ButtonState::Pressed
+                    );
+
+                    // Fire callback only if released inside (cancellation semantics)
+                    if inside {
+                        tracing::info!("Button {:?}: Firing click callback", self.id.0);
                         if let Some(callback) = &mut self.on_click {
                             callback();
                         }
+                    } else {
+                        tracing::info!(
+                            "Button {:?}: Click cancelled (released outside)",
+                            self.id.0
+                        );
                     }
 
+                    // Always reset to Normal on Up
                     self.state = ButtonState::Normal;
                     true
                 }
