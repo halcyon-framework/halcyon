@@ -273,6 +273,48 @@ pub struct WgpuRenderer {
     last_surface_format: wgpu::TextureFormat,
 }
 
+/// RFC-R-020 Stage 11: Detect if CPU fallback for rounded clips is needed.
+///
+/// Returns true when the GPU adapter is known to have issues with discard-heavy
+/// fragment shaders or other features required for GPU rounded clipping.
+///
+/// Triggers on:
+/// - Old Intel iGPUs (HD, UHD, Iris series with known issues)
+/// - Software renderers (SwiftShader, llvmpipe, etc.)
+/// - OpenGL backend (less reliable discard semantics)
+fn should_use_cpu_fallback(adapter: &wgpu::Adapter) -> bool {
+    let info = adapter.get_info();
+    let name = info.name.to_lowercase();
+
+    // Check for software renderers
+    if name.contains("swiftshader") || name.contains("software") || name.contains("llvmpipe") {
+        return true;
+    }
+
+    // Check for OpenGL backend (less reliable discard semantics)
+    if info.backend == wgpu::Backend::Gl {
+        return true;
+    }
+
+    // Check for old Intel integrated GPUs (vendor 0x8086)
+    // These often have issues with complex fragment shaders
+    if info.vendor == 0x8086 {
+        // Intel HD/UHD/Iris naming patterns for older problematic GPUs
+        if name.contains("intel(r) hd")
+            || name.contains("intel(r) uhd")
+            || name.contains("intel(r) iris")
+        {
+            // Allow newer Iris Xe and Arc GPUs
+            if name.contains("iris xe") || name.contains("arc") {
+                return false;
+            }
+            return true;
+        }
+    }
+
+    false
+}
+
 impl WgpuRenderer {
     pub async fn new(
         window: Arc<winit::window::Window>,
@@ -296,6 +338,12 @@ impl WgpuRenderer {
             })
             .await
             .unwrap();
+
+        // RFC-R-020 Stage 11: Detect if CPU fallback is needed for this adapter
+        let use_cpu_fallback = should_use_cpu_fallback(&adapter);
+        if use_cpu_fallback {
+            tracing::warn!("Halcyon: GPU rounded clipping disabled — CPU fallback active");
+        }
 
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
@@ -503,7 +551,7 @@ impl WgpuRenderer {
             index_capacity: 0,
             last_batches: None,
             window_focused: true,
-            gpu_rounded_clips_enabled: true, // RFC-R-020 Stage 10: Default enabled
+            gpu_rounded_clips_enabled: !use_cpu_fallback, // RFC-R-020 Stage 10+11: Disabled on fallback
             glyph_atlas,
             text_pipeline,
             text_bind_group,
