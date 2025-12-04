@@ -27,9 +27,29 @@
 
 ## Implementation Status
 
-**Not implemented**
+**Partial Implementation (ScrollContainer Model)**
 
-The unified scroll and viewport system described in this RFC is not implemented.
+The full unified scroll and viewport system described in this RFC is not yet implemented.
+However, a pragmatic `ScrollContainer` model provides working scroll functionality:
+
+### Implemented (ScrollContainer v1)
+
+- **Stage 1**: `ScrollContainer` struct with content_size, viewport_size, scroll offsets
+- **Stage 2**: `LayoutResult` with viewport-aware layout protocol
+- **Stage 3**: Dual-offset state machine (target vs visual offsets, exponential smoothing)
+- **Stage 4**: Global Animation Tick integration
+  - `WidgetTree::update_scroll_animations(dt_secs)` called in frame loop
+  - Runs after event routing, before layout/scene build
+  - `ScrollArea` event handlers only set target offset; visual smoothing is centralized
+  - Compliant with RFC-041/042 timing model
+
+### Not Yet Implemented
+
+- Full `ScrollModel` with velocity and physics
+- `ScrollNode` in SceneGraph
+- Nested scroll resolution
+- Declarative overflow styles
+- Scrollbar model separate from view
 
 ---
 

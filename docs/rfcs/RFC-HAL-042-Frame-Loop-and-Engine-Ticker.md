@@ -1,9 +1,21 @@
 # RFC-HAL-042: Frame Loop & Engine Ticker
 
-Status: Draft
+Status: Implemented
 Author: JC / Daedalus
 Depends on: RFC-HAL-032 (Hit-Test Acceleration), RFC-HAL-033 (Input Fusion Layer), RFC-HAL-036 (Input Coalescing)
 Planned follow-ups: RFC-HAL-043/044/045/046
+
+---
+
+## Implementation Status
+
+**Core frame loop**: Implemented in `src/core/app.rs` `run_ui_loop()`.
+
+**EngineTicker**: Implemented with `begin_frame()` as sole `Instant::now()` source per RFC-HAL-041.
+
+**Examples**: All examples (`input_fusion_debug`, `flow_grid_*`, `shortcut_demo`) use canonical frame loop.
+
+**Animation Tick phase**: Implemented via `WidgetTree::update_scroll_animations(dt_secs)` in `run_ui_loop()` step 9, per RFC-HAL-086 Stage 4. Scroll containers' visual offsets are updated centrally; `ScrollArea::handle_event` only sets target offsets.
 
 ---
 

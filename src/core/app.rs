@@ -702,13 +702,19 @@ pub fn run_ui_loop<F>(
         //    populating the ScreenHost's children before layout/paint.
         app_root.rebuild_active_view(&mut widget_tree);
 
-        // 9. Check throttling - just continue, ticker handles pacing
+        // 9. RFC-HAL-086 Stage 4: Animation Tick - update visual scroll offsets
+        //    This advances all scroll containers' visual offsets toward their targets.
+        //    Must run after routing (targets set) and before layout/scene (visuals read).
+        let dt_secs = frame_time.dt.as_secs_f32();
+        widget_tree.update_scroll_animations(dt_secs);
+
+        // 10. Check throttling - just continue, ticker handles pacing
         // RFC-HAL-041: Use frame_time.now, not a separate Instant::now() call
         if ticker.should_throttle(frame_time.now) {
             continue;
         }
 
-        // 10. Build scene
+        // 11. Build scene
         let active_root = app_root.active_root_node();
         let scene = build_scene(
             &mut widget_tree,
@@ -718,7 +724,7 @@ pub fn run_ui_loop<F>(
             text_engine.as_mut(),
         );
 
-        // 11. Create and publish SceneFrame to swapchain (RFC-HAL-045)
+        // 12. Create and publish SceneFrame to swapchain (RFC-HAL-045)
         // RFC-HAL-041: Use frame_time.now for scene timestamp
         let frame = SceneFrame::new(frame_time.now, frame_id, scene);
         frame_id += 1;
@@ -727,7 +733,7 @@ pub fn run_ui_loop<F>(
         // Non-blocking - always succeeds, overwrites oldest slot
         scene_swapchain.publish(frame);
 
-        // 12. Mark rendered
+        // 13. Mark rendered
         // RFC-HAL-041: Use frame_time.now consistently
         ticker.mark_rendered(frame_time.now);
 

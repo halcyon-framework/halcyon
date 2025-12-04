@@ -996,6 +996,29 @@ impl WidgetTree {
             absolute_bounds: (abs_rect.x, abs_rect.y, abs_rect.width, abs_rect.height),
         })
     }
+
+    // ========================================================================
+    // RFC-HAL-086 Stage 4: Global Scroll Animation Tick
+    // ========================================================================
+
+    /// Update visual scroll offsets for all scrollable widgets in the tree.
+    ///
+    /// RFC-HAL-086 Stage 4: This is called once per frame during the Animation Tick
+    /// phase, after event routing and before layout/scene build. It advances the
+    /// visual scroll offset toward the target offset using exponential smoothing.
+    ///
+    /// Widgets that expose a scroll container via `scroll_container_mut()` will
+    /// have their visual offsets updated. Other widgets are skipped.
+    pub fn update_scroll_animations(&mut self, dt_secs: f32) {
+        // Iterate all nodes and update scroll containers
+        for idx in 0..self.nodes.len() {
+            if let Some(node) = self.nodes.get_mut(idx).and_then(|n| n.as_mut()) {
+                if let Some(scroll) = node.widget.scroll_container_mut() {
+                    scroll.update_visual(dt_secs);
+                }
+            }
+        }
+    }
 }
 
 impl Default for WidgetTree {

@@ -139,25 +139,12 @@ impl Widget for ScrollArea {
                         return false;
                     }
 
-                    println!("SCROLL EVENT: dx={} dy={}", delta_x, delta_y);
-
-                    // RFC-HAL-086 Stage 3: Update target offset via ScrollContainer
+                    // RFC-HAL-086 Stage 4: Update target offset only - visual smoothing
+                    // happens in the global Animation Tick phase (run_ui_loop step 9).
                     // Classic scroll: negate delta (wheel down = content up)
                     let (cur_x, cur_y) = self.scroll.target_offset();
                     self.scroll
                         .set_target_offset((cur_x - delta_x, cur_y - delta_y));
-
-                    // RFC-HAL-086 Stage 3: Update visual offset toward target
-                    // Pass dt=1.0 for now (Stage 4 will use real frame timing)
-                    self.scroll.update_visual(1.0);
-
-                    let (new_x, new_y) = self.scroll.target_offset();
-                    let (_, max_y) = self.scroll.max_scroll();
-                    println!(
-                        "SCROLL OFFSET: scroll_x={} scroll_y={} max_y={}",
-                        new_x, new_y, max_y
-                    );
-
                     true
                 }
                 PointerEventKind::Down | PointerEventKind::Move | PointerEventKind::Up => {

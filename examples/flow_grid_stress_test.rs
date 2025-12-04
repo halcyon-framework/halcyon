@@ -169,6 +169,10 @@ fn main() {
                                 event_router.route_input_event(&mut widget_tree, fused);
                             }
 
+                            // RFC-HAL-086 Stage 4: Animation Tick - update visual scroll offsets
+                            let dt_secs = frame_time.dt.as_secs_f32();
+                            widget_tree.update_scroll_animations(dt_secs);
+
                             // RFC-HAL-043 Phase 4: Skip render when throttled (idle + interval not met)
                             if ticker.should_throttle(frame_time.now) {
                                 return;
