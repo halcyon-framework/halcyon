@@ -1,8 +1,8 @@
 # RFC-HAL-042: Frame Loop & Engine Ticker
 
-Status: Draft  
-Author: JC / Daedalus  
-Depends on: RFC-HAL-032 (Hit-Test Acceleration), RFC-HAL-033 (Input Fusion Layer), RFC-HAL-036 (Input Coalescing)  
+Status: Draft
+Author: JC / Daedalus
+Depends on: RFC-HAL-032 (Hit-Test Acceleration), RFC-HAL-033 (Input Fusion Layer), RFC-HAL-036 (Input Coalescing)
 Planned follow-ups: RFC-HAL-043/044/045/046
 
 ---
@@ -12,6 +12,7 @@ Planned follow-ups: RFC-HAL-043/044/045/046
 This RFC defines the **authoritative frame loop** for Halcyon and introduces the **Engine Ticker** as the single source of timing for:
 
 - input fusion (including momentum)
+- animation updates (scroll smoothing, transitions)
 - layout and scene updates
 - rendering and presentation
 - future timers, throttling, and high-frequency subsystems
@@ -57,25 +58,28 @@ We need a **single, canonical frame loop** that:
 
 - R1: Every frame has a **single timestamp (`now`)** and a **delta (`dt`)** used across:
   - coalescing / momentum
-  - animations (later)
+  - animations
   - scheduling (later)
 - R2: Input fusion is always updated in this order:
   1. process all raw input events
   2. update momentum once per frame
   3. flush coalesced events
   4. route fused events to widgets
-- R3: Layout and scene building run only when needed but, when they run, they use the **same `now`** as the rest of the frame.
-- R4: Rendering and presentation happen **after** routing fused input and layout/scene updates for that frame.
+- R3: Animation Tick runs after event routing and before layout, updating all visual/animated state.
+- R4: Layout and scene building run only when needed but, when they run, they use the **same `now`** as the rest of the frame.
+- R5: Rendering and presentation happen **after** routing fused input, animation tick, and layout/scene updates for that frame.
 
 ### 3.2 Ordering invariants
 
 Within a single frame:
 
 1. **OS events drain** before any engine work.
-2. All **raw → fused input** happens before layout.
-3. All **layout** happens before scene build.
-4. All **scene build** happens before render.
-5. All **GPU work** happens before frame is considered complete.
+2. All **raw → fused input** happens before event routing.
+3. All **event routing** happens before Animation Tick.
+4. All **Animation Tick** happens before layout.
+5. All **layout** happens before scene build.
+6. All **scene build** happens before render.
+7. All **GPU work** happens before frame is considered complete.
 
 ### 3.3 Safety/consistency invariants
 
@@ -85,7 +89,9 @@ Within a single frame:
 - I4: If the renderer reports the window as unfocused, the frame loop may skip GPU work but must still be able to:
   - drain events
   - update input state
+  - run Animation Tick
   - resume cleanly when focus returns
+- I5: **No per-widget update of visual/animated values is allowed inside event handlers, layout, or paint.** Widgets express only the target state; the Animation Tick updates visual state globally.
 
 ---
 
@@ -118,15 +124,18 @@ while running:
     // 5) Route fused events
     event_router.route_input_event(&mut widget_tree, fused_event)
 
-    // 6) If dirty: layout, scene build
+    // 6) Animation Tick (NEW - RFC-HAL-086)
+    update_scroll_animations(&mut widget_tree, tick.dt.as_secs_f32())
+
+    // 7) If dirty: layout, scene build
     if frame_needs_layout_or_scene:
         layout_tree(...)
         build_scene(...)
 
-    // 7) Render & present (if focused / visible)
+    // 8) Render & present (if focused / visible)
     renderer.render_frame(...)
 
-    // 8) Loop; ticker decides when the next frame is allowed (future RFCs)
+    // 9) Loop; ticker decides when the next frame is allowed (future RFCs)
 ````
 
 This RFC locks down **what must happen and in what order**, but leaves **how we schedule the next frame** flexible for follow-up RFCs.
@@ -153,9 +162,10 @@ pub enum FrameReason {
 }
 
 /// Per-frame time snapshot used by all engine subsystems.
-pub struct FrameTick {
+pub struct FrameTime {
     pub now: std::time::Instant,
     pub dt: std::time::Duration,
+    pub frame_index: u64,
     pub reason: FrameReason,
 }
 ```
@@ -170,7 +180,7 @@ For RFC-042, `EngineTicker` is a **simple, local component**:
     * whether any input has been seen since last frame
     * whether the OS requested a redraw
     * an optional `force_next_frame` flag (e.g., resize)
-* Returns a `FrameTick` for each frame.
+* Returns a `FrameTime` for each frame.
 
 It does **not** yet:
 
@@ -185,6 +195,7 @@ That behavior is added in RFC-HAL-043 and RFC-HAL-046.
 ```rust
 pub struct EngineTicker {
     last_frame_time: Instant,
+    frame_index: u64,
     pending_reason: FrameReason, // merged reason from previous loop
 }
 
@@ -197,12 +208,13 @@ impl EngineTicker {
     }
 
     /// Called once per frame, just before frame processing.
-    pub fn next_frame(&mut self) -> FrameTick {
+    pub fn begin_frame(&mut self) -> FrameTime {
         let now = Instant::now();
         let dt = now - self.last_frame_time;
         let reason = self.pending_reason.take_or_default();
         self.last_frame_time = now;
-        FrameTick { now, dt, reason }
+        self.frame_index += 1;
+        FrameTime { now, dt, frame_index, reason }
     }
 }
 ```
@@ -212,6 +224,16 @@ The exact merging priority of reasons is part of RFC-043; for 042 it is enough t
 * `Input` dominates `Idle`
 * `OsRedraw` dominates `Idle`
 * `Force` dominates everything
+
+### 5.4 Delta time usage
+
+All animation systems use:
+
+```rust
+dt_secs = frame_time.dt.as_secs_f32()
+```
+
+The frame loop guarantees a single `dt` per frame. No subsystem may compute its own delta or call `Instant::now()`.
 
 ---
 
@@ -265,11 +287,11 @@ engine_ticker.notify_reason(FrameReason::Force);
 At the start of the frame loop body:
 
 ```rust
-let tick = engine_ticker.next_frame();
-// tick.now and tick.dt are now the authoritative time for this frame.
+let frame_time = engine_ticker.begin_frame();
+// frame_time.now and frame_time.dt are now the authoritative time for this frame.
 ```
 
-This `tick` object is passed (or made visible) to any subsystem that needs `now` / `dt`.
+This `frame_time` object is passed (or made visible) to any subsystem that needs `now` / `dt`.
 
 ### 6.3 Input Fusion phase
 
@@ -282,7 +304,7 @@ input_fusion.process_raw(raw, &mut fused_events);
 Then per frame:
 
 ```rust
-input_fusion.update_momentum(tick.now, &mut fused_events);
+input_fusion.update_momentum(frame_time.now, &mut fused_events);
 input_fusion.flush(&mut fused_events);
 ```
 
@@ -296,6 +318,8 @@ Notes:
     * emitting coalesced scrolls
     * emitting coalesced drag updates
 
+**InputFusion and event routing always run BEFORE Animation Tick.**
+
 ### 6.4 Event routing phase
 
 For each `event` in `fused_events`:
@@ -306,16 +330,68 @@ event_router.route_input_event(&mut widget_tree, event);
 
 This phase may:
 
-* update widget internal state
+* update widget internal state (target values only)
 * request layout or paint invalidation
-* start or stop animations (future)
-* schedule new timers (future)
+* set animation targets (e.g., scroll target offset)
 
-The routing phase **must not** perform layout, scene build, or GPU work directly. It only marks state and dirty flags.
+The routing phase **must not**:
 
-### 6.5 Layout and scene phase
+* perform layout, scene build, or GPU work directly
+* update visual/animated state (that happens in Animation Tick)
+* call `Instant::now()` or compute time deltas
 
-After all events have been routed:
+It only marks state and dirty flags.
+
+### 6.5 Animation Tick phase (NEW)
+
+**Animation Tick always runs AFTER event routing and BEFORE layout/scene build.**
+
+For each widget that exposes a scroll container or other future animatable state, the engine iterates over the widget tree and calls the corresponding update functions with:
+
+```rust
+dt_secs = frame_time.dt.as_secs_f32()
+```
+
+This phase is the **only place** where scroll smoothing and other frame-based animations occur.
+
+Example implementation:
+
+```rust
+fn update_scroll_animations(tree: &mut WidgetTree, dt_secs: f32) {
+    // Iterate all nodes with scroll containers
+    for node_id in tree.scroll_container_nodes() {
+        if let Some(widget) = tree.widget_mut(node_id) {
+            if let Some(scroll) = widget.scroll_container_mut() {
+                scroll.update_visual(dt_secs);
+            }
+        }
+    }
+}
+```
+
+**ScrollContainer example:**
+
+```rust
+impl ScrollContainer {
+    /// Update visual offset toward target using exponential smoothing.
+    /// Called once per frame during Animation Tick.
+    pub fn update_visual(&mut self, dt_secs: f32) {
+        // Smoothing factor (can be frame-time-aware in future)
+        let k = self.smoothing_factor;
+
+        self.scroll_offset_visual.0 +=
+            (self.scroll_offset_target.0 - self.scroll_offset_visual.0) * k;
+        self.scroll_offset_visual.1 +=
+            (self.scroll_offset_target.1 - self.scroll_offset_visual.1) * k;
+    }
+}
+```
+
+The widget's `scroll_offset()` method returns `visual_offset()` for rendering, while event handlers modify only `target_offset()`.
+
+### 6.6 Layout and scene phase
+
+After Animation Tick completes:
 
 1. Query the widget tree and/or engine state to see if layout or scene updates are needed (dirty flags).
 2. If yes:
@@ -323,15 +399,13 @@ After all events have been routed:
 ```rust
 let constraints = ...; // root constraints from window size
 layout_tree(&mut widget_tree, root, constraints, &theme, text_engine);
-// layout_tree uses tick.now only if needed for size animations later.
 
 let scene = scene_builder.build(&widget_tree, &theme, text_engine);
-// scene_builder uses the layout results and theme.
 ```
 
-Any animations or future layout-time time-based effects use `tick.now` and/or `tick.dt`.
+Layout and scene building use the **already-updated visual state** from Animation Tick.
 
-### 6.6 Render and present phase
+### 6.7 Render and present phase
 
 If the window is focused or otherwise allowed to render:
 
@@ -347,7 +421,7 @@ if renderer.is_focused() {
 
 If the window is **not** focused:
 
-* renderer is allowed to skip GPU work entirely, but the frame loop still proceeds so that internal state (input, timers) remains consistent.
+* renderer is allowed to skip GPU work entirely, but the frame loop still proceeds so that internal state (input, timers, animations) remains consistent.
 * `EngineTicker` may later be integrated with throttling (043) to reduce work when unfocused.
 
 ---
@@ -359,9 +433,9 @@ If the window is **not** focused:
 This RFC formalizes the place of `InputFusion` in the frame:
 
 1. `process_raw` is called **per event** when events are drained.
-2. `update_momentum(now, out)` is called **once per frame** with `tick.now`.
+2. `update_momentum(now, out)` is called **once per frame** with `frame_time.now`.
 3. `flush(out)` is called **once per frame**, **after** `update_momentum`.
-4. All fused events are routed before layout / scene.
+4. All fused events are routed before Animation Tick and layout/scene.
 
 Existing examples that manually call `update_momentum` and `flush` in their `RedrawRequested` handlers must be migrated to use the Engine Ticker driven frame loop.
 
@@ -376,9 +450,36 @@ event_router.route_input_event(&mut widget_tree, fused);
 The RFC requires that:
 
 * Routing happens only after all fusion for the frame is complete.
-* Routing sets dirty flags instead of doing layout/paint directly.
+* Routing sets dirty flags and target values instead of doing layout/paint directly.
+* **Routing does not update visual/animated state** — that's Animation Tick's job.
 
-### 7.3 Renderer & WgpuRenderer focus fix
+### 7.3 ScrollContainer and Animation Tick
+
+RFC-HAL-086 introduces the dual-offset scroll model:
+
+* `scroll_offset_target`: logical position set by event handlers
+* `scroll_offset_visual`: smoothed position used for rendering
+
+The Animation Tick phase calls `scroll.update_visual(dt_secs)` to interpolate visual toward target.
+
+**Widget event handlers only modify target offset:**
+
+```rust
+// In ScrollArea::handle_event
+let (cur_x, cur_y) = self.scroll.target_offset();
+self.scroll.set_target_offset((cur_x - delta_x, cur_y - delta_y));
+// Do NOT call update_visual() here — Animation Tick handles it
+```
+
+**Rendering uses visual offset:**
+
+```rust
+fn scroll_offset(&self) -> Option<(f32, f32)> {
+    Some(self.scroll.visual_offset())
+}
+```
+
+### 7.4 Renderer & WgpuRenderer focus fix
 
 The earlier Metal focus throttling fix introduced:
 
@@ -411,15 +512,15 @@ This RFC intentionally stops short of advanced behavior. The later RFCs plug int
 * **RFC-HAL-045: GPU Triple-Buffer Scene Streaming**
 
     * Splits the render phase so scene build happens on the UI thread and GPU submission on a render thread.
-    * Reuses the same `FrameTick` but changes where the scene is consumed.
+    * Reuses the same `FrameTime` but changes where the scene is consumed.
 * **RFC-HAL-046: Unified High-Frequency Scheduler (for charts)**
 
     * Adds high-frequency sub-tick scheduling inside the same frame envelope.
-    * Uses `tick.dt` and timers from 043.
+    * Uses `frame_time.dt` and timers from 043.
 
 The key point: all of these features build on the **same frame order** defined here. None of them are allowed to reorder:
 
-`events → fusion → routing → layout → scene → render → present`.
+`events → fusion → routing → animation tick → layout → scene → render → present`.
 
 ---
 
@@ -434,6 +535,10 @@ The key point: all of these features build on the **same frame order** defined h
 * InputFusion conformance:
 
     * Verify that one call to `update_momentum` + `flush` per frame yields the same events as the existing tests assume.
+* ScrollContainer animation:
+
+    * Verify `update_visual(dt_secs)` correctly interpolates toward target
+    * Verify event handlers modify only target, not visual
 
 ### 9.2 Integration-level
 
@@ -443,7 +548,7 @@ New example: `examples/frame_loop_debug.rs` (later):
 
     * `now`, `dt`, `reason`
     * counts of raw and fused events
-    * flags: `did_layout`, `did_scene`, `did_render`
+    * flags: `did_animation_tick`, `did_layout`, `did_scene`, `did_render`
 
 Manual testing:
 
@@ -451,6 +556,7 @@ Manual testing:
 * click / double-click / drag correctness with coalescing on
 * alt-tab / cmd-tab focus loss and recovery
 * resize behavior (scene and layout recomputed exactly when needed)
+* scroll smoothing behavior (visual catches up to target over multiple frames)
 
 ---
 
@@ -462,16 +568,22 @@ Manual testing:
 
         * `InputFusion::update_momentum(Instant::now(), ...)`
         * `InputFusion::flush(...)`
-    * with calls driven by the shared frame loop using `EngineTicker::next_frame()`.
+    * with calls driven by the shared frame loop using `EngineTicker::begin_frame()`.
 
 2. **Time usage**
 
-    * Any subsystem currently using `Instant::now()` directly inside the frame loop must instead take `FrameTick` or `now/dt` from the ticker.
+    * Any subsystem currently using `Instant::now()` directly inside the frame loop must instead take `FrameTime` or `now/dt` from the ticker.
+    * Animation code must use `dt_secs = frame_time.dt.as_secs_f32()`.
 
-3. **Future changes**
+3. **Scroll animations**
 
-    * Once 043–046 are implemented, the core loop will remain the same; only the ticker’s internals and how frames are scheduled will change.
-    * The contract defined in Sections 6.1–6.6 must stay stable unless a future RFC explicitly revises it.
+    * Widgets must not call `scroll.update_visual()` in event handlers.
+    * Animation Tick phase is responsible for all visual state updates.
+
+4. **Future changes**
+
+    * Once 043–046 are implemented, the core loop will remain the same; only the ticker's internals and how frames are scheduled will change.
+    * The contract defined in Sections 6.1–6.7 must stay stable unless a future RFC explicitly revises it.
 
 ---
 

@@ -19,7 +19,7 @@ Different subsystems implicitly rely on:
 * Manual deltas for scroll inertia
 * Ad-hoc logic for double-click detection
 * Renderer frame pacing logic separate from input timing
-* No global “frame time” identity
+* No global "frame time" identity
 
 This creates **desynchronization**, such as:
 
@@ -27,7 +27,7 @@ This creates **desynchronization**, such as:
 * animations running too fast/slow during resize stalls,
 * scroll inertia stuttering due to mismatched timestamps,
 * inconsistent drag interaction timing,
-* “double-click” firing inconsistently at high FPS,
+* "double-click" firing inconsistently at high FPS,
 * chart zoom behavior becoming unstable at high DPI.
 
 Trading UI absolutely requires **stable, unified time**.
@@ -39,9 +39,9 @@ Trading UI absolutely requires **stable, unified time**.
 Halcyon must use:
 
 ```
-ONE CLOCK 
-ONE TIMESTAMP PER FRAME 
-ONE DELTA PER FRAME 
+ONE CLOCK
+ONE TIMESTAMP PER FRAME
+ONE DELTA PER FRAME
 ```
 
 Everything else — all animations, all inertial scrolls, all double-click logic, all throttling, all fusion layers — derive from these values.
@@ -56,26 +56,34 @@ The clock consists of **three values** updated every frame:
 
 ```
 struct FrameTime {
-    /// Monotonic, ever-increasing timestamp since app start
-    t: Duration,
+    /// Monotonic timestamp for this frame
+    now: Instant,
 
     /// Time delta between the last two frames
     dt: Duration,
 
-    /// High-precision float seconds (for GPU and easing math)
-    dt_secs: f32,
+    /// Frame index (monotonically increasing)
+    frame_index: u64,
 }
 ```
+
+To obtain float seconds for animation/easing math:
+
+```
+dt_secs = frame_time.dt.as_secs_f32()
+```
+
+**Note:** There is no `dt_secs` field in `FrameTime`. Systems that need float seconds must call `.as_secs_f32()` on the `Duration`.
 
 Only **one component** in the whole engine computes this.
 
 That component is:
 
 ```
-AppClock
+EngineTicker
 ```
 
-The `AppClock` produces a fresh `FrameTime` once per frame *before* layout/paint.
+The `EngineTicker` produces a fresh `FrameTime` once per frame *before* layout/paint.
 
 ---
 
@@ -86,15 +94,16 @@ Every rendering cycle:
 ```
 1. Winit event loop wakes the app
 2. Renderer acquires next frame
-3. AppClock updates the timestamp
+3. EngineTicker updates the timestamp (begin_frame)
 4. Input coalescing layer consumes dt
-5. Widgets perform event handling using AppClock::frame_time()
-6. Layout
-7. Paint
-8. Render
+5. Widgets perform event handling using frame_time
+6. Animation Tick (global animation update phase)
+7. Layout
+8. Paint
+9. Render
 ```
 
-Every part of the pipeline receives the **same `t` and `dt`**.
+Every part of the pipeline receives the **same `now` and `dt`**.
 
 ---
 
@@ -113,13 +122,13 @@ The following uses are banned:
 These become:
 
 ```
-event.timestamp = clock.t
+event.timestamp = frame_time.now
 ```
 
 or
 
 ```
-let dt = clock.dt_secs;
+let dt_secs = frame_time.dt.as_secs_f32();
 ```
 
 No more direct timestamp calls.
@@ -182,12 +191,49 @@ This prevents visibly inconsistent animation speeds when FPS fluctuates.
 
 ---
 
-# **8. AppClock Implementation**
+# **8. Consumption Rules**
+
+All subsystems obtain timing exclusively through:
 
 ```
-pub struct AppClock {
-    last: Instant,
-    pub frame: FrameTime,
+frame_time.now           // Instant - current frame timestamp
+frame_time.dt            // Duration - time since last frame
+frame_time.dt.as_secs_f32()  // f32 - float seconds for animation math
+```
+
+**No widget, renderer, or subsystem is allowed to call `Instant::now()` for frame-time-relative calculations.**
+
+The frame loop guarantees a single `dt` per frame. All animation systems use:
+
+```
+dt_secs = frame_time.dt.as_secs_f32()
+```
+
+---
+
+# **9. Widget Animation Prohibition**
+
+**Widgets must not perform animation, smoothing, or momentum inside event handlers.**
+
+All time-based progression is executed by the frame loop's global **Animation Tick** phase (see RFC-HAL-042 Section 6.5).
+
+Widgets express only the **target state** (e.g., scroll target offset). The Animation Tick updates **visual state** globally each frame.
+
+This ensures:
+
+* Consistent animation timing across all widgets
+* No per-widget `Instant::now()` calls
+* Deterministic frame behavior
+* Centralized animation control
+
+---
+
+# **10. EngineTicker Implementation**
+
+```
+pub struct EngineTicker {
+    last_frame_time: Instant,
+    frame_index: u64,
 }
 ```
 
@@ -195,17 +241,16 @@ pub struct AppClock {
 
 ```
 let now = Instant::now();
-let dt = now - self.last;
-self.last = now;
+let dt = now - self.last_frame_time;
+self.last_frame_time = now;
+self.frame_index += 1;
 
-self.frame.t += dt;
-self.frame.dt = dt;
-self.frame.dt_secs = dt.as_secs_f32();
+FrameTime { now, dt, frame_index }
 ```
 
 ### During entire frame:
 
-* `clock.frame` is immutable.
+* `frame_time` is immutable.
 * No recalculation.
 
 ### Guarantees:
@@ -217,25 +262,25 @@ self.frame.dt_secs = dt.as_secs_f32();
 
 ---
 
-# **9. Event Timestamp Model**
+# **11. Event Timestamp Model**
 
 Winit timestamps are ignored except as fallback.
 
 Halcyon overrides them:
 
 ```
-PointerEvent.timestamp = clock.t
+PointerEvent.timestamp = frame_time.now
 ```
 
 Same for keyboard, wheel, gesture events.
 
 ---
 
-# **10. Required Invariants**
+# **12. Required Invariants**
 
 ### Invariant 1 — Clock Updated Before Layout
 
-Before each frame’s layout run, AppClock must be updated exactly once.
+Before each frame's layout run, EngineTicker must be updated exactly once.
 
 ### Invariant 2 — No Other Timing Sources Allowed
 
@@ -245,7 +290,7 @@ Any attempt to read Instant directly is considered a bug.
 
 Never compute your own dt.
 
-### Invariant 4 — Animations Use dt_secs Only
+### Invariant 4 — Animations Use dt.as_secs_f32() Only
 
 No integer durations inside easing math.
 
@@ -253,43 +298,46 @@ No integer durations inside easing math.
 
 Scroll inertia must be stable across frame spikes.
 
+### Invariant 6 — No Per-Widget Animation in Event Handlers
+
+All smoothing/animation happens in Animation Tick phase, not inside widget code.
+
 ---
 
-# **11. Implementation Checklist**
+# **13. Implementation Checklist**
 
 ### Core
 
-* [ ] Add `AppClock` in `core/app.rs`
-* [ ] Add `FrameTime` struct
-* [ ] Add `App::update_clock()` call at start of every frame
-* [ ] Expose `clock.frame()` to all subsystems
+* [x] Add `EngineTicker` in `core/app.rs`
+* [x] Add `FrameTime` struct
+* [x] Add `EngineTicker::begin_frame()` call at start of every frame
+* [x] Expose `frame_time` to all subsystems
 
 ### Input
 
 * [ ] Update all `Event` structs to store internal timestamps
-* [ ] Replace all timestamp logic with `clock.t`
+* [ ] Replace all timestamp logic with `frame_time.now`
 * [ ] Integrate with Input Coalescing (RFC-HAL-036)
 
 ### Animation
 
-* [ ] Create `AnimationDriver` using `clock.frame.dt_secs`
-* [ ] Ensure predictable easing
+* [ ] Create Animation Tick phase in frame loop
+* [ ] Ensure predictable easing using `dt.as_secs_f32()`
 
 ### Renderer
 
-* [ ] Synchronize frame pacing with `clock.dt`
+* [ ] Synchronize frame pacing with `frame_time.dt`
 
 ### Widgets
 
-* [ ] TextField caret blink uses `t`
-* [ ] ScrollArea inertia uses `dt`
-* [ ] Tooltip delays use `t`
-* [ ] Button long-press logic uses `t`
+* [ ] TextField caret blink uses `now`
+* [ ] ScrollArea inertia uses Animation Tick phase
+* [ ] Tooltip delays use `now`
+* [ ] Button long-press logic uses `now`
 
 ---
 
-# **12. End**
+# **14. End**
 
 This RFC unifies **the entire timing system** under one deterministic, monotonic clock — eliminating jitter, stutter, desync, and timestamp fragmentation.
-It is the **final pillar** that makes Halcyon’s event/input/animation model coherent and production-grade.
-
+It is the **final pillar** that makes Halcyon's event/input/animation model coherent and production-grade.
