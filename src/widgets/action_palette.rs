@@ -217,8 +217,7 @@ impl Widget for ActionPalette {
 
         // Search input area (top 40px)
         let input_rect = RectF::new(rect.x + 10.0, rect.y + 10.0, rect.width - 20.0, 30.0);
-        cx.scene
-            .push_rect(input_rect, Color::from_hex(0x1e1e1e), 1);
+        cx.scene.push_rect(input_rect, Color::from_hex(0x1e1e1e), 1);
 
         // Render query text
         let text_size = 16.0;

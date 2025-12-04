@@ -127,8 +127,7 @@ impl Widget for Button {
 
                 // Draw text at centered position using top-left origin
                 let run = cx.text_engine.shape(text, font_size);
-                cx.text_engine
-                    .draw(&run, label_x, label_y, color, cx.scene);
+                cx.text_engine.draw(&run, label_x, label_y, color, cx.scene);
             }
         }
         // Note: Child Label traversal paint will be skipped since we painted it here

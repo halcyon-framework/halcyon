@@ -498,7 +498,7 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
         // RFC-R-020 Stage 6: Debug logging for rounded clips (debug builds only)
         #[cfg(debug_assertions)]
         if let Some(rounded) = &clip_rounded {
-            log::debug!(
+            tracing::debug!(
                 "[R020-Stage6] Rounded clip active: rect = ({:.1}, {:.1}, {:.1}, {:.1}), radius = {:.1}",
                 abs_clip.x,
                 abs_clip.y,
