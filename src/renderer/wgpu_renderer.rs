@@ -128,21 +128,37 @@ struct RoundedClipUniform {
 }
 
 impl RoundedClipUniform {
-    /// RFC-R-020 Stage 9+12: Construct uniform with CPU-precomputed corner zone bounds
+    /// RFC-R-020 Stage 9+12+13: Construct uniform with CPU-precomputed corner zone bounds
     ///
     /// # Arguments
     /// * `rect_logical` - [x, y, width, height] in logical coordinates
     /// * `radii_logical` - [tl, tr, bl, br] corner radii in logical coordinates
     /// * `aa` - AA band width in logical pixels (Stage 12: parameterized)
+    ///
+    /// Stage 13: Inner bounds are now AA-aware, ensuring the safe zone is fully inside
+    /// the 100% coverage region for all corners (accounting for smoothstep AA band).
     fn new(rect_logical: [f32; 4], radii_logical: [f32; 4], aa: f32) -> Self {
         let [_x, _y, width, height] = rect_logical;
         let [tl, tr, bl, br] = radii_logical;
+        let aa = aa.max(0.0); // Ensure non-negative
 
-        // Inner safe zone (where no corner testing needed)
-        let inner_min = [tl.max(bl), tl.max(tr)];
-        let inner_max = [width - tr.max(br), height - bl.max(br)];
+        // Stage 13: Per-corner AA-extended radii for inner safe zone computation
+        let tl_ext = tl + aa;
+        let tr_ext = tr + aa;
+        let bl_ext = bl + aa;
+        let br_ext = br + aa;
+
+        // Inner safe zone (AA-aware): guaranteed full coverage, no corner testing needed
+        // Points here are at least `aa` away from any curved corner arc
+        let inner_min_x = tl_ext.max(bl_ext).min(width);
+        let inner_min_y = tl_ext.max(tr_ext).min(height);
+        let inner_max_x = (width - tr_ext.max(br_ext)).max(0.0);
+        let inner_max_y = (height - bl_ext.max(br_ext)).max(0.0);
+        let inner_min = [inner_min_x, inner_min_y];
+        let inner_max = [inner_max_x, inner_max_y];
 
         // Outer bounds (AA-expanded rect for early reject)
+        // Points outside this are guaranteed fully outside radius+AA
         let outer_min = [-aa, -aa];
         let outer_max = [width + aa, height + aa];
 

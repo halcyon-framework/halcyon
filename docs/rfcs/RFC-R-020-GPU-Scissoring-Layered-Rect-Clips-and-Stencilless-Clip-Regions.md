@@ -3,7 +3,7 @@
 **RFC-R-020**
 **GPU Scissoring, Layered Rect Clips & Stencilless Clip Regions**
 **Author:** Halcyon Architect
-**Status:** Stage 1 Implemented
+**Status:** Complete
 **Version:** 1.0
 
 **Depends On:**
@@ -19,23 +19,29 @@
 
 ## Implementation Status
 
-**Stage 1 Complete** (CPU-only scissor clipping)
+**RFC Complete** — All 13 stages implemented.
 
-Stage 1 implements unified CPU-side scissor clipping for all primitives:
+### Completed Stages
 
-* **Batcher clip stack**: Already correctly computes effective clip rect via intersection
-* **Text clipping unified**: `TextQuad` now carries `clip_rect`, text rendered with per-clip-group scissor
-* **Single scissor helper**: All primitives use `clip_rect_to_scissor()` in `wgpu_renderer.rs`
-* **Shape primitives ready**: Carry correct clip metadata for future Stage 2+ rendering
+* **Stage 1-8**: Foundation — scissor clipping, clip stack, rounded clip data structures
+* **Stage 9**: CPU precomputation of corner zones (inner/outer bounds)
+* **Stage 10**: Global toggle for GPU rounded clipping (`set_gpu_rounded_clips_enabled`)
+* **Stage 11**: CPU fallback detection for weak/buggy GPUs (Intel HD, SwiftShader, GL backend)
+* **Stage 12**: Parameterized AA radius (`set_rounded_clip_aa_radius`, default 1.0)
+* **Stage 13**: AA-aware inner bounds for multi-radius consistency
 
-**Files modified:**
-* `src/core/scene.rs` - Added `clip_rect` field to `TextQuad`
-* `src/renderer/wgpu_renderer.rs` - Unified text clipping path with scissor
+### Key Features
 
-**Not yet implemented (Stage 2+):**
-* GPU clip stack / ClipNode scene types
-* Non-rectangular clips / rounded mask clipping
-* Multi-pass rendering for complex clip regions
+* **Stencil-free GPU rounded clipping** with per-fragment AA via smoothstep
+* **CPU-precomputed bounds** for early accept/reject optimization
+* **Automatic fallback** to scissor-only on problematic GPUs
+* **Configurable AA radius** (0.25–4.0 logical pixels)
+* **Mixed corner radii** with consistent AA band thickness
+
+### Files Modified
+
+* `src/renderer/wgpu_renderer.rs` — `RectGlobalsUniform`, `RoundedClipUniform`, fallback detection
+* `src/renderer/shaders/rect.wgsl` — Fragment shader with AA coverage
 
 ---
 

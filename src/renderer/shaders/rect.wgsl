@@ -41,10 +41,11 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    // RFC-R-020 Stage 4+7+9+10+12: GPU rounded clip with AA in logical coordinates
+    // RFC-R-020 Stage 4+7+9+10+12+13: GPU rounded clip with AA in logical coordinates
     // Stage 9: Uses CPU-precomputed corner zone bounds for optimization
     // Stage 10: Global toggle for GPU rounded clipping
     // Stage 12: Parameterized AA radius from CPU
+    // Stage 13: Inner bounds are AA-aware (computed with radius+aa per corner)
 
     // RFC-R-020 Stage 10: Global toggle - when disabled, skip all clipping and AA
     if (globals.rounded_clip_enabled < 0.5) {
@@ -70,13 +71,16 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let local = frag_logical - rounded_clip.rect_logical.xy;
     let rect_size = rounded_clip.rect_logical.zw;
 
-    // RFC-R-020 Stage 9: AABB reject using precomputed outer bounds
+    // RFC-R-020 Stage 9+13: Outer bounds reject (AA-extended rect)
+    // Points outside are guaranteed fully outside radius+AA for all corners
     if (local.x < rounded_clip.outer_min.x || local.y < rounded_clip.outer_min.y ||
         local.x > rounded_clip.outer_max.x || local.y > rounded_clip.outer_max.y) {
         discard;
     }
 
-    // RFC-R-020 Stage 9: Early accept for inner safe zone (no corner testing needed)
+    // RFC-R-020 Stage 9+13: Inner safe zone accept (AA-aware)
+    // Points inside are guaranteed full coverage (distance <= radius for all corners)
+    // Bounds computed with (radius+aa) per corner to ensure consistency with smoothstep
     if (local.x >= rounded_clip.inner_min.x && local.x <= rounded_clip.inner_max.x &&
         local.y >= rounded_clip.inner_min.y && local.y <= rounded_clip.inner_max.y) {
         return input.color;
