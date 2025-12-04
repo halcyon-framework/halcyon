@@ -86,7 +86,10 @@ struct ClipRectUniform {
 
 /// Uniform buffer for rect pipeline globals.
 /// Must match WGSL: struct RectGlobals
-/// RFC-R-020 Stage 10: Added rounded_clip_enabled toggle
+/// RFC-R-020 Stage 10+12: Added rounded_clip_enabled toggle and AA radius
+///
+/// Note: WGSL struct alignment requires size to be multiple of 8 (due to vec2).
+/// 5 floats = 20 bytes, padded to 24 bytes.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct RectGlobalsUniform {
@@ -94,6 +97,10 @@ struct RectGlobalsUniform {
     scale_factor: f32,
     /// RFC-R-020 Stage 10: Global toggle for GPU rounded clipping (1.0 = enabled, 0.0 = disabled)
     rounded_clip_enabled: f32,
+    /// RFC-R-020 Stage 12: AA radius for rounded clips, in logical pixels. Default = 1.0.
+    rounded_clip_aa_radius: f32,
+    /// Padding to match WGSL struct alignment (24 bytes total)
+    _padding: f32,
 }
 
 /// Rounded clip parameters for rect pipeline.
@@ -121,14 +128,13 @@ struct RoundedClipUniform {
 }
 
 impl RoundedClipUniform {
-    /// RFC-R-020 Stage 9: Construct uniform with CPU-precomputed corner zone bounds
+    /// RFC-R-020 Stage 9+12: Construct uniform with CPU-precomputed corner zone bounds
     ///
     /// # Arguments
     /// * `rect_logical` - [x, y, width, height] in logical coordinates
     /// * `radii_logical` - [tl, tr, bl, br] corner radii in logical coordinates
-    fn new(rect_logical: [f32; 4], radii_logical: [f32; 4]) -> Self {
-        const AA: f32 = 1.0; // Hardcoded AA band width (matches WGSL)
-
+    /// * `aa` - AA band width in logical pixels (Stage 12: parameterized)
+    fn new(rect_logical: [f32; 4], radii_logical: [f32; 4], aa: f32) -> Self {
         let [_x, _y, width, height] = rect_logical;
         let [tl, tr, bl, br] = radii_logical;
 
@@ -137,8 +143,8 @@ impl RoundedClipUniform {
         let inner_max = [width - tr.max(br), height - bl.max(br)];
 
         // Outer bounds (AA-expanded rect for early reject)
-        let outer_min = [-AA, -AA];
-        let outer_max = [width + AA, height + AA];
+        let outer_min = [-aa, -aa];
+        let outer_max = [width + aa, height + aa];
 
         Self {
             rect_logical,
@@ -217,6 +223,9 @@ pub struct WgpuRenderer {
 
     // RFC-R-020 Stage 10: Global toggle for GPU rounded clipping
     gpu_rounded_clips_enabled: bool,
+
+    // RFC-R-020 Stage 12: AA radius for rounded clips, in logical pixels
+    rounded_clip_aa_radius: f32,
 
     // RFC-HAL-029: Glyph atlas and text rendering pipeline
     glyph_atlas: GlyphAtlas,
@@ -552,6 +561,7 @@ impl WgpuRenderer {
             last_batches: None,
             window_focused: true,
             gpu_rounded_clips_enabled: !use_cpu_fallback, // RFC-R-020 Stage 10+11: Disabled on fallback
+            rounded_clip_aa_radius: 1.0,                  // RFC-R-020 Stage 12: Default AA radius
             glyph_atlas,
             text_pipeline,
             text_bind_group,
@@ -791,6 +801,14 @@ impl WgpuRenderer {
         self.gpu_rounded_clips_enabled = enabled;
     }
 
+    /// RFC-R-020 Stage 12: Set AA radius for GPU rounded clips (in logical pixels).
+    ///
+    /// Value is clamped to [0.25, 4.0] logical pixels to avoid artifacts.
+    /// Default is 1.0.
+    pub fn set_rounded_clip_aa_radius(&mut self, radius: f32) {
+        self.rounded_clip_aa_radius = radius.clamp(0.25, 4.0);
+    }
+
     /// RFC-HAL-040 Stage 6: Centralized surface reconfiguration.
     ///
     /// Uses the current stored surface_config (which must already have correct
@@ -926,7 +944,7 @@ impl WgpuRenderer {
         // This rebuilds pipelines/bind groups if surface format or atlas changed.
         self.validate_pipelines();
 
-        // RFC-R-020 Stage 4+10: Upload rect globals uniform (viewport + scale + rounded clip toggle)
+        // RFC-R-020 Stage 4+10+12: Upload rect globals uniform
         let rect_globals = RectGlobalsUniform {
             viewport_size: [self.physical_width as f32, self.physical_height as f32],
             scale_factor: self.scale_factor,
@@ -935,6 +953,8 @@ impl WgpuRenderer {
             } else {
                 0.0
             },
+            rounded_clip_aa_radius: self.rounded_clip_aa_radius,
+            _padding: 0.0,
         };
         self.queue.write_buffer(
             &self.rect_globals_buffer,
@@ -1067,8 +1087,12 @@ impl WgpuRenderer {
                         )
                     };
 
-                    // RFC-R-020 Stage 9: Use constructor for CPU precomputation
-                    let rounded_clip_uniform = RoundedClipUniform::new(rect_logical, radii_logical);
+                    // RFC-R-020 Stage 9+12: Use constructor for CPU precomputation with AA radius
+                    let rounded_clip_uniform = RoundedClipUniform::new(
+                        rect_logical,
+                        radii_logical,
+                        self.rounded_clip_aa_radius,
+                    );
                     self.queue.write_buffer(
                         &self.rounded_clip_buffer,
                         0,
@@ -1207,8 +1231,12 @@ impl WgpuRenderer {
                         )
                     };
 
-                    // RFC-R-020 Stage 9: Use constructor for CPU precomputation
-                    let rounded_clip_uniform = RoundedClipUniform::new(rect_logical, radii_logical);
+                    // RFC-R-020 Stage 9+12: Use constructor for CPU precomputation with AA radius
+                    let rounded_clip_uniform = RoundedClipUniform::new(
+                        rect_logical,
+                        radii_logical,
+                        self.rounded_clip_aa_radius,
+                    );
                     self.queue.write_buffer(
                         &self.rounded_clip_buffer,
                         0,

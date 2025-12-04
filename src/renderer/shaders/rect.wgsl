@@ -1,8 +1,11 @@
-// RFC-R-020 Stage 4+10: Uniform definitions
+// RFC-R-020 Stage 4+10+12: Uniform definitions
+// Note: Struct size must be multiple of 8 (vec2 alignment) = 24 bytes
 struct RectGlobals {
     viewport_size: vec2<f32>,   // physical
     scale_factor: f32,          // logical→physical
     rounded_clip_enabled: f32,  // 1.0 = enabled, 0.0 = disabled
+    aa_radius_logical: f32,     // RFC-R-020 Stage 12: AA radius in logical pixels
+    _padding: f32,              // Alignment padding to 24 bytes
 }
 
 struct RoundedClip {
@@ -38,9 +41,10 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    // RFC-R-020 Stage 4+7+9+10: GPU rounded clip with AA in logical coordinates
+    // RFC-R-020 Stage 4+7+9+10+12: GPU rounded clip with AA in logical coordinates
     // Stage 9: Uses CPU-precomputed corner zone bounds for optimization
     // Stage 10: Global toggle for GPU rounded clipping
+    // Stage 12: Parameterized AA radius from CPU
 
     // RFC-R-020 Stage 10: Global toggle - when disabled, skip all clipping and AA
     if (globals.rounded_clip_enabled < 0.5) {
@@ -57,8 +61,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         return input.color;
     }
 
-    // RFC-R-020 Stage 7: AA band width in logical pixels (hardcoded)
-    let aa = 1.0;
+    // RFC-R-020 Stage 12: AA band width in logical pixels (from CPU)
+    let aa = globals.aa_radius_logical;
 
     // @builtin(position) is already in framebuffer pixel coordinates (physical)
     let frag_physical = input.position.xy;
