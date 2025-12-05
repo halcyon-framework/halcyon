@@ -4,7 +4,7 @@ use crate::core::hit_test::{
 };
 use crate::core::layout::{Constraints, FlexParams, LayoutResult};
 use crate::core::widget::{Widget, WidgetContentKey};
-use crate::utils::id::WidgetId;
+use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::utils::math::{Point, RectF, Size};
 use std::any::Any;
 use std::collections::HashMap;
@@ -56,7 +56,7 @@ pub enum WidgetKey {
 /// RFC-HAL-026: Stores dirty flags for layout invalidation
 /// RFC-HAL-086 Stage 5: Stores layout_scroll_offset for scroll-aware position computation
 pub struct WidgetNode {
-    pub id: WidgetId,
+    pub id: TreeWidgetId,
     pub key: Option<WidgetKey>,
     pub widget: Box<dyn Widget>,
     pub parent: Option<NodeId>,
@@ -93,7 +93,7 @@ pub struct WidgetNode {
 
 impl WidgetNode {
     pub fn new(
-        id: WidgetId,
+        id: TreeWidgetId,
         widget: Box<dyn Widget>,
         key: Option<WidgetKey>,
         z_order: i16,
@@ -133,14 +133,14 @@ pub struct OverlayHitRegion {
     /// Absolute rect of the owning widget (ScrollArea)
     pub owner_abs_rect: RectF,
     /// Widget ID that owns this overlay
-    pub widget_id: WidgetId,
+    pub widget_id: TreeWidgetId,
 }
 
 /// The widget tree - manages all widgets and their relationships
 pub struct WidgetTree {
     pub root: Option<NodeId>,
     nodes: Vec<Option<WidgetNode>>,
-    id_to_node: HashMap<WidgetId, NodeId>,
+    id_to_node: HashMap<TreeWidgetId, NodeId>,
     next_widget_id: u64,
     next_node_id: usize,
     free_list: Vec<usize>,
@@ -168,8 +168,8 @@ impl WidgetTree {
         }
     }
 
-    fn alloc_widget_id(&mut self) -> WidgetId {
-        let id = WidgetId(self.next_widget_id);
+    fn alloc_widget_id(&mut self) -> TreeWidgetId {
+        let id = TreeWidgetId(self.next_widget_id);
         self.next_widget_id += 1;
         id
     }
@@ -287,7 +287,7 @@ impl WidgetTree {
     }
 
     /// Find node by WidgetId
-    pub fn find_by_id(&self, widget_id: WidgetId) -> Option<NodeId> {
+    pub fn find_by_id(&self, widget_id: TreeWidgetId) -> Option<NodeId> {
         self.id_to_node.get(&widget_id).copied()
     }
 
@@ -359,7 +359,7 @@ impl WidgetTree {
     }
 
     /// Find NodeId by WidgetId (for event routing)
-    pub fn find_node_by_widget_id(&self, widget_id: WidgetId) -> Option<NodeId> {
+    pub fn find_node_by_widget_id(&self, widget_id: TreeWidgetId) -> Option<NodeId> {
         self.id_to_node.get(&widget_id).copied()
     }
 
@@ -378,12 +378,12 @@ impl WidgetTree {
     /// In debug builds, logs detailed error on failure.
     /// With HALCYON_STRICT_IDENTITY=1, panics on failure.
     #[inline]
-    pub fn verify_tree_widget_id(&self, widget_id: WidgetId) -> bool {
+    pub fn verify_tree_widget_id(&self, widget_id: TreeWidgetId) -> bool {
         let node_id = match self.id_to_node.get(&widget_id) {
             Some(nid) => *nid,
             None => {
                 Self::identity_violation(&format!(
-                    "WidgetId({}) not found in id_to_node",
+                    "TreeWidgetId({}) not found in id_to_node",
                     widget_id.0
                 ));
                 return false;
@@ -394,7 +394,7 @@ impl WidgetTree {
             Some(n) => n,
             None => {
                 Self::identity_violation(&format!(
-                    "WidgetId({}) maps to NodeId({}) but node is None",
+                    "TreeWidgetId({}) maps to NodeId({}) but node is None",
                     widget_id.0, node_id.0
                 ));
                 return false;
@@ -403,7 +403,7 @@ impl WidgetTree {
 
         if node.id != widget_id {
             Self::identity_violation(&format!(
-                "WidgetId({}) maps to NodeId({}) but node.id is WidgetId({})",
+                "TreeWidgetId({}) maps to NodeId({}) but node.id is TreeWidgetId({})",
                 widget_id.0, node_id.0, node.id.0
             ));
             return false;
@@ -436,7 +436,7 @@ impl WidgetTree {
                 // Check uniqueness
                 if !seen_ids.insert(node.id) {
                     Self::identity_violation(&format!(
-                        "Duplicate node.id WidgetId({}) at NodeId({})",
+                        "Duplicate node.id TreeWidgetId({}) at NodeId({})",
                         node.id.0, idx
                     ));
                 }
@@ -448,13 +448,13 @@ impl WidgetTree {
                     }
                     Some(&mapped_node_id) => {
                         Self::identity_violation(&format!(
-                            "Node at NodeId({}) has id WidgetId({}), but id_to_node maps to NodeId({})",
+                            "Node at NodeId({}) has id TreeWidgetId({}), but id_to_node maps to NodeId({})",
                             idx, node.id.0, mapped_node_id.0
                         ));
                     }
                     None => {
                         Self::identity_violation(&format!(
-                            "Node at NodeId({}) has id WidgetId({}) not in id_to_node",
+                            "Node at NodeId({}) has id TreeWidgetId({}) not in id_to_node",
                             idx, node.id.0
                         ));
                     }
@@ -593,7 +593,7 @@ impl WidgetTree {
     }
 
     /// Mark layout dirty by WidgetId (convenience for widgets that know their id)
-    pub fn mark_layout_dirty_by_widget_id(&mut self, widget_id: WidgetId) {
+    pub fn mark_layout_dirty_by_widget_id(&mut self, widget_id: TreeWidgetId) {
         if let Some(node_id) = self.find_node_by_widget_id(widget_id) {
             self.mark_layout_dirty(node_id);
         }
@@ -743,7 +743,7 @@ impl WidgetTree {
         for region in &self.overlay_hit_regions {
             if !self.verify_tree_widget_id(region.widget_id) {
                 Self::identity_violation(&format!(
-                    "Overlay region contains invalid WidgetId({})",
+                    "Overlay region contains invalid TreeWidgetId({})",
                     region.widget_id.0
                 ));
             }
@@ -883,16 +883,10 @@ impl WidgetTree {
             .map(|n| n.id);
 
         if let Some(node) = self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
-            // RFC-HAL-087: Debug assertion - widget.id() often differs from node.id
-            // This is expected behavior, not an error. Log only in debug for visibility.
-            #[cfg(debug_assertions)]
-            if widget.id() != node.id {
-                // This is normal: widget-internal ID differs from tree-managed ID.
-                // The tree-managed ID (node.id) is the source of truth for:
-                // - Event routing (id_to_node lookup)
-                // - Hit-testing (overlay regions)
-                // - Pointer capture
-            }
+            // RFC-HAL-087 Stage 3: widget.id() returns WidgetInternalId (widget's own ID)
+            // while node.id is TreeWidgetId (engine-assigned). These are intentionally
+            // different types and cannot be compared. The tree-managed ID (node.id) is
+            // the source of truth for event routing, hit-testing, and pointer capture.
 
             // Update widget and rect, but keep the same tree-managed node.id
             node.widget = widget;
@@ -913,7 +907,7 @@ impl WidgetTree {
 
     /// Compute absolute bounds for a widget by walking up to root
     /// This mirrors the traversal logic in paint/hit-test
-    pub fn compute_absolute_bounds(&self, widget_id: WidgetId) -> Option<RectF> {
+    pub fn compute_absolute_bounds(&self, widget_id: TreeWidgetId) -> Option<RectF> {
         let node_id = self.find_node_by_widget_id(widget_id)?;
 
         // Walk up to root, collecting relative rects and scroll offsets
@@ -1352,8 +1346,8 @@ impl Widget for DummyWidget {
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
 
-    fn id(&self) -> WidgetId {
-        WidgetId(0)
+    fn id(&self) -> WidgetInternalId {
+        WidgetInternalId(0)
     }
 }
 
@@ -1366,14 +1360,15 @@ mod tests {
     use super::*;
 
     /// Test widget for absolute position tests
+    /// RFC-HAL-087 Stage 3: Uses WidgetInternalId for widget-internal ID
     struct TestWidget {
-        widget_id: WidgetId,
+        internal_id: WidgetInternalId,
     }
 
     impl TestWidget {
-        fn new(id: u64) -> Self {
+        fn new(_tree_id: u64) -> Self {
             Self {
-                widget_id: WidgetId(id),
+                internal_id: WidgetInternalId::new(),
             }
         }
     }
@@ -1391,8 +1386,8 @@ mod tests {
 
         fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
 
-        fn id(&self) -> WidgetId {
-            self.widget_id
+        fn id(&self) -> WidgetInternalId {
+            self.internal_id
         }
     }
 
@@ -1505,20 +1500,20 @@ mod tests {
         //    abs grandchild = (10+5, 10+5) = (15, 15), size(10,10)
         //    Point (16,16) must hit grandchild
         let hit = tree.hit_test(16.0, 16.0).expect("expected a hit");
-        assert_eq!(hit.widget_id, WidgetId(3));
+        assert_eq!(hit.widget_id, TreeWidgetId(3));
 
         // 2) Point inside child but outside grandchild:
         //    child abs: (10,10) size (50,30)
         //    grandchild abs: (15,15..25,25)
         //    Point (12,12) must hit child
         let hit_child = tree.hit_test(12.0, 12.0).expect("expected a hit");
-        assert_eq!(hit_child.widget_id, WidgetId(2));
+        assert_eq!(hit_child.widget_id, TreeWidgetId(2));
 
         // 3) Point inside root but outside both children:
         //    root abs: (0,0) size (200,100)
         //    Point (1,1) must hit root
         let hit_root = tree.hit_test(1.0, 1.0).expect("expected a hit");
-        assert_eq!(hit_root.widget_id, WidgetId(1));
+        assert_eq!(hit_root.widget_id, TreeWidgetId(1));
 
         // 4) Point outside everything returns None
         assert!(tree.hit_test(500.0, 500.0).is_none());

@@ -8,12 +8,12 @@ use crate::core::layout::{
 use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetId;
+use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
 
 /// Framed container with border and background
 pub struct Panel {
-    id: WidgetId,
+    id: WidgetInternalId,
     pub child: NodeId,
     pub margin: Margins,
     pub padding: Padding,
@@ -25,7 +25,7 @@ pub struct Panel {
 impl Panel {
     pub fn new(child: NodeId) -> Self {
         Self {
-            id: WidgetId::new(),
+            id: WidgetInternalId::new(),
             child,
             margin: Margins::zero(),
             padding: Padding::all(8.0),
@@ -137,7 +137,7 @@ impl Widget for Panel {
         false
     }
 
-    fn id(&self) -> WidgetId {
+    fn id(&self) -> WidgetInternalId {
         self.id
     }
 

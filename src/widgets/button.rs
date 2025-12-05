@@ -6,7 +6,7 @@ use crate::core::layout::{
 };
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetId;
+use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,7 +18,7 @@ pub enum ButtonState {
 
 /// Interactive button widget with state machine
 pub struct Button {
-    id: WidgetId,
+    id: WidgetInternalId,
     pub child: NodeId,
     pub padding: Padding,
     pub state: ButtonState,
@@ -30,7 +30,7 @@ pub struct Button {
 impl Button {
     pub fn new(child: NodeId) -> Self {
         Self {
-            id: WidgetId::new(),
+            id: WidgetInternalId::new(),
             child,
             padding: Padding::all(8.0),
             state: ButtonState::Normal,
@@ -231,7 +231,7 @@ impl Widget for Button {
         }
     }
 
-    fn id(&self) -> WidgetId {
+    fn id(&self) -> WidgetInternalId {
         self.id
     }
 }

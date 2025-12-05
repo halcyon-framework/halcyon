@@ -5,7 +5,7 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetId;
+use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,7 +16,7 @@ pub enum Orientation {
 
 /// Thin line divider
 pub struct Divider {
-    id: WidgetId,
+    id: WidgetInternalId,
     pub orientation: Orientation,
     pub thickness: f32,
     pub color: Color,
@@ -25,7 +25,7 @@ pub struct Divider {
 impl Divider {
     pub fn horizontal(thickness: f32) -> Self {
         Self {
-            id: WidgetId::new(),
+            id: WidgetInternalId::new(),
             orientation: Orientation::Horizontal,
             thickness,
             color: Color::from_hex(0x505050),
@@ -34,7 +34,7 @@ impl Divider {
 
     pub fn vertical(thickness: f32) -> Self {
         Self {
-            id: WidgetId::new(),
+            id: WidgetInternalId::new(),
             orientation: Orientation::Vertical,
             thickness,
             color: Color::from_hex(0x505050),
@@ -87,7 +87,7 @@ impl Widget for Divider {
         false
     }
 
-    fn id(&self) -> WidgetId {
+    fn id(&self) -> WidgetInternalId {
         self.id
     }
 

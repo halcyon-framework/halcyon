@@ -8,7 +8,7 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetId;
+use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{Point, RectF, Size};
 use crate::widgets::ActionPalette;
 
@@ -20,13 +20,13 @@ use crate::widgets::ActionPalette;
 /// Does NOT render the palette. Does NOT contain the palette.
 /// Only paints the dim overlay.
 struct DimLayerWidget {
-    id: WidgetId,
+    id: WidgetInternalId,
 }
 
 impl DimLayerWidget {
     fn new() -> Self {
         Self {
-            id: WidgetId::new(),
+            id: WidgetInternalId::new(),
         }
     }
 }
@@ -59,7 +59,7 @@ impl Widget for DimLayerWidget {
         false
     }
 
-    fn id(&self) -> WidgetId {
+    fn id(&self) -> WidgetInternalId {
         self.id
     }
 }

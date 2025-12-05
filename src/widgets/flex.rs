@@ -7,12 +7,12 @@ use crate::core::layout::{
 use crate::core::scene::Color;
 use crate::core::widget::{LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetId;
+use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
 
 /// Flex layout container
 pub struct Flex {
-    id: WidgetId,
+    id: WidgetInternalId,
     axis: Axis,
     padding: EdgeInsets,
     spacing: f32,
@@ -32,7 +32,7 @@ impl Flex {
     /// Create a horizontal flex container
     pub fn row() -> Self {
         Self {
-            id: WidgetId::new(),
+            id: WidgetInternalId::new(),
             axis: Axis::Horizontal,
             padding: EdgeInsets::zero(),
             spacing: 0.0,
@@ -46,7 +46,7 @@ impl Flex {
     /// Create a vertical flex container
     pub fn column() -> Self {
         Self {
-            id: WidgetId::new(),
+            id: WidgetInternalId::new(),
             axis: Axis::Vertical,
             padding: EdgeInsets::zero(),
             spacing: 0.0,
@@ -747,7 +747,7 @@ impl Widget for Flex {
         // Children are painted by traversal
     }
 
-    fn id(&self) -> WidgetId {
+    fn id(&self) -> WidgetInternalId {
         self.id
     }
 }

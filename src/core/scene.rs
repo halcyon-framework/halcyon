@@ -1,4 +1,4 @@
-use crate::utils::id::WidgetId;
+use crate::utils::id::TreeWidgetId;
 use crate::utils::math::{Point, RectF};
 use std::cell::UnsafeCell;
 use std::sync::Arc;
@@ -416,7 +416,7 @@ pub struct ScrollbarVNode {
     /// Absolute rect of the owning ScrollArea (for local coords)
     pub owner_abs_rect: RectF,
     /// Widget ID of the owning ScrollArea
-    pub widget_id: WidgetId,
+    pub widget_id: TreeWidgetId,
 }
 
 /// Horizontal scrollbar overlay node for hit-testing
@@ -431,7 +431,7 @@ pub struct ScrollbarHNode {
     /// Absolute rect of the owning ScrollArea (for local coords)
     pub owner_abs_rect: RectF,
     /// Widget ID of the owning ScrollArea
-    pub widget_id: WidgetId,
+    pub widget_id: TreeWidgetId,
 }
 
 // ============================================================================
@@ -916,7 +916,12 @@ impl SceneBuilder {
     ///
     /// This creates a hit-testable region for the scrollbar track.
     /// The node is rendered in viewport space (does not scroll with content).
-    pub fn push_scrollbar_v(&mut self, track_abs: RectF, owner_abs: RectF, widget_id: WidgetId) {
+    pub fn push_scrollbar_v(
+        &mut self,
+        track_abs: RectF,
+        owner_abs: RectF,
+        widget_id: TreeWidgetId,
+    ) {
         self.nodes.push(SceneNode::ScrollbarV(ScrollbarVNode {
             track_abs_rect: track_abs,
             owner_abs_rect: owner_abs,
@@ -928,7 +933,12 @@ impl SceneBuilder {
     ///
     /// This creates a hit-testable region for the scrollbar track.
     /// The node is rendered in viewport space (does not scroll with content).
-    pub fn push_scrollbar_h(&mut self, track_abs: RectF, owner_abs: RectF, widget_id: WidgetId) {
+    pub fn push_scrollbar_h(
+        &mut self,
+        track_abs: RectF,
+        owner_abs: RectF,
+        widget_id: TreeWidgetId,
+    ) {
         self.nodes.push(SceneNode::ScrollbarH(ScrollbarHNode {
             track_abs_rect: track_abs,
             owner_abs_rect: owner_abs,

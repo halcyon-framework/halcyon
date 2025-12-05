@@ -1,4 +1,4 @@
-use crate::utils::id::WidgetId;
+use crate::utils::id::TreeWidgetId;
 use crate::utils::math::Point;
 
 // ============================================================================
@@ -138,7 +138,7 @@ pub enum EventPhase {
 /// Hit test result
 #[derive(Debug, Clone)]
 pub struct HitTestResult {
-    pub widget_id: WidgetId,
+    pub widget_id: TreeWidgetId,
     pub local_pos: (f32, f32),
     pub absolute_bounds: (f32, f32, f32, f32), // (x, y, width, height)
 }
@@ -149,7 +149,7 @@ pub struct HitTestResult {
 
 /// Focus manager - tracks which widget has keyboard focus
 pub struct FocusManager {
-    focused: Option<WidgetId>,
+    focused: Option<TreeWidgetId>,
 }
 
 impl FocusManager {
@@ -157,11 +157,11 @@ impl FocusManager {
         Self { focused: None }
     }
 
-    pub fn focused(&self) -> Option<WidgetId> {
+    pub fn focused(&self) -> Option<TreeWidgetId> {
         self.focused
     }
 
-    pub fn set_focus(&mut self, new_focus: Option<WidgetId>) {
+    pub fn set_focus(&mut self, new_focus: Option<TreeWidgetId>) {
         self.focused = new_focus;
     }
 }
@@ -178,7 +178,7 @@ impl Default for FocusManager {
 
 /// Pointer capture - for drag operations
 pub struct PointerCapture {
-    pub captured_widget: Option<WidgetId>,
+    pub captured_widget: Option<TreeWidgetId>,
     pub button: Option<PointerButton>,
 }
 
@@ -190,7 +190,7 @@ impl PointerCapture {
         }
     }
 
-    pub fn capture(&mut self, widget_id: WidgetId, button: PointerButton) {
+    pub fn capture(&mut self, widget_id: TreeWidgetId, button: PointerButton) {
         self.captured_widget = Some(widget_id);
         self.button = Some(button);
     }
@@ -200,7 +200,7 @@ impl PointerCapture {
         self.button = None;
     }
 
-    pub fn is_captured_by(&self, widget_id: WidgetId) -> bool {
+    pub fn is_captured_by(&self, widget_id: TreeWidgetId) -> bool {
         self.captured_widget == Some(widget_id)
     }
 
@@ -325,7 +325,7 @@ pub struct ShortcutId(pub u32);
 pub enum ShortcutScope {
     Global,
     FocusedWidget,
-    WidgetTree(WidgetId),
+    WidgetTree(TreeWidgetId),
 }
 
 /// Raw input event from platform layer (pre-fusion)

@@ -8,7 +8,7 @@ use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::runtime::actions::{Action, ActionId, ActionRegistry};
-use crate::utils::id::WidgetId;
+use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
 
 /// Action palette widget for searching and selecting actions.
@@ -16,7 +16,7 @@ use crate::utils::math::{RectF, Size};
 /// Stage 6: Self-contained widget with search input and results list.
 /// Stage 7: Extended to store action IDs for execution.
 pub struct ActionPalette {
-    id: WidgetId,
+    id: WidgetInternalId,
     /// Search query text
     query: String,
     /// Cursor position within query (for text editing)
@@ -35,7 +35,7 @@ impl ActionPalette {
     /// Create a new action palette widget.
     pub fn new() -> Self {
         Self {
-            id: WidgetId::new(),
+            id: WidgetInternalId::new(),
             query: String::new(),
             cursor: 0,
             result_names: Vec::new(),
@@ -266,7 +266,7 @@ impl Widget for ActionPalette {
         false
     }
 
-    fn id(&self) -> WidgetId {
+    fn id(&self) -> WidgetInternalId {
         self.id
     }
 }

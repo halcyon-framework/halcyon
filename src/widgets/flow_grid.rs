@@ -7,7 +7,7 @@ use crate::core::layout::{Alignment, FlexParams, LayoutResult};
 use crate::core::scene::Color;
 use crate::core::widget::{LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetId;
+use crate::utils::id::WidgetInternalId;
 use crate::utils::math::RectF;
 use crate::widgets::flex::Flex;
 
@@ -17,7 +17,7 @@ use crate::widgets::flex::Flex;
 /// flow/grid behavior. Items automatically wrap to new rows and grow to
 /// fill available space while respecting a minimum item width.
 pub struct FlowGrid {
-    id: WidgetId,
+    id: WidgetInternalId,
     flex: Flex,
     min_item_width: f32,
     spacing: f32,
@@ -32,7 +32,7 @@ impl FlowGrid {
         let flex = Flex::row().with_wrap().with_align_items(Alignment::Stretch);
 
         Self {
-            id: WidgetId::new(),
+            id: WidgetInternalId::new(),
             flex,
             min_item_width,
             spacing: 0.0,
@@ -92,7 +92,7 @@ impl Widget for FlowGrid {
         self.flex.paint(cx, rect, children)
     }
 
-    fn id(&self) -> WidgetId {
+    fn id(&self) -> WidgetInternalId {
         self.id
     }
 }

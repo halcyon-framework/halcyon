@@ -4,12 +4,12 @@ use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetId;
+use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
 
 /// Empty flexible element for spacing
 pub struct Spacer {
-    id: WidgetId,
+    id: WidgetInternalId,
     pub min: f32,
     pub max: f32,
 }
@@ -17,7 +17,7 @@ pub struct Spacer {
 impl Spacer {
     pub fn new(min: f32, max: f32) -> Self {
         Self {
-            id: WidgetId::new(),
+            id: WidgetInternalId::new(),
             min,
             max,
         }
@@ -61,7 +61,7 @@ impl Widget for Spacer {
         false
     }
 
-    fn id(&self) -> WidgetId {
+    fn id(&self) -> WidgetInternalId {
         self.id
     }
 

@@ -1,6 +1,6 @@
 # RFC-HAL-087: Widget Identity Model
 
-## Status: Stage 2 Implemented
+## Status: Stage 3 Implemented
 
 ## Problem Statement
 
@@ -148,7 +148,83 @@ Any identity violation triggers immediate panic instead of just logging.
 | Tree-managed | `alloc_widget_id()` | `id_to_node`, event routing, `Node.id`, scene overlays |
 | Widget-internal | `WidgetId::new()` | `widget.id()`, internal widget logic only |
 
+### Stage 3 (Implemented): Type-Safe Widget Identity
+
+Compile-time separation of engine and widget ID types prevents accidental leakage.
+
+#### 1. New Type Definitions (utils/id.rs)
+```rust
+/// Engine-managed widget identifier (used by tree, events, hit-test, scene)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TreeWidgetId(pub u64);
+
+/// Widget-internal identifier (used only inside widget implementations)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WidgetInternalId(pub u64);
+
+/// DEPRECATED: Use TreeWidgetId (engine) or WidgetInternalId (widgets)
+#[deprecated]
+pub type WidgetId = TreeWidgetId;
+```
+
+#### 2. Widget Trait Change
+```rust
+// Widget::id() now returns WidgetInternalId, NOT TreeWidgetId
+fn id(&self) -> WidgetInternalId;
+
+// paint_overlay receives TreeWidgetId from the tree traversal
+fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId);
+```
+
+#### 3. Engine APIs Use TreeWidgetId
+- `EventContext::widget_id: TreeWidgetId`
+- `EventRouter::dispatch_to_widget(widget_id: TreeWidgetId, ...)`
+- `HitTestResult::widget_id: TreeWidgetId`
+- `ScrollbarVNode::widget_id: TreeWidgetId`
+- `SceneNode` overlay types use TreeWidgetId
+
+#### 4. Widget Implementations Use WidgetInternalId
+```rust
+struct Button {
+    id: WidgetInternalId,  // Widget-internal ID
+    // ...
+}
+
+impl Widget for Button {
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+}
+```
+
+#### 5. CI Leakage Check Script
+```bash
+scripts/check_widget_id_leakage.sh
+```
+Verifies no WidgetInternalId appears in engine file public APIs.
+
+### Files Modified (Stage 3)
+
+| File | Changes |
+|------|---------|
+| `src/utils/id.rs` | New `TreeWidgetId`, `WidgetInternalId` types + deprecated alias |
+| `src/core/widget.rs` | `Widget::id()` returns `WidgetInternalId`, `EventContext` uses `TreeWidgetId` |
+| `src/core/widget_tree.rs` | Import and use `TreeWidgetId` throughout |
+| `src/core/event.rs` | Use `TreeWidgetId` for capture/focus |
+| `src/core/event_router.rs` | Use `TreeWidgetId` in event dispatch |
+| `src/core/scene.rs` | Use `TreeWidgetId` in scene nodes |
+| `src/widgets/*.rs` | All widgets use `WidgetInternalId` for internal ID |
+| `scripts/check_widget_id_leakage.sh` | CI script for compile-time enforcement |
+
+## ID System Summary (Updated)
+
+| Type | Source | Used By |
+|------|--------|---------|
+| `TreeWidgetId` | `alloc_widget_id()` in tree | `id_to_node`, event routing, `Node.id`, scene overlays, hit-test |
+| `WidgetInternalId` | `WidgetInternalId::new()` | `widget.id()`, internal widget logic only |
+
+Types are intentionally incompatible to catch misuse at compile time.
+
 ## Future Stages
 
-- **Stage 3**: Static analysis / lint to prevent accidental widget-internal ID leakage into engine systems
 - **Stage 4**: Consider unifying ID systems or making widget-internal IDs derive from tree IDs

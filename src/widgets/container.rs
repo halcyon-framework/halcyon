@@ -7,12 +7,12 @@ use crate::core::layout::{
 use crate::core::scene::Color;
 use crate::core::widget::{LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetId;
+use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
 
 /// Generic wrapper for layout grouping & background
 pub struct Container {
-    id: WidgetId,
+    id: WidgetInternalId,
     pub child: NodeId,
     pub padding: Padding,
     pub background: Option<Color>,
@@ -24,7 +24,7 @@ pub struct Container {
 impl Container {
     pub fn new(child: NodeId, padding: f32) -> Self {
         Self {
-            id: WidgetId::new(),
+            id: WidgetInternalId::new(),
             child,
             padding: Padding::all(padding),
             background: None,
@@ -127,7 +127,7 @@ impl Widget for Container {
         }
     }
 
-    fn id(&self) -> WidgetId {
+    fn id(&self) -> WidgetInternalId {
         self.id
     }
 

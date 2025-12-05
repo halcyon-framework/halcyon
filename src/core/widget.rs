@@ -5,7 +5,7 @@ use crate::core::scroll_container::ScrollContainer;
 use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
 use crate::core::widget_tree::WidgetTree;
-use crate::utils::id::WidgetId;
+use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::utils::math::{RectF, Size};
 
 /// RFC-HAL-035: Stable, cheap key for widget paint/content state.
@@ -159,8 +159,8 @@ impl<'a> LayoutContext<'a> {
     }
 
     /// RFC-HAL-026: Mark this widget as needing layout, propagating up to ancestors
-    /// Widgets call this via `cx.invalidate_layout(self.id())` when internal state changes
-    pub fn invalidate_layout(&mut self, widget_id: crate::utils::id::WidgetId) {
+    /// NOTE: Takes TreeWidgetId, not WidgetInternalId. Widgets should use EventContext::invalidate_layout().
+    pub fn invalidate_layout(&mut self, widget_id: TreeWidgetId) {
         self.tree.mark_layout_dirty_by_widget_id(widget_id);
     }
 }
@@ -192,7 +192,7 @@ impl<'a> PaintContext<'a> {
 /// Context provided during event handling (RFC-HAL-009)
 /// Allows widgets to request pointer capture and keyboard focus
 pub struct EventContext<'a> {
-    pub widget_id: WidgetId,
+    pub widget_id: TreeWidgetId,
     capture_requested: Option<crate::core::event::PointerButton>,
     focus_requested: bool,
     release_capture: bool,
@@ -216,7 +216,7 @@ pub struct EventContext<'a> {
 }
 
 impl<'a> EventContext<'a> {
-    pub fn new(widget_id: WidgetId, tree: *mut WidgetTree) -> Self {
+    pub fn new(widget_id: TreeWidgetId, tree: *mut WidgetTree) -> Self {
         Self {
             widget_id,
             capture_requested: None,
@@ -236,7 +236,7 @@ impl<'a> EventContext<'a> {
 
     /// RFC-HAL-033 Phase 2: Create EventContext with fused event data populated
     pub(crate) fn with_fused_data(
-        widget_id: WidgetId,
+        widget_id: TreeWidgetId,
         tree: *mut WidgetTree,
         global_pos: Option<crate::utils::math::Point>,
         local_pos: Option<crate::utils::math::Point>,
@@ -334,11 +334,11 @@ pub trait Widget {
     /// Used for elements that must render on top of children (e.g., scrollbars)
     ///
     /// # Parameters
-    /// - `tree_widget_id`: The tree-managed WidgetId (from alloc_widget_id), NOT self.id().
+    /// - `tree_widget_id`: The tree-managed TreeWidgetId (from alloc_widget_id), NOT self.id().
     ///   Use this for scene nodes that need to be hit-tested back to the widget tree.
     ///
     /// Default implementation does nothing
-    fn paint_overlay(&self, _cx: &mut PaintContext, _rect: RectF, _tree_widget_id: WidgetId) {}
+    fn paint_overlay(&self, _cx: &mut PaintContext, _rect: RectF, _tree_widget_id: TreeWidgetId) {}
 
     /// Handle an input event with phase-aware routing
     /// Return true if event was handled and should stop propagation
@@ -348,8 +348,9 @@ pub trait Widget {
         false
     }
 
-    /// Get widget ID
-    fn id(&self) -> WidgetId;
+    /// Get widget's internal ID (for widget-internal bookkeeping only)
+    /// RFC-HAL-087: Returns WidgetInternalId, NOT TreeWidgetId
+    fn id(&self) -> WidgetInternalId;
 
     /// Whether this widget should participate in hit-testing
     /// Widgets like Label that are purely visual should return false

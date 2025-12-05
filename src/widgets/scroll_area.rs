@@ -8,7 +8,7 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::scroll_container::ScrollContainer;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetId;
+use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::utils::math::{Point, RectF, Size};
 use crate::widgets::scrollbar::{ScrollbarH, ScrollbarV};
 
@@ -18,7 +18,7 @@ use crate::widgets::scrollbar::{ScrollbarH, ScrollbarV};
 /// RFC-HAL-086 Stage 3: Smoothing moved to ScrollContainer (target vs visual offsets).
 /// RFC-HAL-086 Stage 8: Interactive scrollbars with visual states and drag support.
 pub struct ScrollArea {
-    id: WidgetId,
+    id: WidgetInternalId,
     pub content: NodeId,
     /// RFC-HAL-086: Unified scroll container holding content_size, viewport_size, scroll offsets
     scroll: ScrollContainer,
@@ -38,7 +38,7 @@ pub struct ScrollArea {
 impl ScrollArea {
     pub fn new(content: NodeId) -> Self {
         Self {
-            id: WidgetId::new(),
+            id: WidgetInternalId::new(),
             content,
             scroll: ScrollContainer::new(),
             show_scrollbars: true,
@@ -156,7 +156,7 @@ impl Widget for ScrollArea {
         // Scrollbars are painted in paint_overlay() to render on top of children
     }
 
-    fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: WidgetId) {
+    fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
         // Paint scrollbars AFTER children so they render on top
         if self.show_scrollbars {
             self.paint_scrollbars(cx, rect, tree_widget_id);
@@ -223,7 +223,7 @@ impl Widget for ScrollArea {
         }
     }
 
-    fn id(&self) -> WidgetId {
+    fn id(&self) -> WidgetInternalId {
         self.id
     }
 
@@ -269,7 +269,7 @@ impl Widget for ScrollArea {
 }
 
 impl ScrollArea {
-    fn paint_scrollbars(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: WidgetId) {
+    fn paint_scrollbars(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
         // RFC-HAL-086 Stage 8: Scrollbar rendering with visual states + SceneNode hit-targets
 
         let (scroll_x, scroll_y) = self.scroll.target_offset();

@@ -4,7 +4,7 @@ use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetId;
+use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,7 +16,7 @@ pub enum AlignV {
 
 /// Horizontal flex layout container
 pub struct Row {
-    id: WidgetId,
+    id: WidgetInternalId,
     pub children: Vec<NodeId>,
     pub spacing: f32,
     pub align_vertical: AlignV,
@@ -25,7 +25,7 @@ pub struct Row {
 impl Row {
     pub fn new(children: Vec<NodeId>) -> Self {
         Self {
-            id: WidgetId::new(),
+            id: WidgetInternalId::new(),
             children,
             spacing: 0.0,
             align_vertical: AlignV::Top,
@@ -130,7 +130,7 @@ impl Widget for Row {
         false
     }
 
-    fn id(&self) -> WidgetId {
+    fn id(&self) -> WidgetInternalId {
         self.id
     }
 

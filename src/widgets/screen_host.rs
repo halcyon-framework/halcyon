@@ -7,7 +7,7 @@
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::widget::{LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetId;
+use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
 
 /// RFC-HAL-018 Stage 4: Host widget for screen and modal subtrees.
@@ -24,13 +24,13 @@ use crate::utils::math::{RectF, Size};
 /// Paint: No extra rendering, children paint themselves
 /// Children ordering: child[0] = base screen, child[1..] = modals (bottom-to-top)
 pub struct ScreenHost {
-    id: WidgetId,
+    id: WidgetInternalId,
 }
 
 impl ScreenHost {
     pub fn new() -> Self {
         Self {
-            id: WidgetId::new(),
+            id: WidgetInternalId::new(),
         }
     }
 }
@@ -70,7 +70,7 @@ impl Widget for ScreenHost {
         // Children (base screen, modals) are painted by the standard traversal.
     }
 
-    fn id(&self) -> WidgetId {
+    fn id(&self) -> WidgetInternalId {
         self.id
     }
 

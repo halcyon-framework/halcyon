@@ -7,14 +7,14 @@ use crate::core::event::{
     PointerCapture, PointerEvent, PointerEventKind,
 };
 use crate::core::widget_tree::WidgetTree;
-use crate::utils::id::WidgetId;
+use crate::utils::id::TreeWidgetId;
 
 /// Event router - coordinates event dispatch through the widget tree
 /// RFC-HAL-033 Phase 2: Click tracking removed - handled by InputFusion
 pub struct EventRouter {
     pub focus_manager: FocusManager,
     pub pointer_capture: PointerCapture,
-    hovered_widget: Option<WidgetId>,
+    hovered_widget: Option<TreeWidgetId>,
 }
 
 impl EventRouter {
@@ -51,13 +51,16 @@ impl EventRouter {
                 let (global_x, global_y) = event.global_pos;
                 if let Some(hit_result) = tree.hit_test(global_x, global_y) {
                     let target_id = hit_result.widget_id;
-                    tracing::info!("PointerDown: hit-test found WidgetId({:?})", target_id.0);
+                    tracing::info!(
+                        "PointerDown: hit-test found TreeWidgetId({:?})",
+                        target_id.0
+                    );
 
                     // RFC-HAL-087 Stage 2: Verify hit-test returned a resolvable ID
                     #[cfg(debug_assertions)]
                     debug_assert!(
                         tree.verify_tree_widget_id(target_id),
-                        "RFC-HAL-087: hit_test returned invalid WidgetId({})",
+                        "RFC-HAL-087: hit_test returned invalid TreeWidgetId({})",
                         target_id.0
                     );
 
@@ -72,7 +75,7 @@ impl EventRouter {
                 if let Some(captured_id) = self.pointer_capture.captured_widget {
                     // Exclusive capture: route directly to captured widget, no hit-testing
                     tracing::info!(
-                        "Pointer captured by WidgetId({:?}), routing {:?} event",
+                        "Pointer captured by TreeWidgetId({:?}), routing {:?} event",
                         captured_id.0,
                         event.kind
                     );
@@ -115,12 +118,12 @@ impl EventRouter {
                             // Track hover state changes
                             if self.hovered_widget != Some(target_id) {
                                 if let Some(old_id) = self.hovered_widget {
-                                    tracing::info!("MOUSE EXIT:  WidgetId({:?})", old_id.0);
+                                    tracing::info!("MOUSE EXIT:  TreeWidgetId({:?})", old_id.0);
                                 }
 
                                 let (abs_x, abs_y, width, height) = hit_result.absolute_bounds;
                                 tracing::info!(
-                                    "MOUSE ENTER: WidgetId({:?}) at absolute rect ({:.1}, {:.1}, {:.1}x{:.1})",
+                                    "MOUSE ENTER: TreeWidgetId({:?}) at absolute rect ({:.1}, {:.1}, {:.1}x{:.1})",
                                     target_id.0,
                                     abs_x,
                                     abs_y,
@@ -152,7 +155,7 @@ impl EventRouter {
             #[cfg(debug_assertions)]
             debug_assert!(
                 tree.verify_tree_widget_id(target_id),
-                "RFC-HAL-087: scroll hit_test returned invalid WidgetId({})",
+                "RFC-HAL-087: scroll hit_test returned invalid TreeWidgetId({})",
                 target_id.0
             );
 
@@ -176,7 +179,7 @@ impl EventRouter {
     }
 
     /// Build path from root to target widget
-    fn build_event_path(&self, tree: &WidgetTree, target_id: WidgetId) -> Vec<WidgetId> {
+    fn build_event_path(&self, tree: &WidgetTree, target_id: TreeWidgetId) -> Vec<TreeWidgetId> {
         let mut path = Vec::new();
 
         // Find the NodeId for this WidgetId
@@ -204,7 +207,7 @@ impl EventRouter {
     fn dispatch_pointer_event(
         &mut self,
         tree: &mut WidgetTree,
-        event_path: &[WidgetId],
+        event_path: &[TreeWidgetId],
         event: PointerEvent,
     ) {
         if event_path.is_empty() {
@@ -329,7 +332,7 @@ impl EventRouter {
     fn dispatch_to_widget(
         &mut self,
         tree: &mut WidgetTree,
-        widget_id: WidgetId,
+        widget_id: TreeWidgetId,
         event: &Event,
         phase: EventPhase,
     ) -> bool {
@@ -342,7 +345,7 @@ impl EventRouter {
             if let Some(node) = tree.node_mut(node_id) {
                 if matches!(event, Event::Pointer(_)) {
                     tracing::info!(
-                        "DISPATCH: WidgetId({:?}) receiving event in {:?} phase",
+                        "DISPATCH: TreeWidgetId({:?}) receiving event in {:?} phase",
                         widget_id.0,
                         phase
                     );
@@ -368,7 +371,7 @@ impl EventRouter {
     }
 
     /// Route event directly to a specific widget (for captured pointer or focused keys)
-    fn route_to_widget(&mut self, tree: &mut WidgetTree, widget_id: WidgetId, event: &Event) {
+    fn route_to_widget(&mut self, tree: &mut WidgetTree, widget_id: TreeWidgetId, event: &Event) {
         self.dispatch_to_widget(tree, widget_id, event, EventPhase::Target);
     }
 }
@@ -571,21 +574,22 @@ mod tests {
     use crate::core::layout::{Constraints, LayoutResult};
     use crate::core::widget::{LayoutContext, PaintContext, Widget};
     use crate::core::widget_tree::{NodeId, WidgetTree};
-    use crate::utils::id::WidgetId;
+    use crate::utils::id::{TreeWidgetId, WidgetInternalId};
     use crate::utils::math::{Point, RectF, Size};
     use std::cell::RefCell;
     use std::rc::Rc;
 
     /// Test widget that records received events for verification
     struct RecordingWidget {
-        widget_id: WidgetId,
+        /// RFC-HAL-087: Widget-internal ID (not used by tree)
+        internal_id: WidgetInternalId,
         received_events: Rc<RefCell<Vec<(f32, f32)>>>,
     }
 
     impl RecordingWidget {
-        fn new(id: u64, events: Rc<RefCell<Vec<(f32, f32)>>>) -> Self {
+        fn new(_tree_id: u64, events: Rc<RefCell<Vec<(f32, f32)>>>) -> Self {
             Self {
-                widget_id: WidgetId(id),
+                internal_id: WidgetInternalId::new(),
                 received_events: events,
             }
         }
@@ -604,8 +608,8 @@ mod tests {
 
         fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
 
-        fn id(&self) -> WidgetId {
-            self.widget_id
+        fn id(&self) -> WidgetInternalId {
+            self.internal_id
         }
 
         fn handle_event(
@@ -721,10 +725,10 @@ mod tests {
 
         // Hit-test at (50, 50) should hit left_child
         let hit = tree.hit_test(50.0, 50.0).expect("should hit");
-        assert_eq!(hit.widget_id, WidgetId(2));
+        assert_eq!(hit.widget_id, TreeWidgetId(2));
 
         // Hit-test at (150, 50) should hit right_child
         let hit = tree.hit_test(150.0, 50.0).expect("should hit");
-        assert_eq!(hit.widget_id, WidgetId(3));
+        assert_eq!(hit.widget_id, TreeWidgetId(3));
     }
 }

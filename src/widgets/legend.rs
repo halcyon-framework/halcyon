@@ -4,7 +4,7 @@ use crate::core::layout::{Constraints, LayoutResult, Padding};
 use crate::core::scene::Color;
 use crate::core::widget::{LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetId;
+use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
 
 /// Legend widget - fieldset-style container with inline caption
@@ -12,7 +12,7 @@ use crate::utils::math::{RectF, Size};
 /// Legend wraps a single content child and displays a caption text
 /// inline with the top border (like HTML fieldset/legend).
 pub struct Legend {
-    id: WidgetId,
+    id: WidgetInternalId,
     pub content: NodeId,
     pub label: String,
     pub padding: Padding,
@@ -28,7 +28,7 @@ pub struct Legend {
 impl Legend {
     pub fn new(content: NodeId, label: impl Into<String>) -> Self {
         Self {
-            id: WidgetId::new(),
+            id: WidgetInternalId::new(),
             content,
             label: label.into(),
             padding: Padding::all(8.0),
@@ -223,7 +223,7 @@ impl Widget for Legend {
         // Children are painted by tree traversal
     }
 
-    fn id(&self) -> WidgetId {
+    fn id(&self) -> WidgetInternalId {
         self.id
     }
 

@@ -7,7 +7,7 @@ use crate::core::paragraph::{LayoutParams, Line, Paragraph, ParagraphLayoutEngin
 use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetId;
+use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
 use std::borrow::Cow;
 
@@ -16,7 +16,7 @@ use std::borrow::Cow;
 /// Uses RFC-048 ParagraphLayoutEngine for line breaking and layout,
 /// while rendering through TextEngine for renderer compatibility.
 pub struct TextBlock {
-    id: WidgetId,
+    id: WidgetInternalId,
     text: String,
     font_size: f32,
     color: Color,
@@ -31,7 +31,7 @@ pub struct TextBlock {
 impl TextBlock {
     pub fn new(text: impl Into<String>) -> Self {
         Self {
-            id: WidgetId::new(),
+            id: WidgetInternalId::new(),
             text: text.into(),
             font_size: 18.0,
             color: Color::WHITE,
@@ -66,11 +66,14 @@ impl TextBlock {
     }
 
     /// Set the text content (runtime mutation)
-    /// RFC-HAL-026: Requires LayoutContext to propagate layout invalidation
-    pub fn set_text(&mut self, text: impl Into<String>, cx: &mut LayoutContext) {
+    ///
+    /// RFC-HAL-087 Stage 3: Widgets no longer have access to their TreeWidgetId,
+    /// so layout invalidation must be handled by the caller who has access to the tree.
+    /// The LayoutContext parameter is retained for potential future use.
+    pub fn set_text(&mut self, text: impl Into<String>, _cx: &mut LayoutContext) {
         self.text = text.into();
         self.invalidate_cache();
-        cx.invalidate_layout(self.id);
+        // Layout invalidation must be handled by caller with access to TreeWidgetId
     }
 
     /// Get the text content
@@ -217,7 +220,7 @@ impl Widget for TextBlock {
         false
     }
 
-    fn id(&self) -> WidgetId {
+    fn id(&self) -> WidgetInternalId {
         self.id
     }
 

@@ -5,12 +5,12 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetId;
+use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
 
 /// Text label widget
 pub struct Label {
-    id: WidgetId,
+    id: WidgetInternalId,
     pub text: String,
     pub size: f32,
     pub color: Color,
@@ -20,7 +20,7 @@ pub struct Label {
 impl Label {
     pub fn new(text: impl Into<String>) -> Self {
         Self {
-            id: WidgetId::new(),
+            id: WidgetInternalId::new(),
             text: text.into(),
             size: 18.0,
             color: Color::WHITE,
@@ -78,7 +78,7 @@ impl Widget for Label {
         false
     }
 
-    fn id(&self) -> WidgetId {
+    fn id(&self) -> WidgetInternalId {
         self.id
     }
 
