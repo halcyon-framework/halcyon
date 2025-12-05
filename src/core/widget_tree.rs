@@ -286,7 +286,7 @@ impl WidgetTree {
         self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut())
     }
 
-    /// Find node by WidgetId
+    /// Find node by TreeWidgetId
     pub fn find_by_id(&self, widget_id: TreeWidgetId) -> Option<NodeId> {
         self.id_to_node.get(&widget_id).copied()
     }
@@ -358,7 +358,7 @@ impl WidgetTree {
         self.node(node_id).map(|n| n.flex).unwrap_or_default()
     }
 
-    /// Find NodeId by WidgetId (for event routing)
+    /// Find NodeId by TreeWidgetId (for event routing)
     pub fn find_node_by_widget_id(&self, widget_id: TreeWidgetId) -> Option<NodeId> {
         self.id_to_node.get(&widget_id).copied()
     }
@@ -367,7 +367,7 @@ impl WidgetTree {
     // RFC-HAL-087 Stage 2: Identity Verification Guards
     // ========================================================================
 
-    /// RFC-HAL-087 Stage 2: Verify a WidgetId is valid in the tree.
+    /// RFC-HAL-087 Stage 2: Verify a TreeWidgetId is valid in the tree.
     ///
     /// Checks:
     /// - ID exists in `id_to_node`
@@ -592,7 +592,7 @@ impl WidgetTree {
         }
     }
 
-    /// Mark layout dirty by WidgetId (convenience for widgets that know their id)
+    /// Mark layout dirty by TreeWidgetId (for callers with access to tree IDs)
     pub fn mark_layout_dirty_by_widget_id(&mut self, widget_id: TreeWidgetId) {
         if let Some(node_id) = self.find_node_by_widget_id(widget_id) {
             self.mark_layout_dirty(node_id);
@@ -866,11 +866,11 @@ impl WidgetTree {
 
     /// Restore widget back into tree after layout/paint
     ///
-    /// RFC-HAL-087: The node keeps its tree-managed WidgetId (from alloc_widget_id).
+    /// RFC-HAL-087: The node keeps its tree-managed TreeWidgetId (from alloc_widget_id).
     /// Only the widget instance and rect are replaced. Node.id is NEVER modified.
     ///
     /// # Identity Invariant
-    /// Widget-internal IDs (from WidgetId::new()) may differ from tree-managed IDs.
+    /// Widget-internal IDs (WidgetInternalId) differ from tree-managed IDs (TreeWidgetId).
     /// This is expected and harmless - the tree-managed ID is the source of truth
     /// for event routing, hit-testing, and scene graph overlay nodes.
     pub fn restore_widget(&mut self, node_id: NodeId, widget: Box<dyn Widget>, rect: RectF) {

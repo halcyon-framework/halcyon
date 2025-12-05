@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // ============================================================================
-// RFC-HAL-087 Stage 3: Type-Safe Widget Identity
+// RFC-HAL-087 Stage 4: Type-Safe Widget Identity (Final)
 // ============================================================================
 //
 // Two distinct ID types prevent compile-time leakage of widget-internal IDs
@@ -70,19 +70,6 @@ impl Default for WidgetInternalId {
         Self::new()
     }
 }
-
-// ============================================================================
-// Legacy Alias (Deprecated)
-// ============================================================================
-
-/// DEPRECATED: Use TreeWidgetId for engine APIs, WidgetInternalId for widgets.
-///
-/// This alias exists only for migration. Will be removed in future version.
-#[deprecated(
-    since = "0.1.3",
-    note = "Use TreeWidgetId (engine) or WidgetInternalId (widgets)"
-)]
-pub type WidgetId = TreeWidgetId;
 
 #[cfg(test)]
 mod tests {

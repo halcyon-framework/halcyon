@@ -1,13 +1,13 @@
 # RFC-HAL-087: Widget Identity Model
 
-## Status: Stage 3 Implemented
+## Status: Stage 4 Implemented (Complete)
 
 ## Problem Statement
 
 Widget identity was non-invariant due to two separate ID systems:
 
 1. **Tree-managed IDs** (`Node.id`) - allocated by `alloc_widget_id()` in `add_child()`
-2. **Widget-internal IDs** (`widget.id()`) - allocated by `WidgetId::new()` in widget constructors
+2. **Widget-internal IDs** (`widget.id()`) - allocated by `WidgetInternalId::new()` in widget constructors
 
 The `restore_widget` function previously mutated `node.id` to match `widget.id()`, corrupting the `id_to_node` mapping. Scrollbar SceneNodes were emitting widget-internal IDs, which couldn't be resolved back through `id_to_node`.
 
@@ -17,7 +17,7 @@ The `restore_widget` function previously mutated `node.id` to match `widget.id()
 
 ### Invariants
 
-1. **Tree-managed WidgetId is the only ID used by engine core systems**:
+1. **TreeWidgetId is the only ID used by engine core systems**:
    - Event routing (`EventRouter`)
    - Hit-testing (`WidgetTree::hit_test`)
    - Scene graph overlay nodes (`SceneNode::ScrollbarV/H`)
@@ -35,7 +35,7 @@ The `restore_widget` function previously mutated `node.id` to match `widget.id()
    - Never modified afterward
    - `restore_widget` replaces widget + rect, **never** changes `Node.id`
 
-4. **Any API producing an engine-level WidgetId gets it from the tree, not from the widget**:
+4. **Any API producing an engine-level TreeWidgetId gets it from the tree, not from the widget**:
    - `paint_overlay` receives `tree_widget_id` from the paint traversal
    - Scene nodes store the tree-managed ID, not `widget.id()`
 
@@ -59,7 +59,7 @@ pub fn restore_widget(&mut self, node_id: NodeId, widget: Box<dyn Widget>, rect:
 #### 2. `paint_overlay` Receives Tree-Managed ID (widget.rs, app.rs)
 ```rust
 // Widget trait
-fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: WidgetId);
+fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId);
 
 // app.rs paint traversal
 if let Some(node) = cx.tree.node(node_id) {
@@ -70,7 +70,7 @@ if let Some(node) = cx.tree.node(node_id) {
 
 #### 3. Scrollbar Scene Nodes Use Tree IDs (scroll_area.rs)
 ```rust
-fn paint_scrollbars(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: WidgetId) {
+fn paint_scrollbars(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
     // Uses tree_widget_id, NOT self.id
     cx.scene.push_scrollbar_v(abs_hit, rect, tree_widget_id);
     cx.scene.push_scrollbar_h(abs_hit, rect, tree_widget_id);
@@ -83,7 +83,7 @@ fn paint_scrollbars(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: W
 #[cfg(debug_assertions)]
 if tree.find_node_by_widget_id(target_id).is_none() {
     tracing::error!(
-        "RFC-HAL-087 VIOLATION: hit_test returned WidgetId({:?}) not in id_to_node!",
+        "RFC-HAL-087 VIOLATION: hit_test returned TreeWidgetId({:?}) not in id_to_node!",
         target_id.0
     );
 }
@@ -101,11 +101,11 @@ if tree.find_node_by_widget_id(target_id).is_none() {
 
 ### Stage 2 (Implemented): Enforcement Hooks
 
-Active runtime verification that prevents incorrect WidgetId usage.
+Active runtime verification that prevents incorrect TreeWidgetId usage.
 
 #### 1. `verify_tree_widget_id()` - Single ID Verification
 ```rust
-pub fn verify_tree_widget_id(&self, widget_id: WidgetId) -> bool {
+pub fn verify_tree_widget_id(&self, widget_id: TreeWidgetId) -> bool {
     // Checks: ID in id_to_node, node exists, node.id == widget_id
     // On failure: logs error, optionally panics in strict mode
 }
@@ -141,12 +141,12 @@ Any identity violation triggers immediate panic instead of just logging.
 | `src/core/event_router.rs` | Updated guards to use `verify_tree_widget_id()` |
 | `src/core/app.rs` | Call `verify_all_nodes_consistent()` after `build_scene()` |
 
-## ID System Summary
+## ID System Summary (Pre-Stage 3)
 
 | System | Source | Used By |
 |--------|--------|---------|
 | Tree-managed | `alloc_widget_id()` | `id_to_node`, event routing, `Node.id`, scene overlays |
-| Widget-internal | `WidgetId::new()` | `widget.id()`, internal widget logic only |
+| Widget-internal | `WidgetInternalId::new()` | `widget.id()`, internal widget logic only |
 
 ### Stage 3 (Implemented): Type-Safe Widget Identity
 
@@ -161,10 +161,6 @@ pub struct TreeWidgetId(pub u64);
 /// Widget-internal identifier (used only inside widget implementations)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WidgetInternalId(pub u64);
-
-/// DEPRECATED: Use TreeWidgetId (engine) or WidgetInternalId (widgets)
-#[deprecated]
-pub type WidgetId = TreeWidgetId;
 ```
 
 #### 2. Widget Trait Change
@@ -207,7 +203,7 @@ Verifies no WidgetInternalId appears in engine file public APIs.
 
 | File | Changes |
 |------|---------|
-| `src/utils/id.rs` | New `TreeWidgetId`, `WidgetInternalId` types + deprecated alias |
+| `src/utils/id.rs` | New `TreeWidgetId`, `WidgetInternalId` types |
 | `src/core/widget.rs` | `Widget::id()` returns `WidgetInternalId`, `EventContext` uses `TreeWidgetId` |
 | `src/core/widget_tree.rs` | Import and use `TreeWidgetId` throughout |
 | `src/core/event.rs` | Use `TreeWidgetId` for capture/focus |
@@ -216,7 +212,25 @@ Verifies no WidgetInternalId appears in engine file public APIs.
 | `src/widgets/*.rs` | All widgets use `WidgetInternalId` for internal ID |
 | `scripts/check_widget_id_leakage.sh` | CI script for compile-time enforcement |
 
-## ID System Summary (Updated)
+### Stage 4 (Implemented): Cleanup and Consolidation
+
+Removal of deprecated alias and final cleanup.
+
+#### Changes
+- Removed deprecated `pub type WidgetId = TreeWidgetId` alias
+- Updated all comments from "WidgetId" to explicit type names
+- No more ambiguity: `TreeWidgetId` for engine, `WidgetInternalId` for widgets
+
+#### Files Modified (Stage 4)
+
+| File | Changes |
+|------|---------|
+| `src/utils/id.rs` | Removed deprecated alias, updated header to Stage 4 |
+| `src/core/widget_tree.rs` | Updated comments to use TreeWidgetId |
+| `src/core/event_router.rs` | Updated comments to use TreeWidgetId |
+| `docs/rfcs/RFC-HAL-087-Widget-Identity-Model.md` | Updated to Stage 4 complete |
+
+## Final ID System
 
 | Type | Source | Used By |
 |------|--------|---------|
@@ -224,7 +238,4 @@ Verifies no WidgetInternalId appears in engine file public APIs.
 | `WidgetInternalId` | `WidgetInternalId::new()` | `widget.id()`, internal widget logic only |
 
 Types are intentionally incompatible to catch misuse at compile time.
-
-## Future Stages
-
-- **Stage 4**: Consider unifying ID systems or making widget-internal IDs derive from tree IDs
+No deprecated aliases remain - the identity model is complete.

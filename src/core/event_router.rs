@@ -182,7 +182,7 @@ impl EventRouter {
     fn build_event_path(&self, tree: &WidgetTree, target_id: TreeWidgetId) -> Vec<TreeWidgetId> {
         let mut path = Vec::new();
 
-        // Find the NodeId for this WidgetId
+        // Find the NodeId for this TreeWidgetId
         if let Some(target_node_id) = tree.find_node_by_widget_id(target_id) {
             let mut current = Some(target_node_id);
 
