@@ -202,6 +202,10 @@ impl WidgetTree {
         self.id_to_node.insert(widget_id, node_id);
         self.root = Some(node_id);
 
+        // RFC-HAL-087 Stage 2: Verify newly created root node
+        #[cfg(debug_assertions)]
+        debug_assert!(self.verify_tree_widget_id(widget_id));
+
         node_id
     }
 
@@ -240,6 +244,10 @@ impl WidgetTree {
 
         self.nodes[node_id.0] = Some(node);
         self.id_to_node.insert(widget_id, node_id);
+
+        // RFC-HAL-087 Stage 2: Verify newly created node
+        #[cfg(debug_assertions)]
+        debug_assert!(self.verify_tree_widget_id(widget_id));
 
         node_id
     }
@@ -353,6 +361,137 @@ impl WidgetTree {
     /// Find NodeId by WidgetId (for event routing)
     pub fn find_node_by_widget_id(&self, widget_id: WidgetId) -> Option<NodeId> {
         self.id_to_node.get(&widget_id).copied()
+    }
+
+    // ========================================================================
+    // RFC-HAL-087 Stage 2: Identity Verification Guards
+    // ========================================================================
+
+    /// RFC-HAL-087 Stage 2: Verify a WidgetId is valid in the tree.
+    ///
+    /// Checks:
+    /// - ID exists in `id_to_node`
+    /// - Node exists at that NodeId
+    /// - `node.id == widget_id` (consistency)
+    ///
+    /// Returns true if valid, false otherwise.
+    /// In debug builds, logs detailed error on failure.
+    /// With HALCYON_STRICT_IDENTITY=1, panics on failure.
+    #[inline]
+    pub fn verify_tree_widget_id(&self, widget_id: WidgetId) -> bool {
+        let node_id = match self.id_to_node.get(&widget_id) {
+            Some(nid) => *nid,
+            None => {
+                Self::identity_violation(&format!(
+                    "WidgetId({}) not found in id_to_node",
+                    widget_id.0
+                ));
+                return false;
+            }
+        };
+
+        let node = match self.node(node_id) {
+            Some(n) => n,
+            None => {
+                Self::identity_violation(&format!(
+                    "WidgetId({}) maps to NodeId({}) but node is None",
+                    widget_id.0, node_id.0
+                ));
+                return false;
+            }
+        };
+
+        if node.id != widget_id {
+            Self::identity_violation(&format!(
+                "WidgetId({}) maps to NodeId({}) but node.id is WidgetId({})",
+                widget_id.0, node_id.0, node.id.0
+            ));
+            return false;
+        }
+
+        true
+    }
+
+    /// RFC-HAL-087 Stage 2: Verify all nodes are consistent.
+    ///
+    /// Validates:
+    /// - Every node.id is unique
+    /// - id_to_node.len() matches active node count
+    /// - No stale IDs remain in id_to_node
+    /// - Every id_to_node entry points to a valid node with matching ID
+    ///
+    /// Only runs in debug builds (no-op in release).
+    #[cfg(debug_assertions)]
+    pub fn verify_all_nodes_consistent(&self) {
+        use std::collections::HashSet;
+
+        let mut seen_ids = HashSet::new();
+        let mut active_count = 0;
+
+        // Check all nodes
+        for (idx, slot) in self.nodes.iter().enumerate() {
+            if let Some(node) = slot {
+                active_count += 1;
+
+                // Check uniqueness
+                if !seen_ids.insert(node.id) {
+                    Self::identity_violation(&format!(
+                        "Duplicate node.id WidgetId({}) at NodeId({})",
+                        node.id.0, idx
+                    ));
+                }
+
+                // Check id_to_node mapping
+                match self.id_to_node.get(&node.id) {
+                    Some(&mapped_node_id) if mapped_node_id.0 == idx => {
+                        // Correct mapping
+                    }
+                    Some(&mapped_node_id) => {
+                        Self::identity_violation(&format!(
+                            "Node at NodeId({}) has id WidgetId({}), but id_to_node maps to NodeId({})",
+                            idx, node.id.0, mapped_node_id.0
+                        ));
+                    }
+                    None => {
+                        Self::identity_violation(&format!(
+                            "Node at NodeId({}) has id WidgetId({}) not in id_to_node",
+                            idx, node.id.0
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Check id_to_node size matches
+        if self.id_to_node.len() != active_count {
+            Self::identity_violation(&format!(
+                "id_to_node has {} entries but {} active nodes exist",
+                self.id_to_node.len(),
+                active_count
+            ));
+        }
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[inline]
+    pub fn verify_all_nodes_consistent(&self) {
+        // No-op in release builds
+    }
+
+    /// RFC-HAL-087 Stage 2: Report an identity violation.
+    ///
+    /// In debug builds: logs error via tracing.
+    /// With HALCYON_STRICT_IDENTITY=1: panics.
+    #[cold]
+    fn identity_violation(msg: &str) {
+        tracing::error!("RFC-HAL-087 IDENTITY VIOLATION: {}", msg);
+
+        if std::env::var("HALCYON_STRICT_IDENTITY")
+            .map(|v| v == "1")
+            .unwrap_or(false)
+        {
+            panic!("RFC-HAL-087 STRICT MODE: {}", msg);
+        }
     }
 
     /// RFC-HAL-086 Stage 7: Compute cumulative scroll offset from root to a node.
@@ -598,6 +737,17 @@ impl WidgetTree {
     pub fn set_overlay_hit_regions_from_scene(&mut self, scene: &crate::core::scene::SceneGraph) {
         self.overlay_hit_regions.clear();
         Self::collect_overlay_regions(&scene.root, &mut self.overlay_hit_regions);
+
+        // RFC-HAL-087 Stage 2: Verify all overlay regions have valid tree IDs
+        #[cfg(debug_assertions)]
+        for region in &self.overlay_hit_regions {
+            if !self.verify_tree_widget_id(region.widget_id) {
+                Self::identity_violation(&format!(
+                    "Overlay region contains invalid WidgetId({})",
+                    region.widget_id.0
+                ));
+            }
+        }
     }
 
     /// Recursively collect overlay regions from SceneNodes
@@ -724,6 +874,14 @@ impl WidgetTree {
     /// This is expected and harmless - the tree-managed ID is the source of truth
     /// for event routing, hit-testing, and scene graph overlay nodes.
     pub fn restore_widget(&mut self, node_id: NodeId, widget: Box<dyn Widget>, rect: RectF) {
+        // RFC-HAL-087 Stage 2: Capture node.id for verification after mutable borrow ends
+        #[cfg(debug_assertions)]
+        let tree_widget_id = self
+            .nodes
+            .get(node_id.0)
+            .and_then(|n| n.as_ref())
+            .map(|n| n.id);
+
         if let Some(node) = self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
             // RFC-HAL-087: Debug assertion - widget.id() often differs from node.id
             // This is expected behavior, not an error. Log only in debug for visibility.
@@ -740,6 +898,12 @@ impl WidgetTree {
             node.widget = widget;
             node.rect = rect;
             // id_to_node mapping stays unchanged since node.id doesn't change
+        }
+
+        // RFC-HAL-087 Stage 2: Verify node identity after restore
+        #[cfg(debug_assertions)]
+        if let Some(wid) = tree_widget_id {
+            debug_assert!(self.verify_tree_widget_id(wid));
         }
     }
 
@@ -878,6 +1042,10 @@ impl WidgetTree {
                 let local_x = x - abs_rect.x;
                 let local_y = y - abs_rect.y;
 
+                // RFC-HAL-087 Stage 2: Verify ID before returning
+                #[cfg(debug_assertions)]
+                debug_assert!(self.verify_tree_widget_id(node.id));
+
                 return Some(HitTestResult {
                     widget_id: node.id,
                     local_pos: (local_x, local_y),
@@ -892,7 +1060,15 @@ impl WidgetTree {
         // RFC-HAL-024 Stage 4: No longer pass parent_abs; use absolute_paint_rect directly
         // RFC-HAL-086 Stage 7: Start with (0,0) scroll offset
         let mut path: Vec<(NodeId, RectF)> = Vec::new();
-        self.hit_test_node_with_path(root_id, x, y, (0.0, 0.0), &mut path)
+        let result = self.hit_test_node_with_path(root_id, x, y, (0.0, 0.0), &mut path);
+
+        // RFC-HAL-087 Stage 2: Verify DFS result
+        #[cfg(debug_assertions)]
+        if let Some(ref r) = result {
+            debug_assert!(self.verify_tree_widget_id(r.widget_id));
+        }
+
+        result
     }
 
     /// RFC-HAL-018 Stage 8: Hit-test restricted to a specific subtree.
@@ -921,7 +1097,15 @@ impl WidgetTree {
         // RFC-HAL-086 Stage 7: Start with (0,0) scroll offset
         // Note: If subtree is inside a scroll container, caller should compute cumulative offset
         let mut path: Vec<(NodeId, RectF)> = Vec::new();
-        self.hit_test_node_with_path(subtree_root, x, y, (0.0, 0.0), &mut path)
+        let result = self.hit_test_node_with_path(subtree_root, x, y, (0.0, 0.0), &mut path);
+
+        // RFC-HAL-087 Stage 2: Verify subtree result
+        #[cfg(debug_assertions)]
+        if let Some(ref r) = result {
+            debug_assert!(self.verify_tree_widget_id(r.widget_id));
+        }
+
+        result
     }
 
     /// Build path from node to root by walking parent links.

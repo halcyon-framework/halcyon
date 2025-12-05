@@ -1,6 +1,6 @@
 # RFC-HAL-087: Widget Identity Model
 
-## Status: Stage 1 Implemented
+## Status: Stage 2 Implemented
 
 ## Problem Statement
 
@@ -99,6 +99,48 @@ if tree.find_node_by_widget_id(target_id).is_none() {
 | `src/core/event_router.rs` | Debug assertions for resolvable IDs |
 | `src/widgets/scroll_area.rs` | Use `tree_widget_id` for scene nodes |
 
+### Stage 2 (Implemented): Enforcement Hooks
+
+Active runtime verification that prevents incorrect WidgetId usage.
+
+#### 1. `verify_tree_widget_id()` - Single ID Verification
+```rust
+pub fn verify_tree_widget_id(&self, widget_id: WidgetId) -> bool {
+    // Checks: ID in id_to_node, node exists, node.id == widget_id
+    // On failure: logs error, optionally panics in strict mode
+}
+```
+
+#### 2. `verify_all_nodes_consistent()` - Full Tree Verification
+```rust
+pub fn verify_all_nodes_consistent(&self) {
+    // Validates: unique IDs, id_to_node matches node count, no stale IDs
+    // Called after build_scene() in debug builds
+}
+```
+
+#### 3. Guard Injection Points
+- `create_root()` / `add_child()` - after creating node
+- `restore_widget()` - after replacement
+- `hit_test()` - before returning HitTestResult (grid + DFS paths)
+- `hit_test_in_subtree()` - before returning result
+- `set_overlay_hit_regions_from_scene()` - verifies all overlay IDs
+- `route_pointer_event()` / `route_scroll_event()` - before build_event_path
+
+#### 4. Strict Mode
+```bash
+HALCYON_STRICT_IDENTITY=1 cargo run --example flow_grid_stress_test
+```
+Any identity violation triggers immediate panic instead of just logging.
+
+### Files Modified (Stage 2)
+
+| File | Changes |
+|------|---------|
+| `src/core/widget_tree.rs` | `verify_tree_widget_id()`, `verify_all_nodes_consistent()`, guards |
+| `src/core/event_router.rs` | Updated guards to use `verify_tree_widget_id()` |
+| `src/core/app.rs` | Call `verify_all_nodes_consistent()` after `build_scene()` |
+
 ## ID System Summary
 
 | System | Source | Used By |
@@ -108,5 +150,5 @@ if tree.find_node_by_widget_id(target_id).is_none() {
 
 ## Future Stages
 
-- **Stage 2**: Consider unifying ID systems or making widget-internal IDs derive from tree IDs
 - **Stage 3**: Static analysis / lint to prevent accidental widget-internal ID leakage into engine systems
+- **Stage 4**: Consider unifying ID systems or making widget-internal IDs derive from tree IDs

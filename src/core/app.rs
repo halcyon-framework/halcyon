@@ -228,6 +228,10 @@ pub fn build_scene(
     // RFC-HAL-086 Stage 8: Extract overlay hit regions from scene for hit-testing
     widget_tree.set_overlay_hit_regions_from_scene(&scene);
 
+    // RFC-HAL-087 Stage 2: Verify tree consistency after scene build
+    #[cfg(debug_assertions)]
+    widget_tree.verify_all_nodes_consistent();
+
     scene
 }
 

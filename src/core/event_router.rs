@@ -53,14 +53,13 @@ impl EventRouter {
                     let target_id = hit_result.widget_id;
                     tracing::info!("PointerDown: hit-test found WidgetId({:?})", target_id.0);
 
-                    // RFC-HAL-087: Verify hit-test returned a resolvable ID
+                    // RFC-HAL-087 Stage 2: Verify hit-test returned a resolvable ID
                     #[cfg(debug_assertions)]
-                    if tree.find_node_by_widget_id(target_id).is_none() {
-                        tracing::error!(
-                            "RFC-HAL-087 VIOLATION: hit_test returned WidgetId({:?}) not in id_to_node!",
-                            target_id.0
-                        );
-                    }
+                    debug_assert!(
+                        tree.verify_tree_widget_id(target_id),
+                        "RFC-HAL-087: hit_test returned invalid WidgetId({})",
+                        target_id.0
+                    );
 
                     // Build event path and dispatch through phases
                     let event_path = self.build_event_path(tree, target_id);
@@ -149,14 +148,13 @@ impl EventRouter {
         if let Some(hit_result) = tree.hit_test(global_x, global_y) {
             let target_id = hit_result.widget_id;
 
-            // RFC-HAL-087: Verify hit-test returned a resolvable ID
+            // RFC-HAL-087 Stage 2: Verify hit-test returned a resolvable ID
             #[cfg(debug_assertions)]
-            if tree.find_node_by_widget_id(target_id).is_none() {
-                tracing::error!(
-                    "RFC-HAL-087 VIOLATION: hit_test returned WidgetId({:?}) not in id_to_node!",
-                    target_id.0
-                );
-            }
+            debug_assert!(
+                tree.verify_tree_widget_id(target_id),
+                "RFC-HAL-087: scroll hit_test returned invalid WidgetId({})",
+                target_id.0
+            );
 
             let event_path = self.build_event_path(tree, target_id);
             self.dispatch_pointer_event(tree, &event_path, event);
