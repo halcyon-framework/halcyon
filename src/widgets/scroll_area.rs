@@ -1,6 +1,7 @@
 // RFC-HAL-011: ScrollArea (Scrolling Container)
 // RFC-HAL-086 Stage 1: Uses unified ScrollContainer model
 // RFC-HAL-086 Stage 3: Dual-offset state machine (target vs visual)
+// RFC-HAL-086 Stage 4: Unified scroll input pipeline (wheel + drag)
 // RFC-HAL-086 Stage 8: Interactive scrollbars with hit-test and drag
 
 use crate::core::event::{Event, EventPhase, PointerEventKind};
@@ -176,12 +177,15 @@ impl Widget for ScrollArea {
                             return self.handle_scrollbar_drag(pe);
                         }
                         PointerEventKind::Up => {
+                            // RFC-HAL-086 Stage 4: End drag mode on ScrollContainer
                             if self.scrollbar_v.dragging {
                                 self.scrollbar_v.end_drag();
+                                self.scroll.end_drag();
                                 return true;
                             }
                             if self.scrollbar_h.dragging {
                                 self.scrollbar_h.end_drag();
+                                self.scroll.end_drag();
                                 return true;
                             }
                         }
@@ -206,9 +210,8 @@ impl Widget for ScrollArea {
 
                 match pe.kind {
                     PointerEventKind::Scroll { delta_x, delta_y } => {
-                        let (cur_x, cur_y) = self.scroll.target_offset();
-                        self.scroll
-                            .set_target_offset((cur_x - delta_x, cur_y - delta_y));
+                        // RFC-HAL-086 Stage 4: Use scroll_by for incremental scroll
+                        self.scroll.scroll_by(-delta_x, -delta_y);
                         true
                     }
                     PointerEventKind::Move => {
@@ -398,6 +401,8 @@ impl ScrollArea {
             if thumb_hit {
                 eprintln!("[SCROLLBAR] Starting V drag at global_y={:.1}", global_y);
                 self.scrollbar_v.begin_drag(global_y, scroll_y);
+                // RFC-HAL-086 Stage 4: Begin drag mode on ScrollContainer
+                self.scroll.begin_drag();
                 if let Some(button) = pe.button {
                     cx.capture_pointer(button);
                 }
@@ -431,6 +436,8 @@ impl ScrollArea {
             if thumb_hit {
                 eprintln!("[SCROLLBAR] Starting H drag at global_x={:.1}", global_x);
                 self.scrollbar_h.begin_drag(global_x, scroll_x);
+                // RFC-HAL-086 Stage 4: Begin drag mode on ScrollContainer
+                self.scroll.begin_drag();
                 if let Some(button) = pe.button {
                     cx.capture_pointer(button);
                 }
@@ -469,7 +476,8 @@ impl ScrollArea {
             let new_scroll = self
                 .scrollbar_v
                 .update_drag(global_y, geom.available_track, max_y);
-            self.scroll.jump_to_offset((scroll_x, new_scroll));
+            // RFC-HAL-086 Stage 4: Use single-axis setter (mode already Drag, so visual syncs instantly)
+            self.scroll.set_target_offset_y(new_scroll);
             return true;
         }
 
@@ -486,7 +494,8 @@ impl ScrollArea {
             let new_scroll = self
                 .scrollbar_h
                 .update_drag(global_x, geom.available_track, max_x);
-            self.scroll.jump_to_offset((new_scroll, scroll_y));
+            // RFC-HAL-086 Stage 4: Use single-axis setter (mode already Drag, so visual syncs instantly)
+            self.scroll.set_target_offset_x(new_scroll);
             return true;
         }
 

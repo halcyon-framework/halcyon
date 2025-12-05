@@ -92,11 +92,15 @@ fn test_button_state_machine() {
     let label = tree.add_child(root, Box::new(Label::new("Click Me")), None, 0);
     let mut button = Button::new(label);
 
+    // RFC-HAL-087: Add a dummy widget to tree just to get a valid TreeWidgetId
+    let dummy = tree.add_child(root, Box::new(Label::new("dummy")), None, 1);
+    let dummy_tree_id = tree.node(dummy).unwrap().id;
+
     // Initial state: Normal
     assert_eq!(button.state, ButtonState::Normal);
 
     // Simulate PointerDown event
-    let mut cx = EventContext::new(button.id(), std::ptr::null_mut());
+    let mut cx = EventContext::new(dummy_tree_id, std::ptr::null_mut());
     let down_event = Event::Pointer(PointerEvent {
         global_pos: (50.0, 50.0),
         local_pos: (50.0, 50.0),
@@ -110,7 +114,7 @@ fn test_button_state_machine() {
     assert!(cx.is_capture_requested().is_some());
 
     // Simulate PointerUp event
-    let mut cx = EventContext::new(button.id(), std::ptr::null_mut());
+    let mut cx = EventContext::new(dummy_tree_id, std::ptr::null_mut());
     let up_event = Event::Pointer(PointerEvent {
         global_pos: (50.0, 50.0),
         local_pos: (50.0, 50.0),
@@ -142,6 +146,10 @@ fn test_scroll_area_bounds() {
     let content = tree.add_child(root, Box::new(Label::new("Content")), None, 0);
     let mut scroll_area = ScrollArea::new(content);
 
+    // RFC-HAL-087: Add a dummy widget to tree just to get a valid TreeWidgetId
+    let dummy = tree.add_child(root, Box::new(Label::new("dummy")), None, 1);
+    let dummy_tree_id = tree.node(dummy).unwrap().id;
+
     // Layout with viewport smaller than content
     let constraints = Constraints::new(0.0, 100.0, 0.0, 100.0);
     let mut cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
@@ -154,7 +162,7 @@ fn test_scroll_area_bounds() {
         sc.set_target_offset((-10.0, -10.0)); // Below min - should be clamped to 0
     }
 
-    let mut event_cx = EventContext::new(scroll_area.id(), std::ptr::null_mut());
+    let mut event_cx = EventContext::new(dummy_tree_id, std::ptr::null_mut());
     let scroll_event = Event::Pointer(PointerEvent {
         global_pos: (50.0, 50.0),
         local_pos: (50.0, 50.0),

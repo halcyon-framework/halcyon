@@ -1,7 +1,15 @@
 // Focused boundary test for Button 5 vertical edge
 // Tests exact pixel boundaries to detect off-by-one errors
+// RFC-HAL-087: Updated to use NodeId-based lookup instead of WidgetId
 
 use halcyon::prelude::*;
+
+/// Holds the key NodeIds we need for testing
+struct ShowcaseNodes {
+    root: NodeId,
+    button_row: NodeId,
+    btn1: NodeId,
+}
 
 fn main() {
     tracing_subscriber::fmt()
@@ -12,7 +20,7 @@ fn main() {
     println!("BUTTON BOUNDARY TEST - EXACT PIXEL PRECISION");
     println!("========================================\n");
 
-    let mut tree = build_showcase_structure();
+    let (mut tree, nodes) = build_showcase_structure();
     let root = tree.root.unwrap();
 
     let theme = Theme::dark();
@@ -24,17 +32,17 @@ fn main() {
     layout_tree(&mut tree, root, constraints, &theme, &mut text_engine_stub);
 
     // Extract Button 5 exact coordinates from layout
-    println!("--- BUTTON 5 COORDINATES ---\n");
+    println!("--- BUTTON 1 COORDINATES ---\n");
 
-    // Use WidgetId to find the correct NodeId
-    let column_node_id = tree.find_by_id(WidgetId(1)).unwrap();
-    let row_node_id = tree.find_by_id(WidgetId(4)).unwrap();
-    let button5_node_id = tree.find_by_id(WidgetId(5)).unwrap();
+    // Use NodeIds directly instead of WidgetId lookup
+    let column_node_id = nodes.root;
+    let row_node_id = nodes.button_row;
+    let button1_node_id = nodes.btn1;
 
     let (button_abs_x, button_abs_y, button_width, button_height) = {
         let column = tree.node(column_node_id).unwrap();
         let row = tree.node(row_node_id).unwrap();
-        let button = tree.node(button5_node_id).unwrap();
+        let button = tree.node(button1_node_id).unwrap();
 
         // Accumulate absolute positions exactly as hit-test does:
         // Column is root at (0, 0)
@@ -49,7 +57,7 @@ fn main() {
         let button_abs_x = row_abs_x + button.rect.x;
         let button_abs_y = row_abs_y + button.rect.y;
 
-        println!("Column WidgetId(1):");
+        println!("Column (root):");
         println!(
             "  Relative rect: ({:.1}, {:.1}, {:.1}x{:.1})",
             column.rect.x, column.rect.y, column.rect.width, column.rect.height
@@ -60,7 +68,7 @@ fn main() {
         );
         println!();
 
-        println!("Row WidgetId(4):");
+        println!("Row:");
         println!(
             "  Relative rect: ({:.1}, {:.1}, {:.1}x{:.1})",
             row.rect.x, row.rect.y, row.rect.width, row.rect.height
@@ -68,7 +76,7 @@ fn main() {
         println!("  Absolute position: ({:.1}, {:.1})", row_abs_x, row_abs_y);
         println!();
 
-        println!("Button WidgetId(5):");
+        println!("Button-1:");
         println!(
             "  Relative rect: ({:.1}, {:.1}, {:.1}x{:.1})",
             button.rect.x, button.rect.y, button.rect.width, button.rect.height
@@ -89,11 +97,13 @@ fn main() {
         )
     };
 
+    let button_tree_id = tree.node(button1_node_id).unwrap().id;
+
     let button_top = button_abs_y;
     let button_bottom = button_abs_y + button_height;
     let button_center_x = button_abs_x + button_width / 2.0;
 
-    println!("Button 5 vertical bounds:");
+    println!("Button 1 vertical bounds:");
     println!("  Top:    {:.1}", button_top);
     println!("  Bottom: {:.1}", button_bottom);
     println!();
@@ -129,8 +139,8 @@ fn main() {
         println!("Testing at ({:.1}, {:.1}) - {}:", x, y, desc);
 
         if let Some(result) = tree.hit_test(x, y) {
-            let hit_widget = identify_widget_name(&tree, result.widget_id);
-            println!("  ✓ HIT: {} WidgetId({})", hit_widget, result.widget_id.0);
+            let hit_widget = format!("TreeWidgetId({})", result.widget_id.0);
+            println!("  HIT: {}", hit_widget);
             println!(
                 "     local=({:.3}, {:.3})",
                 result.local_pos.0, result.local_pos.1
@@ -143,19 +153,19 @@ fn main() {
                 result.absolute_bounds.3
             );
 
-            // Check if Button 5 was hit when it shouldn't be
-            if result.widget_id.0 == 5 && y >= button_bottom {
+            // Check if Button 1 was hit when it shouldn't be
+            if result.widget_id == button_tree_id && y >= button_bottom {
                 println!(
-                    "     ⚠️  ERROR: Button 5 hit at y={:.1} but bottom={:.1}",
+                    "     ERROR: Button 1 hit at y={:.1} but bottom={:.1}",
                     y, button_bottom
                 );
                 println!(
-                    "     ⚠️  Button should NOT be hit {:.1}px below its bottom edge!",
+                    "     Button should NOT be hit {:.1}px below its bottom edge!",
                     y - button_bottom
                 );
             }
         } else {
-            println!("  ✗ MISS: no widget hit");
+            println!("  MISS: no widget hit");
         }
         println!();
     }
@@ -163,27 +173,27 @@ fn main() {
     println!("\n--- DIAGNOSIS ---");
     println!("Expected behavior:");
     println!(
-        "  • bottom - 1px ({:.1}): SHOULD hit Button 5",
+        "  bottom - 1px ({:.1}): SHOULD hit Button 1",
         button_bottom - 1.0
     );
     println!(
-        "  • bottom ({:.1}):      SHOULD NOT hit Button 5 (exclusive upper bound)",
+        "  bottom ({:.1}):      SHOULD NOT hit Button 1 (exclusive upper bound)",
         button_bottom
     );
     println!(
-        "  • bottom + 1px ({:.1}): SHOULD NOT hit Button 5",
+        "  bottom + 1px ({:.1}): SHOULD NOT hit Button 1",
         button_bottom + 1.0
     );
     println!();
     println!("Hit-test uses: pointer_y >= abs_y && pointer_y < abs_bottom");
     println!(
-        "So at exact bottom ({:.1}), pointer_y < abs_bottom is FALSE → MISS ✓",
+        "So at exact bottom ({:.1}), pointer_y < abs_bottom is FALSE -> MISS",
         button_bottom
     );
     println!();
 }
 
-fn build_showcase_structure() -> WidgetTree {
+fn build_showcase_structure() -> (WidgetTree, ShowcaseNodes) {
     let mut tree = WidgetTree::new();
 
     let root = tree.create_root(Box::new(Label::new("placeholder")), None, 0);
@@ -269,25 +279,13 @@ fn build_showcase_structure() -> WidgetTree {
         RectF::zero(),
     );
 
-    tree
-}
+    let nodes = ShowcaseNodes {
+        root,
+        button_row,
+        btn1,
+    };
 
-fn identify_widget_name(tree: &WidgetTree, widget_id: WidgetId) -> String {
-    match widget_id.0 {
-        1 => "Column".to_string(),
-        2 => "Title Label".to_string(),
-        3 => "Divider".to_string(),
-        4 => "Row".to_string(),
-        5 => "Button-1".to_string(),
-        6 => "Button-1 Label".to_string(),
-        7 => "Spacer".to_string(),
-        8 => "Button-2".to_string(),
-        9 => "Button-2 Label".to_string(),
-        10 => "Divider".to_string(),
-        11 => "Panel".to_string(),
-        12 => "Panel Label".to_string(),
-        _ => format!("Unknown({})", widget_id.0),
-    }
+    (tree, nodes)
 }
 
 struct StubTextEngine;

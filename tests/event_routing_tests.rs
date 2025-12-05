@@ -1,4 +1,5 @@
 // RFC-HAL-009 Step 8: Minimal Tests
+// RFC-HAL-087: Updated for type-safe widget identity model
 
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
 use halcyon::core::event::*;
@@ -6,7 +7,7 @@ use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use halcyon::core::widget_tree::WidgetTree;
-use halcyon::utils::id::WidgetId;
+use halcyon::utils::id::WidgetInternalId;
 use halcyon::utils::math::{Point, RectF, Size};
 
 // ============================================================================
@@ -14,28 +15,31 @@ use halcyon::utils::math::{Point, RectF, Size};
 // ============================================================================
 
 struct TestWidget {
-    id: WidgetId,
+    // RFC-HAL-087: Widget-internal ID (not the tree-managed TreeWidgetId)
+    id: WidgetInternalId,
     events_received: std::cell::RefCell<Vec<(EventPhase, String)>>,
     capture_on_down: bool,
     request_focus_on_down: bool,
 }
 
 impl TestWidget {
-    fn new(id: WidgetId, capture_on_down: bool, request_focus_on_down: bool) -> Self {
+    fn new(capture_on_down: bool, request_focus_on_down: bool) -> Self {
         Self {
-            id,
+            id: WidgetInternalId::new(),
             events_received: std::cell::RefCell::new(Vec::new()),
             capture_on_down,
             request_focus_on_down,
         }
     }
 
+    #[allow(dead_code)]
     fn get_events(&self) -> Vec<(EventPhase, String)> {
         self.events_received.borrow().clone()
     }
 
+    #[allow(dead_code)]
     fn clear_events(&self) {
-        self.events_received.borrow_mut().clear();
+        self.events_received.borrow_mut().clear()
     }
 }
 
@@ -91,7 +95,7 @@ impl Widget for TestWidget {
         phase == EventPhase::Target
     }
 
-    fn id(&self) -> WidgetId {
+    fn id(&self) -> WidgetInternalId {
         self.id
     }
 }
@@ -105,14 +109,17 @@ fn test_hit_testing_nested() {
     let mut tree = WidgetTree::new();
 
     // Create root widget at (0, 0, 100, 100)
-    let root_widget = Box::new(TestWidget::new(WidgetId(1), false, false));
+    let root_widget = Box::new(TestWidget::new(false, false));
     let root = tree.create_root(root_widget, None, 0);
     tree.set_rect(root, RectF::new(0.0, 0.0, 100.0, 100.0));
+    // RFC-HAL-087: Get TreeWidgetId from tree (not from widget)
+    let root_tree_id = tree.node(root).unwrap().id;
 
     // Create child widget at (10, 10, 50, 50)
-    let child_widget = Box::new(TestWidget::new(WidgetId(2), false, false));
+    let child_widget = Box::new(TestWidget::new(false, false));
     let child = tree.add_child(root, child_widget, None, 1);
     tree.set_rect(child, RectF::new(10.0, 10.0, 50.0, 50.0));
+    let child_tree_id = tree.node(child).unwrap().id;
 
     // RFC-HAL-024 Stage 3B: Compute absolute_paint_rect for hit-testing
     compute_absolute_positions(&mut tree, root, Point::zero());
@@ -122,14 +129,14 @@ fn test_hit_testing_nested() {
     let result = tree.hit_test(30.0, 30.0);
     assert!(result.is_some());
     let hit = result.unwrap();
-    assert_eq!(hit.widget_id, WidgetId(2)); // Should hit child
+    assert_eq!(hit.widget_id, child_tree_id); // Should hit child
     assert_eq!(hit.local_pos, (20.0, 20.0)); // Local to child
 
     // Hit test inside root but outside child
     let result = tree.hit_test(80.0, 80.0);
     assert!(result.is_some());
     let hit = result.unwrap();
-    assert_eq!(hit.widget_id, WidgetId(1)); // Should hit root
+    assert_eq!(hit.widget_id, root_tree_id); // Should hit root
 
     // Hit test outside root
     let result = tree.hit_test(150.0, 150.0);
@@ -146,11 +153,13 @@ fn test_pointer_capture() {
     let mut router = EventRouter::new();
 
     // Create two widgets
-    let widget1 = Box::new(TestWidget::new(WidgetId(1), true, false)); // Captures on down
+    let widget1 = Box::new(TestWidget::new(true, false)); // Captures on down
     let root = tree.create_root(widget1, None, 0);
     tree.set_rect(root, RectF::new(0.0, 0.0, 50.0, 50.0));
+    // RFC-HAL-087: Get TreeWidgetId from tree
+    let root_tree_id = tree.node(root).unwrap().id;
 
-    let widget2 = Box::new(TestWidget::new(WidgetId(2), false, false));
+    let widget2 = Box::new(TestWidget::new(false, false));
     let child = tree.add_child(root, widget2, None, 1);
     tree.set_rect(child, RectF::new(60.0, 0.0, 50.0, 50.0));
 
@@ -170,7 +179,7 @@ fn test_pointer_capture() {
 
     // Verify widget1 is captured
     assert!(router.pointer_capture.is_captured());
-    assert_eq!(router.pointer_capture.captured_widget, Some(WidgetId(1)));
+    assert_eq!(router.pointer_capture.captured_widget, Some(root_tree_id));
 
     // Now move pointer over widget2 - should still go to widget1 due to capture
     let move_event = PointerEvent {
@@ -205,18 +214,28 @@ fn test_pointer_capture() {
 
 #[test]
 fn test_focus_switching() {
+    let mut tree = WidgetTree::new();
     let mut router = EventRouter::new();
+
+    // Create widgets to get TreeWidgetIds
+    let widget1 = Box::new(TestWidget::new(false, false));
+    let root = tree.create_root(widget1, None, 0);
+    let widget1_tree_id = tree.node(root).unwrap().id;
+
+    let widget2 = Box::new(TestWidget::new(false, false));
+    let child = tree.add_child(root, widget2, None, 1);
+    let widget2_tree_id = tree.node(child).unwrap().id;
 
     // No widget focused initially
     assert_eq!(router.focus_manager.focused(), None);
 
     // Set focus to widget 1
-    router.focus_manager.set_focus(Some(WidgetId(1)));
-    assert_eq!(router.focus_manager.focused(), Some(WidgetId(1)));
+    router.focus_manager.set_focus(Some(widget1_tree_id));
+    assert_eq!(router.focus_manager.focused(), Some(widget1_tree_id));
 
     // Switch focus to widget 2
-    router.focus_manager.set_focus(Some(WidgetId(2)));
-    assert_eq!(router.focus_manager.focused(), Some(WidgetId(2)));
+    router.focus_manager.set_focus(Some(widget2_tree_id));
+    assert_eq!(router.focus_manager.focused(), Some(widget2_tree_id));
 
     // Clear focus
     router.focus_manager.set_focus(None);
@@ -266,11 +285,11 @@ fn test_event_phases() {
     let mut router = EventRouter::new();
 
     // Create parent and child
-    let parent = Box::new(TestWidget::new(WidgetId(1), false, false));
+    let parent = Box::new(TestWidget::new(false, false));
     let root = tree.create_root(parent, None, 0);
     tree.set_rect(root, RectF::new(0.0, 0.0, 100.0, 100.0));
 
-    let child = Box::new(TestWidget::new(WidgetId(2), false, false));
+    let child = Box::new(TestWidget::new(false, false));
     let child_node = tree.add_child(root, child, None, 1);
     tree.set_rect(child_node, RectF::new(10.0, 10.0, 50.0, 50.0));
 
