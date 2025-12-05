@@ -222,8 +222,13 @@ pub fn build_scene(
     // 1. Layout
     layout_tree(widget_tree, root, constraints, theme, text_engine);
 
-    // 2. Build and return scene
-    paint_tree(widget_tree, root, theme, text_engine)
+    // 2. Build scene
+    let scene = paint_tree(widget_tree, root, theme, text_engine);
+
+    // RFC-HAL-086 Stage 8: Extract overlay hit regions from scene for hit-testing
+    widget_tree.set_overlay_hit_regions_from_scene(&scene);
+
+    scene
 }
 
 /// RFC-HAL-042 Phase-2: Executes a full engine frame.
@@ -576,8 +581,10 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     }
 
     // Paint overlay elements (e.g., scrollbars) after children
+    // Pass tree-managed widget_id (node.id) for scene nodes that need hit-test routing
     if let Some(node) = cx.tree.node(node_id) {
-        node.widget.paint_overlay(cx, abs_rect);
+        let tree_widget_id = node.id;
+        node.widget.paint_overlay(cx, abs_rect, tree_widget_id);
     }
 }
 

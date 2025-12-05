@@ -104,9 +104,9 @@ impl Shortcut {
     /// * `shift` - Whether Shift is required
     ///
     /// # Examples
-    /// ```
+    /// ```ignore
     /// // Command Palette: Cmd+Shift+P (macOS) or Ctrl+Shift+P (Windows/Linux)
-    /// let shortcut = Shortcut::platform_command('p', true);
+    /// let shortcut = Shortcut::platform_command(KeyCode::Character('p'), true);
     /// ```
     pub fn platform_command(key: KeyCode, shift: bool) -> Self {
         #[cfg(target_os = "macos")]

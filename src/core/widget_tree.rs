@@ -125,6 +125,17 @@ impl WidgetNode {
     }
 }
 
+/// RFC-HAL-086 Stage 8: Overlay hit region for scrollbar hit-testing
+#[derive(Debug, Clone, Copy)]
+pub struct OverlayHitRegion {
+    /// Absolute rect of the overlay (scrollbar track)
+    pub abs_rect: RectF,
+    /// Absolute rect of the owning widget (ScrollArea)
+    pub owner_abs_rect: RectF,
+    /// Widget ID that owns this overlay
+    pub widget_id: WidgetId,
+}
+
 /// The widget tree - manages all widgets and their relationships
 pub struct WidgetTree {
     pub root: Option<NodeId>,
@@ -137,6 +148,9 @@ pub struct WidgetTree {
     hit_test_grid: Option<HitTestGrid>,
     /// RFC-HAL-032: Flattened list of hit-testable nodes for the current frame
     hit_test_nodes: Vec<(NodeId, RectF)>,
+    /// RFC-HAL-086 Stage 8: Overlay hit regions (scrollbars) for hit-testing
+    /// Populated from SceneGraph after paint, checked first in hit_test()
+    overlay_hit_regions: Vec<OverlayHitRegion>,
 }
 
 impl WidgetTree {
@@ -150,6 +164,7 @@ impl WidgetTree {
             free_list: Vec::new(),
             hit_test_grid: None,
             hit_test_nodes: Vec::new(),
+            overlay_hit_regions: Vec::new(),
         }
     }
 
@@ -575,6 +590,52 @@ impl WidgetTree {
         grid.rebuild(viewport, &self.hit_test_nodes);
     }
 
+    /// RFC-HAL-086 Stage 8: Extract overlay hit regions from scene graph.
+    ///
+    /// Called after paint_tree() to populate overlay_hit_regions from
+    /// ScrollbarV and ScrollbarH SceneNodes. These are checked first
+    /// in hit_test() to make scrollbars hit-testable.
+    pub fn set_overlay_hit_regions_from_scene(&mut self, scene: &crate::core::scene::SceneGraph) {
+        self.overlay_hit_regions.clear();
+        Self::collect_overlay_regions(&scene.root, &mut self.overlay_hit_regions);
+    }
+
+    /// Recursively collect overlay regions from SceneNodes
+    fn collect_overlay_regions(
+        nodes: &[crate::core::scene::SceneNode],
+        out: &mut Vec<OverlayHitRegion>,
+    ) {
+        use crate::core::scene::SceneNode;
+        for node in nodes {
+            match node {
+                SceneNode::ScrollbarV(sb) => {
+                    out.push(OverlayHitRegion {
+                        abs_rect: sb.track_abs_rect,
+                        owner_abs_rect: sb.owner_abs_rect,
+                        widget_id: sb.widget_id,
+                    });
+                }
+                SceneNode::ScrollbarH(sb) => {
+                    out.push(OverlayHitRegion {
+                        abs_rect: sb.track_abs_rect,
+                        owner_abs_rect: sb.owner_abs_rect,
+                        widget_id: sb.widget_id,
+                    });
+                }
+                SceneNode::Clip(clip) => {
+                    Self::collect_overlay_regions(&clip.children, out);
+                }
+                SceneNode::Layer(layer) => {
+                    Self::collect_overlay_regions(&layer.children, out);
+                }
+                SceneNode::Scroll(scroll) => {
+                    Self::collect_overlay_regions(&scroll.children, out);
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Recursively collect (NodeId, abs_rect) pairs for hit-testable nodes.
     ///
     /// Traverses in paint order (back to front within z-order groups).
@@ -654,10 +715,15 @@ impl WidgetTree {
     }
 
     /// Restore widget back into tree after layout/paint
+    ///
+    /// The node keeps its tree-managed WidgetId (from alloc_widget_id).
+    /// Only the widget instance and rect are replaced.
     pub fn restore_widget(&mut self, node_id: NodeId, widget: Box<dyn Widget>, rect: RectF) {
         if let Some(node) = self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
+            // Update widget and rect, but keep the same tree-managed node.id
             node.widget = widget;
             node.rect = rect;
+            // id_to_node mapping stays unchanged since node.id doesn't change
         }
     }
 
@@ -727,11 +793,33 @@ impl WidgetTree {
     /// The deepest widget that contains the point, along with local coordinates.
     ///
     /// # Traversal
-    /// Walks widgets in paint order / z-order (highest z first for top-most).
+    /// RFC-HAL-086 Stage 8: First checks overlay hit regions (scrollbars).
+    /// Then walks widgets in paint order / z-order (highest z first for top-most).
     ///
     /// # RFC-HAL-024 Stage 4
     /// Uses `node.absolute_paint_rect` (computed during layout) for containment tests.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<HitTestResult> {
+        // RFC-HAL-086 Stage 8: Check overlay hit regions FIRST (scrollbars)
+        // Overlays are rendered on top and should intercept hits before content
+        for overlay in self.overlay_hit_regions.iter().rev() {
+            if overlay.abs_rect.contains(Point::new(x, y)) {
+                // Local coords must be *widget-local*, not track-local
+                let local_x = x - overlay.owner_abs_rect.x;
+                let local_y = y - overlay.owner_abs_rect.y;
+
+                return Some(HitTestResult {
+                    widget_id: overlay.widget_id,
+                    local_pos: (local_x, local_y),
+                    absolute_bounds: (
+                        overlay.owner_abs_rect.x,
+                        overlay.owner_abs_rect.y,
+                        overlay.owner_abs_rect.width,
+                        overlay.owner_abs_rect.height,
+                    ),
+                });
+            }
+        }
+
         let root_id = self.root?;
 
         // RFC-HAL-032: If we have a grid AND node count is above threshold, use accelerated path
@@ -770,20 +858,6 @@ impl WidgetTree {
                 let mut path: Vec<(NodeId, RectF)> = Vec::new();
                 self.build_path_to_root(candidate.node_id, abs_rect, &mut path);
 
-                // Log the hit path for debugging
-                println!("\nHIT @ ({:.1}, {:.1}) [grid-accelerated]", x, y);
-                for (nid, rect) in &path {
-                    if let Some(n) = self.node(*nid) {
-                        let name = std::any::type_name_of_val(&*n.widget);
-                        let short_name = name.rsplit("::").next().unwrap_or(name);
-                        println!(
-                            "  {:?} [{}] rect=({:.1}, {:.1}, {:.1}, {:.1})",
-                            nid, short_name, rect.x, rect.y, rect.width, rect.height
-                        );
-                    }
-                }
-                println!("  -> HIT WidgetId({:?})", node.id.0);
-
                 // local_pos is relative to the leaf rect
                 let local_x = x - abs_rect.x;
                 let local_y = y - abs_rect.y;
@@ -802,25 +876,7 @@ impl WidgetTree {
         // RFC-HAL-024 Stage 4: No longer pass parent_abs; use absolute_paint_rect directly
         // RFC-HAL-086 Stage 7: Start with (0,0) scroll offset
         let mut path: Vec<(NodeId, RectF)> = Vec::new();
-        let result = self.hit_test_node_with_path(root_id, x, y, (0.0, 0.0), &mut path);
-
-        // Log the hit path for debugging
-        if let Some(ref hit) = result {
-            println!("\nHIT @ ({:.1}, {:.1}) [DFS fallback]", x, y);
-            for (node_id, rect) in &path {
-                if let Some(node) = self.node(*node_id) {
-                    let name = std::any::type_name_of_val(&*node.widget);
-                    let short_name = name.rsplit("::").next().unwrap_or(name);
-                    println!(
-                        "  {:?} [{}] rect=({:.1}, {:.1}, {:.1}, {:.1})",
-                        node_id, short_name, rect.x, rect.y, rect.width, rect.height
-                    );
-                }
-            }
-            println!("  -> HIT WidgetId({:?})", hit.widget_id.0);
-        }
-
-        result
+        self.hit_test_node_with_path(root_id, x, y, (0.0, 0.0), &mut path)
     }
 
     /// RFC-HAL-018 Stage 8: Hit-test restricted to a specific subtree.
@@ -849,25 +905,7 @@ impl WidgetTree {
         // RFC-HAL-086 Stage 7: Start with (0,0) scroll offset
         // Note: If subtree is inside a scroll container, caller should compute cumulative offset
         let mut path: Vec<(NodeId, RectF)> = Vec::new();
-        let result = self.hit_test_node_with_path(subtree_root, x, y, (0.0, 0.0), &mut path);
-
-        // Log the hit path for debugging (optional)
-        if let Some(ref hit) = result {
-            println!("\nHIT @ ({:.1}, {:.1}) [subtree-restricted DFS]", x, y);
-            for (node_id, rect) in &path {
-                if let Some(node) = self.node(*node_id) {
-                    let name = std::any::type_name_of_val(&*node.widget);
-                    let short_name = name.rsplit("::").next().unwrap_or(name);
-                    println!(
-                        "  {:?} [{}] rect=({:.1}, {:.1}, {:.1}, {:.1})",
-                        node_id, short_name, rect.x, rect.y, rect.width, rect.height
-                    );
-                }
-            }
-            println!("  -> HIT WidgetId({:?})", hit.widget_id.0);
-        }
-
-        result
+        self.hit_test_node_with_path(subtree_root, x, y, (0.0, 0.0), &mut path)
     }
 
     /// Build path from node to root by walking parent links.

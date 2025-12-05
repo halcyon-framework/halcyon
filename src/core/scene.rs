@@ -1,3 +1,4 @@
+use crate::utils::id::WidgetId;
 use crate::utils::math::{Point, RectF};
 use std::cell::UnsafeCell;
 use std::sync::Arc;
@@ -264,6 +265,11 @@ pub enum SceneNode {
     // RFC-R-004: GPU Path Renderer (Stage 1 - CPU path layer)
     /// Arbitrary vector path (filled)
     Path(PathNode),
+    // RFC-HAL-086 Stage 8: Scrollbar overlay nodes for hit-testing
+    /// Vertical scrollbar track (overlay, does not scroll with content)
+    ScrollbarV(ScrollbarVNode),
+    /// Horizontal scrollbar track (overlay, does not scroll with content)
+    ScrollbarH(ScrollbarHNode),
 }
 
 /// Solid filled rectangle
@@ -392,6 +398,40 @@ impl ScrollNode {
             children: Vec::new(),
         }
     }
+}
+
+// ============================================================================
+// RFC-HAL-086 Stage 8: Scrollbar Overlay Nodes
+// ============================================================================
+
+/// Vertical scrollbar overlay node for hit-testing
+///
+/// This node represents the scrollbar track region in the scene graph.
+/// It does NOT scroll with content - it's rendered in viewport space.
+/// Used by hit-test to make ScrollArea the target when clicking scrollbars.
+#[derive(Debug, Clone)]
+pub struct ScrollbarVNode {
+    /// Absolute rect of the scrollbar track (hit-test region)
+    pub track_abs_rect: RectF,
+    /// Absolute rect of the owning ScrollArea (for local coords)
+    pub owner_abs_rect: RectF,
+    /// Widget ID of the owning ScrollArea
+    pub widget_id: WidgetId,
+}
+
+/// Horizontal scrollbar overlay node for hit-testing
+///
+/// This node represents the scrollbar track region in the scene graph.
+/// It does NOT scroll with content - it's rendered in viewport space.
+/// Used by hit-test to make ScrollArea the target when clicking scrollbars.
+#[derive(Debug, Clone)]
+pub struct ScrollbarHNode {
+    /// Absolute rect of the scrollbar track (hit-test region)
+    pub track_abs_rect: RectF,
+    /// Absolute rect of the owning ScrollArea (for local coords)
+    pub owner_abs_rect: RectF,
+    /// Widget ID of the owning ScrollArea
+    pub widget_id: WidgetId,
 }
 
 // ============================================================================
@@ -869,6 +909,30 @@ impl SceneBuilder {
             is_stroke: false,
             debug: Some(mode),
             z_index,
+        }));
+    }
+
+    /// RFC-HAL-086 Stage 8: Push a vertical scrollbar overlay node.
+    ///
+    /// This creates a hit-testable region for the scrollbar track.
+    /// The node is rendered in viewport space (does not scroll with content).
+    pub fn push_scrollbar_v(&mut self, track_abs: RectF, owner_abs: RectF, widget_id: WidgetId) {
+        self.nodes.push(SceneNode::ScrollbarV(ScrollbarVNode {
+            track_abs_rect: track_abs,
+            owner_abs_rect: owner_abs,
+            widget_id,
+        }));
+    }
+
+    /// RFC-HAL-086 Stage 8: Push a horizontal scrollbar overlay node.
+    ///
+    /// This creates a hit-testable region for the scrollbar track.
+    /// The node is rendered in viewport space (does not scroll with content).
+    pub fn push_scrollbar_h(&mut self, track_abs: RectF, owner_abs: RectF, widget_id: WidgetId) {
+        self.nodes.push(SceneNode::ScrollbarH(ScrollbarHNode {
+            track_abs_rect: track_abs,
+            owner_abs_rect: owner_abs,
+            widget_id,
         }));
     }
 

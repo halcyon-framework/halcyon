@@ -1,28 +1,38 @@
 // RFC-HAL-011: ScrollArea (Scrolling Container)
 // RFC-HAL-086 Stage 1: Uses unified ScrollContainer model
 // RFC-HAL-086 Stage 3: Dual-offset state machine (target vs visual)
+// RFC-HAL-086 Stage 8: Interactive scrollbars with hit-test and drag
 
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::scene::Color;
 use crate::core::scroll_container::ScrollContainer;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetId;
-use crate::utils::math::{RectF, Size};
+use crate::utils::math::{Point, RectF, Size};
+use crate::widgets::scrollbar::{ScrollbarH, ScrollbarV};
 
 /// Scrolling container for large content
 ///
 /// RFC-HAL-086 Stage 1: Internal scroll state is now managed via `ScrollContainer`.
 /// RFC-HAL-086 Stage 3: Smoothing moved to ScrollContainer (target vs visual offsets).
+/// RFC-HAL-086 Stage 8: Interactive scrollbars with visual states and drag support.
 pub struct ScrollArea {
     id: WidgetId,
     pub content: NodeId,
     /// RFC-HAL-086: Unified scroll container holding content_size, viewport_size, scroll offsets
     scroll: ScrollContainer,
     pub show_scrollbars: bool,
+    /// Enable vertical scrollbar (default: true)
+    enable_scrollbar_v: bool,
+    /// Enable horizontal scrollbar (default: false for now)
+    enable_scrollbar_h: bool,
     // Configured viewport size (if set, enforces fixed viewport)
     configured_viewport: Option<Size>,
+    /// RFC-HAL-086 Stage 8: Vertical scrollbar state
+    scrollbar_v: ScrollbarV,
+    /// RFC-HAL-086 Stage 8: Horizontal scrollbar state
+    scrollbar_h: ScrollbarH,
 }
 
 impl ScrollArea {
@@ -32,7 +42,11 @@ impl ScrollArea {
             content,
             scroll: ScrollContainer::new(),
             show_scrollbars: true,
+            enable_scrollbar_v: true,
+            enable_scrollbar_h: false,
             configured_viewport: None,
+            scrollbar_v: ScrollbarV::new(),
+            scrollbar_h: ScrollbarH::new(),
         }
     }
 
@@ -45,6 +59,18 @@ impl ScrollArea {
 
     pub fn with_scrollbars(mut self, show: bool) -> Self {
         self.show_scrollbars = show;
+        self
+    }
+
+    /// RFC-HAL-086 Stage 8: Enable vertical scrollbar
+    pub fn enable_vertical_scrollbar(mut self, enable: bool) -> Self {
+        self.enable_scrollbar_v = enable;
+        self
+    }
+
+    /// RFC-HAL-086 Stage 8: Enable horizontal scrollbar
+    pub fn enable_horizontal_scrollbar(mut self, enable: bool) -> Self {
+        self.enable_scrollbar_h = enable;
         self
     }
 }
@@ -73,8 +99,15 @@ impl Widget for ScrollArea {
         self.scroll.set_viewport_size(viewport_size);
 
         // Content gets infinite vertical space to determine its natural size
-        // Width is constrained to viewport width so horizontal scrolling works correctly
-        let content_constraints = Constraints::new(0.0, viewport_size.width, 0.0, f32::INFINITY);
+        // RFC-HAL-086 Stage 8: Width constraint depends on horizontal scroll setting
+        // - If horizontal scroll enabled: infinite width (content can exceed viewport)
+        // - If horizontal scroll disabled: constrained to viewport (content wraps)
+        let max_content_width = if self.enable_scrollbar_h {
+            f32::INFINITY
+        } else {
+            viewport_size.width
+        };
+        let content_constraints = Constraints::new(0.0, max_content_width, 0.0, f32::INFINITY);
 
         // RFC-HAL-086 Stage 2: Get content size from child layout result
         let content_size = if let Some((mut content_widget, content_children, _rect)) =
@@ -123,39 +156,69 @@ impl Widget for ScrollArea {
         // Scrollbars are painted in paint_overlay() to render on top of children
     }
 
-    fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF) {
+    fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: WidgetId) {
         // Paint scrollbars AFTER children so they render on top
         if self.show_scrollbars {
-            self.paint_scrollbars(cx, rect);
+            self.paint_scrollbars(cx, rect, tree_widget_id);
         }
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         // RFC-HAL-011 Section 3.9: Handle scroll events
-        // Handle scroll in Bubble phase (events bubble up from content)
-        match event {
-            Event::Pointer(pe) => match pe.kind {
-                PointerEventKind::Scroll { delta_x, delta_y } => {
-                    // Handle in Target phase (ScrollArea is hit-testable target)
-                    if phase != EventPhase::Target {
-                        return false;
-                    }
+        // RFC-HAL-086 Stage 8: Handle scrollbar interaction
 
-                    // RFC-HAL-086 Stage 4: Update target offset only - visual smoothing
-                    // happens in the global Animation Tick phase (run_ui_loop step 9).
-                    // Classic scroll: negate delta (wheel down = content up)
-                    let (cur_x, cur_y) = self.scroll.target_offset();
-                    self.scroll
-                        .set_target_offset((cur_x - delta_x, cur_y - delta_y));
-                    true
+        match event {
+            Event::Pointer(pe) => {
+                // Handle drag continuation regardless of phase (we have pointer capture)
+                if self.scrollbar_v.dragging || self.scrollbar_h.dragging {
+                    match pe.kind {
+                        PointerEventKind::Move => {
+                            return self.handle_scrollbar_drag(pe);
+                        }
+                        PointerEventKind::Up => {
+                            if self.scrollbar_v.dragging {
+                                self.scrollbar_v.end_drag();
+                                return true;
+                            }
+                            if self.scrollbar_h.dragging {
+                                self.scrollbar_h.end_drag();
+                                return true;
+                            }
+                        }
+                        _ => {}
+                    }
                 }
-                PointerEventKind::Down | PointerEventKind::Move | PointerEventKind::Up => {
-                    // RFC-HAL-011: Scrollbar dragging (PointerDown → capture, Move → drag, Up → release)
-                    // TODO(RFC-HAL-014 Advanced Input): Implement scrollbar hit-testing and drag interaction
-                    false
+
+                // RFC-HAL-086 Stage 8: Handle scrollbar clicks in Target phase
+                // (SceneNode::ScrollbarV/H makes ScrollArea the hit target when clicking scrollbars)
+                if phase == EventPhase::Target {
+                    if let PointerEventKind::Down = pe.kind {
+                        if self.handle_scrollbar_down(cx, pe) {
+                            return true;
+                        }
+                    }
                 }
-                _ => false,
-            },
+
+                // Skip Bubble phase and continue to scroll handling
+                if phase == EventPhase::Bubble {
+                    return false;
+                }
+
+                match pe.kind {
+                    PointerEventKind::Scroll { delta_x, delta_y } => {
+                        let (cur_x, cur_y) = self.scroll.target_offset();
+                        self.scroll
+                            .set_target_offset((cur_x - delta_x, cur_y - delta_y));
+                        true
+                    }
+                    PointerEventKind::Move => {
+                        // Update hover state in Target phase
+                        self.update_scrollbar_hover(pe);
+                        false
+                    }
+                    _ => false,
+                }
+            }
             _ => false,
         }
     }
@@ -206,50 +269,285 @@ impl Widget for ScrollArea {
 }
 
 impl ScrollArea {
-    fn paint_scrollbars(&self, cx: &mut PaintContext, rect: RectF) {
-        // Simple scrollbar rendering
-        let scrollbar_width = 8.0;
-        let scrollbar_color = Color::from_hex(0x606060);
+    fn paint_scrollbars(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: WidgetId) {
+        // RFC-HAL-086 Stage 8: Scrollbar rendering with visual states + SceneNode hit-targets
 
-        // RFC-HAL-086 Stage 3: Use target offset for scrollbar position
-        // (scrollbar shows logical position, not smoothed visual)
         let (scroll_x, scroll_y) = self.scroll.target_offset();
         let (max_scroll_x, max_scroll_y) = self.scroll.max_scroll();
-        let viewport_size = self.scroll.viewport_size;
-        let content_size = self.scroll.content_size;
+        let viewport = self.scroll.viewport_size;
+        let content = self.scroll.content_size;
 
         // Vertical scrollbar
-        if max_scroll_y > 0.0 {
-            let scrollbar_height =
-                (viewport_size.height / content_size.height) * viewport_size.height;
-            let scrollbar_y = (scroll_y / max_scroll_y) * (viewport_size.height - scrollbar_height);
-
-            let scrollbar_rect = RectF::new(
-                rect.x + rect.width - scrollbar_width,
-                rect.y + scrollbar_y,
-                scrollbar_width,
-                scrollbar_height,
+        if self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height) {
+            // Compute geometry in local space (origin 0,0)
+            let geom = self.scrollbar_v.geometry(
+                0.0,
+                0.0,
+                viewport.width,
+                viewport.height,
+                content.height,
+                scroll_y,
+                max_scroll_y,
             );
 
+            // RFC-HAL-086 Stage 8: Use expanded hit_rect for easier clicking
+            // The hit area is larger than the visual track to improve usability
+            let hit_rect = self.scrollbar_v.hit_rect(viewport.width, viewport.height);
+            let abs_hit = RectF::new(
+                rect.x + hit_rect.x,
+                rect.y + hit_rect.y,
+                hit_rect.width,
+                hit_rect.height,
+            );
+            cx.scene.push_scrollbar_v(abs_hit, rect, tree_widget_id);
+
+            // Convert thumb to absolute coords for rendering
+            let abs_thumb = RectF::new(
+                rect.x + geom.thumb.x,
+                rect.y + geom.thumb.y,
+                geom.thumb.width,
+                geom.thumb.height,
+            );
+            let thumb_color = self.scrollbar_v.thumb_color();
+            let corner_radius = self.scrollbar_v.config.corner_radius;
             cx.scene
-                .push_rounded_rect(scrollbar_rect, scrollbar_color, 4.0, 3);
+                .push_rounded_rect(abs_thumb, thumb_color, corner_radius, 3);
         }
 
         // Horizontal scrollbar
-        if max_scroll_x > 0.0 {
-            let scrollbar_width_h =
-                (viewport_size.width / content_size.width) * viewport_size.width;
-            let scrollbar_x = (scroll_x / max_scroll_x) * (viewport_size.width - scrollbar_width_h);
-
-            let scrollbar_rect = RectF::new(
-                rect.x + scrollbar_x,
-                rect.y + rect.height - scrollbar_width,
-                scrollbar_width_h,
-                scrollbar_width,
+        if self.enable_scrollbar_h && self.scrollbar_h.is_visible(content.width, viewport.width) {
+            // Compute geometry in local space (origin 0,0)
+            let geom = self.scrollbar_h.geometry(
+                0.0,
+                0.0,
+                viewport.width,
+                viewport.height,
+                content.width,
+                scroll_x,
+                max_scroll_x,
             );
 
+            // RFC-HAL-086 Stage 8: Use expanded hit_rect for easier clicking
+            let hit_rect = self.scrollbar_h.hit_rect(viewport.width, viewport.height);
+            let abs_hit = RectF::new(
+                rect.x + hit_rect.x,
+                rect.y + hit_rect.y,
+                hit_rect.width,
+                hit_rect.height,
+            );
+            cx.scene.push_scrollbar_h(abs_hit, rect, tree_widget_id);
+
+            // Convert thumb to absolute coords for rendering
+            let abs_thumb = RectF::new(
+                rect.x + geom.thumb.x,
+                rect.y + geom.thumb.y,
+                geom.thumb.width,
+                geom.thumb.height,
+            );
+            let thumb_color = self.scrollbar_h.thumb_color();
+            let corner_radius = self.scrollbar_h.config.corner_radius;
             cx.scene
-                .push_rounded_rect(scrollbar_rect, scrollbar_color, 4.0, 3);
+                .push_rounded_rect(abs_thumb, thumb_color, corner_radius, 3);
         }
+    }
+
+    /// Handle scrollbar click (PointerDown) - called in Target phase
+    fn handle_scrollbar_down(
+        &mut self,
+        cx: &mut EventContext,
+        pe: &crate::core::event::PointerEvent,
+    ) -> bool {
+        if !self.show_scrollbars {
+            return false;
+        }
+
+        let (local_x, local_y) = pe.local_pos;
+        let (global_x, global_y) = pe.global_pos;
+        let viewport = self.scroll.viewport_size;
+        let content = self.scroll.content_size;
+        let (scroll_x, scroll_y) = self.scroll.target_offset();
+        let (max_x, max_y) = self.scroll.max_scroll();
+
+        // With SceneNode overlay hit-test, local_pos is already in ScrollArea
+        // viewport space (0,0 = top-left of viewport). No scroll offset here.
+        let viewport_x = local_x;
+        let viewport_y = local_y;
+
+        // DEBUG: Print what we received
+        eprintln!(
+            "[SCROLLBAR DEBUG] handle_scrollbar_down: local=({:.1}, {:.1}) global=({:.1}, {:.1}) viewport=({:.1}, {:.1})",
+            local_x, local_y, global_x, global_y, viewport.width, viewport.height
+        );
+
+        // Check vertical scrollbar (using expanded hit_rect for detection)
+        if self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height) {
+            let geom = self.scrollbar_v.geometry(
+                0.0,
+                0.0,
+                viewport.width,
+                viewport.height,
+                content.height,
+                scroll_y,
+                max_y,
+            );
+            let hit_rect = self.scrollbar_v.hit_rect(viewport.width, viewport.height);
+
+            let thumb_hit = geom.thumb.contains(Point::new(viewport_x, viewport_y));
+            let hit_area_contains = hit_rect.contains(Point::new(viewport_x, viewport_y));
+
+            if thumb_hit {
+                eprintln!("[SCROLLBAR] Starting V drag at global_y={:.1}", global_y);
+                self.scrollbar_v.begin_drag(global_y, scroll_y);
+                if let Some(button) = pe.button {
+                    cx.capture_pointer(button);
+                }
+                return true;
+            } else if hit_area_contains {
+                // Click in track area (not on thumb) - jump to position
+                let click_ratio = (viewport_y - geom.track.y) / geom.track.height;
+                let new_scroll = click_ratio * max_y;
+                self.scroll.set_target_offset((scroll_x, new_scroll));
+                eprintln!("[SCROLLBAR] V track click -> scroll to {:.1}", new_scroll);
+                return true;
+            }
+        }
+
+        // Check horizontal scrollbar (using expanded hit_rect for detection)
+        if self.enable_scrollbar_h && self.scrollbar_h.is_visible(content.width, viewport.width) {
+            let geom = self.scrollbar_h.geometry(
+                0.0,
+                0.0,
+                viewport.width,
+                viewport.height,
+                content.width,
+                scroll_x,
+                max_x,
+            );
+            let hit_rect = self.scrollbar_h.hit_rect(viewport.width, viewport.height);
+
+            let thumb_hit = geom.thumb.contains(Point::new(viewport_x, viewport_y));
+            let hit_area_contains = hit_rect.contains(Point::new(viewport_x, viewport_y));
+
+            if thumb_hit {
+                eprintln!("[SCROLLBAR] Starting H drag at global_x={:.1}", global_x);
+                self.scrollbar_h.begin_drag(global_x, scroll_x);
+                if let Some(button) = pe.button {
+                    cx.capture_pointer(button);
+                }
+                return true;
+            } else if hit_area_contains {
+                // Click in track area (not on thumb) - jump to position
+                let click_ratio = (viewport_x - geom.track.x) / geom.track.width;
+                let new_scroll = click_ratio * max_x;
+                self.scroll.set_target_offset((new_scroll, scroll_y));
+                eprintln!("[SCROLLBAR] H track click -> scroll to {:.1}", new_scroll);
+                return true;
+            }
+        }
+
+        false
+    }
+
+    /// Handle scrollbar drag (PointerMove while dragging)
+    fn handle_scrollbar_drag(&mut self, pe: &crate::core::event::PointerEvent) -> bool {
+        let (global_x, global_y) = pe.global_pos;
+        let viewport = self.scroll.viewport_size;
+        let content = self.scroll.content_size;
+        let (scroll_x, scroll_y) = self.scroll.target_offset();
+        let (max_x, max_y) = self.scroll.max_scroll();
+
+        if self.scrollbar_v.dragging {
+            let geom = self.scrollbar_v.geometry(
+                0.0,
+                0.0,
+                viewport.width,
+                viewport.height,
+                content.height,
+                scroll_y,
+                max_y,
+            );
+            let new_scroll = self
+                .scrollbar_v
+                .update_drag(global_y, geom.available_track, max_y);
+            self.scroll.jump_to_offset((scroll_x, new_scroll));
+            return true;
+        }
+
+        if self.scrollbar_h.dragging {
+            let geom = self.scrollbar_h.geometry(
+                0.0,
+                0.0,
+                viewport.width,
+                viewport.height,
+                content.width,
+                scroll_x,
+                max_x,
+            );
+            let new_scroll = self
+                .scrollbar_h
+                .update_drag(global_x, geom.available_track, max_x);
+            self.scroll.jump_to_offset((new_scroll, scroll_y));
+            return true;
+        }
+
+        false
+    }
+
+    /// Update scrollbar hover state
+    fn update_scrollbar_hover(&mut self, pe: &crate::core::event::PointerEvent) {
+        if !self.show_scrollbars {
+            return;
+        }
+
+        let (local_x, local_y) = pe.local_pos;
+        let viewport = self.scroll.viewport_size;
+        let content = self.scroll.content_size;
+        let (scroll_x, scroll_y) = self.scroll.target_offset();
+        let (max_x, max_y) = self.scroll.max_scroll();
+
+        // Local is viewport-local (no scroll offset subtraction needed)
+        let viewport_x = local_x;
+        let viewport_y = local_y;
+
+        let mut hovered_v = false;
+        let mut hovered_h = false;
+
+        if self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height) {
+            let geom = self.scrollbar_v.geometry(
+                0.0,
+                0.0,
+                viewport.width,
+                viewport.height,
+                content.height,
+                scroll_y,
+                max_y,
+            );
+            hovered_v = geom.thumb.contains(Point::new(viewport_x, viewport_y));
+        }
+
+        if self.enable_scrollbar_h && self.scrollbar_h.is_visible(content.width, viewport.width) {
+            let geom = self.scrollbar_h.geometry(
+                0.0,
+                0.0,
+                viewport.width,
+                viewport.height,
+                content.width,
+                scroll_x,
+                max_x,
+            );
+            hovered_h = geom.thumb.contains(Point::new(viewport_x, viewport_y));
+        }
+
+        use crate::widgets::scrollbar::ScrollbarState;
+        self.scrollbar_v.state = if hovered_v {
+            ScrollbarState::Hovered
+        } else {
+            ScrollbarState::Normal
+        };
+        self.scrollbar_h.state = if hovered_h {
+            ScrollbarState::Hovered
+        } else {
+            ScrollbarState::Normal
+        };
     }
 }

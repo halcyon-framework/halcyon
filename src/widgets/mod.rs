@@ -12,6 +12,7 @@ pub mod panel;
 pub mod row;
 pub mod screen_host;
 pub mod scroll_area;
+pub mod scrollbar;
 pub mod spacer;
 pub mod text_block;
 

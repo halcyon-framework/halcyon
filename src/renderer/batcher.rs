@@ -1229,6 +1229,11 @@ impl Batcher {
                     }
                 }
             }
+            // RFC-HAL-086 Stage 8: Scrollbar overlay nodes are purely for hit-testing
+            // They have no visual representation - the actual thumb is drawn as a RoundedRect
+            SceneNode::ScrollbarV(_) | SceneNode::ScrollbarH(_) => {
+                // No rendering - these are hit-test markers only
+            }
         }
     }
 

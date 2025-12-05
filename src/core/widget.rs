@@ -332,8 +332,13 @@ pub trait Widget {
 
     /// Paint overlay elements after children have been painted
     /// Used for elements that must render on top of children (e.g., scrollbars)
+    ///
+    /// # Parameters
+    /// - `tree_widget_id`: The tree-managed WidgetId (from alloc_widget_id), NOT self.id().
+    ///   Use this for scene nodes that need to be hit-tested back to the widget tree.
+    ///
     /// Default implementation does nothing
-    fn paint_overlay(&self, _cx: &mut PaintContext, _rect: RectF) {}
+    fn paint_overlay(&self, _cx: &mut PaintContext, _rect: RectF, _tree_widget_id: WidgetId) {}
 
     /// Handle an input event with phase-aware routing
     /// Return true if event was handled and should stop propagation

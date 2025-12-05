@@ -138,6 +138,9 @@ fn main() {
             SceneNode::Clip(_) => "Clip",
             SceneNode::Layer(_) => "Layer",
             SceneNode::Path(_) => "Path",
+            SceneNode::Scroll(_) => "Scroll",
+            SceneNode::ScrollbarV(_) => "ScrollbarV",
+            SceneNode::ScrollbarH(_) => "ScrollbarH",
         };
         println!("  Node {}: {}", i, node_type);
     }
