@@ -3,11 +3,8 @@
 // RFC-HAL-086 Stage 3: Dual-offset state machine (target vs visual)
 // RFC-HAL-086 Stage 4: Unified scroll input pipeline (wheel + drag)
 // RFC-HAL-086 Stage 5: Fix scrollbar drag jitter (captured geometry, single clamp)
-// RFC-HAL-086 Stage 6: Frame-driven drag visual updates (events only set target)
-// RFC-HAL-086 Stage 7: Frame-interpolated drag input (pending scroll, frame consumes)
-// RFC-HAL-086 Stage 8: Filtered drag input (low-pass filter for smooth dragging)
-// RFC-HAL-086 Stage 9: Velocity-driven drag interpolation (buttery smooth dragging)
 // RFC-HAL-086 Stage 10: Correct thumb→scroll mapping (no teleporting)
+// RFC-HAL-086 Stage 12: Frame-driven smoothing for both wheel and drag
 // RFC-HAL-086 Stage 8 (Interactive): Interactive scrollbars with hit-test and drag
 
 use crate::core::event::{Event, EventPhase, PointerEventKind};
@@ -260,7 +257,9 @@ impl Widget for ScrollArea {
     }
 
     fn scroll_offset(&self) -> Option<(f32, f32)> {
-        // RFC-HAL-086 Stage 3: Return visual offset for smooth rendering
+        // RFC-HAL-086 Stage 12: Always return visual_offset().
+        // Smoothing rules are handled inside ScrollContainer::update_visual().
+        // Both wheel and drag go through frame-driven interpolation (different lerp factors).
         Some(self.scroll.visual_offset())
     }
 
@@ -394,19 +393,6 @@ impl ScrollArea {
             }
         };
 
-        // DEBUG: Print what we received
-        eprintln!(
-            "[SCROLLBAR DEBUG] handle_scrollbar_down: local=({:.1}, {:.1}) global=({:.1}, {:.1}) widget_rect=({:.1}, {:.1}, {:.1}, {:.1})",
-            local_x,
-            local_y,
-            global_x,
-            global_y,
-            global_rect.x,
-            global_rect.y,
-            global_rect.width,
-            global_rect.height
-        );
-
         // Check vertical scrollbar (using expanded hit_rect for detection)
         if self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height) {
             let geom = self.scrollbar_v.geometry(
@@ -430,11 +416,6 @@ impl ScrollArea {
                 let track_bottom = track_top + geom.track.height;
                 let thumb_len = geom.thumb.height;
 
-                eprintln!(
-                    "[SCROLLBAR] Starting V drag: global_y={:.1} track=[{:.1},{:.1}] thumb_len={:.1}",
-                    global_y, track_top, track_bottom, thumb_len
-                );
-
                 self.scrollbar_v.begin_drag(
                     global_y,
                     scroll_y,
@@ -453,7 +434,6 @@ impl ScrollArea {
                 let click_ratio = (viewport_y - geom.track.y) / geom.track.height;
                 let new_scroll = click_ratio * max_y;
                 self.scroll.set_target_offset((scroll_x, new_scroll));
-                eprintln!("[SCROLLBAR] V track click -> scroll to {:.1}", new_scroll);
                 return true;
             }
         }
@@ -481,11 +461,6 @@ impl ScrollArea {
                 let track_right = track_left + geom.track.width;
                 let thumb_len = geom.thumb.width;
 
-                eprintln!(
-                    "[SCROLLBAR] Starting H drag: global_x={:.1} track=[{:.1},{:.1}] thumb_len={:.1}",
-                    global_x, track_left, track_right, thumb_len
-                );
-
                 self.scrollbar_h.begin_drag(
                     global_x,
                     scroll_x,
@@ -504,7 +479,6 @@ impl ScrollArea {
                 let click_ratio = (viewport_x - geom.track.x) / geom.track.width;
                 let new_scroll = click_ratio * max_x;
                 self.scroll.set_target_offset((new_scroll, scroll_y));
-                eprintln!("[SCROLLBAR] H track click -> scroll to {:.1}", new_scroll);
                 return true;
             }
         }
@@ -517,29 +491,24 @@ impl ScrollArea {
     /// RFC-HAL-086 Stage 5: Simplified - no geometry recomputation needed.
     /// Scrollbar uses captured values from begin_drag() for stable ratio.
     ///
-    /// RFC-HAL-086 Stage 9: Converts PointerMove into raw scroll samples.
-    /// Forwards samples to push_drag_raw_*() which computes velocity.
-    /// Velocity is integrated by update_visual() each frame for smooth motion.
+    /// RFC-HAL-086 Stage 12: Converts PointerMove into raw scroll samples.
+    /// Smoothing happens in update_visual() each frame.
     fn handle_scrollbar_drag(&mut self, pe: &crate::core::event::PointerEvent) -> bool {
         let (global_x, global_y) = pe.global_pos;
 
         if self.scrollbar_v.dragging {
             // RFC-HAL-086 Stage 5: update_drag uses captured geometry, returns unclamped value
             let raw_scroll = self.scrollbar_v.update_drag(global_y);
-            // RFC-HAL-086 Stage 9: Push raw sample, velocity computed from delta
+            // RFC-HAL-086 Stage 12: Push raw sample, visual smoothed in update_visual()
             self.scroll.push_drag_raw_y(raw_scroll);
-
-            eprintln!("[SCROLL DRAG] V: raw={:.2}", raw_scroll);
             return true;
         }
 
         if self.scrollbar_h.dragging {
             // RFC-HAL-086 Stage 5: update_drag uses captured geometry, returns unclamped value
             let raw_scroll = self.scrollbar_h.update_drag(global_x);
-            // RFC-HAL-086 Stage 9: Push raw sample, velocity computed from delta
+            // RFC-HAL-086 Stage 12: Push raw sample, visual smoothed in update_visual()
             self.scroll.push_drag_raw_x(raw_scroll);
-
-            eprintln!("[SCROLL DRAG] H: raw={:.2}", raw_scroll);
             return true;
         }
 

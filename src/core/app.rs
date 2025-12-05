@@ -757,6 +757,12 @@ pub fn run_ui_loop<F>(
         let dt_secs = frame_time.dt.as_secs_f32();
         widget_tree.update_scroll_animations(dt_secs);
 
+        // RFC-HAL-086 Stage 12: Signal animation needed if any scroll is active
+        // This ensures drag mode gets continuous frames (not just input-driven).
+        if widget_tree.any_scroll_needs_animation() {
+            ticker.notify_reason(FrameReason::Animation);
+        }
+
         // 10. Check throttling - just continue, ticker handles pacing
         // RFC-HAL-041: Use frame_time.now, not a separate Instant::now() call
         if ticker.should_throttle(frame_time.now) {

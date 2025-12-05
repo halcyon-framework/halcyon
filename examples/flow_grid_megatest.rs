@@ -172,6 +172,11 @@ fn main() {
                             let dt_secs = frame_time.dt.as_secs_f32();
                             widget_tree.update_scroll_animations(dt_secs);
 
+                            // RFC-HAL-086 Stage 12: Signal animation when scroll needs continuous frames
+                            if widget_tree.any_scroll_needs_animation() {
+                                ticker.notify_reason(FrameReason::Animation);
+                            }
+
                             // RFC-HAL-043 Phase 4: Skip render when throttled (idle + interval not met)
                             if ticker.should_throttle(frame_time.now) {
                                 return;
