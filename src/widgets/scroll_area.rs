@@ -138,6 +138,16 @@ impl Widget for ScrollArea {
         // RFC-HAL-086 Stage 3: Clamp target offset after size changes
         self.scroll.clamp_target();
 
+        // RFC-HAL-086 Stage 10: Cancel active drags when geometry changes.
+        // During drag, we capture track geometry at mouse-down. If layout changes
+        // mid-drag (window resize, content change), the captured geometry becomes stale.
+        // Cancel to prevent jumpy behavior; user can start a new drag.
+        if self.scrollbar_v.dragging || self.scrollbar_h.dragging {
+            self.scrollbar_v.dragging = false;
+            self.scrollbar_h.dragging = false;
+            self.scroll.end_drag();
+        }
+
         // RFC-HAL-086 Stage 5: Return LayoutResult with scroll info for position computation
         // Reports viewport_size, content_size, and current visual scroll offset.
         // The layout engine uses scroll_offset to shift children during absolute position computation.
@@ -374,16 +384,28 @@ impl ScrollArea {
         let viewport_x = local_x;
         let viewport_y = local_y;
 
+        // RFC-HAL-086 Stage 10: Get canonical global rect from WidgetNode.absolute_paint_rect
+        // This is the source of truth for global coordinates, NOT pointer-derived hacks.
+        let global_rect = match cx.widget_global_rect() {
+            Some(rect) => rect,
+            None => {
+                eprintln!("[SCROLLBAR ERROR] Could not get widget global rect");
+                return false;
+            }
+        };
+
         // DEBUG: Print what we received
         eprintln!(
-            "[SCROLLBAR DEBUG] handle_scrollbar_down: local=({:.1}, {:.1}) global=({:.1}, {:.1}) viewport=({:.1}, {:.1})",
-            local_x, local_y, global_x, global_y, viewport.width, viewport.height
+            "[SCROLLBAR DEBUG] handle_scrollbar_down: local=({:.1}, {:.1}) global=({:.1}, {:.1}) widget_rect=({:.1}, {:.1}, {:.1}, {:.1})",
+            local_x,
+            local_y,
+            global_x,
+            global_y,
+            global_rect.x,
+            global_rect.y,
+            global_rect.width,
+            global_rect.height
         );
-
-        // RFC-HAL-086 Stage 10: Compute viewport origin in global coords
-        // This lets us convert local track geometry to global coords for drag mapping
-        let viewport_origin_x = global_x - viewport_x;
-        let viewport_origin_y = global_y - viewport_y;
 
         // Check vertical scrollbar (using expanded hit_rect for detection)
         if self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height) {
@@ -403,7 +425,8 @@ impl ScrollArea {
 
             if thumb_hit {
                 // RFC-HAL-086 Stage 10: Capture track geometry in global coords
-                let track_top = viewport_origin_y + geom.track.y;
+                // Use canonical widget rect, NOT pointer-derived origin
+                let track_top = global_rect.y + geom.track.y;
                 let track_bottom = track_top + geom.track.height;
                 let thumb_len = geom.thumb.height;
 
@@ -453,7 +476,8 @@ impl ScrollArea {
 
             if thumb_hit {
                 // RFC-HAL-086 Stage 10: Capture track geometry in global coords
-                let track_left = viewport_origin_x + geom.track.x;
+                // Use canonical widget rect, NOT pointer-derived origin
+                let track_left = global_rect.x + geom.track.x;
                 let track_right = track_left + geom.track.width;
                 let thumb_len = geom.thumb.width;
 

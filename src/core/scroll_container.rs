@@ -4,22 +4,20 @@
 // RFC-HAL-086 Stage 6: Frame-driven drag visual updates
 // RFC-HAL-086 Stage 7: Frame-interpolated drag input (fix drag jitter)
 // RFC-HAL-086 Stage 8: Filtered drag input for smooth scrollbar dragging
-// RFC-HAL-086 Stage 9: Velocity-driven drag interpolation (buttery smooth dragging)
+// RFC-HAL-086 Stage 9 (revised): Direct absolute scroll for thumb drag
 //
 // Core scroll state container used by all scrollable widgets.
 // Decouples scroll logic from widget implementation.
 //
-// Visual Update Pipeline (Stage 6 + 7 + 8 + 9):
+// Visual Update Pipeline (Stage 6 + 9 revised):
 // - Wheel input: updates target_offset via scroll_by() immediately
-// - Drag input: push_drag_raw_*() computes velocity from consecutive samples
+// - Drag input: push_drag_raw_*() sets absolute scroll position directly
 // - Frame loop calls update_visual() every frame
-// - Drag mode: integrates velocity into target, visual instantly tracks
+// - Drag mode: visual instantly tracks target (no integration)
 // - Normal mode: visual smoothly interpolates toward target
 //
-// Stage 7 key insight: PointerMove events are sparse (OS throttles under load).
-// Stage 8 key insight: Raw PointerMove samples are discrete jumps.
-// Stage 9 key insight: Velocity-based integration produces continuous motion
-// regardless of PointerMove frequency. Result: buttery smooth dragging.
+// Stage 9 revised insight: For thumb drag, scrollbar computes the absolute
+// scroll position from pointer position. No velocity/delta needed - just set target.
 
 use crate::utils::math::Size;
 
@@ -186,25 +184,18 @@ impl ScrollContainer {
     /// RFC-HAL-086 Stage 3: Call this each frame (typically in paint).
     /// RFC-HAL-086 Stage 4: Mode-aware smoothing.
     /// RFC-HAL-086 Stage 6: Frame-driven visual updates (render loop calls this, not events).
-    /// RFC-HAL-086 Stage 9: Integrates velocity in Drag mode for buttery smooth motion.
+    /// RFC-HAL-086 Stage 9 (revised): Drag mode simply mirrors target (no integration).
     /// - Normal mode: exponential smoothing toward target
-    /// - Drag mode: integrate velocity → clamp target → visual instantly tracks
+    /// - Drag mode: clamp target → visual instantly tracks
     ///
     /// The `_dt` parameter is reserved for future frame-time-aware smoothing.
     /// Currently uses fixed smoothing factor for identical behavior to previous code.
     pub fn update_visual(&mut self, _dt: f32) {
         match self.input_mode {
             ScrollInputMode::Drag => {
-                // RFC-HAL-086 Stage 9: Integrate velocity to smooth drag motion
-                // Velocity is computed by push_drag_raw_*() from consecutive samples.
-                // Integration produces continuous motion regardless of PointerMove frequency.
-                self.scroll_offset_target.0 += self.drag_velocity_x;
-                self.scroll_offset_target.1 += self.drag_velocity_y;
-
-                // Clamp after integration
+                // Drag mode: no smoothing, just keep visual exactly at target.
+                // Target is driven directly by push_drag_raw_* from scrollbar drag.
                 self.clamp_target();
-
-                // Drag mode: instant tracking, no smoothing
                 self.scroll_offset_visual = self.scroll_offset_target;
             }
             ScrollInputMode::Normal => {
@@ -327,53 +318,34 @@ impl ScrollContainer {
     // RFC-HAL-086 Stage 9: Velocity-Based Drag Input API
     // =========================================================================
 
-    /// Push a raw drag sample for Y axis, computing velocity from consecutive samples.
+    /// Push a raw drag scroll position for Y axis.
     ///
-    /// RFC-HAL-086 Stage 9: Primary API for scrollbar drag input.
-    /// - First sample establishes baseline (velocity = 0)
-    /// - Subsequent samples compute velocity as delta from last sample
-    /// - Velocity is integrated by update_visual() each frame
+    /// RFC-HAL-086 Stage 9 (revised): For direct thumb drag, `raw` is the absolute
+    /// desired scroll position in content units. Sets target directly and syncs
+    /// visual immediately in Drag mode.
     ///
-    /// This produces buttery smooth dragging regardless of PointerMove frequency.
+    /// Only active in Drag mode. Does nothing in Normal mode.
     pub fn push_drag_raw_y(&mut self, raw: f32) {
         if self.input_mode != ScrollInputMode::Drag {
             return;
         }
 
-        if !self.has_drag_raw {
-            // First sample: establish baseline
-            self.last_drag_raw_y = raw;
-            self.drag_velocity_y = 0.0;
-            self.has_drag_raw = true;
-            return;
-        }
-
-        // Compute velocity from consecutive samples
-        let delta = raw - self.last_drag_raw_y;
-        self.last_drag_raw_y = raw;
-        self.drag_velocity_y = delta;
+        // Stage 9 adjustment: raw is absolute scroll position, not a sample to diff.
+        // Set target directly and keep visual locked to target in Drag mode.
+        self.set_target_offset_y(raw);
+        self.scroll_offset_visual.1 = self.scroll_offset_target.1;
     }
 
-    /// Push a raw drag sample for X axis, computing velocity from consecutive samples.
+    /// Push a raw drag scroll position for X axis.
     ///
-    /// RFC-HAL-086 Stage 9: See `push_drag_raw_y()` for details.
+    /// RFC-HAL-086 Stage 9 (revised): See `push_drag_raw_y()` for details.
     pub fn push_drag_raw_x(&mut self, raw: f32) {
         if self.input_mode != ScrollInputMode::Drag {
             return;
         }
 
-        if !self.has_drag_raw {
-            // First sample: establish baseline
-            self.last_drag_raw_x = raw;
-            self.drag_velocity_x = 0.0;
-            self.has_drag_raw = true;
-            return;
-        }
-
-        // Compute velocity from consecutive samples
-        let delta = raw - self.last_drag_raw_x;
-        self.last_drag_raw_x = raw;
-        self.drag_velocity_x = delta;
+        self.set_target_offset_x(raw);
+        self.scroll_offset_visual.0 = self.scroll_offset_target.0;
     }
 
     /// Scroll by a delta amount, clamping to valid range.
@@ -781,103 +753,57 @@ mod tests {
     }
 
     // =========================================================================
-    // RFC-HAL-086 Stage 9: Velocity-Based Drag Tests
+    // RFC-HAL-086 Stage 9 (revised): Direct Absolute Scroll Tests
+    // push_drag_raw_* sets target directly (no velocity/delta computation)
     // =========================================================================
 
     #[test]
-    fn test_push_drag_raw_first_sample_establishes_baseline() {
+    fn test_push_drag_raw_sets_target_directly() {
         let mut sc = ScrollContainer::new();
         sc.set_content_size(Size::new(500.0, 1000.0));
         sc.set_viewport_size(Size::new(200.0, 300.0));
 
         sc.begin_drag();
 
-        // First sample establishes baseline (no velocity)
+        // push_drag_raw_y sets target directly to the given value
+        sc.push_drag_raw_y(100.0);
+        assert_eq!(sc.target_offset(), (0.0, 100.0));
+        assert_eq!(sc.visual_offset(), (0.0, 100.0)); // Visual synced immediately
+    }
+
+    #[test]
+    fn test_push_drag_raw_overwrites_previous() {
+        let mut sc = ScrollContainer::new();
+        sc.set_content_size(Size::new(500.0, 1000.0));
+        sc.set_viewport_size(Size::new(200.0, 300.0));
+
+        sc.begin_drag();
+
+        sc.push_drag_raw_y(100.0);
+        sc.push_drag_raw_y(150.0); // Overwrites, doesn't add
+
+        assert_eq!(sc.target_offset(), (0.0, 150.0));
+        assert_eq!(sc.visual_offset(), (0.0, 150.0));
+    }
+
+    #[test]
+    fn test_push_drag_raw_no_frame_integration() {
+        let mut sc = ScrollContainer::new();
+        sc.set_content_size(Size::new(500.0, 1000.0));
+        sc.set_viewport_size(Size::new(200.0, 300.0));
+
+        sc.begin_drag();
         sc.push_drag_raw_y(100.0);
 
+        // Multiple frames should NOT accumulate anything
         sc.update_visual(1.0);
-        // No movement on first sample (velocity = 0)
-        assert_eq!(sc.target_offset(), (0.0, 0.0));
-    }
-
-    #[test]
-    fn test_push_drag_raw_second_sample_produces_velocity() {
-        let mut sc = ScrollContainer::new();
-        sc.set_content_size(Size::new(500.0, 1000.0));
-        sc.set_viewport_size(Size::new(200.0, 300.0));
-
-        sc.begin_drag();
-
-        // First sample: baseline at 100
-        sc.push_drag_raw_y(100.0);
-        // Second sample: delta = 150 - 100 = 50 (velocity)
-        sc.push_drag_raw_y(150.0);
+        assert_eq!(sc.target_offset(), (0.0, 100.0));
 
         sc.update_visual(1.0);
-        // Target integrates velocity: 0 + 50 = 50
-        assert_eq!(sc.target_offset(), (0.0, 50.0));
-    }
-
-    #[test]
-    fn test_push_drag_raw_multiple_samples() {
-        let mut sc = ScrollContainer::new();
-        sc.set_content_size(Size::new(500.0, 1000.0));
-        sc.set_viewport_size(Size::new(200.0, 300.0));
-
-        sc.begin_drag();
-
-        // Sample sequence simulating drag motion
-        sc.push_drag_raw_y(0.0); // Baseline
-        sc.push_drag_raw_y(10.0); // velocity = 10
-        sc.push_drag_raw_y(25.0); // velocity = 15 (overwrites previous)
+        assert_eq!(sc.target_offset(), (0.0, 100.0)); // Still 100, not integrated
 
         sc.update_visual(1.0);
-        // Integrates last velocity: 0 + 15 = 15
-        assert_eq!(sc.target_offset(), (0.0, 15.0));
-    }
-
-    #[test]
-    fn test_push_drag_raw_continuous_integration() {
-        let mut sc = ScrollContainer::new();
-        sc.set_content_size(Size::new(500.0, 1000.0));
-        sc.set_viewport_size(Size::new(200.0, 300.0));
-
-        sc.begin_drag();
-
-        // Simulate constant velocity drag over multiple frames
-        sc.push_drag_raw_y(0.0); // Baseline
-        sc.push_drag_raw_y(10.0); // velocity = 10
-
-        sc.update_visual(1.0); // Integrates 10
-        assert_eq!(sc.target_offset(), (0.0, 10.0));
-
-        // Next frame, pointer hasn't moved (but frame still runs)
-        // Velocity stays at 10, integrates again
-        sc.update_visual(1.0);
-        assert_eq!(sc.target_offset(), (0.0, 20.0));
-
-        // Another frame
-        sc.update_visual(1.0);
-        assert_eq!(sc.target_offset(), (0.0, 30.0));
-    }
-
-    #[test]
-    fn test_push_drag_raw_negative_velocity() {
-        let mut sc = ScrollContainer::new();
-        sc.set_content_size(Size::new(500.0, 1000.0));
-        sc.set_viewport_size(Size::new(200.0, 300.0));
-
-        // Start at offset 200
-        sc.jump_to_offset((0.0, 200.0));
-        sc.begin_drag();
-
-        // Drag backwards (scroll up)
-        sc.push_drag_raw_y(100.0); // Baseline
-        sc.push_drag_raw_y(80.0); // velocity = -20
-
-        sc.update_visual(1.0);
-        // Integrates -20: 200 - 20 = 180
-        assert_eq!(sc.target_offset(), (0.0, 180.0));
+        assert_eq!(sc.target_offset(), (0.0, 100.0)); // Still 100
     }
 
     #[test]
@@ -888,34 +814,29 @@ mod tests {
 
         sc.begin_drag();
 
-        // Both axes
-        sc.push_drag_raw_x(0.0);
-        sc.push_drag_raw_y(0.0);
-        sc.push_drag_raw_x(30.0); // velocity_x = 30
-        sc.push_drag_raw_y(50.0); // velocity_y = 50
+        sc.push_drag_raw_x(30.0);
+        sc.push_drag_raw_y(50.0);
 
-        sc.update_visual(1.0);
         assert_eq!(sc.target_offset(), (30.0, 50.0));
+        assert_eq!(sc.visual_offset(), (30.0, 50.0));
     }
 
     #[test]
-    fn test_push_drag_raw_clamped_after_integration() {
+    fn test_push_drag_raw_clamped() {
         let mut sc = ScrollContainer::new();
         sc.set_content_size(Size::new(500.0, 1000.0));
         sc.set_viewport_size(Size::new(200.0, 300.0));
         // max_scroll = (300, 700)
 
-        // Start near the end
-        sc.jump_to_offset((0.0, 650.0));
         sc.begin_drag();
 
-        // Push samples that would exceed max
-        sc.push_drag_raw_y(0.0);
-        sc.push_drag_raw_y(100.0); // velocity = 100
+        // Push value exceeding max
+        sc.push_drag_raw_y(1000.0);
+        assert_eq!(sc.target_offset(), (0.0, 700.0)); // Clamped to max
 
-        sc.update_visual(1.0);
-        // Would be 650 + 100 = 750, clamped to 700
-        assert_eq!(sc.target_offset(), (0.0, 700.0));
+        // Push negative value
+        sc.push_drag_raw_y(-100.0);
+        assert_eq!(sc.target_offset(), (0.0, 0.0)); // Clamped to 0
     }
 
     #[test]
@@ -924,7 +845,7 @@ mod tests {
         sc.set_content_size(Size::new(500.0, 1000.0));
         sc.set_viewport_size(Size::new(200.0, 300.0));
 
-        // Stay in Normal mode
+        // Stay in Normal mode (don't call begin_drag)
         sc.push_drag_raw_y(100.0);
         sc.push_drag_raw_y(200.0);
 
@@ -934,46 +855,35 @@ mod tests {
     }
 
     #[test]
-    fn test_end_drag_clears_velocity() {
+    fn test_drag_mode_update_visual_just_clamps() {
         let mut sc = ScrollContainer::new();
         sc.set_content_size(Size::new(500.0, 1000.0));
         sc.set_viewport_size(Size::new(200.0, 300.0));
 
+        // Manually set target beyond bounds, then call update_visual
         sc.begin_drag();
-        sc.push_drag_raw_y(0.0);
-        sc.push_drag_raw_y(50.0); // velocity = 50
+        sc.set_target_offset((500.0, 1000.0)); // Beyond max (300, 700)
 
         sc.update_visual(1.0);
-        assert_eq!(sc.target_offset(), (0.0, 50.0));
-
-        // End drag clears velocity
-        sc.end_drag();
-
-        // Start new drag - velocity should be zero
-        sc.begin_drag();
-        sc.update_visual(1.0);
-        // Velocity was cleared, no more integration
-        assert_eq!(sc.target_offset(), (0.0, 50.0));
+        // update_visual should clamp target
+        assert_eq!(sc.target_offset(), (300.0, 700.0));
+        assert_eq!(sc.visual_offset(), (300.0, 700.0));
     }
 
     #[test]
-    fn test_end_drag_clears_has_drag_raw() {
+    fn test_end_drag_preserves_position() {
         let mut sc = ScrollContainer::new();
         sc.set_content_size(Size::new(500.0, 1000.0));
         sc.set_viewport_size(Size::new(200.0, 300.0));
 
         sc.begin_drag();
-        sc.push_drag_raw_y(100.0); // Sets has_drag_raw = true
+        sc.push_drag_raw_y(50.0);
+        assert_eq!(sc.target_offset(), (0.0, 50.0));
 
         sc.end_drag();
 
-        // New drag session
-        sc.begin_drag();
-        // First sample in new session should establish baseline again
-        sc.push_drag_raw_y(200.0);
-
-        sc.update_visual(1.0);
-        // No velocity on first sample after end_drag
-        assert_eq!(sc.target_offset(), (0.0, 0.0));
+        // Position preserved after ending drag
+        assert_eq!(sc.target_offset(), (0.0, 50.0));
+        assert_eq!(sc.visual_offset(), (0.0, 50.0));
     }
 }

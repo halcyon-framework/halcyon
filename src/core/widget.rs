@@ -301,6 +301,23 @@ impl<'a> EventContext<'a> {
             }
         }
     }
+
+    /// RFC-HAL-086 Stage 10: Get the widget's global rect (absolute_paint_rect).
+    ///
+    /// Returns the canonical global coordinates for this widget, computed during
+    /// `compute_absolute_paint_rects()` after layout. Use this for coordinate
+    /// transformations that need the widget's true screen position.
+    ///
+    /// Returns None if the widget node cannot be found.
+    pub fn widget_global_rect(&self) -> Option<RectF> {
+        // Safety: tree pointer is valid for duration of event dispatch
+        unsafe {
+            let tree = self.tree.as_ref()?;
+            let node_id = tree.find_by_id(self.widget_id)?;
+            let node = tree.node(node_id)?;
+            Some(node.absolute_paint_rect)
+        }
+    }
 }
 
 /// Core widget trait - all UI components implement this
