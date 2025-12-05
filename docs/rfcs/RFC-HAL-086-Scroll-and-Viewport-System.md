@@ -3,7 +3,7 @@
 **RFC-HAL-086**
 **Scroll & Viewport System (Unified Scroll Model v1)**
 **Author:** Halcyon Architect
-**Status:** Design – Not Implemented
+**Status:** Implemented
 **Version:** 1.0
 
 **Depends On:**

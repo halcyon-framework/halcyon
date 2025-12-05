@@ -1312,16 +1312,10 @@ impl WidgetTree {
     /// have their visual offsets updated. Other widgets are skipped.
     pub fn update_scroll_animations(&mut self, dt_secs: f32) {
         // Iterate all nodes and update scroll containers
-        // RFC-HAL-086 Stage 12: Mark widgets dirty when visual offset changes
         for idx in 0..self.nodes.len() {
             if let Some(node) = self.nodes.get_mut(idx).and_then(|n| n.as_mut()) {
                 if let Some(scroll) = node.widget.scroll_container_mut() {
                     scroll.update_visual(dt_secs);
-
-                    // Mark dirty if visual changed - triggers repaint
-                    if scroll.consume_visual_change_flag() {
-                        node.dirty_layout = true;
-                    }
                 }
             }
         }

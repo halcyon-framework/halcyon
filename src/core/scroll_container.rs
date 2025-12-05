@@ -74,9 +74,6 @@ pub struct ScrollContainer {
     /// RFC-HAL-086 Stage 12: Whether we've had active drag input this session.
     /// Used to clear pending state on end_drag().
     has_drag_raw: bool,
-    /// RFC-HAL-086 Stage 12: Previous visual offset for change detection.
-    /// Used to mark widget dirty when visual changes.
-    prev_visual_offset: (f32, f32),
 }
 
 impl Default for ScrollContainer {
@@ -111,7 +108,6 @@ impl ScrollContainer {
             drag_pending_y: None,
             drag_input_alpha: Self::DEFAULT_DRAG_INPUT_ALPHA,
             has_drag_raw: false,
-            prev_visual_offset: (0.0, 0.0),
         }
     }
 
@@ -237,19 +233,6 @@ impl ScrollContainer {
                 (tx - vx).abs() > 0.1 || (ty - vy).abs() > 0.1
             }
         }
-    }
-
-    /// Returns true if visual offset changed since last check, and resets the flag.
-    /// Used by widget_tree to mark scroll widgets dirty when visual changes.
-    pub fn consume_visual_change_flag(&mut self) -> bool {
-        let changed = (self.scroll_offset_visual.0 - self.prev_visual_offset.0).abs() > 0.1
-            || (self.scroll_offset_visual.1 - self.prev_visual_offset.1).abs() > 0.1;
-
-        if changed {
-            self.prev_visual_offset = self.scroll_offset_visual;
-        }
-
-        changed
     }
 
     /// Begin drag mode: uses DRAG_LERP smoothing for responsive thumb tracking.
