@@ -6,6 +6,7 @@
 // RFC-HAL-086 Stage 6: Frame-driven drag visual updates (events only set target)
 // RFC-HAL-086 Stage 7: Frame-interpolated drag input (pending scroll, frame consumes)
 // RFC-HAL-086 Stage 8: Filtered drag input (low-pass filter for smooth dragging)
+// RFC-HAL-086 Stage 9: Velocity-driven drag interpolation (buttery smooth dragging)
 // RFC-HAL-086 Stage 8 (Interactive): Interactive scrollbars with hit-test and drag
 
 use crate::core::event::{Event, EventPhase, PointerEventKind};
@@ -460,17 +461,17 @@ impl ScrollArea {
     /// RFC-HAL-086 Stage 5: Simplified - no geometry recomputation needed.
     /// Scrollbar uses captured values from begin_drag() for stable ratio.
     ///
-    /// RFC-HAL-086 Stage 8: Converts PointerMove into raw scroll samples.
-    /// Forwards samples to push_drag_sample_*() which applies low-pass filtering.
-    /// Never touches target/visual offsets directly.
+    /// RFC-HAL-086 Stage 9: Converts PointerMove into raw scroll samples.
+    /// Forwards samples to push_drag_raw_*() which computes velocity.
+    /// Velocity is integrated by update_visual() each frame for smooth motion.
     fn handle_scrollbar_drag(&mut self, pe: &crate::core::event::PointerEvent) -> bool {
         let (global_x, global_y) = pe.global_pos;
 
         if self.scrollbar_v.dragging {
             // RFC-HAL-086 Stage 5: update_drag uses captured geometry, returns unclamped value
             let raw_scroll = self.scrollbar_v.update_drag(global_y);
-            // RFC-HAL-086 Stage 8: Push filtered sample, consumed by frame loop
-            self.scroll.push_drag_sample_y(raw_scroll);
+            // RFC-HAL-086 Stage 9: Push raw sample, velocity computed from delta
+            self.scroll.push_drag_raw_y(raw_scroll);
 
             eprintln!("[SCROLL DRAG] V: raw={:.2}", raw_scroll);
             return true;
@@ -479,8 +480,8 @@ impl ScrollArea {
         if self.scrollbar_h.dragging {
             // RFC-HAL-086 Stage 5: update_drag uses captured geometry, returns unclamped value
             let raw_scroll = self.scrollbar_h.update_drag(global_x);
-            // RFC-HAL-086 Stage 8: Push filtered sample, consumed by frame loop
-            self.scroll.push_drag_sample_x(raw_scroll);
+            // RFC-HAL-086 Stage 9: Push raw sample, velocity computed from delta
+            self.scroll.push_drag_raw_x(raw_scroll);
 
             eprintln!("[SCROLL DRAG] H: raw={:.2}", raw_scroll);
             return true;
