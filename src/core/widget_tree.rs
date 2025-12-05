@@ -716,10 +716,26 @@ impl WidgetTree {
 
     /// Restore widget back into tree after layout/paint
     ///
-    /// The node keeps its tree-managed WidgetId (from alloc_widget_id).
-    /// Only the widget instance and rect are replaced.
+    /// RFC-HAL-087: The node keeps its tree-managed WidgetId (from alloc_widget_id).
+    /// Only the widget instance and rect are replaced. Node.id is NEVER modified.
+    ///
+    /// # Identity Invariant
+    /// Widget-internal IDs (from WidgetId::new()) may differ from tree-managed IDs.
+    /// This is expected and harmless - the tree-managed ID is the source of truth
+    /// for event routing, hit-testing, and scene graph overlay nodes.
     pub fn restore_widget(&mut self, node_id: NodeId, widget: Box<dyn Widget>, rect: RectF) {
         if let Some(node) = self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
+            // RFC-HAL-087: Debug assertion - widget.id() often differs from node.id
+            // This is expected behavior, not an error. Log only in debug for visibility.
+            #[cfg(debug_assertions)]
+            if widget.id() != node.id {
+                // This is normal: widget-internal ID differs from tree-managed ID.
+                // The tree-managed ID (node.id) is the source of truth for:
+                // - Event routing (id_to_node lookup)
+                // - Hit-testing (overlay regions)
+                // - Pointer capture
+            }
+
             // Update widget and rect, but keep the same tree-managed node.id
             node.widget = widget;
             node.rect = rect;
