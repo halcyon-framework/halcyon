@@ -7,6 +7,7 @@
 // RFC-HAL-086 Stage 7: Frame-interpolated drag input (pending scroll, frame consumes)
 // RFC-HAL-086 Stage 8: Filtered drag input (low-pass filter for smooth dragging)
 // RFC-HAL-086 Stage 9: Velocity-driven drag interpolation (buttery smooth dragging)
+// RFC-HAL-086 Stage 10: Correct thumb→scroll mapping (no teleporting)
 // RFC-HAL-086 Stage 8 (Interactive): Interactive scrollbars with hit-test and drag
 
 use crate::core::event::{Event, EventPhase, PointerEventKind};
@@ -379,6 +380,11 @@ impl ScrollArea {
             local_x, local_y, global_x, global_y, viewport.width, viewport.height
         );
 
+        // RFC-HAL-086 Stage 10: Compute viewport origin in global coords
+        // This lets us convert local track geometry to global coords for drag mapping
+        let viewport_origin_x = global_x - viewport_x;
+        let viewport_origin_y = global_y - viewport_y;
+
         // Check vertical scrollbar (using expanded hit_rect for detection)
         if self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height) {
             let geom = self.scrollbar_v.geometry(
@@ -396,11 +402,24 @@ impl ScrollArea {
             let hit_area_contains = hit_rect.contains(Point::new(viewport_x, viewport_y));
 
             if thumb_hit {
-                eprintln!("[SCROLLBAR] Starting V drag at global_y={:.1}", global_y);
-                // RFC-HAL-086 Stage 5: Capture geometry values at drag start for stable ratio
-                self.scrollbar_v
-                    .begin_drag(global_y, scroll_y, geom.available_track, max_y);
-                // RFC-HAL-086 Stage 4: Begin drag mode on ScrollContainer
+                // RFC-HAL-086 Stage 10: Capture track geometry in global coords
+                let track_top = viewport_origin_y + geom.track.y;
+                let track_bottom = track_top + geom.track.height;
+                let thumb_len = geom.thumb.height;
+
+                eprintln!(
+                    "[SCROLLBAR] Starting V drag: global_y={:.1} track=[{:.1},{:.1}] thumb_len={:.1}",
+                    global_y, track_top, track_bottom, thumb_len
+                );
+
+                self.scrollbar_v.begin_drag(
+                    global_y,
+                    scroll_y,
+                    track_top,
+                    track_bottom,
+                    thumb_len,
+                    max_y,
+                );
                 self.scroll.begin_drag();
                 if let Some(button) = pe.button {
                     cx.capture_pointer(button);
@@ -433,11 +452,24 @@ impl ScrollArea {
             let hit_area_contains = hit_rect.contains(Point::new(viewport_x, viewport_y));
 
             if thumb_hit {
-                eprintln!("[SCROLLBAR] Starting H drag at global_x={:.1}", global_x);
-                // RFC-HAL-086 Stage 5: Capture geometry values at drag start for stable ratio
-                self.scrollbar_h
-                    .begin_drag(global_x, scroll_x, geom.available_track, max_x);
-                // RFC-HAL-086 Stage 4: Begin drag mode on ScrollContainer
+                // RFC-HAL-086 Stage 10: Capture track geometry in global coords
+                let track_left = viewport_origin_x + geom.track.x;
+                let track_right = track_left + geom.track.width;
+                let thumb_len = geom.thumb.width;
+
+                eprintln!(
+                    "[SCROLLBAR] Starting H drag: global_x={:.1} track=[{:.1},{:.1}] thumb_len={:.1}",
+                    global_x, track_left, track_right, thumb_len
+                );
+
+                self.scrollbar_h.begin_drag(
+                    global_x,
+                    scroll_x,
+                    track_left,
+                    track_right,
+                    thumb_len,
+                    max_x,
+                );
                 self.scroll.begin_drag();
                 if let Some(button) = pe.button {
                     cx.capture_pointer(button);

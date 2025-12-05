@@ -1,10 +1,11 @@
 // RFC-HAL-086 Stage 8: Scrollbar widgets
 // RFC-HAL-086 Stage 5: Fix drag jitter (captured geometry at drag start, unclamped output)
+// RFC-HAL-086 Stage 10: Correct thumb→scroll mapping (no teleporting)
 //
 // ScrollbarV and ScrollbarH are scrollbar state containers that:
 // - Track visual state (Normal/Hovered/Pressed)
 // - Track drag state (dragging, drag_start values)
-// - Capture available_track and max_scroll at drag start for stable ratio
+// - Capture full track geometry at drag start for correct mapping
 // - Provide color selection based on state
 //
 // Geometry is computed on-demand using the helper functions.
@@ -12,6 +13,93 @@
 
 use crate::core::scene::Color;
 use crate::utils::math::RectF;
+
+// =============================================================================
+// RFC-HAL-086 Stage 10: Correct thumb→scroll mapping helpers
+// =============================================================================
+
+/// Map a vertical scrollbar drag to content scroll offset.
+///
+/// RFC-HAL-086 Stage 10: This formula ensures:
+/// - Thumb movement is strictly proportional to pointer delta
+/// - No jump when first clicking the thumb
+/// - Proper clamping via travel and max_scroll
+///
+/// # Arguments
+/// - `pointer_y`: Current global pointer Y
+/// - `drag_start_pointer`: Global Y at begin_drag()
+/// - `drag_start_scroll`: Scroll offset at begin_drag()
+/// - `track_top`: Top of the gutter (global coords)
+/// - `track_bottom`: Bottom of the gutter (global coords)
+/// - `thumb_len`: Height of the thumb in pixels
+/// - `max_scroll`: Maximum scroll offset (content_height - viewport_height)
+///
+/// # Returns
+/// Content scroll offset in [0, max_scroll]
+pub fn thumb_drag_to_scroll_y(
+    pointer_y: f32,
+    drag_start_pointer: f32,
+    drag_start_scroll: f32,
+    track_top: f32,
+    track_bottom: f32,
+    thumb_len: f32,
+    max_scroll: f32,
+) -> f32 {
+    let track_len = (track_bottom - track_top).max(0.0);
+    let travel = (track_len - thumb_len).max(0.0);
+
+    // Nothing to scroll or thumb can't move → pinned at 0
+    if travel <= 0.0 || max_scroll <= 0.0 {
+        return 0.0;
+    }
+
+    // Where was the thumb at drag start?
+    let start_thumb_top = track_top + (drag_start_scroll / max_scroll) * travel;
+
+    // Move thumb by the same delta as the pointer
+    let delta_pixels = pointer_y - drag_start_pointer;
+    let new_thumb_top_unclamped = start_thumb_top + delta_pixels;
+
+    // Clamp thumb to valid range
+    let min_thumb_top = track_top;
+    let max_thumb_top = track_top + travel;
+    let new_thumb_top = new_thumb_top_unclamped.clamp(min_thumb_top, max_thumb_top);
+
+    // Convert back to scroll offset
+    let thumb_frac = (new_thumb_top - track_top) / travel;
+    thumb_frac * max_scroll
+}
+
+/// Map a horizontal scrollbar drag to content scroll offset.
+///
+/// RFC-HAL-086 Stage 10: See `thumb_drag_to_scroll_y()` for details.
+pub fn thumb_drag_to_scroll_x(
+    pointer_x: f32,
+    drag_start_pointer: f32,
+    drag_start_scroll: f32,
+    track_left: f32,
+    track_right: f32,
+    thumb_len: f32,
+    max_scroll: f32,
+) -> f32 {
+    let track_len = (track_right - track_left).max(0.0);
+    let travel = (track_len - thumb_len).max(0.0);
+
+    if travel <= 0.0 || max_scroll <= 0.0 {
+        return 0.0;
+    }
+
+    let start_thumb_left = track_left + (drag_start_scroll / max_scroll) * travel;
+    let delta_pixels = pointer_x - drag_start_pointer;
+    let new_thumb_left_unclamped = start_thumb_left + delta_pixels;
+
+    let min_thumb_left = track_left;
+    let max_thumb_left = track_left + travel;
+    let new_thumb_left = new_thumb_left_unclamped.clamp(min_thumb_left, max_thumb_left);
+
+    let thumb_frac = (new_thumb_left - track_left) / travel;
+    thumb_frac * max_scroll
+}
 
 /// Scrollbar visual state machine
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -85,12 +173,16 @@ pub struct ScrollbarV {
     pub state: ScrollbarState,
     /// Whether thumb is being dragged
     pub dragging: bool,
-    /// Drag start position (Y coordinate)
+    /// Drag start position (Y coordinate, global)
     pub drag_start_y: f32,
     /// Scroll offset at drag start
     pub drag_start_scroll: f32,
-    /// RFC-HAL-086 Stage 5: Captured available_track at drag start (stable ratio)
-    pub drag_available_track: f32,
+    /// RFC-HAL-086 Stage 10: Track top (global coords) at drag start
+    pub drag_track_top: f32,
+    /// RFC-HAL-086 Stage 10: Track bottom (global coords) at drag start
+    pub drag_track_bottom: f32,
+    /// RFC-HAL-086 Stage 10: Thumb height at drag start
+    pub drag_thumb_len: f32,
     /// RFC-HAL-086 Stage 5: Captured max_scroll at drag start (stable ratio)
     pub drag_max_scroll: f32,
     /// Configuration
@@ -112,7 +204,9 @@ impl ScrollbarV {
             dragging: false,
             drag_start_y: 0.0,
             drag_start_scroll: 0.0,
-            drag_available_track: 0.0,
+            drag_track_top: 0.0,
+            drag_track_bottom: 0.0,
+            drag_thumb_len: 0.0,
             drag_max_scroll: 0.0,
             config: ScrollbarConfig::default(),
             colors: ScrollbarColors::default(),
@@ -191,57 +285,72 @@ impl ScrollbarV {
 
     /// Begin drag operation
     ///
-    /// RFC-HAL-086 Stage 5: Captures available_track and max_scroll at drag start
-    /// to ensure stable ratio throughout the drag session.
+    /// RFC-HAL-086 Stage 10: Captures full track geometry at drag start
+    /// for correct thumb→scroll mapping throughout the drag session.
+    ///
+    /// # Arguments
+    /// - `y`: Global pointer Y at mouse down
+    /// - `current_scroll`: Scroll offset at mouse down
+    /// - `track_top`: Top of track in global coords
+    /// - `track_bottom`: Bottom of track in global coords
+    /// - `thumb_len`: Thumb height in pixels
+    /// - `max_scroll`: Maximum scroll offset
     pub fn begin_drag(
         &mut self,
         y: f32,
         current_scroll: f32,
-        available_track: f32,
+        track_top: f32,
+        track_bottom: f32,
+        thumb_len: f32,
         max_scroll: f32,
     ) {
         self.dragging = true;
         self.drag_start_y = y;
         self.drag_start_scroll = current_scroll;
-        self.drag_available_track = available_track;
+        self.drag_track_top = track_top;
+        self.drag_track_bottom = track_bottom;
+        self.drag_thumb_len = thumb_len;
         self.drag_max_scroll = max_scroll;
         self.state = ScrollbarState::Pressed;
 
         eprintln!(
-            "[SCROLLBAR V] begin_drag: y={:.1} scroll={:.1} available_track={:.1} max_scroll={:.1}",
-            y, current_scroll, available_track, max_scroll
+            "[SCROLLBAR V] begin_drag: y={:.1} scroll={:.1} track=[{:.1},{:.1}] thumb={:.1} max={:.1}",
+            y, current_scroll, track_top, track_bottom, thumb_len, max_scroll
         );
     }
 
-    /// Update drag and return new scroll offset (UNCLAMPED)
+    /// Update drag and return new scroll offset
     ///
-    /// RFC-HAL-086 Stage 5: Returns unclamped value - clamping happens only
-    /// in ScrollContainer.set_target_offset_*() to prevent double-clamp jitter.
-    ///
-    /// Uses the captured available_track and max_scroll from begin_drag() to ensure
-    /// stable ratio throughout the drag session.
+    /// RFC-HAL-086 Stage 10: Uses correct thumb→scroll mapping formula.
+    /// Thumb movement is strictly proportional to pointer delta.
+    /// Returns clamped value in [0, max_scroll].
     ///
     /// # Arguments
     /// - `current_y`: Current pointer Y position (global coordinates)
     ///
     /// # Returns
-    /// New scroll offset based on drag delta (unclamped, may be negative or > max)
+    /// New scroll offset based on drag delta, clamped to [0, max_scroll]
     pub fn update_drag(&self, current_y: f32) -> f32 {
-        if !self.dragging || self.drag_available_track <= 0.0 {
+        if !self.dragging {
             return self.drag_start_scroll;
         }
 
-        let drag_delta = current_y - self.drag_start_y;
-        let scroll_delta = (drag_delta / self.drag_available_track) * self.drag_max_scroll;
-        let raw_scroll = self.drag_start_scroll + scroll_delta;
-
-        eprintln!(
-            "[SCROLLBAR V] update_drag: y={:.1} delta={:.1} scroll_delta={:.1} raw={:.1}",
-            current_y, drag_delta, scroll_delta, raw_scroll
+        let scroll = thumb_drag_to_scroll_y(
+            current_y,
+            self.drag_start_y,
+            self.drag_start_scroll,
+            self.drag_track_top,
+            self.drag_track_bottom,
+            self.drag_thumb_len,
+            self.drag_max_scroll,
         );
 
-        // Return UNCLAMPED - ScrollContainer does the clamping
-        raw_scroll
+        eprintln!(
+            "[SCROLLBAR V] update_drag: y={:.1} -> scroll={:.1}",
+            current_y, scroll
+        );
+
+        scroll
     }
 
     /// End drag operation
@@ -272,12 +381,16 @@ pub struct ScrollbarH {
     pub state: ScrollbarState,
     /// Whether thumb is being dragged
     pub dragging: bool,
-    /// Drag start position (X coordinate)
+    /// Drag start position (X coordinate, global)
     pub drag_start_x: f32,
     /// Scroll offset at drag start
     pub drag_start_scroll: f32,
-    /// RFC-HAL-086 Stage 5: Captured available_track at drag start (stable ratio)
-    pub drag_available_track: f32,
+    /// RFC-HAL-086 Stage 10: Track left (global coords) at drag start
+    pub drag_track_left: f32,
+    /// RFC-HAL-086 Stage 10: Track right (global coords) at drag start
+    pub drag_track_right: f32,
+    /// RFC-HAL-086 Stage 10: Thumb width at drag start
+    pub drag_thumb_len: f32,
     /// RFC-HAL-086 Stage 5: Captured max_scroll at drag start (stable ratio)
     pub drag_max_scroll: f32,
     /// Configuration
@@ -299,7 +412,9 @@ impl ScrollbarH {
             dragging: false,
             drag_start_x: 0.0,
             drag_start_scroll: 0.0,
-            drag_available_track: 0.0,
+            drag_track_left: 0.0,
+            drag_track_right: 0.0,
+            drag_thumb_len: 0.0,
             drag_max_scroll: 0.0,
             config: ScrollbarConfig::default(),
             colors: ScrollbarColors::default(),
@@ -371,48 +486,58 @@ impl ScrollbarH {
 
     /// Begin drag operation
     ///
-    /// RFC-HAL-086 Stage 5: Captures available_track and max_scroll at drag start
-    /// to ensure stable ratio throughout the drag session.
+    /// RFC-HAL-086 Stage 10: Captures full track geometry at drag start
+    /// for correct thumb→scroll mapping throughout the drag session.
     pub fn begin_drag(
         &mut self,
         x: f32,
         current_scroll: f32,
-        available_track: f32,
+        track_left: f32,
+        track_right: f32,
+        thumb_len: f32,
         max_scroll: f32,
     ) {
         self.dragging = true;
         self.drag_start_x = x;
         self.drag_start_scroll = current_scroll;
-        self.drag_available_track = available_track;
+        self.drag_track_left = track_left;
+        self.drag_track_right = track_right;
+        self.drag_thumb_len = thumb_len;
         self.drag_max_scroll = max_scroll;
         self.state = ScrollbarState::Pressed;
 
         eprintln!(
-            "[SCROLLBAR H] begin_drag: x={:.1} scroll={:.1} available_track={:.1} max_scroll={:.1}",
-            x, current_scroll, available_track, max_scroll
+            "[SCROLLBAR H] begin_drag: x={:.1} scroll={:.1} track=[{:.1},{:.1}] thumb={:.1} max={:.1}",
+            x, current_scroll, track_left, track_right, thumb_len, max_scroll
         );
     }
 
-    /// Update drag and return new scroll offset (UNCLAMPED)
+    /// Update drag and return new scroll offset
     ///
-    /// RFC-HAL-086 Stage 5: Returns unclamped value - clamping happens only
-    /// in ScrollContainer.set_target_offset_*() to prevent double-clamp jitter.
+    /// RFC-HAL-086 Stage 10: Uses correct thumb→scroll mapping formula.
+    /// Thumb movement is strictly proportional to pointer delta.
+    /// Returns clamped value in [0, max_scroll].
     pub fn update_drag(&self, current_x: f32) -> f32 {
-        if !self.dragging || self.drag_available_track <= 0.0 {
+        if !self.dragging {
             return self.drag_start_scroll;
         }
 
-        let drag_delta = current_x - self.drag_start_x;
-        let scroll_delta = (drag_delta / self.drag_available_track) * self.drag_max_scroll;
-        let raw_scroll = self.drag_start_scroll + scroll_delta;
-
-        eprintln!(
-            "[SCROLLBAR H] update_drag: x={:.1} delta={:.1} scroll_delta={:.1} raw={:.1}",
-            current_x, drag_delta, scroll_delta, raw_scroll
+        let scroll = thumb_drag_to_scroll_x(
+            current_x,
+            self.drag_start_x,
+            self.drag_start_scroll,
+            self.drag_track_left,
+            self.drag_track_right,
+            self.drag_thumb_len,
+            self.drag_max_scroll,
         );
 
-        // Return UNCLAMPED - ScrollContainer does the clamping
-        raw_scroll
+        eprintln!(
+            "[SCROLLBAR H] update_drag: x={:.1} -> scroll={:.1}",
+            current_x, scroll
+        );
+
+        scroll
     }
 
     /// End drag operation
