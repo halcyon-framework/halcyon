@@ -3,20 +3,21 @@
 // RFC-HAL-086 Stage 4: Unified scroll input pipeline (wheel + drag)
 // RFC-HAL-086 Stage 6: Frame-driven drag visual updates
 // RFC-HAL-086 Stage 7: Frame-interpolated drag input (fix drag jitter)
+// RFC-HAL-086 Stage 8: Filtered drag input for smooth scrollbar dragging
 //
 // Core scroll state container used by all scrollable widgets.
 // Decouples scroll logic from widget implementation.
 //
-// Visual Update Pipeline (Stage 6 + 7):
+// Visual Update Pipeline (Stage 6 + 7 + 8):
 // - Wheel input: updates target_offset via scroll_by() immediately
-// - Drag input: stores pending scroll value, consumed by frame loop
+// - Drag input: push_drag_sample_*() applies low-pass filter, stores pending
 // - Frame loop calls update_visual() every frame
 // - Drag mode: consumes pending, updates target, visual instantly tracks
 // - Normal mode: visual smoothly interpolates toward target
 //
 // Stage 7 key insight: PointerMove events are sparse (OS throttles under load).
-// By storing pending scroll and integrating per-frame, drag becomes as smooth
-// as wheel scrolling regardless of PointerMove frequency.
+// Stage 8 key insight: Raw PointerMove samples are discrete jumps. Low-pass
+// filtering the drag input makes dragging feel as smooth as wheel scrolling.
 
 use crate::utils::math::Size;
 
@@ -66,6 +67,10 @@ pub struct ScrollContainer {
     drag_pending_x: Option<f32>,
     /// RFC-HAL-086 Stage 7: Pending drag scroll position (Y axis).
     drag_pending_y: Option<f32>,
+    /// RFC-HAL-086 Stage 8: Low-pass filter alpha for drag input samples.
+    /// 0.0 = frozen (no movement), 1.0 = no filtering (raw samples pass through).
+    /// Default 0.35 provides mild smoothing similar to wheel scrolling feel.
+    drag_input_alpha: f32,
 }
 
 impl Default for ScrollContainer {
@@ -78,6 +83,10 @@ impl ScrollContainer {
     /// Default smoothing factor for scroll animation
     const DEFAULT_SMOOTHING: f32 = 0.25;
 
+    /// RFC-HAL-086 Stage 8: Default alpha for drag input low-pass filter.
+    /// 0.35 provides mild smoothing that makes drag feel similar to wheel.
+    const DEFAULT_DRAG_INPUT_ALPHA: f32 = 0.35;
+
     /// Create a new scroll container with zero sizes and offset.
     pub const fn new() -> Self {
         Self {
@@ -89,6 +98,7 @@ impl ScrollContainer {
             input_mode: ScrollInputMode::Normal,
             drag_pending_x: None,
             drag_pending_y: None,
+            drag_input_alpha: Self::DEFAULT_DRAG_INPUT_ALPHA,
         }
     }
 
@@ -221,27 +231,71 @@ impl ScrollContainer {
     }
 
     // =========================================================================
-    // RFC-HAL-086 Stage 7: Pending Drag Input API
+    // RFC-HAL-086 Stage 7+8: Pending Drag Input API
     // =========================================================================
 
-    /// Set pending drag scroll position for X axis.
+    /// Set pending drag scroll position for X axis (internal helper).
     ///
-    /// RFC-HAL-086 Stage 7: Called by PointerMove during scrollbar drag.
-    /// The value is consumed by `update_visual()` on the next frame.
-    /// This decouples drag input from event frequency for smooth scrolling.
-    ///
-    /// The scroll position is NOT clamped here - clamping happens when
-    /// `update_visual()` calls `set_target_offset_x()`.
-    pub fn set_pending_drag_x(&mut self, scroll_x: f32) {
+    /// RFC-HAL-086 Stage 7: Internal helper, consumed by `update_visual()`.
+    /// RFC-HAL-086 Stage 8: Widgets should use `push_drag_sample_x()` instead.
+    fn set_pending_drag_x(&mut self, scroll_x: f32) {
         self.drag_pending_x = Some(scroll_x);
     }
 
-    /// Set pending drag scroll position for Y axis.
+    /// Set pending drag scroll position for Y axis (internal helper).
     ///
-    /// RFC-HAL-086 Stage 7: Called by PointerMove during scrollbar drag.
-    /// See `set_pending_drag_x()` for details.
-    pub fn set_pending_drag_y(&mut self, scroll_y: f32) {
+    /// RFC-HAL-086 Stage 7: Internal helper, consumed by `update_visual()`.
+    /// RFC-HAL-086 Stage 8: Widgets should use `push_drag_sample_y()` instead.
+    fn set_pending_drag_y(&mut self, scroll_y: f32) {
         self.drag_pending_y = Some(scroll_y);
+    }
+
+    /// Push a raw drag scroll sample for X axis with low-pass filtering.
+    ///
+    /// RFC-HAL-086 Stage 8: Primary API for scrollbar drag input.
+    /// Applies low-pass filter: `filtered = base + (raw - base) * drag_input_alpha`
+    /// where base is the previous pending value (or current target if none).
+    ///
+    /// Only active in Drag mode. Does nothing in Normal mode.
+    /// The filtered value is stored as pending and consumed by `update_visual()`.
+    /// No clamping here - clamping happens in `set_target_offset_x()`.
+    pub fn push_drag_sample_x(&mut self, raw_scroll: f32) {
+        if self.input_mode != ScrollInputMode::Drag {
+            return;
+        }
+        let base = self.drag_pending_x.unwrap_or(self.scroll_offset_target.0);
+        let filtered = base + (raw_scroll - base) * self.drag_input_alpha;
+        self.set_pending_drag_x(filtered);
+    }
+
+    /// Push a raw drag scroll sample for Y axis with low-pass filtering.
+    ///
+    /// RFC-HAL-086 Stage 8: Primary API for scrollbar drag input.
+    /// See `push_drag_sample_x()` for details.
+    pub fn push_drag_sample_y(&mut self, raw_scroll: f32) {
+        if self.input_mode != ScrollInputMode::Drag {
+            return;
+        }
+        let base = self.drag_pending_y.unwrap_or(self.scroll_offset_target.1);
+        let filtered = base + (raw_scroll - base) * self.drag_input_alpha;
+        self.set_pending_drag_y(filtered);
+    }
+
+    /// Set the drag input alpha (low-pass filter strength).
+    ///
+    /// RFC-HAL-086 Stage 8: Controls how aggressively drag samples are filtered.
+    /// - 0.0 = frozen (no movement)
+    /// - 1.0 = no filtering (raw samples pass through, Stage 7 behavior)
+    /// - 0.3-0.4 = mild smoothing (feels similar to wheel scrolling)
+    #[allow(dead_code)]
+    pub fn set_drag_input_alpha(&mut self, alpha: f32) {
+        self.drag_input_alpha = alpha.clamp(0.0, 1.0);
+    }
+
+    /// Get the current drag input alpha.
+    #[allow(dead_code)]
+    pub fn drag_input_alpha(&self) -> f32 {
+        self.drag_input_alpha
     }
 
     /// Scroll by a delta amount, clamping to valid range.
@@ -651,5 +705,130 @@ mod tests {
 
         // Target should be clamped to max
         assert_eq!(sc.target_offset(), (0.0, 700.0));
+    }
+
+    // =========================================================================
+    // RFC-HAL-086 Stage 8: Filtered Drag Input Tests
+    // =========================================================================
+
+    #[test]
+    fn test_push_drag_sample_applies_low_pass_filter() {
+        let mut sc = ScrollContainer::new();
+        sc.set_content_size(Size::new(500.0, 1000.0));
+        sc.set_viewport_size(Size::new(200.0, 300.0));
+        sc.set_drag_input_alpha(0.5); // 50% filter for easy math
+
+        sc.begin_drag();
+
+        // Push a large raw sample - should be filtered
+        // base = target.y = 0, raw = 200, alpha = 0.5
+        // filtered = 0 + (200 - 0) * 0.5 = 100
+        sc.push_drag_sample_y(200.0);
+
+        sc.update_visual(1.0);
+        assert_eq!(sc.target_offset(), (0.0, 100.0)); // Filtered, not raw 200
+    }
+
+    #[test]
+    fn test_push_drag_sample_alpha_1_is_raw() {
+        let mut sc = ScrollContainer::new();
+        sc.set_content_size(Size::new(500.0, 1000.0));
+        sc.set_viewport_size(Size::new(200.0, 300.0));
+        sc.set_drag_input_alpha(1.0); // No filtering (Stage 7 behavior)
+
+        sc.begin_drag();
+
+        sc.push_drag_sample_y(200.0);
+
+        sc.update_visual(1.0);
+        assert_eq!(sc.target_offset(), (0.0, 200.0)); // Raw value, no filtering
+    }
+
+    #[test]
+    fn test_push_drag_sample_alpha_0_frozen() {
+        let mut sc = ScrollContainer::new();
+        sc.set_content_size(Size::new(500.0, 1000.0));
+        sc.set_viewport_size(Size::new(200.0, 300.0));
+        sc.set_drag_input_alpha(0.0); // Frozen (no movement)
+
+        sc.begin_drag();
+
+        sc.push_drag_sample_y(200.0);
+
+        sc.update_visual(1.0);
+        assert_eq!(sc.target_offset(), (0.0, 0.0)); // Frozen at base (0)
+    }
+
+    #[test]
+    fn test_push_drag_sample_cumulative_filtering() {
+        let mut sc = ScrollContainer::new();
+        sc.set_content_size(Size::new(500.0, 1000.0));
+        sc.set_viewport_size(Size::new(200.0, 300.0));
+        sc.set_drag_input_alpha(0.5);
+
+        sc.begin_drag();
+
+        // First sample: base=0, raw=100, filtered = 0 + (100-0)*0.5 = 50
+        sc.push_drag_sample_y(100.0);
+        // Second sample: base=50 (pending), raw=100, filtered = 50 + (100-50)*0.5 = 75
+        sc.push_drag_sample_y(100.0);
+        // Third sample: base=75 (pending), raw=100, filtered = 75 + (100-75)*0.5 = 87.5
+        sc.push_drag_sample_y(100.0);
+
+        sc.update_visual(1.0);
+        assert_eq!(sc.target_offset(), (0.0, 87.5));
+    }
+
+    #[test]
+    fn test_push_drag_sample_ignored_in_normal_mode() {
+        let mut sc = ScrollContainer::new();
+        sc.set_content_size(Size::new(500.0, 1000.0));
+        sc.set_viewport_size(Size::new(200.0, 300.0));
+
+        // Stay in Normal mode (don't call begin_drag)
+        sc.push_drag_sample_y(200.0);
+
+        sc.update_visual(1.0);
+        assert_eq!(sc.target_offset(), (0.0, 0.0)); // Ignored, no change
+    }
+
+    #[test]
+    fn test_push_drag_sample_x_and_y() {
+        let mut sc = ScrollContainer::new();
+        sc.set_content_size(Size::new(500.0, 1000.0));
+        sc.set_viewport_size(Size::new(200.0, 300.0));
+        sc.set_drag_input_alpha(0.5);
+
+        sc.begin_drag();
+
+        // Push samples for both axes
+        sc.push_drag_sample_x(100.0); // filtered = 0 + (100-0)*0.5 = 50
+        sc.push_drag_sample_y(200.0); // filtered = 0 + (200-0)*0.5 = 100
+
+        sc.update_visual(1.0);
+        assert_eq!(sc.target_offset(), (50.0, 100.0));
+    }
+
+    #[test]
+    fn test_push_drag_sample_uses_pending_as_base() {
+        let mut sc = ScrollContainer::new();
+        sc.set_content_size(Size::new(500.0, 1000.0));
+        sc.set_viewport_size(Size::new(200.0, 300.0));
+        sc.set_drag_input_alpha(1.0); // No filtering for this part
+
+        sc.begin_drag();
+
+        // First sample sets pending directly (alpha=1.0)
+        sc.push_drag_sample_y(100.0);
+
+        // Now change alpha to 0.5
+        sc.set_drag_input_alpha(0.5);
+
+        // Second sample uses pending (100) as base, not target (0)
+        // filtered = 100 + (200-100)*0.5 = 150
+        sc.push_drag_sample_y(200.0);
+
+        sc.update_visual(1.0);
+        assert_eq!(sc.target_offset(), (0.0, 150.0));
     }
 }
