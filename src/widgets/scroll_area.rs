@@ -2,6 +2,9 @@
 // RFC-HAL-086 Stage 1: Uses unified ScrollContainer model
 // RFC-HAL-086 Stage 3: Dual-offset state machine (target vs visual)
 // RFC-HAL-086 Stage 4: Unified scroll input pipeline (wheel + drag)
+// RFC-HAL-086 Stage 5: Fix scrollbar drag jitter (captured geometry, single clamp)
+// RFC-HAL-086 Stage 6: Frame-driven drag visual updates (events only set target)
+// RFC-HAL-086 Stage 7: Frame-interpolated drag input (pending scroll, frame consumes)
 // RFC-HAL-086 Stage 8: Interactive scrollbars with hit-test and drag
 
 use crate::core::event::{Event, EventPhase, PointerEventKind};
@@ -139,17 +142,9 @@ impl Widget for ScrollArea {
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-086 Stage 3: Smoothing is now done in scroll_offset() via ScrollContainer
-        // The update_visual() call happens implicitly when we access visual_offset()
-        // For now, we need interior mutability or call it from somewhere with &mut self
+        // RFC-HAL-086 Stage 6: Visual offset is updated by WidgetTree::update_scroll_animations()
+        // in the frame loop, not here. ScrollArea.paint() only reads visual_offset() for rendering.
         //
-        // NOTE: Since paint takes &self, we cannot call update_visual() here directly.
-        // The smoothing must happen elsewhere (e.g., in a frame update pass).
-        // For Stage 3, we keep the same visual behavior by having scroll_offset()
-        // return visual values that are updated during event handling.
-        //
-        // TODO(Stage 4): Move update_visual() to a dedicated animation/frame update pass.
-
         // RFC-HAL-011 Section 3.9: ScrollArea paints nothing in main paint pass
         // SPEC Section 5: ScrollArea must NOT perform its own clipping
         // Clipping is applied by paint_node() via clip_bounds()
@@ -400,7 +395,9 @@ impl ScrollArea {
 
             if thumb_hit {
                 eprintln!("[SCROLLBAR] Starting V drag at global_y={:.1}", global_y);
-                self.scrollbar_v.begin_drag(global_y, scroll_y);
+                // RFC-HAL-086 Stage 5: Capture geometry values at drag start for stable ratio
+                self.scrollbar_v
+                    .begin_drag(global_y, scroll_y, geom.available_track, max_y);
                 // RFC-HAL-086 Stage 4: Begin drag mode on ScrollContainer
                 self.scroll.begin_drag();
                 if let Some(button) = pe.button {
@@ -435,7 +432,9 @@ impl ScrollArea {
 
             if thumb_hit {
                 eprintln!("[SCROLLBAR] Starting H drag at global_x={:.1}", global_x);
-                self.scrollbar_h.begin_drag(global_x, scroll_x);
+                // RFC-HAL-086 Stage 5: Capture geometry values at drag start for stable ratio
+                self.scrollbar_h
+                    .begin_drag(global_x, scroll_x, geom.available_track, max_x);
                 // RFC-HAL-086 Stage 4: Begin drag mode on ScrollContainer
                 self.scroll.begin_drag();
                 if let Some(button) = pe.button {
@@ -456,46 +455,33 @@ impl ScrollArea {
     }
 
     /// Handle scrollbar drag (PointerMove while dragging)
+    ///
+    /// RFC-HAL-086 Stage 5: Simplified - no geometry recomputation needed.
+    /// Scrollbar uses captured values from begin_drag() for stable ratio.
+    ///
+    /// RFC-HAL-086 Stage 7: Sets PENDING scroll value, not target directly.
+    /// Target is updated by frame loop (update_visual) for smooth motion.
+    /// This decouples drag input from PointerMove event frequency.
     fn handle_scrollbar_drag(&mut self, pe: &crate::core::event::PointerEvent) -> bool {
         let (global_x, global_y) = pe.global_pos;
-        let viewport = self.scroll.viewport_size;
-        let content = self.scroll.content_size;
-        let (scroll_x, scroll_y) = self.scroll.target_offset();
-        let (max_x, max_y) = self.scroll.max_scroll();
 
         if self.scrollbar_v.dragging {
-            let geom = self.scrollbar_v.geometry(
-                0.0,
-                0.0,
-                viewport.width,
-                viewport.height,
-                content.height,
-                scroll_y,
-                max_y,
-            );
-            let new_scroll = self
-                .scrollbar_v
-                .update_drag(global_y, geom.available_track, max_y);
-            // RFC-HAL-086 Stage 4: Use single-axis setter (mode already Drag, so visual syncs instantly)
-            self.scroll.set_target_offset_y(new_scroll);
+            // RFC-HAL-086 Stage 5: update_drag uses captured geometry, returns unclamped value
+            let new_scroll = self.scrollbar_v.update_drag(global_y);
+            // RFC-HAL-086 Stage 7: Store pending, consumed by frame loop
+            self.scroll.set_pending_drag_y(new_scroll);
+
+            eprintln!("[SCROLL DRAG] V: pending={:.2}", new_scroll);
             return true;
         }
 
         if self.scrollbar_h.dragging {
-            let geom = self.scrollbar_h.geometry(
-                0.0,
-                0.0,
-                viewport.width,
-                viewport.height,
-                content.width,
-                scroll_x,
-                max_x,
-            );
-            let new_scroll = self
-                .scrollbar_h
-                .update_drag(global_x, geom.available_track, max_x);
-            // RFC-HAL-086 Stage 4: Use single-axis setter (mode already Drag, so visual syncs instantly)
-            self.scroll.set_target_offset_x(new_scroll);
+            // RFC-HAL-086 Stage 5: update_drag uses captured geometry, returns unclamped value
+            let new_scroll = self.scrollbar_h.update_drag(global_x);
+            // RFC-HAL-086 Stage 7: Store pending, consumed by frame loop
+            self.scroll.set_pending_drag_x(new_scroll);
+
+            eprintln!("[SCROLL DRAG] H: pending={:.2}", new_scroll);
             return true;
         }
 

@@ -1,9 +1,22 @@
 // RFC-HAL-086 Stage 1: Unified Scroll Container Model
 // RFC-HAL-086 Stage 3: Dual-offset state machine (target vs visual)
 // RFC-HAL-086 Stage 4: Unified scroll input pipeline (wheel + drag)
+// RFC-HAL-086 Stage 6: Frame-driven drag visual updates
+// RFC-HAL-086 Stage 7: Frame-interpolated drag input (fix drag jitter)
 //
 // Core scroll state container used by all scrollable widgets.
 // Decouples scroll logic from widget implementation.
+//
+// Visual Update Pipeline (Stage 6 + 7):
+// - Wheel input: updates target_offset via scroll_by() immediately
+// - Drag input: stores pending scroll value, consumed by frame loop
+// - Frame loop calls update_visual() every frame
+// - Drag mode: consumes pending, updates target, visual instantly tracks
+// - Normal mode: visual smoothly interpolates toward target
+//
+// Stage 7 key insight: PointerMove events are sparse (OS throttles under load).
+// By storing pending scroll and integrating per-frame, drag becomes as smooth
+// as wheel scrolling regardless of PointerMove frequency.
 
 use crate::utils::math::Size;
 
@@ -47,6 +60,12 @@ pub struct ScrollContainer {
     pub smoothing_factor: f32,
     /// RFC-HAL-086 Stage 4: Current input mode (Normal = smooth, Drag = instant)
     input_mode: ScrollInputMode,
+    /// RFC-HAL-086 Stage 7: Pending drag scroll position (X axis).
+    /// Set by PointerMove during drag, consumed by update_visual().
+    /// None = no pending update, Some(x) = scroll to this X position.
+    drag_pending_x: Option<f32>,
+    /// RFC-HAL-086 Stage 7: Pending drag scroll position (Y axis).
+    drag_pending_y: Option<f32>,
 }
 
 impl Default for ScrollContainer {
@@ -68,6 +87,8 @@ impl ScrollContainer {
             scroll_offset_visual: (0.0, 0.0),
             smoothing_factor: Self::DEFAULT_SMOOTHING,
             input_mode: ScrollInputMode::Normal,
+            drag_pending_x: None,
+            drag_pending_y: None,
         }
     }
 
@@ -134,14 +155,24 @@ impl ScrollContainer {
     ///
     /// RFC-HAL-086 Stage 3: Call this each frame (typically in paint).
     /// RFC-HAL-086 Stage 4: Mode-aware smoothing.
+    /// RFC-HAL-086 Stage 6: Frame-driven visual updates (render loop calls this, not events).
+    /// RFC-HAL-086 Stage 7: Consumes pending drag input and updates target in Drag mode.
     /// - Normal mode: exponential smoothing toward target
-    /// - Drag mode: instant sync (no lag for pixel-perfect tracking)
+    /// - Drag mode: consume pending → update target → visual instantly tracks
     ///
     /// The `_dt` parameter is reserved for future frame-time-aware smoothing.
     /// Currently uses fixed smoothing factor for identical behavior to previous code.
     pub fn update_visual(&mut self, _dt: f32) {
         match self.input_mode {
             ScrollInputMode::Drag => {
+                // RFC-HAL-086 Stage 7: Consume pending drag scroll values
+                // This decouples drag input (PointerMove) from frame rate
+                if let Some(x) = self.drag_pending_x.take() {
+                    self.set_target_offset_x(x);
+                }
+                if let Some(y) = self.drag_pending_y.take() {
+                    self.set_target_offset_y(y);
+                }
                 // Drag mode: instant tracking, no smoothing
                 self.scroll_offset_visual = self.scroll_offset_target;
             }
@@ -184,6 +215,33 @@ impl ScrollContainer {
     /// Call this when scrollbar thumb drag ends.
     pub fn end_drag(&mut self) {
         self.input_mode = ScrollInputMode::Normal;
+        // RFC-HAL-086 Stage 7: Clear any pending drag values
+        self.drag_pending_x = None;
+        self.drag_pending_y = None;
+    }
+
+    // =========================================================================
+    // RFC-HAL-086 Stage 7: Pending Drag Input API
+    // =========================================================================
+
+    /// Set pending drag scroll position for X axis.
+    ///
+    /// RFC-HAL-086 Stage 7: Called by PointerMove during scrollbar drag.
+    /// The value is consumed by `update_visual()` on the next frame.
+    /// This decouples drag input from event frequency for smooth scrolling.
+    ///
+    /// The scroll position is NOT clamped here - clamping happens when
+    /// `update_visual()` calls `set_target_offset_x()`.
+    pub fn set_pending_drag_x(&mut self, scroll_x: f32) {
+        self.drag_pending_x = Some(scroll_x);
+    }
+
+    /// Set pending drag scroll position for Y axis.
+    ///
+    /// RFC-HAL-086 Stage 7: Called by PointerMove during scrollbar drag.
+    /// See `set_pending_drag_x()` for details.
+    pub fn set_pending_drag_y(&mut self, scroll_y: f32) {
+        self.drag_pending_y = Some(scroll_y);
     }
 
     /// Scroll by a delta amount, clamping to valid range.
@@ -497,5 +555,101 @@ mod tests {
         sc.update_visual(1.0);
         // From visual (400) toward target (300) at 50%: 350
         assert_eq!(sc.visual_offset(), (0.0, 350.0));
+    }
+
+    // =========================================================================
+    // RFC-HAL-086 Stage 7: Pending Drag Input Tests
+    // =========================================================================
+
+    #[test]
+    fn test_pending_drag_consumed_in_update_visual() {
+        let mut sc = ScrollContainer::new();
+        sc.set_content_size(Size::new(500.0, 1000.0));
+        sc.set_viewport_size(Size::new(200.0, 300.0));
+
+        // Start drag mode
+        sc.begin_drag();
+
+        // Set pending scroll values (simulating PointerMove)
+        sc.set_pending_drag_y(200.0);
+        sc.set_pending_drag_x(100.0);
+
+        // Target should NOT change yet (pending not consumed)
+        assert_eq!(sc.target_offset(), (0.0, 0.0));
+
+        // Update visual consumes pending and updates target
+        sc.update_visual(1.0);
+        assert_eq!(sc.target_offset(), (100.0, 200.0));
+        assert_eq!(sc.visual_offset(), (100.0, 200.0)); // Instant in Drag mode
+    }
+
+    #[test]
+    fn test_pending_drag_cleared_on_end_drag() {
+        let mut sc = ScrollContainer::new();
+        sc.set_content_size(Size::new(500.0, 1000.0));
+        sc.set_viewport_size(Size::new(200.0, 300.0));
+
+        sc.begin_drag();
+        sc.set_pending_drag_y(200.0);
+
+        // End drag clears pending
+        sc.end_drag();
+
+        // Now switch back to drag mode and call update_visual
+        sc.begin_drag();
+        sc.update_visual(1.0);
+
+        // Target should still be at origin (pending was cleared)
+        assert_eq!(sc.target_offset(), (0.0, 0.0));
+    }
+
+    #[test]
+    fn test_pending_drag_not_consumed_in_normal_mode() {
+        let mut sc = ScrollContainer::new();
+        sc.set_content_size(Size::new(500.0, 1000.0));
+        sc.set_viewport_size(Size::new(200.0, 300.0));
+
+        // Set pending while in Normal mode (shouldn't happen, but test robustness)
+        sc.set_pending_drag_y(200.0);
+
+        sc.update_visual(1.0);
+
+        // Target unchanged (Normal mode doesn't consume pending)
+        assert_eq!(sc.target_offset(), (0.0, 0.0));
+    }
+
+    #[test]
+    fn test_multiple_pending_updates_last_wins() {
+        let mut sc = ScrollContainer::new();
+        sc.set_content_size(Size::new(500.0, 1000.0));
+        sc.set_viewport_size(Size::new(200.0, 300.0));
+
+        sc.begin_drag();
+
+        // Multiple PointerMove events before frame update
+        sc.set_pending_drag_y(100.0);
+        sc.set_pending_drag_y(200.0);
+        sc.set_pending_drag_y(300.0); // Last one wins
+
+        sc.update_visual(1.0);
+        assert_eq!(sc.target_offset(), (0.0, 300.0));
+    }
+
+    #[test]
+    fn test_pending_drag_clamped_by_update_visual() {
+        let mut sc = ScrollContainer::new();
+        sc.set_content_size(Size::new(500.0, 1000.0));
+        sc.set_viewport_size(Size::new(200.0, 300.0));
+        // max_scroll = (300, 700)
+
+        sc.begin_drag();
+
+        // Set pending beyond max (unclamped at this point)
+        sc.set_pending_drag_y(1000.0);
+
+        sc.update_visual(1.0);
+
+        // Target should be clamped to max
+        assert_eq!(sc.target_offset(), (0.0, 700.0));
     }
 }

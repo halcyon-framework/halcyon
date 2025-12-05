@@ -1,8 +1,10 @@
 // RFC-HAL-086 Stage 8: Scrollbar widgets
+// RFC-HAL-086 Stage 5: Fix drag jitter (captured geometry at drag start, unclamped output)
 //
 // ScrollbarV and ScrollbarH are scrollbar state containers that:
 // - Track visual state (Normal/Hovered/Pressed)
 // - Track drag state (dragging, drag_start values)
+// - Capture available_track and max_scroll at drag start for stable ratio
 // - Provide color selection based on state
 //
 // Geometry is computed on-demand using the helper functions.
@@ -87,6 +89,10 @@ pub struct ScrollbarV {
     pub drag_start_y: f32,
     /// Scroll offset at drag start
     pub drag_start_scroll: f32,
+    /// RFC-HAL-086 Stage 5: Captured available_track at drag start (stable ratio)
+    pub drag_available_track: f32,
+    /// RFC-HAL-086 Stage 5: Captured max_scroll at drag start (stable ratio)
+    pub drag_max_scroll: f32,
     /// Configuration
     pub config: ScrollbarConfig,
     /// Colors
@@ -106,6 +112,8 @@ impl ScrollbarV {
             dragging: false,
             drag_start_y: 0.0,
             drag_start_scroll: 0.0,
+            drag_available_track: 0.0,
+            drag_max_scroll: 0.0,
             config: ScrollbarConfig::default(),
             colors: ScrollbarColors::default(),
         }
@@ -182,31 +190,58 @@ impl ScrollbarV {
     }
 
     /// Begin drag operation
-    pub fn begin_drag(&mut self, y: f32, current_scroll: f32) {
+    ///
+    /// RFC-HAL-086 Stage 5: Captures available_track and max_scroll at drag start
+    /// to ensure stable ratio throughout the drag session.
+    pub fn begin_drag(
+        &mut self,
+        y: f32,
+        current_scroll: f32,
+        available_track: f32,
+        max_scroll: f32,
+    ) {
         self.dragging = true;
         self.drag_start_y = y;
         self.drag_start_scroll = current_scroll;
+        self.drag_available_track = available_track;
+        self.drag_max_scroll = max_scroll;
         self.state = ScrollbarState::Pressed;
+
+        eprintln!(
+            "[SCROLLBAR V] begin_drag: y={:.1} scroll={:.1} available_track={:.1} max_scroll={:.1}",
+            y, current_scroll, available_track, max_scroll
+        );
     }
 
-    /// Update drag and return new scroll offset
+    /// Update drag and return new scroll offset (UNCLAMPED)
+    ///
+    /// RFC-HAL-086 Stage 5: Returns unclamped value - clamping happens only
+    /// in ScrollContainer.set_target_offset_*() to prevent double-clamp jitter.
+    ///
+    /// Uses the captured available_track and max_scroll from begin_drag() to ensure
+    /// stable ratio throughout the drag session.
     ///
     /// # Arguments
-    /// - `current_y`: Current pointer Y position
-    /// - `available_track`: Space available for thumb movement
-    /// - `max_scroll`: Maximum scroll offset
+    /// - `current_y`: Current pointer Y position (global coordinates)
     ///
     /// # Returns
-    /// New scroll offset based on drag delta
-    pub fn update_drag(&self, current_y: f32, available_track: f32, max_scroll: f32) -> f32 {
-        if !self.dragging || available_track <= 0.0 {
+    /// New scroll offset based on drag delta (unclamped, may be negative or > max)
+    pub fn update_drag(&self, current_y: f32) -> f32 {
+        if !self.dragging || self.drag_available_track <= 0.0 {
             return self.drag_start_scroll;
         }
 
         let drag_delta = current_y - self.drag_start_y;
-        let scroll_delta = (drag_delta / available_track) * max_scroll;
+        let scroll_delta = (drag_delta / self.drag_available_track) * self.drag_max_scroll;
+        let raw_scroll = self.drag_start_scroll + scroll_delta;
 
-        (self.drag_start_scroll + scroll_delta).clamp(0.0, max_scroll)
+        eprintln!(
+            "[SCROLLBAR V] update_drag: y={:.1} delta={:.1} scroll_delta={:.1} raw={:.1}",
+            current_y, drag_delta, scroll_delta, raw_scroll
+        );
+
+        // Return UNCLAMPED - ScrollContainer does the clamping
+        raw_scroll
     }
 
     /// End drag operation
@@ -241,6 +276,10 @@ pub struct ScrollbarH {
     pub drag_start_x: f32,
     /// Scroll offset at drag start
     pub drag_start_scroll: f32,
+    /// RFC-HAL-086 Stage 5: Captured available_track at drag start (stable ratio)
+    pub drag_available_track: f32,
+    /// RFC-HAL-086 Stage 5: Captured max_scroll at drag start (stable ratio)
+    pub drag_max_scroll: f32,
     /// Configuration
     pub config: ScrollbarConfig,
     /// Colors
@@ -260,6 +299,8 @@ impl ScrollbarH {
             dragging: false,
             drag_start_x: 0.0,
             drag_start_scroll: 0.0,
+            drag_available_track: 0.0,
+            drag_max_scroll: 0.0,
             config: ScrollbarConfig::default(),
             colors: ScrollbarColors::default(),
         }
@@ -329,23 +370,49 @@ impl ScrollbarH {
     }
 
     /// Begin drag operation
-    pub fn begin_drag(&mut self, x: f32, current_scroll: f32) {
+    ///
+    /// RFC-HAL-086 Stage 5: Captures available_track and max_scroll at drag start
+    /// to ensure stable ratio throughout the drag session.
+    pub fn begin_drag(
+        &mut self,
+        x: f32,
+        current_scroll: f32,
+        available_track: f32,
+        max_scroll: f32,
+    ) {
         self.dragging = true;
         self.drag_start_x = x;
         self.drag_start_scroll = current_scroll;
+        self.drag_available_track = available_track;
+        self.drag_max_scroll = max_scroll;
         self.state = ScrollbarState::Pressed;
+
+        eprintln!(
+            "[SCROLLBAR H] begin_drag: x={:.1} scroll={:.1} available_track={:.1} max_scroll={:.1}",
+            x, current_scroll, available_track, max_scroll
+        );
     }
 
-    /// Update drag and return new scroll offset
-    pub fn update_drag(&self, current_x: f32, available_track: f32, max_scroll: f32) -> f32 {
-        if !self.dragging || available_track <= 0.0 {
+    /// Update drag and return new scroll offset (UNCLAMPED)
+    ///
+    /// RFC-HAL-086 Stage 5: Returns unclamped value - clamping happens only
+    /// in ScrollContainer.set_target_offset_*() to prevent double-clamp jitter.
+    pub fn update_drag(&self, current_x: f32) -> f32 {
+        if !self.dragging || self.drag_available_track <= 0.0 {
             return self.drag_start_scroll;
         }
 
         let drag_delta = current_x - self.drag_start_x;
-        let scroll_delta = (drag_delta / available_track) * max_scroll;
+        let scroll_delta = (drag_delta / self.drag_available_track) * self.drag_max_scroll;
+        let raw_scroll = self.drag_start_scroll + scroll_delta;
 
-        (self.drag_start_scroll + scroll_delta).clamp(0.0, max_scroll)
+        eprintln!(
+            "[SCROLLBAR H] update_drag: x={:.1} delta={:.1} scroll_delta={:.1} raw={:.1}",
+            current_x, drag_delta, scroll_delta, raw_scroll
+        );
+
+        // Return UNCLAMPED - ScrollContainer does the clamping
+        raw_scroll
     }
 
     /// End drag operation

@@ -1304,6 +1304,10 @@ impl WidgetTree {
     /// phase, after event routing and before layout/scene build. It advances the
     /// visual scroll offset toward the target offset using exponential smoothing.
     ///
+    /// RFC-HAL-086 Stage 6: Frame-driven drag visual updates. This is the ONLY place
+    /// that updates visual_offset. Event handlers only set target_offset, never visual.
+    /// In Drag mode, visual instantly tracks target; in Normal mode, smooth interpolation.
+    ///
     /// Widgets that expose a scroll container via `scroll_container_mut()` will
     /// have their visual offsets updated. Other widgets are skipped.
     pub fn update_scroll_animations(&mut self, dt_secs: f32) {
