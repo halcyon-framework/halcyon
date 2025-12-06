@@ -472,4 +472,25 @@ pub trait Widget {
     /// Use this to update visual state (e.g., hide focus ring, cursor).
     /// Only called on widgets where focusable() returns true.
     fn on_blur(&mut self, _cx: &mut EventContext) {}
+
+    // ========================================================================
+    // RFC-HAL-038 Stage 3: Focus Scopes
+    // ========================================================================
+
+    /// RFC-HAL-038 Stage 3: Whether this widget defines a focus scope.
+    ///
+    /// When true, this widget becomes a focus scope root. Tab navigation
+    /// will cycle only through focusable descendants of this widget, not
+    /// the entire application.
+    ///
+    /// Use cases:
+    /// - Modals/dialogs that should trap Tab focus
+    /// - Dropdown menus
+    /// - Action palettes
+    /// - Any overlay that needs contained keyboard navigation
+    ///
+    /// Default: false (widget does not define a scope)
+    fn is_focus_scope(&self) -> bool {
+        false
+    }
 }

@@ -368,6 +368,23 @@ impl WidgetTree {
         self.node(node_id).and_then(|n| n.parent)
     }
 
+    /// RFC-HAL-038 Stage 3: Check if a node is a descendant of an ancestor.
+    ///
+    /// Returns true if `node_id` is a descendant of `ancestor_id`.
+    /// A node is NOT considered a descendant of itself.
+    ///
+    /// Used by focus scope logic to check if focused widget is inside a scope.
+    pub fn is_descendant(&self, node_id: NodeId, ancestor_id: NodeId) -> bool {
+        let mut current = self.parent(node_id);
+        while let Some(cid) = current {
+            if cid == ancestor_id {
+                return true;
+            }
+            current = self.parent(cid);
+        }
+        false
+    }
+
     /// Set rect for a node (called during layout)
     pub fn set_rect(&mut self, node_id: NodeId, rect: RectF) {
         if let Some(node) = self.node_mut(node_id) {

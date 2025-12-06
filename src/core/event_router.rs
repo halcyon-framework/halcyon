@@ -472,6 +472,9 @@ impl EventRouter {
     /// Rebuilds focus chain, computes next/prev target, and changes focus.
     /// Returns true if Tab was handled (focus chain not empty).
     ///
+    /// RFC-HAL-038 Stage 3: If a focus scope is active, Tab navigation is
+    /// constrained to that scope's subtree (handled inside rebuild_focus_chain).
+    ///
     /// # Arguments
     /// * `tree` - The widget tree
     /// * `root` - The root node for focus chain enumeration
@@ -483,6 +486,8 @@ impl EventRouter {
         reverse: bool,
     ) -> bool {
         // Rebuild focus chain before navigation
+        // RFC-HAL-038 Stage 3: rebuild_focus_chain uses active_scope() as
+        // effective root if a scope is active
         self.focus_manager.rebuild_focus_chain(tree, root);
 
         // Get next/prev target
@@ -500,6 +505,95 @@ impl EventRouter {
             // No focusable widgets
             false
         }
+    }
+
+    // ========================================================================
+    // RFC-HAL-038 Stage 3: Focus Scope Management
+    // ========================================================================
+
+    /// RFC-HAL-038 Stage 3: Push a focus scope onto the stack.
+    ///
+    /// Call this when opening a modal or overlay that should trap Tab focus.
+    /// The scope root should be the NodeId of the modal's root widget.
+    pub fn push_focus_scope(&mut self, scope_root: crate::core::widget_tree::NodeId) {
+        self.focus_manager.push_scope(scope_root);
+        tracing::debug!(
+            "RFC-HAL-038 Stage 3: Pushed focus scope, stack depth={}",
+            self.focus_manager.active_scope().is_some() as u8
+        );
+    }
+
+    /// RFC-HAL-038 Stage 3: Pop the active focus scope.
+    ///
+    /// Call this when closing a modal or overlay. If the currently focused
+    /// widget was inside the popped scope, focus is cleared.
+    pub fn pop_focus_scope(&mut self, tree: &mut WidgetTree) {
+        // Check if focus was inside the scope before popping
+        let should_clear_focus = if let Some(scope_root) = self.focus_manager.active_scope() {
+            self.focus_manager.is_focused_in_scope(tree, scope_root)
+        } else {
+            false
+        };
+
+        // Pop the scope
+        if let Some(popped) = self.focus_manager.pop_scope() {
+            tracing::debug!(
+                "RFC-HAL-038 Stage 3: Popped focus scope {:?}, clear_focus={}",
+                popped,
+                should_clear_focus
+            );
+
+            // Clear focus if it was inside the popped scope
+            if should_clear_focus {
+                self.clear_focus(tree);
+            }
+        }
+    }
+
+    /// RFC-HAL-038 Stage 3: Synchronize focus scopes with modal state.
+    ///
+    /// Clears the scope stack and rebuilds it from the given modal mounted nodes.
+    /// If the currently focused widget is no longer in any scope, focus is preserved
+    /// (it will be in the global scope).
+    ///
+    /// Call this after rebuild_active_view to sync scopes with current modals.
+    pub fn sync_focus_scopes(
+        &mut self,
+        tree: &mut WidgetTree,
+        modal_nodes: &[crate::core::widget_tree::NodeId],
+    ) {
+        // Track if focus was in the old scope stack
+        let old_focused_in_scope = if let Some(scope_root) = self.focus_manager.active_scope() {
+            self.focus_manager.is_focused_in_scope(tree, scope_root)
+        } else {
+            false
+        };
+
+        // Clear old scopes
+        while self.focus_manager.pop_scope().is_some() {}
+
+        // Push new scopes (bottom-to-top order)
+        for &node in modal_nodes {
+            self.focus_manager.push_scope(node);
+        }
+
+        // Check if focus is still in the new scope stack
+        let new_focused_in_scope = if let Some(scope_root) = self.focus_manager.active_scope() {
+            self.focus_manager.is_focused_in_scope(tree, scope_root)
+        } else {
+            // No scope active - focus is in global scope, which is always valid
+            true
+        };
+
+        // If focus was in a scope and is now orphaned, clear it
+        if old_focused_in_scope && !new_focused_in_scope && modal_nodes.is_empty() {
+            self.clear_focus(tree);
+        }
+
+        tracing::debug!(
+            "RFC-HAL-038 Stage 3: Synced focus scopes, count={}",
+            modal_nodes.len()
+        );
     }
 }
 

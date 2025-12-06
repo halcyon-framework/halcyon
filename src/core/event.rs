@@ -1,3 +1,4 @@
+use crate::core::widget_tree::NodeId;
 use crate::utils::id::TreeWidgetId;
 use crate::utils::math::Point;
 
@@ -156,10 +157,13 @@ pub struct HitTestResult {
 /// Focus manager - tracks which widget has keyboard focus
 /// RFC-HAL-038: Extended with request_focus/clear_focus for lifecycle management
 /// RFC-HAL-038 Stage 2: Extended with focus_chain for Tab navigation
+/// RFC-HAL-038 Stage 3: Extended with focus_scope_stack for hybrid scopes
 pub struct FocusManager {
     focused: Option<TreeWidgetId>,
     /// RFC-HAL-038 Stage 2: Ordered list of focusable widgets (DFS order)
     focus_chain: Vec<TreeWidgetId>,
+    /// RFC-HAL-038 Stage 3: Stack of active focus scope roots (innermost on top)
+    focus_scope_stack: Vec<NodeId>,
 }
 
 impl FocusManager {
@@ -167,6 +171,7 @@ impl FocusManager {
         Self {
             focused: None,
             focus_chain: Vec::new(),
+            focus_scope_stack: Vec::new(),
         }
     }
 
@@ -214,6 +219,59 @@ impl FocusManager {
     }
 
     // ========================================================================
+    // RFC-HAL-038 Stage 3: Focus Scopes
+    // ========================================================================
+
+    /// RFC-HAL-038 Stage 3: Push a new active focus scope.
+    ///
+    /// When a scope is active, Tab navigation is constrained to focusable
+    /// widgets within that scope's subtree. Scopes can be nested; the
+    /// innermost (most recently pushed) scope wins.
+    ///
+    /// Call this when opening a modal, dropdown, or other overlay that
+    /// should trap focus.
+    pub fn push_scope(&mut self, root: NodeId) {
+        self.focus_scope_stack.push(root);
+    }
+
+    /// RFC-HAL-038 Stage 3: Pop the active focus scope.
+    ///
+    /// Returns the popped scope root (if any). When a scope is popped,
+    /// Tab navigation returns to the parent scope (or global if no
+    /// scopes remain).
+    ///
+    /// Call this when closing a modal or overlay.
+    pub fn pop_scope(&mut self) -> Option<NodeId> {
+        self.focus_scope_stack.pop()
+    }
+
+    /// RFC-HAL-038 Stage 3: Get the currently active focus scope root.
+    ///
+    /// Returns None if no scope is active (global Tab navigation).
+    /// Returns Some(NodeId) for the innermost active scope root.
+    pub fn active_scope(&self) -> Option<NodeId> {
+        self.focus_scope_stack.last().copied()
+    }
+
+    /// RFC-HAL-038 Stage 3: Check if the currently focused widget is inside a scope.
+    ///
+    /// Used to determine if focus should be cleared when a scope is popped.
+    pub fn is_focused_in_scope(
+        &self,
+        tree: &crate::core::widget_tree::WidgetTree,
+        scope_root: NodeId,
+    ) -> bool {
+        if let Some(focused_id) = self.focused {
+            // Find the NodeId for the focused widget
+            if let Some(focused_node_id) = tree.find_node_by_widget_id(focused_id) {
+                // Check if focused_node_id is a descendant of scope_root
+                return tree.is_descendant(focused_node_id, scope_root);
+            }
+        }
+        false
+    }
+
+    // ========================================================================
     // RFC-HAL-038 Stage 2: Tab Navigation
     // ========================================================================
 
@@ -223,14 +281,21 @@ impl FocusManager {
     /// in traversal order. If the currently focused widget is no longer in
     /// the tree, focus is cleared.
     ///
+    /// RFC-HAL-038 Stage 3: If an active focus scope exists, uses that as
+    /// the root instead of the provided root. This constrains Tab navigation
+    /// to the scope's subtree.
+    ///
     /// Call this before Tab navigation or after tree structure changes.
     pub fn rebuild_focus_chain(
         &mut self,
         tree: &crate::core::widget_tree::WidgetTree,
-        root: crate::core::widget_tree::NodeId,
+        root: NodeId,
     ) {
+        // RFC-HAL-038 Stage 3: Use active scope as root if present
+        let effective_root = self.active_scope().unwrap_or(root);
+
         self.focus_chain.clear();
-        self.collect_focusables_dfs(tree, root);
+        self.collect_focusables_dfs(tree, effective_root);
 
         // If current focused widget is no longer in chain, clear focus
         if let Some(focused_id) = self.focused {
@@ -244,7 +309,7 @@ impl FocusManager {
     fn collect_focusables_dfs(
         &mut self,
         tree: &crate::core::widget_tree::WidgetTree,
-        node_id: crate::core::widget_tree::NodeId,
+        node_id: NodeId,
     ) {
         if let Some(node) = tree.node(node_id) {
             // Check if this widget is focusable

@@ -797,6 +797,12 @@ pub fn run_ui_loop<F>(
         //    populating the ScreenHost's children before layout/paint.
         app_root.rebuild_active_view(&mut widget_tree);
 
+        // 8.5 RFC-HAL-038 Stage 3: Sync focus scopes with modal state
+        //     After rebuild, modals have their mounted_nodes set.
+        //     Sync the scope stack to match current modal stack.
+        let modal_nodes = app_root.modal_mounted_nodes();
+        event_router.sync_focus_scopes(&mut widget_tree, &modal_nodes);
+
         // 9. Check throttling - just continue, ticker handles pacing
         // RFC-HAL-041: Use frame_time.now, not a separate Instant::now() call
         if ticker.should_throttle(frame_time.now) {
@@ -1355,6 +1361,17 @@ impl ModalStack {
         let mut result: Vec<_> = self.stack.drain(..).collect();
         result.reverse();
         result
+    }
+
+    /// RFC-HAL-038 Stage 3: Get mounted nodes of all modals in stack order.
+    ///
+    /// Returns NodeIds in bottom-to-top order, suitable for focus scope sync.
+    /// Only includes modals that have been mounted (have mounted_node set).
+    pub fn mounted_nodes(&self) -> Vec<NodeId> {
+        self.stack
+            .iter()
+            .filter_map(|entry| entry.mounted_node)
+            .collect()
     }
 }
 
@@ -2081,5 +2098,20 @@ impl AppRoot {
                 }
             }
         }
+    }
+
+    // ========================================================================
+    // RFC-HAL-038 Stage 3: Focus Scope Integration
+    // ========================================================================
+
+    /// RFC-HAL-038 Stage 3: Get the mounted nodes of all open modals.
+    ///
+    /// Returns modal nodes in stack order (bottom-to-top), suitable for
+    /// passing to EventRouter::sync_focus_scopes().
+    ///
+    /// Only returns nodes that have been mounted (have a mounted_node).
+    /// Modals that haven't been built yet will not be included.
+    pub fn modal_mounted_nodes(&self) -> Vec<NodeId> {
+        self.modals.mounted_nodes()
     }
 }
