@@ -2,7 +2,7 @@
 
 **Author:** Daedalus
 **Date:** 2025-11-24
-**Status:** Draft
+**Status:** Implemented
 **Category:** Core / Input / Architecture
 **Target:** `core::event.rs`, `core::event_router.rs`, `core::widget.rs`, `core::widget_tree.rs`, `widgets/*`, `tests/`
 

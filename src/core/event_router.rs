@@ -496,6 +496,69 @@ impl EventRouter {
         false
     }
 
+    /// RFC-HAL-038: Check if a widget exists in the tree.
+    fn widget_exists(&self, tree: &WidgetTree, widget_id: TreeWidgetId) -> bool {
+        tree.find_node_by_widget_id(widget_id).is_some()
+    }
+
+    /// RFC-HAL-038 Stage 10: Try to restore focus after window activation.
+    ///
+    /// Conditions for restoration:
+    /// - Widget must exist in the tree
+    /// - Widget must return focusable() == true
+    /// - No focus scope is active (modal would block restoration)
+    /// - No widget is currently focused (avoid overwriting user-triggered focus)
+    ///
+    /// If restoration succeeds, the memory is consumed. If it fails, memory is preserved
+    /// for a potential later attempt.
+    fn try_restore_focus(&mut self, tree: &mut WidgetTree) {
+        // Check preconditions before consuming the memory
+        let Some(last_focus) = self.focus_manager.take_last_focus() else {
+            tracing::debug!("RFC-HAL-038 Stage 10: No focus to restore");
+            return;
+        };
+
+        // Condition 1: No widget currently focused (don't overwrite user-triggered focus)
+        if self.focus_manager.focused().is_some() {
+            tracing::debug!("RFC-HAL-038 Stage 10: Restore skipped - widget already focused");
+            // Put the memory back since we didn't use it
+            self.focus_manager.remember_focus(last_focus);
+            return;
+        }
+
+        // Condition 2: No focus scope is active
+        if self.focus_manager.active_scope().is_some() {
+            tracing::debug!("RFC-HAL-038 Stage 10: Restore blocked by active focus scope");
+            // Don't put memory back - scope presence means we shouldn't restore
+            return;
+        }
+
+        // Condition 3: Widget must exist
+        if !self.widget_exists(tree, last_focus) {
+            tracing::debug!(
+                "RFC-HAL-038 Stage 10: Restore failed - widget {:?} no longer exists",
+                last_focus.0
+            );
+            return;
+        }
+
+        // Condition 4: Widget must be focusable
+        if !self.is_widget_focusable(tree, last_focus) {
+            tracing::debug!(
+                "RFC-HAL-038 Stage 10: Restore failed - widget {:?} no longer focusable",
+                last_focus.0
+            );
+            return;
+        }
+
+        // All conditions passed - restore focus
+        self.request_focus_for_widget(tree, last_focus);
+        tracing::debug!(
+            "RFC-HAL-038 Stage 10: Restored focus to widget {:?}",
+            last_focus.0
+        );
+    }
+
     /// RFC-HAL-038 Stage 2: Handle Tab key navigation.
     ///
     /// Rebuilds focus chain, computes next/prev target, and changes focus.
@@ -1161,14 +1224,22 @@ impl EventRouter {
             }
 
             FusedInputEvent::FocusChanged { focused, .. } => {
-                // RFC-HAL-038 Stage 9: Window focus events are internal only (not dispatched to widgets)
-                // When window loses focus, blur the currently focused widget with proper lifecycle
+                // RFC-HAL-038 Stage 9/10: Window focus events are internal only (not dispatched to widgets)
                 if !focused {
+                    // Window deactivation: remember focus before clearing
+                    if let Some(current_focus) = self.focus_manager.focused() {
+                        self.focus_manager.remember_focus(current_focus);
+                        tracing::debug!(
+                            "RFC-HAL-038 Stage 10: Remembered focus {:?} before deactivation",
+                            current_focus.0
+                        );
+                    }
                     self.clear_focus(tree);
                     tracing::debug!("RFC-HAL-038 Stage 9: Window lost focus, blurred widget");
+                } else {
+                    // RFC-HAL-038 Stage 10: Window activation - try to restore focus
+                    self.try_restore_focus(tree);
                 }
-                // When window gains focus, do NOT auto-restore focus (per Stage 9 spec)
-                // Focus restoration will be implemented in RFC-HAL-039/040
             }
 
             FusedInputEvent::Tick { .. } => {

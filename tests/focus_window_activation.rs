@@ -1,8 +1,8 @@
-// RFC-HAL-038 Stage 9: Focus Persistence & Blur-on-Deactivation Rules
+// RFC-HAL-038 Stage 9/10: Focus Persistence & Blur-on-Deactivation Rules
 //
 // Tests that verify focus lifecycle under window activation/deactivation:
 // - Window deactivation blurs focused widget
-// - Window activation does NOT auto-restore focus
+// - Window activation auto-restores focus (Stage 10)
 // - ESC clears focus when no scope is active
 // - ESC does nothing when no widget is focused
 // - ESC pops scope when scope is active (preserves focus outside scope)
@@ -350,12 +350,12 @@ fn test_focus_blurs_on_window_deactivate() {
 }
 
 // ============================================================================
-// Test 2: Window activation does NOT restore focus
+// Test 2: Window activation auto-restores focus (Stage 10)
 // ============================================================================
 
 #[test]
-fn test_focus_not_restored_on_window_activate() {
-    let (mut tree, mut router, root, widget_a, _events) = setup_focus_test();
+fn test_focus_restored_on_window_activate() {
+    let (mut tree, mut router, root, widget_a, events) = setup_focus_test();
     let id_a = tree.node(widget_a).unwrap().id;
 
     // Focus widget A
@@ -377,6 +377,8 @@ fn test_focus_not_restored_on_window_activate() {
     router.route_input_event(&mut tree, focus_lost, Some(root));
     assert_eq!(router.focus_manager.focused(), None);
 
+    events.borrow_mut().clear();
+
     // Gain focus (window activate)
     let focus_gained = FusedInputEvent::FocusChanged {
         time: Instant::now(),
@@ -384,11 +386,16 @@ fn test_focus_not_restored_on_window_activate() {
     };
     router.route_input_event(&mut tree, focus_gained, Some(root));
 
-    // Focus should STILL be None (no auto-restore)
+    // RFC-HAL-038 Stage 10: Focus should be auto-restored
     assert_eq!(
         router.focus_manager.focused(),
-        None,
-        "Focus should NOT be auto-restored on window activation"
+        Some(id_a),
+        "Focus should be auto-restored on window activation"
+    );
+    assert!(
+        events.borrow().contains(&"A: focus".to_string()),
+        "on_focus should be called on restore: {:?}",
+        *events.borrow()
     );
 }
 

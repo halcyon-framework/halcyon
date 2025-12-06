@@ -158,12 +158,15 @@ pub struct HitTestResult {
 /// RFC-HAL-038: Extended with request_focus/clear_focus for lifecycle management
 /// RFC-HAL-038 Stage 2: Extended with focus_chain for Tab navigation
 /// RFC-HAL-038 Stage 3: Extended with focus_scope_stack for hybrid scopes
+/// RFC-HAL-038 Stage 10: Extended with last_focused_before_deactivate for auto-restore
 pub struct FocusManager {
     focused: Option<TreeWidgetId>,
     /// RFC-HAL-038 Stage 2: Ordered list of focusable widgets (DFS order)
     focus_chain: Vec<TreeWidgetId>,
     /// RFC-HAL-038 Stage 3: Stack of active focus scope roots (innermost on top)
     focus_scope_stack: Vec<NodeId>,
+    /// RFC-HAL-038 Stage 10: Remember focus before window deactivation for auto-restore
+    last_focused_before_deactivate: Option<TreeWidgetId>,
 }
 
 impl FocusManager {
@@ -172,6 +175,7 @@ impl FocusManager {
             focused: None,
             focus_chain: Vec::new(),
             focus_scope_stack: Vec::new(),
+            last_focused_before_deactivate: None,
         }
     }
 
@@ -216,6 +220,31 @@ impl FocusManager {
     /// Caller (EventRouter) is responsible for calling on_blur on the old widget.
     pub fn clear_focus(&mut self) -> Option<TreeWidgetId> {
         self.focused.take()
+    }
+
+    // ========================================================================
+    // RFC-HAL-038 Stage 10: Focus Memory for Auto-Restore
+    // ========================================================================
+
+    /// RFC-HAL-038 Stage 10: Remember the focused widget before window deactivation.
+    ///
+    /// Called when window loses focus to store the currently focused widget
+    /// for potential restoration when window regains focus.
+    pub fn remember_focus(&mut self, id: TreeWidgetId) {
+        self.last_focused_before_deactivate = Some(id);
+    }
+
+    /// RFC-HAL-038 Stage 10: Take the last focused widget for restoration.
+    ///
+    /// Returns and clears the stored focus memory. Called during window activation
+    /// to attempt focus restoration. Returns None if no focus was remembered.
+    pub fn take_last_focus(&mut self) -> Option<TreeWidgetId> {
+        self.last_focused_before_deactivate.take()
+    }
+
+    /// RFC-HAL-038 Stage 10: Check if there's a remembered focus to restore.
+    pub fn has_remembered_focus(&self) -> bool {
+        self.last_focused_before_deactivate.is_some()
     }
 
     // ========================================================================
