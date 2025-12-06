@@ -77,6 +77,9 @@ impl EventRouter {
                         target_id.0
                     );
 
+                    // RFC-HAL-038 Stage 7: PointerDown implicitly sets hover to clicked widget
+                    self.update_hover(tree, Some(target_id));
+
                     // Build event path and dispatch through phases
                     let event_path = self.build_event_path(tree, target_id);
                     self.dispatch_pointer_event(tree, &event_path, event);
@@ -128,28 +131,15 @@ impl EventRouter {
                         if let Some(hit_result) = tree.hit_test(global_x, global_y) {
                             let target_id = hit_result.widget_id;
 
-                            // Track hover state changes
-                            if self.hovered_widget != Some(target_id) {
-                                if let Some(old_id) = self.hovered_widget {
-                                    tracing::info!("MOUSE EXIT:  TreeWidgetId({:?})", old_id.0);
-                                }
-
-                                let (abs_x, abs_y, width, height) = hit_result.absolute_bounds;
-                                tracing::info!(
-                                    "MOUSE ENTER: TreeWidgetId({:?}) at absolute rect ({:.1}, {:.1}, {:.1}x{:.1})",
-                                    target_id.0,
-                                    abs_x,
-                                    abs_y,
-                                    width,
-                                    height
-                                );
-
-                                self.hovered_widget = Some(target_id);
-                            }
+                            // RFC-HAL-038 Stage 7: Update hover state with lifecycle calls
+                            self.update_hover(tree, Some(target_id));
 
                             // Dispatch hover event
                             let event_path = self.build_event_path(tree, target_id);
                             self.dispatch_pointer_event(tree, &event_path, event);
+                        } else {
+                            // RFC-HAL-038 Stage 7: Pointer moved outside all widgets, clear hover
+                            self.update_hover(tree, None);
                         }
                     }
                     // PointerUp without capture: drop (no widget to receive it)
@@ -540,25 +530,38 @@ impl EventRouter {
     ///
     /// Call this when closing a modal or overlay. If the currently focused
     /// widget was inside the popped scope, focus is cleared.
+    /// RFC-HAL-038 Stage 7: Also clears hover if it was inside the popped scope.
     pub fn pop_focus_scope(&mut self, tree: &mut WidgetTree) {
-        // Check if focus was inside the scope before popping
-        let should_clear_focus = if let Some(scope_root) = self.focus_manager.active_scope() {
-            self.focus_manager.is_focused_in_scope(tree, scope_root)
-        } else {
-            false
-        };
+        // Check if focus/hover was inside the scope before popping
+        let (should_clear_focus, should_clear_hover) =
+            if let Some(scope_root) = self.focus_manager.active_scope() {
+                let focus_in_scope = self.focus_manager.is_focused_in_scope(tree, scope_root);
+                let hover_in_scope = self
+                    .hovered_widget
+                    .map(|h| tree.is_descendant_of_node(h, scope_root))
+                    .unwrap_or(false);
+                (focus_in_scope, hover_in_scope)
+            } else {
+                (false, false)
+            };
 
         // Pop the scope
         if let Some(popped) = self.focus_manager.pop_scope() {
             tracing::debug!(
-                "RFC-HAL-038 Stage 3: Popped focus scope {:?}, clear_focus={}",
+                "RFC-HAL-038 Stage 3/7: Popped focus scope {:?}, clear_focus={}, clear_hover={}",
                 popped,
-                should_clear_focus
+                should_clear_focus,
+                should_clear_hover
             );
 
             // Clear focus if it was inside the popped scope
             if should_clear_focus {
                 self.clear_focus(tree);
+            }
+
+            // RFC-HAL-038 Stage 7: Clear hover if it was inside the popped scope
+            if should_clear_hover {
+                self.clear_hover(tree);
             }
         }
     }
@@ -825,6 +828,87 @@ impl EventRouter {
         }
 
         false
+    }
+
+    // ========================================================================
+    // RFC-HAL-038 Stage 7: Hover Lifecycle
+    // ========================================================================
+
+    /// RFC-HAL-038 Stage 7: Update hover state and fire lifecycle methods.
+    ///
+    /// This handles the transition between hovered widgets:
+    /// - If new_hovered differs from current, fire on_hover_leave on old and on_hover_enter on new
+    /// - Respects focus scope boundaries (hover is cleared if new target is outside active scope)
+    ///
+    /// Called by PointerMove routing.
+    pub fn update_hover(&mut self, tree: &mut WidgetTree, new_hovered: Option<TreeWidgetId>) {
+        use crate::core::widget::EventContext;
+
+        // Check scope boundary: if new_hovered is outside active scope, treat as None
+        let effective_new = if let Some(widget_id) = new_hovered {
+            if let Some(scope_root) = self.focus_manager.active_scope() {
+                // Check if widget is descendant of scope root
+                if !tree.is_descendant_of_node(widget_id, scope_root) {
+                    None // Outside scope, hover clears
+                } else {
+                    Some(widget_id)
+                }
+            } else {
+                Some(widget_id) // No active scope, allow any widget
+            }
+        } else {
+            None
+        };
+
+        // No change
+        if self.hovered_widget == effective_new {
+            return;
+        }
+
+        let tree_ptr = tree as *mut WidgetTree;
+
+        // Fire on_hover_leave on previous
+        if let Some(old_id) = self.hovered_widget {
+            if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
+                if let Some(node) = tree.node_mut(node_id) {
+                    let mut cx = EventContext::new(old_id, tree_ptr);
+                    node.widget.on_hover_leave(&mut cx);
+                    tracing::debug!(
+                        "RFC-HAL-038 Stage 7: on_hover_leave for TreeWidgetId({:?})",
+                        old_id.0
+                    );
+                }
+            }
+        }
+
+        // Fire on_hover_enter on new
+        if let Some(new_id) = effective_new {
+            if let Some(node_id) = tree.find_node_by_widget_id(new_id) {
+                if let Some(node) = tree.node_mut(node_id) {
+                    let mut cx = EventContext::new(new_id, tree_ptr);
+                    node.widget.on_hover_enter(&mut cx);
+                    tracing::debug!(
+                        "RFC-HAL-038 Stage 7: on_hover_enter for TreeWidgetId({:?})",
+                        new_id.0
+                    );
+                }
+            }
+        }
+
+        self.hovered_widget = effective_new;
+    }
+
+    /// RFC-HAL-038 Stage 7: Clear hover state.
+    ///
+    /// Fires on_hover_leave on the currently hovered widget (if any) and clears hover.
+    /// Called when a scope is popped or when the pointer leaves the window.
+    pub fn clear_hover(&mut self, tree: &mut WidgetTree) {
+        self.update_hover(tree, None);
+    }
+
+    /// RFC-HAL-038 Stage 7: Get the currently hovered widget.
+    pub fn hovered(&self) -> Option<TreeWidgetId> {
+        self.hovered_widget
     }
 }
 

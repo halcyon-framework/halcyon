@@ -385,6 +385,24 @@ impl WidgetTree {
         false
     }
 
+    /// RFC-HAL-038 Stage 7: Check if a widget is a descendant of or equal to an ancestor node.
+    ///
+    /// Takes a TreeWidgetId and resolves it to a NodeId, then checks ancestry.
+    /// Returns true if the widget's node is equal to or a descendant of `ancestor_id`.
+    ///
+    /// Used by hover lifecycle to check scope boundaries.
+    pub fn is_descendant_of_node(&self, widget_id: TreeWidgetId, ancestor_id: NodeId) -> bool {
+        let Some(node_id) = self.find_node_by_widget_id(widget_id) else {
+            return false;
+        };
+        // Check if node itself is the ancestor
+        if node_id == ancestor_id {
+            return true;
+        }
+        // Check if node is a descendant
+        self.is_descendant(node_id, ancestor_id)
+    }
+
     /// RFC-HAL-038 Stage 4: Filter nodes to only those that are focus scopes.
     ///
     /// Returns NodeIds from the input that have widgets returning `is_focus_scope() == true`.

@@ -58,6 +58,10 @@ impl Button {
 }
 
 impl Widget for Button {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
     fn layout(
         &mut self,
         cx: &mut LayoutContext,
@@ -179,36 +183,33 @@ impl Widget for Button {
                     true
                 }
                 PointerEventKind::Move => {
-                    // Handle hover state when not pressed
-                    if self.state != ButtonState::Pressed {
-                        tracing::debug!("Button {:?}: Move event, setting Hovered", self.id.0);
-                        self.state = ButtonState::Hovered;
-                        return false;
+                    // RFC-HAL-038 Stage 7: Hover state now handled by on_hover_enter/leave
+                    // During pointer capture: update visual state based on position (for feedback)
+                    if self.state == ButtonState::Pressed {
+                        let (local_x, local_y) = pe.local_pos;
+                        let inside = local_x >= 0.0
+                            && local_x <= self.bounds.width
+                            && local_y >= 0.0
+                            && local_y <= self.bounds.height;
+
+                        tracing::debug!(
+                            "Button {:?}: Move during press, local=({:.1}, {:.1}), inside={}",
+                            self.id.0,
+                            local_x,
+                            local_y,
+                            inside
+                        );
+
+                        // Visual feedback: show pressed state only when inside
+                        if inside {
+                            self.state = ButtonState::Pressed;
+                        } else {
+                            self.state = ButtonState::Normal;
+                        }
+
+                        return true; // Consume while captured
                     }
-
-                    // During capture: update visual state based on position (for feedback)
-                    let (local_x, local_y) = pe.local_pos;
-                    let inside = local_x >= 0.0
-                        && local_x <= self.bounds.width
-                        && local_y >= 0.0
-                        && local_y <= self.bounds.height;
-
-                    tracing::debug!(
-                        "Button {:?}: Move during press, local=({:.1}, {:.1}), inside={}",
-                        self.id.0,
-                        local_x,
-                        local_y,
-                        inside
-                    );
-
-                    // Visual feedback: show pressed state only when inside
-                    if inside {
-                        self.state = ButtonState::Pressed;
-                    } else {
-                        self.state = ButtonState::Normal;
-                    }
-
-                    true // Consume while captured
+                    false // Not captured, let hover lifecycle handle it
                 }
                 PointerEventKind::Up => {
                     // RFC-HAL-011: On PointerUp → check if inside for click
@@ -303,6 +304,27 @@ impl Widget for Button {
         self.state = ButtonState::Pressed;
         if let Some(callback) = &mut self.on_click {
             callback();
+        }
+    }
+
+    // ========================================================================
+    // RFC-HAL-038 Stage 7: Hover Lifecycle
+    // ========================================================================
+
+    fn on_hover_enter(&mut self, _cx: &mut EventContext) {
+        // Only enter hover if not currently pressed (pressed state takes priority)
+        if self.state != ButtonState::Pressed {
+            tracing::debug!("Button {:?}: hover enter", self.id.0);
+            self.state = ButtonState::Hovered;
+        }
+    }
+
+    fn on_hover_leave(&mut self, _cx: &mut EventContext) {
+        // Only leave hover if not currently pressed (pressed state takes priority)
+        // Per spec: "Move out while pressed → stay Pressed"
+        if self.state != ButtonState::Pressed {
+            tracing::debug!("Button {:?}: hover leave", self.id.0);
+            self.state = ButtonState::Normal;
         }
     }
 }

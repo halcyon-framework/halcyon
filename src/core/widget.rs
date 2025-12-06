@@ -321,7 +321,12 @@ impl<'a> EventContext<'a> {
 }
 
 /// Core widget trait - all UI components implement this
-pub trait Widget {
+pub trait Widget: std::any::Any {
+    /// Downcast to concrete type for testing and debugging.
+    /// Default implementation provided for all Widget implementations.
+    fn as_any(&self) -> &dyn std::any::Any {
+        panic!("as_any not implemented for this widget")
+    }
     /// Compute layout given constraints.
     ///
     /// RFC-HAL-086 Stage 2: Returns LayoutResult containing both:
@@ -517,4 +522,26 @@ pub trait Widget {
     ///
     /// Only called on widgets where `accepts_keyboard_activation()` returns true.
     fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {}
+
+    // ========================================================================
+    // RFC-HAL-038 Stage 7: Hover Lifecycle
+    // ========================================================================
+
+    /// RFC-HAL-038 Stage 7: Called when the pointer enters this widget's bounds.
+    ///
+    /// Use this to update visual state (e.g., show hover effect).
+    /// This is a lifecycle method, not an event - it does not participate
+    /// in event capture/bubble phases.
+    fn on_hover_enter(&mut self, _cx: &mut EventContext) {}
+
+    /// RFC-HAL-038 Stage 7: Called when the pointer leaves this widget's bounds.
+    ///
+    /// Use this to reset visual state (e.g., remove hover effect).
+    /// This is a lifecycle method, not an event - it does not participate
+    /// in event capture/bubble phases.
+    ///
+    /// Note: This is NOT called if the pointer leaves due to PointerDown on
+    /// this widget (pointer capture takes over). It IS called if the pointer
+    /// moves to a different widget or leaves the window.
+    fn on_hover_leave(&mut self, _cx: &mut EventContext) {}
 }
