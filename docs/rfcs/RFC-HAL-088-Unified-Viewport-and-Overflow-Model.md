@@ -298,7 +298,47 @@ After RFC-088 implementation:
 
 * Scroll containers behave 100% correctly.
 * Nested scrollers interact deterministically.
-* Widgets cannot “escape” clip boundaries.
+* Widgets cannot "escape" clip boundaries.
 * Hit-testing becomes robust.
 * Scene graph becomes predictable.
 * Any future TextField or caret logic becomes *much* easier.
+
+---
+
+# **14. Implementation Status**
+
+| Stage | Description | Status |
+|-------|-------------|--------|
+| Stage 1 | OverflowMode enum + viewport storage on WidgetNode | ✅ IMPLEMENTED |
+| Stage 2 | Viewport propagation & ancestor clipping | ✅ IMPLEMENTED |
+| Stage 3 | Hit-testing using viewport | ⏳ PENDING |
+| Stage 4 | SceneGraph clip nodes | ⏳ PENDING |
+| Stage 5 | Nested scroll routing | ⏳ PENDING |
+
+## Stage 1 Implementation Details
+
+**Files Modified:**
+- `src/core/widget_tree.rs`: Added `OverflowMode` enum, `overflow` and `viewport` fields to `WidgetNode`
+- `src/core/app.rs`: Updated `compute_absolute_paint_rects()` to set `viewport = absolute_rect`
+
+**Invariants Established:**
+- `OverflowMode` always initialized to `Visible` (default for all widgets in Stage 1)
+- `viewport` always equals `absolute_rect` after layout (Stage 2 will compute intersections)
+- No behavior changes: hit-testing, painting, and scroll logic remain identical
+
+## Stage 2 Implementation Details
+
+**Files Modified:**
+- `src/core/widget_tree.rs`: Added `compute_viewports()` and `compute_viewports_dfs()` methods
+- `src/core/app.rs`: Removed viewport from `compute_absolute_paint_rects()`, added call to `compute_viewports()` in `layout_tree()`
+
+**Algorithm:**
+- Viewport = ancestor-clip region computed via top-down DFS
+- Root always clips to its own `absolute_paint_rect`
+- `OverflowMode::Clip` nodes intersect incoming clip with their rect (introduces new clip boundary)
+- `OverflowMode::Visible` nodes pass incoming clip unchanged (children see only ancestor clips)
+
+**Invariants Established:**
+- All nodes with `OverflowMode::Visible` (current default) have viewport = root's rect
+- viewport is computed but NOT used for hit-testing or painting yet
+- No behavior changes: hit-testing, painting, and scroll logic remain identical

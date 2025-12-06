@@ -10,6 +10,27 @@ use std::any::Any;
 use std::collections::HashMap;
 
 // ============================================================================
+// RFC-HAL-088: Unified Viewport and Overflow Model - Stage 1
+// ============================================================================
+
+/// RFC-HAL-088: Overflow mode for widget clipping behavior.
+///
+/// Determines how a widget's children are clipped relative to its layout rect.
+/// Stage 1 adds the enum and storage; actual clipping behavior is implemented
+/// in later stages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OverflowMode {
+    /// Children may paint outside the node's layout rect.
+    /// This is the default for most layout containers (Row, Column, Flex).
+    #[default]
+    Visible,
+    /// Children are conceptually clipped to this node's layout rect.
+    /// Actual clipping will be enforced in Stage 4 of RFC-088 (SceneGraph clip nodes).
+    /// Used by ScrollArea, Panel, and other containers that need visual boundaries.
+    Clip,
+}
+
+// ============================================================================
 // RFC-HAL-035: Widget Diff Optimizer Types
 // ============================================================================
 
@@ -89,6 +110,16 @@ pub struct WidgetNode {
     /// Used during absolute position computation to shift children.
     /// None for non-scroll widgets.
     pub layout_scroll_offset: Option<(f32, f32)>,
+    // RFC-HAL-088 Stage 1: Overflow and viewport fields
+    /// RFC-HAL-088: Overflow mode for this node's children.
+    /// Determines whether children can paint outside the node's layout rect.
+    /// Stage 1: Always initialized to Visible; per-widget overrides come in later stages.
+    pub overflow: OverflowMode,
+    /// RFC-HAL-088: Computed viewport rect for this node.
+    /// After layout, this equals `absolute_rect`. Stage 2 will implement
+    /// ancestor-intersection logic to compute the true visible region.
+    /// Used by hit-testing (Stage 3) and scene clipping (Stage 4).
+    pub viewport: RectF,
 }
 
 impl WidgetNode {
@@ -121,6 +152,9 @@ impl WidgetNode {
             dirty_flags: WidgetDirty::LayoutAndPaint, // Treat as fully dirty initially
             // RFC-HAL-086 Stage 5: Initialize scroll offset to None
             layout_scroll_offset: None,
+            // RFC-HAL-088 Stage 1: Initialize overflow and viewport
+            overflow: OverflowMode::Visible, // Default: children can paint outside
+            viewport: RectF::zero(),         // Updated during compute_absolute_paint_rects
         }
     }
 }
@@ -1334,6 +1368,72 @@ impl WidgetTree {
             }
         }
         false
+    }
+
+    // ========================================================================
+    // RFC-HAL-088 Stage 2: Viewport Propagation
+    // ========================================================================
+
+    /// RFC-HAL-088 Stage 2: Compute viewport for all nodes in the tree.
+    ///
+    /// Viewport represents the actual visible region of a node, based on
+    /// ancestor clipping boundaries. This is a top-down DFS traversal that:
+    /// - Starts with root's absolute_paint_rect as the initial clip
+    /// - For nodes with `OverflowMode::Clip`, intersects with their rect
+    /// - For nodes with `OverflowMode::Visible`, passes clip unchanged
+    ///
+    /// Must be called AFTER `compute_absolute_paint_rects()` so that
+    /// absolute positions are available.
+    ///
+    /// Stage 2: viewport is computed but NOT used for hit-testing or painting yet.
+    pub fn compute_viewports(&mut self, root: NodeId) {
+        // Get root's absolute_paint_rect as the initial clip region
+        let root_rect = match self.node(root) {
+            Some(node) => node.absolute_paint_rect,
+            None => return,
+        };
+
+        // DFS traversal to compute viewports
+        self.compute_viewports_dfs(root, root_rect);
+    }
+
+    /// RFC-HAL-088 Stage 2: DFS helper for viewport computation.
+    ///
+    /// - `incoming_clip`: The clip region inherited from ancestors
+    /// - For Clip nodes: intersects incoming_clip with this node's rect
+    /// - For Visible nodes: passes incoming_clip unchanged to children
+    fn compute_viewports_dfs(&mut self, node_id: NodeId, incoming_clip: RectF) {
+        // First, compute this node's viewport and determine clip for children
+        let child_clip = {
+            let node = match self.node_mut(node_id) {
+                Some(n) => n,
+                None => return,
+            };
+
+            // Determine the clip to pass to children based on overflow mode
+            let clip = if node.overflow == OverflowMode::Clip {
+                // Clip nodes intersect with their own rect
+                incoming_clip
+                    .intersection(&node.absolute_paint_rect)
+                    .unwrap_or(RectF::zero())
+            } else {
+                // Visible nodes just pass the incoming clip through
+                incoming_clip
+            };
+
+            // Write this node's viewport
+            node.viewport = clip;
+
+            clip
+        };
+
+        // Collect children (outside the mutable borrow)
+        let children = self.children(node_id);
+
+        // Recurse into children with the computed clip
+        for child_id in children {
+            self.compute_viewports_dfs(child_id, child_clip);
+        }
     }
 }
 

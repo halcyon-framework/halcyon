@@ -270,6 +270,7 @@ pub fn run_single_frame(
 /// RFC-HAL-024 Stage 2: Also computes absolute_xy for each node after layout
 /// RFC-HAL-024 Stage 3: Also computes absolute_paint_rect for each node after layout
 /// RFC-HAL-026: Honors dirty flags for incremental layout
+/// RFC-HAL-088 Stage 2: Also computes viewport for each node after absolute rects
 pub fn layout_tree(
     tree: &mut WidgetTree,
     root: NodeId,
@@ -284,6 +285,9 @@ pub fn layout_tree(
 
     // RFC-HAL-024 Stage 3B: absolute_paint_rect (visual position + scroll)
     compute_absolute_paint_rects(tree, root, Point::zero());
+
+    // RFC-HAL-088 Stage 2: viewport propagation (ancestor clipping)
+    tree.compute_viewports(root);
 
     size
 }
@@ -425,6 +429,7 @@ pub fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId, pare
     );
 
     // Write absolute_paint_rect in a separate mutable borrow.
+    // RFC-HAL-088 Stage 2: viewport is computed separately by compute_viewports().
     if let Some(node) = tree.node_mut(node_id) {
         node.absolute_paint_rect = abs_rect;
     }
