@@ -951,3 +951,394 @@ fn test_sync_focus_scopes_filters_non_scope_nodes() {
     );
     assert_eq!(filtered[0], node_b, "Filtered result should contain node_b");
 }
+
+// ============================================================================
+// RFC-HAL-038 Stage 5: Directional Navigation Tests
+// ============================================================================
+
+/// Helper: Create arrow key event
+fn arrow_key_event(key_code: KeyCode) -> FusedInputEvent {
+    FusedInputEvent::KeyDown {
+        time: Instant::now(),
+        key_code,
+        modifiers: Modifiers::default(),
+        repeat: false,
+    }
+}
+
+/// Helper: Create ESC key event
+fn esc_key_event() -> FusedInputEvent {
+    FusedInputEvent::KeyDown {
+        time: Instant::now(),
+        key_code: KeyCode::Escape,
+        modifiers: Modifiers::default(),
+        repeat: false,
+    }
+}
+
+/// Setup for directional navigation tests:
+///   [A] [B] [C]   (y=0)
+///   [D] [E] [F]   (y=100)
+///   [G] [H] [I]   (y=200)
+struct DirectionalTestSetup {
+    tree: WidgetTree,
+    root: NodeId,
+    ids: Vec<TreeWidgetId>, // A=0, B=1, C=2, D=3, E=4, F=5, G=6, H=7, I=8
+    nodes: Vec<NodeId>,
+}
+
+fn setup_directional_test() -> DirectionalTestSetup {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut tree = WidgetTree::new();
+
+    let root = tree.create_root(Box::new(ContainerWidget::new()), None, 0);
+    tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 400.0));
+
+    let labels = ["A", "B", "C", "D", "E", "F", "G", "H", "I"];
+    let mut ids = Vec::new();
+    let mut nodes = Vec::new();
+
+    for (i, label) in labels.iter().enumerate() {
+        let col = (i % 3) as f32;
+        let row = (i / 3) as f32;
+        let x = col * 110.0; // 100 width + 10 gap
+        let y = row * 110.0; // 100 height + 10 gap
+
+        let node = tree.add_child(
+            root,
+            Box::new(FocusableWidget::new(label, events.clone())),
+            None,
+            0,
+        );
+        tree.set_rect(node, RectF::new(x, y, 100.0, 100.0));
+        ids.push(tree.node(node).unwrap().id);
+        nodes.push(node);
+    }
+
+    compute_absolute_positions(&mut tree, root, Point::zero());
+    compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    tree.compute_viewports(root);
+
+    DirectionalTestSetup {
+        tree,
+        root,
+        ids,
+        nodes,
+    }
+}
+
+// Test 11: Arrow keys move focus correctly
+#[test]
+fn test_arrow_keys_move_focus() {
+    let setup = setup_directional_test();
+    let mut tree = setup.tree;
+    let mut router = EventRouter::new();
+
+    // Click on E (center) to start
+    let click_e = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(160.0, 160.0), // Center of E at (110,110)
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, click_e, Some(setup.root));
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(setup.ids[4]),
+        "Should focus E"
+    );
+
+    // Arrow Up: E → B
+    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Up), Some(setup.root));
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(setup.ids[1]),
+        "Up should move to B"
+    );
+
+    // Arrow Down: B → E
+    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Down), Some(setup.root));
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(setup.ids[4]),
+        "Down should move to E"
+    );
+
+    // Arrow Left: E → D
+    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Left), Some(setup.root));
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(setup.ids[3]),
+        "Left should move to D"
+    );
+
+    // Arrow Right: D → E
+    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Right), Some(setup.root));
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(setup.ids[4]),
+        "Right should move to E"
+    );
+}
+
+// Test 12: No movement when no widget in direction
+#[test]
+fn test_arrow_no_movement_at_edge() {
+    let setup = setup_directional_test();
+    let mut tree = setup.tree;
+    let mut router = EventRouter::new();
+
+    // Click on A (top-left corner)
+    let click_a = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(50.0, 50.0),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, click_a, Some(setup.root));
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(setup.ids[0]),
+        "Should focus A"
+    );
+
+    // Arrow Up: A has nothing above
+    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Up), Some(setup.root));
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(setup.ids[0]),
+        "Up from A should stay on A"
+    );
+
+    // Arrow Left: A has nothing to the left
+    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Left), Some(setup.root));
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(setup.ids[0]),
+        "Left from A should stay on A"
+    );
+
+    // Now test bottom-right corner (I)
+    let click_i = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(270.0, 270.0), // Center of I at (220,220)
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, click_i, Some(setup.root));
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(setup.ids[8]),
+        "Should focus I"
+    );
+
+    // Arrow Down: I has nothing below
+    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Down), Some(setup.root));
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(setup.ids[8]),
+        "Down from I should stay on I"
+    );
+
+    // Arrow Right: I has nothing to the right
+    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Right), Some(setup.root));
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(setup.ids[8]),
+        "Right from I should stay on I"
+    );
+}
+
+// Test 13: Directional keys stay within scope
+#[test]
+fn test_directional_keys_stay_within_scope() {
+    let setup = setup_scope_test();
+    let mut tree = setup.tree;
+    let mut router = EventRouter::new();
+
+    // Push scope
+    router.push_focus_scope(setup.scope_node);
+
+    // Click on scope_a
+    let click_scope_a = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(10.0, 110.0),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, click_scope_a, Some(setup.root));
+    assert_eq!(router.focus_manager.focused(), Some(setup.id_scope_a));
+
+    // Arrow Up: Should not move to global widgets
+    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Up), Some(setup.root));
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(setup.id_scope_a),
+        "Up should not escape scope to global widgets"
+    );
+
+    // Arrow Right: Should move to scope_b (within scope)
+    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Right), Some(setup.root));
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(setup.id_scope_b),
+        "Right should move to scope_b within scope"
+    );
+
+    // Arrow Left: Should move back to scope_a
+    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Left), Some(setup.root));
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(setup.id_scope_a),
+        "Left should move back to scope_a"
+    );
+}
+
+// ============================================================================
+// RFC-HAL-038 Stage 5: ESC Focus Reset Tests
+// ============================================================================
+
+// Test 14: ESC pops focus scope
+#[test]
+fn test_esc_pops_focus_scope() {
+    let setup = setup_scope_test();
+    let mut tree = setup.tree;
+    let mut router = EventRouter::new();
+
+    // Push scope and focus scope_a
+    router.push_focus_scope(setup.scope_node);
+
+    let click_scope_a = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(10.0, 110.0),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, click_scope_a, Some(setup.root));
+    assert_eq!(router.focus_manager.focused(), Some(setup.id_scope_a));
+    assert!(router.focus_manager.active_scope().is_some());
+
+    // ESC should pop the scope
+    router.route_input_event(&mut tree, esc_key_event(), Some(setup.root));
+
+    assert_eq!(
+        router.focus_manager.active_scope(),
+        None,
+        "ESC should pop the focus scope"
+    );
+    assert_eq!(
+        router.focus_manager.focused(),
+        None,
+        "Focus should be cleared when scope is popped"
+    );
+}
+
+// Test 15: ESC pops only top scope in nested scopes
+#[test]
+fn test_esc_pops_only_top_scope() {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut tree = WidgetTree::new();
+
+    let root = tree.create_root(Box::new(ContainerWidget::new()), None, 0);
+    tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 400.0));
+
+    // Outer scope
+    let outer_scope = tree.add_child(root, Box::new(ScopeWidget::new()), None, 0);
+    tree.set_rect(outer_scope, RectF::new(0.0, 100.0, 200.0, 200.0));
+
+    // Inner scope (nested inside outer)
+    let inner_scope = tree.add_child(outer_scope, Box::new(ScopeWidget::new()), None, 0);
+    tree.set_rect(inner_scope, RectF::new(10.0, 10.0, 150.0, 150.0));
+
+    // Focusable inside inner scope
+    let inner_child = tree.add_child(
+        inner_scope,
+        Box::new(FocusableWidget::new("inner", events.clone())),
+        None,
+        0,
+    );
+    tree.set_rect(inner_child, RectF::new(10.0, 10.0, 50.0, 50.0));
+
+    compute_absolute_positions(&mut tree, root, Point::zero());
+    compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    tree.compute_viewports(root);
+
+    let mut router = EventRouter::new();
+
+    // Push both scopes
+    router.push_focus_scope(outer_scope);
+    router.push_focus_scope(inner_scope);
+    assert_eq!(router.focus_manager.scope_depth(), 2);
+    assert_eq!(router.focus_manager.active_scope(), Some(inner_scope));
+
+    // First ESC pops inner scope
+    router.route_input_event(&mut tree, esc_key_event(), Some(root));
+    assert_eq!(router.focus_manager.scope_depth(), 1);
+    assert_eq!(
+        router.focus_manager.active_scope(),
+        Some(outer_scope),
+        "First ESC should leave outer scope active"
+    );
+
+    // Second ESC pops outer scope
+    router.route_input_event(&mut tree, esc_key_event(), Some(root));
+    assert_eq!(router.focus_manager.scope_depth(), 0);
+    assert_eq!(
+        router.focus_manager.active_scope(),
+        None,
+        "Second ESC should clear all scopes"
+    );
+}
+
+// Test 16: ESC clears focus when no scope is active
+#[test]
+fn test_esc_clears_focus_when_no_scope() {
+    let setup = setup_scope_test();
+    let mut tree = setup.tree;
+    let mut router = EventRouter::new();
+
+    // Focus global_a (no scope active)
+    let click_global = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(50.0, 25.0),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, click_global, Some(setup.root));
+    assert_eq!(router.focus_manager.focused(), Some(setup.id_global_a));
+    assert!(router.focus_manager.active_scope().is_none());
+
+    // ESC should clear focus
+    router.route_input_event(&mut tree, esc_key_event(), Some(setup.root));
+
+    assert_eq!(
+        router.focus_manager.focused(),
+        None,
+        "ESC should clear focus when no scope is active"
+    );
+}
+
+// Test 17: ESC does nothing when no focus and no scope
+#[test]
+fn test_esc_does_nothing_when_no_focus_or_scope() {
+    let setup = setup_scope_test();
+    let mut tree = setup.tree;
+    let mut router = EventRouter::new();
+
+    // No focus, no scope
+    assert!(router.focus_manager.focused().is_none());
+    assert!(router.focus_manager.active_scope().is_none());
+
+    // ESC should do nothing (not panic, return false internally)
+    router.route_input_event(&mut tree, esc_key_event(), Some(setup.root));
+
+    // Still no focus, no scope
+    assert!(router.focus_manager.focused().is_none());
+    assert!(router.focus_manager.active_scope().is_none());
+}

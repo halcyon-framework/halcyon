@@ -9,6 +9,19 @@ use crate::core::event::{
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
 
+// ============================================================================
+// RFC-HAL-038 Stage 5: Directional Navigation
+// ============================================================================
+
+/// Direction for arrow-key focus navigation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Direction {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
 /// Event router - coordinates event dispatch through the widget tree
 /// RFC-HAL-033 Phase 2: Click tracking removed - handled by InputFusion
 pub struct EventRouter {
@@ -597,6 +610,174 @@ impl EventRouter {
             scope_nodes.len()
         );
     }
+
+    // ========================================================================
+    // RFC-HAL-038 Stage 5: ESC Focus Reset
+    // ========================================================================
+
+    /// RFC-HAL-038 Stage 5: Handle ESC key press.
+    ///
+    /// Behavior:
+    /// 1. If a focus scope is active (modal/dialog): pop the scope
+    /// 2. Else if a widget is focused: clear focus
+    /// 3. Else: return false (ESC unhandled)
+    ///
+    /// Returns true if ESC was handled.
+    pub fn handle_escape(&mut self, tree: &mut WidgetTree) -> bool {
+        // If a scope is active, pop it
+        if self.focus_manager.active_scope().is_some() {
+            self.pop_focus_scope(tree);
+            tracing::debug!("RFC-HAL-038 Stage 5: ESC popped focus scope");
+            return true;
+        }
+
+        // If a widget is focused, clear focus
+        if self.focus_manager.focused().is_some() {
+            self.clear_focus(tree);
+            tracing::debug!("RFC-HAL-038 Stage 5: ESC cleared focus");
+            return true;
+        }
+
+        // Nothing to do
+        false
+    }
+
+    // ========================================================================
+    // RFC-HAL-038 Stage 5: Directional Navigation
+    // ========================================================================
+
+    /// RFC-HAL-038 Stage 5: Navigate focus directionally using arrow keys.
+    ///
+    /// Algorithm:
+    /// 1. Get effective scope root (active scope or global root)
+    /// 2. Rebuild focus chain within scope
+    /// 3. Get current focused widget's geometry
+    /// 4. Filter candidates in the specified direction
+    /// 5. Rank by: perpendicular offset (primary), travel distance (secondary), DFS order (tiebreaker)
+    /// 6. Focus the closest candidate
+    ///
+    /// Returns true if navigation occurred.
+    pub fn navigate_directional(
+        &mut self,
+        tree: &mut WidgetTree,
+        root: crate::core::widget_tree::NodeId,
+        direction: Direction,
+    ) -> bool {
+        // Rebuild focus chain (respects active scope)
+        self.focus_manager.rebuild_focus_chain(tree, root);
+
+        // Get current focused widget
+        let Some(focused_id) = self.focus_manager.focused() else {
+            // No focus, cannot navigate
+            return false;
+        };
+
+        // Get focused widget's absolute rect
+        let Some(focused_node_id) = tree.find_node_by_widget_id(focused_id) else {
+            return false;
+        };
+        let focused_rect = tree
+            .node(focused_node_id)
+            .map(|n| n.absolute_paint_rect)
+            .unwrap_or_default();
+
+        // Center of focused widget
+        let focused_center_x = focused_rect.x + focused_rect.width / 2.0;
+        let focused_center_y = focused_rect.y + focused_rect.height / 2.0;
+
+        // Collect candidates with their geometry and DFS index
+        let mut candidates: Vec<(TreeWidgetId, f32, f32, usize)> = Vec::new();
+
+        for (dfs_index, &candidate_id) in self.focus_manager.focus_chain().iter().enumerate() {
+            // Skip current focused widget
+            if candidate_id == focused_id {
+                continue;
+            }
+
+            // Get candidate geometry
+            let Some(node_id) = tree.find_node_by_widget_id(candidate_id) else {
+                continue;
+            };
+            let rect = tree
+                .node(node_id)
+                .map(|n| n.absolute_paint_rect)
+                .unwrap_or_default();
+
+            let center_x = rect.x + rect.width / 2.0;
+            let center_y = rect.y + rect.height / 2.0;
+
+            // Direction filter
+            let in_direction = match direction {
+                Direction::Up => center_y < focused_center_y,
+                Direction::Down => center_y > focused_center_y,
+                Direction::Left => center_x < focused_center_x,
+                Direction::Right => center_x > focused_center_x,
+            };
+
+            if in_direction {
+                candidates.push((candidate_id, center_x, center_y, dfs_index));
+            }
+        }
+
+        if candidates.is_empty() {
+            return false;
+        }
+
+        // Sort candidates by:
+        // 1. Perpendicular axis offset (minimize)
+        // 2. Travel axis distance (minimize)
+        // 3. DFS index (tiebreaker)
+        candidates.sort_by(|a, b| {
+            let (_, ax, ay, a_idx) = *a;
+            let (_, bx, by, b_idx) = *b;
+
+            match direction {
+                Direction::Up | Direction::Down => {
+                    // Perpendicular = x offset
+                    let perp_a = (ax - focused_center_x).abs();
+                    let perp_b = (bx - focused_center_x).abs();
+                    if (perp_a - perp_b).abs() > 0.01 {
+                        return perp_a.partial_cmp(&perp_b).unwrap();
+                    }
+                    // Travel = y distance
+                    let travel_a = (ay - focused_center_y).abs();
+                    let travel_b = (by - focused_center_y).abs();
+                    if (travel_a - travel_b).abs() > 0.01 {
+                        return travel_a.partial_cmp(&travel_b).unwrap();
+                    }
+                }
+                Direction::Left | Direction::Right => {
+                    // Perpendicular = y offset
+                    let perp_a = (ay - focused_center_y).abs();
+                    let perp_b = (by - focused_center_y).abs();
+                    if (perp_a - perp_b).abs() > 0.01 {
+                        return perp_a.partial_cmp(&perp_b).unwrap();
+                    }
+                    // Travel = x distance
+                    let travel_a = (ax - focused_center_x).abs();
+                    let travel_b = (bx - focused_center_x).abs();
+                    if (travel_a - travel_b).abs() > 0.01 {
+                        return travel_a.partial_cmp(&travel_b).unwrap();
+                    }
+                }
+            }
+            // DFS order tiebreaker
+            a_idx.cmp(&b_idx)
+        });
+
+        // Focus the best candidate
+        let (target_id, _, _, _) = candidates[0];
+        self.request_focus_for_widget(tree, target_id);
+
+        tracing::debug!(
+            "RFC-HAL-038 Stage 5: Directional {:?} from {:?} to {:?}",
+            direction,
+            focused_id.0,
+            target_id.0
+        );
+
+        true
+    }
 }
 
 // ============================================================================
@@ -728,6 +909,14 @@ impl EventRouter {
                 repeat,
                 ..
             } => {
+                // RFC-HAL-038 Stage 5: Intercept ESC for focus reset (before Tab/Arrow)
+                if key_code == KeyCode::Escape {
+                    if self.handle_escape(tree) {
+                        return;
+                    }
+                    // ESC unhandled, fall through to normal routing
+                }
+
                 // RFC-HAL-038 Stage 2: Intercept Tab for focus navigation
                 if key_code == KeyCode::Tab {
                     if let Some(root_id) = root {
@@ -737,6 +926,23 @@ impl EventRouter {
                         return;
                     }
                     // No root provided, fall through to normal routing
+                }
+
+                // RFC-HAL-038 Stage 5: Intercept arrow keys for directional navigation
+                let arrow_direction = match key_code {
+                    KeyCode::Up => Some(Direction::Up),
+                    KeyCode::Down => Some(Direction::Down),
+                    KeyCode::Left => Some(Direction::Left),
+                    KeyCode::Right => Some(Direction::Right),
+                    _ => None,
+                };
+                if let Some(dir) = arrow_direction {
+                    if let Some(root_id) = root {
+                        if self.navigate_directional(tree, root_id, dir) {
+                            return;
+                        }
+                    }
+                    // No root or no navigation target, fall through to normal routing
                 }
 
                 let key_event = KeyEvent {

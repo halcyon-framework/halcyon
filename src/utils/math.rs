@@ -47,7 +47,7 @@ impl Size {
 
 /// Rectangle in logical pixel space (floating-point coordinates)
 /// Origin: top-left corner
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct RectF {
     pub x: f32,
     pub y: f32,
