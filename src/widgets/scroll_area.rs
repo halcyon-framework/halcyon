@@ -409,13 +409,13 @@ impl ScrollArea {
             let thumb_hit = geom.thumb.contains(Point::new(viewport_x, viewport_y));
             let hit_area_contains = hit_rect.contains(Point::new(viewport_x, viewport_y));
 
-            if thumb_hit {
-                // RFC-HAL-086 Stage 10: Capture track geometry in global coords
-                // Use canonical widget rect, NOT pointer-derived origin
-                let track_top = global_rect.y + geom.track.y;
-                let track_bottom = track_top + geom.track.height;
-                let thumb_len = geom.thumb.height;
+            // RFC-HAL-086 Stage 10: Capture track geometry in global coords
+            // Use canonical widget rect, NOT pointer-derived origin
+            let track_top = global_rect.y + geom.track.y;
+            let track_bottom = track_top + geom.track.height;
+            let thumb_len = geom.thumb.height;
 
+            if thumb_hit {
                 self.scrollbar_v.begin_drag(
                     global_y,
                     scroll_y,
@@ -430,10 +430,26 @@ impl ScrollArea {
                 }
                 return true;
             } else if hit_area_contains {
-                // Click in track area (not on thumb) - jump to position
+                // Click in track area (not on thumb) - jump to position AND start drag
+                // Standard UX: gutter click jumps thumb to click position, then drag begins
                 let click_ratio = (viewport_y - geom.track.y) / geom.track.height;
                 let new_scroll = click_ratio * max_y;
                 self.scroll.set_target_offset((scroll_x, new_scroll));
+
+                // Begin drag session with the NEW scroll position
+                // This ensures no jump on first mouse move
+                self.scrollbar_v.begin_drag(
+                    global_y,
+                    new_scroll, // Use new scroll position, not old
+                    track_top,
+                    track_bottom,
+                    thumb_len,
+                    max_y,
+                );
+                self.scroll.begin_drag();
+                if let Some(button) = pe.button {
+                    cx.capture_pointer(button);
+                }
                 return true;
             }
         }
@@ -454,13 +470,13 @@ impl ScrollArea {
             let thumb_hit = geom.thumb.contains(Point::new(viewport_x, viewport_y));
             let hit_area_contains = hit_rect.contains(Point::new(viewport_x, viewport_y));
 
-            if thumb_hit {
-                // RFC-HAL-086 Stage 10: Capture track geometry in global coords
-                // Use canonical widget rect, NOT pointer-derived origin
-                let track_left = global_rect.x + geom.track.x;
-                let track_right = track_left + geom.track.width;
-                let thumb_len = geom.thumb.width;
+            // RFC-HAL-086 Stage 10: Capture track geometry in global coords
+            // Use canonical widget rect, NOT pointer-derived origin
+            let track_left = global_rect.x + geom.track.x;
+            let track_right = track_left + geom.track.width;
+            let thumb_len = geom.thumb.width;
 
+            if thumb_hit {
                 self.scrollbar_h.begin_drag(
                     global_x,
                     scroll_x,
@@ -475,10 +491,26 @@ impl ScrollArea {
                 }
                 return true;
             } else if hit_area_contains {
-                // Click in track area (not on thumb) - jump to position
+                // Click in track area (not on thumb) - jump to position AND start drag
+                // Standard UX: gutter click jumps thumb to click position, then drag begins
                 let click_ratio = (viewport_x - geom.track.x) / geom.track.width;
                 let new_scroll = click_ratio * max_x;
                 self.scroll.set_target_offset((new_scroll, scroll_y));
+
+                // Begin drag session with the NEW scroll position
+                // This ensures no jump on first mouse move
+                self.scrollbar_h.begin_drag(
+                    global_x,
+                    new_scroll, // Use new scroll position, not old
+                    track_left,
+                    track_right,
+                    thumb_len,
+                    max_x,
+                );
+                self.scroll.begin_drag();
+                if let Some(button) = pe.button {
+                    cx.capture_pointer(button);
+                }
                 return true;
             }
         }
