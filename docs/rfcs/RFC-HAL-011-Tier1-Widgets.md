@@ -1,466 +1,460 @@
-**RFC-HAL-011: Halcyon — Tier-1 Built-In Widgets (Container, Row/Column, Panel, Label, Button, Spacer, Divider, ScrollArea)**
-**Author:** Daedalus
-**Date:** 2025-11-17
-**Status:** Draft
-**Scope:** First standard widgets that every Halcyon app—including Babylon—will rely on.
-**Purpose:** Define exact behavior, API, layout rules, event model, and painting semantics for the minimal widget set that forms the backbone of all UI in Halcyon.
+# **RFC-HAL-011 — Tier-1 Widgets**
 
-This RFC assumes the machinery from:
+**RFC-HAL-011**
+**Tier-1 Widgets**
+**Author:** Halcyon Architect
+**Status:** Implemented
+**Version:** 2.0
 
-* RFC-HAL-003 (module layout)
-* RFC-HAL-008 (layout)
-* RFC-HAL-009 (event routing)
-* RFC-HAL-005 (scene graph 2.0)
-* RFC-HAL-007 (state model)
-* RFC-HAL-010 (widget composition/tree)
+**Depends On:**
 
----
-
-# 1. Why These Widgets
-
-These eight widgets form the **irreducible minimum** of a serious retained-mode UI toolkit:
-
-1. **Container** — generic wrapper with padding/background.
-2. **Row / Column** — flexbox-based linear layout.
-3. **Panel** — bordered, titled, or plain panel.
-4. **Label** — text.
-5. **Button** — clickable control.
-6. **Spacer** — flexible empty space.
-7. **Divider** — thin line.
-8. **ScrollArea** — scrolling container (vertical/horizontal).
-
-Everything else—menus, dropdowns, tables, trees, chart overlays—builds on top of these primitives.
+* RFC-HAL-000 Glossary & Naming
+* RFC-HAL-001 Core Architecture
+* RFC-HAL-005 Scene Graph
+* RFC-HAL-006 Text & Font System
+* RFC-HAL-007 State Model
+* RFC-HAL-008 Layout Engine
+* RFC-HAL-009 Event Routing & Hit-Testing
+* RFC-HAL-015 Caching & Diffing
+* RFC-HAL-018 App Framework
+* RFC-HAL-020 Action System
+* RFC-HAL-024 Coordinate Model
+* RFC-HAL-026 Layout Invalidation
+* RFC-HAL-033 Input Fusion Layer
+* RFC-HAL-036 Input Coalescing
+* RFC-HAL-038 Focus Model
+* RFC-HAL-040 GPU Resource Lifetime
+* RFC-HAL-041 Timing & Animation Clock
+* RFC-HAL-045 Triple-Buffer Scene Streaming
+* RFC-HAL-086 Scroll & Viewport System
+* RFC-HAL-087 Widget Identity Model
 
 ---
 
-# 2. Common Rules for All Tier-1 Widgets
+## Implementation Status
 
-### 2.1 Layout Rules
+**Fully implemented**
 
-All widgets must follow:
+The entire Tier-1 surface exists in the codebase:
 
-* **Constraints in → Size out**.
-* Respect min/max constraints.
-* Use `LayoutContext` for text metrics & theme.
+* FlexRow / FlexColumn
+* Container
+* Panel
+* Label
+* Button
+* Divider
+* ScrollArea
+* FixedSpacer
+* FlexSpacer
+* FlowGrid (Tier-2 wrapper on Flex)
 
-### 2.2 Event Rules
-
-* Default: ignore events unless explicitly interactive.
-* Button & ScrollArea handle pointer events.
-* Row/Column/Panel/Container do **not** intercept events (Bubble continues).
-
-### 2.3 Painting Rules
-
-* Use `SceneBuilder`.
-* Respect theme colors and border radii.
-* Must not allocate.
-* Must not rely on global state.
+Legacy Row / Column / Spacer have been removed from the codebase.
 
 ---
 
-# 3. Widget Specifications
+**Implements:**
+
+A minimal, complete UI widget set providing:
+
+1. Linear layout in both directions
+2. Box-model containers
+3. Panels (background, border, titles)
+4. Text labels
+5. Buttons with interaction states
+6. Dividers
+7. Scrollable viewports (full RFC-086 integration)
+8. Responsive grids (Flex-based, Tier-2)
+
+This RFC defines the canonical Tier-1 API and deprecates the pre-Flex Row/Column/Spacer widgets.
 
 ---
 
-# 3.1 **Container**
+## **1. Motivation**
 
-Generic wrapper for layout grouping & background.
+A retained-mode UI engine requires a minimal “first layer” of widgets:
 
-### Structure:
+* layout primitives
+* content primitives
+* interaction primitives
+* viewport primitives
 
-```rust
-pub struct Container {
-    pub child: NodeId,
-    pub padding: f32,
-    pub background: Option<Color>,
-    pub radius: f32,
-}
+Higher-level components (menus, trees, list views, inspectors, code editors) must all be buildable out of these.
+
+The old Tier-1 RFC was written **before Flex existed**, making it obsolete.
+The current engine uses **Flex as the sole layout model**.
+This RFC updates the Tier-1 specification to match the real system.
+
+---
+
+## **2. Goals**
+
+### **2.1 Primary Goals**
+
+* Define **canonical Tier-1 widget API** aligned with the real engine
+* Use **Flex** as the universal layout primitive
+* Standardize Container, Panel, Label, Button, Divider, ScrollArea
+* Remove ambiguity around Row / Column / Spacer
+* Integrate widget identity (RFC-087)
+* Integrate scroll system (RFC-086)
+
+### **2.2 Secondary Goals**
+
+* Ensure all Tier-1 widgets are **theme-driven**
+* Ensure pure layout widgets do not perform event logic
+* Ensure event handlers do not run timing or animations directly
+* Ensure all widgets behave predictably in diffing + caching
+
+---
+
+## **3. Architecture Overview**
+
+```
+  Widget (impl)
+        ↓
+  Layout Pass (Flex / Box Model)
+        ↓
+  Scene Graph (rects, text nodes, overlay layers)
+        ↓
+  Renderer (triple buffer)
+        ↓
+  GPU (wgpu pipelines)
 ```
 
-### Layout:
+All Tier-1 widgets participate in:
 
-1. Apply padding on all sides.
-2. Layout child with reduced constraints.
-3. Final size = child size + padding*2.
-
-### Paint:
-
-* If background exists, draw rounded rectangle with theme border if desired.
-* Call child’s paint.
-
-### Events:
-
-* Does not intercept events.
-* No capture.
+* layout pass
+* scene build
+* event routing
+* identity model
+* diffing + caching
+* scroll & viewport model if applicable
 
 ---
 
-# 3.2 **Row** (Horizontal Flex Layout)
+## **4. Tier-1 Widget Set**
 
-### Structure:
+The canonical set:
 
-```rust
-pub struct Row {
-    pub children: Vec<NodeId>,
-    pub spacing: f32,
-    pub align_vertical: AlignV,
-}
+1. **FlexRow / FlexColumn** — linear layout (wrap/no-wrap, grow/shrink/basis)
+2. **Container** — padding, background, border, radius
+3. **Panel** — decorated container (margin, padding, border, title)
+4. **Label** — static text
+5. **Button** — pointer-driven interaction widget
+6. **Divider** — horizontal/vertical rule
+7. **ScrollArea** — viewport + scrollbars (RFC-086)
+8. **FixedSpacer** — fixed-size spacing element
+9. **FlexSpacer** — flexible spacing element (expands with FlexParams)
+
+Tier-2:
+
+* **FlowGrid** — responsive grid wrapper on Flex
+
+Legacy Row / Column / Spacer have been **removed**. Use FlexRow/FlexColumn with FixedSpacer/FlexSpacer instead.
+
+---
+
+## **5. Layout Model**
+
+### **5.1 FlexRow / FlexColumn**
+
+Flex is the only layout engine in Tier-1.
+
+```
+axis: Horizontal / Vertical  
+grow / shrink / basis per child  
+spacing  
+padding  
+align_items  
+justify_content  
+wrap or no-wrap  
 ```
 
-### Layout Algorithm (flexbox-lite):
+Supports:
 
-1. Query each child’s **intrinsic width**:
+* single-line layouts
+* multi-line responsive layouts
+* shrink-to-fit
+* stretch alignment
+* main-axis distribution modes:
 
-    * layout children with `Constraints::loose`.
-2. Sum widths + spacing; clamp to constraints.
-3. Position children left→right.
-4. Align vertically based on `align_vertical`.
+    * Start / End / Center
+    * SpaceBetween
+    * SpaceAround
+    * SpaceEvenly
 
-### Paint:
+### **5.2 FlexParams**
 
-* Nothing of its own.
-* Children paint in z-order.
-
-### Events:
-
-* Transparent.
-
-### Notes:
-
-* No wrapping.
-* For full flexbox, RFC-HAL-008 extends this.
-
----
-
-# 3.3 **Column** (Vertical Flex Layout)
-
-Same as Row, but vertical:
-
-### Structure:
-
-```rust
-pub struct Column {
-    pub children: Vec<NodeId>,
-    pub spacing: f32,
-    pub align_horizontal: AlignH,
-}
+```
+grow: share of free space
+shrink: shrink weight
+basis: preferred main-size
 ```
 
-### Layout:
+### **5.3 Spacer Widgets**
 
-* Compute intrinsic heights.
-* Sum heights + spacing.
-* Align horizontally.
+Two dedicated spacer widgets replace the legacy `Spacer`:
 
----
-
-# 3.4 **Panel** (Framed / Bordered Container)
-
-### Structure:
-
+**FixedSpacer** — Fixed-size spacing:
 ```rust
-pub struct Panel {
-    pub child: NodeId,
-    pub margin: f32,
-    pub padding: f32,
-    pub border_color: Color,
-    pub border_width: f32,
-    pub radius: f32,
-    pub background: Color,
-}
+// Vertical spacer (100px) in a FlexColumn
+tree.add_child(column, Box::new(FixedSpacer::vertical(100.0)), None, 0);
+
+// Horizontal spacer (50px) in a FlexRow
+tree.add_child(row, Box::new(FixedSpacer::horizontal(50.0)), None, 0);
 ```
 
-### Layout:
-
-1. Apply margin (external to panel).
-2. Layout child with inner constraints (minus padding).
-3. Final size = child size + margin*2 + padding*2 + border_width*2.
-
-### Paint:
-
-* Draw background.
-* Draw border.
-* Paint child.
-
----
-
-# 3.5 **Label**
-
-### Structure:
-
+**FlexSpacer** — Flexible spacing (absorbs remaining space):
 ```rust
-pub struct Label {
-    pub text: String,
-    pub size: f32,
-    pub color: Color,
-}
+// Flexible spacer between two buttons
+let spacer = tree.add_child(row, Box::new(FlexSpacer::new()), None, 0);
+tree.set_flex(spacer, FlexParams::flexible(1.0));
 ```
 
-### Layout:
+Both widgets:
+* Have no children
+* Paint nothing
+* Are not hit-testable
+* Are simpler than the legacy `Spacer` widget
 
-1. Use `LayoutContext` text metrics → measure text.
-2. Size = text width/height.
+### **5.4 FlowGrid (Tier-2)**
 
-### Paint:
+A preset FlexRow with:
 
-* Single `builder.text(...)` at rect.x/y + baseline.
+* wrap enabled
+* children given `basis = min_item_width`
+* children `grow = 1.0, shrink = 1.0`
 
-### Events:
-
-* None.
+Used for responsive tile/grid layouts.
 
 ---
 
-# 3.6 **Button**
+## **6. Core Containers**
 
-Classic interactive control with hover/down states.
+### **6.1 Container**
 
-### Structure:
+Provides:
 
-```rust
-pub struct Button {
-    pub child: NodeId,      // usually a Label
-    pub padding: f32,
-    pub state: ButtonState,
-    pub on_click: Box<dyn Fn(&mut AppState)>,
-}
+* background
+* padding
+* border
+* radius
+* single child (or subtree node)
+* hit-test transparency unless styled otherwise
 
-pub enum ButtonState {
-    Normal,
-    Hovered,
-    Pressed,
-}
+Uses `shrink_constraints` for inner layout.
+
+### **6.2 Panel**
+
+Extends Container with:
+
+* margins
+* stronger border semantics
+* optional header/title region
+* boxed-panel visual patterns
+
+---
+
+## **7. Content Widgets**
+
+### **7.1 Label**
+
+Static text widget.
+
+* measured via text engine
+* shaped via HarfBuzz / native backends
+* painted through unified glyph pipeline
+* no event handling
+* hit-test transparent
+
+Supports:
+
+* color
+* font size
+* font face (via text engine)
+* optional max-width wrapping (via parent constraints / RFC-048)
+
+---
+
+## **8. Interactive Widgets**
+
+### **8.1 Button**
+
+Has:
+
+* child subtree
+* padding
+* hover / pressed states
+* pointer capture
+* FnMut() callback (later replaced by action system)
+
+State transitions:
+
+```
+Normal → Hovered → Pressed → (click)
 ```
 
-### Event Handling:
+Paint uses theme colors based on state.
 
-#### On PointerDown:
+Buttons do not:
 
-* If inside rect:
+* run timers
+* run animations directly
+* perform layout logic on events
 
-    * state = Pressed
-    * acquire pointer capture
-
-#### On PointerMove:
-
-* If capture is active:
-
-    * if pointer is still inside → Pressed
-    * else → Hovered or Normal depending on hit
-
-#### On PointerUp:
-
-* Release pointer capture
-* If pointer still inside:
-
-    * fire `on_click` callback
-
-### Layout:
-
-* Layout child with loose constraints.
-* Add padding around child.
-
-### Paint:
-
-* Draw different background based on state.
-* Border radius from theme.
-* Paint child.
+All visual changes happen through state and the theme.
 
 ---
 
-# 3.7 **Spacer**
+## **9. Decorative Widgets**
 
-Empty flexible element.
+### **9.1 Divider**
 
-### Structure:
+Horizontal or vertical rule:
 
-```rust
-pub struct Spacer {
-    pub min: f32,
-    pub max: f32,   // typically infinite
-}
-```
+* fixed thickness
+* max available size in the other axis
+* single rect push
 
-### Layout:
-
-* Return Size { width=min, height=min } for Row.
-* Parent Row/Column distributes extra space to Spacers.
-
-### Events:
-
-* None.
-
-### Paint:
-
-* None.
+No events.
 
 ---
 
-# 3.8 **Divider**
+## **10. Scroll Widgets**
 
-Thin line, horizontal or vertical.
+### **10.1 ScrollArea**
 
-### Structure:
+Tier-1 viewport with full RFC-086 integration.
 
-```rust
-pub struct Divider {
-    pub orientation: Orientation, // H or V
-    pub thickness: f32,
-    pub color: Color,
-}
-```
+Responsibilities:
 
-### Layout:
+* layout child with loose constraints
+* compute content size
+* maintain scroll offsets via ScrollContainer
+* translate child content
+* clip to viewport rect
+* paint scrollbars (overlay scene nodes)
+* pointer capture for scrollbar dragging
+* scroll wheel / drag / touch / trackpad input
 
-* For horizontal divider:
-
-    * height = thickness
-    * width = max constraint
-* For vertical divider:
-
-    * width = thickness
-    * height = max constraint
-
-### Paint:
-
-* Draw single rect.
+ScrollArea is the foundational scrolling primitive.
 
 ---
 
-# 3.9 **ScrollArea**
+## **11. Event Model**
 
-Critical for trading UI (order book, trade list, blotters).
+Tier-1 widgets follow:
 
-### Structure:
+* RFC-009 routing
+* RFC-033 fusion
+* RFC-036 coalescing
+* RFC-038 focus rules
+* RFC-087 widget identity
 
-```rust
-pub struct ScrollArea {
-    pub content: NodeId,
-    pub scroll_x: f32,
-    pub scroll_y: f32,
-    pub max_scroll_x: f32,
-    pub max_scroll_y: f32,
-    pub show_scrollbars: bool,
-}
-```
+Widgets receive fused, routed events that already account for:
 
-### Event Rules:
+* pointer capture
+* scroll deltas
+* hover states
+* focus direction
+* coordinate transforms
 
-#### PointerScroll
+### **11.1 Event Handler Restrictions**
 
-* Modify scroll_y or scroll_x based on event.
-* Clamp to [0, max_scroll_*].
+Event handlers **must not**:
 
-#### PointerDown
+* create timers
+* read wall-clock time
+* perform animations directly
+* trigger layout in loops
 
-* If clicking on scrollbar → pointer capture for dragging.
+They may request:
 
-#### PointerMove
+* layout invalidation
+* repaint invalidation
+* focus changes
+* pointer capture
 
-* If dragging scrollbar: update scroll offset.
-
-#### PointerUp
-
-* Release capture.
-
-### Layout:
-
-1. Determine available viewport (`constraints`).
-2. Layout content with **infinite** constraints (content decides).
-3. Compute `max_scroll_x/y = content_size - viewport_size`.
-4. Return viewport size.
-
-### Paint:
-
-* Apply clip (scene graph ClipNode).
-* Paint content offset by -scroll_x, -scroll_y.
-* Paint scrollbars (simple rectangles).
+Timing is handled by RFC-041.
 
 ---
 
-# 4. Widget Creation APIs (Builder Style)
+## **12. Theming**
 
-Halcyon uses **imperative retained-mode construction**, not JSX/react.
+All Tier-1 widgets use theme-provided:
 
-Examples:
+* background colors
+* border colors
+* text colors
+* button visual states
+* divider color
 
-```rust
-let label = Label::new("Submit");
-
-let btn = Button::new(|app| { app.submit_form() })
-    .child(label)
-    .padding(6.0);
-
-let col = Column::new()
-    .spacing(8.0)
-    .child(btn)
-    .child(Spacer::flex());
-```
-
-Later RFCs define a full builder infrastructure.
+No hard-coded colors.
 
 ---
 
-# 5. Integration with WidgetTree
+## **13. Implementation Plan**
 
-All widgets follow RFC-HAL-010 composition:
+### **Phase 1 — Flex Engine**
 
-* Row/Column have child NodeIds.
-* Container/Panel have one child.
-* ScrollArea has exactly one content child.
-* Dynamic additions handled by DynamicChildren (RFC-HAL-010) later in ListView/Table.
+* implement Flex (row/column)
+* implement wrap / no-wrap
+* implement grow / shrink / basis
+* implement alignment & justification
 
----
+### **Phase 2 — Containers**
 
-# 6. Rendering Guarantees
+* Container
+* Panel
 
-All widgets:
+### **Phase 3 — Content**
 
-* produce deterministic primitives,
-* rely on theme for color/radius/spacing,
-* never do GPU work directly,
-* never allocate during paint/layout,
-* never store references to theme (only idx or snapshot).
+* Label
 
----
+### **Phase 4 — Interaction**
 
-# 7. Trading-Specific Considerations
+* Button
+* event-driven state machine
 
-These widgets are intentionally minimal but sufficient:
+### **Phase 5 — Viewport**
 
-* **ScrollArea** handles huge lists → order book, trades.
-* **Row/Column** build layouts for blotters, chart panes.
-* **Button** handles capture correctly for precise interactions.
-* **Label** handles decimal fonts (price formatting).
-* **Panel** allows grouping of trading components.
-* **Container** used to align chart area with side ladders.
+* ScrollArea (RFC-086)
 
-These widgets form the base of every trading UI we’ll build.
+### **Phase 6 — Tier-2**
+
+* FlowGrid
 
 ---
 
-# 8. Implementation Checklist for Claude Code
+## **14. Implementation Notes**
 
-1. Create `widgets/` module.
-2. Implement:
+### **14.1 Legacy Cleanup**
 
-    * container.rs
-    * row.rs
-    * column.rs
-    * panel.rs
-    * label.rs
-    * button.rs
-    * spacer.rs
-    * divider.rs
-    * scroll_area.rs
-3. Follow WidgetTree composition rules.
-4. Follow layout rules exactly.
-5. Use theme colors and radii.
-6. No allocations during layout/paint.
-7. Add basic tests for:
+Row / Column / Spacer have been **deleted** from the codebase:
 
-    * Row spacing
-    * Column alignment
-    * Button state transitions
-    * ScrollArea scroll bounds
-    * Nested layouts
+* Row → FlexRow (Flex::row())
+* Column → FlexColumn (Flex::column())
+* Spacer::fixed(N) → FixedSpacer::vertical(N) or FixedSpacer::horizontal(N)
+* Spacer::flex() → FlexSpacer::new() with tree.set_flex(node, FlexParams::flexible(1.0))
+
+All examples and tests have been migrated to use Flex-based layouts with proper spacer widgets.
+
+### **14.2 Performance**
+
+* Flex is O(n)
+* Container/Panel negligible
+* Button negligible
+* ScrollArea cost dominated by overscroll/scrollbar logic
+* Label cost dominated by shaping (cached)
+
+### **14.3 Future Work**
+
+Tier-2 and Tier-3 components:
+
+* ListView
+* TreeView
+* Menu / Toolbar
+* TextField (multi-RFC system)
+* Splitters / Tabs
+* Windows / Layers
+
+These depend on the Tier-1 foundation.

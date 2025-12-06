@@ -124,6 +124,13 @@ fn cross_max(constraints: &Constraints, axis: Axis) -> f32 {
     }
 }
 
+fn cross_min(constraints: &Constraints, axis: Axis) -> f32 {
+    match axis {
+        Axis::Horizontal => constraints.min_height,
+        Axis::Vertical => constraints.min_width,
+    }
+}
+
 fn size_from_axes(main: f32, cross: f32, axis: Axis) -> Size {
     match axis {
         Axis::Horizontal => Size::new(main, cross),
@@ -160,11 +167,19 @@ impl Flex {
         let cross_max_space = cross_max(&content_constraints, self.axis);
 
         // Measure pass - get base sizes for each child
+        // Use loose constraints so children report their natural size
+        // (needed for flex distribution and alignment to work properly)
+        let measure_constraints = Constraints::new(
+            0.0,
+            content_constraints.max_width,
+            0.0,
+            content_constraints.max_height,
+        );
         let mut items: Vec<FlexItem> = Vec::with_capacity(children.len());
 
         for &child_id in children {
             let flex = cx.tree.get_flex(child_id);
-            let measured_size = cx.layout_child(child_id, content_constraints);
+            let measured_size = cx.layout_child(child_id, measure_constraints);
 
             let measured_main = main_size(measured_size, self.axis);
             let measured_cross = cross_size(measured_size, self.axis);
@@ -225,9 +240,10 @@ impl Flex {
         let total_final_main: f32 =
             items.iter().map(|it| it.final_main).sum::<f32>() + total_spacing;
 
-        // Cross axis sizing
+        // Cross axis sizing - respect min constraint for tight layouts
         let max_child_cross = items.iter().map(|it| it.cross).fold(0.0, f32::max);
-        let cross_size_final = max_child_cross.min(cross_max_space);
+        let cross_min_space = cross_min(&content_constraints, self.axis);
+        let cross_size_final = max_child_cross.max(cross_min_space).min(cross_max_space);
 
         // Main axis positioning based on justification
         let space_left = (main_max_space - total_final_main).max(0.0);
@@ -342,11 +358,19 @@ impl Flex {
         let cross_max_space = cross_max(&content_constraints, self.axis);
 
         // ---------- 1) MEASURE ALL CHILDREN ----------
+        // Use loose constraints so children report their natural size
+        // (needed for flex distribution and alignment to work properly)
+        let measure_constraints = Constraints::new(
+            0.0,
+            content_constraints.max_width,
+            0.0,
+            content_constraints.max_height,
+        );
         let mut measured_items: Vec<FlexItem> = Vec::with_capacity(children.len());
 
         for &child_id in children {
             let flex = cx.tree.get_flex(child_id);
-            let measured_size = cx.layout_child(child_id, content_constraints);
+            let measured_size = cx.layout_child(child_id, measure_constraints);
 
             let measured_main = main_size(measured_size, self.axis);
             let measured_cross = cross_size(measured_size, self.axis);

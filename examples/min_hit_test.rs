@@ -1,6 +1,6 @@
 // Minimal deterministic test for coordinate propagation
-// Tests: Column → Container (padding=20) → Row → Button → Label
-// Container positioned at y=100 in Column
+// Tests: FlexColumn → Container (padding=20) → FlexRow → Button → Label
+// Container positioned at y=100 in FlexColumn via fixed-height spacer
 // No GUI - pure layout/paint/hit-test verification
 
 use halcyon::prelude::*;
@@ -15,7 +15,7 @@ fn main() {
     println!("EXTENDED HIT-TEST COORDINATE VERIFICATION");
     println!("========================================\n");
 
-    // Build extended tree: Column → [Spacer, Container(padding=20) → Row → Button → Label]
+    // Build extended tree: FlexColumn → [Spacer(Container), Container(padding=20) → FlexRow → Button → Label]
     let mut tree = build_extended_tree();
     let root = tree.root.unwrap();
 
@@ -78,15 +78,15 @@ fn main() {
 
     println!("--- EXPECTED RESULTS ---\n");
     println!("Layout relative positions:");
-    println!("  Root Column: (0, 0)");
-    println!("  First child (Spacer): (0, 0) with height 100");
-    println!("  Container: (0, 100) - positioned by Column after 100px spacer");
-    println!("  Row (inside Container): (20, 20) - offset by Container padding");
-    println!("  Button (inside Row): (0, 0) - relative to Row");
+    println!("  Root FlexColumn: (0, 0)");
+    println!("  First child (fixed-height Container): (0, 0) with height 100");
+    println!("  Container: (0, 100) - positioned by FlexColumn after 100px spacer");
+    println!("  FlexRow (inside Container): (20, 20) - offset by Container padding");
+    println!("  Button (inside FlexRow): (0, 0) - relative to FlexRow");
     println!();
     println!("Paint absolute positions:");
     println!("  Container: (0, 100)");
-    println!("  Row: (0+20, 100+20) = (20, 120)");
+    println!("  FlexRow: (0+20, 100+20) = (20, 120)");
     println!("  Button: (20+0, 120+0) = (20, 120)");
     println!();
     println!("Hit-test expectations:");
@@ -101,27 +101,20 @@ fn main() {
 fn build_extended_tree() -> WidgetTree {
     let mut tree = WidgetTree::new();
 
-    // Create root Column placeholder
-    let root = tree.create_root(Box::new(Label::new("placeholder")), None, 0);
+    // Create root FlexColumn (RFC-HAL-011 v2.0)
+    let root = tree.create_root(Box::new(Flex::column().with_spacing(0.0)), None, 0);
 
-    // Create first spacer (will position at y=0, height=100)
-    let spacer1 = tree.add_child(root, Box::new(Spacer::fixed(100.0)), None, 0);
+    // Fixed vertical spacer (100px) - RFC-HAL-011 v2.0 FixedSpacer
+    tree.add_child(root, Box::new(FixedSpacer::vertical(100.0)), None, 0);
 
-    // Create Container with padding=20
-    let container = tree.add_child(root, Box::new(Container::new(NodeId(0), 20.0)), None, 0);
+    // Create Container with padding=20 (child will be the row)
+    let container = tree.add_child(root, Box::new(Label::new("placeholder")), None, 0);
 
-    // Create Row inside Container
-    let row = tree.add_child(
-        container,
-        Box::new(Row::new(vec![]).with_spacing(10.0)),
-        None,
-        0,
-    );
+    // Create FlexRow inside Container (RFC-HAL-011 v2.0)
+    let row = tree.add_child(container, Box::new(Flex::row().with_spacing(10.0)), None, 0);
 
-    // Create Button container (will be replaced)
-    let button_container = tree.add_child(row, Box::new(Container::new(NodeId(0), 0.0)), None, 0);
-
-    // Create Label inside Button
+    // Create Button with Label child
+    let button_container = tree.add_child(row, Box::new(Label::new("placeholder")), None, 0);
     let button_label = tree.add_child(button_container, Box::new(Label::new("Click Me")), None, 0);
 
     // Replace button_container with actual Button
@@ -130,16 +123,6 @@ fn build_extended_tree() -> WidgetTree {
     tree.restore_widget(
         button_container,
         Box::new(Button::new(button_label).with_padding(8.0)),
-        RectF::zero(),
-    );
-    let button = button_container;
-
-    // Update Row to reference Button
-    let (row_widget, _, _) = tree.take_widget(row).unwrap();
-    drop(row_widget);
-    tree.restore_widget(
-        row,
-        Box::new(Row::new(vec![button]).with_spacing(10.0)),
         RectF::zero(),
     );
 
@@ -152,17 +135,8 @@ fn build_extended_tree() -> WidgetTree {
         RectF::zero(),
     );
 
-    // Create second spacer below container
-    let spacer2 = tree.add_child(root, Box::new(Spacer::fixed(50.0)), None, 0);
-
-    // Replace root with actual Column containing: spacer1, container, spacer2
-    let (placeholder, _, _) = tree.take_widget(root).unwrap();
-    drop(placeholder);
-    tree.restore_widget(
-        root,
-        Box::new(Column::new(vec![spacer1, container, spacer2]).with_spacing(0.0)),
-        RectF::zero(),
-    );
+    // Fixed vertical spacer (50px) - RFC-HAL-011 v2.0 FixedSpacer
+    tree.add_child(root, Box::new(FixedSpacer::vertical(50.0)), None, 0);
 
     tree
 }

@@ -21,17 +21,17 @@ pub mod prelude {
     pub use crate::renderer::wgpu_renderer::*;
     pub use crate::utils::id::*;
     pub use crate::utils::math::*;
+    // RFC-HAL-011 v2.0: Tier-1 Widgets
     pub use crate::widgets::button::*;
-    pub use crate::widgets::column::*;
     pub use crate::widgets::container::*;
     pub use crate::widgets::divider::*;
+    pub use crate::widgets::fixed_spacer::*;
     pub use crate::widgets::flex::*;
+    pub use crate::widgets::flex_spacer::*;
     pub use crate::widgets::flow_grid::*;
     pub use crate::widgets::label::*;
     pub use crate::widgets::legend::*;
     pub use crate::widgets::panel::*;
-    pub use crate::widgets::row::*;
     pub use crate::widgets::scroll_area::*;
-    pub use crate::widgets::spacer::*;
     pub use crate::widgets::text_block::*;
 }

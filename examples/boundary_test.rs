@@ -57,7 +57,7 @@ fn main() {
         let button_abs_x = row_abs_x + button.rect.x;
         let button_abs_y = row_abs_y + button.rect.y;
 
-        println!("Column (root):");
+        println!("FlexColumn (root):");
         println!(
             "  Relative rect: ({:.1}, {:.1}, {:.1}x{:.1})",
             column.rect.x, column.rect.y, column.rect.width, column.rect.height
@@ -68,7 +68,7 @@ fn main() {
         );
         println!();
 
-        println!("Row:");
+        println!("FlexRow:");
         println!(
             "  Relative rect: ({:.1}, {:.1}, {:.1}x{:.1})",
             row.rect.x, row.rect.y, row.rect.width, row.rect.height
@@ -196,25 +196,23 @@ fn main() {
 fn build_showcase_structure() -> (WidgetTree, ShowcaseNodes) {
     let mut tree = WidgetTree::new();
 
-    let root = tree.create_root(Box::new(Label::new("placeholder")), None, 0);
+    // RFC-HAL-011 v2.0: Use Flex::column() instead of Column
+    let root = tree.create_root(Box::new(Flex::column().with_spacing(20.0)), None, 0);
 
-    let title = tree.add_child(
+    let _title = tree.add_child(
         root,
         Box::new(Label::new("Tier-1 Showcase").with_size(28.0)),
         None,
         0,
     );
 
-    let div1 = tree.add_child(root, Box::new(Divider::horizontal(1.0)), None, 0);
+    let _div1 = tree.add_child(root, Box::new(Divider::horizontal(1.0)), None, 0);
 
-    let button_row = tree.add_child(root, Box::new(Row::new(vec![]).with_spacing(10.0)), None, 0);
+    // RFC-HAL-011 v2.0: Use Flex::row() instead of Row
+    let button_row = tree.add_child(root, Box::new(Flex::row().with_spacing(10.0)), None, 0);
 
-    let btn1_container = tree.add_child(
-        button_row,
-        Box::new(Container::new(NodeId(0), 0.0)),
-        None,
-        0,
-    );
+    // Button 1: Create placeholder, add label child, then replace with Button
+    let btn1_container = tree.add_child(button_row, Box::new(Label::new("placeholder")), None, 0);
     let btn1_label = tree.add_child(btn1_container, Box::new(Label::new("Click Me")), None, 0);
 
     let (temp, _, _) = tree.take_widget(btn1_container).unwrap();
@@ -226,14 +224,12 @@ fn build_showcase_structure() -> (WidgetTree, ShowcaseNodes) {
     );
     let btn1 = btn1_container;
 
-    let spacer = tree.add_child(button_row, Box::new(Spacer::flex()), None, 0);
+    // RFC-HAL-011 v2.0: FlexSpacer with flex grow
+    let spacer = tree.add_child(button_row, Box::new(FlexSpacer::new()), None, 0);
+    tree.set_flex(spacer, FlexParams::flexible(1.0));
 
-    let btn2_container = tree.add_child(
-        button_row,
-        Box::new(Container::new(NodeId(0), 0.0)),
-        None,
-        0,
-    );
+    // Button 2: Create placeholder, add label child, then replace with Button
+    let btn2_container = tree.add_child(button_row, Box::new(Label::new("placeholder")), None, 0);
     let btn2_label = tree.add_child(btn2_container, Box::new(Label::new("Another")), None, 0);
 
     let (temp, _, _) = tree.take_widget(btn2_container).unwrap();
@@ -243,24 +239,12 @@ fn build_showcase_structure() -> (WidgetTree, ShowcaseNodes) {
         Box::new(Button::new(btn2_label).with_padding(8.0)),
         RectF::zero(),
     );
-    let btn2 = btn2_container;
+    let _btn2 = btn2_container;
 
-    let (temp, _, _) = tree.take_widget(button_row).unwrap();
-    drop(temp);
-    tree.restore_widget(
-        button_row,
-        Box::new(Row::new(vec![btn1, spacer, btn2]).with_spacing(10.0)),
-        RectF::zero(),
-    );
+    let _div2 = tree.add_child(root, Box::new(Divider::horizontal(1.0)), None, 0);
 
-    let div2 = tree.add_child(root, Box::new(Divider::horizontal(1.0)), None, 0);
-
-    let panel = tree.add_child(
-        root,
-        Box::new(Panel::new(NodeId(0)).with_padding(20.0)),
-        None,
-        0,
-    );
+    // Panel: Create placeholder, add label child, then replace with Panel
+    let panel = tree.add_child(root, Box::new(Label::new("placeholder")), None, 0);
     let panel_label = tree.add_child(panel, Box::new(Label::new("Inside Panel")), None, 0);
 
     let (temp, _, _) = tree.take_widget(panel).unwrap();
@@ -268,14 +252,6 @@ fn build_showcase_structure() -> (WidgetTree, ShowcaseNodes) {
     tree.restore_widget(
         panel,
         Box::new(Panel::new(panel_label).with_padding(20.0)),
-        RectF::zero(),
-    );
-
-    let (temp, _, _) = tree.take_widget(root).unwrap();
-    drop(temp);
-    tree.restore_widget(
-        root,
-        Box::new(Column::new(vec![title, div1, button_row, div2, panel]).with_spacing(20.0)),
         RectF::zero(),
     );
 
