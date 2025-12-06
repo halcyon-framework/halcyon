@@ -312,7 +312,7 @@ After RFC-088 implementation:
 | Stage 1 | OverflowMode enum + viewport storage on WidgetNode | ✅ IMPLEMENTED |
 | Stage 2 | Viewport propagation & ancestor clipping | ✅ IMPLEMENTED |
 | Stage 3 | Hit-testing (rect-based; scroll-aware) | ✅ IMPLEMENTED |
-| Stage 4 | Scroll-aware viewport model (formerly Stage 5) | ⏳ PENDING |
+| Stage 4 | Scroll-aware viewport model (formerly Stage 5) | ✅ IMPLEMENTED |
 | Stage 5 | SceneGraph clip nodes (formerly Stage 4) | ⏳ PENDING |
 
 **Stage Renumbering Rationale:**
@@ -382,3 +382,18 @@ architectural dependencies.
 - **Current workaround**: Hit-testing uses `absolute_paint_rect` instead of `viewport` for containment
 - Scroll_offset transformation handles the screen-to-content coordinate mapping
 - Future work: Properly integrate viewport clipping with scroll containers (Stage 4)
+
+## Stage 4 Implementation Details
+
+**Files Modified:**
+- `src/core/widget_tree.rs`: Modified `compute_viewports_dfs()` to detect scroll containers via `layout_scroll_offset.is_some()`
+
+**Geometry Change:**
+- Scroll container detected → use `scrollport` (its `absolute_paint_rect`) as clip boundary
+- Children inside scrollport inherit scrollport clip; do NOT intersect with own `absolute_paint_rect`
+- `inside_scrollport` flag tracks traversal state to skip rect intersection for descendants
+
+**Tests Added:**
+- `test_rfc088_scrollport_basic`: Button at y=1200 inside 600px scrollport gets viewport height=600
+- `test_rfc088_scrollport_nested`: Nested scroll containers create nested scrollports
+- `test_rfc088_scrollport_nonscroll_unchanged`: Non-scroll containers behave as Stage 2

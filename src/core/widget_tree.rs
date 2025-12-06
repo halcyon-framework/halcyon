@@ -400,6 +400,14 @@ impl WidgetTree {
         }
     }
 
+    /// RFC-HAL-088 Stage 4: Set layout scroll offset for a node.
+    /// Makes this node a scroll container for viewport computation purposes.
+    pub fn set_layout_scroll_offset(&mut self, node_id: NodeId, offset: Option<(f32, f32)>) {
+        if let Some(node) = self.node_mut(node_id) {
+            node.layout_scroll_offset = offset;
+        }
+    }
+
     /// Find NodeId by TreeWidgetId (for event routing)
     pub fn find_node_by_widget_id(&self, widget_id: TreeWidgetId) -> Option<NodeId> {
         self.id_to_node.get(&widget_id).copied()
@@ -1408,39 +1416,75 @@ impl WidgetTree {
             None => return,
         };
 
-        // DFS traversal to compute viewports
-        self.compute_viewports_dfs(root, root_rect);
+        // DFS traversal to compute viewports (start outside any scrollport)
+        self.compute_viewports_dfs(root, root_rect, false);
     }
 
-    /// RFC-HAL-088 Stage 2: DFS helper for viewport computation.
+    /// RFC-HAL-088 Stage 2/4: DFS helper for viewport computation.
     ///
     /// - `incoming_clip`: The clip region inherited from ancestors
-    /// - Node's viewport = intersection of its absolute_paint_rect with incoming_clip
+    /// - `inside_scrollport`: True if we're inside a scroll container (children inherit scrollport as viewport)
+    /// - Node's viewport = intersection of its absolute_paint_rect with incoming_clip (unless inside_scrollport)
     /// - For Clip nodes: passes this viewport to children (adds new clip boundary)
     /// - For Visible nodes: passes incoming_clip unchanged to children
-    fn compute_viewports_dfs(&mut self, node_id: NodeId, incoming_clip: RectF) {
+    /// - Stage 4: Scroll containers use scrollport (their own rect) as clip boundary for children
+    fn compute_viewports_dfs(
+        &mut self,
+        node_id: NodeId,
+        incoming_clip: RectF,
+        inside_scrollport: bool,
+    ) {
         // First, compute this node's viewport and determine clip for children
-        let child_clip = {
+        let (child_clip, child_inside_scrollport) = {
             let node = match self.node_mut(node_id) {
                 Some(n) => n,
                 None => return,
             };
 
-            // This node's viewport is always the intersection of its rect with ancestor clips
-            let node_viewport = incoming_clip
-                .intersection(&node.absolute_paint_rect)
-                .unwrap_or(RectF::zero());
+            // RFC-HAL-088 Stage 4: Detect scroll containers
+            let is_scroll_container = node.layout_scroll_offset.is_some();
 
-            // Write this node's viewport
-            node.viewport = node_viewport;
+            if is_scroll_container {
+                // Scroll container: use scrollport as the clipping boundary
+                // scrollport = the container's visible area (its absolute_paint_rect)
+                let scrollport = node.absolute_paint_rect;
 
-            // Determine clip to pass to children based on overflow mode
-            if node.overflow == OverflowMode::Clip {
-                // Clip nodes restrict children to their own viewport
-                node_viewport
+                // This scroll container's viewport = intersection with ancestor clips
+                let node_viewport = incoming_clip
+                    .intersection(&scrollport)
+                    .unwrap_or(RectF::zero());
+
+                node.viewport = node_viewport;
+
+                // Children inherit scrollport as their clip AND are marked inside_scrollport
+                // so they don't get clipped by their own content rect
+                (node_viewport, true)
+            } else if inside_scrollport {
+                // Inside a scroll container: viewport = scrollport (incoming_clip)
+                // Do NOT intersect with own absolute_paint_rect - content may be outside
+                // window bounds in layout space but scrollable into view
+                node.viewport = incoming_clip;
+
+                // Continue passing the scrollport to descendants
+                (incoming_clip, true)
             } else {
-                // Visible nodes don't restrict children beyond ancestor clips
-                incoming_clip
+                // Non-scroll node outside any scroll container: original Stage 2 logic
+                let node_viewport = incoming_clip
+                    .intersection(&node.absolute_paint_rect)
+                    .unwrap_or(RectF::zero());
+
+                node.viewport = node_viewport;
+
+                // Determine clip to pass to children based on overflow mode
+                let child_clip = if node.overflow == OverflowMode::Clip {
+                    // Clip nodes restrict children to their own viewport
+                    node_viewport
+                } else {
+                    // Visible nodes don't restrict children beyond ancestor clips
+                    incoming_clip
+                };
+
+                (child_clip, false)
             }
         };
 
@@ -1449,7 +1493,7 @@ impl WidgetTree {
 
         // Recurse into children with the computed clip
         for child_id in children {
-            self.compute_viewports_dfs(child_id, child_clip);
+            self.compute_viewports_dfs(child_id, child_clip, child_inside_scrollport);
         }
     }
 }
@@ -1855,5 +1899,139 @@ mod tests {
             TreeWidgetId(1),
             "Point outside child C should hit root"
         );
+    }
+
+    /// RFC-HAL-088 Stage 4: Basic scrollport - scroll container clips children to its viewport.
+    #[test]
+    fn test_rfc088_scrollport_basic() {
+        let mut tree = WidgetTree::new();
+
+        // Root at (0, 0, 800, 600) - window
+        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+        tree.set_rect(root, RectF::new(0.0, 0.0, 800.0, 600.0));
+
+        // ScrollArea at (0, 0, 800, 600) - scroll container
+        let scroll = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        tree.set_rect(scroll, RectF::new(0.0, 0.0, 800.0, 600.0));
+        tree.set_layout_scroll_offset(scroll, Some((0.0, 0.0))); // Makes it a scroll container
+
+        // Content child at (0, 0, 800, 2000) - taller than viewport
+        let content = tree.add_child(scroll, Box::new(TestWidget::new(3)), None, 0);
+        tree.set_rect(content, RectF::new(0.0, 0.0, 800.0, 2000.0));
+
+        // Button at (10, 1200, 100, 50) - below initial viewport in content space
+        let button = tree.add_child(content, Box::new(TestWidget::new(4)), None, 0);
+        tree.set_rect(button, RectF::new(10.0, 1200.0, 100.0, 50.0));
+
+        // Run layout passes
+        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+        crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+        tree.compute_viewports(root);
+
+        // Scroll container's viewport should equal its rect (clipped to window)
+        let scroll_viewport = tree.node(scroll).unwrap().viewport;
+        assert_eq!(scroll_viewport.width, 800.0, "Scroll viewport width");
+        assert_eq!(scroll_viewport.height, 600.0, "Scroll viewport height");
+
+        // Content's viewport should be clipped to scrollport (0, 0, 800, 600)
+        // NOT to its own content bounds (0, 0, 800, 2000)
+        let content_viewport = tree.node(content).unwrap().viewport;
+        assert_eq!(
+            content_viewport.height, 600.0,
+            "Content viewport should be clipped to scrollport"
+        );
+
+        // Button's viewport should also be clipped to scrollport
+        // Button is at y=1200-1250, scrollport is y=0-600
+        // With Stage 4, button gets scrollport as its clip, so viewport = intersection(button, scrollport)
+        let button_viewport = tree.node(button).unwrap().viewport;
+        assert_eq!(
+            button_viewport.height, 600.0,
+            "Button inherits scrollport clip, not window clip"
+        );
+    }
+
+    /// RFC-HAL-088 Stage 4: Nested scrollports propagate correctly.
+    #[test]
+    fn test_rfc088_scrollport_nested() {
+        let mut tree = WidgetTree::new();
+
+        // Root at (0, 0, 800, 600)
+        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+        tree.set_rect(root, RectF::new(0.0, 0.0, 800.0, 600.0));
+
+        // Outer scroll at (0, 0, 800, 600)
+        let outer_scroll = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        tree.set_rect(outer_scroll, RectF::new(0.0, 0.0, 800.0, 600.0));
+        tree.set_layout_scroll_offset(outer_scroll, Some((0.0, 0.0)));
+
+        // Inner scroll at (100, 100, 400, 300) - smaller, nested
+        let inner_scroll = tree.add_child(outer_scroll, Box::new(TestWidget::new(3)), None, 0);
+        tree.set_rect(inner_scroll, RectF::new(100.0, 100.0, 400.0, 300.0));
+        tree.set_layout_scroll_offset(inner_scroll, Some((0.0, 0.0)));
+
+        // Deep content at (0, 0, 400, 1000) inside inner scroll
+        let deep_content = tree.add_child(inner_scroll, Box::new(TestWidget::new(4)), None, 0);
+        tree.set_rect(deep_content, RectF::new(0.0, 0.0, 400.0, 1000.0));
+
+        // Run layout passes
+        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+        crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+        tree.compute_viewports(root);
+
+        // Inner scroll's viewport should be clipped to outer scrollport
+        let inner_viewport = tree.node(inner_scroll).unwrap().viewport;
+        assert_eq!(inner_viewport.x, 100.0);
+        assert_eq!(inner_viewport.y, 100.0);
+        assert_eq!(inner_viewport.width, 400.0);
+        assert_eq!(inner_viewport.height, 300.0);
+
+        // Deep content's viewport should be clipped to inner scrollport (100, 100, 400, 300)
+        let deep_viewport = tree.node(deep_content).unwrap().viewport;
+        assert_eq!(
+            deep_viewport.height, 300.0,
+            "Deep content clipped to inner scrollport"
+        );
+    }
+
+    /// RFC-HAL-088 Stage 4: Non-scroll widgets remain unaffected.
+    #[test]
+    fn test_rfc088_scrollport_nonscroll_unchanged() {
+        let mut tree = WidgetTree::new();
+
+        // Root at (0, 0, 400, 400)
+        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+        tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 400.0));
+
+        // Regular container (NOT a scroll container)
+        let container = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        tree.set_rect(container, RectF::new(50.0, 50.0, 300.0, 300.0));
+        // NOT setting layout_scroll_offset - this is a normal container
+
+        // Child inside container
+        let child = tree.add_child(container, Box::new(TestWidget::new(3)), None, 0);
+        tree.set_rect(child, RectF::new(10.0, 10.0, 100.0, 100.0));
+
+        // Run layout passes
+        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+        crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+        tree.compute_viewports(root);
+
+        // Container's viewport = intersection of its rect with root
+        let container_viewport = tree.node(container).unwrap().viewport;
+        assert_eq!(container_viewport.x, 50.0);
+        assert_eq!(container_viewport.y, 50.0);
+        assert_eq!(container_viewport.width, 300.0);
+        assert_eq!(container_viewport.height, 300.0);
+
+        // Child's viewport = intersection of child's absolute rect with incoming clip
+        // Child absolute = (60, 60, 100, 100), incoming clip = root = (0, 0, 400, 400)
+        // So child viewport = (60, 60, 100, 100) - unaffected by Stage 4
+        let child_viewport = tree.node(child).unwrap().viewport;
+        let child_abs = tree.node(child).unwrap().absolute_paint_rect;
+        assert_eq!(child_viewport.x, child_abs.x);
+        assert_eq!(child_viewport.y, child_abs.y);
+        assert_eq!(child_viewport.width, child_abs.width);
+        assert_eq!(child_viewport.height, child_abs.height);
     }
 }
