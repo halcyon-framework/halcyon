@@ -444,4 +444,32 @@ pub trait Widget {
     fn content_key(&self) -> Option<WidgetContentKey> {
         None
     }
+
+    // ========================================================================
+    // RFC-HAL-038 Stage 1: Focus System
+    // ========================================================================
+
+    /// RFC-HAL-038: Whether this widget can receive keyboard focus.
+    ///
+    /// Widgets that return true will:
+    /// - Receive focus when clicked (pointer-down)
+    /// - Receive keyboard events when focused
+    /// - Have on_focus/on_blur called on focus changes
+    ///
+    /// Default: false (most widgets are not focusable)
+    fn focusable(&self) -> bool {
+        false
+    }
+
+    /// RFC-HAL-038: Called when this widget gains keyboard focus.
+    ///
+    /// Use this to update visual state (e.g., show focus ring, cursor).
+    /// Only called on widgets where focusable() returns true.
+    fn on_focus(&mut self, _cx: &mut EventContext) {}
+
+    /// RFC-HAL-038: Called when this widget loses keyboard focus.
+    ///
+    /// Use this to update visual state (e.g., hide focus ring, cursor).
+    /// Only called on widgets where focusable() returns true.
+    fn on_blur(&mut self, _cx: &mut EventContext) {}
 }

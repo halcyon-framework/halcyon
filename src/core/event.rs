@@ -87,8 +87,14 @@ pub struct KeyEvent {
 /// Focus events
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FocusEvent {
+    /// Window gained focus
     FocusGained,
+    /// Window lost focus
     FocusLost,
+    /// RFC-HAL-038: Widget gained keyboard focus
+    WidgetFocusGained(TreeWidgetId),
+    /// RFC-HAL-038: Widget lost keyboard focus
+    WidgetFocusLost(TreeWidgetId),
 }
 
 /// Window events
@@ -148,6 +154,7 @@ pub struct HitTestResult {
 // ============================================================================
 
 /// Focus manager - tracks which widget has keyboard focus
+/// RFC-HAL-038: Extended with request_focus/clear_focus for lifecycle management
 pub struct FocusManager {
     focused: Option<TreeWidgetId>,
 }
@@ -163,6 +170,41 @@ impl FocusManager {
 
     pub fn set_focus(&mut self, new_focus: Option<TreeWidgetId>) {
         self.focused = new_focus;
+    }
+
+    /// RFC-HAL-038: Check if a specific widget is currently focused.
+    pub fn is_focused(&self, id: TreeWidgetId) -> bool {
+        self.focused == Some(id)
+    }
+
+    /// RFC-HAL-038: Request focus for a widget.
+    ///
+    /// Returns (old_focus, new_focus) tuple for the caller to handle lifecycle.
+    /// - If already focused on this widget, returns (None, None) (no change)
+    /// - If changing focus, returns (old_id, new_id) so caller can call on_blur/on_focus
+    ///
+    /// Note: Caller (EventRouter) is responsible for calling on_blur on old widget
+    /// and on_focus on new widget, as well as emitting FocusEvent variants.
+    pub fn request_focus(
+        &mut self,
+        id: TreeWidgetId,
+    ) -> (Option<TreeWidgetId>, Option<TreeWidgetId>) {
+        if self.focused == Some(id) {
+            // Already focused, no change
+            (None, None)
+        } else {
+            let old = self.focused;
+            self.focused = Some(id);
+            (old, Some(id))
+        }
+    }
+
+    /// RFC-HAL-038: Clear focus from the currently focused widget.
+    ///
+    /// Returns the previously focused widget ID (if any) so caller can handle lifecycle.
+    /// Caller (EventRouter) is responsible for calling on_blur on the old widget.
+    pub fn clear_focus(&mut self) -> Option<TreeWidgetId> {
+        self.focused.take()
     }
 }
 

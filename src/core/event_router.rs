@@ -383,6 +383,92 @@ impl Default for EventRouter {
 }
 
 // ============================================================================
+// RFC-HAL-038: Focus System Integration
+// ============================================================================
+
+impl EventRouter {
+    /// RFC-HAL-038: Request focus for a widget, handling lifecycle (on_blur/on_focus).
+    ///
+    /// This is the proper way to change focus - it:
+    /// 1. Calls on_blur on the previously focused widget (if any)
+    /// 2. Updates the focus manager
+    /// 3. Calls on_focus on the newly focused widget
+    ///
+    /// Note: Does NOT check if widget is focusable - caller should check first.
+    pub fn request_focus_for_widget(&mut self, tree: &mut WidgetTree, widget_id: TreeWidgetId) {
+        use crate::core::widget::EventContext;
+
+        let (old_focus, new_focus) = self.focus_manager.request_focus(widget_id);
+
+        // If no change, nothing to do
+        if old_focus.is_none() && new_focus.is_none() {
+            return;
+        }
+
+        let tree_ptr = tree as *mut WidgetTree;
+
+        // Call on_blur on old focused widget
+        if let Some(old_id) = old_focus {
+            if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
+                if let Some(node) = tree.node_mut(node_id) {
+                    let mut cx = EventContext::new(old_id, tree_ptr);
+                    node.widget.on_blur(&mut cx);
+                    tracing::debug!(
+                        "RFC-HAL-038: on_blur called for TreeWidgetId({:?})",
+                        old_id.0
+                    );
+                }
+            }
+        }
+
+        // Call on_focus on new focused widget
+        if let Some(new_id) = new_focus {
+            if let Some(node_id) = tree.find_node_by_widget_id(new_id) {
+                if let Some(node) = tree.node_mut(node_id) {
+                    let mut cx = EventContext::new(new_id, tree_ptr);
+                    node.widget.on_focus(&mut cx);
+                    tracing::debug!(
+                        "RFC-HAL-038: on_focus called for TreeWidgetId({:?})",
+                        new_id.0
+                    );
+                }
+            }
+        }
+    }
+
+    /// RFC-HAL-038: Clear focus from the currently focused widget.
+    ///
+    /// Calls on_blur on the currently focused widget (if any) and clears focus.
+    pub fn clear_focus(&mut self, tree: &mut WidgetTree) {
+        use crate::core::widget::EventContext;
+
+        if let Some(old_id) = self.focus_manager.clear_focus() {
+            let tree_ptr = tree as *mut WidgetTree;
+            if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
+                if let Some(node) = tree.node_mut(node_id) {
+                    let mut cx = EventContext::new(old_id, tree_ptr);
+                    node.widget.on_blur(&mut cx);
+                    tracing::debug!(
+                        "RFC-HAL-038: on_blur called for TreeWidgetId({:?}) (focus cleared)",
+                        old_id.0
+                    );
+                }
+            }
+        }
+    }
+
+    /// RFC-HAL-038: Check if a widget is focusable.
+    fn is_widget_focusable(&self, tree: &WidgetTree, widget_id: TreeWidgetId) -> bool {
+        if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
+            if let Some(node) = tree.node(node_id) {
+                return node.widget.focusable();
+            }
+        }
+        false
+    }
+}
+
+// ============================================================================
 // RFC-HAL-033: Fused Input Event Routing
 // ============================================================================
 
@@ -409,6 +495,14 @@ impl EventRouter {
                 click_count,
                 ..
             } => {
+                // RFC-HAL-038: Before routing, check if hit widget is focusable and request focus
+                if let Some(hit_result) = tree.hit_test(pos.x, pos.y) {
+                    let target_id = hit_result.widget_id;
+                    if self.is_widget_focusable(tree, target_id) {
+                        self.request_focus_for_widget(tree, target_id);
+                    }
+                }
+
                 // Use click_count to determine if we should emit DoubleClick
                 let kind = if click_count >= 2 {
                     PointerEventKind::DoubleClick
