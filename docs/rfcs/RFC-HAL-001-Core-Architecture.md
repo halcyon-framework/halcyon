@@ -378,12 +378,13 @@ You can think of this as **one-way data down, explicit callbacks up**.
 ### 11.1 Builder Style
 
 ```rust
+// RFC-HAL-011 v2.0: Uses Flex::column() and Flex::row() for layout
 fn build_ui(app: &AppState) -> impl Widget {
-    Column::new()
-        .spacing(8.0)
+    Flex::column()
+        .with_spacing(8.0)
         .child(
-            Row::new()
-                .spacing(4.0)
+            Flex::row()
+                .with_spacing(4.0)
                 .child(Label::new("User:"))
                 .child(
                     TextField::new()

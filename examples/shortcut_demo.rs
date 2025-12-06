@@ -225,38 +225,24 @@ fn main() {
 fn build_demo_widget() -> WidgetTree {
     let mut tree = WidgetTree::new();
 
-    // Create a simple column with shortcut info
-    let col = Box::new(Column::new(vec![]).with_spacing(10.0));
+    // Create a simple column with shortcut info (Flex::column per RFC-HAL-011 v2.0)
+    let col = Box::new(Flex::column().with_spacing(8.0));
     let root = tree.create_root(col, None, 0);
 
-    // Add labels for each shortcut
-    let label1 = tree.add_child(root, Box::new(Label::new("Shortcuts Demo")), None, 0);
-    let label2 = tree.add_child(root, Box::new(Label::new("")), None, 1);
-    let label3 = tree.add_child(root, Box::new(Label::new("Ctrl+S: Save")), None, 2);
-    let label4 = tree.add_child(
+    // Add labels for each shortcut - tree structure provides children to Flex
+    tree.add_child(root, Box::new(Label::new("Shortcuts Demo")), None, 0);
+    tree.add_child(root, Box::new(Label::new("")), None, 1);
+    tree.add_child(root, Box::new(Label::new("Ctrl+S: Save")), None, 2);
+    tree.add_child(
         root,
         Box::new(Label::new("Ctrl+Shift+P: Command Palette")),
         None,
         3,
     );
-    let label5 = tree.add_child(root, Box::new(Label::new("Ctrl+N: New")), None, 4);
-    let label6 = tree.add_child(root, Box::new(Label::new("Ctrl+O: Open")), None, 5);
-    let label7 = tree.add_child(root, Box::new(Label::new("")), None, 6);
-    let label8 = tree.add_child(root, Box::new(Label::new("Press Escape to exit")), None, 7);
-
-    // Update column with children
-    let (temp, _, _) = tree.take_widget(root).unwrap();
-    drop(temp);
-    tree.restore_widget(
-        root,
-        Box::new(
-            Column::new(vec![
-                label1, label2, label3, label4, label5, label6, label7, label8,
-            ])
-            .with_spacing(8.0),
-        ),
-        RectF::zero(),
-    );
+    tree.add_child(root, Box::new(Label::new("Ctrl+N: New")), None, 4);
+    tree.add_child(root, Box::new(Label::new("Ctrl+O: Open")), None, 5);
+    tree.add_child(root, Box::new(Label::new("")), None, 6);
+    tree.add_child(root, Box::new(Label::new("Press Escape to exit")), None, 7);
 
     tree
 }

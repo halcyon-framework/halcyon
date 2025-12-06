@@ -298,7 +298,7 @@ Examples:
 
 ## 8. Keyed Children (Dynamic Collections)
 
-Dynamic containers (FlowGrid, dynamic `Column`, virtualized lists) require **stable identity across rebuilds**.
+Dynamic containers (FlowGrid, dynamic FlexColumn, virtualized lists) require **stable identity across rebuilds**.
 
 The rule:
 
@@ -308,7 +308,7 @@ The rule:
 Example API (conceptual):
 
 ```rust
-Column::new_keyed(items, |item| item.key, |item| {
+FlexColumn::new_keyed(items, |item| item.key, |item| {
     TextBlock::new(item.text.clone())
 })
 ```

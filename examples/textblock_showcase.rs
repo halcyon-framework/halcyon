@@ -99,11 +99,11 @@ fn main() {
 fn build_showcase() -> WidgetTree {
     let mut tree = WidgetTree::new();
 
-    // Root Column with all examples
-    let root = tree.create_root(Box::new(Label::new("")), None, 0);
+    // RFC-HAL-011 v2.0: Use Flex::column() instead of Column
+    let root = tree.create_root(Box::new(Flex::column().with_spacing(20.0)), None, 0);
 
     // Example 1: Basic wrapping text
-    let text1 = tree.add_child(
+    tree.add_child(
         root,
         Box::new(
             TextBlock::new(
@@ -119,7 +119,7 @@ fn build_showcase() -> WidgetTree {
     );
 
     // Example 2: Multiple paragraphs
-    let text2 = tree.add_child(
+    tree.add_child(
         root,
         Box::new(
             TextBlock::new(
@@ -136,7 +136,7 @@ fn build_showcase() -> WidgetTree {
     );
 
     // Example 3: Center aligned
-    let text3 = tree.add_child(
+    tree.add_child(
         root,
         Box::new(
             TextBlock::new("Center aligned text\nwith multiple lines\nthat should be centered.")
@@ -149,7 +149,7 @@ fn build_showcase() -> WidgetTree {
     );
 
     // Example 4: Right aligned
-    let text4 = tree.add_child(
+    tree.add_child(
         root,
         Box::new(
             TextBlock::new("Right aligned text\naligned to the right edge.")
@@ -162,7 +162,7 @@ fn build_showcase() -> WidgetTree {
     );
 
     // Example 5: No wrapping
-    let text5 = tree.add_child(
+    tree.add_child(
         root,
         Box::new(
             TextBlock::new("This text has wrapping disabled. It will extend beyond its container if necessary.")
@@ -172,15 +172,6 @@ fn build_showcase() -> WidgetTree {
         ),
         None,
         0,
-    );
-
-    // Replace root with Column
-    let (temp, _, _) = tree.take_widget(root).unwrap();
-    drop(temp);
-    tree.restore_widget(
-        root,
-        Box::new(Column::new(vec![text1, text2, text3, text4, text5]).with_spacing(20.0)),
-        RectF::zero(),
     );
 
     tree

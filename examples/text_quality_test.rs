@@ -96,17 +96,16 @@ fn main() {
 fn build_text_lines() -> WidgetTree {
     let mut tree = WidgetTree::new();
 
-    let root = tree.create_root(Box::new(Label::new("")), None, 0);
+    // RFC-HAL-011 v2.0: Use Flex::column() instead of Column
+    let root = tree.create_root(Box::new(Flex::column().with_spacing(20.0)), None, 0);
 
     // Create text blocks, sizes 6 through 55
-    let mut children = Vec::with_capacity(50);
-
     for size in 6..=55 {
         let text = format!(
             "The quick brown fox jumps over the lazy dog — SIZE: {}",
             size
         );
-        let child = tree.add_child(
+        tree.add_child(
             root,
             Box::new(
                 TextBlock::new(&text)
@@ -118,17 +117,7 @@ fn build_text_lines() -> WidgetTree {
             None,
             0,
         );
-        children.push(child);
     }
-
-    // Replace root with Column
-    let (temp, _, _) = tree.take_widget(root).unwrap();
-    drop(temp);
-    tree.restore_widget(
-        root,
-        Box::new(Column::new(children).with_spacing(20.0)),
-        RectF::zero(),
-    );
 
     tree
 }
