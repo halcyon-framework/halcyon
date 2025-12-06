@@ -3,8 +3,8 @@
 // RFC-HAL-033: Input Fusion integration
 
 use crate::core::event::{
-    Event, EventPhase, FocusEvent, FocusManager, FusedInputEvent, KeyCode, KeyEvent, Modifiers,
-    PointerButton, PointerCapture, PointerEvent, PointerEventKind,
+    Event, EventPhase, FocusManager, FusedInputEvent, KeyCode, KeyEvent, Modifiers, PointerButton,
+    PointerCapture, PointerEvent, PointerEventKind,
 };
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
@@ -1161,21 +1161,14 @@ impl EventRouter {
             }
 
             FusedInputEvent::FocusChanged { focused, .. } => {
-                let focus_event = if focused {
-                    FocusEvent::FocusGained
-                } else {
-                    FocusEvent::FocusLost
-                };
-
-                // Route focus event to currently focused widget
-                if let Some(focused_id) = self.focus_manager.focused() {
-                    self.route_to_widget(tree, focused_id, &Event::Focus(focus_event));
-                }
-
-                // If focus lost, clear focused widget
+                // RFC-HAL-038 Stage 9: Window focus events are internal only (not dispatched to widgets)
+                // When window loses focus, blur the currently focused widget with proper lifecycle
                 if !focused {
-                    self.focus_manager.set_focus(None);
+                    self.clear_focus(tree);
+                    tracing::debug!("RFC-HAL-038 Stage 9: Window lost focus, blurred widget");
                 }
+                // When window gains focus, do NOT auto-restore focus (per Stage 9 spec)
+                // Focus restoration will be implemented in RFC-HAL-039/040
             }
 
             FusedInputEvent::Tick { .. } => {

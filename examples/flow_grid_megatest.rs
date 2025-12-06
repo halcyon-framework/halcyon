@@ -103,7 +103,11 @@ fn main() {
                                 HalcyonEvent::RawInput(raw) => {
                                     input_fusion.process_raw(raw, &mut fused_events);
                                     for fused in fused_events.drain(..) {
-                                        event_router.route_input_event(&mut widget_tree, fused);
+                                        event_router.route_input_event(
+                                            &mut widget_tree,
+                                            fused,
+                                            Some(root),
+                                        );
                                     }
                                     window.request_redraw();
                                 }
@@ -121,7 +125,11 @@ fn main() {
                             HalcyonEvent::RawInput(raw) => {
                                 input_fusion.process_raw(raw, &mut fused_events);
                                 for fused in fused_events.drain(..) {
-                                    event_router.route_input_event(&mut widget_tree, fused);
+                                    event_router.route_input_event(
+                                        &mut widget_tree,
+                                        fused,
+                                        Some(root),
+                                    );
                                 }
                                 window.request_redraw();
                             }
@@ -180,7 +188,7 @@ fn main() {
                             // Now route events with current viewports
                             input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
                             for fused in fused_events.drain(..) {
-                                event_router.route_input_event(&mut widget_tree, fused);
+                                event_router.route_input_event(&mut widget_tree, fused, Some(root));
                             }
 
                             // RFC-HAL-086 Stage 12: Signal animation when scroll needs continuous frames
