@@ -778,6 +778,54 @@ impl EventRouter {
 
         true
     }
+
+    // ========================================================================
+    // RFC-HAL-038 Stage 6: Keyboard Activation
+    // ========================================================================
+
+    /// RFC-HAL-038 Stage 6: Attempt to activate the focused widget via keyboard.
+    ///
+    /// Checks if the focused widget accepts keyboard activation (Enter/Space).
+    /// If so, calls `on_keyboard_activate()` on the widget.
+    ///
+    /// Returns true if activation occurred, false otherwise.
+    pub fn activate_focused_widget(&mut self, tree: &mut WidgetTree) -> bool {
+        use crate::core::widget::EventContext;
+
+        // Get currently focused widget
+        let Some(focused_id) = self.focus_manager.focused() else {
+            return false;
+        };
+
+        // Resolve to NodeId
+        let Some(node_id) = tree.find_node_by_widget_id(focused_id) else {
+            return false;
+        };
+
+        // Check if widget accepts keyboard activation (immutable borrow first)
+        let accepts = tree
+            .node(node_id)
+            .map(|n| n.widget.accepts_keyboard_activation())
+            .unwrap_or(false);
+
+        if !accepts {
+            return false;
+        }
+
+        // Call on_keyboard_activate (mutable borrow)
+        let tree_ptr = tree as *mut WidgetTree;
+        if let Some(node) = tree.node_mut(node_id) {
+            let mut cx = EventContext::new(focused_id, tree_ptr);
+            node.widget.on_keyboard_activate(&mut cx);
+            tracing::debug!(
+                "RFC-HAL-038 Stage 6: Activated TreeWidgetId({:?}) via keyboard",
+                focused_id.0
+            );
+            return true;
+        }
+
+        false
+    }
 }
 
 // ============================================================================
@@ -915,6 +963,15 @@ impl EventRouter {
                         return;
                     }
                     // ESC unhandled, fall through to normal routing
+                }
+
+                // RFC-HAL-038 Stage 6: Intercept Enter/Space for keyboard activation
+                // Only on initial press (not repeat) to prevent spam activations
+                if matches!(key_code, KeyCode::Enter | KeyCode::Space) && !repeat {
+                    if self.activate_focused_widget(tree) {
+                        return;
+                    }
+                    // No focused widget or widget doesn't accept activation, fall through
                 }
 
                 // RFC-HAL-038 Stage 2: Intercept Tab for focus navigation

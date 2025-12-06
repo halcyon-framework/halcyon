@@ -1342,3 +1342,469 @@ fn test_esc_does_nothing_when_no_focus_or_scope() {
     assert!(router.focus_manager.focused().is_none());
     assert!(router.focus_manager.active_scope().is_none());
 }
+
+// ============================================================================
+// RFC-HAL-038 Stage 6: Keyboard Activation Tests
+// ============================================================================
+
+/// Activatable widget that tracks keyboard activations
+struct ActivatableWidget {
+    id: WidgetInternalId,
+    activations: Rc<RefCell<Vec<&'static str>>>,
+    label: &'static str,
+}
+
+impl ActivatableWidget {
+    fn new(label: &'static str, activations: Rc<RefCell<Vec<&'static str>>>) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            activations,
+            label,
+        }
+    }
+}
+
+impl Widget for ActivatableWidget {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        _constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        LayoutResult::fit(Size::new(100.0, 50.0))
+    }
+
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn focusable(&self) -> bool {
+        true
+    }
+
+    fn accepts_keyboard_activation(&self) -> bool {
+        true
+    }
+
+    fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
+        self.activations.borrow_mut().push(self.label);
+    }
+
+    fn handle_event(
+        &mut self,
+        _cx: &mut EventContext,
+        _event: &halcyon::core::event::Event,
+        _phase: halcyon::core::event::EventPhase,
+    ) -> bool {
+        false
+    }
+}
+
+/// Non-activatable focusable widget (accepts_keyboard_activation = false)
+struct NonActivatableWidget {
+    id: WidgetInternalId,
+    activations: Rc<RefCell<Vec<&'static str>>>,
+    label: &'static str,
+}
+
+impl NonActivatableWidget {
+    fn new(label: &'static str, activations: Rc<RefCell<Vec<&'static str>>>) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            activations,
+            label,
+        }
+    }
+}
+
+impl Widget for NonActivatableWidget {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        _constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        LayoutResult::fit(Size::new(100.0, 50.0))
+    }
+
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn focusable(&self) -> bool {
+        true
+    }
+
+    fn accepts_keyboard_activation(&self) -> bool {
+        false // Does NOT accept keyboard activation
+    }
+
+    fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
+        // Should never be called, but track it if it is
+        self.activations.borrow_mut().push(self.label);
+    }
+
+    fn handle_event(
+        &mut self,
+        _cx: &mut EventContext,
+        _event: &halcyon::core::event::Event,
+        _phase: halcyon::core::event::EventPhase,
+    ) -> bool {
+        false
+    }
+}
+
+/// Helper: Create Enter key event
+fn enter_key_event(repeat: bool) -> FusedInputEvent {
+    FusedInputEvent::KeyDown {
+        time: Instant::now(),
+        key_code: KeyCode::Enter,
+        modifiers: Modifiers::default(),
+        repeat,
+    }
+}
+
+/// Helper: Create Space key event
+fn space_key_event(repeat: bool) -> FusedInputEvent {
+    FusedInputEvent::KeyDown {
+        time: Instant::now(),
+        key_code: KeyCode::Space,
+        modifiers: Modifiers::default(),
+        repeat,
+    }
+}
+
+// Test 18: Space activates focused widget
+#[test]
+fn test_space_activates_focused_widget() {
+    let activations = Rc::new(RefCell::new(Vec::new()));
+    let mut tree = WidgetTree::new();
+
+    let root = tree.create_root(Box::new(ContainerWidget::new()), None, 0);
+    tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 200.0));
+
+    let widget_a = tree.add_child(
+        root,
+        Box::new(ActivatableWidget::new("A", activations.clone())),
+        None,
+        0,
+    );
+    tree.set_rect(widget_a, RectF::new(0.0, 0.0, 100.0, 50.0));
+    let id_a = tree.node(widget_a).unwrap().id;
+
+    compute_absolute_positions(&mut tree, root, Point::zero());
+    compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    tree.compute_viewports(root);
+
+    let mut router = EventRouter::new();
+
+    // Click to focus widget A
+    let click = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(50.0, 25.0),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, click, Some(root));
+    assert_eq!(router.focus_manager.focused(), Some(id_a));
+
+    // Press Space
+    router.route_input_event(&mut tree, space_key_event(false), Some(root));
+
+    // Widget A should have been activated
+    let activations = activations.borrow();
+    assert_eq!(activations.len(), 1, "Should have one activation");
+    assert_eq!(activations[0], "A", "Widget A should be activated");
+}
+
+// Test 19: Enter activates focused widget
+#[test]
+fn test_enter_activates_focused_widget() {
+    let activations = Rc::new(RefCell::new(Vec::new()));
+    let mut tree = WidgetTree::new();
+
+    let root = tree.create_root(Box::new(ContainerWidget::new()), None, 0);
+    tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 200.0));
+
+    let widget_a = tree.add_child(
+        root,
+        Box::new(ActivatableWidget::new("A", activations.clone())),
+        None,
+        0,
+    );
+    tree.set_rect(widget_a, RectF::new(0.0, 0.0, 100.0, 50.0));
+    let id_a = tree.node(widget_a).unwrap().id;
+
+    compute_absolute_positions(&mut tree, root, Point::zero());
+    compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    tree.compute_viewports(root);
+
+    let mut router = EventRouter::new();
+
+    // Click to focus widget A
+    let click = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(50.0, 25.0),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, click, Some(root));
+    assert_eq!(router.focus_manager.focused(), Some(id_a));
+
+    // Press Enter
+    router.route_input_event(&mut tree, enter_key_event(false), Some(root));
+
+    // Widget A should have been activated
+    let activations = activations.borrow();
+    assert_eq!(activations.len(), 1, "Should have one activation");
+    assert_eq!(activations[0], "A", "Widget A should be activated");
+}
+
+// Test 20: No activation when widget doesn't accept keyboard activation
+#[test]
+fn test_no_activation_when_not_accepting() {
+    let activations = Rc::new(RefCell::new(Vec::new()));
+    let mut tree = WidgetTree::new();
+
+    let root = tree.create_root(Box::new(ContainerWidget::new()), None, 0);
+    tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 200.0));
+
+    // NonActivatableWidget: focusable but doesn't accept keyboard activation
+    let widget_a = tree.add_child(
+        root,
+        Box::new(NonActivatableWidget::new("A", activations.clone())),
+        None,
+        0,
+    );
+    tree.set_rect(widget_a, RectF::new(0.0, 0.0, 100.0, 50.0));
+    let id_a = tree.node(widget_a).unwrap().id;
+
+    compute_absolute_positions(&mut tree, root, Point::zero());
+    compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    tree.compute_viewports(root);
+
+    let mut router = EventRouter::new();
+
+    // Click to focus widget A
+    let click = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(50.0, 25.0),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, click, Some(root));
+    assert_eq!(router.focus_manager.focused(), Some(id_a));
+
+    // Press Enter and Space
+    router.route_input_event(&mut tree, enter_key_event(false), Some(root));
+    router.route_input_event(&mut tree, space_key_event(false), Some(root));
+
+    // No activations should have occurred
+    let activations = activations.borrow();
+    assert_eq!(
+        activations.len(),
+        0,
+        "Non-activatable widget should not be activated"
+    );
+}
+
+// Test 21: Keyboard activation respects scope
+#[test]
+fn test_keyboard_activation_respects_scope() {
+    let activations = Rc::new(RefCell::new(Vec::new()));
+    let mut tree = WidgetTree::new();
+
+    let root = tree.create_root(Box::new(ContainerWidget::new()), None, 0);
+    tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 300.0));
+
+    // Global widget A
+    let global_a = tree.add_child(
+        root,
+        Box::new(ActivatableWidget::new("global_A", activations.clone())),
+        None,
+        0,
+    );
+    tree.set_rect(global_a, RectF::new(0.0, 0.0, 100.0, 50.0));
+    let id_global_a = tree.node(global_a).unwrap().id;
+
+    // Scope container
+    let scope_node = tree.add_child(root, Box::new(ScopeWidget::new()), None, 0);
+    tree.set_rect(scope_node, RectF::new(0.0, 100.0, 200.0, 100.0));
+
+    // Widget B inside scope
+    let scope_b = tree.add_child(
+        scope_node,
+        Box::new(ActivatableWidget::new("scope_B", activations.clone())),
+        None,
+        0,
+    );
+    tree.set_rect(scope_b, RectF::new(0.0, 0.0, 80.0, 40.0));
+    let id_scope_b = tree.node(scope_b).unwrap().id;
+
+    compute_absolute_positions(&mut tree, root, Point::zero());
+    compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    tree.compute_viewports(root);
+
+    let mut router = EventRouter::new();
+
+    // Push scope and focus B
+    router.push_focus_scope(scope_node);
+    let click_b = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(40.0, 120.0), // Inside scope_b
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, click_b, Some(root));
+    assert_eq!(router.focus_manager.focused(), Some(id_scope_b));
+
+    // Press Enter - should activate B
+    router.route_input_event(&mut tree, enter_key_event(false), Some(root));
+
+    {
+        let acts = activations.borrow();
+        assert_eq!(acts.len(), 1);
+        assert_eq!(acts[0], "scope_B", "B inside scope should be activated");
+    }
+
+    // Pop scope (focus cleared)
+    router.pop_focus_scope(&mut tree);
+    assert!(router.focus_manager.focused().is_none());
+
+    // Focus global_a
+    let click_a = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(50.0, 25.0),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, click_a, Some(root));
+    assert_eq!(router.focus_manager.focused(), Some(id_global_a));
+
+    // Press Space - should activate A
+    router.route_input_event(&mut tree, space_key_event(false), Some(root));
+
+    {
+        let acts = activations.borrow();
+        assert_eq!(acts.len(), 2);
+        assert_eq!(
+            acts[1], "global_A",
+            "A should be activated after scope closed"
+        );
+    }
+}
+
+// Test 22: No activation on key repeat
+#[test]
+fn test_no_repeat_activation() {
+    let activations = Rc::new(RefCell::new(Vec::new()));
+    let mut tree = WidgetTree::new();
+
+    let root = tree.create_root(Box::new(ContainerWidget::new()), None, 0);
+    tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 200.0));
+
+    let widget_a = tree.add_child(
+        root,
+        Box::new(ActivatableWidget::new("A", activations.clone())),
+        None,
+        0,
+    );
+    tree.set_rect(widget_a, RectF::new(0.0, 0.0, 100.0, 50.0));
+    let id_a = tree.node(widget_a).unwrap().id;
+
+    compute_absolute_positions(&mut tree, root, Point::zero());
+    compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    tree.compute_viewports(root);
+
+    let mut router = EventRouter::new();
+
+    // Click to focus widget A
+    let click = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(50.0, 25.0),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, click, Some(root));
+    assert_eq!(router.focus_manager.focused(), Some(id_a));
+
+    // Initial press (repeat=false) - should activate
+    router.route_input_event(&mut tree, enter_key_event(false), Some(root));
+
+    // Repeat presses (repeat=true) - should NOT activate
+    router.route_input_event(&mut tree, enter_key_event(true), Some(root));
+    router.route_input_event(&mut tree, enter_key_event(true), Some(root));
+    router.route_input_event(&mut tree, enter_key_event(true), Some(root));
+
+    // Only one activation should have occurred
+    let activations = activations.borrow();
+    assert_eq!(
+        activations.len(),
+        1,
+        "Repeat key events should not trigger activation"
+    );
+}
+
+// Test 23: ESC and activation separation
+#[test]
+fn test_esc_and_activation_separation() {
+    let activations = Rc::new(RefCell::new(Vec::new()));
+    let mut tree = WidgetTree::new();
+
+    let root = tree.create_root(Box::new(ContainerWidget::new()), None, 0);
+    tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 300.0));
+
+    // Widget inside scope
+    let scope_node = tree.add_child(root, Box::new(ScopeWidget::new()), None, 0);
+    tree.set_rect(scope_node, RectF::new(0.0, 100.0, 200.0, 100.0));
+
+    let scope_a = tree.add_child(
+        scope_node,
+        Box::new(ActivatableWidget::new("scope_A", activations.clone())),
+        None,
+        0,
+    );
+    tree.set_rect(scope_a, RectF::new(0.0, 0.0, 80.0, 40.0));
+    let id_scope_a = tree.node(scope_a).unwrap().id;
+
+    compute_absolute_positions(&mut tree, root, Point::zero());
+    compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    tree.compute_viewports(root);
+
+    let mut router = EventRouter::new();
+
+    // Push scope and focus widget
+    router.push_focus_scope(scope_node);
+    let click = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(40.0, 120.0),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, click, Some(root));
+    assert_eq!(router.focus_manager.focused(), Some(id_scope_a));
+
+    // ESC pops scope and clears focus
+    router.route_input_event(&mut tree, esc_key_event(), Some(root));
+    assert!(router.focus_manager.focused().is_none());
+    assert!(router.focus_manager.active_scope().is_none());
+
+    // Now Enter/Space should not activate anything (no focus)
+    router.route_input_event(&mut tree, enter_key_event(false), Some(root));
+    router.route_input_event(&mut tree, space_key_event(false), Some(root));
+
+    // No activations should have occurred
+    let activations = activations.borrow();
+    assert_eq!(activations.len(), 0, "No activation after ESC clears focus");
+}

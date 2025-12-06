@@ -249,6 +249,18 @@ impl Widget for Button {
                 }
                 _ => false,
             },
+            // RFC-HAL-038 Stage 6: Handle KeyUp to reset pressed state after keyboard activation
+            Event::Key(ke) if !ke.is_down => {
+                use crate::core::event::KeyCode;
+                if matches!(ke.key_code, KeyCode::Enter | KeyCode::Space) {
+                    // Reset to normal when Enter/Space is released
+                    if self.state == ButtonState::Pressed {
+                        self.state = ButtonState::Normal;
+                        return true;
+                    }
+                }
+                false
+            }
             _ => false,
         }
     }
@@ -273,5 +285,24 @@ impl Widget for Button {
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
         tracing::debug!("Button {:?}: lost focus", self.id.0);
+    }
+
+    // ========================================================================
+    // RFC-HAL-038 Stage 6: Keyboard Activation
+    // ========================================================================
+
+    fn accepts_keyboard_activation(&self) -> bool {
+        true
+    }
+
+    fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
+        tracing::info!("Button {:?}: keyboard activation (Enter/Space)", self.id.0);
+        // Brief visual feedback: show pressed state
+        // State will reset to Normal/Hovered on next pointer interaction
+        // TODO: Proper animation system would reset after ~100ms delay
+        self.state = ButtonState::Pressed;
+        if let Some(callback) = &mut self.on_click {
+            callback();
+        }
     }
 }

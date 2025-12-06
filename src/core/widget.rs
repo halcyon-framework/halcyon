@@ -493,4 +493,28 @@ pub trait Widget {
     fn is_focus_scope(&self) -> bool {
         false
     }
+
+    // ========================================================================
+    // RFC-HAL-038 Stage 6: Keyboard Activation
+    // ========================================================================
+
+    /// RFC-HAL-038 Stage 6: Whether this widget accepts keyboard activation.
+    ///
+    /// When true and the widget is focused, pressing Enter or Space will
+    /// trigger `on_keyboard_activate()`. This provides keyboard accessibility
+    /// for interactive widgets like buttons.
+    ///
+    /// Default: false (widget does not accept keyboard activation)
+    fn accepts_keyboard_activation(&self) -> bool {
+        false
+    }
+
+    /// RFC-HAL-038 Stage 6: Called when widget is activated via keyboard.
+    ///
+    /// This is called when the widget is focused and the user presses
+    /// Enter or Space. The widget should perform the same action as
+    /// a pointer click.
+    ///
+    /// Only called on widgets where `accepts_keyboard_activation()` returns true.
+    fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {}
 }
