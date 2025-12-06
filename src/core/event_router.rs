@@ -60,29 +60,55 @@ impl EventRouter {
             }
 
             // Down event: hit-test to find target, capture will be set by widget
+            // RFC-HAL-038 Stage 8: If capture is active, route Down to captured widget
             PointerEventKind::Down | PointerEventKind::DoubleClick => {
-                let (global_x, global_y) = event.global_pos;
-                if let Some(hit_result) = tree.hit_test(global_x, global_y) {
-                    let target_id = hit_result.widget_id;
+                if let Some(captured_id) = self.pointer_capture.captured_widget {
+                    // RFC-HAL-038 Stage 8: During capture, route Down to captured widget
+                    // This prevents other widgets from stealing capture or receiving input
                     tracing::info!(
-                        "PointerDown: hit-test found TreeWidgetId({:?})",
-                        target_id.0
+                        "PointerDown during capture: routing to captured widget TreeWidgetId({:?})",
+                        captured_id.0
                     );
 
-                    // RFC-HAL-087 Stage 2: Verify hit-test returned a resolvable ID
-                    #[cfg(debug_assertions)]
-                    debug_assert!(
-                        tree.verify_tree_widget_id(target_id),
-                        "RFC-HAL-087: hit_test returned invalid TreeWidgetId({})",
-                        target_id.0
-                    );
+                    // Compute local_pos relative to captured widget
+                    let mut local_event = event.clone();
+                    if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
+                        let scroll_offset = tree.cumulative_scroll_offset(node_id);
+                        if let Some(node) = tree.node(node_id) {
+                            let abs_rect = node.absolute_paint_rect;
+                            local_event.local_pos = (
+                                event.global_pos.0 + scroll_offset.0 - abs_rect.x,
+                                event.global_pos.1 + scroll_offset.1 - abs_rect.y,
+                            );
+                        }
+                    }
 
-                    // RFC-HAL-038 Stage 7: PointerDown implicitly sets hover to clicked widget
-                    self.update_hover(tree, Some(target_id));
+                    self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
+                } else {
+                    // No capture: normal hit-test routing
+                    let (global_x, global_y) = event.global_pos;
+                    if let Some(hit_result) = tree.hit_test(global_x, global_y) {
+                        let target_id = hit_result.widget_id;
+                        tracing::info!(
+                            "PointerDown: hit-test found TreeWidgetId({:?})",
+                            target_id.0
+                        );
 
-                    // Build event path and dispatch through phases
-                    let event_path = self.build_event_path(tree, target_id);
-                    self.dispatch_pointer_event(tree, &event_path, event);
+                        // RFC-HAL-087 Stage 2: Verify hit-test returned a resolvable ID
+                        #[cfg(debug_assertions)]
+                        debug_assert!(
+                            tree.verify_tree_widget_id(target_id),
+                            "RFC-HAL-087: hit_test returned invalid TreeWidgetId({})",
+                            target_id.0
+                        );
+
+                        // RFC-HAL-038 Stage 7: PointerDown implicitly sets hover to clicked widget
+                        self.update_hover(tree, Some(target_id));
+
+                        // Build event path and dispatch through phases
+                        let event_path = self.build_event_path(tree, target_id);
+                        self.dispatch_pointer_event(tree, &event_path, event);
+                    }
                 }
             }
 
@@ -947,7 +973,11 @@ impl EventRouter {
             } => {
                 // RFC-HAL-038 Stage 7: Only assign focus on Primary (left) button
                 // Secondary (right), Auxiliary (middle), and other buttons must NOT assign focus
-                if button == PointerButton::Primary {
+                //
+                // RFC-HAL-038 Stage 8: Guard focus assignment during pointer capture
+                // If capture is active, do NOT allow any pointer-driven focus changes.
+                // This prevents focus-steal while dragging or holding a button pressed.
+                if button == PointerButton::Primary && !self.pointer_capture.is_captured() {
                     if let Some(hit_result) = tree.hit_test(pos.x, pos.y) {
                         let target_id = hit_result.widget_id;
                         if self.is_widget_focusable(tree, target_id) {
