@@ -244,24 +244,24 @@ fn compute_viewports(node, inherited_viewport):
         compute_viewports(child, my_viewport)
 ```
 
-### **Stage 3 — Hit-testing uses viewport**
+### **Stage 3 — Hit-testing (rect-based; scroll-aware)**
 
-Replace raw absolute_rect checking with viewport intersection.
+Replace raw absolute_rect checking with scroll-aware containment.
 
-### **Stage 4 — SceneGraph clipping**
-
-Insert PushClip/PopClip around:
-
-* scroll containers
-* overflow=Clip widgets
-
-### **Stage 5 — Nested scroll routing**
+### **Stage 4 — Scroll-aware viewport model (renumbered from Stage 5)**
 
 Use scrollports + viewport to determine:
 
 * pointer wheel routing
 * drag boundaries
 * overscroll interop
+
+### **Stage 5 — SceneGraph clip nodes (renumbered from Stage 4)**
+
+Insert PushClip/PopClip around:
+
+* scroll containers
+* overflow=Clip widgets
 
 ---
 
@@ -311,9 +311,15 @@ After RFC-088 implementation:
 |-------|-------------|--------|
 | Stage 1 | OverflowMode enum + viewport storage on WidgetNode | ✅ IMPLEMENTED |
 | Stage 2 | Viewport propagation & ancestor clipping | ✅ IMPLEMENTED |
-| Stage 3 | Hit-testing using viewport | ✅ IMPLEMENTED |
-| Stage 4 | SceneGraph clip nodes | ⏳ PENDING |
-| Stage 5 | Nested scroll routing | ⏳ PENDING |
+| Stage 3 | Hit-testing (rect-based; scroll-aware) | ✅ IMPLEMENTED |
+| Stage 4 | Scroll-aware viewport model (formerly Stage 5) | ⏳ PENDING |
+| Stage 5 | SceneGraph clip nodes (formerly Stage 4) | ⏳ PENDING |
+
+**Stage Renumbering Rationale:**
+During implementation of Stage 3 it became clear that scroll-aware viewport correction must precede GPU clip-node
+integration. SceneGraph clipping depends on accurate scroll-adjusted viewports; therefore the original Stage 5 has been
+promoted to Stage 4, and the original Stage 4 is now Stage 5. No functional changes; the ordering is corrected to match
+architectural dependencies.
 
 ## Stage 1 Implementation Details
 
@@ -375,4 +381,4 @@ After RFC-088 implementation:
 - But viewport clipping rejects content outside window bounds in layout space
 - **Current workaround**: Hit-testing uses `absolute_paint_rect` instead of `viewport` for containment
 - Scroll_offset transformation handles the screen-to-content coordinate mapping
-- Future work: Properly integrate viewport clipping with scroll containers (Stage 5)
+- Future work: Properly integrate viewport clipping with scroll containers (Stage 4)
