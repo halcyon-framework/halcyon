@@ -385,6 +385,24 @@ impl WidgetTree {
         false
     }
 
+    /// RFC-HAL-038 Stage 4: Filter nodes to only those that are focus scopes.
+    ///
+    /// Returns NodeIds from the input that have widgets returning `is_focus_scope() == true`.
+    /// Preserves input order. Skips nodes that don't exist or aren't mounted.
+    ///
+    /// Used by EventRouter::sync_focus_scopes to filter modal nodes to actual scopes.
+    pub fn filter_focus_scopes(&self, nodes: &[NodeId]) -> Vec<NodeId> {
+        let mut result = Vec::new();
+        for &node_id in nodes {
+            if let Some(node) = self.node(node_id) {
+                if node.widget.is_focus_scope() {
+                    result.push(node_id);
+                }
+            }
+        }
+        result
+    }
+
     /// Set rect for a node (called during layout)
     pub fn set_rect(&mut self, node_id: NodeId, rect: RectF) {
         if let Some(node) = self.node_mut(node_id) {

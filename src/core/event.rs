@@ -253,6 +253,13 @@ impl FocusManager {
         self.focus_scope_stack.last().copied()
     }
 
+    /// RFC-HAL-038 Stage 4: Get the number of active focus scopes.
+    ///
+    /// Returns 0 when no scopes are active (global Tab navigation).
+    pub fn scope_depth(&self) -> usize {
+        self.focus_scope_stack.len()
+    }
+
     /// RFC-HAL-038 Stage 3: Check if the currently focused widget is inside a scope.
     ///
     /// Used to determine if focus should be cleared when a scope is popped.

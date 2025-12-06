@@ -269,6 +269,14 @@ impl Widget for ActionPalette {
     fn id(&self) -> WidgetInternalId {
         self.id
     }
+
+    /// RFC-HAL-038 Stage 4: ActionPalette is a focus scope.
+    ///
+    /// When the Action Palette Modal is open, Tab navigation is trapped
+    /// within the palette's focusable descendants.
+    fn is_focus_scope(&self) -> bool {
+        true
+    }
 }
 
 impl Default for ActionPalette {

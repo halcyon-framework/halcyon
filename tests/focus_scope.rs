@@ -651,3 +651,303 @@ fn test_click_outside_scope_does_not_break_scope_navigation() {
         "Tab should navigate within active scope even after click outside"
     );
 }
+
+// ============================================================================
+// RFC-HAL-038 Stage 4: Auto Focus Scope Tests
+// ============================================================================
+
+// Non-scope modal widget (is_focus_scope returns false)
+struct NonScopeModalWidget {
+    id: WidgetInternalId,
+}
+
+impl NonScopeModalWidget {
+    fn new() -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+        }
+    }
+}
+
+impl Widget for NonScopeModalWidget {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        _constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        LayoutResult::fit(Size::new(200.0, 100.0))
+    }
+
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn focusable(&self) -> bool {
+        false
+    }
+
+    fn is_focus_scope(&self) -> bool {
+        false // Explicitly NOT a focus scope
+    }
+
+    fn handle_event(
+        &mut self,
+        _cx: &mut EventContext,
+        _event: &halcyon::core::event::Event,
+        _phase: halcyon::core::event::EventPhase,
+    ) -> bool {
+        false
+    }
+}
+
+// ============================================================================
+// Test 8: Modal Scope Respects is_focus_scope
+// ============================================================================
+
+#[test]
+fn test_modal_scope_respects_is_focus_scope() {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut tree = WidgetTree::new();
+
+    // Root container
+    let root = tree.create_root(Box::new(ContainerWidget::new()), None, 0);
+    tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 400.0));
+
+    // Non-scope modal (is_focus_scope = false)
+    let non_scope_modal = tree.add_child(root, Box::new(NonScopeModalWidget::new()), None, 0);
+    tree.set_rect(non_scope_modal, RectF::new(0.0, 0.0, 200.0, 100.0));
+
+    // Non-scope modal child (focusable but should NOT be in scope)
+    let non_scope_child = tree.add_child(
+        non_scope_modal,
+        Box::new(FocusableWidget::new("non_scope_child", events.clone())),
+        None,
+        0,
+    );
+    tree.set_rect(non_scope_child, RectF::new(0.0, 0.0, 80.0, 40.0));
+
+    // Real scope modal (is_focus_scope = true)
+    let scope_modal = tree.add_child(root, Box::new(ScopeWidget::new()), None, 0);
+    tree.set_rect(scope_modal, RectF::new(0.0, 150.0, 200.0, 100.0));
+
+    // Scope modal child A
+    let scope_child_a = tree.add_child(
+        scope_modal,
+        Box::new(FocusableWidget::new("scope_child_a", events.clone())),
+        None,
+        0,
+    );
+    tree.set_rect(scope_child_a, RectF::new(0.0, 0.0, 80.0, 40.0));
+    let id_scope_child_a = tree.node(scope_child_a).unwrap().id;
+
+    // Scope modal child B
+    let scope_child_b = tree.add_child(
+        scope_modal,
+        Box::new(FocusableWidget::new("scope_child_b", events.clone())),
+        None,
+        0,
+    );
+    tree.set_rect(scope_child_b, RectF::new(90.0, 0.0, 80.0, 40.0));
+    let id_scope_child_b = tree.node(scope_child_b).unwrap().id;
+
+    compute_absolute_positions(&mut tree, root, Point::zero());
+    compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    tree.compute_viewports(root);
+
+    let mut router = EventRouter::new();
+
+    // Sync with BOTH modal nodes - only scope_modal should become a scope
+    router.sync_focus_scopes(&mut tree, &[non_scope_modal, scope_modal]);
+
+    // Verify only scope_modal is active scope
+    assert_eq!(
+        router.focus_manager.active_scope(),
+        Some(scope_modal),
+        "Only is_focus_scope=true node should become active scope"
+    );
+
+    // Focus scope_child_a
+    let click = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(10.0, 160.0),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, click, Some(root));
+    assert_eq!(router.focus_manager.focused(), Some(id_scope_child_a));
+
+    // Tab should cycle within scope_modal only
+    router.route_input_event(&mut tree, tab_key_event(false), Some(root));
+    assert_eq!(router.focus_manager.focused(), Some(id_scope_child_b));
+
+    router.route_input_event(&mut tree, tab_key_event(false), Some(root));
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(id_scope_child_a),
+        "Tab should wrap within scope, not leak to non_scope_modal"
+    );
+}
+
+// ============================================================================
+// Test 9: Action Palette Modal is Focus Scope
+// ============================================================================
+
+#[test]
+fn test_action_palette_modal_is_focus_scope() {
+    use halcyon::widgets::ActionPalette;
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut tree = WidgetTree::new();
+
+    // Root container
+    let root = tree.create_root(Box::new(ContainerWidget::new()), None, 0);
+    tree.set_rect(root, RectF::new(0.0, 0.0, 800.0, 600.0));
+
+    // Base widget (outside palette)
+    let base_widget = tree.add_child(
+        root,
+        Box::new(FocusableWidget::new("base", events.clone())),
+        None,
+        0,
+    );
+    tree.set_rect(base_widget, RectF::new(0.0, 0.0, 100.0, 50.0));
+    let id_base = tree.node(base_widget).unwrap().id;
+
+    // ActionPalette - this is the real widget that should be a focus scope
+    let palette_node = tree.add_child(root, Box::new(ActionPalette::new()), None, 0);
+    tree.set_rect(palette_node, RectF::new(100.0, 100.0, 600.0, 400.0));
+
+    // Verify ActionPalette returns is_focus_scope = true
+    {
+        let node = tree.node(palette_node).unwrap();
+        assert!(
+            node.widget.is_focus_scope(),
+            "ActionPalette should return is_focus_scope() = true"
+        );
+    }
+
+    // Add focusable children inside palette for testing
+    let palette_child_a = tree.add_child(
+        palette_node,
+        Box::new(FocusableWidget::new("palette_a", events.clone())),
+        None,
+        0,
+    );
+    tree.set_rect(palette_child_a, RectF::new(10.0, 10.0, 80.0, 40.0));
+    let id_palette_a = tree.node(palette_child_a).unwrap().id;
+
+    let palette_child_b = tree.add_child(
+        palette_node,
+        Box::new(FocusableWidget::new("palette_b", events.clone())),
+        None,
+        0,
+    );
+    tree.set_rect(palette_child_b, RectF::new(100.0, 10.0, 80.0, 40.0));
+    let id_palette_b = tree.node(palette_child_b).unwrap().id;
+
+    compute_absolute_positions(&mut tree, root, Point::zero());
+    compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    tree.compute_viewports(root);
+
+    let mut router = EventRouter::new();
+
+    // Simulate palette modal open - sync with palette node
+    router.sync_focus_scopes(&mut tree, &[palette_node]);
+    assert_eq!(
+        router.focus_manager.active_scope(),
+        Some(palette_node),
+        "ActionPalette should become active scope"
+    );
+
+    // Focus palette_child_a
+    let click = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(120.0, 120.0), // Inside palette_child_a at (110,110)
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, click, Some(root));
+    assert_eq!(router.focus_manager.focused(), Some(id_palette_a));
+
+    // Tab should stay inside palette
+    router.route_input_event(&mut tree, tab_key_event(false), Some(root));
+    assert_eq!(router.focus_manager.focused(), Some(id_palette_b));
+
+    // Shift+Tab should wrap within palette
+    router.route_input_event(&mut tree, tab_key_event(true), Some(root));
+    assert_eq!(router.focus_manager.focused(), Some(id_palette_a));
+
+    // Simulate palette closing - empty modal list
+    router.sync_focus_scopes(&mut tree, &[]);
+    assert_eq!(
+        router.focus_manager.active_scope(),
+        None,
+        "No scope after palette closes"
+    );
+
+    // Tab should now work globally
+    router.route_input_event(&mut tree, tab_key_event(false), Some(root));
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(id_base),
+        "After palette close, Tab should work globally"
+    );
+}
+
+// ============================================================================
+// Test 10: Sync Focus Scopes Filters Non-Scope Nodes
+// ============================================================================
+
+#[test]
+fn test_sync_focus_scopes_filters_non_scope_nodes() {
+    let mut tree = WidgetTree::new();
+
+    // Root container
+    let root = tree.create_root(Box::new(ContainerWidget::new()), None, 0);
+    tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 300.0));
+
+    // Node A: is_focus_scope = false
+    let node_a = tree.add_child(root, Box::new(NonScopeModalWidget::new()), None, 0);
+    tree.set_rect(node_a, RectF::new(0.0, 0.0, 100.0, 50.0));
+
+    // Node B: is_focus_scope = true
+    let node_b = tree.add_child(root, Box::new(ScopeWidget::new()), None, 0);
+    tree.set_rect(node_b, RectF::new(0.0, 100.0, 100.0, 50.0));
+
+    compute_absolute_positions(&mut tree, root, Point::zero());
+    compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    tree.compute_viewports(root);
+
+    let mut router = EventRouter::new();
+
+    // Pass both nodes to sync_focus_scopes
+    router.sync_focus_scopes(&mut tree, &[node_a, node_b]);
+
+    // Only node_b should be in the scope stack
+    assert_eq!(
+        router.focus_manager.active_scope(),
+        Some(node_b),
+        "Only is_focus_scope=true node should be active scope"
+    );
+
+    // Verify scope depth is 1 (only one scope)
+    assert_eq!(
+        router.focus_manager.scope_depth(),
+        1,
+        "Only one scope should be pushed"
+    );
+
+    // Test filter_focus_scopes helper directly
+    let filtered = tree.filter_focus_scopes(&[node_a, node_b]);
+    assert_eq!(
+        filtered.len(),
+        1,
+        "filter_focus_scopes should return only scope nodes"
+    );
+    assert_eq!(filtered[0], node_b, "Filtered result should contain node_b");
+}
