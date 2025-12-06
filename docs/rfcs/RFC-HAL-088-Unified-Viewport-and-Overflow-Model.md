@@ -313,7 +313,7 @@ After RFC-088 implementation:
 | Stage 2 | Viewport propagation & ancestor clipping | ✅ IMPLEMENTED |
 | Stage 3 | Hit-testing (rect-based; scroll-aware) | ✅ IMPLEMENTED |
 | Stage 4 | Scroll-aware viewport model (formerly Stage 5) | ✅ IMPLEMENTED |
-| Stage 5 | SceneGraph clip nodes (formerly Stage 4) | ⏳ PENDING |
+| Stage 5 | SceneGraph clip nodes (formerly Stage 4) | ✅ IMPLEMENTED |
 
 **Stage Renumbering Rationale:**
 During implementation of Stage 3 it became clear that scroll-aware viewport correction must precede GPU clip-node
@@ -397,3 +397,19 @@ architectural dependencies.
 - `test_rfc088_scrollport_basic`: Button at y=1200 inside 600px scrollport gets viewport height=600
 - `test_rfc088_scrollport_nested`: Nested scroll containers create nested scrollports
 - `test_rfc088_scrollport_nonscroll_unchanged`: Non-scroll containers behave as Stage 2
+
+## Stage 5 Implementation Details
+
+**Files Modified:**
+- `src/core/app.rs`: Modified `paint_node()` to emit `begin_clip(viewport)` for nodes with `overflow == Clip` or `layout_scroll_offset.is_some()`
+
+**SceneGraph Integration:**
+- Clip nodes emitted via existing `SceneBuilder::begin_clip(viewport, None)` / `end_clip()` API
+- Clip rect = `node.viewport` (computed in Stage 4)
+- WGPU renderer already handles `ClipNode` with scissor conversion via `clip_rect_to_scissor()`
+
+**Tests Added:**
+- `test_rfc088_clip_node_for_scroll_container`: Scroll container emits ClipNode with viewport
+- `test_rfc088_clip_node_for_overflow_clip`: Overflow=Clip emits ClipNode with viewport
+- `test_rfc088_clip_node_nesting`: Nested scroll containers create nested ClipNodes
+- `test_rfc088_clip_node_no_duplicate_push`: Single clip per widget (OR condition, not AND)

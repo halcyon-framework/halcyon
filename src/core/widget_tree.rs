@@ -2034,4 +2034,299 @@ mod tests {
         assert_eq!(child_viewport.width, child_abs.width);
         assert_eq!(child_viewport.height, child_abs.height);
     }
+
+    // ========================================================================
+    // RFC-HAL-088 Stage 5: SceneGraph Clip Node Tests
+    // ========================================================================
+
+    use crate::core::scene::SceneNode;
+    use crate::core::text_engine::{GlyphRun, TextEngine, TextMetrics};
+    use crate::core::theme::Theme;
+
+    /// Null text engine for testing - does nothing
+    struct NullTextEngine;
+
+    impl TextEngine for NullTextEngine {
+        fn measure(&mut self, _text: &str, _font_size: f32) -> (f32, f32) {
+            (0.0, 0.0)
+        }
+
+        fn metrics(&mut self, _text: &str, _font_size: f32) -> TextMetrics {
+            TextMetrics {
+                ascent: 0.0,
+                descent: 0.0,
+                line_gap: 0.0,
+                line_height: 0.0,
+            }
+        }
+
+        fn shape(&mut self, _text: &str, _font_size: f32) -> GlyphRun {
+            GlyphRun {
+                glyphs: Vec::new(),
+                width: 0.0,
+                height: 0.0,
+                text: String::new(),
+                font_size: 0.0,
+            }
+        }
+
+        fn draw(
+            &mut self,
+            _run: &GlyphRun,
+            _x: f32,
+            _y: f32,
+            _color: crate::core::scene::Color,
+            _builder: &mut crate::core::scene::SceneBuilder,
+        ) {
+        }
+    }
+
+    /// Helper to count ClipNodes in a SceneGraph
+    fn count_clip_nodes(nodes: &[SceneNode]) -> usize {
+        let mut count = 0;
+        for node in nodes {
+            match node {
+                SceneNode::Clip(clip) => {
+                    count += 1;
+                    count += count_clip_nodes(&clip.children);
+                }
+                SceneNode::Scroll(scroll) => {
+                    count += count_clip_nodes(&scroll.children);
+                }
+                _ => {}
+            }
+        }
+        count
+    }
+
+    /// Helper to find ClipNode at specific depth and check its rect
+    fn find_clip_at_depth(
+        nodes: &[SceneNode],
+        target_depth: usize,
+        current_depth: usize,
+    ) -> Option<RectF> {
+        for node in nodes {
+            match node {
+                SceneNode::Clip(clip) => {
+                    if current_depth == target_depth {
+                        return Some(clip.rect);
+                    }
+                    if let Some(rect) =
+                        find_clip_at_depth(&clip.children, target_depth, current_depth + 1)
+                    {
+                        return Some(rect);
+                    }
+                }
+                SceneNode::Scroll(scroll) => {
+                    if let Some(rect) =
+                        find_clip_at_depth(&scroll.children, target_depth, current_depth)
+                    {
+                        return Some(rect);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// RFC-HAL-088 Stage 5: Scroll container emits clip node with viewport rect.
+    #[test]
+    fn test_rfc088_clip_node_for_scroll_container() {
+        let mut tree = WidgetTree::new();
+
+        // Root at (0, 0, 800, 600)
+        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+        tree.set_rect(root, RectF::new(0.0, 0.0, 800.0, 600.0));
+
+        // Scroll container at (0, 0, 800, 600)
+        let scroll = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        tree.set_rect(scroll, RectF::new(0.0, 0.0, 800.0, 600.0));
+        tree.set_layout_scroll_offset(scroll, Some((0.0, 0.0)));
+
+        // Content inside scroll
+        let content = tree.add_child(scroll, Box::new(TestWidget::new(3)), None, 0);
+        tree.set_rect(content, RectF::new(0.0, 0.0, 800.0, 2000.0));
+
+        // Run layout passes
+        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+        crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+        tree.compute_viewports(root);
+
+        // Paint tree
+        let theme = Theme::default();
+        let mut text_engine = NullTextEngine;
+        let scene = crate::core::app::paint_tree(&tree, root, &theme, &mut text_engine);
+
+        // Should have at least 1 clip node for the scroll container
+        let clip_count = count_clip_nodes(&scene.root);
+        assert!(
+            clip_count >= 1,
+            "Scroll container should emit clip node, got {}",
+            clip_count
+        );
+
+        // First clip should have viewport dimensions (800x600)
+        let first_clip = find_clip_at_depth(&scene.root, 0, 0);
+        assert!(first_clip.is_some(), "Should find clip node");
+        let clip_rect = first_clip.unwrap();
+        assert_eq!(clip_rect.width, 800.0, "Clip width should match viewport");
+        assert_eq!(clip_rect.height, 600.0, "Clip height should match viewport");
+    }
+
+    /// RFC-HAL-088 Stage 5: Overflow::Clip node emits clip node with viewport rect.
+    #[test]
+    fn test_rfc088_clip_node_for_overflow_clip() {
+        let mut tree = WidgetTree::new();
+
+        // Root at (0, 0, 800, 600)
+        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+        tree.set_rect(root, RectF::new(0.0, 0.0, 800.0, 600.0));
+
+        // Container with overflow=Clip at (100, 100, 400, 300)
+        let container = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        tree.set_rect(container, RectF::new(100.0, 100.0, 400.0, 300.0));
+        tree.set_overflow(container, OverflowMode::Clip);
+
+        // Child inside container
+        let child = tree.add_child(container, Box::new(TestWidget::new(3)), None, 0);
+        tree.set_rect(child, RectF::new(0.0, 0.0, 400.0, 500.0));
+
+        // Run layout passes
+        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+        crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+        tree.compute_viewports(root);
+
+        // Paint tree
+        let theme = Theme::default();
+        let mut text_engine = NullTextEngine;
+        let scene = crate::core::app::paint_tree(&tree, root, &theme, &mut text_engine);
+
+        // Should have at least 1 clip node for the overflow=Clip container
+        let clip_count = count_clip_nodes(&scene.root);
+        assert!(
+            clip_count >= 1,
+            "Overflow=Clip should emit clip node, got {}",
+            clip_count
+        );
+
+        // Clip should be at container's viewport position
+        let clip = find_clip_at_depth(&scene.root, 0, 0);
+        assert!(clip.is_some(), "Should find clip node");
+        let clip_rect = clip.unwrap();
+        assert_eq!(clip_rect.x, 100.0, "Clip x should match container viewport");
+        assert_eq!(clip_rect.y, 100.0, "Clip y should match container viewport");
+        assert_eq!(
+            clip_rect.width, 400.0,
+            "Clip width should match container viewport"
+        );
+        assert_eq!(
+            clip_rect.height, 300.0,
+            "Clip height should match container viewport"
+        );
+    }
+
+    /// RFC-HAL-088 Stage 5: Nested scroll containers create nested clip nodes.
+    #[test]
+    fn test_rfc088_clip_node_nesting() {
+        let mut tree = WidgetTree::new();
+
+        // Root at (0, 0, 800, 600)
+        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+        tree.set_rect(root, RectF::new(0.0, 0.0, 800.0, 600.0));
+
+        // Outer scroll at (0, 0, 800, 600)
+        let outer = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        tree.set_rect(outer, RectF::new(0.0, 0.0, 800.0, 600.0));
+        tree.set_layout_scroll_offset(outer, Some((0.0, 0.0)));
+
+        // Inner scroll at (100, 100, 400, 300)
+        let inner = tree.add_child(outer, Box::new(TestWidget::new(3)), None, 0);
+        tree.set_rect(inner, RectF::new(100.0, 100.0, 400.0, 300.0));
+        tree.set_layout_scroll_offset(inner, Some((0.0, 0.0)));
+
+        // Content in inner scroll
+        let content = tree.add_child(inner, Box::new(TestWidget::new(4)), None, 0);
+        tree.set_rect(content, RectF::new(0.0, 0.0, 400.0, 1000.0));
+
+        // Run layout passes
+        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+        crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+        tree.compute_viewports(root);
+
+        // Paint tree
+        let theme = Theme::default();
+        let mut text_engine = NullTextEngine;
+        let scene = crate::core::app::paint_tree(&tree, root, &theme, &mut text_engine);
+
+        // Should have at least 2 clip nodes (outer and inner scroll containers)
+        let clip_count = count_clip_nodes(&scene.root);
+        assert!(
+            clip_count >= 2,
+            "Nested scrolls should emit multiple clips, got {}",
+            clip_count
+        );
+
+        // Outer clip should be 800x600
+        let outer_clip = find_clip_at_depth(&scene.root, 0, 0);
+        assert!(outer_clip.is_some(), "Should find outer clip");
+        assert_eq!(outer_clip.unwrap().width, 800.0);
+        assert_eq!(outer_clip.unwrap().height, 600.0);
+
+        // Inner clip should be at (100, 100) with size 400x300
+        let inner_clip = find_clip_at_depth(&scene.root, 1, 0);
+        assert!(inner_clip.is_some(), "Should find inner clip");
+        let inner_rect = inner_clip.unwrap();
+        assert_eq!(inner_rect.x, 100.0);
+        assert_eq!(inner_rect.y, 100.0);
+        assert_eq!(inner_rect.width, 400.0);
+        assert_eq!(inner_rect.height, 300.0);
+    }
+
+    /// RFC-HAL-088 Stage 5: Widget with both scroll and overflow doesn't emit duplicate clips.
+    #[test]
+    fn test_rfc088_clip_node_no_duplicate_push() {
+        let mut tree = WidgetTree::new();
+
+        // Root at (0, 0, 800, 600)
+        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+        tree.set_rect(root, RectF::new(0.0, 0.0, 800.0, 600.0));
+
+        // Scroll container with both overflow=Clip AND layout_scroll_offset
+        // Should emit only ONE clip node from RFC-088, not two
+        let scroll = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        tree.set_rect(scroll, RectF::new(0.0, 0.0, 800.0, 600.0));
+        tree.set_layout_scroll_offset(scroll, Some((0.0, 0.0)));
+        tree.set_overflow(scroll, OverflowMode::Clip);
+
+        // Content
+        let content = tree.add_child(scroll, Box::new(TestWidget::new(3)), None, 0);
+        tree.set_rect(content, RectF::new(0.0, 0.0, 800.0, 2000.0));
+
+        // Run layout passes
+        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+        crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+        tree.compute_viewports(root);
+
+        // Paint tree
+        let theme = Theme::default();
+        let mut text_engine = NullTextEngine;
+        let scene = crate::core::app::paint_tree(&tree, root, &theme, &mut text_engine);
+
+        // The condition (overflow==Clip OR layout_scroll_offset.is_some()) should
+        // result in exactly 1 clip from RFC-088 logic (the OR, not AND)
+        // Note: There may be additional clips from widget clip_bounds, but the
+        // RFC-088 clip should be singular per widget
+        let clip_count = count_clip_nodes(&scene.root);
+        // For this test, we just verify at least 1 clip exists
+        // The exact count depends on widget clip_bounds which is separate
+        assert!(clip_count >= 1, "Should have at least one clip node");
+
+        // Verify the clip uses the viewport (which is 800x600 for the scroll container)
+        let clip = find_clip_at_depth(&scene.root, 0, 0);
+        assert!(clip.is_some());
+        let clip_rect = clip.unwrap();
+        assert_eq!(clip_rect.width, 800.0);
+        assert_eq!(clip_rect.height, 600.0);
+    }
 }

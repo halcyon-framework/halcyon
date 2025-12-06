@@ -7,7 +7,7 @@ use crate::core::scheduler::HighFreqScheduler;
 use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
 use crate::core::widget::{LayoutContext, PaintContext};
-use crate::core::widget_tree::{NodeId, WidgetDirty, WidgetTree};
+use crate::core::widget_tree::{NodeId, OverflowMode, WidgetDirty, WidgetTree};
 use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::runtime::ActionRegistry;
 use crate::utils::math::{Point, RectF, Size};
@@ -497,6 +497,11 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // Scroll transforms are now in the scene graph via ScrollNode, not baked into positions.
     let abs_rect = node.absolute_paint_rect;
 
+    // RFC-HAL-088 Stage 5: Check if node needs viewport-based clipping
+    // Emit clip node if overflow == Clip OR node is a scroll container
+    let rfc088_clip = node.overflow == OverflowMode::Clip || node.layout_scroll_offset.is_some();
+    let rfc088_viewport = node.viewport;
+
     // Get children before calling widget.paint (to avoid borrow conflicts)
     let children = cx.tree.children(node_id);
 
@@ -520,6 +525,12 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // Widget must paint ONLY itself, NOT its children
     if let Some(node) = cx.tree.node(node_id) {
         node.widget.paint(cx, abs_rect, &children);
+    }
+
+    // RFC-HAL-088 Stage 5: Emit viewport clip for overflow=Clip or scroll containers
+    // This is the unified viewport clipping - use node.viewport computed in Stage 4
+    if rfc088_clip {
+        cx.scene.begin_clip(rfc088_viewport, None);
     }
 
     // SPEC Section 5: Paint traversal applies clipping, not widgets
@@ -586,6 +597,11 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
 
     // End clipping if we started it
     if clip_bounds.is_some() {
+        cx.scene.end_clip();
+    }
+
+    // RFC-HAL-088 Stage 5: End viewport clip if we started one
+    if rfc088_clip {
         cx.scene.end_clip();
     }
 
