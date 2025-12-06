@@ -1561,10 +1561,16 @@ impl Default for WidgetTree {
 // DummyWidget - Temporary placeholder for take/restore pattern
 // ============================================================================
 
-use crate::core::widget::{LayoutContext, PaintContext};
+use crate::core::widget::{LayoutContext, PaintContext, WidgetDowncast};
 
 /// Dummy widget used as temporary placeholder during take/restore
 struct DummyWidget;
+
+impl WidgetDowncast for DummyWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
 
 impl Widget for DummyWidget {
     fn layout(
@@ -1603,6 +1609,12 @@ mod tests {
             Self {
                 internal_id: WidgetInternalId::new(),
             }
+        }
+    }
+
+    impl WidgetDowncast for TestWidget {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
         }
     }
 

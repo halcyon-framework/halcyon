@@ -10,7 +10,7 @@
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::scroll_container::ScrollContainer;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::utils::math::{Point, RectF, Size};
@@ -75,6 +75,12 @@ impl ScrollArea {
     /// RFC-HAL-086 Stage 8: Enable horizontal scrollbar
     pub fn enable_horizontal_scrollbar(mut self, enable: bool) -> Self {
         self.enable_scrollbar_h = enable;
+        self
+    }
+}
+
+impl WidgetDowncast for ScrollArea {
+    fn as_any(&self) -> &dyn std::any::Any {
         self
     }
 }

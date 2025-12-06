@@ -5,7 +5,7 @@ use crate::core::layout::{
     Margins, compute_box_model, shrink_constraints,
 };
 use crate::core::scene::Color;
-use crate::core::widget::{LayoutContext, PaintContext, Widget};
+use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
@@ -857,6 +857,12 @@ impl Flex {
         let content_size = size_from_axes(final_main, cross_size_final, self.axis);
         let final_bm = compute_box_model(content_size, margin, border, padding);
         constraints.constrain(final_bm.size)
+    }
+}
+
+impl WidgetDowncast for Flex {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 

@@ -1161,7 +1161,7 @@ impl EventRouter {
 mod tests {
     use super::*;
     use crate::core::layout::{Constraints, LayoutResult};
-    use crate::core::widget::{LayoutContext, PaintContext, Widget};
+    use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
     use crate::core::widget_tree::{NodeId, WidgetTree};
     use crate::utils::id::{TreeWidgetId, WidgetInternalId};
     use crate::utils::math::{Point, RectF, Size};
@@ -1181,6 +1181,12 @@ mod tests {
                 internal_id: WidgetInternalId::new(),
                 received_events: events,
             }
+        }
+    }
+
+    impl WidgetDowncast for RecordingWidget {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
         }
     }
 

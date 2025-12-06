@@ -1,10 +1,11 @@
 // RFC-HAL-011: Button (Interactive Control)
 
-use crate::core::event::{Event, EventPhase, PointerEventKind};
+use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{
     Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints,
 };
 use crate::core::scene::Color;
+use crate::core::widget::WidgetDowncast;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -57,11 +58,13 @@ impl Button {
     }
 }
 
-impl Widget for Button {
+impl WidgetDowncast for Button {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+}
 
+impl Widget for Button {
     fn layout(
         &mut self,
         cx: &mut LayoutContext,
@@ -174,6 +177,11 @@ impl Widget for Button {
         match event {
             Event::Pointer(pe) => match pe.kind {
                 PointerEventKind::Down => {
+                    // Only react to primary (left) button
+                    if pe.button != Some(PointerButton::Primary) {
+                        return false;
+                    }
+
                     // RFC-HAL-011: On PointerDown inside rect → Pressed + capture
                     tracing::info!("Button {:?}: PointerDown at {:?}", self.id.0, pe.global_pos);
                     self.state = ButtonState::Pressed;
@@ -212,6 +220,11 @@ impl Widget for Button {
                     false // Not captured, let hover lifecycle handle it
                 }
                 PointerEventKind::Up => {
+                    // Only react to primary (left) button
+                    if pe.button != Some(PointerButton::Primary) {
+                        return false;
+                    }
+
                     // RFC-HAL-011: On PointerUp → check if inside for click
                     // Router auto-releases capture after Up, so we don't call release_pointer()
 

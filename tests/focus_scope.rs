@@ -4,7 +4,7 @@ use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_position
 use halcyon::core::event::{FusedInputEvent, KeyCode, Modifiers, PointerButton, PointerDevice};
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
+use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
 use halcyon::utils::id::{TreeWidgetId, WidgetInternalId};
 use halcyon::utils::math::{Point, RectF, Size};
@@ -35,6 +35,12 @@ impl FocusableWidget {
             events,
             label,
         }
+    }
+}
+
+impl WidgetDowncast for FocusableWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 
@@ -96,6 +102,12 @@ impl ContainerWidget {
     }
 }
 
+impl WidgetDowncast for ContainerWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
 impl Widget for ContainerWidget {
     fn layout(
         &mut self,
@@ -139,6 +151,12 @@ impl ScopeWidget {
         Self {
             id: WidgetInternalId::new(),
         }
+    }
+}
+
+impl WidgetDowncast for ScopeWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 
@@ -666,6 +684,12 @@ impl NonScopeModalWidget {
         Self {
             id: WidgetInternalId::new(),
         }
+    }
+}
+
+impl WidgetDowncast for NonScopeModalWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 
@@ -1364,6 +1388,12 @@ impl ActivatableWidget {
     }
 }
 
+impl WidgetDowncast for ActivatableWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
 impl Widget for ActivatableWidget {
     fn layout(
         &mut self,
@@ -1416,6 +1446,12 @@ impl NonActivatableWidget {
             activations,
             label,
         }
+    }
+}
+
+impl WidgetDowncast for NonActivatableWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 

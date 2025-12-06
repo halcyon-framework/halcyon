@@ -3,7 +3,7 @@
 // Use with tree.set_flex(node, FlexParams::flexible(1.0)) for flex behavior.
 
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::widget::{LayoutContext, PaintContext, Widget};
+use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
@@ -35,6 +35,12 @@ impl FlexSpacer {
 impl Default for FlexSpacer {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl WidgetDowncast for FlexSpacer {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 

@@ -6,7 +6,7 @@ use crate::core::layout::{
     shrink_constraints,
 };
 use crate::core::scene::Color;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
@@ -57,6 +57,12 @@ impl Panel {
 
     pub fn with_background(mut self, color: Color) -> Self {
         self.background = color;
+        self
+    }
+}
+
+impl WidgetDowncast for Panel {
+    fn as_any(&self) -> &dyn std::any::Any {
         self
     }
 }

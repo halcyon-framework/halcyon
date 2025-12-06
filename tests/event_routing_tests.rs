@@ -5,7 +5,7 @@ use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_position
 use halcyon::core::event::*;
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
+use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::WidgetTree;
 use halcyon::utils::id::WidgetInternalId;
 use halcyon::utils::math::{Point, RectF, Size};
@@ -40,6 +40,12 @@ impl TestWidget {
     #[allow(dead_code)]
     fn clear_events(&self) {
         self.events_received.borrow_mut().clear()
+    }
+}
+
+impl WidgetDowncast for TestWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 

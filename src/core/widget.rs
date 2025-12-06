@@ -7,6 +7,28 @@ use crate::core::theme::Theme;
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::utils::math::{RectF, Size};
+use std::any::Any;
+
+// ============================================================================
+// Sealed trait pattern for internal downcasting
+// ============================================================================
+
+/// Private module to seal the WidgetDowncast trait.
+/// This prevents external crates from implementing WidgetDowncast.
+mod sealed {
+    use std::any::Any;
+
+    /// Sealed trait for widget downcasting.
+    /// Only accessible within the crate for testing and internal use.
+    pub trait WidgetDowncast {
+        fn as_any(&self) -> &dyn Any;
+    }
+}
+
+/// Sealed trait for internal downcasting.
+/// This is an implementation detail - external code should not rely on it.
+#[doc(hidden)]
+pub use sealed::WidgetDowncast;
 
 /// RFC-HAL-035: Stable, cheap key for widget paint/content state.
 /// Widgets that don't care can just return None from content_key().
@@ -321,12 +343,11 @@ impl<'a> EventContext<'a> {
 }
 
 /// Core widget trait - all UI components implement this
-pub trait Widget: std::any::Any {
-    /// Downcast to concrete type for testing and debugging.
-    /// Default implementation provided for all Widget implementations.
-    fn as_any(&self) -> &dyn std::any::Any {
-        panic!("as_any not implemented for this widget")
-    }
+///
+/// Note: Widgets must also implement `WidgetDowncast` (sealed trait) for
+/// internal downcasting support. This is handled automatically by implementing
+/// `as_any(&self) -> &dyn Any { self }` in each widget.
+pub trait Widget: Any + sealed::WidgetDowncast {
     /// Compute layout given constraints.
     ///
     /// RFC-HAL-086 Stage 2: Returns LayoutResult containing both:

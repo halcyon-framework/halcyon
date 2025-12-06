@@ -5,7 +5,7 @@
 
 use crate::core::layout::{Alignment, FlexParams, LayoutResult};
 use crate::core::scene::Color;
-use crate::core::widget::{LayoutContext, PaintContext, Widget};
+use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::utils::math::RectF;
@@ -68,6 +68,12 @@ impl FlowGrid {
             shrink: 1.0,
             basis: self.min_item_width,
         }
+    }
+}
+
+impl WidgetDowncast for FlowGrid {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 

@@ -6,7 +6,7 @@ use crate::core::app::{Screen, ScreenContext, ScreenFrameContext};
 use crate::core::event::{FusedInputEvent, KeyCode};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::scene::Color;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{Point, RectF, Size};
@@ -28,6 +28,12 @@ impl DimLayerWidget {
         Self {
             id: WidgetInternalId::new(),
         }
+    }
+}
+
+impl WidgetDowncast for DimLayerWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 

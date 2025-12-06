@@ -5,7 +5,7 @@ use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::paragraph::{LayoutParams, Line, Paragraph, ParagraphLayoutEngine, TextAlign};
 use crate::core::scene::Color;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
@@ -128,6 +128,12 @@ impl TextBlock {
         }
 
         Some(Cow::Owned(out))
+    }
+}
+
+impl WidgetDowncast for TextBlock {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 

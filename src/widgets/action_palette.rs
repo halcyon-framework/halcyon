@@ -5,7 +5,7 @@
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::scene::Color;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::runtime::actions::{Action, ActionId, ActionRegistry};
 use crate::utils::id::WidgetInternalId;
@@ -193,6 +193,12 @@ impl ActionPalette {
         } else {
             None
         }
+    }
+}
+
+impl WidgetDowncast for ActionPalette {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 

@@ -2,7 +2,7 @@
 // A simple spacer with fixed dimensions. No children, no events, no painting.
 
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::widget::{LayoutContext, PaintContext, Widget};
+use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
@@ -46,6 +46,12 @@ impl FixedSpacer {
     /// Height is 0, width is the specified value.
     pub fn horizontal(width: f32) -> Self {
         Self::new(width, 0.0)
+    }
+}
+
+impl WidgetDowncast for FixedSpacer {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 

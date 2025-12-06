@@ -5,7 +5,7 @@ use crate::core::layout::{
     shrink_constraints,
 };
 use crate::core::scene::Color;
-use crate::core::widget::{LayoutContext, PaintContext, Widget};
+use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
@@ -51,6 +51,12 @@ impl Container {
 
     pub fn with_height(mut self, height: f32) -> Self {
         self.fixed_height = Some(height);
+        self
+    }
+}
+
+impl WidgetDowncast for Container {
+    fn as_any(&self) -> &dyn std::any::Any {
         self
     }
 }

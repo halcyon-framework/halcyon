@@ -4,7 +4,7 @@ use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_position
 use halcyon::core::event::{FusedInputEvent, PointerButton, PointerButtonsState, PointerDevice};
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
+use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
 use halcyon::utils::id::WidgetInternalId;
 use halcyon::utils::math::{Point, RectF, Size};
@@ -35,6 +35,12 @@ impl HoverableWidget {
             events,
             label,
         }
+    }
+}
+
+impl WidgetDowncast for HoverableWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 
@@ -83,6 +89,12 @@ impl ContainerWidget {
     }
 }
 
+impl WidgetDowncast for ContainerWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
 impl Widget for ContainerWidget {
     fn layout(
         &mut self,
@@ -113,6 +125,12 @@ impl ScopeWidget {
         Self {
             id: WidgetInternalId::new(),
         }
+    }
+}
+
+impl WidgetDowncast for ScopeWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 

@@ -2,7 +2,7 @@
 
 use crate::core::layout::{Constraints, LayoutResult, Padding};
 use crate::core::scene::Color;
-use crate::core::widget::{LayoutContext, PaintContext, Widget};
+use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
@@ -70,6 +70,12 @@ impl Legend {
 
     pub fn with_label_size(mut self, size: f32) -> Self {
         self.label_size = size;
+        self
+    }
+}
+
+impl WidgetDowncast for Legend {
+    fn as_any(&self) -> &dyn std::any::Any {
         self
     }
 }

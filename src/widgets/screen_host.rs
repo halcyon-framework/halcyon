@@ -5,7 +5,7 @@
 // where AppRoot rebuilds the active view subtree each frame.
 
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::widget::{LayoutContext, PaintContext, Widget};
+use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
@@ -38,6 +38,12 @@ impl ScreenHost {
 impl Default for ScreenHost {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl WidgetDowncast for ScreenHost {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 

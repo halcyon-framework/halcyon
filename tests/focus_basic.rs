@@ -4,7 +4,7 @@ use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_position
 use halcyon::core::event::{FusedInputEvent, KeyCode, Modifiers, PointerButton, PointerDevice};
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
+use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
 use halcyon::utils::id::{TreeWidgetId, WidgetInternalId};
 use halcyon::utils::math::{Point, RectF, Size};
@@ -39,6 +39,12 @@ impl FocusableWidget {
             events,
             label,
         }
+    }
+}
+
+impl WidgetDowncast for FocusableWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 
@@ -117,6 +123,12 @@ impl NonFocusableWidget {
             events,
             label,
         }
+    }
+}
+
+impl WidgetDowncast for NonFocusableWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 
