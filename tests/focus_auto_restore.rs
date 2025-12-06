@@ -476,6 +476,12 @@ fn test_restore_blocked_by_focus_scope() {
         None,
         "Focus should not be restored when focus scope is active"
     );
+
+    // RFC-HAL-089 Stage 3: Memory must be cleared when scope blocks restore
+    assert!(
+        !router.focus_manager.has_remembered_focus(),
+        "Memory must be cleared when scope blocks restore"
+    );
 }
 
 // ============================================================================
@@ -562,6 +568,12 @@ fn test_restore_skipped_if_user_reassigned_focus_early() {
         !events.borrow().contains(&"A: focus".to_string()),
         "A should not receive focus when B already focused: {:?}",
         *events.borrow()
+    );
+
+    // RFC-HAL-089 Stage 2: Memory must be cleared when user overrides focus
+    assert!(
+        !router.focus_manager.has_remembered_focus(),
+        "Memory must be cleared when user overrides focus"
     );
 }
 

@@ -520,16 +520,19 @@ impl EventRouter {
 
         // Condition 1: No widget currently focused (don't overwrite user-triggered focus)
         if self.focus_manager.focused().is_some() {
-            tracing::debug!("RFC-HAL-038 Stage 10: Restore skipped - widget already focused");
-            // Put the memory back since we didn't use it
-            self.focus_manager.remember_focus(last_focus);
+            tracing::debug!(
+                "RFC-HAL-089 Stage 2: Restore skipped — user already focused another widget; dropping memory"
+            );
+            // DO NOT re-store memory — user intent overrides memory
             return;
         }
 
         // Condition 2: No focus scope is active
         if self.focus_manager.active_scope().is_some() {
-            tracing::debug!("RFC-HAL-038 Stage 10: Restore blocked by active focus scope");
-            // Don't put memory back - scope presence means we shouldn't restore
+            tracing::debug!(
+                "RFC-HAL-089 Stage 3: Active focus scope blocks restore — dropping memory"
+            );
+            // memory already consumed by take_last_focus(); do NOT restore it
             return;
         }
 
