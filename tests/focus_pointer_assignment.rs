@@ -1,0 +1,348 @@
+// RFC-HAL-038 Stage 7: Focus Assignment from Pointer Events
+//
+// Tests that verify focus is only assigned on Primary (left) mouse button,
+// not on Secondary (right), Auxiliary (middle), or other buttons.
+
+use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
+use halcyon::core::event::{Event, EventPhase, FusedInputEvent, PointerButton, PointerDevice};
+use halcyon::core::event_router::EventRouter;
+use halcyon::core::layout::{Constraints, LayoutResult};
+use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::utils::id::WidgetInternalId;
+use halcyon::utils::math::{Point, RectF, Size};
+use std::time::Instant;
+
+// ============================================================================
+// Test Widget: Focusable
+// ============================================================================
+
+struct FocusableTestWidget {
+    id: WidgetInternalId,
+    label: &'static str,
+}
+
+impl FocusableTestWidget {
+    fn new(label: &'static str) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            label,
+        }
+    }
+}
+
+impl WidgetDowncast for FocusableTestWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for FocusableTestWidget {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        _constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        LayoutResult::fit(Size::new(100.0, 50.0))
+    }
+
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn focusable(&self) -> bool {
+        true
+    }
+
+    fn on_focus(&mut self, _cx: &mut EventContext) {
+        tracing::debug!("FocusableTestWidget '{}' gained focus", self.label);
+    }
+
+    fn on_blur(&mut self, _cx: &mut EventContext) {
+        tracing::debug!("FocusableTestWidget '{}' lost focus", self.label);
+    }
+
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
+        false
+    }
+}
+
+// ============================================================================
+// Test Widget: Non-Focusable Container
+// ============================================================================
+
+struct ContainerWidget {
+    id: WidgetInternalId,
+}
+
+impl ContainerWidget {
+    fn new() -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+        }
+    }
+}
+
+impl WidgetDowncast for ContainerWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for ContainerWidget {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        _constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        LayoutResult::fit(Size::new(400.0, 200.0))
+    }
+
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn focusable(&self) -> bool {
+        false
+    }
+
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
+        false
+    }
+}
+
+// ============================================================================
+// Helper: Setup tree with two focusable widgets
+// ============================================================================
+
+fn setup_focus_test() -> (WidgetTree, EventRouter, NodeId, NodeId, NodeId) {
+    let mut tree = WidgetTree::new();
+
+    // Root container (non-focusable)
+    let root = tree.create_root(Box::new(ContainerWidget::new()), None, 0);
+    tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 200.0));
+
+    // Widget A (focusable) at (10, 10, 100, 50)
+    let widget_a = tree.add_child(root, Box::new(FocusableTestWidget::new("A")), None, 0);
+    tree.set_rect(widget_a, RectF::new(10.0, 10.0, 100.0, 50.0));
+
+    // Widget B (focusable) at (150, 10, 100, 50)
+    let widget_b = tree.add_child(root, Box::new(FocusableTestWidget::new("B")), None, 0);
+    tree.set_rect(widget_b, RectF::new(150.0, 10.0, 100.0, 50.0));
+
+    compute_absolute_positions(&mut tree, root, Point::zero());
+    compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    tree.compute_viewports(root);
+
+    let router = EventRouter::new();
+    (tree, router, root, widget_a, widget_b)
+}
+
+// ============================================================================
+// Test 1: Left-click assigns focus
+// ============================================================================
+
+#[test]
+fn test_left_click_assigns_focus() {
+    let (mut tree, mut router, root, widget_a, _widget_b) = setup_focus_test();
+    let id_a = tree.node(widget_a).unwrap().id;
+
+    // Initially no focus
+    assert_eq!(router.focus_manager.focused(), None);
+
+    // Left-click on widget A
+    let left_click = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(50.0, 30.0), // Inside widget A (10-110, 10-60)
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, left_click, Some(root));
+
+    // Widget A should now have focus
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(id_a),
+        "Left-click should assign focus to clicked widget"
+    );
+}
+
+// ============================================================================
+// Test 2: Right-click does NOT assign focus
+// ============================================================================
+
+#[test]
+fn test_right_click_does_not_assign_focus() {
+    let (mut tree, mut router, root, widget_a, _widget_b) = setup_focus_test();
+
+    // Initially no focus
+    assert_eq!(router.focus_manager.focused(), None);
+
+    // Right-click on widget A
+    let right_click = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(50.0, 30.0), // Inside widget A
+        device: PointerDevice::Mouse,
+        button: PointerButton::Secondary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, right_click, Some(root));
+
+    // Focus should still be None
+    assert_eq!(
+        router.focus_manager.focused(),
+        None,
+        "Right-click should NOT assign focus"
+    );
+}
+
+// ============================================================================
+// Test 3: Middle-click (Auxiliary) does NOT assign focus
+// ============================================================================
+
+#[test]
+fn test_auxiliary_click_does_not_assign_focus() {
+    let (mut tree, mut router, root, widget_a, _widget_b) = setup_focus_test();
+
+    // Initially no focus
+    assert_eq!(router.focus_manager.focused(), None);
+
+    // Middle-click on widget A
+    let middle_click = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(50.0, 30.0), // Inside widget A
+        device: PointerDevice::Mouse,
+        button: PointerButton::Auxiliary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, middle_click, Some(root));
+
+    // Focus should still be None
+    assert_eq!(
+        router.focus_manager.focused(),
+        None,
+        "Middle-click (Auxiliary) should NOT assign focus"
+    );
+}
+
+// ============================================================================
+// Test 4: Right-click elsewhere does NOT remove existing focus
+// ============================================================================
+
+#[test]
+fn test_right_click_elsewhere_keeps_focus() {
+    let (mut tree, mut router, root, widget_a, widget_b) = setup_focus_test();
+    let id_a = tree.node(widget_a).unwrap().id;
+
+    // First, left-click on widget A to give it focus
+    let left_click = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(50.0, 30.0), // Inside widget A
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, left_click, Some(root));
+    assert_eq!(router.focus_manager.focused(), Some(id_a));
+
+    // Now right-click on widget B
+    let right_click = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(200.0, 30.0), // Inside widget B (150-250, 10-60)
+        device: PointerDevice::Mouse,
+        button: PointerButton::Secondary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, right_click, Some(root));
+
+    // Widget A should STILL have focus (right-click doesn't transfer or clear)
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(id_a),
+        "Right-click elsewhere should NOT remove existing focus"
+    );
+}
+
+// ============================================================================
+// Test 5: Left-click on non-focusable does NOT clear existing focus
+// ============================================================================
+
+#[test]
+fn test_left_click_on_non_focusable_keeps_focus() {
+    let (mut tree, mut router, root, widget_a, _widget_b) = setup_focus_test();
+    let id_a = tree.node(widget_a).unwrap().id;
+
+    // First, left-click on widget A to give it focus
+    let left_click = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(50.0, 30.0), // Inside widget A
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, left_click, Some(root));
+    assert_eq!(router.focus_manager.focused(), Some(id_a));
+
+    // Now left-click on the non-focusable container (outside both widgets)
+    let click_container = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(350.0, 150.0), // Inside container but outside focusable widgets
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, click_container, Some(root));
+
+    // Widget A should still have focus (clicking non-focusable doesn't clear)
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(id_a),
+        "Left-click on non-focusable widget should NOT clear existing focus"
+    );
+}
+
+// ============================================================================
+// Test 6: Left-click transfers focus between focusable widgets
+// ============================================================================
+
+#[test]
+fn test_left_click_transfers_focus() {
+    let (mut tree, mut router, root, widget_a, widget_b) = setup_focus_test();
+    let id_a = tree.node(widget_a).unwrap().id;
+    let id_b = tree.node(widget_b).unwrap().id;
+
+    // Left-click on widget A
+    let click_a = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(50.0, 30.0), // Inside widget A
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, click_a, Some(root));
+    assert_eq!(router.focus_manager.focused(), Some(id_a));
+
+    // Left-click on widget B
+    let click_b = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos: Point::new(200.0, 30.0), // Inside widget B
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(&mut tree, click_b, Some(root));
+
+    // Focus should transfer to widget B
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(id_b),
+        "Left-click should transfer focus to new focusable widget"
+    );
+}

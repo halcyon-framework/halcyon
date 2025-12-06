@@ -4,7 +4,7 @@
 
 use crate::core::event::{
     Event, EventPhase, FocusEvent, FocusManager, FusedInputEvent, KeyCode, KeyEvent, Modifiers,
-    PointerCapture, PointerEvent, PointerEventKind,
+    PointerButton, PointerCapture, PointerEvent, PointerEventKind,
 };
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
@@ -945,11 +945,14 @@ impl EventRouter {
                 click_count,
                 ..
             } => {
-                // RFC-HAL-038: Before routing, check if hit widget is focusable and request focus
-                if let Some(hit_result) = tree.hit_test(pos.x, pos.y) {
-                    let target_id = hit_result.widget_id;
-                    if self.is_widget_focusable(tree, target_id) {
-                        self.request_focus_for_widget(tree, target_id);
+                // RFC-HAL-038 Stage 7: Only assign focus on Primary (left) button
+                // Secondary (right), Auxiliary (middle), and other buttons must NOT assign focus
+                if button == PointerButton::Primary {
+                    if let Some(hit_result) = tree.hit_test(pos.x, pos.y) {
+                        let target_id = hit_result.widget_id;
+                        if self.is_widget_focusable(tree, target_id) {
+                            self.request_focus_for_widget(tree, target_id);
+                        }
                     }
                 }
 
