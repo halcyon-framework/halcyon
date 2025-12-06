@@ -4,6 +4,7 @@ use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{
     Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints,
 };
+use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -25,6 +26,8 @@ pub struct Button {
     pub on_click: Option<Box<dyn FnMut()>>,
     // Internal state for hit-testing
     bounds: Size,
+    /// RFC-HAL-038: Whether this button currently has keyboard focus
+    focused: bool,
 }
 
 impl Button {
@@ -36,6 +39,7 @@ impl Button {
             state: ButtonState::Normal,
             on_click: None,
             bounds: Size::zero(),
+            focused: false,
         }
     }
 
@@ -105,6 +109,24 @@ impl Widget for Button {
             ButtonState::Hovered => cx.theme.button.hover_background,
             ButtonState::Pressed => cx.theme.button.active_background,
         };
+
+        // RFC-HAL-038: Draw focus ring if focused
+        if self.focused {
+            // Draw outer focus ring (slightly larger, contrasting color)
+            let focus_ring_rect = RectF::new(
+                rect.x - 2.0,
+                rect.y - 2.0,
+                rect.width + 4.0,
+                rect.height + 4.0,
+            );
+            let focus_color = Color::rgba(0.3, 0.5, 0.9, 1.0); // Blue focus ring
+            cx.scene.push_rounded_rect(
+                focus_ring_rect,
+                focus_color,
+                cx.theme.button.border_radius + 2.0,
+                1,
+            );
+        }
 
         // Draw background with border radius from theme
         // rect is already absolute coordinates from paint_node()
@@ -233,5 +255,23 @@ impl Widget for Button {
 
     fn id(&self) -> WidgetInternalId {
         self.id
+    }
+
+    // ========================================================================
+    // RFC-HAL-038: Focus System
+    // ========================================================================
+
+    fn focusable(&self) -> bool {
+        true
+    }
+
+    fn on_focus(&mut self, _cx: &mut EventContext) {
+        self.focused = true;
+        tracing::debug!("Button {:?}: gained focus", self.id.0);
+    }
+
+    fn on_blur(&mut self, _cx: &mut EventContext) {
+        self.focused = false;
+        tracing::debug!("Button {:?}: lost focus", self.id.0);
     }
 }

@@ -773,6 +773,9 @@ pub fn run_ui_loop<F>(
         //    2. Base screen (handle_input)
         //    3. AppRoot (global shortcuts, ESC)
         //    4. Widget tree
+        // RFC-HAL-038 Stage 2: Get active root for Tab navigation
+        let active_root = app_root.active_root_node();
+
         for event in fused_events.drain(..) {
             if app_root.handle_fused_input_modal_first(&event, &mut widget_tree) {
                 // Event fully handled at app/screen level – do not send to widgets
@@ -780,7 +783,8 @@ pub fn run_ui_loop<F>(
             }
 
             // Fallback: normal widget routing
-            event_router.route_input_event(&mut widget_tree, event);
+            // RFC-HAL-038 Stage 2: Pass root for Tab navigation
+            event_router.route_input_event(&mut widget_tree, event, Some(active_root));
         }
 
         // 7. RFC-HAL-018 Stage 9: Process queued navigation commands
@@ -800,7 +804,7 @@ pub fn run_ui_loop<F>(
         }
 
         // 10. Build scene
-        let active_root = app_root.active_root_node();
+        // Note: active_root already computed for Tab navigation at step 6
         let scene = build_scene(
             &mut widget_tree,
             active_root,

@@ -155,13 +155,19 @@ pub struct HitTestResult {
 
 /// Focus manager - tracks which widget has keyboard focus
 /// RFC-HAL-038: Extended with request_focus/clear_focus for lifecycle management
+/// RFC-HAL-038 Stage 2: Extended with focus_chain for Tab navigation
 pub struct FocusManager {
     focused: Option<TreeWidgetId>,
+    /// RFC-HAL-038 Stage 2: Ordered list of focusable widgets (DFS order)
+    focus_chain: Vec<TreeWidgetId>,
 }
 
 impl FocusManager {
     pub fn new() -> Self {
-        Self { focused: None }
+        Self {
+            focused: None,
+            focus_chain: Vec::new(),
+        }
     }
 
     pub fn focused(&self) -> Option<TreeWidgetId> {
@@ -205,6 +211,126 @@ impl FocusManager {
     /// Caller (EventRouter) is responsible for calling on_blur on the old widget.
     pub fn clear_focus(&mut self) -> Option<TreeWidgetId> {
         self.focused.take()
+    }
+
+    // ========================================================================
+    // RFC-HAL-038 Stage 2: Tab Navigation
+    // ========================================================================
+
+    /// RFC-HAL-038 Stage 2: Rebuild the focus chain from the widget tree.
+    ///
+    /// Performs a DFS traversal of the tree, collecting all focusable widgets
+    /// in traversal order. If the currently focused widget is no longer in
+    /// the tree, focus is cleared.
+    ///
+    /// Call this before Tab navigation or after tree structure changes.
+    pub fn rebuild_focus_chain(
+        &mut self,
+        tree: &crate::core::widget_tree::WidgetTree,
+        root: crate::core::widget_tree::NodeId,
+    ) {
+        self.focus_chain.clear();
+        self.collect_focusables_dfs(tree, root);
+
+        // If current focused widget is no longer in chain, clear focus
+        if let Some(focused_id) = self.focused {
+            if !self.focus_chain.contains(&focused_id) {
+                self.focused = None;
+            }
+        }
+    }
+
+    /// DFS helper to collect focusable widgets
+    fn collect_focusables_dfs(
+        &mut self,
+        tree: &crate::core::widget_tree::WidgetTree,
+        node_id: crate::core::widget_tree::NodeId,
+    ) {
+        if let Some(node) = tree.node(node_id) {
+            // Check if this widget is focusable
+            if node.widget.focusable() {
+                self.focus_chain.push(node.id);
+            }
+
+            // Recurse into children
+            let children = tree.children(node_id);
+            for child_id in children {
+                self.collect_focusables_dfs(tree, child_id);
+            }
+        }
+    }
+
+    /// RFC-HAL-038 Stage 2: Get the next focusable widget for Tab navigation.
+    ///
+    /// Returns the next widget ID in the focus chain, or None if:
+    /// - The focus chain is empty
+    ///
+    /// Behavior:
+    /// - If no widget is focused: returns the first focusable widget
+    /// - If focused widget is in chain: returns the next widget (with wrap-around)
+    /// - If only one focusable widget: returns that widget (no-op but valid)
+    pub fn tab_next(&self) -> Option<TreeWidgetId> {
+        if self.focus_chain.is_empty() {
+            return None;
+        }
+
+        match self.focused {
+            None => {
+                // No focus: return first focusable
+                self.focus_chain.first().copied()
+            }
+            Some(current_id) => {
+                // Find current index and compute next with wrap
+                if let Some(idx) = self.focus_chain.iter().position(|&id| id == current_id) {
+                    let next_idx = (idx + 1) % self.focus_chain.len();
+                    Some(self.focus_chain[next_idx])
+                } else {
+                    // Current not in chain (shouldn't happen after rebuild), return first
+                    self.focus_chain.first().copied()
+                }
+            }
+        }
+    }
+
+    /// RFC-HAL-038 Stage 2: Get the previous focusable widget for Shift+Tab navigation.
+    ///
+    /// Returns the previous widget ID in the focus chain, or None if:
+    /// - The focus chain is empty
+    ///
+    /// Behavior:
+    /// - If no widget is focused: returns the last focusable widget
+    /// - If focused widget is in chain: returns the previous widget (with wrap-around)
+    /// - If only one focusable widget: returns that widget (no-op but valid)
+    pub fn tab_prev(&self) -> Option<TreeWidgetId> {
+        if self.focus_chain.is_empty() {
+            return None;
+        }
+
+        match self.focused {
+            None => {
+                // No focus: return last focusable
+                self.focus_chain.last().copied()
+            }
+            Some(current_id) => {
+                // Find current index and compute prev with wrap
+                if let Some(idx) = self.focus_chain.iter().position(|&id| id == current_id) {
+                    let prev_idx = if idx == 0 {
+                        self.focus_chain.len() - 1
+                    } else {
+                        idx - 1
+                    };
+                    Some(self.focus_chain[prev_idx])
+                } else {
+                    // Current not in chain, return last
+                    self.focus_chain.last().copied()
+                }
+            }
+        }
+    }
+
+    /// RFC-HAL-038 Stage 2: Get the current focus chain (for testing/debugging).
+    pub fn focus_chain(&self) -> &[TreeWidgetId] {
+        &self.focus_chain
     }
 }
 

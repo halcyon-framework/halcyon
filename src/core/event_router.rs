@@ -3,7 +3,7 @@
 // RFC-HAL-033: Input Fusion integration
 
 use crate::core::event::{
-    Event, EventPhase, FocusEvent, FocusManager, FusedInputEvent, KeyEvent, Modifiers,
+    Event, EventPhase, FocusEvent, FocusManager, FusedInputEvent, KeyCode, KeyEvent, Modifiers,
     PointerCapture, PointerEvent, PointerEventKind,
 };
 use crate::core::widget_tree::WidgetTree;
@@ -466,6 +466,41 @@ impl EventRouter {
         }
         false
     }
+
+    /// RFC-HAL-038 Stage 2: Handle Tab key navigation.
+    ///
+    /// Rebuilds focus chain, computes next/prev target, and changes focus.
+    /// Returns true if Tab was handled (focus chain not empty).
+    ///
+    /// # Arguments
+    /// * `tree` - The widget tree
+    /// * `root` - The root node for focus chain enumeration
+    /// * `reverse` - If true, navigate backwards (Shift+Tab)
+    pub fn handle_tab_navigation(
+        &mut self,
+        tree: &mut WidgetTree,
+        root: crate::core::widget_tree::NodeId,
+        reverse: bool,
+    ) -> bool {
+        // Rebuild focus chain before navigation
+        self.focus_manager.rebuild_focus_chain(tree, root);
+
+        // Get next/prev target
+        let target = if reverse {
+            self.focus_manager.tab_prev()
+        } else {
+            self.focus_manager.tab_next()
+        };
+
+        // If we have a target, focus it
+        if let Some(target_id) = target {
+            self.request_focus_for_widget(tree, target_id);
+            true
+        } else {
+            // No focusable widgets
+            false
+        }
+    }
 }
 
 // ============================================================================
@@ -475,8 +510,14 @@ impl EventRouter {
 impl EventRouter {
     /// Route a fused input event through the widget tree
     /// RFC-HAL-033: Converts FusedInputEvent to existing Event types for widget dispatch
+    /// RFC-HAL-038 Stage 2: Added optional root parameter for Tab navigation
     #[allow(deprecated)] // Uses deprecated route_pointer_event/route_key_event internally during transition
-    pub fn route_input_event(&mut self, tree: &mut WidgetTree, event: FusedInputEvent) {
+    pub fn route_input_event(
+        &mut self,
+        tree: &mut WidgetTree,
+        event: FusedInputEvent,
+        root: Option<crate::core::widget_tree::NodeId>,
+    ) {
         match event {
             FusedInputEvent::PointerMove { pos, .. } => {
                 let pointer_event = PointerEvent {
@@ -591,6 +632,17 @@ impl EventRouter {
                 repeat,
                 ..
             } => {
+                // RFC-HAL-038 Stage 2: Intercept Tab for focus navigation
+                if key_code == KeyCode::Tab {
+                    if let Some(root_id) = root {
+                        let reverse = modifiers.shift;
+                        self.handle_tab_navigation(tree, root_id, reverse);
+                        // Tab handled, skip normal routing
+                        return;
+                    }
+                    // No root provided, fall through to normal routing
+                }
+
                 let key_event = KeyEvent {
                     key_code,
                     is_down: true,
