@@ -409,3 +409,467 @@ fn test_fixed_spacer_horizontal() {
         expected_x2
     );
 }
+
+// ============================================================================
+// Test 9: Cross-Axis Alignment Matrix (Row with tight constraints)
+// ============================================================================
+
+#[test]
+fn test_alignment_start_row() {
+    let mut tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    let root = tree.create_root(
+        Box::new(Flex::row().with_align_items(Alignment::Start)),
+        None,
+        0,
+    );
+    let child = tree.add_child(root, Box::new(Label::new("Test")), None, 0);
+
+    let constraints = Constraints::tight(Size::new(200.0, 100.0));
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+
+    let rect = tree.node(child).unwrap().rect;
+    // Start alignment: y = 0
+    assert!(
+        rect.y.abs() < 0.1,
+        "Start alignment: child y={} should be ~0",
+        rect.y
+    );
+}
+
+#[test]
+fn test_alignment_center_row() {
+    let mut tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    let root = tree.create_root(
+        Box::new(Flex::row().with_align_items(Alignment::Center)),
+        None,
+        0,
+    );
+    let child = tree.add_child(root, Box::new(Label::new("Test")), None, 0);
+
+    let constraints = Constraints::tight(Size::new(200.0, 100.0));
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+
+    let rect = tree.node(child).unwrap().rect;
+    // Center alignment: y = (container - child) / 2
+    let expected_y = (100.0 - rect.height) / 2.0;
+    assert!(
+        (rect.y - expected_y).abs() < 1.0,
+        "Center alignment: child y={} should be ~{} (centered in 100px)",
+        rect.y,
+        expected_y
+    );
+}
+
+#[test]
+fn test_alignment_end_row() {
+    let mut tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    let root = tree.create_root(
+        Box::new(Flex::row().with_align_items(Alignment::End)),
+        None,
+        0,
+    );
+    let child = tree.add_child(root, Box::new(Label::new("Test")), None, 0);
+
+    let constraints = Constraints::tight(Size::new(200.0, 100.0));
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+
+    let rect = tree.node(child).unwrap().rect;
+    // End alignment: y + height = container height
+    let bottom = rect.y + rect.height;
+    assert!(
+        (bottom - 100.0).abs() < 1.0,
+        "End alignment: child bottom={} should be ~100",
+        bottom
+    );
+}
+
+#[test]
+fn test_alignment_stretch_row() {
+    let mut tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    let root = tree.create_root(
+        Box::new(Flex::row().with_align_items(Alignment::Stretch)),
+        None,
+        0,
+    );
+    let child = tree.add_child(root, Box::new(Label::new("Test")), None, 0);
+
+    let constraints = Constraints::tight(Size::new(200.0, 100.0));
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+
+    let rect = tree.node(child).unwrap().rect;
+    // Stretch: height = container height, y = 0
+    assert!(
+        rect.y.abs() < 0.1,
+        "Stretch alignment: child y={} should be ~0",
+        rect.y
+    );
+    assert!(
+        (rect.height - 100.0).abs() < 1.0,
+        "Stretch alignment: child height={} should be ~100",
+        rect.height
+    );
+}
+
+// ============================================================================
+// Test 10: Grow/Shrink Interaction
+// ============================================================================
+
+#[test]
+fn test_grow_proportional_distribution() {
+    let mut tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    // Three children with grow factors 1, 2, 3
+    let root = tree.create_root(Box::new(Flex::row().with_spacing(0.0)), None, 0);
+
+    let child1 = tree.add_child(root, Box::new(FlexSpacer::new()), None, 0);
+    tree.set_flex(child1, FlexParams::new(1.0, 1.0, 0.0)); // grow=1
+
+    let child2 = tree.add_child(root, Box::new(FlexSpacer::new()), None, 0);
+    tree.set_flex(child2, FlexParams::new(2.0, 1.0, 0.0)); // grow=2
+
+    let child3 = tree.add_child(root, Box::new(FlexSpacer::new()), None, 0);
+    tree.set_flex(child3, FlexParams::new(3.0, 1.0, 0.0)); // grow=3
+
+    let constraints = Constraints::tight(Size::new(600.0, 50.0));
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+
+    let rect1 = tree.node(child1).unwrap().rect;
+    let rect2 = tree.node(child2).unwrap().rect;
+    let rect3 = tree.node(child3).unwrap().rect;
+
+    // Total grow = 1+2+3 = 6, so widths should be 100, 200, 300
+    assert!(
+        (rect1.width - 100.0).abs() < 1.0,
+        "Child1 (grow=1) width={} should be ~100 (600/6)",
+        rect1.width
+    );
+    assert!(
+        (rect2.width - 200.0).abs() < 1.0,
+        "Child2 (grow=2) width={} should be ~200 (600*2/6)",
+        rect2.width
+    );
+    assert!(
+        (rect3.width - 300.0).abs() < 1.0,
+        "Child3 (grow=3) width={} should be ~300 (600*3/6)",
+        rect3.width
+    );
+}
+
+#[test]
+fn test_shrink_proportional_distribution() {
+    let mut tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    // Three children with basis=200 each but container only 300
+    // shrink factors: 0, 1, 1 - first child won't shrink
+    let root = tree.create_root(Box::new(Flex::row().with_spacing(0.0)), None, 0);
+
+    let child1 = tree.add_child(root, Box::new(Label::new("NoShrink")), None, 0);
+    tree.set_flex(child1, FlexParams::new(0.0, 0.0, 100.0)); // shrink=0, basis=100
+
+    let child2 = tree.add_child(root, Box::new(Label::new("Shrink")), None, 0);
+    tree.set_flex(child2, FlexParams::new(0.0, 1.0, 100.0)); // shrink=1, basis=100
+
+    let child3 = tree.add_child(root, Box::new(Label::new("Shrink")), None, 0);
+    tree.set_flex(child3, FlexParams::new(0.0, 1.0, 100.0)); // shrink=1, basis=100
+
+    // Total basis = 300, container = 200, deficit = 100
+    let constraints = Constraints::tight(Size::new(200.0, 50.0));
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+
+    let rect1 = tree.node(child1).unwrap().rect;
+    let rect2 = tree.node(child2).unwrap().rect;
+    let rect3 = tree.node(child3).unwrap().rect;
+
+    // Child1 (shrink=0) stays at basis=100
+    assert!(
+        (rect1.width - 100.0).abs() < 1.0,
+        "Child1 (shrink=0) width={} should be ~100",
+        rect1.width
+    );
+
+    // Children 2 and 3 share the 100px deficit equally (50 each)
+    // So they should be 100 - 50 = 50 each
+    assert!(
+        (rect2.width - 50.0).abs() < 1.0,
+        "Child2 (shrink=1) width={} should be ~50",
+        rect2.width
+    );
+    assert!(
+        (rect3.width - 50.0).abs() < 1.0,
+        "Child3 (shrink=1) width={} should be ~50",
+        rect3.width
+    );
+}
+
+// ============================================================================
+// Test 11: Spacer Behavior
+// ============================================================================
+
+#[test]
+fn test_spacer_in_row_with_fixed_height() {
+    let mut tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    // Row: Label + FlexSpacer + Label with 500px width
+    let root = tree.create_root(Box::new(Flex::row().with_spacing(0.0)), None, 0);
+
+    let label1 = tree.add_child(root, Box::new(Label::new("Left")), None, 0);
+    let spacer = tree.add_child(root, Box::new(FlexSpacer::new()), None, 0);
+    tree.set_flex(spacer, FlexParams::flexible(1.0));
+    let label2 = tree.add_child(root, Box::new(Label::new("Right")), None, 0);
+
+    let constraints = Constraints::tight(Size::new(500.0, 50.0));
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+
+    let rect1 = tree.node(label1).unwrap().rect;
+    let spacer_rect = tree.node(spacer).unwrap().rect;
+    let rect2 = tree.node(label2).unwrap().rect;
+
+    // Spacer should get the remaining space
+    let expected_spacer_width = 500.0 - rect1.width - rect2.width;
+    assert!(
+        (spacer_rect.width - expected_spacer_width).abs() < 1.0,
+        "FlexSpacer width={} should be ~{} (remaining space)",
+        spacer_rect.width,
+        expected_spacer_width
+    );
+
+    // Right label should be at right edge
+    let right_edge = rect2.x + rect2.width;
+    assert!(
+        (right_edge - 500.0).abs() < 1.0,
+        "Right label should end at x=500, got {}",
+        right_edge
+    );
+}
+
+#[test]
+fn test_fixed_spacer_does_not_collapse() {
+    let mut tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    // Column with FixedSpacer between labels
+    let root = tree.create_root(Box::new(Flex::column().with_spacing(0.0)), None, 0);
+
+    let _label1 = tree.add_child(root, Box::new(Label::new("Top")), None, 0);
+    let spacer = tree.add_child(root, Box::new(FixedSpacer::vertical(50.0)), None, 0);
+    let _label2 = tree.add_child(root, Box::new(Label::new("Bottom")), None, 0);
+
+    // Even with min-height constraint, spacer should maintain its height
+    let constraints = Constraints::new(0.0, 200.0, 0.0, 200.0);
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+
+    let spacer_rect = tree.node(spacer).unwrap().rect;
+    assert!(
+        (spacer_rect.height - 50.0).abs() < 0.1,
+        "FixedSpacer height={} should remain 50.0",
+        spacer_rect.height
+    );
+}
+
+// ============================================================================
+// Test 12: Nested Flex
+// ============================================================================
+
+#[test]
+fn test_nested_flex_no_cross_pollution() {
+    let mut tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    // Outer Row containing an inner Column
+    let outer = tree.create_root(Box::new(Flex::row().with_spacing(0.0)), None, 0);
+    let inner = tree.add_child(outer, Box::new(Flex::column().with_spacing(0.0)), None, 0);
+
+    let label1 = tree.add_child(inner, Box::new(Label::new("Row1")), None, 0);
+    let label2 = tree.add_child(inner, Box::new(Label::new("Row2")), None, 0);
+
+    let constraints = Constraints::tight(Size::new(300.0, 200.0));
+    layout_tree(&mut tree, outer, constraints, &theme, &mut text_engine);
+
+    // Inner column's children should be vertically stacked
+    let rect1 = tree.node(label1).unwrap().rect;
+    let rect2 = tree.node(label2).unwrap().rect;
+
+    // Row2 should be below Row1
+    assert!(
+        rect2.y >= rect1.y + rect1.height - 0.1,
+        "In nested column, label2.y={} should be >= label1.bottom={}",
+        rect2.y,
+        rect1.y + rect1.height
+    );
+
+    // Both should have same x (column layout)
+    assert!(
+        (rect1.x - rect2.x).abs() < 0.1,
+        "Column children should have same x: {} vs {}",
+        rect1.x,
+        rect2.x
+    );
+}
+
+#[test]
+fn test_nested_flex_preserves_natural_height() {
+    let mut tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    // Outer column with inner row (no stretch)
+    let outer = tree.create_root(
+        Box::new(
+            Flex::column()
+                .with_spacing(10.0)
+                .with_align_items(Alignment::Start),
+        ),
+        None,
+        0,
+    );
+    let inner = tree.add_child(outer, Box::new(Flex::row().with_spacing(5.0)), None, 0);
+    let label = tree.add_child(inner, Box::new(Label::new("InnerLabel")), None, 0);
+
+    let constraints = Constraints::tight(Size::new(400.0, 300.0));
+    layout_tree(&mut tree, outer, constraints, &theme, &mut text_engine);
+
+    let label_rect = tree.node(label).unwrap().rect;
+    let inner_rect = tree.node(inner).unwrap().rect;
+
+    // Label should have natural height (not stretched to 300)
+    assert!(
+        label_rect.height < 50.0,
+        "Label height={} should be natural size, not stretched",
+        label_rect.height
+    );
+
+    // Inner row height should match label height
+    assert!(
+        (inner_rect.height - label_rect.height).abs() < 1.0,
+        "Inner row height={} should match label height={}",
+        inner_rect.height,
+        label_rect.height
+    );
+}
+
+// ============================================================================
+// Test 13: Wrap Line Distribution
+// ============================================================================
+
+#[test]
+fn test_wrap_basic_line_break() {
+    let mut tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    // FlowGrid-like setup: 4 items with basis=100, container=250
+    // Should wrap: line1=[100, 100], line2=[100, 100]
+    let root = tree.create_root(
+        Box::new(Flex::row().with_wrap().with_spacing(10.0)),
+        None,
+        0,
+    );
+
+    let mut children = Vec::new();
+    for _ in 0..4 {
+        let child = tree.add_child(root, Box::new(FlexSpacer::new()), None, 0);
+        tree.set_flex(child, FlexParams::new(1.0, 1.0, 100.0)); // basis=100
+        children.push(child);
+    }
+
+    let constraints = Constraints::tight(Size::new(250.0, 300.0));
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+
+    let rect0 = tree.node(children[0]).unwrap().rect;
+    let rect1 = tree.node(children[1]).unwrap().rect;
+    let rect2 = tree.node(children[2]).unwrap().rect;
+    let rect3 = tree.node(children[3]).unwrap().rect;
+
+    // Items 0 and 1 should be on same line (same y)
+    assert!(
+        (rect0.y - rect1.y).abs() < 0.1,
+        "Items 0 and 1 should be on same line: y={} vs y={}",
+        rect0.y,
+        rect1.y
+    );
+
+    // Items 2 and 3 should be on same line (same y, different from line 1)
+    assert!(
+        (rect2.y - rect3.y).abs() < 0.1,
+        "Items 2 and 3 should be on same line: y={} vs y={}",
+        rect2.y,
+        rect3.y
+    );
+
+    // Line 2 should be below line 1
+    assert!(
+        rect2.y > rect0.y + rect0.height - 1.0,
+        "Line 2 (y={}) should be below line 1 bottom ({})",
+        rect2.y,
+        rect0.y + rect0.height
+    );
+}
+
+#[test]
+fn test_wrap_items_grow_to_fill_line() {
+    let mut tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    // 3 items with basis=100, container=250, grow=1
+    // Should wrap: line1=[~120, ~120] (grow to fill 250-10=240, split 2 ways + spacing)
+    // line2=[250] (single item fills width)
+    let root = tree.create_root(
+        Box::new(Flex::row().with_wrap().with_spacing(10.0)),
+        None,
+        0,
+    );
+
+    let child1 = tree.add_child(root, Box::new(FlexSpacer::new()), None, 0);
+    tree.set_flex(child1, FlexParams::new(1.0, 1.0, 100.0));
+
+    let child2 = tree.add_child(root, Box::new(FlexSpacer::new()), None, 0);
+    tree.set_flex(child2, FlexParams::new(1.0, 1.0, 100.0));
+
+    let child3 = tree.add_child(root, Box::new(FlexSpacer::new()), None, 0);
+    tree.set_flex(child3, FlexParams::new(1.0, 1.0, 100.0));
+
+    let constraints = Constraints::tight(Size::new(250.0, 200.0));
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+
+    let rect1 = tree.node(child1).unwrap().rect;
+    let rect2 = tree.node(child2).unwrap().rect;
+    let rect3 = tree.node(child3).unwrap().rect;
+
+    // Items 1 and 2 on line 1 should grow to fill 250px (minus spacing)
+    let line1_total = rect1.width + rect2.width + 10.0; // +spacing
+    assert!(
+        (line1_total - 250.0).abs() < 1.0,
+        "Line 1 items should fill container: {} + {} + 10 = {} (expected ~250)",
+        rect1.width,
+        rect2.width,
+        line1_total
+    );
+
+    // Item 3 alone on line 2 should fill entire width
+    assert!(
+        (rect3.width - 250.0).abs() < 1.0,
+        "Single item on line 2 should fill width: {} (expected ~250)",
+        rect3.width
+    );
+}

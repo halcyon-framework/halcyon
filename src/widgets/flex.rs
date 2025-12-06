@@ -184,6 +184,18 @@ impl Flex {
             let measured_main = main_size(measured_size, self.axis);
             let measured_cross = cross_size(measured_size, self.axis);
 
+            // Invariant 4.1.1-2: Measurements must be valid (non-negative, non-NaN)
+            debug_assert!(
+                measured_main >= 0.0 && !measured_main.is_nan(),
+                "Flex: child measured_main must be >= 0 and not NaN, got {}",
+                measured_main
+            );
+            debug_assert!(
+                measured_cross >= 0.0 && !measured_cross.is_nan(),
+                "Flex: child measured_cross must be >= 0 and not NaN, got {}",
+                measured_cross
+            );
+
             let base_main = if flex.basis > 0.0 {
                 flex.basis
             } else {
@@ -240,10 +252,43 @@ impl Flex {
         let total_final_main: f32 =
             items.iter().map(|it| it.final_main).sum::<f32>() + total_spacing;
 
+        // Invariant 4.2.1-2: Distribution results must be valid
+        for it in &items {
+            debug_assert!(
+                it.final_main >= 0.0,
+                "Flex: final_main must be >= 0, got {}",
+                it.final_main
+            );
+        }
+        // Invariant 4.2.2: Sum of distributed sizes approximately equals available space
+        if main_max_space.is_finite() && !items.is_empty() {
+            debug_assert!(
+                (total_final_main - main_max_space).abs() < 1.0
+                    || total_final_main <= main_max_space,
+                "Flex: total_final_main ({}) should approximately equal main_max_space ({})",
+                total_final_main,
+                main_max_space
+            );
+        }
+
         // Cross axis sizing - respect min constraint for tight layouts
         let max_child_cross = items.iter().map(|it| it.cross).fold(0.0, f32::max);
         let cross_min_space = cross_min(&content_constraints, self.axis);
         let cross_size_final = max_child_cross.max(cross_min_space).min(cross_max_space);
+
+        // Invariant 4.3.2: Cross size respects constraints
+        debug_assert!(
+            cross_size_final >= 0.0,
+            "Flex: cross_size_final must be >= 0, got {}",
+            cross_size_final
+        );
+        debug_assert!(
+            cross_size_final >= cross_min_space - 0.1 && cross_size_final <= cross_max_space + 0.1,
+            "Flex: cross_size_final ({}) must be within [{}, {}]",
+            cross_size_final,
+            cross_min_space,
+            cross_max_space
+        );
 
         // Main axis positioning based on justification
         let space_left = (main_max_space - total_final_main).max(0.0);
@@ -318,12 +363,38 @@ impl Flex {
             cursor += it.final_main + gap;
         }
 
-        // Second layout pass: re-layout children with tight width, loose height
-        // This allows children with fixed height (e.g., Container.with_height(50)) to compute their own height
+        // Second layout pass: re-layout children with tight main-axis constraints
+        // Cross-axis: tight if Stretch alignment, otherwise loose (preserves natural size)
+        // Invariant 4.4.1: Second-pass relayout must not modify main-axis size
         for it in &items {
             if let Some(rect) = cx.tree.get_rect(it.node) {
-                let constraints = Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY);
+                let old_main = main_size(Size::new(rect.width, rect.height), self.axis);
+
+                // For Stretch alignment, use tight cross-axis constraints
+                let constraints = if self.align_items == Alignment::Stretch {
+                    match self.axis {
+                        Axis::Horizontal => {
+                            Constraints::new(rect.width, rect.width, rect.height, rect.height)
+                        }
+                        Axis::Vertical => {
+                            Constraints::new(rect.width, rect.width, rect.height, rect.height)
+                        }
+                    }
+                } else {
+                    Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY)
+                };
                 cx.relayout_child_with_constraints(it.node, constraints);
+
+                // Verify main axis size preserved
+                if let Some(new_rect) = cx.tree.get_rect(it.node) {
+                    let new_main = main_size(Size::new(new_rect.width, new_rect.height), self.axis);
+                    debug_assert!(
+                        (new_main - old_main).abs() < 0.5,
+                        "Flex: second-pass relayout changed main axis size from {} to {}",
+                        old_main,
+                        new_main
+                    );
+                }
             }
         }
 
@@ -374,6 +445,18 @@ impl Flex {
 
             let measured_main = main_size(measured_size, self.axis);
             let measured_cross = cross_size(measured_size, self.axis);
+
+            // Invariant 4.1.1-2: Measurements must be valid (non-negative, non-NaN)
+            debug_assert!(
+                measured_main >= 0.0 && !measured_main.is_nan(),
+                "Flex wrap: child measured_main must be >= 0 and not NaN, got {}",
+                measured_main
+            );
+            debug_assert!(
+                measured_cross >= 0.0 && !measured_cross.is_nan(),
+                "Flex wrap: child measured_cross must be >= 0 and not NaN, got {}",
+                measured_cross
+            );
 
             let base_main = if flex.basis > 0.0 {
                 flex.basis
@@ -506,6 +589,15 @@ impl Flex {
                 }
             }
 
+            // Invariant 4.2.1: Distribution results must be valid
+            for it in &line.items {
+                debug_assert!(
+                    it.final_main >= 0.0,
+                    "Flex wrap: final_main must be >= 0, got {}",
+                    it.final_main
+                );
+            }
+
             // return final total main for this line
             line.items.iter().map(|it| it.final_main).sum::<f32>() + total_spacing
         }
@@ -609,13 +701,33 @@ impl Flex {
             }
         }
 
-        // Second layout pass: re-layout children with tight width, loose height
-        // This allows children with fixed height (e.g., Container.with_height(50)) to compute their own height
+        // Second layout pass: re-layout children with tight main-axis constraints
+        // Cross-axis: tight if Stretch alignment (using rect height), otherwise loose
         for line in &lines {
+            // Invariant 4.4.1: Second-pass relayout must not modify main-axis size
             for it in &line.items {
                 if let Some(rect) = cx.tree.get_rect(it.node) {
-                    let constraints = Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY);
+                    let old_main = main_size(Size::new(rect.width, rect.height), self.axis);
+
+                    // For Stretch alignment, use tight cross-axis constraints
+                    let constraints = if self.align_items == Alignment::Stretch {
+                        Constraints::new(rect.width, rect.width, rect.height, rect.height)
+                    } else {
+                        Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY)
+                    };
                     cx.relayout_child_with_constraints(it.node, constraints);
+
+                    // Verify main axis size preserved
+                    if let Some(new_rect) = cx.tree.get_rect(it.node) {
+                        let new_main =
+                            main_size(Size::new(new_rect.width, new_rect.height), self.axis);
+                        debug_assert!(
+                            (new_main - old_main).abs() < 0.5,
+                            "Flex wrap: second-pass relayout changed main axis size from {} to {}",
+                            old_main,
+                            new_main
+                        );
+                    }
                 }
             }
         }

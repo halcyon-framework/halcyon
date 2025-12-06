@@ -45,10 +45,21 @@ impl Widget for FlexSpacer {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // Return minimum size from constraints.
-        // First pass: constraints are loose, so we return (0, 0).
+        // Invariant 4.1.4: Spacer returns 0 during natural measurement pass (loose constraints)
         // Second pass (relayout): constraints are tight with distributed width, so we return that.
+        //
+        // This behavior ensures:
+        // - First pass: min_width=0 → returns 0, allowing flex distribution to compute share
+        // - Second pass: min_width=distributed_width → returns exactly that width
         let size = Size::new(constraints.min_width, constraints.min_height);
+
+        // Guard: When constraints are tight (min==max), we must return the exact size
+        debug_assert!(
+            size.width >= 0.0 && size.height >= 0.0,
+            "FlexSpacer: size must be non-negative, got {:?}",
+            size
+        );
+
         LayoutResult::fit(size)
     }
 

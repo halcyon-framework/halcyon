@@ -458,3 +458,153 @@ Tier-2 and Tier-3 components:
 * Windows / Layers
 
 These depend on the Tier-1 foundation.
+
+---
+
+## **15. Flex Layout Invariants**
+
+These are the **laws** that Flex must follow. If any invariant breaks, Flex becomes unpredictable.
+
+### **15.1 Measurement Invariants**
+
+1. Children are measured with **loose constraints** (min=0 for both axes)
+2. Children must return **natural size** unless explicitly constrained
+3. Measurement must **never** depend on sibling results
+4. Spacer (FlexSpacer) must report **0** during natural measurement pass
+
+### **15.2 Distribution Invariants**
+
+1. `final_main >= 0` for all children
+2. `Sum(final_main + spacing) ≈ available_main` (within tolerance)
+3. Grow distributes **free** space proportionally to grow factors
+4. Shrink distributes **deficit** proportionally to `base * shrink`
+
+### **15.3 Alignment Invariants**
+
+1. Cross-axis positioning must respect: Start / Center / End / Stretch
+2. Tight cross constraints override natural sizes
+3. Children measured with loose constraints → natural sizes preserved → alignment works
+4. Stretch alignment applies tight cross-axis constraints during second-pass relayout
+
+### **15.4 Layout Tree Invariants**
+
+1. Second-pass relayout **must not** modify main-axis size
+2. `set_child_rect` called exactly once per child per pass
+3. `relayout_child_with_constraints` uses tight constraints from assigned rect
+
+### **15.5 Wrap Invariants**
+
+1. A line ends when `total_base + spacing > max_main`
+2. Each line has independent distribution
+3. Cross size of each line is recomputed **after** second-pass relayout
+4. Lines use spacing between them
+
+---
+
+## **16. Cross-Axis Alignment Semantics**
+
+### **16.1 How Alignment Works**
+
+1. Children measured with loose constraints → report natural size
+2. `max_child_cross` computed from natural sizes
+3. `cross_size_final = max(max_child_cross, cross_min_constraint).min(cross_max_constraint)`
+4. For each child, `origin_cross` computed based on alignment:
+   * Start: `origin_cross = 0`
+   * Center: `origin_cross = (cross_size_final - item_cross) / 2`
+   * End: `origin_cross = cross_size_final - item_cross`
+   * Stretch: `origin_cross = 0`, item stretches to fill
+
+### **16.2 Stretch Alignment**
+
+Stretch is special:
+* First pass sets `item_cross = cross_size_final`
+* Second-pass relayout uses **tight** cross-axis constraints
+* Child layout receives constraints where `min_height = max_height = cross_size_final`
+
+---
+
+## **17. Multi-Pass Layout Algorithm**
+
+Flex performs layout in multiple passes:
+
+### **Pass 1: Natural Measurement**
+```
+for each child:
+    measure with loose constraints (min=0, max=parent_max)
+    record base_main = basis > 0 ? basis : measured_main
+    record cross = measured_cross
+```
+
+### **Pass 2: Distribution**
+```
+total_base = sum(base_main) + spacing
+if total_base <= available_main:
+    distribute free space to items with grow > 0
+else:
+    distribute deficit to items with shrink > 0
+```
+
+### **Pass 3: Rect Assignment**
+```
+for each child:
+    compute origin_cross based on alignment
+    set_child_rect(child, rect)
+```
+
+### **Pass 4: Second-Pass Relayout**
+```
+for each child:
+    constraints = tight(rect.width) × (stretch ? tight(rect.height) : loose)
+    relayout_child_with_constraints(child, constraints)
+```
+
+### **Pass 5: Final Positioning**
+```
+update positions if children changed size during second pass
+(mainly affects wrap mode where line heights may change)
+```
+
+---
+
+## **18. Spacer Semantics**
+
+### **18.1 FlexSpacer Behavior**
+
+* **Natural measurement pass (loose constraints):**
+  - `constraints.min_width = 0` → returns 0
+  - FlexSpacer reports zero size, allowing flex distribution to compute its share
+
+* **Second-pass relayout (tight constraints):**
+  - `constraints.min_width = distributed_width` → returns distributed_width
+  - FlexSpacer yields the exact distributed size
+
+### **18.2 FixedSpacer Behavior**
+
+* Always returns its fixed size, clamped to constraints
+* Does not participate in flex grow/shrink distribution
+* Maintains exact dimensions regardless of container size
+
+---
+
+## **19. FlowGrid Built on Flex**
+
+FlowGrid is **not** an independent layout engine. It is a configuration preset:
+
+> "FlowGrid uses FlexWrap + basis sizing; it is a configuration, not an engine."
+
+```rust
+FlowGrid::new(min_item_width) =
+    Flex::row()
+        .with_wrap()
+        .with_align_items(Alignment::Stretch)
+        .with_spacing(spacing)
+
+// Each child gets:
+FlexParams {
+    grow: 1.0,
+    shrink: 1.0,
+    basis: min_item_width,
+}
+```
+
+FlowGrid requires `min_item_width > 0` for proper wrap behavior (enforced by debug assertion).

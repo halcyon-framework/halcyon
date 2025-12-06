@@ -78,8 +78,21 @@ impl Widget for FlowGrid {
         constraints: crate::core::layout::Constraints,
         children: &[NodeId],
     ) -> LayoutResult {
+        // Invariant: FlowGrid requires positive min_item_width for proper tile sizing
+        debug_assert!(
+            self.min_item_width > 0.0,
+            "FlowGrid: min_item_width must be > 0 for proper wrap behavior, got {}",
+            self.min_item_width
+        );
+
         // Configure each child with flow grid flex params
         let params = self.item_flex_params();
+        debug_assert!(
+            params.basis > 0.0,
+            "FlowGrid: basis must be > 0, got {}",
+            params.basis
+        );
+
         for &child_id in children {
             cx.tree.set_flex(child_id, params);
         }
