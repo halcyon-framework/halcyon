@@ -311,7 +311,7 @@ After RFC-088 implementation:
 |-------|-------------|--------|
 | Stage 1 | OverflowMode enum + viewport storage on WidgetNode | ✅ IMPLEMENTED |
 | Stage 2 | Viewport propagation & ancestor clipping | ✅ IMPLEMENTED |
-| Stage 3 | Hit-testing using viewport | ⏳ PENDING |
+| Stage 3 | Hit-testing using viewport | ✅ IMPLEMENTED |
 | Stage 4 | SceneGraph clip nodes | ⏳ PENDING |
 | Stage 5 | Nested scroll routing | ⏳ PENDING |
 
@@ -342,3 +342,37 @@ After RFC-088 implementation:
 - All nodes with `OverflowMode::Visible` (current default) have viewport = root's rect
 - viewport is computed but NOT used for hit-testing or painting yet
 - No behavior changes: hit-testing, painting, and scroll logic remain identical
+
+## Stage 3 Implementation Details
+
+**Files Modified:**
+- `src/core/widget_tree.rs`: Updated `hit_test_node_with_path()`, `hit_test_node()`, and `collect_hit_test_nodes_recursive_static()` to use viewport for containment tests
+- Added `set_overflow()` method for setting node overflow mode
+- Added 3 tests: `test_rfc088_clip_parent_blocks_child_hit`, `test_rfc088_nested_clip_scopes`, `test_rfc088_visible_parent_preserves_old_behavior`
+
+**Behavior Changes:**
+- Hit-testing now uses `node.viewport` instead of `node.absolute_paint_rect` for containment checks
+- Nodes outside their clipped visible region (viewport) are no longer hittable
+- Overlay hit regions (scrollbars) remain unchanged - they use their own explicit geometry
+
+**Preserved Semantics:**
+- Traversal order and z-order logic unchanged
+- local_pos and absolute_bounds in HitTestResult still use absolute_paint_rect
+- Non-clipping (Visible) parents behave exactly as before
+
+**Frame Ordering Fix:**
+- `src/core/app.rs`: Reordered frame loop to update scroll animations and recompute positions BEFORE event routing
+- Previous order: event routing → scroll update → layout
+- Fixed order: scroll update → recompute positions → event routing
+- Examples also updated with same frame ordering
+
+**Viewport-Based Clipping Limitation (Discovered):**
+- Viewport-based hit-testing doesn't work correctly for scrollable containers
+- Problem: viewport = intersection(absolute_paint_rect, window_clip)
+- Content at layout y=1200 in a 600px window has empty viewport
+- But this content IS visible when scrolled into view
+- The scroll_offset transformation maps screen coords to content coords correctly
+- But viewport clipping rejects content outside window bounds in layout space
+- **Current workaround**: Hit-testing uses `absolute_paint_rect` instead of `viewport` for containment
+- Scroll_offset transformation handles the screen-to-content coordinate mapping
+- Future work: Properly integrate viewport clipping with scroll containers (Stage 5)

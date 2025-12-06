@@ -1,13 +1,17 @@
 // FlowGrid Legends - Demonstrates fieldset-style Legend widget
 // Tests Legend widgets containing FlowGrids and nested Legends
 
-use halcyon::core::app::{EngineTicker, FrameReason, run_single_frame};
+use halcyon::core::app::{
+    EngineTicker, FrameReason, compute_absolute_paint_rects, compute_absolute_positions,
+    run_single_frame,
+};
 use halcyon::core::event::Modifiers;
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::input_fusion::InputFusion;
 use halcyon::core::layout::FlexParams;
 use halcyon::platform::window::{HalcyonEvent, convert_modifiers, convert_window_event};
 use halcyon::prelude::*;
+use halcyon::utils::math::Point;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::event::{Event as WinitEvent, StartCause, WindowEvent as WinitWindowEvent};
@@ -155,14 +159,21 @@ fn main() {
 
                             // RFC-HAL-041/042: Canonical frame timing (begin_frame calls Instant::now internally)
                             let frame_time = ticker.begin_frame();
+
+                            // RFC-HAL-088 Stage 3: Update scroll animations BEFORE event routing
+                            let dt_secs = frame_time.dt.as_secs_f32();
+                            widget_tree.update_scroll_animations(dt_secs);
+
+                            // RFC-HAL-088 Stage 3: Recompute positions and viewports for hit-testing
+                            compute_absolute_positions(&mut widget_tree, root, Point::zero());
+                            compute_absolute_paint_rects(&mut widget_tree, root, Point::zero());
+                            widget_tree.compute_viewports(root);
+
+                            // Now route events with current viewports
                             input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
                             for fused in fused_events.drain(..) {
                                 event_router.route_input_event(&mut widget_tree, fused);
                             }
-
-                            // RFC-HAL-086 Stage 4: Animation Tick - update visual scroll offsets
-                            let dt_secs = frame_time.dt.as_secs_f32();
-                            widget_tree.update_scroll_animations(dt_secs);
 
                             // RFC-HAL-086 Stage 12: Signal animation when scroll needs continuous frames
                             if widget_tree.any_scroll_needs_animation() {

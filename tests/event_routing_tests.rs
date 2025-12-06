@@ -124,6 +124,8 @@ fn test_hit_testing_nested() {
     // RFC-HAL-024 Stage 3B: Compute absolute_paint_rect for hit-testing
     compute_absolute_positions(&mut tree, root, Point::zero());
     compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    // RFC-HAL-088 Stage 3: Compute viewports for hit-testing
+    tree.compute_viewports(root);
 
     // Hit test inside child
     let result = tree.hit_test(30.0, 30.0);
@@ -166,6 +168,8 @@ fn test_pointer_capture() {
     // RFC-HAL-024 Stage 3B: Compute absolute_paint_rect for hit-testing
     compute_absolute_positions(&mut tree, root, Point::zero());
     compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    // RFC-HAL-088 Stage 3: Compute viewports for hit-testing
+    tree.compute_viewports(root);
 
     // Click on widget1 (should capture)
     let down_event = PointerEvent {

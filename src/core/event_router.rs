@@ -655,8 +655,11 @@ mod tests {
         );
         tree.set_rect(grandchild, RectF::new(5.0, 5.0, 30.0, 20.0));
 
-        // Compute absolute_paint_rects (Stage 3B)
+        // Compute absolute positions and paint rects (Stage 3B)
+        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
         crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+        // RFC-HAL-088 Stage 3: Compute viewports for hit-testing
+        tree.compute_viewports(root);
 
         // Verify absolute_paint_rects are correct:
         // Root: (0, 0)
@@ -720,8 +723,11 @@ mod tests {
         );
         tree.set_rect(right_child, RectF::new(100.0, 0.0, 100.0, 100.0));
 
-        // Compute absolute_paint_rects
+        // Compute absolute positions, paint rects, and viewports
+        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
         crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+        // RFC-HAL-088 Stage 3: Compute viewports for hit-testing
+        tree.compute_viewports(root);
 
         // Hit-test at (50, 50) should hit left_child
         let hit = tree.hit_test(50.0, 50.0).expect("should hit");

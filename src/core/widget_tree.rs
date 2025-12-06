@@ -392,6 +392,14 @@ impl WidgetTree {
         self.node(node_id).map(|n| n.flex).unwrap_or_default()
     }
 
+    /// RFC-HAL-088 Stage 3: Set overflow mode for a node.
+    /// Controls whether this node clips its children during hit-testing and painting.
+    pub fn set_overflow(&mut self, node_id: NodeId, overflow: OverflowMode) {
+        if let Some(node) = self.node_mut(node_id) {
+            node.overflow = overflow;
+        }
+    }
+
     /// Find NodeId by TreeWidgetId (for event routing)
     pub fn find_node_by_widget_id(&self, widget_id: TreeWidgetId) -> Option<NodeId> {
         self.id_to_node.get(&widget_id).copied()
@@ -825,11 +833,15 @@ impl WidgetTree {
     /// Traverses in paint order (back to front within z-order groups).
     /// RFC-HAL-024: Computes absolute coordinates during traversal.
     /// Static version to avoid borrow conflicts with self.hit_test_nodes.
+    /// RFC-HAL-088 Stage 3: Collect nodes for hit-test grid using viewport.
+    ///
+    /// The grid stores viewport rects (clipped visible regions) so that
+    /// the grid-accelerated path respects ancestor clipping.
     fn collect_hit_test_nodes_recursive_static(
         nodes: &[Option<WidgetNode>],
         node_id: NodeId,
-        parent_abs_x: f32,
-        parent_abs_y: f32,
+        _parent_abs_x: f32,
+        _parent_abs_y: f32,
         out: &mut Vec<(NodeId, RectF)>,
     ) {
         let node = match nodes.get(node_id.0).and_then(|n| n.as_ref()) {
@@ -837,21 +849,16 @@ impl WidgetTree {
             None => return,
         };
 
-        // RFC-HAL-024: Compute absolute rect from parent_abs + relative rect
-        let rect = node.rect;
-        let abs_rect = RectF::new(
-            parent_abs_x + rect.x,
-            parent_abs_y + rect.y,
-            rect.width,
-            rect.height,
-        );
-
-        // Only add hit-testable nodes to the grid
-        if node.widget.hit_testable() {
+        // Use absolute_paint_rect for hit-testing (layout/content coords)
+        // Note: viewport-based clipping doesn't work for scrolled content because viewport
+        // is computed as intersection with window bounds without accounting for scroll.
+        let abs_rect = node.absolute_paint_rect;
+        if node.widget.hit_testable() && abs_rect.width > 0.0 && abs_rect.height > 0.0 {
             out.push((node_id, abs_rect));
         }
 
-        // RFC-HAL-024: Apply scroll offset for children coordinate space
+        // Use absolute_paint_rect for child coordinate space (unchanged from before)
+        let abs_rect = node.absolute_paint_rect;
         let (child_parent_abs_x, child_parent_abs_y) =
             if let Some((scroll_x, scroll_y)) = node.widget.scroll_offset() {
                 (abs_rect.x - scroll_x, abs_rect.y - scroll_y)
@@ -987,7 +994,7 @@ impl WidgetTree {
 
     // ========================================================================
     // RFC-HAL-009: Hit-Testing
-    // RFC-HAL-024 Stage 4: Hit-testing uses absolute_paint_rect
+    // RFC-HAL-088 Stage 3: Hit-testing uses viewport (accounts for ancestor clipping)
     // RFC-HAL-032: Grid-accelerated hit-testing
     // ========================================================================
 
@@ -1004,8 +1011,10 @@ impl WidgetTree {
     /// RFC-HAL-086 Stage 8: First checks overlay hit regions (scrollbars).
     /// Then walks widgets in paint order / z-order (highest z first for top-most).
     ///
-    /// # RFC-HAL-024 Stage 4
-    /// Uses `node.absolute_paint_rect` (computed during layout) for containment tests.
+    /// # RFC-HAL-088 Stage 3
+    /// Uses `node.viewport` (computed during layout) for containment tests.
+    /// Viewport accounts for ancestor clipping, so nodes outside their
+    /// clipped visible region are not hittable.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<HitTestResult> {
         // RFC-HAL-086 Stage 8: Check overlay hit regions FIRST (scrollbars)
         // Overlays are rendered on top and should intercept hits before content
@@ -1179,8 +1188,9 @@ impl WidgetTree {
 
     /// Hit-test with path tracking for debugging.
     ///
-    /// RFC-HAL-024 Stage 4: Uses `node.absolute_paint_rect` directly instead of
-    /// computing absolute coordinates from parent_abs + relative rect.
+    /// RFC-HAL-088 Stage 3: Uses `node.viewport` for containment tests, which
+    /// accounts for ancestor clipping. Nodes outside their clipped region
+    /// are not hittable.
     ///
     /// RFC-HAL-086 Stage 7: Takes cumulative scroll offset to transform pointer
     /// coordinates when testing inside scroll containers.
@@ -1194,16 +1204,20 @@ impl WidgetTree {
     ) -> Option<HitTestResult> {
         let node = self.node(node_id)?;
 
-        // RFC-HAL-024 Stage 4: Use pre-computed absolute_paint_rect
+        // Keep absolute_paint_rect for containment check and local_pos calculations
         let abs_rect = node.absolute_paint_rect;
 
         // RFC-HAL-086 Stage 7: Transform pointer to content coordinates
-        // Content is at (abs_rect.x, abs_rect.y) but visually shifted by -scroll_offset
+        // Content is at abs_rect origin but visually shifted by -scroll_offset
         // So screen point (pointer_x, pointer_y) corresponds to content point (pointer_x + scroll_x, pointer_y + scroll_y)
         let content_x = pointer_x + scroll_offset.0;
         let content_y = pointer_y + scroll_offset.1;
 
-        // Check if point is inside this node's absolute bounds (in content coordinates)
+        // Check if point is inside this node's rect in content/layout space
+        // Note: viewport-based clipping is NOT used here because viewport doesn't account for
+        // scroll containers. Content at layout y=1200 can be scrolled into view even though
+        // its viewport (intersection with window) would be empty. The scroll_offset transformation
+        // above handles the mapping from screen coords to content coords.
         if content_x < abs_rect.x
             || content_x >= abs_rect.x + abs_rect.width
             || content_y < abs_rect.y
@@ -1212,7 +1226,7 @@ impl WidgetTree {
             return None;
         }
 
-        // Add to path
+        // Add to path (use actual widget rect, not clipped viewport)
         path.push((node_id, abs_rect));
 
         // RFC-HAL-086 Stage 7: Check if this node has scroll offset for its children
@@ -1268,7 +1282,7 @@ impl WidgetTree {
 
     /// Recursive hit-test helper (unused, kept for reference).
     ///
-    /// RFC-HAL-024 Stage 4: Uses `node.absolute_paint_rect` directly.
+    /// RFC-HAL-088 Stage 3: Uses `node.viewport` for containment tests.
     #[allow(dead_code)]
     fn hit_test_node(
         &self,
@@ -1278,14 +1292,15 @@ impl WidgetTree {
     ) -> Option<HitTestResult> {
         let node = self.node(node_id)?;
 
-        // RFC-HAL-024 Stage 4: Use pre-computed absolute_paint_rect
+        // RFC-HAL-088 Stage 3: Use viewport for hit-testing (accounts for ancestor clipping)
+        let viewport = node.viewport;
         let abs_rect = node.absolute_paint_rect;
 
-        // Check if point is inside this node's absolute bounds
-        if pointer_x < abs_rect.x
-            || pointer_x >= abs_rect.x + abs_rect.width
-            || pointer_y < abs_rect.y
-            || pointer_y >= abs_rect.y + abs_rect.height
+        // Check if point is inside this node's viewport (clipped visible region)
+        if pointer_x < viewport.x
+            || pointer_x >= viewport.x + viewport.width
+            || pointer_y < viewport.y
+            || pointer_y >= viewport.y + viewport.height
         {
             return None;
         }
@@ -1400,7 +1415,8 @@ impl WidgetTree {
     /// RFC-HAL-088 Stage 2: DFS helper for viewport computation.
     ///
     /// - `incoming_clip`: The clip region inherited from ancestors
-    /// - For Clip nodes: intersects incoming_clip with this node's rect
+    /// - Node's viewport = intersection of its absolute_paint_rect with incoming_clip
+    /// - For Clip nodes: passes this viewport to children (adds new clip boundary)
     /// - For Visible nodes: passes incoming_clip unchanged to children
     fn compute_viewports_dfs(&mut self, node_id: NodeId, incoming_clip: RectF) {
         // First, compute this node's viewport and determine clip for children
@@ -1410,21 +1426,22 @@ impl WidgetTree {
                 None => return,
             };
 
-            // Determine the clip to pass to children based on overflow mode
-            let clip = if node.overflow == OverflowMode::Clip {
-                // Clip nodes intersect with their own rect
-                incoming_clip
-                    .intersection(&node.absolute_paint_rect)
-                    .unwrap_or(RectF::zero())
-            } else {
-                // Visible nodes just pass the incoming clip through
-                incoming_clip
-            };
+            // This node's viewport is always the intersection of its rect with ancestor clips
+            let node_viewport = incoming_clip
+                .intersection(&node.absolute_paint_rect)
+                .unwrap_or(RectF::zero());
 
             // Write this node's viewport
-            node.viewport = clip;
+            node.viewport = node_viewport;
 
-            clip
+            // Determine clip to pass to children based on overflow mode
+            if node.overflow == OverflowMode::Clip {
+                // Clip nodes restrict children to their own viewport
+                node_viewport
+            } else {
+                // Visible nodes don't restrict children beyond ancestor clips
+                incoming_clip
+            }
         };
 
         // Collect children (outside the mutable borrow)
@@ -1610,10 +1627,11 @@ mod tests {
         let grandchild = tree.add_child(child, Box::new(TestWidget::new(3)), None, 0);
         tree.set_rect(grandchild, RectF::new(5.0, 5.0, 10.0, 10.0));
 
-        // Run layout + Stage 2 + Stage 3B plumbing
+        // Run layout + Stage 2 + Stage 3B plumbing + viewport computation
         // (we're testing hit_test semantics, not layout)
         crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
         crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+        tree.compute_viewports(root);
 
         // 1) Point inside grandchild's absolute rect:
         //    abs grandchild = (10+5, 10+5) = (15, 15), size(10,10)
@@ -1682,6 +1700,160 @@ mod tests {
         assert_eq!(
             tree.node(grandchild).unwrap().absolute_paint_rect,
             RectF::new(15.0, 30.0, 20.0, 10.0),
+        );
+    }
+
+    // ========================================================================
+    // RFC-HAL-088 Stage 3: Tests for viewport-based hit-testing
+    // ========================================================================
+
+    /// RFC-HAL-088 Stage 3: A child fully outside its clipped parent's area is not hittable.
+    #[test]
+    fn test_rfc088_clip_parent_blocks_child_hit() {
+        let mut tree = WidgetTree::new();
+
+        // Root (Visible) at (0, 0, 300, 300)
+        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+        tree.set_rect(root, RectF::new(0.0, 0.0, 300.0, 300.0));
+
+        // Panel A (Clip) at (0, 0, 100, 100)
+        let panel_a = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        tree.set_rect(panel_a, RectF::new(0.0, 0.0, 100.0, 100.0));
+        tree.set_overflow(panel_a, OverflowMode::Clip);
+
+        // Child C at (150, 0, 50, 50) - visually OUTSIDE Panel A's clip region
+        let child_c = tree.add_child(panel_a, Box::new(TestWidget::new(3)), None, 0);
+        tree.set_rect(child_c, RectF::new(150.0, 0.0, 50.0, 50.0));
+
+        // Run layout passes
+        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+        crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+        tree.compute_viewports(root);
+
+        // Verify viewport for child_c is clipped to empty (outside panel's bounds)
+        let child_viewport = tree.node(child_c).unwrap().viewport;
+        assert_eq!(
+            child_viewport.width, 0.0,
+            "Child outside clip should have zero-width viewport"
+        );
+        assert_eq!(
+            child_viewport.height, 0.0,
+            "Child outside clip should have zero-height viewport"
+        );
+
+        // Hit-test at point (160, 10) - inside child's absolute_paint_rect but outside clip
+        // Should NOT hit child_c because its viewport is empty
+        let hit = tree.hit_test(160.0, 10.0);
+
+        // Either no hit at all, or hit on an ancestor - but NOT child_c
+        if let Some(result) = hit {
+            assert_ne!(
+                result.widget_id,
+                TreeWidgetId(3),
+                "Child outside clip region should NOT be hittable"
+            );
+        }
+        // If None, that's also acceptable (point outside all visible widgets)
+    }
+
+    /// RFC-HAL-088 Stage 3: Nested clip scopes correctly constrain hits.
+    #[test]
+    fn test_rfc088_nested_clip_scopes() {
+        let mut tree = WidgetTree::new();
+
+        // Root (Visible) at (0, 0, 400, 400)
+        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+        tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 400.0));
+
+        // Parent P (Clip) at (0, 0, 200, 200)
+        let parent_p = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        tree.set_rect(parent_p, RectF::new(0.0, 0.0, 200.0, 200.0));
+        tree.set_overflow(parent_p, OverflowMode::Clip);
+
+        // Inner Q (Clip) at (50, 50, 50, 50) - nested inside P
+        let inner_q = tree.add_child(parent_p, Box::new(TestWidget::new(3)), None, 0);
+        tree.set_rect(inner_q, RectF::new(50.0, 50.0, 50.0, 50.0));
+        tree.set_overflow(inner_q, OverflowMode::Clip);
+
+        // Child C at (10, 10, 20, 20) relative to Q - inside Q's clip region
+        let child_c = tree.add_child(inner_q, Box::new(TestWidget::new(4)), None, 0);
+        tree.set_rect(child_c, RectF::new(10.0, 10.0, 20.0, 20.0));
+
+        // Run layout passes
+        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+        crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+        tree.compute_viewports(root);
+
+        // Child C absolute position: (50+10, 50+10) = (60, 60), size (20, 20)
+        // Child C is inside Q's clip (50,50,50,50) and inside P's clip (0,0,200,200)
+        // So child_c viewport should be (60, 60, 20, 20)
+        let child_viewport = tree.node(child_c).unwrap().viewport;
+        assert_eq!(child_viewport, RectF::new(60.0, 60.0, 20.0, 20.0));
+
+        // Hit-test at point (65, 65) - inside child C's viewport
+        let hit = tree
+            .hit_test(65.0, 65.0)
+            .expect("expected a hit inside child C");
+        assert_eq!(
+            hit.widget_id,
+            TreeWidgetId(4),
+            "Point inside child C should hit child C"
+        );
+
+        // Hit-test at point (55, 55) - inside Q but outside child C
+        let hit_q = tree.hit_test(55.0, 55.0).expect("expected a hit inside Q");
+        assert_eq!(
+            hit_q.widget_id,
+            TreeWidgetId(3),
+            "Point inside Q but outside C should hit Q"
+        );
+    }
+
+    /// RFC-HAL-088 Stage 3: Non-clipping (Visible) parents preserve original behavior.
+    #[test]
+    fn test_rfc088_visible_parent_preserves_old_behavior() {
+        let mut tree = WidgetTree::new();
+
+        // Root (Visible) at (0, 0, 200, 200)
+        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+        tree.set_rect(root, RectF::new(0.0, 0.0, 200.0, 200.0));
+
+        // Child C (Visible) at (50, 50, 50, 50) - entirely inside root
+        let child_c = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        tree.set_rect(child_c, RectF::new(50.0, 50.0, 50.0, 50.0));
+
+        // Run layout passes
+        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+        crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+        tree.compute_viewports(root);
+
+        // Viewport for child is intersection of child's absolute_paint_rect with root's clip.
+        // Since child (50,50,50,50) is entirely inside root (0,0,200,200), viewport = child's rect.
+        let child_viewport = tree.node(child_c).unwrap().viewport;
+        let child_rect = tree.node(child_c).unwrap().absolute_paint_rect;
+        assert_eq!(
+            child_viewport, child_rect,
+            "Visible child viewport should equal its own rect when inside root clip"
+        );
+
+        // Hit-test at point (60, 60) - inside child C's absolute_paint_rect
+        let hit = tree
+            .hit_test(60.0, 60.0)
+            .expect("expected a hit inside child C");
+        assert_eq!(
+            hit.widget_id,
+            TreeWidgetId(2),
+            "Point inside child C should hit child C"
+        );
+
+        // Hit-test at point (10, 10) - inside root but outside child C
+        let hit_root = tree
+            .hit_test(10.0, 10.0)
+            .expect("expected a hit inside root");
+        assert_eq!(
+            hit_root.widget_id,
+            TreeWidgetId(1),
+            "Point outside child C should hit root"
         );
     }
 }

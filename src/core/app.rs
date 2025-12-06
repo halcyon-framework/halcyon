@@ -727,6 +727,27 @@ pub fn run_ui_loop<F>(
         // 4. RFC-HAL-046: Run high-frequency scheduler (animations, charts)
         scheduler.run(&frame_time);
 
+        // 4.5 RFC-HAL-088 Stage 3: Update scroll animations BEFORE event routing
+        //     so that hit-testing uses viewports matching the displayed content.
+        //     This advances visual offsets toward targets set in PREVIOUS frame.
+        let dt_secs = frame_time.dt.as_secs_f32();
+        widget_tree.update_scroll_animations(dt_secs);
+
+        // 4.6 RFC-HAL-088 Stage 3: Recompute positions and viewports for hit-testing
+        //     This ensures hit-test regions match what's currently displayed.
+        {
+            let active_root = app_root.active_root_node();
+            compute_absolute_positions(&mut widget_tree, active_root, Point::zero());
+            compute_absolute_paint_rects(&mut widget_tree, active_root, Point::zero());
+            widget_tree.compute_viewports(active_root);
+        }
+
+        // RFC-HAL-086 Stage 12: Signal animation needed if any scroll is active
+        // This ensures drag mode gets continuous frames (not just input-driven).
+        if widget_tree.any_scroll_needs_animation() {
+            ticker.notify_reason(FrameReason::Animation);
+        }
+
         // 5. Process input fusion (momentum, flush coalesced events)
         input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
 
@@ -756,25 +777,13 @@ pub fn run_ui_loop<F>(
         //    populating the ScreenHost's children before layout/paint.
         app_root.rebuild_active_view(&mut widget_tree);
 
-        // 9. RFC-HAL-086 Stage 4: Animation Tick - update visual scroll offsets
-        //    This advances all scroll containers' visual offsets toward their targets.
-        //    Must run after routing (targets set) and before layout/scene (visuals read).
-        let dt_secs = frame_time.dt.as_secs_f32();
-        widget_tree.update_scroll_animations(dt_secs);
-
-        // RFC-HAL-086 Stage 12: Signal animation needed if any scroll is active
-        // This ensures drag mode gets continuous frames (not just input-driven).
-        if widget_tree.any_scroll_needs_animation() {
-            ticker.notify_reason(FrameReason::Animation);
-        }
-
-        // 10. Check throttling - just continue, ticker handles pacing
+        // 9. Check throttling - just continue, ticker handles pacing
         // RFC-HAL-041: Use frame_time.now, not a separate Instant::now() call
         if ticker.should_throttle(frame_time.now) {
             continue;
         }
 
-        // 11. Build scene
+        // 10. Build scene
         let active_root = app_root.active_root_node();
         let scene = build_scene(
             &mut widget_tree,
@@ -784,7 +793,7 @@ pub fn run_ui_loop<F>(
             text_engine.as_mut(),
         );
 
-        // 12. Create and publish SceneFrame to swapchain (RFC-HAL-045)
+        // 11. Create and publish SceneFrame to swapchain (RFC-HAL-045)
         // RFC-HAL-041: Use frame_time.now for scene timestamp
         let frame = SceneFrame::new(frame_time.now, frame_id, scene);
         frame_id += 1;
@@ -793,7 +802,7 @@ pub fn run_ui_loop<F>(
         // Non-blocking - always succeeds, overwrites oldest slot
         scene_swapchain.publish(frame);
 
-        // 13. Mark rendered
+        // 12. Mark rendered
         // RFC-HAL-041: Use frame_time.now consistently
         ticker.mark_rendered(frame_time.now);
 
