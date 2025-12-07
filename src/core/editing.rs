@@ -1,7 +1,7 @@
-//! RFC-HAL-052 Stage 1+2+3+4+5+6+7+8: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line, Paragraph Selection & Editing
+//! RFC-HAL-052 Stage 1-9: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line, Paragraph Selection & Editing
 //!
 //! Editing substrate: cluster boundary extraction, legal caret positions,
-//! cursor movement operations, selection model, word/line/paragraph selection, and editing ops (delete/insert).
+//! cursor movement operations, selection model, word/line/paragraph selection, and editing ops (delete/insert/word-delete).
 
 use crate::core::paragraph::Line;
 use std::collections::HashMap;
@@ -911,6 +911,284 @@ pub fn apply_insert_op(
         selection.anchor = cursor.pos;
         selection.head = cursor.pos;
     }
+}
+
+// ============================================================================
+// Word-Wise Deletion (Stage 9)
+// ============================================================================
+
+/// Check if a character is a word character for word-wise deletion.
+///
+/// Word characters are: Unicode letters, digits, underscore.
+fn is_word_char_for_delete(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+/// Scan backward to find the start of the word (or separator run) at/before pos.
+///
+/// Returns the byte index where deletion should start for Ctrl+Backspace.
+fn scan_word_start(text: &str, pos: usize) -> usize {
+    if pos == 0 {
+        return 0;
+    }
+
+    // Get the character just before pos
+    let char_before = text[..pos].chars().last();
+
+    match char_before {
+        None => 0,
+        Some(ch) => {
+            if is_word_char_for_delete(ch) {
+                // We're after a word character - scan back through word chars
+                let mut idx = pos;
+                for (i, c) in text[..pos].char_indices().rev() {
+                    if !is_word_char_for_delete(c) {
+                        // Check for apostrophe special case
+                        if c == '\'' && i > 0 {
+                            // Check if surrounded by word chars
+                            let before_apos = text[..i].chars().last();
+                            if before_apos.map(is_word_char_for_delete).unwrap_or(false) {
+                                idx = i;
+                                continue;
+                            }
+                        }
+                        break;
+                    }
+                    idx = i;
+                }
+                idx
+            } else {
+                // We're after a separator - skip separators, then delete word
+                let mut idx = pos;
+
+                // First, skip back over separators
+                for (i, c) in text[..pos].char_indices().rev() {
+                    if is_word_char_for_delete(c) {
+                        idx = i + c.len_utf8();
+                        break;
+                    }
+                    idx = i;
+                }
+
+                // If we hit a word, delete it too
+                if idx > 0 {
+                    let word_end = idx;
+                    for (i, c) in text[..word_end].char_indices().rev() {
+                        if !is_word_char_for_delete(c) {
+                            if c == '\'' && i > 0 {
+                                let before_apos = text[..i].chars().last();
+                                if before_apos.map(is_word_char_for_delete).unwrap_or(false) {
+                                    idx = i;
+                                    continue;
+                                }
+                            }
+                            break;
+                        }
+                        idx = i;
+                    }
+                }
+
+                idx
+            }
+        }
+    }
+}
+
+/// Scan forward to find the end of the word (or separator run) at/after pos.
+///
+/// Returns the byte index where deletion should end for Ctrl+Delete.
+fn scan_word_end(text: &str, pos: usize) -> usize {
+    if pos >= text.len() {
+        return text.len();
+    }
+
+    // Get the character at pos
+    let char_at = text[pos..].chars().next();
+
+    match char_at {
+        None => text.len(),
+        Some(ch) => {
+            if is_word_char_for_delete(ch) {
+                // We're at a word character - scan forward through word chars
+                let mut idx = pos;
+                for (i, c) in text[pos..].char_indices() {
+                    let abs_idx = pos + i;
+                    if !is_word_char_for_delete(c) {
+                        // Check for apostrophe special case
+                        if c == '\'' {
+                            let after_apos = text[abs_idx + c.len_utf8()..].chars().next();
+                            if after_apos.map(is_word_char_for_delete).unwrap_or(false) {
+                                continue;
+                            }
+                        }
+                        idx = abs_idx;
+                        return idx;
+                    }
+                    idx = abs_idx + c.len_utf8();
+                }
+                idx
+            } else {
+                // We're at a separator - skip separators, then delete word
+                let mut idx = pos;
+
+                // First, skip forward over separators
+                for (i, c) in text[pos..].char_indices() {
+                    let abs_idx = pos + i;
+                    if is_word_char_for_delete(c) {
+                        idx = abs_idx;
+                        break;
+                    }
+                    idx = abs_idx + c.len_utf8();
+                }
+
+                // If we hit a word, delete it too
+                if idx < text.len() {
+                    let word_start = idx;
+                    for (i, c) in text[word_start..].char_indices() {
+                        let abs_idx = word_start + i;
+                        if !is_word_char_for_delete(c) {
+                            if c == '\'' {
+                                let after_apos = text[abs_idx + c.len_utf8()..].chars().next();
+                                if after_apos.map(is_word_char_for_delete).unwrap_or(false) {
+                                    continue;
+                                }
+                            }
+                            idx = abs_idx;
+                            return idx;
+                        }
+                        idx = abs_idx + c.len_utf8();
+                    }
+                }
+
+                idx
+            }
+        }
+    }
+}
+
+/// Snap a byte position to the nearest cluster boundary (start).
+fn snap_to_cluster_start(boundaries: &[ClusterBoundary], pos: usize) -> usize {
+    // Find the largest byte_start <= pos
+    let mut best = 0;
+    for b in boundaries {
+        if b.byte_start <= pos {
+            best = b.byte_start;
+        } else {
+            break;
+        }
+    }
+    best
+}
+
+/// Snap a byte position to the nearest cluster boundary (end).
+fn snap_to_cluster_end(boundaries: &[ClusterBoundary], pos: usize) -> usize {
+    // Find the smallest byte_end >= pos
+    for b in boundaries {
+        if b.byte_end >= pos {
+            return b.byte_end;
+        }
+    }
+    // Fallback to last boundary
+    boundaries.last().map(|b| b.byte_end).unwrap_or(pos)
+}
+
+/// Apply word-wise backward deletion (Ctrl+Backspace).
+///
+/// If selection is non-empty, deletes the selection.
+/// Otherwise, deletes from start of word to cursor position.
+pub fn apply_delete_word_back(
+    text: &mut String,
+    selection: &mut Selection,
+    cursor: &mut TextCursor,
+    boundaries: &[ClusterBoundary],
+) {
+    // If selection is non-empty, delete it
+    if !selection.is_empty() {
+        let start = selection.start();
+        let end = selection.end();
+
+        text.replace_range(start..end, "");
+
+        cursor.pos = start;
+        cursor.preferred_x = None;
+        selection.anchor = start;
+        selection.head = start;
+        return;
+    }
+
+    // Selection is empty - word-wise delete backward
+    if cursor.pos == 0 {
+        return;
+    }
+
+    // Scan to find word start
+    let logical_start = scan_word_start(text, cursor.pos);
+
+    // Snap to cluster boundaries
+    let start = snap_to_cluster_start(boundaries, logical_start);
+    let end = cursor.pos;
+
+    if start >= end {
+        return;
+    }
+
+    // Delete the range
+    text.replace_range(start..end, "");
+
+    // Update cursor and selection
+    cursor.pos = start;
+    cursor.preferred_x = None;
+    selection.anchor = start;
+    selection.head = start;
+}
+
+/// Apply word-wise forward deletion (Ctrl+Delete).
+///
+/// If selection is non-empty, deletes the selection.
+/// Otherwise, deletes from cursor position to end of word.
+pub fn apply_delete_word_forward(
+    text: &mut String,
+    selection: &mut Selection,
+    cursor: &mut TextCursor,
+    boundaries: &[ClusterBoundary],
+) {
+    // If selection is non-empty, delete it
+    if !selection.is_empty() {
+        let start = selection.start();
+        let end = selection.end();
+
+        text.replace_range(start..end, "");
+
+        cursor.pos = start;
+        cursor.preferred_x = None;
+        selection.anchor = start;
+        selection.head = start;
+        return;
+    }
+
+    // Selection is empty - word-wise delete forward
+    if cursor.pos >= text.len() {
+        return;
+    }
+
+    // Scan to find word end
+    let logical_end = scan_word_end(text, cursor.pos);
+
+    // Snap to cluster boundaries
+    let start = cursor.pos;
+    let end = snap_to_cluster_end(boundaries, logical_end);
+
+    if start >= end {
+        return;
+    }
+
+    // Delete the range
+    text.replace_range(start..end, "");
+
+    // cursor.pos stays the same
+    cursor.preferred_x = None;
+    selection.anchor = cursor.pos;
+    selection.head = cursor.pos;
 }
 
 // ============================================================================
