@@ -1,9 +1,9 @@
-//! RFC-HAL-052 Stage 1-12: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line, Paragraph Selection, Editing, Vertical Nav, Hit-Testing & Paragraph Movement
+//! RFC-HAL-052 Stage 1-14: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line, Paragraph Selection, Editing, Vertical Nav, Hit-Testing, Paragraph Movement & Multi-Paragraph Navigation
 //!
 //! Editing substrate: cluster boundary extraction, legal caret positions,
 //! cursor movement operations, selection model, word/line/paragraph selection,
 //! editing ops (delete/insert/word-delete), vertical navigation, hit-testing,
-//! and paragraph-bound movement with selection collapse.
+//! paragraph-bound movement with selection collapse, and multi-paragraph navigation.
 
 use crate::core::paragraph::Line;
 use std::collections::HashMap;
@@ -1851,6 +1851,190 @@ pub fn move_word_right_select(
 
     let target = scan_word_end(text, cursor.pos);
     cursor.pos = snap_to_cluster_end(boundaries, target);
+
+    selection.head = cursor.pos;
+}
+
+// ============================================================================
+// Multi-Paragraph Navigation (Stage 14)
+// ============================================================================
+
+/// Move cursor to start of current paragraph, or previous paragraph if already at start (Ctrl+Up).
+///
+/// Canonical editor behavior:
+/// - If cursor is NOT at start of current paragraph → move to paragraph start
+/// - If cursor IS at start of current paragraph → move to start of previous paragraph
+///
+/// Clears preferred_x (block movement). Preserves affinity.
+pub fn ctrl_move_up(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+) {
+    cursor.preferred_x = None;
+
+    if boundaries.is_empty() {
+        return;
+    }
+
+    // Find current paragraph
+    let pb = find_paragraph_boundary(boundaries, cursor.pos);
+
+    if cursor.pos > pb.start {
+        // Not at paragraph start - move to start of current paragraph
+        cursor.pos = pb.start;
+    } else {
+        // At paragraph start - move to start of previous paragraph
+        if pb.start == 0 {
+            // Already at document start
+            cursor.pos = 0;
+        } else {
+            // Find previous paragraph by looking at position before current paragraph start
+            let prev_pos = boundaries
+                .iter()
+                .rev()
+                .find(|b| b.byte_start < pb.start)
+                .map(|b| b.byte_start)
+                .unwrap_or(0);
+            let prev_pb = find_paragraph_boundary(boundaries, prev_pos);
+            cursor.pos = prev_pb.start;
+        }
+    }
+
+    selection.clear(cursor.pos);
+}
+
+/// Move cursor to end of current paragraph, or start of next paragraph if already at end (Ctrl+Down).
+///
+/// Canonical editor behavior:
+/// - If cursor is NOT at end of current paragraph → move to paragraph end
+/// - If cursor IS at end of current paragraph → move to start of next paragraph
+///
+/// Clears preferred_x (block movement). Preserves affinity.
+pub fn ctrl_move_down(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+) {
+    cursor.preferred_x = None;
+
+    if boundaries.is_empty() {
+        return;
+    }
+
+    // Find current paragraph
+    let pb = find_paragraph_boundary(boundaries, cursor.pos);
+    let sentinel_pos = boundaries.last().map(|b| b.byte_start).unwrap_or(0);
+
+    if cursor.pos < pb.end {
+        // Not at paragraph end - move to end of current paragraph
+        cursor.pos = pb.end;
+    } else {
+        // At paragraph end - move to start of next paragraph
+        if pb.end >= sentinel_pos {
+            // Already at document end
+            cursor.pos = sentinel_pos;
+        } else {
+            // Find next paragraph by looking at position after current paragraph end
+            let next_pos = boundaries
+                .iter()
+                .find(|b| b.byte_start > pb.end)
+                .map(|b| b.byte_start)
+                .unwrap_or(sentinel_pos);
+            let next_pb = find_paragraph_boundary(boundaries, next_pos);
+            cursor.pos = next_pb.start;
+        }
+    }
+
+    selection.clear(cursor.pos);
+}
+
+/// Move cursor to start of current paragraph with selection (Ctrl+Shift+Up).
+///
+/// Extends selection while moving. Uses same logic as ctrl_move_up.
+/// Clears preferred_x (block movement). Preserves affinity.
+pub fn ctrl_move_up_select(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+) {
+    cursor.preferred_x = None;
+
+    if boundaries.is_empty() {
+        return;
+    }
+
+    // If selection was empty, anchor at current position
+    if selection.is_empty() {
+        selection.anchor = cursor.pos;
+    }
+
+    // Find current paragraph
+    let pb = find_paragraph_boundary(boundaries, cursor.pos);
+
+    if cursor.pos > pb.start {
+        // Not at paragraph start - move to start of current paragraph
+        cursor.pos = pb.start;
+    } else {
+        // At paragraph start - move to start of previous paragraph
+        if pb.start == 0 {
+            cursor.pos = 0;
+        } else {
+            let prev_pos = boundaries
+                .iter()
+                .rev()
+                .find(|b| b.byte_start < pb.start)
+                .map(|b| b.byte_start)
+                .unwrap_or(0);
+            let prev_pb = find_paragraph_boundary(boundaries, prev_pos);
+            cursor.pos = prev_pb.start;
+        }
+    }
+
+    selection.head = cursor.pos;
+}
+
+/// Move cursor to end of current paragraph with selection (Ctrl+Shift+Down).
+///
+/// Extends selection while moving. Uses same logic as ctrl_move_down.
+/// Clears preferred_x (block movement). Preserves affinity.
+pub fn ctrl_move_down_select(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+) {
+    cursor.preferred_x = None;
+
+    if boundaries.is_empty() {
+        return;
+    }
+
+    // If selection was empty, anchor at current position
+    if selection.is_empty() {
+        selection.anchor = cursor.pos;
+    }
+
+    // Find current paragraph
+    let pb = find_paragraph_boundary(boundaries, cursor.pos);
+    let sentinel_pos = boundaries.last().map(|b| b.byte_start).unwrap_or(0);
+
+    if cursor.pos < pb.end {
+        // Not at paragraph end - move to end of current paragraph
+        cursor.pos = pb.end;
+    } else {
+        // At paragraph end - move to start of next paragraph
+        if pb.end >= sentinel_pos {
+            cursor.pos = sentinel_pos;
+        } else {
+            let next_pos = boundaries
+                .iter()
+                .find(|b| b.byte_start > pb.end)
+                .map(|b| b.byte_start)
+                .unwrap_or(sentinel_pos);
+            let next_pb = find_paragraph_boundary(boundaries, next_pos);
+            cursor.pos = next_pb.start;
+        }
+    }
 
     selection.head = cursor.pos;
 }
