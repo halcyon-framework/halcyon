@@ -1,7 +1,7 @@
-//! RFC-HAL-052 Stage 1-10: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line, Paragraph Selection, Editing & Vertical Nav
+//! RFC-HAL-052 Stage 1-11: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line, Paragraph Selection, Editing, Vertical Nav & Hit-Testing
 //!
 //! Editing substrate: cluster boundary extraction, legal caret positions,
-//! cursor movement operations, selection model, word/line/paragraph selection, editing ops (delete/insert/word-delete), and vertical navigation.
+//! cursor movement operations, selection model, word/line/paragraph selection, editing ops (delete/insert/word-delete), vertical navigation, and hit-testing.
 
 use crate::core::paragraph::Line;
 use std::collections::HashMap;
@@ -1413,6 +1413,143 @@ pub fn move_down_select(
     }
 
     selection.head = cursor.pos;
+}
+
+// ============================================================================
+// Hit-Testing & Visual Mapping (Stage 11)
+// ============================================================================
+//
+// These helpers operate in an abstract line/cluster space, not in device pixels.
+// The paragraph/layout layer is responsible for converting real device coordinates
+// into the line-slot Y-space before calling these functions.
+
+/// Hit-test a click at (x, y) coordinates to find the nearest caret position.
+///
+/// Returns the byte-index (cluster byte_start) closest to the click.
+///
+/// Coordinate spaces:
+/// - `x` is in the same logical coordinate system as `ClusterBoundary::x_logical`
+/// - `y` is in line-slot units (see `hit_test_line` for details)
+/// - Mapping from real device pixels to these spaces is the caller's responsibility
+///
+/// Rules:
+/// - y is converted to target line_index via `hit_test_line`
+/// - If y is above all lines → returns first boundary's byte_start
+/// - If y is below all lines → returns sentinel's byte_start
+/// - x is matched to nearest cluster on that line via `find_best_x_match`
+pub fn hit_test_x_y(boundaries: &[ClusterBoundary], x: f32, y: f32) -> usize {
+    if boundaries.is_empty() {
+        return 0;
+    }
+
+    // Find target line from y coordinate
+    let target_line = hit_test_line(boundaries, y);
+
+    // Find best x match on that line (uses Stage-10 logic)
+    find_best_x_match(boundaries, target_line, x)
+}
+
+/// Hit-test y coordinate to find the target line_index.
+///
+/// The `y` parameter is in **line-slot units**, not device pixels.
+/// - Line 0 occupies y ∈ [0, LINE_SLOT_HEIGHT)
+/// - Line 1 occupies y ∈ [LINE_SLOT_HEIGHT, 2*LINE_SLOT_HEIGHT)
+/// - And so on...
+///
+/// The caller (paragraph/layout layer) is responsible for mapping real device
+/// pixel coordinates into this line-slot space before calling this function.
+///
+/// Rules:
+/// - If y < 0 → returns line 0
+/// - If y > last_line → returns last line
+/// - Otherwise → computes `y / LINE_SLOT_HEIGHT`, then searches for nearest non-empty line
+pub fn hit_test_line(boundaries: &[ClusterBoundary], y: f32) -> usize {
+    if boundaries.is_empty() {
+        return 0;
+    }
+
+    // Find max line index
+    let max_line = boundaries.last().map(|b| b.line_index).unwrap_or(0);
+
+    // Early out: only one line
+    if max_line == 0 {
+        return 0;
+    }
+
+    // LINE_SLOT_HEIGHT defines the hit-testing Y-space unit.
+    // One "slot" per line index. Caller maps real pixels to this space.
+    const LINE_SLOT_HEIGHT: f32 = 20.0;
+
+    if y < 0.0 {
+        return 0;
+    }
+
+    let estimated_line = (y / LINE_SLOT_HEIGHT) as usize;
+
+    if estimated_line > max_line {
+        return max_line;
+    }
+
+    // Verify the estimated line has clusters, search for nearest if not
+    if line_has_clusters(boundaries, estimated_line) {
+        return estimated_line;
+    }
+
+    // Search for nearest non-empty line
+    let mut search_up = estimated_line.saturating_sub(1);
+    let mut search_down = estimated_line + 1;
+
+    loop {
+        if search_down <= max_line && line_has_clusters(boundaries, search_down) {
+            return search_down;
+        }
+        if search_up > 0 && line_has_clusters(boundaries, search_up) {
+            return search_up;
+        }
+        if search_up == 0 && line_has_clusters(boundaries, 0) {
+            return 0;
+        }
+        if search_down > max_line && search_up == 0 {
+            break;
+        }
+        search_up = search_up.saturating_sub(1);
+        search_down += 1;
+    }
+
+    // Fallback: return max_line (sentinel line)
+    max_line
+}
+
+/// Get the visual cluster for a given byte position.
+///
+/// Round-trip mapping for cursor painting.
+///
+/// Rules:
+/// - Find boundary where byte_start == pos
+/// - If not found, return nearest boundary below or sentinel if beyond end
+/// - Works for any legal caret pos (including after last cluster)
+pub fn visual_cluster_for_pos(boundaries: &[ClusterBoundary], pos: usize) -> ClusterBoundary {
+    if boundaries.is_empty() {
+        return ClusterBoundary {
+            byte_start: 0,
+            byte_end: 0,
+            line_index: 0,
+            x_logical: 0.0,
+        };
+    }
+
+    // Try exact match first
+    if let Some(b) = boundaries.iter().find(|b| b.byte_start == pos) {
+        return *b;
+    }
+
+    // Find nearest boundary at or after pos
+    if let Some(b) = boundaries.iter().find(|b| b.byte_start >= pos) {
+        return *b;
+    }
+
+    // Beyond end - return last boundary (sentinel)
+    *boundaries.last().unwrap()
 }
 
 // ============================================================================
