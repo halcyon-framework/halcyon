@@ -137,6 +137,7 @@ impl Widget for TextField {
                     if pe.button != Some(PointerButton::Primary) {
                         return false;
                     }
+                    tracing::info!("TextField: PointerDown → requesting focus");
                     // Request focus through proper channel
                     cx.request_focus();
                     self.focused = true;
@@ -160,19 +161,23 @@ impl Widget for TextField {
 
     // RFC-HAL-038: Focus lifecycle - authoritative source for focus state
     fn on_focus(&mut self, _cx: &mut EventContext) {
+        tracing::info!("TextField: on_focus");
         self.focused = true;
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
+        tracing::info!("TextField: on_blur");
         self.focused = false;
     }
 
     // RFC-HAL-038 Stage-7: Hover lifecycle - authoritative source for hover state
     fn on_hover_enter(&mut self, _cx: &mut EventContext) {
+        tracing::info!("TextField: on_hover_enter");
         self.hover = true;
     }
 
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {
+        tracing::info!("TextField: on_hover_leave");
         self.hover = false;
     }
 }
