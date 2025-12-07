@@ -1,7 +1,7 @@
-//! RFC-HAL-052 Stage 1+2+3: Cluster Map, Caret Boundaries, Movement & Selection
+//! RFC-HAL-052 Stage 1+2+3+4: Cluster Map, Caret Boundaries, Movement, Selection & Word Selection
 //!
 //! Editing substrate: cluster boundary extraction, legal caret positions,
-//! cursor movement operations, and selection model. No editing ops or widget code.
+//! cursor movement operations, selection model, and word selection. No editing ops or widget code.
 
 use crate::core::paragraph::Line;
 use std::collections::HashMap;
@@ -255,6 +255,160 @@ impl Default for Selection {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// A word boundary representing a range of text that forms a "word".
+///
+/// Used for double-click word selection and word-drag expansion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WordBoundary {
+    /// Byte index at word start
+    pub start: usize,
+    /// Byte index at word end (exclusive)
+    pub end: usize,
+}
+
+/// Find the word at a given hit position.
+///
+/// Returns a WordBoundary where start <= hit < end (unless hit is on whitespace/punctuation).
+/// Words are defined by scanning boundaries, not text slices.
+///
+/// # Arguments
+/// - `boundaries`: legal cluster boundaries
+/// - `text`: the source text string
+/// - `hit`: caret boundary byte_start where the click occurred
+///
+/// # Returns
+/// A WordBoundary covering the word (or whitespace/punctuation run) at the hit position.
+pub fn find_word_at(boundaries: &[ClusterBoundary], text: &str, hit: usize) -> WordBoundary {
+    if boundaries.is_empty() || text.is_empty() {
+        return WordBoundary { start: 0, end: 0 };
+    }
+
+    // Find the index of the hit position in boundaries
+    let hit_idx = match boundaries.iter().position(|b| b.byte_start == hit) {
+        Some(idx) => idx,
+        None => {
+            return WordBoundary {
+                start: hit,
+                end: hit,
+            };
+        }
+    };
+
+    // Handle sentinel (end of text)
+    if boundaries[hit_idx].byte_start == boundaries[hit_idx].byte_end {
+        // Sentinel - return zero-length at end
+        return WordBoundary {
+            start: hit,
+            end: hit,
+        };
+    }
+
+    // Get the character class at hit position
+    let hit_char = char_at(text, boundaries[hit_idx].byte_start);
+    let hit_is_word = is_word_char(hit_char);
+
+    // Scan left to find start of word/run
+    let mut left = hit_idx;
+    while left > 0 {
+        let prev_idx = left - 1;
+        // Don't cross sentinel
+        if boundaries[prev_idx].byte_start == boundaries[prev_idx].byte_end {
+            break;
+        }
+        let prev_char = char_at(text, boundaries[prev_idx].byte_start);
+        let prev_is_word = is_word_char(prev_char);
+
+        // Check for apostrophe special case
+        if hit_is_word && prev_char == '\'' {
+            // Apostrophe can be part of word if surrounded by word chars
+            if prev_idx > 0 {
+                let before_apos = char_at(text, boundaries[prev_idx - 1].byte_start);
+                if is_word_char(before_apos) {
+                    left = prev_idx;
+                    continue;
+                }
+            }
+            break;
+        }
+
+        if prev_is_word != hit_is_word {
+            break;
+        }
+        left = prev_idx;
+    }
+
+    // Scan right to find end of word/run
+    let mut right = hit_idx;
+    while right + 1 < boundaries.len() {
+        let next_idx = right + 1;
+        // Don't cross sentinel
+        if boundaries[next_idx].byte_start == boundaries[next_idx].byte_end {
+            break;
+        }
+        let next_char = char_at(text, boundaries[next_idx].byte_start);
+        let next_is_word = is_word_char(next_char);
+
+        // Check for apostrophe special case
+        if hit_is_word && next_char == '\'' {
+            // Apostrophe can be part of word if followed by word char
+            if next_idx + 1 < boundaries.len() {
+                let after_apos_boundary = &boundaries[next_idx + 1];
+                if after_apos_boundary.byte_start != after_apos_boundary.byte_end {
+                    let after_apos = char_at(text, after_apos_boundary.byte_start);
+                    if is_word_char(after_apos) {
+                        right = next_idx;
+                        continue;
+                    }
+                }
+            }
+            break;
+        }
+
+        if next_is_word != hit_is_word {
+            break;
+        }
+        right = next_idx;
+    }
+
+    // Compute byte range
+    let start = boundaries[left].byte_start;
+    let end = if right + 1 < boundaries.len() {
+        boundaries[right + 1].byte_start
+    } else {
+        boundaries[right].byte_end
+    };
+
+    WordBoundary { start, end }
+}
+
+/// Check if a character is a "word character".
+///
+/// Word characters are: letters, marks, numbers, underscore.
+/// Apostrophe is handled specially in find_word_at.
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphabetic() || ch.is_numeric() || ch == '_' || is_unicode_mark(ch)
+}
+
+/// Check if character is a Unicode mark (combining character).
+fn is_unicode_mark(ch: char) -> bool {
+    // Mark categories: Mn (non-spacing), Mc (spacing combining), Me (enclosing)
+    matches!(
+        ch,
+        '\u{0300}'..='\u{036F}'   // Combining Diacritical Marks
+        | '\u{1AB0}'..='\u{1AFF}' // Combining Diacritical Marks Extended
+        | '\u{1DC0}'..='\u{1DFF}' // Combining Diacritical Marks Supplement
+        | '\u{20D0}'..='\u{20FF}' // Combining Diacritical Marks for Symbols
+        | '\u{FE20}'..='\u{FE2F}' // Combining Half Marks
+    )
+}
+
+/// Get the character at a byte index in text.
+///
+/// Assumes byte_index is a valid UTF-8 boundary.
+fn char_at(text: &str, byte_index: usize) -> char {
+    text[byte_index..].chars().next().unwrap_or('\0')
 }
 
 // ============================================================================
