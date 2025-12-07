@@ -1,0 +1,950 @@
+//! RFC-HAL-052 Stage 1: Cluster Map & Caret Boundaries
+//!
+//! Editing substrate: cluster boundary extraction + legal caret positions.
+//! No cursor movement, selection, editing ops, or widget code.
+
+use crate::core::paragraph::Line;
+use std::collections::HashMap;
+
+/// A cluster boundary representing a legal caret position.
+///
+/// Clusters are the atomic units of text that should not be split when
+/// placing a caret. Examples: single ASCII chars, combining mark sequences,
+/// ligatures, emoji with ZWJ sequences.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClusterBoundary {
+    /// Byte offset where this cluster starts (inclusive)
+    pub byte_start: usize,
+    /// Byte offset where this cluster ends (exclusive)
+    pub byte_end: usize,
+    /// Visual line index (0-based)
+    pub line_index: usize,
+    /// X-position of this cluster inside the line (logical pixels)
+    pub x_logical: f32,
+}
+
+/// A text cursor representing a caret position.
+///
+/// The position is always a legal caret position (cluster boundary).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextCursor {
+    /// Legal caret position, always a cluster boundary
+    pub pos: usize,
+}
+
+impl ClusterBoundary {
+    /// Build cluster boundaries from laid-out lines.
+    ///
+    /// Uses a strict 2-pass algorithm:
+    /// - Pass 1: Collect all cluster byte_starts, deduplicate, sort, derive byte_ends
+    /// - Pass 2: Walk lines/runs/glyphs in visual order, emit boundaries
+    ///
+    /// # Arguments
+    /// - `lines`: Laid-out lines from ParagraphLayoutEngine
+    /// - `text`: The original text string
+    ///
+    /// # Returns
+    /// Vector of ClusterBoundary in visual order, including end-of-text sentinel.
+    pub fn build_from_lines(lines: &[Line], text: &str) -> Vec<ClusterBoundary> {
+        if text.is_empty() {
+            // Empty text: just the sentinel at position 0
+            return vec![ClusterBoundary {
+                byte_start: 0,
+                byte_end: 0,
+                line_index: 0,
+                x_logical: 0.0,
+            }];
+        }
+
+        // ====================================================================
+        // PASS 1: Logical extents
+        // ====================================================================
+        // Collect all cluster byte_starts from all runs/glyphs
+        let mut byte_starts: Vec<usize> = Vec::new();
+
+        for line in lines {
+            for run in &line.runs {
+                for glyph in &run.glyphs {
+                    let byte_start = run.range.start + glyph.cluster as usize;
+                    byte_starts.push(byte_start);
+                }
+            }
+        }
+
+        // Insert 0 always
+        byte_starts.push(0);
+
+        // Deduplicate and sort ascending
+        byte_starts.sort_unstable();
+        byte_starts.dedup();
+
+        // Build logical extents map: start -> end
+        let mut logical_extents: HashMap<usize, usize> = HashMap::new();
+        for (i, &start) in byte_starts.iter().enumerate() {
+            let end = if i + 1 < byte_starts.len() {
+                byte_starts[i + 1]
+            } else {
+                text.len()
+            };
+            logical_extents.insert(start, end);
+        }
+
+        // ====================================================================
+        // PASS 2: Visual walk
+        // ====================================================================
+        // Walk lines -> runs -> glyphs in the order returned by ParagraphLayoutEngine.
+        // For each consecutive group of glyphs with the same cluster number,
+        // emit a ClusterBoundary.
+
+        let mut boundaries: Vec<ClusterBoundary> = Vec::new();
+        let mut seen_byte_starts: std::collections::HashSet<usize> =
+            std::collections::HashSet::new();
+
+        let last_line_index = if lines.is_empty() { 0 } else { lines.len() - 1 };
+        let mut last_line_width: f32 = 0.0;
+
+        for (line_index, line) in lines.iter().enumerate() {
+            let mut x_offset: f32 = 0.0;
+
+            for run in &line.runs {
+                let mut glyph_idx = 0;
+
+                while glyph_idx < run.glyphs.len() {
+                    let glyph = &run.glyphs[glyph_idx];
+                    let cluster_byte_start = run.range.start + glyph.cluster as usize;
+                    let cluster_x = x_offset;
+
+                    // Consume all glyphs with the same cluster number
+                    let mut cluster_advance: f32 = 0.0;
+                    while glyph_idx < run.glyphs.len() {
+                        let g = &run.glyphs[glyph_idx];
+                        if run.range.start + g.cluster as usize != cluster_byte_start {
+                            break;
+                        }
+                        cluster_advance += g.advance;
+                        glyph_idx += 1;
+                    }
+
+                    // Only emit if we haven't seen this byte_start yet (visual order)
+                    if !seen_byte_starts.contains(&cluster_byte_start) {
+                        seen_byte_starts.insert(cluster_byte_start);
+
+                        let cluster_byte_end = logical_extents
+                            .get(&cluster_byte_start)
+                            .copied()
+                            .unwrap_or(text.len());
+
+                        boundaries.push(ClusterBoundary {
+                            byte_start: cluster_byte_start,
+                            byte_end: cluster_byte_end,
+                            line_index,
+                            x_logical: cluster_x,
+                        });
+                    }
+
+                    x_offset += cluster_advance;
+                }
+            }
+
+            last_line_width = x_offset;
+        }
+
+        // If position 0 wasn't emitted (can happen with empty lines), add it
+        if !seen_byte_starts.contains(&0) && !text.is_empty() {
+            boundaries.insert(
+                0,
+                ClusterBoundary {
+                    byte_start: 0,
+                    byte_end: logical_extents.get(&0).copied().unwrap_or(text.len()),
+                    line_index: 0,
+                    x_logical: 0.0,
+                },
+            );
+        }
+
+        // Add end-of-text sentinel
+        boundaries.push(ClusterBoundary {
+            byte_start: text.len(),
+            byte_end: text.len(),
+            line_index: last_line_index,
+            x_logical: last_line_width,
+        });
+
+        boundaries
+    }
+}
+
+/// Find the boundary index at a given byte offset.
+///
+/// # Arguments
+/// - `boundaries`: Cluster boundaries from `build_from_lines`
+/// - `byte_offset`: The byte offset to find
+///
+/// # Returns
+/// Index into `boundaries` of the matching or nearest boundary.
+pub fn find_boundary_at(boundaries: &[ClusterBoundary], byte_offset: usize) -> Option<usize> {
+    if boundaries.is_empty() {
+        return None;
+    }
+
+    // First, try to find a boundary where:
+    //   byte_start <= byte_offset < byte_end
+    // OR
+    //   byte_offset == byte_start (handles sentinel where byte_start == byte_end)
+    for (i, b) in boundaries.iter().enumerate() {
+        if byte_offset == b.byte_start {
+            return Some(i);
+        }
+        if b.byte_start < byte_offset && byte_offset < b.byte_end {
+            return Some(i);
+        }
+    }
+
+    // No exact match - find boundary with smallest byte-distance
+    let mut best_idx = 0;
+    let mut best_distance = usize::MAX;
+
+    for (i, b) in boundaries.iter().enumerate() {
+        // Distance to the boundary's range
+        let dist = if byte_offset < b.byte_start {
+            b.byte_start - byte_offset
+        } else if byte_offset >= b.byte_end {
+            byte_offset - b.byte_end + 1
+        } else {
+            0
+        };
+
+        if dist < best_distance {
+            best_distance = dist;
+            best_idx = i;
+        }
+    }
+
+    Some(best_idx)
+}
+
+/// Hit test to find the caret position at a given (x, y) coordinate.
+///
+/// Stage 1 minimal implementation:
+/// - Uses average line height for line selection
+/// - Returns byte_start of cluster with closest x_logical
+///
+/// # Arguments
+/// - `boundaries`: Cluster boundaries from `build_from_lines`
+/// - `lines`: Laid-out lines (for height calculation)
+/// - `x`: X coordinate in logical pixels
+/// - `y`: Y coordinate in logical pixels
+///
+/// # Returns
+/// Byte offset (caret position) for the hit location.
+pub fn hit_test(boundaries: &[ClusterBoundary], lines: &[Line], x: f32, y: f32) -> usize {
+    if boundaries.is_empty() {
+        return 0;
+    }
+
+    if lines.is_empty() {
+        // Fallback: return first boundary
+        return boundaries.first().map(|b| b.byte_start).unwrap_or(0);
+    }
+
+    // Calculate average line height
+    let total_height: f32 = lines.iter().map(|l| l.height).sum();
+    let avg_height = if lines.is_empty() {
+        18.0
+    } else {
+        total_height / lines.len() as f32
+    };
+
+    // Determine target line index
+    let target_line = if avg_height <= 0.0 {
+        0
+    } else {
+        let raw_line = (y / avg_height).floor() as usize;
+        raw_line.min(lines.len().saturating_sub(1))
+    };
+
+    // Collect boundaries on the target line
+    let line_boundaries: Vec<(usize, &ClusterBoundary)> = boundaries
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.line_index == target_line)
+        .collect();
+
+    if line_boundaries.is_empty() {
+        // No boundaries on target line - find nearest non-empty line
+        let mut nearest_line = target_line;
+        for dist in 1..lines.len() {
+            if target_line >= dist {
+                let below = target_line - dist;
+                if boundaries.iter().any(|b| b.line_index == below) {
+                    nearest_line = below;
+                    break;
+                }
+            }
+            if target_line + dist < lines.len() {
+                let above = target_line + dist;
+                if boundaries.iter().any(|b| b.line_index == above) {
+                    nearest_line = above;
+                    break;
+                }
+            }
+        }
+
+        let fallback_boundaries: Vec<(usize, &ClusterBoundary)> = boundaries
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.line_index == nearest_line)
+            .collect();
+
+        if fallback_boundaries.is_empty() {
+            return boundaries.first().map(|b| b.byte_start).unwrap_or(0);
+        }
+
+        // Find closest x on fallback line
+        return find_closest_x(&fallback_boundaries, x);
+    }
+
+    // Find cluster with closest x_logical to x
+    find_closest_x(&line_boundaries, x)
+}
+
+/// Helper to find the boundary with closest x_logical to the given x.
+fn find_closest_x(line_boundaries: &[(usize, &ClusterBoundary)], x: f32) -> usize {
+    let mut best_byte_start = 0;
+    let mut best_distance = f32::MAX;
+
+    for (_, b) in line_boundaries {
+        let dist = (b.x_logical - x).abs();
+        if dist < best_distance {
+            best_distance = dist;
+            best_byte_start = b.byte_start;
+        }
+    }
+
+    best_byte_start
+}
+
+// ============================================================================
+// Tests
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::paragraph::{
+        LayoutParams, Paragraph, ParagraphLayoutEngine, Run, ShapedGlyph, TextStyle,
+    };
+    use crate::core::text_engine::TextMetrics;
+    use crate::core::text_shaper::TextShaper;
+
+    fn make_test_shaper() -> Option<TextShaper> {
+        let font_path = "assets/fonts/Inter-Regular.ttf";
+        let font_data = std::fs::read(font_path).ok()?;
+        let font_data = std::sync::Arc::new(font_data);
+        TextShaper::from_data(font_data)
+    }
+
+    fn make_simple_line(glyphs: Vec<ShapedGlyph>, range: std::ops::Range<usize>) -> Line {
+        let width: f32 = glyphs.iter().map(|g| g.advance).sum();
+        Line {
+            runs: vec![Run {
+                range,
+                style: TextStyle::default(),
+                font_id: 0,
+                glyphs,
+                metrics: TextMetrics {
+                    ascent: 14.0,
+                    descent: 4.0,
+                    line_gap: 0.0,
+                    line_height: 18.0,
+                },
+                width,
+            }],
+            width,
+            ascent: 14.0,
+            descent: 4.0,
+            height: 18.0,
+            baseline: 14.0,
+        }
+    }
+
+    // ========================================================================
+    // ASCII Tests
+    // ========================================================================
+
+    #[test]
+    fn test_ascii_hello() {
+        let text = "hello";
+        // Simulate 5 glyphs, each 10px wide, cluster 0,1,2,3,4
+        let glyphs: Vec<ShapedGlyph> = (0..5)
+            .map(|i| ShapedGlyph {
+                glyph_id: 100 + i,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: i,
+            })
+            .collect();
+
+        let line = make_simple_line(glyphs, 0..5);
+        let lines = vec![line];
+
+        let boundaries = ClusterBoundary::build_from_lines(&lines, text);
+
+        // Should have 6 boundaries: 0,1,2,3,4 + sentinel at 5
+        assert_eq!(boundaries.len(), 6, "Expected 6 boundaries for 'hello'");
+
+        // Check positions
+        assert_eq!(boundaries[0].byte_start, 0);
+        assert_eq!(boundaries[0].byte_end, 1);
+        assert_eq!(boundaries[0].x_logical, 0.0);
+
+        assert_eq!(boundaries[1].byte_start, 1);
+        assert_eq!(boundaries[1].byte_end, 2);
+        assert_eq!(boundaries[1].x_logical, 10.0);
+
+        assert_eq!(boundaries[4].byte_start, 4);
+        assert_eq!(boundaries[4].byte_end, 5);
+        assert_eq!(boundaries[4].x_logical, 40.0);
+
+        // Sentinel
+        assert_eq!(boundaries[5].byte_start, 5);
+        assert_eq!(boundaries[5].byte_end, 5);
+        assert_eq!(boundaries[5].x_logical, 50.0);
+    }
+
+    #[test]
+    fn test_empty_text() {
+        let text = "";
+        let lines: Vec<Line> = vec![];
+
+        let boundaries = ClusterBoundary::build_from_lines(&lines, text);
+
+        assert_eq!(boundaries.len(), 1, "Empty text should have sentinel only");
+        assert_eq!(boundaries[0].byte_start, 0);
+        assert_eq!(boundaries[0].byte_end, 0);
+    }
+
+    // ========================================================================
+    // Combining Marks Tests
+    // ========================================================================
+
+    #[test]
+    fn test_combining_marks_eee() {
+        // "ééé" - each é is 'e' + combining acute (U+0301)
+        // In UTF-8: e=0x65, acute=0xCC 0x81 (2 bytes)
+        // So each é is 3 bytes: positions 0-3, 3-6, 6-9
+        let text = "ééé";
+        assert_eq!(text.len(), 6); // Actually é in NFC is 2 bytes (0xC3 0xA9)
+
+        // Simulate 3 clusters, each representing one é
+        // Clusters at byte 0, 2, 4 (each é is 2 bytes in NFC)
+        let glyphs: Vec<ShapedGlyph> = vec![
+            ShapedGlyph {
+                glyph_id: 200,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: 0,
+            },
+            ShapedGlyph {
+                glyph_id: 200,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: 2,
+            },
+            ShapedGlyph {
+                glyph_id: 200,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: 4,
+            },
+        ];
+
+        let line = make_simple_line(glyphs, 0..6);
+        let lines = vec![line];
+
+        let boundaries = ClusterBoundary::build_from_lines(&lines, text);
+
+        // Should have 4 boundaries: 0, 2, 4, sentinel at 6
+        assert_eq!(boundaries.len(), 4, "Expected 4 boundaries for 'ééé'");
+
+        assert_eq!(boundaries[0].byte_start, 0);
+        assert_eq!(boundaries[0].byte_end, 2);
+
+        assert_eq!(boundaries[1].byte_start, 2);
+        assert_eq!(boundaries[1].byte_end, 4);
+
+        assert_eq!(boundaries[2].byte_start, 4);
+        assert_eq!(boundaries[2].byte_end, 6);
+
+        // Sentinel
+        assert_eq!(boundaries[3].byte_start, 6);
+    }
+
+    // ========================================================================
+    // Emoji Tests
+    // ========================================================================
+
+    #[test]
+    fn test_emoji_family() {
+        // 👨‍👩‍👧‍👦 - family emoji with ZWJ sequences
+        // This is typically rendered as a single glyph
+        let text = "👨‍👩‍👧‍👦";
+        let text_len = text.len(); // 25 bytes
+
+        // Simulate: single cluster for entire family emoji
+        let glyphs: Vec<ShapedGlyph> = vec![ShapedGlyph {
+            glyph_id: 300,
+            x_offset: 0.0,
+            y_offset: 0.0,
+            advance: 20.0,
+            cluster: 0,
+        }];
+
+        let line = make_simple_line(glyphs, 0..text_len);
+        let lines = vec![line];
+
+        let boundaries = ClusterBoundary::build_from_lines(&lines, text);
+
+        // Should have 2 boundaries: cluster at 0 + sentinel
+        assert_eq!(boundaries.len(), 2, "Family emoji should be one cluster");
+        assert_eq!(boundaries[0].byte_start, 0);
+        assert_eq!(boundaries[0].byte_end, text_len);
+        assert_eq!(boundaries[1].byte_start, text_len);
+    }
+
+    #[test]
+    fn test_emoji_sequence() {
+        // "🙂👍" - two separate emoji
+        let text = "🙂👍";
+        // 🙂 = 4 bytes, 👍 = 4 bytes
+        assert_eq!(text.len(), 8);
+
+        let glyphs: Vec<ShapedGlyph> = vec![
+            ShapedGlyph {
+                glyph_id: 301,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 15.0,
+                cluster: 0,
+            },
+            ShapedGlyph {
+                glyph_id: 302,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 15.0,
+                cluster: 4,
+            },
+        ];
+
+        let line = make_simple_line(glyphs, 0..8);
+        let lines = vec![line];
+
+        let boundaries = ClusterBoundary::build_from_lines(&lines, text);
+
+        assert_eq!(
+            boundaries.len(),
+            3,
+            "Two emoji should be 2 clusters + sentinel"
+        );
+        assert_eq!(boundaries[0].byte_start, 0);
+        assert_eq!(boundaries[0].byte_end, 4);
+        assert_eq!(boundaries[1].byte_start, 4);
+        assert_eq!(boundaries[1].byte_end, 8);
+        assert_eq!(boundaries[2].byte_start, 8);
+    }
+
+    // ========================================================================
+    // Mixed Runs Tests
+    // ========================================================================
+
+    #[test]
+    fn test_mixed_ascii_emoji() {
+        // "Hi👋" - ASCII + emoji
+        let text = "Hi👋";
+        // H=1, i=1, 👋=4 bytes
+        assert_eq!(text.len(), 6);
+
+        let glyphs: Vec<ShapedGlyph> = vec![
+            ShapedGlyph {
+                glyph_id: 100,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: 0,
+            },
+            ShapedGlyph {
+                glyph_id: 101,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: 1,
+            },
+            ShapedGlyph {
+                glyph_id: 400,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 20.0,
+                cluster: 2,
+            },
+        ];
+
+        let line = make_simple_line(glyphs, 0..6);
+        let lines = vec![line];
+
+        let boundaries = ClusterBoundary::build_from_lines(&lines, text);
+
+        assert_eq!(boundaries.len(), 4, "Expected 4 boundaries");
+        assert_eq!(boundaries[0].byte_start, 0);
+        assert_eq!(boundaries[0].byte_end, 1);
+        assert_eq!(boundaries[1].byte_start, 1);
+        assert_eq!(boundaries[1].byte_end, 2);
+        assert_eq!(boundaries[2].byte_start, 2);
+        assert_eq!(boundaries[2].byte_end, 6);
+    }
+
+    // ========================================================================
+    // Multi-line Tests
+    // ========================================================================
+
+    #[test]
+    fn test_multiline_wrap() {
+        // Simulate "abc def" wrapped to two lines: "abc " and "def"
+        let text = "abc def";
+
+        // Line 1: "abc " (bytes 0-4)
+        let glyphs1: Vec<ShapedGlyph> = vec![
+            ShapedGlyph {
+                glyph_id: 100,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: 0,
+            },
+            ShapedGlyph {
+                glyph_id: 101,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: 1,
+            },
+            ShapedGlyph {
+                glyph_id: 102,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: 2,
+            },
+            ShapedGlyph {
+                glyph_id: 103,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 5.0,
+                cluster: 3,
+            }, // space
+        ];
+
+        // Line 2: "def" (bytes 4-7)
+        let glyphs2: Vec<ShapedGlyph> = vec![
+            ShapedGlyph {
+                glyph_id: 104,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: 0,
+            }, // cluster relative to run
+            ShapedGlyph {
+                glyph_id: 105,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: 1,
+            },
+            ShapedGlyph {
+                glyph_id: 106,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: 2,
+            },
+        ];
+
+        let line1 = make_simple_line(glyphs1, 0..4);
+        let mut line2 = make_simple_line(glyphs2, 4..7);
+        // Adjust run range for line2
+        line2.runs[0].range = 4..7;
+
+        let lines = vec![line1, line2];
+
+        let boundaries = ClusterBoundary::build_from_lines(&lines, text);
+
+        // Should have boundaries at: 0, 1, 2, 3, 4, 5, 6, sentinel at 7
+        assert_eq!(boundaries.len(), 8, "Expected 8 boundaries for 'abc def'");
+
+        // Check line indices
+        assert_eq!(boundaries[0].line_index, 0); // 'a'
+        assert_eq!(boundaries[3].line_index, 0); // ' '
+        assert_eq!(boundaries[4].line_index, 1); // 'd'
+        assert_eq!(boundaries[6].line_index, 1); // 'f'
+        assert_eq!(boundaries[7].line_index, 1); // sentinel
+    }
+
+    // ========================================================================
+    // find_boundary_at Tests
+    // ========================================================================
+
+    #[test]
+    fn test_find_boundary_at_exact() {
+        let text = "hello";
+        let glyphs: Vec<ShapedGlyph> = (0..5)
+            .map(|i| ShapedGlyph {
+                glyph_id: 100 + i,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: i,
+            })
+            .collect();
+
+        let line = make_simple_line(glyphs, 0..5);
+        let boundaries = ClusterBoundary::build_from_lines(&[line], text);
+
+        // Exact boundary positions
+        assert_eq!(find_boundary_at(&boundaries, 0), Some(0));
+        assert_eq!(find_boundary_at(&boundaries, 1), Some(1));
+        assert_eq!(find_boundary_at(&boundaries, 4), Some(4));
+        assert_eq!(find_boundary_at(&boundaries, 5), Some(5)); // sentinel
+    }
+
+    #[test]
+    fn test_find_boundary_at_within_cluster() {
+        // "ééé" - clusters at 0, 2, 4
+        let text = "ééé";
+        let glyphs: Vec<ShapedGlyph> = vec![
+            ShapedGlyph {
+                glyph_id: 200,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: 0,
+            },
+            ShapedGlyph {
+                glyph_id: 200,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: 2,
+            },
+            ShapedGlyph {
+                glyph_id: 200,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: 4,
+            },
+        ];
+
+        let line = make_simple_line(glyphs, 0..6);
+        let boundaries = ClusterBoundary::build_from_lines(&[line], text);
+
+        // Offset 1 is within cluster [0,2), should return boundary 0
+        let idx = find_boundary_at(&boundaries, 1);
+        assert_eq!(idx, Some(0));
+
+        // Offset 3 is within cluster [2,4), should return boundary 1
+        let idx = find_boundary_at(&boundaries, 3);
+        assert_eq!(idx, Some(1));
+    }
+
+    // ========================================================================
+    // hit_test Tests
+    // ========================================================================
+
+    #[test]
+    fn test_hit_test_basic() {
+        let text = "hello";
+        let glyphs: Vec<ShapedGlyph> = (0..5)
+            .map(|i| ShapedGlyph {
+                glyph_id: 100 + i,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: i,
+            })
+            .collect();
+
+        let line = make_simple_line(glyphs, 0..5);
+        let lines = vec![line];
+        let boundaries = ClusterBoundary::build_from_lines(&lines, text);
+
+        // Click at x=0, y=0 should hit position 0
+        assert_eq!(hit_test(&boundaries, &lines, 0.0, 0.0), 0);
+
+        // Click at x=15, y=0 should be closest to position 1 (x=10) or 2 (x=20)
+        let pos = hit_test(&boundaries, &lines, 15.0, 0.0);
+        assert!(pos == 1 || pos == 2, "Should hit near middle of 'e' or 'l'");
+
+        // Click at x=45, y=0 should hit position 4 (x=40) or sentinel (x=50)
+        let pos = hit_test(&boundaries, &lines, 45.0, 0.0);
+        assert!(pos == 4 || pos == 5);
+    }
+
+    #[test]
+    fn test_hit_test_multiline() {
+        let text = "ab\ncd";
+
+        // Line 1: "ab" (0-2), line 2: "cd" (3-5)
+        // Note: newline at position 2 is not rendered
+
+        let glyphs1: Vec<ShapedGlyph> = vec![
+            ShapedGlyph {
+                glyph_id: 100,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: 0,
+            },
+            ShapedGlyph {
+                glyph_id: 101,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: 1,
+            },
+        ];
+
+        let glyphs2: Vec<ShapedGlyph> = vec![
+            ShapedGlyph {
+                glyph_id: 102,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: 0,
+            },
+            ShapedGlyph {
+                glyph_id: 103,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: 1,
+            },
+        ];
+
+        let line1 = make_simple_line(glyphs1, 0..2);
+        let mut line2 = make_simple_line(glyphs2, 3..5);
+        line2.runs[0].range = 3..5;
+
+        let lines = vec![line1, line2];
+        let boundaries = ClusterBoundary::build_from_lines(&lines, text);
+
+        // Click on first line (y=5, within line height 18)
+        let pos = hit_test(&boundaries, &lines, 5.0, 5.0);
+        assert!(pos == 0 || pos == 1, "Should hit line 0");
+
+        // Click on second line (y=20, after first line)
+        let pos = hit_test(&boundaries, &lines, 5.0, 20.0);
+        assert!(pos == 3 || pos == 4, "Should hit line 1");
+    }
+
+    // ========================================================================
+    // Visual ordering preservation test
+    // ========================================================================
+
+    #[test]
+    fn test_visual_order_preserved() {
+        let text = "hello";
+        let glyphs: Vec<ShapedGlyph> = (0..5)
+            .map(|i| ShapedGlyph {
+                glyph_id: 100 + i,
+                x_offset: 0.0,
+                y_offset: 0.0,
+                advance: 10.0,
+                cluster: i,
+            })
+            .collect();
+
+        let line = make_simple_line(glyphs, 0..5);
+        let boundaries = ClusterBoundary::build_from_lines(&[line], text);
+
+        // Verify x_logical increases monotonically (visual order)
+        for i in 1..boundaries.len() {
+            assert!(
+                boundaries[i].x_logical >= boundaries[i - 1].x_logical
+                    || boundaries[i].line_index > boundaries[i - 1].line_index,
+                "Visual order should be preserved"
+            );
+        }
+    }
+
+    // ========================================================================
+    // Integration test with real shaper
+    // ========================================================================
+
+    #[test]
+    fn test_with_real_shaper() {
+        let Some(shaper) = make_test_shaper() else {
+            return; // Skip if font not available
+        };
+
+        let text = "Hello World!";
+        let para = Paragraph::new(text, TextStyle::default());
+        let params = LayoutParams::default();
+
+        let lines = ParagraphLayoutEngine::layout(&para, &shaper, &params);
+        let boundaries = ClusterBoundary::build_from_lines(&lines, text);
+
+        // Should have boundaries for each character + sentinel
+        assert!(
+            boundaries.len() >= text.chars().count() + 1,
+            "Should have at least one boundary per char + sentinel"
+        );
+
+        // First boundary at 0
+        assert_eq!(boundaries[0].byte_start, 0);
+
+        // Last boundary (sentinel) at text.len()
+        assert_eq!(boundaries.last().unwrap().byte_start, text.len());
+
+        // Verify no overlaps
+        for i in 0..boundaries.len() - 1 {
+            let b = &boundaries[i];
+            assert!(
+                b.byte_start < b.byte_end
+                    || (b.byte_start == b.byte_end && b.byte_start == text.len()),
+                "Boundary should have valid range"
+            );
+        }
+    }
+
+    #[test]
+    fn test_byte_alignment() {
+        let Some(shaper) = make_test_shaper() else {
+            return;
+        };
+
+        // Test with multi-byte characters
+        let text = "café";
+        let para = Paragraph::new(text, TextStyle::default());
+        let params = LayoutParams::default();
+
+        let lines = ParagraphLayoutEngine::layout(&para, &shaper, &params);
+        let boundaries = ClusterBoundary::build_from_lines(&lines, text);
+
+        // All byte_start values should be valid UTF-8 boundaries
+        for b in &boundaries {
+            assert!(
+                text.is_char_boundary(b.byte_start),
+                "byte_start {} should be char boundary",
+                b.byte_start
+            );
+            assert!(
+                text.is_char_boundary(b.byte_end),
+                "byte_end {} should be char boundary",
+                b.byte_end
+            );
+        }
+    }
+}
