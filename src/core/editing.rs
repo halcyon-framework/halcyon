@@ -1,7 +1,7 @@
-//! RFC-HAL-052 Stage 1+2: Cluster Map, Caret Boundaries & Movement
+//! RFC-HAL-052 Stage 1+2+3: Cluster Map, Caret Boundaries, Movement & Selection
 //!
 //! Editing substrate: cluster boundary extraction, legal caret positions,
-//! and cursor movement operations. No selection, editing ops, or widget code.
+//! cursor movement operations, and selection model. No editing ops or widget code.
 
 use crate::core::paragraph::Line;
 use std::collections::HashMap;
@@ -182,9 +182,76 @@ impl TextCursor {
 
         // No line found below - cursor doesn't move
     }
+
+    /// Collapse the cursor to a specific position.
+    ///
+    /// Resets preferred_x and sets pos to the given position.
+    pub fn collapse_to(&mut self, pos: usize) {
+        self.pos = pos;
+        self.preferred_x = None;
+    }
 }
 
 impl Default for TextCursor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A text selection with anchor and head positions.
+///
+/// Both anchor and head must always be valid cluster boundary byte_start values.
+/// Selection range is half-open: [start, end) where start = min(anchor, head).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Selection {
+    /// Anchor position (where selection started)
+    pub anchor: usize,
+    /// Head position (where cursor is, may be before or after anchor)
+    pub head: usize,
+}
+
+impl Selection {
+    /// Create a new collapsed selection at position 0.
+    pub fn new() -> Self {
+        Self { anchor: 0, head: 0 }
+    }
+
+    /// Create a collapsed selection at the specified position.
+    pub fn at(pos: usize) -> Self {
+        Self {
+            anchor: pos,
+            head: pos,
+        }
+    }
+
+    /// Clear the selection and collapse to a single position.
+    pub fn clear(&mut self, pos: usize) {
+        self.anchor = pos;
+        self.head = pos;
+    }
+
+    /// Extend the selection by moving the head to a new position.
+    pub fn extend_to(&mut self, head: usize) {
+        self.head = head;
+    }
+
+    /// Check if the selection is empty (anchor equals head).
+    pub fn is_empty(&self) -> bool {
+        self.anchor == self.head
+    }
+
+    /// Get the start of the selection (minimum of anchor and head).
+    pub fn start(&self) -> usize {
+        self.anchor.min(self.head)
+    }
+
+    /// Get the end of the selection (maximum of anchor and head).
+    pub fn end(&self) -> usize {
+        self.anchor.max(self.head)
+    }
+}
+
+impl Default for Selection {
     fn default() -> Self {
         Self::new()
     }
