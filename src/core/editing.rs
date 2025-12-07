@@ -25,6 +25,21 @@ pub struct ClusterBoundary {
     pub x_logical: f32,
 }
 
+/// Cursor affinity (gravity) for ambiguous caret positions.
+///
+/// When a caret lands between two cluster boundaries that represent visually
+/// ambiguous positions, affinity determines which side the caret logically attaches to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum CursorAffinity {
+    /// Caret logically attaches to the left boundary.
+    /// Selection collapse resolves toward selection.start().
+    #[default]
+    Left,
+    /// Caret logically attaches to the right boundary.
+    /// Selection collapse resolves toward selection.end().
+    Right,
+}
+
 /// A text cursor representing a caret position.
 ///
 /// The position is always a legal caret position (cluster boundary).
@@ -34,30 +49,45 @@ pub struct TextCursor {
     pub pos: usize,
     /// Preferred X position for vertical movement (preserved across up/down)
     pub preferred_x: Option<f32>,
+    /// Cursor affinity (gravity) for ambiguous positions
+    pub affinity: CursorAffinity,
 }
 
 impl TextCursor {
-    /// Create a new cursor at position 0.
+    /// Create a new cursor at position 0 with Left affinity.
     pub fn new() -> Self {
         Self {
             pos: 0,
             preferred_x: None,
+            affinity: CursorAffinity::Left,
         }
     }
 
-    /// Create a cursor at the specified position.
+    /// Create a cursor at the specified position with Left affinity.
     pub fn at(pos: usize) -> Self {
         Self {
             pos,
             preferred_x: None,
+            affinity: CursorAffinity::Left,
+        }
+    }
+
+    /// Create a cursor at the specified position with specified affinity.
+    pub fn at_with_affinity(pos: usize, affinity: CursorAffinity) -> Self {
+        Self {
+            pos,
+            preferred_x: None,
+            affinity,
         }
     }
 
     /// Move cursor one cluster to the left.
     ///
     /// If at first boundary, cursor stays in place.
+    /// Sets affinity = Left.
     pub fn move_left(&mut self, boundaries: &[ClusterBoundary]) {
         self.preferred_x = None;
+        self.affinity = CursorAffinity::Left;
         let i = find_index_of_pos(boundaries, self.pos);
         if i == 0 {
             return;
@@ -68,8 +98,10 @@ impl TextCursor {
     /// Move cursor one cluster to the right.
     ///
     /// If at last boundary (sentinel), cursor stays in place.
+    /// Sets affinity = Right.
     pub fn move_right(&mut self, boundaries: &[ClusterBoundary]) {
         self.preferred_x = None;
+        self.affinity = CursorAffinity::Right;
         let i = find_index_of_pos(boundaries, self.pos);
         if i == boundaries.len() - 1 {
             return;
@@ -78,8 +110,10 @@ impl TextCursor {
     }
 
     /// Move cursor to the start of the current line.
+    /// Sets affinity = Left.
     pub fn move_to_start_of_line(&mut self, boundaries: &[ClusterBoundary]) {
         self.preferred_x = None;
+        self.affinity = CursorAffinity::Left;
         let i = find_index_of_pos(boundaries, self.pos);
         let current_line = boundaries[i].line_index;
 
@@ -92,8 +126,10 @@ impl TextCursor {
     }
 
     /// Move cursor to the end of the current line.
+    /// Sets affinity = Right.
     pub fn move_to_end_of_line(&mut self, boundaries: &[ClusterBoundary]) {
         self.preferred_x = None;
+        self.affinity = CursorAffinity::Right;
         let i = find_index_of_pos(boundaries, self.pos);
         let current_line = boundaries[i].line_index;
 
@@ -126,9 +162,19 @@ impl TextCursor {
     /// Collapse the cursor to a specific position.
     ///
     /// Resets preferred_x and sets pos to the given position.
+    /// Preserves current affinity.
     pub fn collapse_to(&mut self, pos: usize) {
         self.pos = pos;
         self.preferred_x = None;
+    }
+
+    /// Collapse the cursor to a specific position with specified affinity.
+    ///
+    /// Resets preferred_x and sets pos and affinity.
+    pub fn collapse_to_with_affinity(&mut self, pos: usize, affinity: CursorAffinity) {
+        self.pos = pos;
+        self.preferred_x = None;
+        self.affinity = affinity;
     }
 }
 
@@ -1385,11 +1431,14 @@ pub fn move_down_select(
 /// Move cursor to start of current line, clearing selection (Home key).
 ///
 /// Updates preferred_x to the new position's x_logical.
+/// Sets affinity = Left.
 pub fn move_home(
     cursor: &mut TextCursor,
     selection: &mut Selection,
     boundaries: &[ClusterBoundary],
 ) {
+    cursor.affinity = CursorAffinity::Left;
+
     if boundaries.is_empty() {
         return;
     }
@@ -1411,11 +1460,14 @@ pub fn move_home(
 ///
 /// Moves to the last cluster on the line (not sentinel unless on last line).
 /// Updates preferred_x to the new position's x_logical.
+/// Sets affinity = Right.
 pub fn move_end(
     cursor: &mut TextCursor,
     selection: &mut Selection,
     boundaries: &[ClusterBoundary],
 ) {
+    cursor.affinity = CursorAffinity::Right;
+
     if boundaries.is_empty() {
         return;
     }
@@ -1442,6 +1494,7 @@ pub fn move_end(
 /// Move cursor to absolute start of paragraph, clearing selection (Ctrl+Home).
 ///
 /// In single-paragraph model, this is byte 0.
+/// Sets affinity = Left.
 pub fn move_to_paragraph_start(
     cursor: &mut TextCursor,
     selection: &mut Selection,
@@ -1449,6 +1502,7 @@ pub fn move_to_paragraph_start(
 ) {
     cursor.pos = 0;
     cursor.preferred_x = boundaries.first().map(|b| b.x_logical);
+    cursor.affinity = CursorAffinity::Left;
 
     selection.clear(cursor.pos);
 }
@@ -1456,11 +1510,14 @@ pub fn move_to_paragraph_start(
 /// Move cursor to absolute end of paragraph, clearing selection (Ctrl+End).
 ///
 /// In single-paragraph model, this is the sentinel position (buffer.len()).
+/// Sets affinity = Right.
 pub fn move_to_paragraph_end(
     cursor: &mut TextCursor,
     selection: &mut Selection,
     boundaries: &[ClusterBoundary],
 ) {
+    cursor.affinity = CursorAffinity::Right;
+
     if boundaries.is_empty() {
         cursor.pos = 0;
         cursor.preferred_x = None;
@@ -1477,11 +1534,14 @@ pub fn move_to_paragraph_end(
 }
 
 /// Move cursor to start of current line, extending selection (Shift+Home).
+/// Sets affinity = Left.
 pub fn move_home_select(
     cursor: &mut TextCursor,
     selection: &mut Selection,
     boundaries: &[ClusterBoundary],
 ) {
+    cursor.affinity = CursorAffinity::Left;
+
     if boundaries.is_empty() {
         return;
     }
@@ -1505,11 +1565,14 @@ pub fn move_home_select(
 }
 
 /// Move cursor to end of current line, extending selection (Shift+End).
+/// Sets affinity = Right.
 pub fn move_end_select(
     cursor: &mut TextCursor,
     selection: &mut Selection,
     boundaries: &[ClusterBoundary],
 ) {
+    cursor.affinity = CursorAffinity::Right;
+
     if boundaries.is_empty() {
         return;
     }
@@ -1539,11 +1602,14 @@ pub fn move_end_select(
 }
 
 /// Move cursor to paragraph start, extending selection (Ctrl+Shift+Home).
+/// Sets affinity = Left.
 pub fn move_to_paragraph_start_select(
     cursor: &mut TextCursor,
     selection: &mut Selection,
     boundaries: &[ClusterBoundary],
 ) {
+    cursor.affinity = CursorAffinity::Left;
+
     // If selection was empty, anchor at current position
     if selection.is_empty() {
         selection.anchor = cursor.pos;
@@ -1556,11 +1622,14 @@ pub fn move_to_paragraph_start_select(
 }
 
 /// Move cursor to paragraph end, extending selection (Ctrl+Shift+End).
+/// Sets affinity = Right.
 pub fn move_to_paragraph_end_select(
     cursor: &mut TextCursor,
     selection: &mut Selection,
     boundaries: &[ClusterBoundary],
 ) {
+    cursor.affinity = CursorAffinity::Right;
+
     // If selection was empty, anchor at current position
     if selection.is_empty() {
         selection.anchor = cursor.pos;
@@ -1582,14 +1651,15 @@ pub fn move_to_paragraph_end_select(
 
 /// Move cursor left, collapsing selection if present (Left arrow).
 ///
-/// If selection exists, collapses to selection.start.
-/// Otherwise, moves one cluster left.
+/// If selection exists, collapses to selection.start() with affinity = Left.
+/// Otherwise, moves one cluster left with affinity = Left.
 pub fn move_left_collapse(
     cursor: &mut TextCursor,
     selection: &mut Selection,
     boundaries: &[ClusterBoundary],
 ) {
     cursor.preferred_x = None;
+    cursor.affinity = CursorAffinity::Left;
 
     if !selection.is_empty() {
         // Collapse to start of selection
@@ -1608,14 +1678,15 @@ pub fn move_left_collapse(
 
 /// Move cursor right, collapsing selection if present (Right arrow).
 ///
-/// If selection exists, collapses to selection.end.
-/// Otherwise, moves one cluster right.
+/// If selection exists, collapses to selection.end() with affinity = Right.
+/// Otherwise, moves one cluster right with affinity = Right.
 pub fn move_right_collapse(
     cursor: &mut TextCursor,
     selection: &mut Selection,
     boundaries: &[ClusterBoundary],
 ) {
     cursor.preferred_x = None;
+    cursor.affinity = CursorAffinity::Right;
 
     if !selection.is_empty() {
         // Collapse to end of selection
@@ -1633,12 +1704,14 @@ pub fn move_right_collapse(
 }
 
 /// Move cursor left, extending selection (Shift+Left).
+/// Sets affinity = Left.
 pub fn move_left_select(
     cursor: &mut TextCursor,
     selection: &mut Selection,
     boundaries: &[ClusterBoundary],
 ) {
     cursor.preferred_x = None;
+    cursor.affinity = CursorAffinity::Left;
 
     // If selection was empty, anchor at current position
     if selection.is_empty() {
@@ -1654,12 +1727,14 @@ pub fn move_left_select(
 }
 
 /// Move cursor right, extending selection (Shift+Right).
+/// Sets affinity = Right.
 pub fn move_right_select(
     cursor: &mut TextCursor,
     selection: &mut Selection,
     boundaries: &[ClusterBoundary],
 ) {
     cursor.preferred_x = None;
+    cursor.affinity = CursorAffinity::Right;
 
     // If selection was empty, anchor at current position
     if selection.is_empty() {
@@ -1677,6 +1752,7 @@ pub fn move_right_select(
 /// Move cursor to previous word boundary, clearing selection (Ctrl+Left).
 ///
 /// Clamps at paragraph start (byte 0).
+/// Sets affinity = Left.
 pub fn move_word_left(
     cursor: &mut TextCursor,
     selection: &mut Selection,
@@ -1684,6 +1760,7 @@ pub fn move_word_left(
     text: &str,
 ) {
     cursor.preferred_x = None;
+    cursor.affinity = CursorAffinity::Left;
 
     if cursor.pos == 0 {
         selection.clear(0);
@@ -1701,6 +1778,7 @@ pub fn move_word_left(
 /// Move cursor to next word boundary, clearing selection (Ctrl+Right).
 ///
 /// Clamps at paragraph end (buffer.len()).
+/// Sets affinity = Right.
 pub fn move_word_right(
     cursor: &mut TextCursor,
     selection: &mut Selection,
@@ -1708,6 +1786,7 @@ pub fn move_word_right(
     text: &str,
 ) {
     cursor.preferred_x = None;
+    cursor.affinity = CursorAffinity::Right;
 
     if cursor.pos >= text.len() {
         selection.clear(cursor.pos);
@@ -1723,6 +1802,7 @@ pub fn move_word_right(
 }
 
 /// Move cursor to previous word boundary, extending selection (Ctrl+Shift+Left).
+/// Sets affinity = Left.
 pub fn move_word_left_select(
     cursor: &mut TextCursor,
     selection: &mut Selection,
@@ -1730,6 +1810,7 @@ pub fn move_word_left_select(
     text: &str,
 ) {
     cursor.preferred_x = None;
+    cursor.affinity = CursorAffinity::Left;
 
     // If selection was empty, anchor at current position
     if selection.is_empty() {
@@ -1748,6 +1829,7 @@ pub fn move_word_left_select(
 }
 
 /// Move cursor to next word boundary, extending selection (Ctrl+Shift+Right).
+/// Sets affinity = Right.
 pub fn move_word_right_select(
     cursor: &mut TextCursor,
     selection: &mut Selection,
@@ -1755,6 +1837,7 @@ pub fn move_word_right_select(
     text: &str,
 ) {
     cursor.preferred_x = None;
+    cursor.affinity = CursorAffinity::Right;
 
     // If selection was empty, anchor at current position
     if selection.is_empty() {
@@ -1794,6 +1877,9 @@ pub fn move_word_right_select(
 /// - If y is above all lines → returns first boundary's byte_start
 /// - If y is below all lines → returns sentinel's byte_start
 /// - x is matched to nearest cluster on that line via `find_best_x_match`
+///
+/// Note: Callers should set cursor.affinity = CursorAffinity::Left after using this.
+/// See `hit_test_click` for an integrated version.
 pub fn hit_test_x_y(boundaries: &[ClusterBoundary], x: f32, y: f32) -> usize {
     if boundaries.is_empty() {
         return 0;
@@ -1804,6 +1890,31 @@ pub fn hit_test_x_y(boundaries: &[ClusterBoundary], x: f32, y: f32) -> usize {
 
     // Find best x match on that line (uses Stage-10 logic)
     find_best_x_match(boundaries, target_line, x)
+}
+
+/// Hit-test a click and update cursor/selection accordingly.
+///
+/// Performs hit-testing at (x, y) and updates the cursor position with proper affinity.
+/// Mouse clicks always set affinity = Left (industry standard).
+///
+/// # Arguments
+/// - `cursor`: The cursor to update
+/// - `selection`: The selection to collapse to the new position
+/// - `boundaries`: Cluster boundaries for hit-testing
+/// - `x`: X coordinate in logical space
+/// - `y`: Y coordinate in line-slot units
+pub fn hit_test_click(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+    x: f32,
+    y: f32,
+) {
+    let pos = hit_test_x_y(boundaries, x, y);
+    cursor.pos = pos;
+    cursor.preferred_x = None;
+    cursor.affinity = CursorAffinity::Left;
+    selection.clear(pos);
 }
 
 /// Hit-test y coordinate to find the target line_index.
