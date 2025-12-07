@@ -1,7 +1,7 @@
-//! RFC-HAL-052 Stage 1+2+3+4+5+6+7: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line, Paragraph Selection & Basic Editing
+//! RFC-HAL-052 Stage 1+2+3+4+5+6+7+8: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line, Paragraph Selection & Editing
 //!
 //! Editing substrate: cluster boundary extraction, legal caret positions,
-//! cursor movement operations, selection model, word/line/paragraph selection, and basic editing ops.
+//! cursor movement operations, selection model, word/line/paragraph selection, and editing ops (delete/insert).
 
 use crate::core::paragraph::Line;
 use std::collections::HashMap;
@@ -860,6 +860,56 @@ pub fn apply_edit_op(
                 selection.head = cursor.pos;
             }
         }
+    }
+}
+
+/// Apply a text insertion operation.
+///
+/// Inserts the given string at the cursor position, replacing any selection.
+/// Caller must regenerate boundaries after this function returns.
+///
+/// # Arguments
+/// - `text`: the text buffer to modify
+/// - `selection`: the current selection (will be collapsed after insertion)
+/// - `cursor`: the current cursor position (will be updated)
+/// - `boundaries`: the current cluster boundaries (unused, for API consistency)
+/// - `s`: the string to insert
+#[allow(unused_variables)]
+pub fn apply_insert_op(
+    text: &mut String,
+    selection: &mut Selection,
+    cursor: &mut TextCursor,
+    boundaries: &[ClusterBoundary],
+    s: &str,
+) {
+    if !selection.is_empty() {
+        // Replace selection with inserted text
+        let start = selection.start();
+        let end = selection.end();
+
+        // Remove the selected range
+        text.replace_range(start..end, "");
+
+        // Insert the new text at start
+        text.insert_str(start, s);
+
+        // Update cursor and selection
+        cursor.pos = start + s.len();
+        cursor.preferred_x = None;
+        selection.anchor = cursor.pos;
+        selection.head = cursor.pos;
+    } else {
+        // Simple insertion at caret
+        let pos = cursor.pos;
+
+        // Insert the new text
+        text.insert_str(pos, s);
+
+        // Update cursor and selection
+        cursor.pos = pos + s.len();
+        cursor.preferred_x = None;
+        selection.anchor = cursor.pos;
+        selection.head = cursor.pos;
     }
 }
 
