@@ -1,4 +1,4 @@
-//! RFC-HAL-052 Stage 1+2+3+4: Cluster Map, Caret Boundaries, Movement, Selection & Word Selection
+//! RFC-HAL-052 Stage 1+2+3+4+5: Cluster Map, Caret Boundaries, Movement, Selection, Word & Line Selection
 //!
 //! Editing substrate: cluster boundary extraction, legal caret positions,
 //! cursor movement operations, selection model, and word selection. No editing ops or widget code.
@@ -268,6 +268,17 @@ pub struct WordBoundary {
     pub end: usize,
 }
 
+/// A line boundary representing a range of text that forms a logical line.
+///
+/// Used for triple-click line selection and line-drag expansion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineBoundary {
+    /// Byte index of first cluster in line
+    pub start: usize,
+    /// Byte index AFTER last cluster in line (or sentinel)
+    pub end: usize,
+}
+
 /// Find the word at a given hit position.
 ///
 /// Returns a WordBoundary where start <= hit < end (unless hit is on whitespace/punctuation).
@@ -409,6 +420,160 @@ fn is_unicode_mark(ch: char) -> bool {
 /// Assumes byte_index is a valid UTF-8 boundary.
 fn char_at(text: &str, byte_index: usize) -> char {
     text[byte_index..].chars().next().unwrap_or('\0')
+}
+
+// ============================================================================
+// Line Selection Functions (Stage 5)
+// ============================================================================
+
+/// Find the line boundary for a given line index.
+///
+/// Returns a LineBoundary where:
+/// - `start` is the byte_start of the first cluster on that line
+/// - `end` is the byte_start of the first boundary on the next line,
+///   or the sentinel's byte_start for the last line
+///
+/// # Arguments
+/// - `boundaries`: legal cluster boundaries
+/// - `line_index`: the visual line index to find
+///
+/// # Returns
+/// A LineBoundary covering the entire logical line.
+pub fn find_line_boundary(boundaries: &[ClusterBoundary], line_index: usize) -> LineBoundary {
+    if boundaries.is_empty() {
+        return LineBoundary { start: 0, end: 0 };
+    }
+
+    // Find first boundary on this line
+    let first_on_line = boundaries.iter().position(|b| b.line_index == line_index);
+
+    match first_on_line {
+        Some(first_idx) => {
+            let start = boundaries[first_idx].byte_start;
+
+            // Find the first boundary on the next line, or use sentinel
+            let end = boundaries
+                .iter()
+                .find(|b| b.line_index > line_index)
+                .map(|b| b.byte_start)
+                .unwrap_or_else(|| {
+                    // No next line - use sentinel (last boundary)
+                    boundaries.last().map(|b| b.byte_start).unwrap_or(start)
+                });
+
+            LineBoundary { start, end }
+        }
+        None => {
+            // Empty line or line_index out of range
+            // Find the smallest byte_start whose line_index > line_index
+            let next_line_boundary = boundaries.iter().find(|b| b.line_index > line_index);
+
+            match next_line_boundary {
+                Some(b) => LineBoundary {
+                    start: b.byte_start,
+                    end: b.byte_start,
+                },
+                None => {
+                    // Last line or beyond - use sentinel
+                    let sentinel_start = boundaries.last().map(|b| b.byte_start).unwrap_or(0);
+                    LineBoundary {
+                        start: sentinel_start,
+                        end: sentinel_start,
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Handle triple-click to select an entire line.
+///
+/// # Arguments
+/// - `boundaries`: legal cluster boundaries
+/// - `click_pos`: the byte position where the triple-click occurred
+///
+/// # Returns
+/// A tuple of (Selection, TextCursor) covering the entire line.
+pub fn triple_click_selection(
+    boundaries: &[ClusterBoundary],
+    click_pos: usize,
+) -> (Selection, TextCursor) {
+    if boundaries.is_empty() {
+        return (Selection::at(0), TextCursor::at(0));
+    }
+
+    // Find the index of the click position
+    let click_idx = boundaries
+        .iter()
+        .position(|b| b.byte_start == click_pos)
+        .unwrap_or(0);
+
+    // Get the line index at click position
+    let line_index = boundaries[click_idx].line_index;
+
+    // Get the line boundary
+    let lb = find_line_boundary(boundaries, line_index);
+
+    // Create selection covering the line
+    let mut selection = Selection::new();
+    selection.anchor = lb.start;
+    selection.head = lb.end;
+
+    // Create cursor at end of line
+    let mut cursor = TextCursor::new();
+    cursor.collapse_to(lb.end);
+
+    (selection, cursor)
+}
+
+/// Update selection during triple-click + drag (line-drag mode).
+///
+/// Expands selection by whole lines based on drag direction.
+///
+/// # Arguments
+/// - `initial_lb`: the LineBoundary of the initially triple-clicked line
+/// - `initial_line_index`: the line index where triple-click occurred
+/// - `current_pos`: the current drag position (byte offset)
+/// - `boundaries`: legal cluster boundaries
+///
+/// # Returns
+/// A Selection covering from initial line to current line, by whole lines.
+pub fn line_drag_update(
+    initial_lb: LineBoundary,
+    initial_line_index: usize,
+    current_pos: usize,
+    boundaries: &[ClusterBoundary],
+) -> Selection {
+    if boundaries.is_empty() {
+        return Selection::at(0);
+    }
+
+    // Find the line index at current_pos
+    let current_idx = boundaries
+        .iter()
+        .position(|b| b.byte_start == current_pos)
+        .unwrap_or(0);
+
+    // Clamp to valid boundary
+    let current_idx = current_idx.min(boundaries.len() - 1);
+    let drag_line_index = boundaries[current_idx].line_index;
+
+    // Get boundary for drag line
+    let drag_lb = find_line_boundary(boundaries, drag_line_index);
+
+    let mut selection = Selection::new();
+
+    if drag_line_index >= initial_line_index {
+        // Forward drag (downwards or same line)
+        selection.anchor = initial_lb.start;
+        selection.head = drag_lb.end;
+    } else {
+        // Backward drag (upwards)
+        selection.anchor = initial_lb.end;
+        selection.head = drag_lb.start;
+    }
+
+    selection
 }
 
 // ============================================================================
