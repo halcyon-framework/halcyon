@@ -229,10 +229,60 @@ pub struct ParagraphBoundary {
     pub end: usize,
 }
 
+/// Token kind for word selection tokenization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TokenKind {
+    /// Letters, digits, underscore, internal apostrophes
+    Word,
+    /// Non-whitespace, non-word symbols
+    Punctuation,
+    /// Spaces, tabs, etc.
+    Whitespace,
+}
+
+/// Classify a character's token kind.
+///
+/// Apostrophe is classified based on context (see `classify_char_in_context`).
+fn classify_char(ch: char) -> TokenKind {
+    if ch.is_whitespace() {
+        TokenKind::Whitespace
+    } else if is_word_char(ch) {
+        TokenKind::Word
+    } else {
+        TokenKind::Punctuation
+    }
+}
+
+/// Classify a character at a boundary index, handling apostrophe context.
+///
+/// Apostrophe is Word if surrounded by word chars, otherwise Punctuation.
+fn classify_char_in_context(boundaries: &[ClusterBoundary], text: &str, idx: usize) -> TokenKind {
+    let ch = char_at(text, boundaries[idx].byte_start);
+
+    if ch == '\'' {
+        // Check if apostrophe is internal to a word
+        let has_word_left = idx > 0 && {
+            let prev = &boundaries[idx - 1];
+            prev.byte_start != prev.byte_end && is_word_char(char_at(text, prev.byte_start))
+        };
+        let has_word_right = idx + 1 < boundaries.len() && {
+            let next = &boundaries[idx + 1];
+            next.byte_start != next.byte_end && is_word_char(char_at(text, next.byte_start))
+        };
+        if has_word_left && has_word_right {
+            TokenKind::Word
+        } else {
+            TokenKind::Punctuation
+        }
+    } else {
+        classify_char(ch)
+    }
+}
+
 /// Find the word at a given hit position.
 ///
 /// Returns a WordBoundary where start <= hit < end (unless hit is on whitespace/punctuation).
-/// Words are defined by scanning boundaries, not text slices.
+/// Uses 3-way tokenization: Word, Punctuation, Whitespace.
 ///
 /// # Arguments
 /// - `boundaries`: legal cluster boundaries
@@ -240,7 +290,7 @@ pub struct ParagraphBoundary {
 /// - `hit`: caret boundary byte_start where the click occurred
 ///
 /// # Returns
-/// A WordBoundary covering the word (or whitespace/punctuation run) at the hit position.
+/// A WordBoundary covering the token (word, punctuation block, or whitespace run) at the hit position.
 pub fn find_word_at(boundaries: &[ClusterBoundary], text: &str, hit: usize) -> WordBoundary {
     if boundaries.is_empty() || text.is_empty() {
         return WordBoundary { start: 0, end: 0 };
@@ -259,18 +309,16 @@ pub fn find_word_at(boundaries: &[ClusterBoundary], text: &str, hit: usize) -> W
 
     // Handle sentinel (end of text)
     if boundaries[hit_idx].byte_start == boundaries[hit_idx].byte_end {
-        // Sentinel - return zero-length at end
         return WordBoundary {
             start: hit,
             end: hit,
         };
     }
 
-    // Get the character class at hit position
-    let hit_char = char_at(text, boundaries[hit_idx].byte_start);
-    let hit_is_word = is_word_char(hit_char);
+    // Get the token kind at hit position
+    let hit_kind = classify_char_in_context(boundaries, text, hit_idx);
 
-    // Scan left to find start of word/run
+    // Scan left to find start of token run
     let mut left = hit_idx;
     while left > 0 {
         let prev_idx = left - 1;
@@ -278,29 +326,14 @@ pub fn find_word_at(boundaries: &[ClusterBoundary], text: &str, hit: usize) -> W
         if boundaries[prev_idx].byte_start == boundaries[prev_idx].byte_end {
             break;
         }
-        let prev_char = char_at(text, boundaries[prev_idx].byte_start);
-        let prev_is_word = is_word_char(prev_char);
-
-        // Check for apostrophe special case
-        if hit_is_word && prev_char == '\'' {
-            // Apostrophe can be part of word if surrounded by word chars
-            if prev_idx > 0 {
-                let before_apos = char_at(text, boundaries[prev_idx - 1].byte_start);
-                if is_word_char(before_apos) {
-                    left = prev_idx;
-                    continue;
-                }
-            }
-            break;
-        }
-
-        if prev_is_word != hit_is_word {
+        let prev_kind = classify_char_in_context(boundaries, text, prev_idx);
+        if prev_kind != hit_kind {
             break;
         }
         left = prev_idx;
     }
 
-    // Scan right to find end of word/run
+    // Scan right to find end of token run
     let mut right = hit_idx;
     while right + 1 < boundaries.len() {
         let next_idx = right + 1;
@@ -308,26 +341,8 @@ pub fn find_word_at(boundaries: &[ClusterBoundary], text: &str, hit: usize) -> W
         if boundaries[next_idx].byte_start == boundaries[next_idx].byte_end {
             break;
         }
-        let next_char = char_at(text, boundaries[next_idx].byte_start);
-        let next_is_word = is_word_char(next_char);
-
-        // Check for apostrophe special case
-        if hit_is_word && next_char == '\'' {
-            // Apostrophe can be part of word if followed by word char
-            if next_idx + 1 < boundaries.len() {
-                let after_apos_boundary = &boundaries[next_idx + 1];
-                if after_apos_boundary.byte_start != after_apos_boundary.byte_end {
-                    let after_apos = char_at(text, after_apos_boundary.byte_start);
-                    if is_word_char(after_apos) {
-                        right = next_idx;
-                        continue;
-                    }
-                }
-            }
-            break;
-        }
-
-        if next_is_word != hit_is_word {
+        let next_kind = classify_char_in_context(boundaries, text, next_idx);
+        if next_kind != hit_kind {
             break;
         }
         right = next_idx;
