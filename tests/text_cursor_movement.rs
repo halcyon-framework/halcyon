@@ -147,13 +147,13 @@ fn test_ascii_up_down_single_line() {
     let boundaries = make_ascii_boundaries("hello");
     let mut cursor = TextCursor::at(2);
 
-    // Up on single line does nothing
+    // Up on first line clamps to start of line (Stage-10 behavior)
     cursor.move_up(&boundaries);
-    assert_eq!(cursor.pos, 2);
+    assert_eq!(cursor.pos, 0);
 
-    // Down on single line does nothing
+    // Down on last line does nothing (already at last line)
     cursor.move_down(&boundaries);
-    assert_eq!(cursor.pos, 2);
+    assert_eq!(cursor.pos, 0);
 }
 
 // ============================================================================

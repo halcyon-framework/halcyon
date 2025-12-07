@@ -1,7 +1,7 @@
-//! RFC-HAL-052 Stage 1-9: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line, Paragraph Selection & Editing
+//! RFC-HAL-052 Stage 1-10: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line, Paragraph Selection, Editing & Vertical Nav
 //!
 //! Editing substrate: cluster boundary extraction, legal caret positions,
-//! cursor movement operations, selection model, word/line/paragraph selection, and editing ops (delete/insert/word-delete).
+//! cursor movement operations, selection model, word/line/paragraph selection, editing ops (delete/insert/word-delete), and vertical navigation.
 
 use crate::core::paragraph::Line;
 use std::collections::HashMap;
@@ -109,38 +109,36 @@ impl TextCursor {
             return;
         }
 
-        let i = find_index_of_pos(boundaries, self.pos);
-        let current_line = boundaries[i].line_index;
+        // Current cluster
+        let i = find_cluster_index(boundaries, self.pos);
+        let cur_line = boundaries[i].line_index;
 
-        // Can't go up from line 0
-        if current_line == 0 {
-            return;
-        }
-
-        // Set preferred_x if not already set
+        // Initialize preferred_x ASAP (even if we clamp)
         if self.preferred_x.is_none() {
             self.preferred_x = Some(boundaries[i].x_logical);
         }
-        let preferred_x = self.preferred_x.unwrap();
+        let px = self.preferred_x.unwrap();
 
-        // Try target line, then search upward for non-empty line
-        let target_line = current_line - 1;
-
-        if let Some(idx) = find_closest_on_line(boundaries, target_line, preferred_x) {
-            self.pos = boundaries[idx].byte_start;
+        // Clamp at first line
+        if cur_line == 0 {
+            // Move to first cluster on line 0
+            if let Some(b) = boundaries.iter().find(|b| b.line_index == 0) {
+                self.pos = b.byte_start;
+                self.preferred_x = Some(b.x_logical);
+            }
             return;
         }
 
-        // Search upward for nearest non-empty line
-        for offset in 2..=current_line {
-            let check_line = current_line - offset;
-            if let Some(idx) = find_closest_on_line(boundaries, check_line, preferred_x) {
-                self.pos = boundaries[idx].byte_start;
-                return;
-            }
+        // Find nearest non-empty line above
+        let mut target_line = cur_line - 1;
+        while target_line > 0 && !line_has_clusters(boundaries, target_line) {
+            target_line -= 1;
         }
 
-        // No line found above - cursor doesn't move
+        // Snap to best x on that line
+        if line_has_clusters(boundaries, target_line) {
+            self.pos = find_best_x_match(boundaries, target_line, px);
+        }
     }
 
     /// Move cursor down one line, preserving horizontal position.
@@ -149,38 +147,32 @@ impl TextCursor {
             return;
         }
 
-        let i = find_index_of_pos(boundaries, self.pos);
-        let current_line = boundaries[i].line_index;
+        // Current cluster
+        let i = find_cluster_index(boundaries, self.pos);
+        let cur_line = boundaries[i].line_index;
         let max_line = boundaries.last().map(|b| b.line_index).unwrap_or(0);
 
-        // Can't go down from last line
-        if current_line >= max_line {
-            return;
-        }
-
-        // Set preferred_x if not already set
+        // Initialize preferred_x ASAP (even if clamped)
         if self.preferred_x.is_none() {
             self.preferred_x = Some(boundaries[i].x_logical);
         }
-        let preferred_x = self.preferred_x.unwrap();
+        let px = self.preferred_x.unwrap();
 
-        // Try target line, then search downward for non-empty line
-        let target_line = current_line + 1;
-
-        if let Some(idx) = find_closest_on_line(boundaries, target_line, preferred_x) {
-            self.pos = boundaries[idx].byte_start;
+        // Clamp at last line
+        if cur_line >= max_line {
             return;
         }
 
-        // Search downward for nearest non-empty line
-        for check_line in (target_line + 1)..=max_line {
-            if let Some(idx) = find_closest_on_line(boundaries, check_line, preferred_x) {
-                self.pos = boundaries[idx].byte_start;
-                return;
-            }
+        // Find nearest non-empty line below
+        let mut target_line = cur_line + 1;
+        while target_line < max_line && !line_has_clusters(boundaries, target_line) {
+            target_line += 1;
         }
 
-        // No line found below - cursor doesn't move
+        // Snap to best x
+        if line_has_clusters(boundaries, target_line) {
+            self.pos = find_best_x_match(boundaries, target_line, px);
+        }
     }
 
     /// Collapse the cursor to a specific position.
@@ -1188,6 +1180,238 @@ pub fn apply_delete_word_forward(
     // cursor.pos stays the same
     cursor.preferred_x = None;
     selection.anchor = cursor.pos;
+    selection.head = cursor.pos;
+}
+
+// ============================================================================
+// Vertical Navigation (Stage 10)
+// ============================================================================
+
+/// Find the cluster index whose byte_start == pos.
+///
+/// Returns 0 if pos is not found (no panic).
+/// If pos == text.len(), returns the sentinel index naturally.
+pub fn find_cluster_index(boundaries: &[ClusterBoundary], pos: usize) -> usize {
+    boundaries
+        .iter()
+        .position(|b| b.byte_start == pos)
+        .unwrap_or(0)
+}
+
+/// Find the byte_start of the cluster on line_index closest to preferred_x.
+///
+/// Returns 0 if no clusters exist on that line.
+pub fn find_best_x_match(
+    boundaries: &[ClusterBoundary],
+    line_index: usize,
+    preferred_x: f32,
+) -> usize {
+    let mut best_byte_start = 0;
+    let mut best_distance = f32::MAX;
+
+    for b in boundaries {
+        if b.line_index == line_index {
+            let dist = (b.x_logical - preferred_x).abs();
+            if dist < best_distance {
+                best_distance = dist;
+                best_byte_start = b.byte_start;
+            }
+        }
+    }
+
+    best_byte_start
+}
+
+/// Check if a line has any clusters.
+fn line_has_clusters(boundaries: &[ClusterBoundary], line_index: usize) -> bool {
+    boundaries.iter().any(|b| b.line_index == line_index)
+}
+
+/// Move cursor up one visual line, clearing selection.
+///
+/// If at first visual line, moves caret to start of that line.
+/// Handles empty lines by searching for nearest non-empty line above.
+pub fn move_up(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
+    if boundaries.is_empty() {
+        return;
+    }
+
+    let i = find_cluster_index(boundaries, cursor.pos);
+    let cur_line = boundaries[i].line_index;
+
+    // Initialize preferred_x if not set
+    if cursor.preferred_x.is_none() {
+        cursor.preferred_x = Some(boundaries[i].x_logical);
+    }
+    let px = cursor.preferred_x.unwrap();
+
+    if cur_line == 0 {
+        // At first visual line - move to start of line
+        let first_on_line = boundaries.iter().find(|b| b.line_index == 0);
+        if let Some(b) = first_on_line {
+            cursor.pos = b.byte_start;
+            cursor.preferred_x = Some(b.x_logical);
+        }
+        selection.clear(cursor.pos);
+        return;
+    }
+
+    // Find target line, handling empty lines by searching upward
+    let mut target_line = cur_line - 1;
+    while !line_has_clusters(boundaries, target_line) && target_line > 0 {
+        target_line -= 1;
+    }
+
+    if line_has_clusters(boundaries, target_line) {
+        cursor.pos = find_best_x_match(boundaries, target_line, px);
+    }
+    // preferred_x is retained
+
+    selection.clear(cursor.pos);
+}
+
+/// Move cursor down one visual line, clearing selection.
+///
+/// If at last visual line, clamps to that line (no-op but clears selection).
+/// Handles empty lines by searching for nearest non-empty line below.
+pub fn move_down(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+) {
+    if boundaries.is_empty() {
+        return;
+    }
+
+    let i = find_cluster_index(boundaries, cursor.pos);
+    let cur_line = boundaries[i].line_index;
+    let max_line = boundaries.last().map(|b| b.line_index).unwrap_or(0);
+
+    // Initialize preferred_x if not set
+    if cursor.preferred_x.is_none() {
+        cursor.preferred_x = Some(boundaries[i].x_logical);
+    }
+    let px = cursor.preferred_x.unwrap();
+
+    if cur_line >= max_line {
+        // At last visual line - clamp (no-op on position, but clear selection)
+        selection.clear(cursor.pos);
+        return;
+    }
+
+    // Find target line, handling empty lines by searching downward
+    let mut target_line = cur_line + 1;
+    while !line_has_clusters(boundaries, target_line) && target_line < max_line {
+        target_line += 1;
+    }
+
+    if line_has_clusters(boundaries, target_line) {
+        cursor.pos = find_best_x_match(boundaries, target_line, px);
+    }
+    // preferred_x is retained
+
+    selection.clear(cursor.pos);
+}
+
+/// Move cursor up one visual line, extending selection (Shift+Up).
+///
+/// If selection was empty before the move, anchor is set to old cursor position.
+/// Anchor stays frozen; only head (and cursor.pos) move.
+pub fn move_up_select(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+) {
+    if boundaries.is_empty() {
+        return;
+    }
+
+    let old_pos = cursor.pos;
+
+    // If selection was empty, anchor at current position
+    if selection.is_empty() {
+        selection.anchor = old_pos;
+    }
+
+    let i = find_cluster_index(boundaries, cursor.pos);
+    let cur_line = boundaries[i].line_index;
+
+    // Initialize preferred_x if not set
+    if cursor.preferred_x.is_none() {
+        cursor.preferred_x = Some(boundaries[i].x_logical);
+    }
+    let px = cursor.preferred_x.unwrap();
+
+    if cur_line == 0 {
+        // At first visual line - move to start of line
+        let first_on_line = boundaries.iter().find(|b| b.line_index == 0);
+        if let Some(b) = first_on_line {
+            cursor.pos = b.byte_start;
+            cursor.preferred_x = Some(b.x_logical);
+        }
+        selection.head = cursor.pos;
+        return;
+    }
+
+    // Find target line, handling empty lines by searching upward
+    let mut target_line = cur_line - 1;
+    while !line_has_clusters(boundaries, target_line) && target_line > 0 {
+        target_line -= 1;
+    }
+
+    if line_has_clusters(boundaries, target_line) {
+        cursor.pos = find_best_x_match(boundaries, target_line, px);
+    }
+
+    selection.head = cursor.pos;
+}
+
+/// Move cursor down one visual line, extending selection (Shift+Down).
+///
+/// If selection was empty before the move, anchor is set to old cursor position.
+/// Anchor stays frozen; only head (and cursor.pos) move.
+pub fn move_down_select(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+) {
+    if boundaries.is_empty() {
+        return;
+    }
+
+    let old_pos = cursor.pos;
+
+    // If selection was empty, anchor at current position
+    if selection.is_empty() {
+        selection.anchor = old_pos;
+    }
+
+    let i = find_cluster_index(boundaries, cursor.pos);
+    let cur_line = boundaries[i].line_index;
+    let max_line = boundaries.last().map(|b| b.line_index).unwrap_or(0);
+
+    // Initialize preferred_x if not set
+    if cursor.preferred_x.is_none() {
+        cursor.preferred_x = Some(boundaries[i].x_logical);
+    }
+    let px = cursor.preferred_x.unwrap();
+
+    if cur_line >= max_line {
+        // At last visual line - clamp (no-op on position)
+        selection.head = cursor.pos;
+        return;
+    }
+
+    // Find target line, handling empty lines by searching downward
+    let mut target_line = cur_line + 1;
+    while !line_has_clusters(boundaries, target_line) && target_line < max_line {
+        target_line += 1;
+    }
+
+    if line_has_clusters(boundaries, target_line) {
+        cursor.pos = find_best_x_match(boundaries, target_line, px);
+    }
+
     selection.head = cursor.pos;
 }
 
