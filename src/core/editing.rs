@@ -104,75 +104,21 @@ impl TextCursor {
     }
 
     /// Move cursor up one line, preserving horizontal position.
+    ///
+    /// Delegates to the canonical Stage-10 implementation.
+    /// Selection is not used (Stage-02 cursor-only API).
     pub fn move_up(&mut self, boundaries: &[ClusterBoundary]) {
-        if boundaries.is_empty() {
-            return;
-        }
-
-        // Current cluster
-        let i = find_cluster_index(boundaries, self.pos);
-        let cur_line = boundaries[i].line_index;
-
-        // Initialize preferred_x ASAP (even if we clamp)
-        if self.preferred_x.is_none() {
-            self.preferred_x = Some(boundaries[i].x_logical);
-        }
-        let px = self.preferred_x.unwrap();
-
-        // Clamp at first line
-        if cur_line == 0 {
-            // Move to first cluster on line 0
-            if let Some(b) = boundaries.iter().find(|b| b.line_index == 0) {
-                self.pos = b.byte_start;
-                self.preferred_x = Some(b.x_logical);
-            }
-            return;
-        }
-
-        // Find nearest non-empty line above
-        let mut target_line = cur_line - 1;
-        while target_line > 0 && !line_has_clusters(boundaries, target_line) {
-            target_line -= 1;
-        }
-
-        // Snap to best x on that line
-        if line_has_clusters(boundaries, target_line) {
-            self.pos = find_best_x_match(boundaries, target_line, px);
-        }
+        let mut dummy_sel = Selection::at(self.pos);
+        move_up(self, &mut dummy_sel, boundaries);
     }
 
     /// Move cursor down one line, preserving horizontal position.
+    ///
+    /// Delegates to the canonical Stage-10 implementation.
+    /// Selection is not used (Stage-02 cursor-only API).
     pub fn move_down(&mut self, boundaries: &[ClusterBoundary]) {
-        if boundaries.is_empty() {
-            return;
-        }
-
-        // Current cluster
-        let i = find_cluster_index(boundaries, self.pos);
-        let cur_line = boundaries[i].line_index;
-        let max_line = boundaries.last().map(|b| b.line_index).unwrap_or(0);
-
-        // Initialize preferred_x ASAP (even if clamped)
-        if self.preferred_x.is_none() {
-            self.preferred_x = Some(boundaries[i].x_logical);
-        }
-        let px = self.preferred_x.unwrap();
-
-        // Clamp at last line
-        if cur_line >= max_line {
-            return;
-        }
-
-        // Find nearest non-empty line below
-        let mut target_line = cur_line + 1;
-        while target_line < max_line && !line_has_clusters(boundaries, target_line) {
-            target_line += 1;
-        }
-
-        // Snap to best x
-        if line_has_clusters(boundaries, target_line) {
-            self.pos = find_best_x_match(boundaries, target_line, px);
-        }
+        let mut dummy_sel = Selection::at(self.pos);
+        move_down(self, &mut dummy_sel, boundaries);
     }
 
     /// Collapse the cursor to a specific position.
