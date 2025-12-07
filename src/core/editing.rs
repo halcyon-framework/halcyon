@@ -1,7 +1,7 @@
-//! RFC-HAL-052 Stage 1: Cluster Map & Caret Boundaries
+//! RFC-HAL-052 Stage 1+2: Cluster Map, Caret Boundaries & Movement
 //!
-//! Editing substrate: cluster boundary extraction + legal caret positions.
-//! No cursor movement, selection, editing ops, or widget code.
+//! Editing substrate: cluster boundary extraction, legal caret positions,
+//! and cursor movement operations. No selection, editing ops, or widget code.
 
 use crate::core::paragraph::Line;
 use std::collections::HashMap;
@@ -26,10 +26,202 @@ pub struct ClusterBoundary {
 /// A text cursor representing a caret position.
 ///
 /// The position is always a legal caret position (cluster boundary).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextCursor {
     /// Legal caret position, always a cluster boundary
     pub pos: usize,
+    /// Preferred X position for vertical movement (preserved across up/down)
+    pub preferred_x: Option<f32>,
+}
+
+impl TextCursor {
+    /// Create a new cursor at position 0.
+    pub fn new() -> Self {
+        Self {
+            pos: 0,
+            preferred_x: None,
+        }
+    }
+
+    /// Create a cursor at the specified position.
+    pub fn at(pos: usize) -> Self {
+        Self {
+            pos,
+            preferred_x: None,
+        }
+    }
+
+    /// Move cursor one cluster to the left.
+    ///
+    /// If at first boundary, cursor stays in place.
+    pub fn move_left(&mut self, boundaries: &[ClusterBoundary]) {
+        self.preferred_x = None;
+        let i = find_index_of_pos(boundaries, self.pos);
+        if i == 0 {
+            return;
+        }
+        self.pos = boundaries[i - 1].byte_start;
+    }
+
+    /// Move cursor one cluster to the right.
+    ///
+    /// If at last boundary (sentinel), cursor stays in place.
+    pub fn move_right(&mut self, boundaries: &[ClusterBoundary]) {
+        self.preferred_x = None;
+        let i = find_index_of_pos(boundaries, self.pos);
+        if i == boundaries.len() - 1 {
+            return;
+        }
+        self.pos = boundaries[i + 1].byte_start;
+    }
+
+    /// Move cursor to the start of the current line.
+    pub fn move_to_start_of_line(&mut self, boundaries: &[ClusterBoundary]) {
+        self.preferred_x = None;
+        let i = find_index_of_pos(boundaries, self.pos);
+        let current_line = boundaries[i].line_index;
+
+        // Scan backward while previous boundary has same line
+        let mut target = i;
+        while target > 0 && boundaries[target - 1].line_index == current_line {
+            target -= 1;
+        }
+        self.pos = boundaries[target].byte_start;
+    }
+
+    /// Move cursor to the end of the current line.
+    pub fn move_to_end_of_line(&mut self, boundaries: &[ClusterBoundary]) {
+        self.preferred_x = None;
+        let i = find_index_of_pos(boundaries, self.pos);
+        let current_line = boundaries[i].line_index;
+
+        // Scan forward while next boundary has same line
+        let mut target = i;
+        while target + 1 < boundaries.len() && boundaries[target + 1].line_index == current_line {
+            target += 1;
+        }
+        self.pos = boundaries[target].byte_start;
+    }
+
+    /// Move cursor up one line, preserving horizontal position.
+    pub fn move_up(&mut self, boundaries: &[ClusterBoundary]) {
+        if boundaries.is_empty() {
+            return;
+        }
+
+        let i = find_index_of_pos(boundaries, self.pos);
+        let current_line = boundaries[i].line_index;
+
+        // Can't go up from line 0
+        if current_line == 0 {
+            return;
+        }
+
+        // Set preferred_x if not already set
+        if self.preferred_x.is_none() {
+            self.preferred_x = Some(boundaries[i].x_logical);
+        }
+        let preferred_x = self.preferred_x.unwrap();
+
+        // Try target line, then search upward for non-empty line
+        let target_line = current_line - 1;
+
+        if let Some(idx) = find_closest_on_line(boundaries, target_line, preferred_x) {
+            self.pos = boundaries[idx].byte_start;
+            return;
+        }
+
+        // Search upward for nearest non-empty line
+        for offset in 2..=current_line {
+            let check_line = current_line - offset;
+            if let Some(idx) = find_closest_on_line(boundaries, check_line, preferred_x) {
+                self.pos = boundaries[idx].byte_start;
+                return;
+            }
+        }
+
+        // No line found above - cursor doesn't move
+    }
+
+    /// Move cursor down one line, preserving horizontal position.
+    pub fn move_down(&mut self, boundaries: &[ClusterBoundary]) {
+        if boundaries.is_empty() {
+            return;
+        }
+
+        let i = find_index_of_pos(boundaries, self.pos);
+        let current_line = boundaries[i].line_index;
+        let max_line = boundaries.last().map(|b| b.line_index).unwrap_or(0);
+
+        // Can't go down from last line
+        if current_line >= max_line {
+            return;
+        }
+
+        // Set preferred_x if not already set
+        if self.preferred_x.is_none() {
+            self.preferred_x = Some(boundaries[i].x_logical);
+        }
+        let preferred_x = self.preferred_x.unwrap();
+
+        // Try target line, then search downward for non-empty line
+        let target_line = current_line + 1;
+
+        if let Some(idx) = find_closest_on_line(boundaries, target_line, preferred_x) {
+            self.pos = boundaries[idx].byte_start;
+            return;
+        }
+
+        // Search downward for nearest non-empty line
+        for check_line in (target_line + 1)..=max_line {
+            if let Some(idx) = find_closest_on_line(boundaries, check_line, preferred_x) {
+                self.pos = boundaries[idx].byte_start;
+                return;
+            }
+        }
+
+        // No line found below - cursor doesn't move
+    }
+}
+
+impl Default for TextCursor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ============================================================================
+// Helper functions for cursor movement
+// ============================================================================
+
+/// Find the index of the boundary with the given byte_start position.
+///
+/// Panics if pos is not a valid boundary position.
+fn find_index_of_pos(boundaries: &[ClusterBoundary], pos: usize) -> usize {
+    boundaries
+        .iter()
+        .position(|b| b.byte_start == pos)
+        .expect("Cursor.pos must always be a valid boundary")
+}
+
+/// Find the boundary index on the given line closest to the specified x position.
+///
+/// Returns None if no boundaries exist on that line.
+fn find_closest_on_line(boundaries: &[ClusterBoundary], line: usize, x: f32) -> Option<usize> {
+    let mut best_idx: Option<usize> = None;
+    let mut best_distance = f32::MAX;
+
+    for (i, b) in boundaries.iter().enumerate() {
+        if b.line_index == line {
+            let dist = (b.x_logical - x).abs();
+            if dist < best_distance {
+                best_distance = dist;
+                best_idx = Some(i);
+            }
+        }
+    }
+
+    best_idx
 }
 
 impl ClusterBoundary {
