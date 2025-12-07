@@ -1,7 +1,7 @@
-//! RFC-HAL-052 Stage 1+2+3+4+5+6: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line & Paragraph Selection
+//! RFC-HAL-052 Stage 1+2+3+4+5+6+7: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line, Paragraph Selection & Basic Editing
 //!
 //! Editing substrate: cluster boundary extraction, legal caret positions,
-//! cursor movement operations, selection model, and word selection. No editing ops or widget code.
+//! cursor movement operations, selection model, word/line/paragraph selection, and basic editing ops.
 
 use crate::core::paragraph::Line;
 use std::collections::HashMap;
@@ -758,6 +758,109 @@ pub fn paragraph_drag_update(
     }
 
     selection
+}
+
+// ============================================================================
+// Editing Ops (Stage 7)
+// ============================================================================
+
+/// Basic text editing operations.
+///
+/// These operate on the text buffer using cluster boundaries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextEditOp {
+    /// Delete cluster before caret (backspace key)
+    Backspace,
+    /// Delete cluster at caret (delete key)
+    Delete,
+}
+
+/// Apply a text editing operation.
+///
+/// Modifies the text buffer, selection, and cursor according to the operation.
+/// Caller must regenerate boundaries after this function returns.
+///
+/// # Arguments
+/// - `text`: the text buffer to modify
+/// - `selection`: the current selection (will be collapsed after deletion)
+/// - `cursor`: the current cursor position (will be updated)
+/// - `boundaries`: the current cluster boundaries (used for finding cluster extents)
+/// - `op`: the editing operation to apply
+pub fn apply_edit_op(
+    text: &mut String,
+    selection: &mut Selection,
+    cursor: &mut TextCursor,
+    boundaries: &[ClusterBoundary],
+    op: TextEditOp,
+) {
+    // If selection is non-empty, delete the selection regardless of op
+    if !selection.is_empty() {
+        let start = selection.start();
+        let end = selection.end();
+
+        // Remove the selected range
+        text.replace_range(start..end, "");
+
+        // Collapse cursor and selection to start
+        cursor.pos = start;
+        cursor.preferred_x = None;
+        selection.anchor = start;
+        selection.head = start;
+
+        return;
+    }
+
+    // Selection is empty - use cursor.pos for backspace/delete
+    match op {
+        TextEditOp::Backspace => {
+            // If at start, do nothing
+            if cursor.pos == 0 {
+                return;
+            }
+
+            // Find the cluster whose byte_end == cursor.pos
+            let cluster = boundaries.iter().find(|b| b.byte_end == cursor.pos);
+
+            if let Some(cluster) = cluster {
+                let byte_start = cluster.byte_start;
+
+                // Remove [byte_start .. cursor.pos]
+                text.replace_range(byte_start..cursor.pos, "");
+
+                // Update cursor and selection
+                cursor.pos = byte_start;
+                cursor.preferred_x = None;
+                selection.anchor = byte_start;
+                selection.head = byte_start;
+            }
+        }
+        TextEditOp::Delete => {
+            // If at sentinel (end of text), do nothing
+            let is_at_sentinel = boundaries
+                .last()
+                .map(|b| b.byte_start == cursor.pos && b.byte_start == b.byte_end)
+                .unwrap_or(true);
+
+            if is_at_sentinel {
+                return;
+            }
+
+            // Find the boundary whose byte_start == cursor.pos
+            let cluster = boundaries.iter().find(|b| b.byte_start == cursor.pos);
+
+            if let Some(cluster) = cluster {
+                let byte_end = cluster.byte_end;
+
+                // Remove [cursor.pos .. byte_end]
+                text.replace_range(cursor.pos..byte_end, "");
+
+                // cursor.pos stays the same
+                cursor.preferred_x = None;
+                selection.anchor = cursor.pos;
+                selection.head = cursor.pos;
+            }
+        }
+    }
 }
 
 // ============================================================================
