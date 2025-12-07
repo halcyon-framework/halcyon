@@ -1,9 +1,10 @@
-//! RFC-HAL-052 Stage 1-14: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line, Paragraph Selection, Editing, Vertical Nav, Hit-Testing, Paragraph Movement & Multi-Paragraph Navigation
+//! RFC-HAL-052 Stage 1-15: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line, Paragraph Selection, Editing, Vertical Nav, Hit-Testing, Paragraph Movement, Multi-Paragraph Navigation & Soft-Wrap Grid
 //!
 //! Editing substrate: cluster boundary extraction, legal caret positions,
 //! cursor movement operations, selection model, word/line/paragraph selection,
 //! editing ops (delete/insert/word-delete), vertical navigation, hit-testing,
-//! paragraph-bound movement with selection collapse, and multi-paragraph navigation.
+//! paragraph-bound movement with selection collapse, multi-paragraph navigation,
+//! and soft-wrap cursor grid for deterministic visual line movement.
 
 use crate::core::paragraph::Line;
 use std::collections::HashMap;
@@ -1236,17 +1237,140 @@ fn line_has_clusters(boundaries: &[ClusterBoundary], line_index: usize) -> bool 
     boundaries.iter().any(|b| b.line_index == line_index)
 }
 
+// ============================================================================
+// Soft-Wrap Cursor Grid (Stage 15)
+// ============================================================================
+
+/// A canonical soft-wrap cursor grid for deterministic visual line movement.
+///
+/// This struct maps boundary indices to visual lines, enabling consistent
+/// Up/Down navigation across soft-wrapped text, ligatures, and mixed-width clusters.
+///
+/// The grid is computed from boundaries only — no external layout data required.
+#[derive(Debug, Clone)]
+pub struct SoftWrapGrid {
+    /// Boundary indices of the first cluster of each visual line
+    line_start_indices: Vec<usize>,
+    /// Boundary indices of the last cluster of each visual line
+    line_end_indices: Vec<usize>,
+}
+
+impl SoftWrapGrid {
+    /// Build a SoftWrapGrid from cluster boundaries.
+    ///
+    /// Rules:
+    /// - A new visual line begins whenever boundaries[i].line_index changes
+    /// - End of visual line = last cluster with that line_index
+    /// - Sentinel belongs to last visual line
+    pub fn from_boundaries(boundaries: &[ClusterBoundary]) -> Self {
+        if boundaries.is_empty() {
+            return Self {
+                line_start_indices: Vec::new(),
+                line_end_indices: Vec::new(),
+            };
+        }
+
+        let mut line_start_indices = Vec::new();
+        let mut line_end_indices = Vec::new();
+
+        let mut current_line = boundaries[0].line_index;
+        line_start_indices.push(0);
+
+        for (i, b) in boundaries.iter().enumerate() {
+            if b.line_index != current_line {
+                // Previous line ended at i-1
+                line_end_indices.push(i - 1);
+                // New line starts at i
+                line_start_indices.push(i);
+                current_line = b.line_index;
+            }
+        }
+
+        // Last line ends at the last boundary (sentinel)
+        line_end_indices.push(boundaries.len() - 1);
+
+        Self {
+            line_start_indices,
+            line_end_indices,
+        }
+    }
+
+    /// Get the number of visual lines in the grid.
+    pub fn line_count(&self) -> usize {
+        self.line_start_indices.len()
+    }
+
+    /// Find the visual line index for a given boundary index.
+    ///
+    /// Returns the line number (0-based) that contains the boundary at index `idx`.
+    pub fn find_visual_line_for_index(&self, idx: usize) -> usize {
+        // Linear scan for the line containing this index
+        for (line, &start) in self.line_start_indices.iter().enumerate() {
+            let end = self.line_end_indices[line];
+            if idx >= start && idx <= end {
+                return line;
+            }
+        }
+        // Fallback to last line
+        self.line_start_indices.len().saturating_sub(1)
+    }
+
+    /// Get the boundary index of the first cluster on the given visual line.
+    ///
+    /// Returns None if line is out of range.
+    pub fn line_start(&self, line: usize) -> Option<usize> {
+        self.line_start_indices.get(line).copied()
+    }
+
+    /// Get the boundary index of the last cluster on the given visual line.
+    ///
+    /// Returns None if line is out of range.
+    pub fn line_end(&self, line: usize) -> Option<usize> {
+        self.line_end_indices.get(line).copied()
+    }
+
+    /// Find the best matching boundary index on the given visual line for preferred_x.
+    ///
+    /// Returns the boundary index of the cluster closest to preferred_x on that line.
+    /// Returns None if line is out of range.
+    pub fn find_best_match(
+        &self,
+        boundaries: &[ClusterBoundary],
+        line: usize,
+        preferred_x: f32,
+    ) -> Option<usize> {
+        let start = self.line_start(line)?;
+        let end = self.line_end(line)?;
+
+        let mut best_idx = start;
+        let mut best_distance = f32::MAX;
+
+        for idx in start..=end {
+            if idx < boundaries.len() {
+                let dist = (boundaries[idx].x_logical - preferred_x).abs();
+                if dist < best_distance {
+                    best_distance = dist;
+                    best_idx = idx;
+                }
+            }
+        }
+
+        Some(best_idx)
+    }
+}
+
 /// Move cursor up one visual line, clearing selection.
 ///
+/// Uses SoftWrapGrid for deterministic visual line navigation.
 /// If at first visual line, moves caret to start of that line.
-/// Handles empty lines by searching for nearest non-empty line above.
+/// Preserves affinity (Stage-13 requirement).
 pub fn move_up(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &[ClusterBoundary]) {
     if boundaries.is_empty() {
         return;
     }
 
+    let grid = SoftWrapGrid::from_boundaries(boundaries);
     let i = find_cluster_index(boundaries, cursor.pos);
-    let cur_line = boundaries[i].line_index;
 
     // Initialize preferred_x if not set
     if cursor.preferred_x.is_none() {
@@ -1254,25 +1378,22 @@ pub fn move_up(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &
     }
     let px = cursor.preferred_x.unwrap();
 
-    if cur_line == 0 {
+    let current_line = grid.find_visual_line_for_index(i);
+
+    if current_line == 0 {
         // At first visual line - move to start of line
-        let first_on_line = boundaries.iter().find(|b| b.line_index == 0);
-        if let Some(b) = first_on_line {
-            cursor.pos = b.byte_start;
-            cursor.preferred_x = Some(b.x_logical);
+        if let Some(start_idx) = grid.line_start(0) {
+            cursor.pos = boundaries[start_idx].byte_start;
+            cursor.preferred_x = Some(boundaries[start_idx].x_logical);
         }
         selection.clear(cursor.pos);
         return;
     }
 
-    // Find target line, handling empty lines by searching upward
-    let mut target_line = cur_line - 1;
-    while !line_has_clusters(boundaries, target_line) && target_line > 0 {
-        target_line -= 1;
-    }
-
-    if line_has_clusters(boundaries, target_line) {
-        cursor.pos = find_best_x_match(boundaries, target_line, px);
+    // Move to previous line
+    let target_line = current_line - 1;
+    if let Some(target_idx) = grid.find_best_match(boundaries, target_line, px) {
+        cursor.pos = boundaries[target_idx].byte_start;
     }
     // preferred_x is retained
 
@@ -1281,8 +1402,9 @@ pub fn move_up(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &
 
 /// Move cursor down one visual line, clearing selection.
 ///
+/// Uses SoftWrapGrid for deterministic visual line navigation.
 /// If at last visual line, clamps to that line (no-op but clears selection).
-/// Handles empty lines by searching for nearest non-empty line below.
+/// Preserves affinity (Stage-13 requirement).
 pub fn move_down(
     cursor: &mut TextCursor,
     selection: &mut Selection,
@@ -1292,9 +1414,8 @@ pub fn move_down(
         return;
     }
 
+    let grid = SoftWrapGrid::from_boundaries(boundaries);
     let i = find_cluster_index(boundaries, cursor.pos);
-    let cur_line = boundaries[i].line_index;
-    let max_line = boundaries.last().map(|b| b.line_index).unwrap_or(0);
 
     // Initialize preferred_x if not set
     if cursor.preferred_x.is_none() {
@@ -1302,20 +1423,19 @@ pub fn move_down(
     }
     let px = cursor.preferred_x.unwrap();
 
-    if cur_line >= max_line {
+    let current_line = grid.find_visual_line_for_index(i);
+    let max_line = grid.line_count().saturating_sub(1);
+
+    if current_line >= max_line {
         // At last visual line - clamp (no-op on position, but clear selection)
         selection.clear(cursor.pos);
         return;
     }
 
-    // Find target line, handling empty lines by searching downward
-    let mut target_line = cur_line + 1;
-    while !line_has_clusters(boundaries, target_line) && target_line < max_line {
-        target_line += 1;
-    }
-
-    if line_has_clusters(boundaries, target_line) {
-        cursor.pos = find_best_x_match(boundaries, target_line, px);
+    // Move to next line
+    let target_line = current_line + 1;
+    if let Some(target_idx) = grid.find_best_match(boundaries, target_line, px) {
+        cursor.pos = boundaries[target_idx].byte_start;
     }
     // preferred_x is retained
 
@@ -1324,8 +1444,10 @@ pub fn move_down(
 
 /// Move cursor up one visual line, extending selection (Shift+Up).
 ///
+/// Uses SoftWrapGrid for deterministic visual line navigation.
 /// If selection was empty before the move, anchor is set to old cursor position.
 /// Anchor stays frozen; only head (and cursor.pos) move.
+/// Preserves affinity (Stage-13 requirement).
 pub fn move_up_select(
     cursor: &mut TextCursor,
     selection: &mut Selection,
@@ -1342,8 +1464,8 @@ pub fn move_up_select(
         selection.anchor = old_pos;
     }
 
+    let grid = SoftWrapGrid::from_boundaries(boundaries);
     let i = find_cluster_index(boundaries, cursor.pos);
-    let cur_line = boundaries[i].line_index;
 
     // Initialize preferred_x if not set
     if cursor.preferred_x.is_none() {
@@ -1351,25 +1473,22 @@ pub fn move_up_select(
     }
     let px = cursor.preferred_x.unwrap();
 
-    if cur_line == 0 {
+    let current_line = grid.find_visual_line_for_index(i);
+
+    if current_line == 0 {
         // At first visual line - move to start of line
-        let first_on_line = boundaries.iter().find(|b| b.line_index == 0);
-        if let Some(b) = first_on_line {
-            cursor.pos = b.byte_start;
-            cursor.preferred_x = Some(b.x_logical);
+        if let Some(start_idx) = grid.line_start(0) {
+            cursor.pos = boundaries[start_idx].byte_start;
+            cursor.preferred_x = Some(boundaries[start_idx].x_logical);
         }
         selection.head = cursor.pos;
         return;
     }
 
-    // Find target line, handling empty lines by searching upward
-    let mut target_line = cur_line - 1;
-    while !line_has_clusters(boundaries, target_line) && target_line > 0 {
-        target_line -= 1;
-    }
-
-    if line_has_clusters(boundaries, target_line) {
-        cursor.pos = find_best_x_match(boundaries, target_line, px);
+    // Move to previous line
+    let target_line = current_line - 1;
+    if let Some(target_idx) = grid.find_best_match(boundaries, target_line, px) {
+        cursor.pos = boundaries[target_idx].byte_start;
     }
 
     selection.head = cursor.pos;
@@ -1377,8 +1496,10 @@ pub fn move_up_select(
 
 /// Move cursor down one visual line, extending selection (Shift+Down).
 ///
+/// Uses SoftWrapGrid for deterministic visual line navigation.
 /// If selection was empty before the move, anchor is set to old cursor position.
 /// Anchor stays frozen; only head (and cursor.pos) move.
+/// Preserves affinity (Stage-13 requirement).
 pub fn move_down_select(
     cursor: &mut TextCursor,
     selection: &mut Selection,
@@ -1395,9 +1516,8 @@ pub fn move_down_select(
         selection.anchor = old_pos;
     }
 
+    let grid = SoftWrapGrid::from_boundaries(boundaries);
     let i = find_cluster_index(boundaries, cursor.pos);
-    let cur_line = boundaries[i].line_index;
-    let max_line = boundaries.last().map(|b| b.line_index).unwrap_or(0);
 
     // Initialize preferred_x if not set
     if cursor.preferred_x.is_none() {
@@ -1405,20 +1525,19 @@ pub fn move_down_select(
     }
     let px = cursor.preferred_x.unwrap();
 
-    if cur_line >= max_line {
+    let current_line = grid.find_visual_line_for_index(i);
+    let max_line = grid.line_count().saturating_sub(1);
+
+    if current_line >= max_line {
         // At last visual line - clamp (no-op on position)
         selection.head = cursor.pos;
         return;
     }
 
-    // Find target line, handling empty lines by searching downward
-    let mut target_line = cur_line + 1;
-    while !line_has_clusters(boundaries, target_line) && target_line < max_line {
-        target_line += 1;
-    }
-
-    if line_has_clusters(boundaries, target_line) {
-        cursor.pos = find_best_x_match(boundaries, target_line, px);
+    // Move to next line
+    let target_line = current_line + 1;
+    if let Some(target_idx) = grid.find_best_match(boundaries, target_line, px) {
+        cursor.pos = boundaries[target_idx].byte_start;
     }
 
     selection.head = cursor.pos;
