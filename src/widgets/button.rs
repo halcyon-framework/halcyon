@@ -112,9 +112,9 @@ impl Widget for Button {
         // RFC-HAL-011 Section 3.6: Draw background based on state
 
         let bg_color = match self.state {
-            ButtonState::Normal => cx.theme.button.background,
-            ButtonState::Hovered => cx.theme.button.hover_background,
-            ButtonState::Pressed => cx.theme.button.active_background,
+            ButtonState::Normal => cx.theme.colors.button_background,
+            ButtonState::Hovered => cx.theme.colors.button_hover,
+            ButtonState::Pressed => cx.theme.colors.button_active,
         };
 
         // RFC-HAL-038: Draw focus ring if focused
@@ -130,7 +130,7 @@ impl Widget for Button {
             cx.scene.push_rounded_rect(
                 focus_ring_rect,
                 focus_color,
-                cx.theme.button.border_radius + 2.0,
+                cx.theme.geometry.button.radius + 2.0,
                 1,
             );
         }
@@ -138,7 +138,7 @@ impl Widget for Button {
         // Draw background with border radius from theme
         // rect is already absolute coordinates from paint_node()
         cx.scene
-            .push_rounded_rect(rect, bg_color, cx.theme.button.border_radius, 2);
+            .push_rounded_rect(rect, bg_color, cx.theme.geometry.button.radius, 2);
 
         // Paint text with proper vertical centering
         // Get text info from child Label if available

@@ -1,240 +1,367 @@
 use crate::core::scene::Color;
 
-/// Color palette for theme
-#[derive(Debug, Clone)]
-pub struct Colors {
-    pub background: Color,
-    pub foreground: Color,
-    pub primary: Color,
-    pub secondary: Color,
-    pub border: Color,
-    pub hover: Color,
-    pub active: Color,
-    pub disabled: Color,
-    pub danger: Color,
-    pub success: Color,
-    pub warning: Color,
-    pub info: Color,
+// ============================================================================
+// Canonical Theme System
+// Single source of truth for ALL spacing, radii, typography, colors, density.
+// ============================================================================
+
+/// Density mode drives all geometry calculations
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DensityMode {
+    Compact,
+    #[default]
+    Regular,
+    Comfortable,
 }
 
-impl Colors {
-    /// Dark theme colors
+// ============================================================================
+// GeometrySpec: Per-widget geometry values driven by density
+// ============================================================================
+
+/// TextField geometry values
+#[derive(Debug, Clone, Copy)]
+pub struct TextFieldGeometry {
+    pub height: f32,
+    pub padding_x: f32,
+    pub padding_y: f32,
+    pub radius: f32,
+    pub icon_size: f32,
+    pub min_hit_size: f32,
+}
+
+/// Button geometry values
+#[derive(Debug, Clone, Copy)]
+pub struct ButtonGeometry {
+    pub height: f32,
+    pub padding_x: f32,
+    pub radius: f32,
+}
+
+/// Checkbox geometry values
+#[derive(Debug, Clone, Copy)]
+pub struct CheckboxGeometry {
+    pub size: f32,
+    pub radius: f32,
+}
+
+/// Icon geometry values
+#[derive(Debug, Clone, Copy)]
+pub struct IconGeometry {
+    pub size_small: f32,
+    pub size_regular: f32,
+    pub size_large: f32,
+}
+
+/// Master geometry specification holding all widget geometries
+#[derive(Debug, Clone, Copy)]
+pub struct GeometrySpec {
+    pub text_field: TextFieldGeometry,
+    pub button: ButtonGeometry,
+    pub checkbox: CheckboxGeometry,
+    pub icon: IconGeometry,
+}
+
+impl GeometrySpec {
+    /// Factory method: create geometry spec for a given density mode
+    pub fn for_density(d: DensityMode) -> Self {
+        match d {
+            DensityMode::Compact => Self {
+                text_field: TextFieldGeometry {
+                    height: 22.0,
+                    padding_x: 4.0,
+                    padding_y: 3.0,
+                    radius: 4.0,
+                    icon_size: 14.0,
+                    min_hit_size: 22.0,
+                },
+                button: ButtonGeometry {
+                    height: 22.0,
+                    padding_x: 8.0,
+                    radius: 4.0,
+                },
+                checkbox: CheckboxGeometry {
+                    size: 14.0,
+                    radius: 3.0,
+                },
+                icon: IconGeometry {
+                    size_small: 12.0,
+                    size_regular: 14.0,
+                    size_large: 18.0,
+                },
+            },
+            DensityMode::Regular => Self {
+                text_field: TextFieldGeometry {
+                    height: 26.0,
+                    padding_x: 6.0,
+                    padding_y: 4.0,
+                    radius: 6.0,
+                    icon_size: 16.0,
+                    min_hit_size: 26.0,
+                },
+                button: ButtonGeometry {
+                    height: 26.0,
+                    padding_x: 12.0,
+                    radius: 6.0,
+                },
+                checkbox: CheckboxGeometry {
+                    size: 16.0,
+                    radius: 4.0,
+                },
+                icon: IconGeometry {
+                    size_small: 14.0,
+                    size_regular: 16.0,
+                    size_large: 20.0,
+                },
+            },
+            DensityMode::Comfortable => Self {
+                text_field: TextFieldGeometry {
+                    height: 30.0,
+                    padding_x: 8.0,
+                    padding_y: 5.0,
+                    radius: 8.0,
+                    icon_size: 18.0,
+                    min_hit_size: 30.0,
+                },
+                button: ButtonGeometry {
+                    height: 30.0,
+                    padding_x: 16.0,
+                    radius: 8.0,
+                },
+                checkbox: CheckboxGeometry {
+                    size: 18.0,
+                    radius: 5.0,
+                },
+                icon: IconGeometry {
+                    size_small: 16.0,
+                    size_regular: 18.0,
+                    size_large: 24.0,
+                },
+            },
+        }
+    }
+}
+
+// ============================================================================
+// TypographySpec: Font sizes, line heights, baseline offsets
+// ============================================================================
+
+/// Typography specification
+#[derive(Debug, Clone, Copy)]
+pub struct TypographySpec {
+    pub font_size: f32,
+    pub line_height: f32,
+    pub baseline_offset: f32,
+    pub placeholder_opacity: f32,
+    pub caret_thickness: f32,
+}
+
+impl Default for TypographySpec {
+    fn default() -> Self {
+        Self {
+            font_size: 14.0,
+            line_height: 20.0,
+            baseline_offset: 4.0,
+            placeholder_opacity: 0.45,
+            caret_thickness: 2.0,
+        }
+    }
+}
+
+// ============================================================================
+// ColorSpec: Widget-focused color tokens (text, selection, caret, buttons, etc.)
+// ============================================================================
+
+/// Widget-focused color specification
+#[derive(Debug, Clone, Copy)]
+pub struct ColorSpec {
+    // Text colors
+    pub text: Color,
+    pub text_muted: Color,
+    pub placeholder: Color,
+
+    // Surface colors
+    pub background: Color,
+    pub surface: Color,
+    pub surface_hover: Color,
+    pub surface_active: Color,
+
+    // Border colors
+    pub border: Color,
+    pub border_focused: Color,
+
+    // Interactive element colors
+    pub primary: Color,
+    pub selection: Color,
+    pub caret: Color,
+
+    // Button-specific colors
+    pub button_background: Color,
+    pub button_hover: Color,
+    pub button_active: Color,
+}
+
+impl ColorSpec {
+    /// Dark theme color spec
     pub fn dark() -> Self {
         Self {
+            // Text
+            text: Color::from_hex(0xffffff),
+            text_muted: Color::rgba(1.0, 1.0, 1.0, 0.6),
+            placeholder: Color::rgba(1.0, 1.0, 1.0, 0.45),
+
+            // Surfaces
             background: Color::from_hex(0x1e1e1e),
-            foreground: Color::from_hex(0xffffff),
-            primary: Color::from_hex(0x5bc0ff),
-            secondary: Color::from_hex(0x808080),
+            surface: Color::from_hex(0x2a2a2a),
+            surface_hover: Color::from_hex(0x3a3a3a),
+            surface_active: Color::from_hex(0x4a4a4a),
+
+            // Borders
             border: Color::from_hex(0x505050),
-            hover: Color::from_hex(0x2a2a2a),
-            active: Color::from_hex(0x3a3a3a),
-            disabled: Color::from_hex(0x606060),
-            danger: Color::from_hex(0xff4d4f),
-            success: Color::from_hex(0x4caf50),
-            warning: Color::from_hex(0xffa726),
-            info: Color::from_hex(0x29b6f6),
+            border_focused: Color::from_hex(0x5bc0ff),
+
+            // Interactive
+            primary: Color::from_hex(0x5bc0ff),
+            selection: Color::rgba(0.357, 0.753, 1.0, 0.3),
+            caret: Color::from_hex(0x5bc0ff),
+
+            // Buttons
+            button_background: Color::from_hex(0x5bc0ff),
+            button_hover: Color::from_hex(0x3a3a3a),
+            button_active: Color::from_hex(0x4a4a4a),
         }
     }
 
-    /// Light theme colors
+    /// Light theme color spec
     pub fn light() -> Self {
         Self {
+            // Text
+            text: Color::from_hex(0x000000),
+            text_muted: Color::rgba(0.0, 0.0, 0.0, 0.6),
+            placeholder: Color::rgba(0.0, 0.0, 0.0, 0.45),
+
+            // Surfaces
             background: Color::from_hex(0xffffff),
-            foreground: Color::from_hex(0x000000),
-            primary: Color::from_hex(0x1976d2),
-            secondary: Color::from_hex(0x757575),
+            surface: Color::from_hex(0xf5f5f5),
+            surface_hover: Color::from_hex(0xe8e8e8),
+            surface_active: Color::from_hex(0xd0d0d0),
+
+            // Borders
             border: Color::from_hex(0xd0d0d0),
-            hover: Color::from_hex(0xf5f5f5),
-            active: Color::from_hex(0xe0e0e0),
-            disabled: Color::from_hex(0xbdbdbd),
-            danger: Color::from_hex(0xd32f2f),
-            success: Color::from_hex(0x388e3c),
-            warning: Color::from_hex(0xf57c00),
-            info: Color::from_hex(0x0288d1),
+            border_focused: Color::from_hex(0x1976d2),
+
+            // Interactive
+            primary: Color::from_hex(0x1976d2),
+            selection: Color::rgba(0.098, 0.463, 0.824, 0.3),
+            caret: Color::from_hex(0x1976d2),
+
+            // Buttons
+            button_background: Color::from_hex(0x1976d2),
+            button_hover: Color::from_hex(0xe8e8e8),
+            button_active: Color::from_hex(0xd0d0d0),
         }
     }
 }
 
-/// Border radius values
+// ============================================================================
+// InteractionSpec: Timing values for caret blink, clicks, hover, etc.
+// ============================================================================
+
+/// Interaction timing specification
 #[derive(Debug, Clone, Copy)]
-pub struct Radius {
-    pub small: f32,
-    pub medium: f32,
-    pub large: f32,
+pub struct InteractionSpec {
+    pub caret_blink_ms: u16,
+    pub click_interval_ms: u16,
+    pub hover_delay_ms: u16,
+    pub press_slop_px: f32,
 }
 
-impl Radius {
-    pub fn default() -> Self {
+impl Default for InteractionSpec {
+    fn default() -> Self {
         Self {
-            small: 3.0,
-            medium: 6.0,
-            large: 12.0,
+            caret_blink_ms: 530,
+            click_interval_ms: 280,
+            hover_delay_ms: 40,
+            press_slop_px: 3.0,
         }
     }
 }
 
-/// Text size values
-#[derive(Debug, Clone, Copy)]
-pub struct TextSizes {
-    pub small: f32,
-    pub normal: f32,
-    pub large: f32,
-    pub heading: f32,
-}
+// ============================================================================
+// Theme: The single authoritative theme struct
+// ============================================================================
 
-impl TextSizes {
-    pub fn default() -> Self {
-        Self {
-            small: 11.0,
-            normal: 13.0,
-            large: 16.0,
-            heading: 20.0,
-        }
-    }
-}
-
-/// Padding/spacing values
-#[derive(Debug, Clone, Copy)]
-pub struct Spacing {
-    pub tiny: f32,
-    pub small: f32,
-    pub medium: f32,
-    pub large: f32,
-}
-
-impl Spacing {
-    pub fn default() -> Self {
-        Self {
-            tiny: 2.0,
-            small: 4.0,
-            medium: 8.0,
-            large: 16.0,
-        }
-    }
-}
-
-/// Button styling
-#[derive(Debug, Clone)]
-pub struct ButtonStyle {
-    pub background: Color,
-    pub foreground: Color,
-    pub hover_background: Color,
-    pub active_background: Color,
-    pub disabled_background: Color,
-    pub border_radius: f32,
-    pub padding_horizontal: f32,
-    pub padding_vertical: f32,
-}
-
-impl ButtonStyle {
-    pub fn primary(colors: &Colors, radius: &Radius, spacing: &Spacing) -> Self {
-        Self {
-            background: colors.primary,
-            foreground: Color::WHITE,
-            hover_background: colors.hover,
-            active_background: colors.active,
-            disabled_background: colors.disabled,
-            border_radius: radius.medium,
-            padding_horizontal: spacing.medium,
-            padding_vertical: spacing.small,
-        }
-    }
-}
-
-/// TextField styling
-#[derive(Debug, Clone)]
-pub struct TextFieldStyle {
-    pub background: Color,
-    pub foreground: Color,
-    pub border: Color,
-    pub focused_border: Color,
-    pub border_radius: f32,
-    pub padding_horizontal: f32,
-    pub padding_vertical: f32,
-}
-
-impl TextFieldStyle {
-    pub fn default(colors: &Colors, radius: &Radius, spacing: &Spacing) -> Self {
-        Self {
-            background: colors.background,
-            foreground: colors.foreground,
-            border: colors.border,
-            focused_border: colors.primary,
-            border_radius: radius.small,
-            padding_horizontal: spacing.medium,
-            padding_vertical: spacing.small,
-        }
-    }
-}
-
-/// Complete theme definition
+/// Canonical theme with density-driven geometry
+///
+/// This is the single source of truth for ALL spacing, radii, typography,
+/// colors, and interaction timing. Widgets MUST NOT hardcode these values.
+///
+/// Immutable during layout/paint. Stored globally in App, exposed through
+/// LayoutContext and PaintContext.
 #[derive(Debug, Clone)]
 pub struct Theme {
-    pub colors: Colors,
-    pub radius: Radius,
-    pub text: TextSizes,
-    pub spacing: Spacing,
-    pub button: ButtonStyle,
-    pub text_field: TextFieldStyle,
-    pub ui_scale: f32, // UI-wide scaling multiplier (1.0 = normal)
-    /// RFC-HAL-020 Stage 3: Track whether this is a dark or light theme
-    pub is_dark: bool,
+    pub density: DensityMode,
+    pub geometry: GeometrySpec,
+    pub typography: TypographySpec,
+    pub colors: ColorSpec,
+    pub interaction: InteractionSpec,
+    /// Track whether this is a dark theme (for toggle logic)
+    is_dark: bool,
 }
 
 impl Theme {
-    /// Create dark theme
+    /// Create a dark theme with the given density
     pub fn dark() -> Self {
-        let colors = Colors::dark();
-        let radius = Radius::default();
-        let text = TextSizes::default();
-        let spacing = Spacing::default();
+        Self::dark_with_density(DensityMode::Regular)
+    }
 
+    /// Create a dark theme with specific density
+    pub fn dark_with_density(density: DensityMode) -> Self {
         Self {
-            button: ButtonStyle::primary(&colors, &radius, &spacing),
-            text_field: TextFieldStyle::default(&colors, &radius, &spacing),
-            colors,
-            radius,
-            text,
-            spacing,
-            ui_scale: 1.0,
+            density,
+            geometry: GeometrySpec::for_density(density),
+            typography: TypographySpec::default(),
+            colors: ColorSpec::dark(),
+            interaction: InteractionSpec::default(),
             is_dark: true,
         }
     }
 
-    /// Get effective scale factor (DPI scale * UI scale)
-    pub fn effective_scale(&self, dpi_scale: f32) -> f32 {
-        dpi_scale * self.ui_scale
+    /// Create a light theme with the given density
+    pub fn light() -> Self {
+        Self::light_with_density(DensityMode::Regular)
     }
 
-    /// Create light theme
-    pub fn light() -> Self {
-        let colors = Colors::light();
-        let radius = Radius::default();
-        let text = TextSizes::default();
-        let spacing = Spacing::default();
-
+    /// Create a light theme with specific density
+    pub fn light_with_density(density: DensityMode) -> Self {
         Self {
-            button: ButtonStyle::primary(&colors, &radius, &spacing),
-            text_field: TextFieldStyle::default(&colors, &radius, &spacing),
-            colors,
-            radius,
-            text,
-            spacing,
-            ui_scale: 1.0,
+            density,
+            geometry: GeometrySpec::for_density(density),
+            typography: TypographySpec::default(),
+            colors: ColorSpec::light(),
+            interaction: InteractionSpec::default(),
             is_dark: false,
         }
     }
 
-    /// RFC-HAL-020 Stage 3: Toggle between dark and light themes.
-    ///
-    /// This method replaces the current theme in-place with its opposite variant.
-    /// Used by the "Toggle Theme" built-in action.
+    /// Check if this is a dark theme
+    pub fn is_dark(&self) -> bool {
+        self.is_dark
+    }
+
+    /// Toggle between dark and light themes, preserving density
     pub fn toggle(&mut self) {
+        let density = self.density;
         *self = if self.is_dark {
-            Self::light()
+            Self::light_with_density(density)
         } else {
-            Self::dark()
+            Self::dark_with_density(density)
         };
+    }
+
+    /// Change density and recompute geometry
+    pub fn set_density(&mut self, density: DensityMode) {
+        self.density = density;
+        self.geometry = GeometrySpec::for_density(density);
     }
 }
 

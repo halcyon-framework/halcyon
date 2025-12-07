@@ -22,7 +22,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
             cx.theme.toggle();
             tracing::info!(
                 "Theme toggled to {}",
-                if cx.theme.is_dark { "dark" } else { "light" }
+                if cx.theme.is_dark() { "dark" } else { "light" }
             );
         },
     });
