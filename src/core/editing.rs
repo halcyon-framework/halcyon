@@ -1,7 +1,9 @@
-//! RFC-HAL-052 Stage 1-11: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line, Paragraph Selection, Editing, Vertical Nav & Hit-Testing
+//! RFC-HAL-052 Stage 1-12: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line, Paragraph Selection, Editing, Vertical Nav, Hit-Testing & Paragraph Movement
 //!
 //! Editing substrate: cluster boundary extraction, legal caret positions,
-//! cursor movement operations, selection model, word/line/paragraph selection, editing ops (delete/insert/word-delete), vertical navigation, and hit-testing.
+//! cursor movement operations, selection model, word/line/paragraph selection,
+//! editing ops (delete/insert/word-delete), vertical navigation, hit-testing,
+//! and paragraph-bound movement with selection collapse.
 
 use crate::core::paragraph::Line;
 use std::collections::HashMap;
@@ -1372,6 +1374,400 @@ pub fn move_down_select(
     if line_has_clusters(boundaries, target_line) {
         cursor.pos = find_best_x_match(boundaries, target_line, px);
     }
+
+    selection.head = cursor.pos;
+}
+
+// ============================================================================
+// Paragraph-Bound Movement & Selection Collapse (Stage 12)
+// ============================================================================
+
+/// Move cursor to start of current line, clearing selection (Home key).
+///
+/// Updates preferred_x to the new position's x_logical.
+pub fn move_home(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+) {
+    if boundaries.is_empty() {
+        return;
+    }
+
+    let i = find_cluster_index(boundaries, cursor.pos);
+    let current_line = boundaries[i].line_index;
+
+    // Find first cluster on this line
+    let first_on_line = boundaries.iter().find(|b| b.line_index == current_line);
+    if let Some(b) = first_on_line {
+        cursor.pos = b.byte_start;
+        cursor.preferred_x = Some(b.x_logical);
+    }
+
+    selection.clear(cursor.pos);
+}
+
+/// Move cursor to end of current line, clearing selection (End key).
+///
+/// Moves to the last cluster on the line (not sentinel unless on last line).
+/// Updates preferred_x to the new position's x_logical.
+pub fn move_end(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+) {
+    if boundaries.is_empty() {
+        return;
+    }
+
+    let i = find_cluster_index(boundaries, cursor.pos);
+    let current_line = boundaries[i].line_index;
+
+    // Find last cluster on this line
+    let mut target_idx = i;
+    for (idx, b) in boundaries.iter().enumerate() {
+        if b.line_index == current_line {
+            target_idx = idx;
+        } else if b.line_index > current_line {
+            break;
+        }
+    }
+
+    cursor.pos = boundaries[target_idx].byte_start;
+    cursor.preferred_x = Some(boundaries[target_idx].x_logical);
+
+    selection.clear(cursor.pos);
+}
+
+/// Move cursor to absolute start of paragraph, clearing selection (Ctrl+Home).
+///
+/// In single-paragraph model, this is byte 0.
+pub fn move_to_paragraph_start(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+) {
+    cursor.pos = 0;
+    cursor.preferred_x = boundaries.first().map(|b| b.x_logical);
+
+    selection.clear(cursor.pos);
+}
+
+/// Move cursor to absolute end of paragraph, clearing selection (Ctrl+End).
+///
+/// In single-paragraph model, this is the sentinel position (buffer.len()).
+pub fn move_to_paragraph_end(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+) {
+    if boundaries.is_empty() {
+        cursor.pos = 0;
+        cursor.preferred_x = None;
+        selection.clear(0);
+        return;
+    }
+
+    // Sentinel is last boundary
+    let sentinel = boundaries.last().unwrap();
+    cursor.pos = sentinel.byte_start;
+    cursor.preferred_x = Some(sentinel.x_logical);
+
+    selection.clear(cursor.pos);
+}
+
+/// Move cursor to start of current line, extending selection (Shift+Home).
+pub fn move_home_select(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+) {
+    if boundaries.is_empty() {
+        return;
+    }
+
+    // If selection was empty, anchor at current position
+    if selection.is_empty() {
+        selection.anchor = cursor.pos;
+    }
+
+    let i = find_cluster_index(boundaries, cursor.pos);
+    let current_line = boundaries[i].line_index;
+
+    // Find first cluster on this line
+    let first_on_line = boundaries.iter().find(|b| b.line_index == current_line);
+    if let Some(b) = first_on_line {
+        cursor.pos = b.byte_start;
+        cursor.preferred_x = Some(b.x_logical);
+    }
+
+    selection.head = cursor.pos;
+}
+
+/// Move cursor to end of current line, extending selection (Shift+End).
+pub fn move_end_select(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+) {
+    if boundaries.is_empty() {
+        return;
+    }
+
+    // If selection was empty, anchor at current position
+    if selection.is_empty() {
+        selection.anchor = cursor.pos;
+    }
+
+    let i = find_cluster_index(boundaries, cursor.pos);
+    let current_line = boundaries[i].line_index;
+
+    // Find last cluster on this line
+    let mut target_idx = i;
+    for (idx, b) in boundaries.iter().enumerate() {
+        if b.line_index == current_line {
+            target_idx = idx;
+        } else if b.line_index > current_line {
+            break;
+        }
+    }
+
+    cursor.pos = boundaries[target_idx].byte_start;
+    cursor.preferred_x = Some(boundaries[target_idx].x_logical);
+
+    selection.head = cursor.pos;
+}
+
+/// Move cursor to paragraph start, extending selection (Ctrl+Shift+Home).
+pub fn move_to_paragraph_start_select(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+) {
+    // If selection was empty, anchor at current position
+    if selection.is_empty() {
+        selection.anchor = cursor.pos;
+    }
+
+    cursor.pos = 0;
+    cursor.preferred_x = boundaries.first().map(|b| b.x_logical);
+
+    selection.head = cursor.pos;
+}
+
+/// Move cursor to paragraph end, extending selection (Ctrl+Shift+End).
+pub fn move_to_paragraph_end_select(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+) {
+    // If selection was empty, anchor at current position
+    if selection.is_empty() {
+        selection.anchor = cursor.pos;
+    }
+
+    if boundaries.is_empty() {
+        cursor.pos = 0;
+        cursor.preferred_x = None;
+        selection.head = 0;
+        return;
+    }
+
+    let sentinel = boundaries.last().unwrap();
+    cursor.pos = sentinel.byte_start;
+    cursor.preferred_x = Some(sentinel.x_logical);
+
+    selection.head = cursor.pos;
+}
+
+/// Move cursor left, collapsing selection if present (Left arrow).
+///
+/// If selection exists, collapses to selection.start.
+/// Otherwise, moves one cluster left.
+pub fn move_left_collapse(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+) {
+    cursor.preferred_x = None;
+
+    if !selection.is_empty() {
+        // Collapse to start of selection
+        cursor.pos = selection.start();
+        selection.clear(cursor.pos);
+        return;
+    }
+
+    // Normal left movement
+    let i = find_cluster_index(boundaries, cursor.pos);
+    if i > 0 {
+        cursor.pos = boundaries[i - 1].byte_start;
+    }
+    selection.clear(cursor.pos);
+}
+
+/// Move cursor right, collapsing selection if present (Right arrow).
+///
+/// If selection exists, collapses to selection.end.
+/// Otherwise, moves one cluster right.
+pub fn move_right_collapse(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+) {
+    cursor.preferred_x = None;
+
+    if !selection.is_empty() {
+        // Collapse to end of selection
+        cursor.pos = selection.end();
+        selection.clear(cursor.pos);
+        return;
+    }
+
+    // Normal right movement
+    let i = find_cluster_index(boundaries, cursor.pos);
+    if i + 1 < boundaries.len() {
+        cursor.pos = boundaries[i + 1].byte_start;
+    }
+    selection.clear(cursor.pos);
+}
+
+/// Move cursor left, extending selection (Shift+Left).
+pub fn move_left_select(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+) {
+    cursor.preferred_x = None;
+
+    // If selection was empty, anchor at current position
+    if selection.is_empty() {
+        selection.anchor = cursor.pos;
+    }
+
+    let i = find_cluster_index(boundaries, cursor.pos);
+    if i > 0 {
+        cursor.pos = boundaries[i - 1].byte_start;
+    }
+
+    selection.head = cursor.pos;
+}
+
+/// Move cursor right, extending selection (Shift+Right).
+pub fn move_right_select(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+) {
+    cursor.preferred_x = None;
+
+    // If selection was empty, anchor at current position
+    if selection.is_empty() {
+        selection.anchor = cursor.pos;
+    }
+
+    let i = find_cluster_index(boundaries, cursor.pos);
+    if i + 1 < boundaries.len() {
+        cursor.pos = boundaries[i + 1].byte_start;
+    }
+
+    selection.head = cursor.pos;
+}
+
+/// Move cursor to previous word boundary, clearing selection (Ctrl+Left).
+///
+/// Clamps at paragraph start (byte 0).
+pub fn move_word_left(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+    text: &str,
+) {
+    cursor.preferred_x = None;
+
+    if cursor.pos == 0 {
+        selection.clear(0);
+        return;
+    }
+
+    // Find word start using existing scan_word_start logic
+    let target = scan_word_start(text, cursor.pos);
+    // Snap to cluster boundary
+    cursor.pos = snap_to_cluster_start(boundaries, target);
+
+    selection.clear(cursor.pos);
+}
+
+/// Move cursor to next word boundary, clearing selection (Ctrl+Right).
+///
+/// Clamps at paragraph end (buffer.len()).
+pub fn move_word_right(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+    text: &str,
+) {
+    cursor.preferred_x = None;
+
+    if cursor.pos >= text.len() {
+        selection.clear(cursor.pos);
+        return;
+    }
+
+    // Find word end using existing scan_word_end logic
+    let target = scan_word_end(text, cursor.pos);
+    // Snap to cluster boundary
+    cursor.pos = snap_to_cluster_end(boundaries, target);
+
+    selection.clear(cursor.pos);
+}
+
+/// Move cursor to previous word boundary, extending selection (Ctrl+Shift+Left).
+pub fn move_word_left_select(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+    text: &str,
+) {
+    cursor.preferred_x = None;
+
+    // If selection was empty, anchor at current position
+    if selection.is_empty() {
+        selection.anchor = cursor.pos;
+    }
+
+    if cursor.pos == 0 {
+        selection.head = 0;
+        return;
+    }
+
+    let target = scan_word_start(text, cursor.pos);
+    cursor.pos = snap_to_cluster_start(boundaries, target);
+
+    selection.head = cursor.pos;
+}
+
+/// Move cursor to next word boundary, extending selection (Ctrl+Shift+Right).
+pub fn move_word_right_select(
+    cursor: &mut TextCursor,
+    selection: &mut Selection,
+    boundaries: &[ClusterBoundary],
+    text: &str,
+) {
+    cursor.preferred_x = None;
+
+    // If selection was empty, anchor at current position
+    if selection.is_empty() {
+        selection.anchor = cursor.pos;
+    }
+
+    if cursor.pos >= text.len() {
+        selection.head = cursor.pos;
+        return;
+    }
+
+    let target = scan_word_end(text, cursor.pos);
+    cursor.pos = snap_to_cluster_end(boundaries, target);
 
     selection.head = cursor.pos;
 }
