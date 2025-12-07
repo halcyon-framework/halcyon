@@ -193,6 +193,8 @@ pub struct PaintContext<'a> {
     pub scene: &'a mut SceneBuilder,
     pub theme: &'a Theme,
     pub text_engine: &'a mut dyn TextEngine,
+    /// RFC-HAL-101 Stage-3: Current frame time for caret blinking
+    pub now: std::time::Instant,
 }
 
 impl<'a> PaintContext<'a> {
@@ -201,12 +203,14 @@ impl<'a> PaintContext<'a> {
         scene: &'a mut SceneBuilder,
         theme: &'a Theme,
         text_engine: &'a mut dyn TextEngine,
+        now: std::time::Instant,
     ) -> Self {
         Self {
             tree,
             scene,
             theme,
             text_engine,
+            now,
         }
     }
 }
@@ -311,6 +315,11 @@ impl<'a> EventContext<'a> {
     /// Check if release was requested
     pub fn is_release_requested(&self) -> bool {
         self.release_capture
+    }
+
+    /// Get click count from FusedInputEvent (1=single, 2=double, 3=triple, etc.)
+    pub fn click_count(&self) -> u32 {
+        self.fused_click_count.unwrap_or(1)
     }
 
     /// RFC-HAL-026: Mark this widget as needing layout from event handler

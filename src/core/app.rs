@@ -459,7 +459,9 @@ pub fn paint_tree(
     text_engine: &mut dyn TextEngine,
 ) -> SceneGraph {
     let mut scene_builder = SceneBuilder::new();
-    let mut cx = PaintContext::new(tree, &mut scene_builder, theme, text_engine);
+    // RFC-HAL-101 Stage-3: Pass current time for caret blinking
+    let now = std::time::Instant::now();
+    let mut cx = PaintContext::new(tree, &mut scene_builder, theme, text_engine, now);
 
     // RFC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
     // RFC-HAL-035: Start with ancestor_dirty=false; root determines its own dirtiness

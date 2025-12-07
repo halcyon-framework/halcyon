@@ -1,6 +1,6 @@
-// RFC-HAL-101 Stage-2: TextField Demo
-// Validates: hit-testing, focus/blur, hover lifecycle, themed rendering
-// NO caret, NO selection, NO editing
+// RFC-HAL-101 Stage-3: TextField Demo
+// Validates: caret visibility, caret blinking, themed rendering
+// NO selection, NO editing
 
 use halcyon::core::app::{EngineTicker, FrameReason, run_single_frame};
 use halcyon::core::event::KeyCode;
@@ -18,8 +18,8 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== TextField Stage-2 Demo ===");
-    println!("Click the TextField to focus it (border changes color)");
+    println!("=== TextField Stage-3 Demo ===");
+    println!("Click the TextField to focus it (caret visible, blinking)");
     println!("Move mouse in/out to see hover logs");
     println!("Press Escape to exit");
     println!("==============================\n");
@@ -200,7 +200,7 @@ fn build_demo_tree() -> WidgetTree {
     tree.add_child(
         root,
         Box::new(Label::new(
-            "Click TextField to focus | Hover to see logs | Escape to exit",
+            "Stage-3: Caret visible on focus | Escape to exit",
         )),
         None,
         3,
