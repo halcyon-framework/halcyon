@@ -1,0 +1,170 @@
+//! RFC-HAL-052 Consumer: Text Layout Cache
+//!
+//! Caches shaped lines and cluster boundaries for the TextEdit widget.
+//! Invalidates when document version or layout width changes.
+
+use crate::core::editing::ClusterBoundary;
+use crate::core::paragraph::{LayoutParams, Line, Paragraph, ParagraphLayoutEngine};
+use crate::core::scene::Color;
+use crate::core::text_engine::TextEngine;
+
+/// Cached text layout data for efficient rendering and hit-testing.
+///
+/// Stores:
+/// - Shaped lines from ParagraphLayoutEngine
+/// - Cluster boundaries for cursor/selection operations
+/// - Metrics for line height calculations
+///
+/// Cache is invalidated when document version or layout width changes.
+#[derive(Debug)]
+pub struct TextLayoutCache {
+    /// Cached shaped lines
+    lines: Vec<Line>,
+    /// Cached cluster boundaries (RFC-HAL-052)
+    boundaries: Vec<ClusterBoundary>,
+    /// Document version when cache was built
+    cached_version: u64,
+    /// Layout width when cache was built
+    cached_width: f32,
+    /// Font size used for shaping
+    font_size: f32,
+    /// Text color
+    color: Color,
+    /// Total content height
+    content_height: f32,
+    /// Line height for cursor positioning
+    line_height: f32,
+}
+
+impl TextLayoutCache {
+    /// Create a new empty cache.
+    pub fn new(font_size: f32, color: Color) -> Self {
+        Self {
+            lines: Vec::new(),
+            boundaries: Vec::new(),
+            cached_version: u64::MAX, // Force initial rebuild
+            cached_width: -1.0,
+            font_size,
+            color,
+            content_height: 0.0,
+            line_height: font_size * 1.2, // Default line height
+        }
+    }
+
+    /// Check if cache needs rebuild.
+    pub fn needs_rebuild(&self, document_version: u64, layout_width: f32) -> bool {
+        self.cached_version != document_version || (self.cached_width - layout_width).abs() > 0.1
+    }
+
+    /// Rebuild cache from document text.
+    ///
+    /// Uses ParagraphLayoutEngine for soft-wrap layout and
+    /// ClusterBoundary::build_from_lines for boundary extraction.
+    pub fn rebuild(
+        &mut self,
+        text: &str,
+        document_version: u64,
+        layout_width: f32,
+        text_engine: &mut dyn TextEngine,
+    ) {
+        // Get metrics for this font size
+        let metrics = text_engine.metrics("", self.font_size);
+        self.line_height = metrics.line_height;
+
+        // Build paragraph with uniform styling
+        let paragraph = Paragraph::from_plain_text(text.to_string(), self.font_size, self.color);
+
+        // Layout parameters
+        let params = LayoutParams {
+            max_width: if layout_width.is_finite() {
+                layout_width
+            } else {
+                f32::INFINITY
+            },
+            scale: 1.0,
+            default_metrics: metrics,
+        };
+
+        // Use ParagraphLayoutEngine with the TextEngine's shaper
+        self.lines = if let Some(shaper) = text_engine.shaper() {
+            ParagraphLayoutEngine::layout(&paragraph, shaper, &params)
+        } else {
+            // Fallback for engines without shaper
+            vec![Line::empty(metrics)]
+        };
+
+        // Build cluster boundaries from lines
+        self.boundaries = ClusterBoundary::build_from_lines(&self.lines, text);
+
+        // Compute total height
+        self.content_height = self.lines.iter().map(|l| l.height).sum();
+
+        // Update cache keys
+        self.cached_version = document_version;
+        self.cached_width = layout_width;
+    }
+
+    /// Get the shaped lines.
+    pub fn lines(&self) -> &[Line] {
+        &self.lines
+    }
+
+    /// Get the cluster boundaries.
+    pub fn boundaries(&self) -> &[ClusterBoundary] {
+        &self.boundaries
+    }
+
+    /// Get total content height.
+    pub fn content_height(&self) -> f32 {
+        self.content_height
+    }
+
+    /// Get line height for cursor calculations.
+    pub fn line_height(&self) -> f32 {
+        self.line_height
+    }
+
+    /// Get font size.
+    pub fn font_size(&self) -> f32 {
+        self.font_size
+    }
+
+    /// Get text color.
+    pub fn color(&self) -> Color {
+        self.color
+    }
+
+    /// Set font size (will invalidate cache on next rebuild check).
+    pub fn set_font_size(&mut self, size: f32) {
+        if (self.font_size - size).abs() > 0.001 {
+            self.font_size = size;
+            self.cached_version = u64::MAX; // Force rebuild
+        }
+    }
+
+    /// Set text color.
+    pub fn set_color(&mut self, color: Color) {
+        self.color = color;
+    }
+
+    /// Force cache invalidation.
+    pub fn invalidate(&mut self) {
+        self.cached_version = u64::MAX;
+    }
+
+    /// Get the Y position for a given line index.
+    pub fn line_y(&self, line_index: usize) -> f32 {
+        self.lines.iter().take(line_index).map(|l| l.height).sum()
+    }
+
+    /// Get line count.
+    pub fn line_count(&self) -> usize {
+        self.lines.len().max(1)
+    }
+}
+
+impl Default for TextLayoutCache {
+    fn default() -> Self {
+        Self::new(16.0, Color::WHITE)
+    }
+}

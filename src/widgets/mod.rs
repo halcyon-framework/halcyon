@@ -18,6 +18,10 @@ pub mod screen_host;
 pub mod scroll_area;
 pub mod scrollbar;
 pub mod text_block;
+pub mod text_document;
+pub mod text_edit;
+pub mod text_field;
+pub mod text_layout_cache;
 
 // RFC-HAL-020 Stage 6: Action Palette Widget
 pub use action_palette::ActionPalette;
