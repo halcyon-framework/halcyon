@@ -1,4 +1,4 @@
-//! RFC-HAL-052 Stage 1+2+3+4+5: Cluster Map, Caret Boundaries, Movement, Selection, Word & Line Selection
+//! RFC-HAL-052 Stage 1+2+3+4+5+6: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line & Paragraph Selection
 //!
 //! Editing substrate: cluster boundary extraction, legal caret positions,
 //! cursor movement operations, selection model, and word selection. No editing ops or widget code.
@@ -276,6 +276,18 @@ pub struct LineBoundary {
     /// Byte index of first cluster in line
     pub start: usize,
     /// Byte index AFTER last cluster in line (or sentinel)
+    pub end: usize,
+}
+
+/// A paragraph boundary representing a range of text that forms a paragraph.
+///
+/// Used for quadruple-click paragraph selection and paragraph-drag expansion.
+/// A paragraph is a maximal run of consecutive non-empty lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphBoundary {
+    /// Byte index of first cluster in paragraph
+    pub start: usize,
+    /// Byte index AFTER last cluster in paragraph (or sentinel)
     pub end: usize,
 }
 
@@ -571,6 +583,178 @@ pub fn line_drag_update(
         // Backward drag (upwards)
         selection.anchor = initial_lb.end;
         selection.head = drag_lb.start;
+    }
+
+    selection
+}
+
+// ============================================================================
+// Paragraph Selection Functions (Stage 6)
+// ============================================================================
+
+/// Check if a line is empty (paragraph separator).
+///
+/// An empty line has its first boundary's byte_start == byte_end.
+fn is_empty_line(boundaries: &[ClusterBoundary], line_index: usize) -> bool {
+    // Find first boundary on this line
+    for b in boundaries {
+        if b.line_index == line_index {
+            // Empty line = boundary where byte_start == byte_end
+            return b.byte_start == b.byte_end;
+        }
+    }
+    // No boundaries on this line - treat as empty
+    true
+}
+
+/// Find the paragraph boundary for a given click position.
+///
+/// A paragraph is a maximal run of consecutive non-empty lines.
+/// Empty lines (byte_start == byte_end) act as paragraph separators.
+///
+/// # Arguments
+/// - `boundaries`: legal cluster boundaries
+/// - `click_pos`: the byte position where the click occurred
+///
+/// # Returns
+/// A ParagraphBoundary covering the entire paragraph.
+pub fn find_paragraph_boundary(
+    boundaries: &[ClusterBoundary],
+    click_pos: usize,
+) -> ParagraphBoundary {
+    if boundaries.is_empty() {
+        return ParagraphBoundary { start: 0, end: 0 };
+    }
+
+    // Find the index of the click position
+    let click_idx = boundaries
+        .iter()
+        .position(|b| b.byte_start == click_pos)
+        .unwrap_or(0);
+
+    let click_line = boundaries[click_idx].line_index;
+
+    // Find max line index
+    let max_line = boundaries.last().map(|b| b.line_index).unwrap_or(0);
+
+    // Scan upward to find paragraph start
+    let mut para_start_line = click_line;
+    if click_line > 0 {
+        for li in (0..click_line).rev() {
+            if is_empty_line(boundaries, li) {
+                // Found empty line - paragraph starts after it
+                break;
+            }
+            para_start_line = li;
+        }
+    }
+
+    // Scan downward to find paragraph end
+    let mut para_end_line = click_line;
+    for li in (click_line + 1)..=max_line {
+        if is_empty_line(boundaries, li) {
+            // Found empty line - paragraph ends before it
+            break;
+        }
+        para_end_line = li;
+    }
+
+    // Get byte boundaries
+    let start_lb = find_line_boundary(boundaries, para_start_line);
+    let end_lb = find_line_boundary(boundaries, para_end_line);
+
+    ParagraphBoundary {
+        start: start_lb.start,
+        end: end_lb.end,
+    }
+}
+
+/// Handle quadruple-click to select an entire paragraph.
+///
+/// # Arguments
+/// - `boundaries`: legal cluster boundaries
+/// - `click_pos`: the byte position where the quadruple-click occurred
+///
+/// # Returns
+/// A tuple of (Selection, TextCursor) covering the entire paragraph.
+pub fn quadruple_click_selection(
+    boundaries: &[ClusterBoundary],
+    click_pos: usize,
+) -> (Selection, TextCursor) {
+    if boundaries.is_empty() {
+        return (Selection::at(0), TextCursor::at(0));
+    }
+
+    let pb = find_paragraph_boundary(boundaries, click_pos);
+
+    let mut selection = Selection::new();
+    selection.anchor = pb.start;
+    selection.head = pb.end;
+
+    let mut cursor = TextCursor::new();
+    cursor.collapse_to(pb.end);
+
+    (selection, cursor)
+}
+
+/// Get the paragraph index for a given line index.
+///
+/// Counts paragraphs by counting empty lines before this line.
+fn get_paragraph_index(boundaries: &[ClusterBoundary], line_index: usize) -> usize {
+    let mut para_idx = 0;
+    for li in 0..line_index {
+        if is_empty_line(boundaries, li) {
+            para_idx += 1;
+        }
+    }
+    para_idx
+}
+
+/// Update selection during quadruple-click + drag (paragraph-drag mode).
+///
+/// Expands selection by whole paragraphs based on drag direction.
+///
+/// # Arguments
+/// - `initial_pb`: the ParagraphBoundary of the initially quadruple-clicked paragraph
+/// - `initial_par_index`: the paragraph index where quadruple-click occurred
+/// - `current_pos`: the current drag position (byte offset)
+/// - `boundaries`: legal cluster boundaries
+///
+/// # Returns
+/// A Selection covering from initial paragraph to current paragraph, by whole paragraphs.
+pub fn paragraph_drag_update(
+    initial_pb: ParagraphBoundary,
+    initial_par_index: usize,
+    current_pos: usize,
+    boundaries: &[ClusterBoundary],
+) -> Selection {
+    if boundaries.is_empty() {
+        return Selection::at(0);
+    }
+
+    // Find the line index at current_pos
+    let current_idx = boundaries
+        .iter()
+        .position(|b| b.byte_start == current_pos)
+        .unwrap_or(0);
+
+    let current_idx = current_idx.min(boundaries.len() - 1);
+    let drag_line_index = boundaries[current_idx].line_index;
+
+    // Get paragraph boundary and index for drag position
+    let drag_pb = find_paragraph_boundary(boundaries, current_pos);
+    let drag_par_index = get_paragraph_index(boundaries, drag_line_index);
+
+    let mut selection = Selection::new();
+
+    if drag_par_index >= initial_par_index {
+        // Forward drag (downwards or same paragraph)
+        selection.anchor = initial_pb.start;
+        selection.head = drag_pb.end;
+    } else {
+        // Backward drag (upwards)
+        selection.anchor = initial_pb.end;
+        selection.head = drag_pb.start;
     }
 
     selection
