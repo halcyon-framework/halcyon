@@ -296,7 +296,7 @@ impl TextField {
     fn char_index_from_x(
         &self,
         click_x: f32,
-        text_viewport: RectF,
+        padding_x: f32,
         font_size: f32,
         text_engine: &mut dyn TextEngine,
     ) -> usize {
@@ -304,10 +304,10 @@ impl TextField {
             return 0;
         }
 
-        // Convert click X to text-relative X (accounting for scroll and viewport offset)
-        let text_start_x = text_viewport.x;
+        // Convert click X to text-relative X (accounting for scroll and padding)
+        // click_x is widget-local, text starts at padding_x from widget left
         let scroll_offset = self.text_offset_x.get();
-        let text_relative_x = click_x - text_start_x + scroll_offset;
+        let text_relative_x = click_x - padding_x + scroll_offset;
 
         if text_relative_x <= 0.0 {
             return 0;
@@ -419,7 +419,7 @@ impl Widget for TextField {
 
         // Stage-6: Process pending click-to-position (deferred from event handler)
         if let Some(click_x) = self.pending_click_x.get() {
-            let new_idx = self.char_index_from_x(click_x, text_viewport, font_size, cx.text_engine);
+            let new_idx = self.char_index_from_x(click_x, padding_x, font_size, cx.text_engine);
             self.caret_index.set(new_idx);
             self.pending_click_x.set(None);
         }
