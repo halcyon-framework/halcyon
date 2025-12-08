@@ -161,7 +161,7 @@ impl Default for TypographySpec {
         Self {
             font_size: 14.0,
             line_height: 20.0,
-            baseline_offset: 0.0,
+            baseline_offset: 1.0,
             placeholder_opacity: 0.45,
             caret_thickness: 2.0,
         }

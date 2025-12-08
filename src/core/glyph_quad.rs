@@ -192,6 +192,23 @@ pub fn build_quad_from_glyph(
     // Baseline in physical pixels (origin already snapped by renderer)
     let baseline_phys = params.origin_phys_y + params.metrics.ascent * scale;
 
+    // DEBUG: Glyph quad coordinate audit (first glyph only to reduce spam)
+    static DEBUG_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !DEBUG_ONCE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        println!("=== GLYPH_QUAD DEBUG (first glyph) ===");
+        println!(
+            "origin_phys_y   = {:.2} (from scene node position.y * scale)",
+            params.origin_phys_y
+        );
+        println!("metrics.ascent  = {:.2}", params.metrics.ascent);
+        println!("scale_factor    = {:.2}", scale);
+        println!(
+            "baseline_phys   = {:.2} (origin_phys_y + ascent * scale)",
+            baseline_phys
+        );
+        println!(">>> RENDERER ADDS ASCENT TO Y <<<");
+    }
+
     // Glyph origin in physical pixels (pen position included in glyph.x/y)
     let gx_phys = params.origin_phys_x + glyph.x * scale;
     let gy_phys = baseline_phys + glyph.y * scale;

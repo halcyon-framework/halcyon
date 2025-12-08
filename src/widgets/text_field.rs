@@ -106,16 +106,16 @@ impl Widget for TextField {
     ) -> LayoutResult {
         let geom = cx.theme.geometry.text_field;
         let font_size = cx.theme.typography.font_size;
+        let line_height = cx.theme.typography.line_height;
         let padding_y = geom.padding_y;
 
-        // Stage-4F: Use shaped run metrics (not font_metrics) for accurate baseline
-        // "Mg" provides stable ascent (M) and descent (g) across fonts
-        let run = cx.text_engine.shape("Mg", font_size);
-        self.ascent = run.ascent;
-        self.descent = run.descent;
+        // Store font metrics for caret positioning (not for layout geometry)
+        let metrics = cx.text_engine.font_metrics(font_size);
+        self.ascent = metrics.ascent;
+        self.descent = metrics.descent;
 
-        // Height = padding * 2 + ascent + descent
-        let height = padding_y * 2.0 + self.ascent + self.descent;
+        // Height = padding * 2 + line_height (line_height defines UI geometry)
+        let height = padding_y * 2.0 + line_height;
 
         let width = constraints.max_width;
         LayoutResult::fit(Size::new(width, height))
@@ -160,6 +160,32 @@ impl Widget for TextField {
         let text_x = rect.x + padding_x;
         let baseline_y = rect.y + padding_y + baseline_offset;
 
+        // DEBUG: Vertical coordinate audit
+        let caret_top_dbg = baseline_y - ascent;
+        let caret_height_dbg = ascent + descent;
+        println!("=== TEXTFIELD PAINT DEBUG ===");
+        println!("rect.y          = {:.2}", rect.y);
+        println!("padding_y       = {:.2}", padding_y);
+        println!("baseline_offset = {:.2}", baseline_offset);
+        println!(
+            "baseline_y      = {:.2} (rect.y + padding_y + baseline_offset)",
+            baseline_y
+        );
+        println!("ascent          = {:.2}", ascent);
+        println!("descent         = {:.2}", descent);
+        println!(
+            "caret_top       = {:.2} (baseline_y - ascent)",
+            caret_top_dbg
+        );
+        println!(
+            "caret_height    = {:.2} (ascent + descent)",
+            caret_height_dbg
+        );
+        println!(
+            "text_draw_y     = {:.2} (passed to TextEngine::draw)",
+            baseline_y
+        );
+
         // Stage-4E: Draw text or placeholder at baseline
         let caret_x = if !self.text.is_empty() {
             let run = cx.text_engine.shape(&self.text, font_size);
@@ -178,10 +204,14 @@ impl Widget for TextField {
         };
         self.caret_pos.set(caret_x);
 
-        // Stage-4E: Caret aligned to glyph box
+        // Caret aligned with text top (TextEngine::draw expects top Y)
         if self.focused && self.caret_visible.get() {
-            let caret_top = baseline_y - ascent;
+            let caret_top = baseline_y; // was: baseline_y - ascent
             let caret_height = ascent + descent;
+            // DEBUG: Caret coordinate audit
+            println!("=== CARET push_rect DEBUG ===");
+            println!("caret_top       = {:.2} (baseline_y)", caret_top);
+            println!("caret_height    = {:.2} (ascent + descent)", caret_height);
             cx.scene.push_rect(
                 RectF::new(
                     self.caret_pos.get(),
