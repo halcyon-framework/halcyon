@@ -1,7 +1,7 @@
-// RFC-HAL-101: TextField Widget Stage-4
-// Caret rendering with proper frame timing (no Instant in PaintContext)
+// RFC-HAL-101: TextField Widget Stage-5
+// Real text editing with logical caret index
 
-use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
+use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -9,12 +9,12 @@ use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
 use std::cell::Cell;
 
-/// Stage-4 TextField widget.
+/// Stage-5 TextField widget.
 ///
 /// Displays text or placeholder with themed styling.
 /// Proper hit-testing, focus/blur lifecycle, hover lifecycle.
 /// Visible caret with blinking driven by frame_time_ms.
-/// No selection or editing in this stage.
+/// Real text editing with logical caret index.
 pub struct TextField {
     id: WidgetInternalId,
     text: String,
@@ -28,6 +28,8 @@ pub struct TextField {
     // Stage-4C: Font metrics computed once in layout(), used in paint()
     ascent: f32,
     descent: f32,
+    // Stage-5: Logical caret index (byte offset into text)
+    caret_index: usize,
 }
 
 impl TextField {
@@ -44,6 +46,8 @@ impl TextField {
             // Stage-4C: Will be set by layout()
             ascent: 0.0,
             descent: 0.0,
+            // Stage-5: Caret starts at beginning
+            caret_index: 0,
         }
     }
 
@@ -82,6 +86,100 @@ impl TextField {
 
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.text = text.into();
+        self.caret_index = self.caret_index.min(self.text.len());
+    }
+
+    // =========================================================================
+    // Stage-5: Text editing helpers
+    // =========================================================================
+
+    /// Reset caret blink to visible (call after any caret movement or text edit)
+    fn reset_caret_blink(&self, cx: &EventContext) {
+        self.caret_visible.set(true);
+        self.last_blink_ms.set(cx.frame_time_ms());
+    }
+
+    /// Insert text at caret position
+    fn insert_text_at_caret(&mut self, s: &str) {
+        let mut buf = String::new();
+        buf.push_str(&self.text[..self.caret_index]);
+        buf.push_str(s);
+        buf.push_str(&self.text[self.caret_index..]);
+        self.text = buf;
+        self.caret_index += s.len();
+    }
+
+    /// Delete character before caret (Backspace)
+    fn delete_backspace(&mut self) {
+        if self.caret_index == 0 {
+            return;
+        }
+        // Find previous char boundary
+        let mut prev = 0;
+        for (byte_idx, _) in self.text.char_indices() {
+            if byte_idx >= self.caret_index {
+                break;
+            }
+            prev = byte_idx;
+        }
+        self.text.drain(prev..self.caret_index);
+        self.caret_index = prev;
+    }
+
+    /// Delete character at caret (Delete key)
+    fn delete_forward(&mut self) {
+        if self.caret_index >= self.text.len() {
+            return;
+        }
+        // Find next char boundary
+        let mut next = self.text.len();
+        for (byte_idx, _) in self.text.char_indices() {
+            if byte_idx > self.caret_index {
+                next = byte_idx;
+                break;
+            }
+        }
+        self.text.drain(self.caret_index..next);
+    }
+
+    /// Move caret left by one character
+    fn move_caret_left(&mut self) {
+        if self.caret_index == 0 {
+            return;
+        }
+        let mut prev = 0;
+        for (byte_idx, _) in self.text.char_indices() {
+            if byte_idx >= self.caret_index {
+                break;
+            }
+            prev = byte_idx;
+        }
+        self.caret_index = prev;
+    }
+
+    /// Move caret right by one character
+    fn move_caret_right(&mut self) {
+        if self.caret_index >= self.text.len() {
+            return;
+        }
+        let mut found = self.text.len();
+        for (byte_idx, _) in self.text.char_indices() {
+            if byte_idx > self.caret_index {
+                found = byte_idx;
+                break;
+            }
+        }
+        self.caret_index = found;
+    }
+
+    /// Move caret to beginning of text
+    fn move_caret_home(&mut self) {
+        self.caret_index = 0;
+    }
+
+    /// Move caret to end of text
+    fn move_caret_end(&mut self) {
+        self.caret_index = self.text.len();
     }
 }
 
@@ -186,12 +284,24 @@ impl Widget for TextField {
             baseline_y
         );
 
-        // Stage-4E: Draw text or placeholder at baseline
+        // Stage-5: Draw text or placeholder, compute caret X from caret_index
         let caret_x = if !self.text.is_empty() {
             let run = cx.text_engine.shape(&self.text, font_size);
             cx.text_engine
                 .draw(&run, text_x, baseline_y, t.colors.text, cx.scene);
-            text_x + run.width
+
+            // Stage-5: Compute caret X position from caret_index
+            // Shape text up to caret_index to get width
+            if self.caret_index == 0 {
+                text_x
+            } else if self.caret_index >= self.text.len() {
+                text_x + run.width
+            } else {
+                // Shape substring to get width at caret position
+                let prefix = &self.text[..self.caret_index];
+                let prefix_run = cx.text_engine.shape(prefix, font_size);
+                text_x + prefix_run.width
+            }
         } else if !self.placeholder.is_empty() {
             let run = cx.text_engine.shape(&self.placeholder, font_size);
             let mut color = t.colors.placeholder;
@@ -245,11 +355,58 @@ impl Widget for TextField {
                     // Request focus through proper channel
                     cx.request_focus();
                     self.focused = true;
+                    // Stage-5: Move caret to end on click (TODO: click-to-position later)
+                    self.move_caret_end();
+                    self.reset_caret_blink(cx);
                     true
                 }
                 // PointerUp, PointerMove handled by hover lifecycle
                 _ => false,
             },
+            // Stage-5: Keyboard event handling
+            Event::Key(KeyEvent {
+                key_code,
+                is_down: true,
+                ..
+            }) if self.focused => {
+                let handled = match key_code {
+                    KeyCode::Left => {
+                        self.move_caret_left();
+                        true
+                    }
+                    KeyCode::Right => {
+                        self.move_caret_right();
+                        true
+                    }
+                    KeyCode::Home => {
+                        self.move_caret_home();
+                        true
+                    }
+                    KeyCode::End => {
+                        self.move_caret_end();
+                        true
+                    }
+                    KeyCode::Backspace => {
+                        self.delete_backspace();
+                        true
+                    }
+                    KeyCode::Delete => {
+                        self.delete_forward();
+                        true
+                    }
+                    _ => false,
+                };
+                if handled {
+                    self.reset_caret_blink(cx);
+                }
+                handled
+            }
+            // Stage-5: Text input handling
+            Event::Text(text_event) if self.focused => {
+                self.insert_text_at_caret(&text_event.text);
+                self.reset_caret_blink(cx);
+                true
+            }
             _ => false,
         }
     }

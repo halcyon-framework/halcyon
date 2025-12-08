@@ -182,59 +182,66 @@ pub fn convert_window_event(
 
         // Keyboard events -> HalcyonEvent::RawInput
         WinitWindowEvent::KeyboardInput { event, .. } => {
-            let key_code = match event.physical_key {
-                PhysicalKey::Code(WinitKeyCode::Enter) => HalcyonKeyCode::Enter,
-                PhysicalKey::Code(WinitKeyCode::Tab) => HalcyonKeyCode::Tab,
-                PhysicalKey::Code(WinitKeyCode::Backspace) => HalcyonKeyCode::Backspace,
-                PhysicalKey::Code(WinitKeyCode::Delete) => HalcyonKeyCode::Delete,
-                PhysicalKey::Code(WinitKeyCode::ArrowLeft) => HalcyonKeyCode::Left,
-                PhysicalKey::Code(WinitKeyCode::ArrowRight) => HalcyonKeyCode::Right,
-                PhysicalKey::Code(WinitKeyCode::ArrowUp) => HalcyonKeyCode::Up,
-                PhysicalKey::Code(WinitKeyCode::ArrowDown) => HalcyonKeyCode::Down,
-                PhysicalKey::Code(WinitKeyCode::Home) => HalcyonKeyCode::Home,
-                PhysicalKey::Code(WinitKeyCode::End) => HalcyonKeyCode::End,
-                PhysicalKey::Code(WinitKeyCode::PageUp) => HalcyonKeyCode::PageUp,
-                PhysicalKey::Code(WinitKeyCode::PageDown) => HalcyonKeyCode::PageDown,
-                PhysicalKey::Code(WinitKeyCode::Escape) => HalcyonKeyCode::Escape,
-                PhysicalKey::Code(WinitKeyCode::Space) => HalcyonKeyCode::Space,
-                PhysicalKey::Code(WinitKeyCode::F1) => HalcyonKeyCode::F1,
-                PhysicalKey::Code(WinitKeyCode::F2) => HalcyonKeyCode::F2,
-                PhysicalKey::Code(WinitKeyCode::F3) => HalcyonKeyCode::F3,
-                PhysicalKey::Code(WinitKeyCode::F4) => HalcyonKeyCode::F4,
-                PhysicalKey::Code(WinitKeyCode::F5) => HalcyonKeyCode::F5,
-                PhysicalKey::Code(WinitKeyCode::F6) => HalcyonKeyCode::F6,
-                PhysicalKey::Code(WinitKeyCode::F7) => HalcyonKeyCode::F7,
-                PhysicalKey::Code(WinitKeyCode::F8) => HalcyonKeyCode::F8,
-                PhysicalKey::Code(WinitKeyCode::F9) => HalcyonKeyCode::F9,
-                PhysicalKey::Code(WinitKeyCode::F10) => HalcyonKeyCode::F10,
-                PhysicalKey::Code(WinitKeyCode::F11) => HalcyonKeyCode::F11,
-                PhysicalKey::Code(WinitKeyCode::F12) => HalcyonKeyCode::F12,
-                _ => {
-                    // Try to get text input
-                    if let Some(text) = &event.text {
-                        if let Some(first_char) = text.chars().next() {
-                            HalcyonKeyCode::Character(first_char)
-                        } else {
-                            return None;
-                        }
-                    } else {
-                        return None;
+            // Check for control keys first
+            let control_key = match event.physical_key {
+                PhysicalKey::Code(WinitKeyCode::Enter) => Some(HalcyonKeyCode::Enter),
+                PhysicalKey::Code(WinitKeyCode::Tab) => Some(HalcyonKeyCode::Tab),
+                PhysicalKey::Code(WinitKeyCode::Backspace) => Some(HalcyonKeyCode::Backspace),
+                PhysicalKey::Code(WinitKeyCode::Delete) => Some(HalcyonKeyCode::Delete),
+                PhysicalKey::Code(WinitKeyCode::ArrowLeft) => Some(HalcyonKeyCode::Left),
+                PhysicalKey::Code(WinitKeyCode::ArrowRight) => Some(HalcyonKeyCode::Right),
+                PhysicalKey::Code(WinitKeyCode::ArrowUp) => Some(HalcyonKeyCode::Up),
+                PhysicalKey::Code(WinitKeyCode::ArrowDown) => Some(HalcyonKeyCode::Down),
+                PhysicalKey::Code(WinitKeyCode::Home) => Some(HalcyonKeyCode::Home),
+                PhysicalKey::Code(WinitKeyCode::End) => Some(HalcyonKeyCode::End),
+                PhysicalKey::Code(WinitKeyCode::PageUp) => Some(HalcyonKeyCode::PageUp),
+                PhysicalKey::Code(WinitKeyCode::PageDown) => Some(HalcyonKeyCode::PageDown),
+                PhysicalKey::Code(WinitKeyCode::Escape) => Some(HalcyonKeyCode::Escape),
+                PhysicalKey::Code(WinitKeyCode::Space) => Some(HalcyonKeyCode::Space),
+                PhysicalKey::Code(WinitKeyCode::F1) => Some(HalcyonKeyCode::F1),
+                PhysicalKey::Code(WinitKeyCode::F2) => Some(HalcyonKeyCode::F2),
+                PhysicalKey::Code(WinitKeyCode::F3) => Some(HalcyonKeyCode::F3),
+                PhysicalKey::Code(WinitKeyCode::F4) => Some(HalcyonKeyCode::F4),
+                PhysicalKey::Code(WinitKeyCode::F5) => Some(HalcyonKeyCode::F5),
+                PhysicalKey::Code(WinitKeyCode::F6) => Some(HalcyonKeyCode::F6),
+                PhysicalKey::Code(WinitKeyCode::F7) => Some(HalcyonKeyCode::F7),
+                PhysicalKey::Code(WinitKeyCode::F8) => Some(HalcyonKeyCode::F8),
+                PhysicalKey::Code(WinitKeyCode::F9) => Some(HalcyonKeyCode::F9),
+                PhysicalKey::Code(WinitKeyCode::F10) => Some(HalcyonKeyCode::F10),
+                PhysicalKey::Code(WinitKeyCode::F11) => Some(HalcyonKeyCode::F11),
+                PhysicalKey::Code(WinitKeyCode::F12) => Some(HalcyonKeyCode::F12),
+                _ => None,
+            };
+
+            // If it's a control key, send Key event
+            if let Some(key_code) = control_key {
+                let key_state = match event.state {
+                    ElementState::Pressed => KeyState::Down,
+                    ElementState::Released => KeyState::Up,
+                };
+                return Some(HalcyonEvent::RawInput(RawInputEvent::Key {
+                    time,
+                    key_code,
+                    state: key_state,
+                    repeat: event.repeat,
+                    modifiers: current_modifiers,
+                }));
+            }
+
+            // For text input: generate TextInput event on key press
+            if event.state == ElementState::Pressed {
+                if let Some(text) = &event.text {
+                    if !text.is_empty() {
+                        return Some(HalcyonEvent::RawInput(RawInputEvent::TextInput {
+                            time,
+                            text: text.to_string(),
+                            modifiers: current_modifiers,
+                        }));
                     }
                 }
-            };
+            }
 
-            let key_state = match event.state {
-                ElementState::Pressed => KeyState::Down,
-                ElementState::Released => KeyState::Up,
-            };
-
-            Some(HalcyonEvent::RawInput(RawInputEvent::Key {
-                time,
-                key_code,
-                state: key_state,
-                repeat: event.repeat,
-                modifiers: current_modifiers,
-            }))
+            None
         }
 
         WinitWindowEvent::Focused(focused) => {
