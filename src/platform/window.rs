@@ -197,7 +197,7 @@ pub fn convert_window_event(
                 PhysicalKey::Code(WinitKeyCode::PageUp) => Some(HalcyonKeyCode::PageUp),
                 PhysicalKey::Code(WinitKeyCode::PageDown) => Some(HalcyonKeyCode::PageDown),
                 PhysicalKey::Code(WinitKeyCode::Escape) => Some(HalcyonKeyCode::Escape),
-                PhysicalKey::Code(WinitKeyCode::Space) => Some(HalcyonKeyCode::Space),
+                // Space is NOT a control key - let it flow through TextInput path
                 PhysicalKey::Code(WinitKeyCode::F1) => Some(HalcyonKeyCode::F1),
                 PhysicalKey::Code(WinitKeyCode::F2) => Some(HalcyonKeyCode::F2),
                 PhysicalKey::Code(WinitKeyCode::F3) => Some(HalcyonKeyCode::F3),
