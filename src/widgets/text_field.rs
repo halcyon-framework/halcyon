@@ -313,33 +313,17 @@ impl TextField {
             return 0;
         }
 
-        // Find closest character boundary
-        let mut best_index = 0;
-        let mut prev_mid = 0.0;
-
+        // Find character boundary using raw prefix widths (no midpoint averaging)
         for (byte_idx, _) in self.text.char_indices() {
             let prefix = &self.text[..byte_idx];
-            let prefix_run = text_engine.shape(prefix, font_size);
-            let char_x = prefix_run.width;
+            let run = text_engine.shape(prefix, font_size);
 
-            // Midpoint between previous char and this char
-            let mid = (prev_mid + char_x) / 2.0;
-            if text_relative_x < mid {
-                return best_index;
+            if run.width >= text_relative_x {
+                return byte_idx;
             }
-
-            prev_mid = char_x;
-            best_index = byte_idx;
         }
 
-        // Check if click is past the last character
-        let full_run = text_engine.shape(&self.text, font_size);
-        let last_mid = (prev_mid + full_run.width) / 2.0;
-        if text_relative_x >= last_mid {
-            return self.text.len();
-        }
-
-        best_index
+        self.text.len()
     }
 }
 
