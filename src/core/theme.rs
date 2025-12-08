@@ -65,6 +65,7 @@ impl GeometrySpec {
     /// Factory method: create geometry spec for a given density mode
     pub fn for_density(d: DensityMode) -> Self {
         match d {
+            // Stage-4C: padding_y tuned for vertical alignment
             DensityMode::Compact => Self {
                 text_field: TextFieldGeometry {
                     height: 22.0,
@@ -160,7 +161,8 @@ impl Default for TypographySpec {
         Self {
             font_size: 14.0,
             line_height: 20.0,
-            baseline_offset: 4.0,
+            // Stage-4C: Tuned for correct vertical alignment
+            baseline_offset: 0.0,
             placeholder_opacity: 0.45,
             caret_thickness: 2.0,
         }

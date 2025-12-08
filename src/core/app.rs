@@ -221,18 +221,21 @@ pub struct EngineFrameContext {
 /// Returns the completed SceneGraph ready for rendering on another thread.
 ///
 /// Note: Input processing must be done BEFORE calling this function.
+///
+/// RFC-HAL-101 Stage-4C: Added frame_time_ms for caret blinking.
 pub fn build_scene(
     widget_tree: &mut WidgetTree,
     root: NodeId,
     constraints: Constraints,
     theme: &Theme,
     text_engine: &mut dyn TextEngine,
+    frame_time_ms: u64,
 ) -> SceneGraph {
     // 1. Layout
     layout_tree(widget_tree, root, constraints, theme, text_engine);
 
     // 2. Build scene
-    let scene = paint_tree(widget_tree, root, theme, text_engine);
+    let scene = paint_tree(widget_tree, root, theme, text_engine, frame_time_ms);
 
     // RFC-HAL-086 Stage 8: Extract overlay hit regions from scene for hit-testing
     widget_tree.set_overlay_hit_regions_from_scene(&scene);
@@ -263,9 +266,10 @@ pub fn run_single_frame(
     renderer: &mut WgpuRenderer,
 ) {
     // Build scene (layout + paint)
+    // Note: frame_time_ms = 0 since this is a single-frame render without ticker
     let scene = {
         let text_engine = renderer.text_engine_mut();
-        build_scene(widget_tree, root, constraints, theme, text_engine)
+        build_scene(widget_tree, root, constraints, theme, text_engine, 0)
     };
 
     // Render
@@ -461,14 +465,17 @@ pub fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId, pare
 ///
 /// RFC-HAL-024 Stage 7: Uses `absolute_paint_rect` as canonical geometry.
 /// Caller MUST have called `compute_absolute_paint_rects()` after layout.
+///
+/// RFC-HAL-101 Stage-4C: Added frame_time_ms for caret blinking.
 pub fn paint_tree(
     tree: &WidgetTree,
     root: NodeId,
     theme: &Theme,
     text_engine: &mut dyn TextEngine,
+    frame_time_ms: u64,
 ) -> SceneGraph {
     let mut scene_builder = SceneBuilder::new();
-    let mut cx = PaintContext::new(tree, &mut scene_builder, theme, text_engine);
+    let mut cx = PaintContext::new(tree, &mut scene_builder, theme, text_engine, frame_time_ms);
 
     // RFC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
     // RFC-HAL-035: Start with ancestor_dirty=false; root determines its own dirtiness
@@ -773,6 +780,12 @@ pub fn run_ui_loop<F>(
             ticker.notify_reason(FrameReason::Animation);
         }
 
+        // RFC-HAL-101 Stage-4C: Signal animation if any widget needs continuous frames
+        // (e.g., TextField caret blinking while focused)
+        if widget_tree.any_widget_needs_animation() {
+            ticker.notify_reason(FrameReason::Animation);
+        }
+
         // 5. Process input fusion (momentum, flush coalesced events)
         input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
 
@@ -823,12 +836,15 @@ pub fn run_ui_loop<F>(
 
         // 10. Build scene
         // Note: active_root already computed for Tab navigation at step 6
+        // RFC-HAL-101 Stage-4C: Pass frame_time_ms for caret blinking
+        let frame_time_ms = ticker.frame_time_ms(frame_time.now);
         let scene = build_scene(
             &mut widget_tree,
             active_root,
             constraints,
             &theme,
             text_engine.as_mut(),
+            frame_time_ms,
         );
 
         // 11. Create and publish SceneFrame to swapchain (RFC-HAL-045)

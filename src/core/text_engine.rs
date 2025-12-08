@@ -49,6 +49,14 @@ pub trait TextEngine {
     /// Returns ascent, descent, and line_height in logical pixels
     fn metrics(&mut self, text: &str, font_size: f32) -> TextMetrics;
 
+    /// Get font-global metrics independent of text content.
+    /// Returns consistent ascent/descent/line_height for any font size.
+    /// Use this for layout calculations where metrics must not vary with text content.
+    fn font_metrics(&mut self, font_size: f32) -> TextMetrics {
+        // Default implementation delegates to metrics with empty string
+        self.metrics("", font_size)
+    }
+
     /// Shape text into positioned glyphs
     /// Performs full layout, BiDi, shaping, etc.
     fn shape(&mut self, text: &str, font_size: f32) -> GlyphRun;

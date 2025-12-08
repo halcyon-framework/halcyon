@@ -193,6 +193,8 @@ pub struct PaintContext<'a> {
     pub scene: &'a mut SceneBuilder,
     pub theme: &'a Theme,
     pub text_engine: &'a mut dyn TextEngine,
+    /// RFC-HAL-101 Stage-4C: Frame time in milliseconds for caret blinking
+    frame_time_ms: u64,
 }
 
 impl<'a> PaintContext<'a> {
@@ -201,13 +203,20 @@ impl<'a> PaintContext<'a> {
         scene: &'a mut SceneBuilder,
         theme: &'a Theme,
         text_engine: &'a mut dyn TextEngine,
+        frame_time_ms: u64,
     ) -> Self {
         Self {
             tree,
             scene,
             theme,
             text_engine,
+            frame_time_ms,
         }
+    }
+
+    /// RFC-HAL-101 Stage-4C: Get frame time in milliseconds for animations.
+    pub fn frame_time_ms(&self) -> u64 {
+        self.frame_time_ms
     }
 }
 
@@ -501,6 +510,21 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     ///
     /// Default: false (most widgets are not focusable)
     fn focusable(&self) -> bool {
+        false
+    }
+
+    /// RFC-HAL-101 Stage-4C: Whether this widget needs continuous animation frames.
+    ///
+    /// Widgets that return true will cause the engine to continue running
+    /// at full frame rate (via FrameReason::Animation) instead of throttling.
+    ///
+    /// Use cases:
+    /// - TextField: caret blinking while focused
+    /// - Animations: smooth transitions
+    /// - Live data: real-time updates
+    ///
+    /// Default: false (widget does not need animation)
+    fn needs_animation(&self) -> bool {
         false
     }
 

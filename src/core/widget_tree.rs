@@ -1446,6 +1446,20 @@ impl WidgetTree {
         false
     }
 
+    /// RFC-HAL-101 Stage-4C: Check if any widget needs continuous animation frames.
+    /// Returns true if any widget's needs_animation() returns true.
+    /// Used for caret blinking in focused TextFields.
+    pub fn any_widget_needs_animation(&self) -> bool {
+        for idx in 0..self.nodes.len() {
+            if let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) {
+                if node.widget.needs_animation() {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     // ========================================================================
     // RFC-HAL-088 Stage 2: Viewport Propagation
     // ========================================================================

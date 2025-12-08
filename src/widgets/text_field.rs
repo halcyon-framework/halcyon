@@ -25,6 +25,9 @@ pub struct TextField {
     caret_visible: Cell<bool>,
     last_blink_ms: Cell<u64>,
     caret_pos: Cell<f32>,
+    // Stage-4C: Font metrics computed once in layout(), used in paint()
+    ascent: f32,
+    descent: f32,
 }
 
 impl TextField {
@@ -38,16 +41,24 @@ impl TextField {
             caret_visible: Cell::new(false),
             last_blink_ms: Cell::new(0),
             caret_pos: Cell::new(0.0),
+            // Stage-4C: Will be set by layout()
+            ascent: 0.0,
+            descent: 0.0,
         }
     }
 
     /// RFC-HAL-101 Stage-4: Update caret blink state using frame time.
     /// Called from event handlers that have access to EventContext.
     fn update_caret_blink(&self, cx: &EventContext, blink_interval_ms: u64) {
+        self.update_caret_blink_from_frame_time(cx.frame_time_ms(), blink_interval_ms);
+    }
+
+    /// RFC-HAL-101 Stage-4C: Update caret blink from raw frame time.
+    /// Can be called from paint() using PaintContext::frame_time_ms().
+    fn update_caret_blink_from_frame_time(&self, now_ms: u64, blink_interval_ms: u64) {
         if !self.focused {
             return;
         }
-        let now_ms = cx.frame_time_ms();
         let last_ms = self.last_blink_ms.get();
         if now_ms.saturating_sub(last_ms) >= blink_interval_ms {
             self.caret_visible.set(!self.caret_visible.get());
@@ -94,12 +105,26 @@ impl Widget for TextField {
         _children: &[NodeId],
     ) -> LayoutResult {
         let geom = cx.theme.geometry.text_field;
-        let height = geom.height;
+        let font_size = cx.theme.typography.font_size;
+        let padding_y = geom.padding_y;
+
+        // Stage-4C: Use font_metrics() for consistent font-global metrics
+        // Computed ONCE here, stored in self, used by paint()
+        let metrics = cx.text_engine.font_metrics(font_size);
+        self.ascent = metrics.ascent;
+        self.descent = metrics.descent;
+
+        // Height = padding * 2 + ascent + descent
+        let height = padding_y * 2.0 + self.ascent + self.descent;
+
         let width = constraints.max_width;
         LayoutResult::fit(Size::new(width, height))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // RFC-HAL-101 Stage-4C: Update caret blink on every frame
+        self.update_caret_blink_from_frame_time(cx.frame_time_ms(), 530);
+
         let t = cx.theme;
         let geom = t.geometry.text_field;
 
@@ -123,32 +148,36 @@ impl Widget for TextField {
         cx.scene
             .push_rounded_rect(inset_rect, bg_color, (geom.radius - 1.0).max(0.0), 1);
 
-        // Stage-4: Correct baseline computation
+        // Stage-4C: Use stored ascent/descent from layout() - no recomputation
         let padding_x = geom.padding_x;
         let padding_y = geom.padding_y;
         let baseline_offset = t.typography.baseline_offset;
         let font_size = t.typography.font_size;
-        let line_height = t.typography.line_height;
 
         let text_x = rect.x + padding_x;
-        // Baseline y = rect.y + padding_y + baseline_offset
-        let baseline_y = rect.y + padding_y + baseline_offset;
 
-        // Stage-4: Compute caret x position (at end of text, or start if empty)
+        // Stage-4C: Use stored metrics from layout()
+        let ascent = self.ascent;
+        let descent = self.descent;
+
+        // Stage-4C: Canonical baseline formula
+        // baseline_y = rect.y + padding_y + ascent + baseline_offset
+        let baseline_y = rect.y + padding_y + ascent + baseline_offset;
+
+        // Stage-4C: Compute caret x position and draw text
         let caret_x = if !self.text.is_empty() {
-            // Draw text and compute caret position at end
-            let color = t.colors.text;
+            // Shape and draw text at baseline
             let run = cx.text_engine.shape(&self.text, font_size);
-            let advance = run.width;
+            let color = t.colors.text;
             cx.text_engine
                 .draw(&run, text_x, baseline_y, color, cx.scene);
-            text_x + advance
+            text_x + run.width
         } else {
-            // Text is empty - draw placeholder if present, but caret at start position
+            // Text empty - draw placeholder at SAME baseline
             if !self.placeholder.is_empty() {
+                let run = cx.text_engine.shape(&self.placeholder, font_size);
                 let mut color = t.colors.placeholder;
                 color.a = t.typography.placeholder_opacity;
-                let run = cx.text_engine.shape(&self.placeholder, font_size);
                 cx.text_engine
                     .draw(&run, text_x, baseline_y, color, cx.scene);
             }
@@ -156,15 +185,22 @@ impl Widget for TextField {
         };
         self.caret_pos.set(caret_x);
 
-        // Stage-4: Paint caret if focused and visible (blink state updated via event handlers)
+        // Stage-4C: Caret uses SAME metrics as text
         if self.focused && self.caret_visible.get() {
             let caret_thickness = t.typography.caret_thickness;
-            // Stage-4: Caret vertical alignment - approximate ascent at 85% of line_height
-            let caret_height = line_height;
-            let caret_y = baseline_y - line_height * 0.85;
+
+            // caret_top = baseline_y - ascent (aligns to glyph box top)
+            let caret_top = baseline_y - ascent;
+            // caret_height = ascent + descent (exact glyph box height)
+            let caret_height = ascent + descent;
 
             cx.scene.push_rect(
-                RectF::new(self.caret_pos.get(), caret_y, caret_thickness, caret_height),
+                RectF::new(
+                    self.caret_pos.get(),
+                    caret_top,
+                    caret_thickness,
+                    caret_height,
+                ),
                 t.colors.caret,
                 3, // z-index after text
             );
@@ -207,6 +243,11 @@ impl Widget for TextField {
     // RFC-HAL-038: Focus system - TextField accepts keyboard focus
     fn focusable(&self) -> bool {
         true
+    }
+
+    // RFC-HAL-101 Stage-4C: Request animation frames while focused (for caret blink)
+    fn needs_animation(&self) -> bool {
+        self.focused
     }
 
     // RFC-HAL-038: Focus lifecycle - authoritative source for focus state
