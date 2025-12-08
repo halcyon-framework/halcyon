@@ -290,6 +290,8 @@ impl halcyon::core::text_engine::TextEngine for StubTextEngine {
             height,
             text: text.to_string(),
             font_size,
+            ascent: font_size * 0.8,
+            descent: font_size * 0.2,
         }
     }
 

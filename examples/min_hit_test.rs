@@ -44,7 +44,7 @@ fn main() {
     println!("\n--- PHASE 2: PAINT TRAVERSAL ---\n");
 
     // Paint traversal (logs will show absolute coordinate computation)
-    let _scene = paint_tree(&tree, root, &theme, &mut text_engine_stub);
+    let _scene = paint_tree(&tree, root, &theme, &mut text_engine_stub, 0);
     println!("Paint complete\n");
 
     println!("\n--- PHASE 3: HIT-TESTING ---\n");
@@ -184,6 +184,8 @@ impl halcyon::core::text_engine::TextEngine for StubTextEngine {
             height,
             text: text.to_string(),
             font_size,
+            ascent: font_size * 0.8,
+            descent: font_size * 0.2,
         }
     }
 

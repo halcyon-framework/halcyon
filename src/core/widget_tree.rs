@@ -2237,7 +2237,7 @@ mod tests {
         // Paint tree
         let theme = Theme::default();
         let mut text_engine = NullTextEngine;
-        let scene = crate::core::app::paint_tree(&tree, root, &theme, &mut text_engine);
+        let scene = crate::core::app::paint_tree(&tree, root, &theme, &mut text_engine, 0);
 
         // Should have at least 1 clip node for the scroll container
         let clip_count = count_clip_nodes(&scene.root);
@@ -2281,7 +2281,7 @@ mod tests {
         // Paint tree
         let theme = Theme::default();
         let mut text_engine = NullTextEngine;
-        let scene = crate::core::app::paint_tree(&tree, root, &theme, &mut text_engine);
+        let scene = crate::core::app::paint_tree(&tree, root, &theme, &mut text_engine, 0);
 
         // Should have at least 1 clip node for the overflow=Clip container
         let clip_count = count_clip_nodes(&scene.root);
@@ -2338,7 +2338,7 @@ mod tests {
         // Paint tree
         let theme = Theme::default();
         let mut text_engine = NullTextEngine;
-        let scene = crate::core::app::paint_tree(&tree, root, &theme, &mut text_engine);
+        let scene = crate::core::app::paint_tree(&tree, root, &theme, &mut text_engine, 0);
 
         // Should have at least 2 clip nodes (outer and inner scroll containers)
         let clip_count = count_clip_nodes(&scene.root);
@@ -2392,7 +2392,7 @@ mod tests {
         // Paint tree
         let theme = Theme::default();
         let mut text_engine = NullTextEngine;
-        let scene = crate::core::app::paint_tree(&tree, root, &theme, &mut text_engine);
+        let scene = crate::core::app::paint_tree(&tree, root, &theme, &mut text_engine, 0);
 
         // The condition (overflow==Clip OR layout_scroll_offset.is_some()) should
         // result in exactly 1 clip from RFC-088 logic (the OR, not AND)

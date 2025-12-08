@@ -72,7 +72,7 @@ fn main() {
 
                             let scene = {
                                 let text_engine = renderer.text_engine_mut();
-                                paint_tree(&widget_tree, root, &theme, text_engine)
+                                paint_tree(&widget_tree, root, &theme, text_engine, 0)
                             };
 
                             if let Err(e) = renderer.render(&scene) {
