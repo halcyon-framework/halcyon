@@ -71,6 +71,8 @@ pub struct FrameTime {
 /// RFC-HAL-043: Extended with frame reason, activity, and throttling.
 /// Ensures all subsystems use the same `now` and `dt`.
 pub struct EngineTicker {
+    /// RFC-HAL-101 Stage-4: Engine start time for frame_time_ms computation
+    start_time: Instant,
     last_frame_time: Instant,
     frame_index: u64,
     /// RFC-HAL-043: Pending reason for the next frame
@@ -88,6 +90,7 @@ impl EngineTicker {
     /// Note: last_render_time is initialized in the past so the first frame always renders.
     pub fn new(start: Instant) -> Self {
         Self {
+            start_time: start,
             last_frame_time: start,
             frame_index: 0,
             pending_reason: FrameReason::Forced,
@@ -95,6 +98,12 @@ impl EngineTicker {
             activity: EngineActivity::Active, // Start active, settle to idle if no work
             last_render_time: start - IDLE_FRAME_INTERVAL, // Ensure first frame renders
         }
+    }
+
+    /// RFC-HAL-101 Stage-4: Get frame time in milliseconds since engine start.
+    /// Used for caret blinking and other time-based widget state.
+    pub fn frame_time_ms(&self, now: Instant) -> u64 {
+        now.duration_since(self.start_time).as_millis() as u64
     }
 
     /// RFC-HAL-043: Notify the ticker of why the next frame should run.
@@ -459,9 +468,7 @@ pub fn paint_tree(
     text_engine: &mut dyn TextEngine,
 ) -> SceneGraph {
     let mut scene_builder = SceneBuilder::new();
-    // RFC-HAL-101 Stage-3: Pass current time for caret blinking
-    let now = std::time::Instant::now();
-    let mut cx = PaintContext::new(tree, &mut scene_builder, theme, text_engine, now);
+    let mut cx = PaintContext::new(tree, &mut scene_builder, theme, text_engine);
 
     // RFC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
     // RFC-HAL-035: Start with ancestor_dirty=false; root determines its own dirtiness
@@ -777,6 +784,9 @@ pub fn run_ui_loop<F>(
         //    4. Widget tree
         // RFC-HAL-038 Stage 2: Get active root for Tab navigation
         let active_root = app_root.active_root_node();
+
+        // RFC-HAL-101 Stage-4: Set frame time for caret blinking
+        event_router.set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
 
         for event in fused_events.drain(..) {
             if app_root.handle_fused_input_modal_first(&event, &mut widget_tree) {

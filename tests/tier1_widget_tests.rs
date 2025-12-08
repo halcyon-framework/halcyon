@@ -229,7 +229,7 @@ fn test_button_state_machine() {
     assert_eq!(button.state, ButtonState::Normal);
 
     // Simulate PointerDown event
-    let mut cx = EventContext::new(dummy_tree_id, std::ptr::null_mut());
+    let mut cx = EventContext::new(dummy_tree_id, std::ptr::null_mut(), 0);
     let down_event = Event::Pointer(PointerEvent {
         global_pos: (50.0, 50.0),
         local_pos: (50.0, 50.0),
@@ -243,7 +243,7 @@ fn test_button_state_machine() {
     assert!(cx.is_capture_requested().is_some());
 
     // Simulate PointerUp event
-    let mut cx = EventContext::new(dummy_tree_id, std::ptr::null_mut());
+    let mut cx = EventContext::new(dummy_tree_id, std::ptr::null_mut(), 0);
     let up_event = Event::Pointer(PointerEvent {
         global_pos: (50.0, 50.0),
         local_pos: (50.0, 50.0),
@@ -292,7 +292,7 @@ fn test_scroll_area_bounds() {
         sc.set_target_offset((-10.0, -10.0)); // Below min - should be clamped to 0
     }
 
-    let mut event_cx = EventContext::new(dummy_tree_id, std::ptr::null_mut());
+    let mut event_cx = EventContext::new(dummy_tree_id, std::ptr::null_mut(), 0);
     let scroll_event = Event::Pointer(PointerEvent {
         global_pos: (50.0, 50.0),
         local_pos: (50.0, 50.0),

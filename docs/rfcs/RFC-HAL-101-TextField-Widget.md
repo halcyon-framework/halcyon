@@ -2,7 +2,7 @@
 
 Single-Line Editable Text Widget: State, Interaction, Hit-Testing, Scrolling, Painting
 
-**Status:** Stage-3 Implemented (Caret Rendering + Blinking)
+**Status:** Stage-4 Implemented (Proper Frame Timing + Vertical Alignment)
 **Author:** Daedalus
 
 **Depends on:**

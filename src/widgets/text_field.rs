@@ -1,5 +1,5 @@
-// RFC-HAL-101: TextField Widget Stage-3
-// Caret rendering + cursor positioning (read-only, no editing yet)
+// RFC-HAL-101: TextField Widget Stage-4
+// Caret rendering with proper frame timing (no Instant in PaintContext)
 
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
@@ -8,13 +8,12 @@ use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::utils::math::{RectF, Size};
 use std::cell::Cell;
-use std::time::Instant;
 
-/// Stage-3 TextField widget.
+/// Stage-4 TextField widget.
 ///
 /// Displays text or placeholder with themed styling.
 /// Proper hit-testing, focus/blur lifecycle, hover lifecycle.
-/// Visible caret with blinking when focused.
+/// Visible caret with blinking driven by frame_time_ms.
 /// No selection or editing in this stage.
 pub struct TextField {
     id: WidgetInternalId,
@@ -22,9 +21,9 @@ pub struct TextField {
     placeholder: String,
     focused: bool,
     hover: bool,
-    // Stage-3: Caret state (using Cell for interior mutability in paint)
+    // Stage-4: Caret state using milliseconds from EngineTicker
     caret_visible: Cell<bool>,
-    last_blink: Cell<Instant>,
+    last_blink_ms: Cell<u64>,
     caret_pos: Cell<f32>,
 }
 
@@ -37,8 +36,22 @@ impl TextField {
             focused: false,
             hover: false,
             caret_visible: Cell::new(false),
-            last_blink: Cell::new(Instant::now()),
+            last_blink_ms: Cell::new(0),
             caret_pos: Cell::new(0.0),
+        }
+    }
+
+    /// RFC-HAL-101 Stage-4: Update caret blink state using frame time.
+    /// Called from event handlers that have access to EventContext.
+    fn update_caret_blink(&self, cx: &EventContext, blink_interval_ms: u64) {
+        if !self.focused {
+            return;
+        }
+        let now_ms = cx.frame_time_ms();
+        let last_ms = self.last_blink_ms.get();
+        if now_ms.saturating_sub(last_ms) >= blink_interval_ms {
+            self.caret_visible.set(!self.caret_visible.get());
+            self.last_blink_ms.set(now_ms);
         }
     }
 
@@ -110,22 +123,25 @@ impl Widget for TextField {
         cx.scene
             .push_rounded_rect(inset_rect, bg_color, (geom.radius - 1.0).max(0.0), 1);
 
-        // 5.3/5.4 Text or Placeholder
+        // Stage-4: Correct baseline computation
         let padding_x = geom.padding_x;
         let padding_y = geom.padding_y;
         let baseline_offset = t.typography.baseline_offset;
         let font_size = t.typography.font_size;
+        let line_height = t.typography.line_height;
 
         let text_x = rect.x + padding_x;
-        let text_y = rect.y + padding_y + baseline_offset;
+        // Baseline y = rect.y + padding_y + baseline_offset
+        let baseline_y = rect.y + padding_y + baseline_offset;
 
-        // Stage-3: Compute caret x position (at end of text, or start if empty)
+        // Stage-4: Compute caret x position (at end of text, or start if empty)
         let caret_x = if !self.text.is_empty() {
             // Draw text and compute caret position at end
             let color = t.colors.text;
             let run = cx.text_engine.shape(&self.text, font_size);
             let advance = run.width;
-            cx.text_engine.draw(&run, text_x, text_y, color, cx.scene);
+            cx.text_engine
+                .draw(&run, text_x, baseline_y, color, cx.scene);
             text_x + advance
         } else {
             // Text is empty - draw placeholder if present, but caret at start position
@@ -133,37 +149,25 @@ impl Widget for TextField {
                 let mut color = t.colors.placeholder;
                 color.a = t.typography.placeholder_opacity;
                 let run = cx.text_engine.shape(&self.placeholder, font_size);
-                cx.text_engine.draw(&run, text_x, text_y, color, cx.scene);
+                cx.text_engine
+                    .draw(&run, text_x, baseline_y, color, cx.scene);
             }
             text_x
         };
         self.caret_pos.set(caret_x);
 
-        // Stage-3: Caret blinking logic
-        if self.focused {
-            let now = cx.now;
-            let last = self.last_blink.get();
-            let blink_interval =
-                std::time::Duration::from_millis(t.interaction.caret_blink_ms as u64);
+        // Stage-4: Paint caret if focused and visible (blink state updated via event handlers)
+        if self.focused && self.caret_visible.get() {
+            let caret_thickness = t.typography.caret_thickness;
+            // Stage-4: Caret vertical alignment - approximate ascent at 85% of line_height
+            let caret_height = line_height;
+            let caret_y = baseline_y - line_height * 0.85;
 
-            if now.duration_since(last) >= blink_interval {
-                // Toggle caret visibility
-                self.caret_visible.set(!self.caret_visible.get());
-                self.last_blink.set(now);
-            }
-
-            // Stage-3: Paint caret if visible
-            if self.caret_visible.get() {
-                let caret_height = t.typography.line_height;
-                let caret_thickness = t.typography.caret_thickness;
-                let caret_y = rect.y + padding_y;
-
-                cx.scene.push_rect(
-                    RectF::new(self.caret_pos.get(), caret_y, caret_thickness, caret_height),
-                    t.colors.caret,
-                    3, // z-index after text
-                );
-            }
+            cx.scene.push_rect(
+                RectF::new(self.caret_pos.get(), caret_y, caret_thickness, caret_height),
+                t.colors.caret,
+                3, // z-index after text
+            );
         }
     }
 
@@ -172,6 +176,9 @@ impl Widget for TextField {
         if phase != EventPhase::Target {
             return false;
         }
+
+        // Stage-4: Update caret blink on any event (blink_interval from theme default 530ms)
+        self.update_caret_blink(cx, 530);
 
         match event {
             Event::Pointer(pe) => match pe.kind {
@@ -203,26 +210,28 @@ impl Widget for TextField {
     }
 
     // RFC-HAL-038: Focus lifecycle - authoritative source for focus state
-    // RFC-HAL-101 Stage-3: Caret management on focus
-    fn on_focus(&mut self, _cx: &mut EventContext) {
+    // RFC-HAL-101 Stage-4: Caret management on focus using frame_time_ms
+    fn on_focus(&mut self, cx: &mut EventContext) {
         tracing::info!("TextField: on_focus");
         self.focused = true;
-        // Stage-3: Show caret and reset blink timer
+        // Stage-4: Show caret and reset blink timer using frame time
         self.caret_visible.set(true);
-        self.last_blink.set(Instant::now());
+        self.last_blink_ms.set(cx.frame_time_ms());
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
         tracing::info!("TextField: on_blur");
         self.focused = false;
-        // Stage-3: Hide caret on blur
+        // Stage-4: Hide caret on blur
         self.caret_visible.set(false);
     }
 
     // RFC-HAL-038 Stage-7: Hover lifecycle - authoritative source for hover state
-    fn on_hover_enter(&mut self, _cx: &mut EventContext) {
+    fn on_hover_enter(&mut self, cx: &mut EventContext) {
         tracing::info!("TextField: on_hover_enter");
         self.hover = true;
+        // Stage-4: Update caret blink on hover (for continuous updates while mouse over widget)
+        self.update_caret_blink(cx, 530);
     }
 
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {

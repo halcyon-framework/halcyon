@@ -1,5 +1,5 @@
-// RFC-HAL-101 Stage-3: TextField Demo
-// Validates: caret visibility, caret blinking, themed rendering
+// RFC-HAL-101 Stage-4: TextField Demo
+// Validates: proper caret timing via EngineTicker, vertical alignment
 // NO selection, NO editing
 
 use halcyon::core::app::{EngineTicker, FrameReason, run_single_frame};
@@ -18,9 +18,9 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== TextField Stage-3 Demo ===");
+    println!("=== TextField Stage-4 Demo ===");
     println!("Click the TextField to focus it (caret visible, blinking)");
-    println!("Move mouse in/out to see hover logs");
+    println!("Caret blink driven by EngineTicker, not Instant in paint");
     println!("Press Escape to exit");
     println!("==============================\n");
 
@@ -84,6 +84,8 @@ fn main() {
                             current_modifiers,
                         ) {
                             input_fusion.process_raw(raw, &mut fused_events);
+                            // RFC-HAL-101 Stage-4: Set frame time for caret blinking
+                            event_router.set_frame_time_ms(ticker.frame_time_ms(Instant::now()));
                             for fused in fused_events.drain(..) {
                                 event_router.route_input_event(&mut widget_tree, fused, Some(root));
                             }
@@ -99,6 +101,9 @@ fn main() {
                         match halcyon_event {
                             HalcyonEvent::RawInput(raw) => {
                                 input_fusion.process_raw(raw, &mut fused_events);
+                                // RFC-HAL-101 Stage-4: Set frame time for caret blinking
+                                event_router
+                                    .set_frame_time_ms(ticker.frame_time_ms(Instant::now()));
                                 for fused in fused_events.drain(..) {
                                     // Exit on Escape
                                     if let FusedInputEvent::KeyDown { key_code, .. } = &fused {
@@ -135,6 +140,8 @@ fn main() {
 
                             let frame_time = ticker.begin_frame();
                             input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
+                            // RFC-HAL-101 Stage-4: Set frame time for caret blinking
+                            event_router.set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
                             for fused in fused_events.drain(..) {
                                 event_router.route_input_event(&mut widget_tree, fused, Some(root));
                             }
@@ -200,7 +207,7 @@ fn build_demo_tree() -> WidgetTree {
     tree.add_child(
         root,
         Box::new(Label::new(
-            "Stage-3: Caret visible on focus | Escape to exit",
+            "Stage-4: Caret via EngineTicker | Escape to exit",
         )),
         None,
         3,

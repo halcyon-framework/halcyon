@@ -193,8 +193,6 @@ pub struct PaintContext<'a> {
     pub scene: &'a mut SceneBuilder,
     pub theme: &'a Theme,
     pub text_engine: &'a mut dyn TextEngine,
-    /// RFC-HAL-101 Stage-3: Current frame time for caret blinking
-    pub now: std::time::Instant,
 }
 
 impl<'a> PaintContext<'a> {
@@ -203,14 +201,12 @@ impl<'a> PaintContext<'a> {
         scene: &'a mut SceneBuilder,
         theme: &'a Theme,
         text_engine: &'a mut dyn TextEngine,
-        now: std::time::Instant,
     ) -> Self {
         Self {
             tree,
             scene,
             theme,
             text_engine,
-            now,
         }
     }
 }
@@ -225,6 +221,9 @@ pub struct EventContext<'a> {
     /// RFC-HAL-026: Raw pointer to tree for layout invalidation from event handlers
     tree: *mut WidgetTree,
     _phantom: std::marker::PhantomData<&'a ()>,
+
+    /// RFC-HAL-101 Stage-4: Frame time in milliseconds from EngineTicker
+    frame_time_ms: u64,
 
     // RFC-HAL-033 Phase 2: Fused event fields (internal, not exposed to widgets yet)
     /// Global cursor/pointer position
@@ -242,7 +241,7 @@ pub struct EventContext<'a> {
 }
 
 impl<'a> EventContext<'a> {
-    pub fn new(widget_id: TreeWidgetId, tree: *mut WidgetTree) -> Self {
+    pub fn new(widget_id: TreeWidgetId, tree: *mut WidgetTree, frame_time_ms: u64) -> Self {
         Self {
             widget_id,
             capture_requested: None,
@@ -250,6 +249,7 @@ impl<'a> EventContext<'a> {
             release_capture: false,
             tree,
             _phantom: std::marker::PhantomData,
+            frame_time_ms,
             // RFC-HAL-033 Phase 2: Initialize fused fields
             fused_global_pos: None,
             fused_local_pos: None,
@@ -264,6 +264,7 @@ impl<'a> EventContext<'a> {
     pub(crate) fn with_fused_data(
         widget_id: TreeWidgetId,
         tree: *mut WidgetTree,
+        frame_time_ms: u64,
         global_pos: Option<crate::utils::math::Point>,
         local_pos: Option<crate::utils::math::Point>,
         delta: Option<(f32, f32)>,
@@ -278,6 +279,7 @@ impl<'a> EventContext<'a> {
             release_capture: false,
             tree,
             _phantom: std::marker::PhantomData,
+            frame_time_ms,
             fused_global_pos: global_pos,
             fused_local_pos: local_pos,
             fused_delta: delta,
@@ -320,6 +322,12 @@ impl<'a> EventContext<'a> {
     /// Get click count from FusedInputEvent (1=single, 2=double, 3=triple, etc.)
     pub fn click_count(&self) -> u32 {
         self.fused_click_count.unwrap_or(1)
+    }
+
+    /// RFC-HAL-101 Stage-4: Get frame time in milliseconds from EngineTicker.
+    /// Used for caret blinking and other time-based widget state.
+    pub fn frame_time_ms(&self) -> u64 {
+        self.frame_time_ms
     }
 
     /// RFC-HAL-026: Mark this widget as needing layout from event handler
