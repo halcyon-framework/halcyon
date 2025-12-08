@@ -258,6 +258,8 @@ impl FontManagerTextEngine {
             height,
             text: text.to_string(),
             font_size,
+            ascent: metrics.ascent,
+            descent: metrics.descent,
         };
 
         // Cache

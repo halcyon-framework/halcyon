@@ -108,11 +108,11 @@ impl Widget for TextField {
         let font_size = cx.theme.typography.font_size;
         let padding_y = geom.padding_y;
 
-        // Stage-4C: Use font_metrics() for consistent font-global metrics
-        // Computed ONCE here, stored in self, used by paint()
-        let metrics = cx.text_engine.font_metrics(font_size);
-        self.ascent = metrics.ascent;
-        self.descent = metrics.descent;
+        // Stage-4F: Use shaped run metrics (not font_metrics) for accurate baseline
+        // "Mg" provides stable ascent (M) and descent (g) across fonts
+        let run = cx.text_engine.shape("Mg", font_size);
+        self.ascent = run.ascent;
+        self.descent = run.descent;
 
         // Height = padding * 2 + ascent + descent
         let height = padding_y * 2.0 + self.ascent + self.descent;
@@ -148,61 +148,49 @@ impl Widget for TextField {
         cx.scene
             .push_rounded_rect(inset_rect, bg_color, (geom.radius - 1.0).max(0.0), 1);
 
-        // Stage-4C: Use stored ascent/descent from layout() - no recomputation
+        // Stage-4E: Use stored metrics from layout()
         let padding_x = geom.padding_x;
         let padding_y = geom.padding_y;
         let baseline_offset = t.typography.baseline_offset;
         let font_size = t.typography.font_size;
-
-        let text_x = rect.x + padding_x;
-
-        // Stage-4C: Use stored metrics from layout()
         let ascent = self.ascent;
         let descent = self.descent;
 
-        // Stage-4C: Canonical baseline formula
-        // baseline_y = rect.y + padding_y + ascent + baseline_offset
-        let baseline_y = rect.y + padding_y + ascent + baseline_offset;
+        // Stage-4G: baseline_y is where draw() places glyphs (not top)
+        let text_x = rect.x + padding_x;
+        let baseline_y = rect.y + padding_y + baseline_offset;
 
-        // Stage-4C: Compute caret x position and draw text
+        // Stage-4E: Draw text or placeholder at baseline
         let caret_x = if !self.text.is_empty() {
-            // Shape and draw text at baseline
             let run = cx.text_engine.shape(&self.text, font_size);
-            let color = t.colors.text;
+            cx.text_engine
+                .draw(&run, text_x, baseline_y, t.colors.text, cx.scene);
+            text_x + run.width
+        } else if !self.placeholder.is_empty() {
+            let run = cx.text_engine.shape(&self.placeholder, font_size);
+            let mut color = t.colors.placeholder;
+            color.a = t.typography.placeholder_opacity;
             cx.text_engine
                 .draw(&run, text_x, baseline_y, color, cx.scene);
-            text_x + run.width
+            text_x
         } else {
-            // Text empty - draw placeholder at SAME baseline
-            if !self.placeholder.is_empty() {
-                let run = cx.text_engine.shape(&self.placeholder, font_size);
-                let mut color = t.colors.placeholder;
-                color.a = t.typography.placeholder_opacity;
-                cx.text_engine
-                    .draw(&run, text_x, baseline_y, color, cx.scene);
-            }
             text_x
         };
         self.caret_pos.set(caret_x);
 
-        // Stage-4C: Caret uses SAME metrics as text
+        // Stage-4E: Caret aligned to glyph box
         if self.focused && self.caret_visible.get() {
-            let caret_thickness = t.typography.caret_thickness;
-
-            // caret_top = baseline_y - ascent (aligns to glyph box top)
             let caret_top = baseline_y - ascent;
-            // caret_height = ascent + descent (exact glyph box height)
             let caret_height = ascent + descent;
-
             cx.scene.push_rect(
                 RectF::new(
                     self.caret_pos.get(),
                     caret_top,
-                    caret_thickness,
+                    t.typography.caret_thickness,
                     caret_height,
                 ),
                 t.colors.caret,
-                3, // z-index after text
+                3,
             );
         }
     }

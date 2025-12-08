@@ -326,20 +326,22 @@ impl GlyphonTextEngine {
 
         let total_height = line_count as f32 * line_height;
 
-        let run = GlyphRun {
-            glyphs,
-            width: max_width,
-            height: total_height,
-            text: text.to_string(),
-            font_size,
-        };
-
         // Use simple fallback metrics (glyphon handles actual baseline positioning)
         let font_metrics = TextMetrics {
             ascent: font_size * 0.8,
             descent: font_size * 0.2,
             line_gap: font_size * 0.05,
             line_height,
+        };
+
+        let run = GlyphRun {
+            glyphs,
+            width: max_width,
+            height: total_height,
+            text: text.to_string(),
+            font_size,
+            ascent: font_metrics.ascent,
+            descent: font_metrics.descent,
         };
 
         // Cache the result

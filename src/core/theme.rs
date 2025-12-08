@@ -94,7 +94,7 @@ impl GeometrySpec {
                 text_field: TextFieldGeometry {
                     height: 26.0,
                     padding_x: 6.0,
-                    padding_y: 4.0,
+                    padding_y: 5.0,
                     radius: 6.0,
                     icon_size: 16.0,
                     min_hit_size: 26.0,
@@ -161,7 +161,6 @@ impl Default for TypographySpec {
         Self {
             font_size: 14.0,
             line_height: 20.0,
-            // Stage-4C: Tuned for correct vertical alignment
             baseline_offset: 0.0,
             placeholder_opacity: 0.45,
             caret_thickness: 2.0,

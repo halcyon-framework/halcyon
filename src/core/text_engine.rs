@@ -27,6 +27,10 @@ pub struct GlyphRun {
     pub text: String,
     /// Font size used for shaping
     pub font_size: f32,
+    /// Ascent from baseline (positive, upward)
+    pub ascent: f32,
+    /// Descent from baseline (positive, downward)
+    pub descent: f32,
 }
 
 /// Font metrics for accurate layout calculations

@@ -2146,6 +2146,8 @@ mod tests {
                 height: 0.0,
                 text: String::new(),
                 font_size: 0.0,
+                ascent: 0.0,
+                descent: 0.0,
             }
         }
 

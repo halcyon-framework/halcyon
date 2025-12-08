@@ -157,6 +157,8 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
                 height: metrics.line_height,
                 text: text.to_string(),
                 font_size,
+                ascent: metrics.ascent,
+                descent: metrics.descent,
             };
             return (run, metrics, Vec::new());
         };
@@ -197,6 +199,8 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
             height,
             text: text.to_string(),
             font_size,
+            ascent: metrics.ascent,
+            descent: metrics.descent,
         };
 
         // Cache
