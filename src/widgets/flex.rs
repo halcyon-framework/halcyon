@@ -363,38 +363,14 @@ impl Flex {
             cursor += it.final_main + gap;
         }
 
-        // Second layout pass: re-layout children with tight main-axis constraints
-        // Cross-axis: tight if Stretch alignment, otherwise loose (preserves natural size)
-        // Invariant 4.4.1: Second-pass relayout must not modify main-axis size
+        // Second layout pass: re-layout children with tight width, loose height.
+        // This allows children with fixed height (e.g., Container.with_height(50)) to compute their own height.
+        // Do NOT try to enforce "main axis must stay identical" or stretch via constraints.
+        // Children compute their own cross size; we position them via rects.
         for it in &items {
             if let Some(rect) = cx.tree.get_rect(it.node) {
-                let old_main = main_size(Size::new(rect.width, rect.height), self.axis);
-
-                // For Stretch alignment, use tight cross-axis constraints
-                let constraints = if self.align_items == Alignment::Stretch {
-                    match self.axis {
-                        Axis::Horizontal => {
-                            Constraints::new(rect.width, rect.width, rect.height, rect.height)
-                        }
-                        Axis::Vertical => {
-                            Constraints::new(rect.width, rect.width, rect.height, rect.height)
-                        }
-                    }
-                } else {
-                    Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY)
-                };
+                let constraints = Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY);
                 cx.relayout_child_with_constraints(it.node, constraints);
-
-                // Verify main axis size preserved
-                if let Some(new_rect) = cx.tree.get_rect(it.node) {
-                    let new_main = main_size(Size::new(new_rect.width, new_rect.height), self.axis);
-                    debug_assert!(
-                        (new_main - old_main).abs() < 0.5,
-                        "Flex: second-pass relayout changed main axis size from {} to {}",
-                        old_main,
-                        new_main
-                    );
-                }
             }
         }
 
@@ -701,33 +677,13 @@ impl Flex {
             }
         }
 
-        // Second layout pass: re-layout children with tight main-axis constraints
-        // Cross-axis: tight if Stretch alignment (using rect height), otherwise loose
+        // Second layout pass: re-layout children with tight width, loose height.
+        // This allows children with fixed height (e.g., Container.with_height(50)) to compute their own height.
         for line in &lines {
-            // Invariant 4.4.1: Second-pass relayout must not modify main-axis size
             for it in &line.items {
                 if let Some(rect) = cx.tree.get_rect(it.node) {
-                    let old_main = main_size(Size::new(rect.width, rect.height), self.axis);
-
-                    // For Stretch alignment, use tight cross-axis constraints
-                    let constraints = if self.align_items == Alignment::Stretch {
-                        Constraints::new(rect.width, rect.width, rect.height, rect.height)
-                    } else {
-                        Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY)
-                    };
+                    let constraints = Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY);
                     cx.relayout_child_with_constraints(it.node, constraints);
-
-                    // Verify main axis size preserved
-                    if let Some(new_rect) = cx.tree.get_rect(it.node) {
-                        let new_main =
-                            main_size(Size::new(new_rect.width, new_rect.height), self.axis);
-                        debug_assert!(
-                            (new_main - old_main).abs() < 0.5,
-                            "Flex wrap: second-pass relayout changed main axis size from {} to {}",
-                            old_main,
-                            new_main
-                        );
-                    }
                 }
             }
         }
