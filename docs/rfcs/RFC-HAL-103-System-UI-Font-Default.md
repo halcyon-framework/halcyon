@@ -1,336 +1,394 @@
-# **RFC-HAL-103: Native OS Font Adoption & SystemUI Font Model**
+# RFC-HAL-103: Native SystemUI Font Pipeline & Default OS Font Adoption
 
-Cross-Platform Default Font Resolution, Fallback Rules, and Engine-Level Integration
+System-UI font discovery, loading, and default typography per platform
 
-**Status:** Design
+**Status:** Design – Not Implemented
 **Author:** Daedalus
 
 **Depends on:**
 
-* RFC-HAL-006 — Text & Font System
-* RFC-HAL-048 — Paragraph & Text Layout Engine
-* RFC-HAL-049 — Font Collections & Fallback Rules
-* RFC-HAL-050 — Unified Text Shaping Architecture
-* RFC-HAL-090–099 — Typography, Density, Theme Unification
+* RFC-HAL-006 – Text & Font System
+* RFC-HAL-048 – Paragraph & Text Layout Engine
+* RFC-HAL-049 – Font Collections & Fallback Rules
+* RFC-HAL-050 – Unified Text Shaping Architecture
+* RFC-HAL-065 – Complex Text Shaping Validation
+* RFC-HAL-090–099 – Typography / Layout / Precision
 
 **Planned follow-ups:**
 
-* RFC-HAL-104 — Dynamic Font Loading & Hot-Swap
-* RFC-HAL-105 — Font Metrics Normalization Layer (cross-backend)
-* RFC-HAL-106 — SystemUI Font Overrides per Theme Variant
+* RFC-HAL-104 – Font Fallback Stacks & User-Configurable Typography
+* RFC-HAL-105 – Font Discovery & Diagnostics (Debug Tools / Dev Overlay)
 
 ---
 
-## **0. Purpose**
+## 0. Purpose
 
-Halcyon currently defaults to a manually-bundled test font (“Inter”).
-This creates several issues:
+This RFC defines the **native SystemUI font pipeline** for Halcyon:
 
-* Rendering artifacts tied to **Inter’s rasterization & metrics** (the “bending”, drifting, baseline quirks).
-* No consistency with OS UI text.
-* No alignment with platform accessibility settings.
-* Hard-coded fallback chains instead of platform-provided ones.
+* How we discover and load **OS-native UI fonts** (Segoe UI / SF / system-ui stack).
+* How `FontFamily::SystemUI` is **actually implemented** instead of being an alias for embedded Inter.
+* How the **default text engine and renderer** are wired to SystemUI instead of the bundled Inter asset.
+* How platform-specific fallbacks behave (Windows / macOS / Linux).
 
-This RFC defines a **unified SystemUI font model** that:
+Current state from investigation:
 
-* Selects a **native default font family** per OS (macOS, Windows, Linux).
-* Integrates with the existing font collection and shaping engine.
-* Exposes a stable API for widgets to request `"system-ui"` font without embedding any font files.
-* Makes the default text rendering match the host OS.
+* `system_font_provider` returns **embedded Inter-Regular.ttf**, not OS fonts.
+* `FontManagerTextEngine` has **Inter-specific code paths** (`compute_font_id_for_inter` etc.).
+* `WgpuRenderer` bootstraps shaping from **Inter data**, bypassing any SystemUI notion.
+* `FontFamily::SystemUI` resolves only against fonts **already registered** in `FontManager`, never querying OS.
+* Linux path hardcodes DejaVuSans via FreeType; no fontconfig, no discovery.
+
+Goal: introduce a **real SystemUI pipeline** without breaking the existing text engine. Inter remains as a **bundled fallback**, not the primary default.
 
 ---
 
-## **1. Role & Non-Goals**
+## 1. Role & Non-Goals
 
-### **1.1 Role**
+### 1.1 Role
 
-This RFC establishes:
+RFC-HAL-103 defines:
 
-* Canonical **SystemUI font families** per OS.
-* How Halcyon resolves `FontFamily::SystemUI`.
-* How font loading pipelines choose platform fonts.
-* Baseline metrics harmonization (ascent/descent/line gap).
-* Integration with shaping (RFC-050), fallback (RFC-049), and paragraph engine (RFC-048).
-* The “cascade list” for foreign scripts or missing glyphs.
+* A **platform-neutral contract** for “system UI font”:
 
-### **1.2 Non-Goals**
+    * **Windows:** Segoe UI family (or whatever the OS exposes as UI font).
+    * **macOS:** SF system font via CoreText.
+    * **Linux:** fontconfig-resolved `system-ui` / default UI font.
+* A **SystemFontProvider API** that:
+
+    * Can return raw font bytes + metadata for the default UI font.
+    * Can be extended later to expose monospaced UI or weight variants.
+* How `FontFamily::SystemUI` should resolve via `FontResolver` + `FontManager`, using real OS fonts.
+* How `WgpuRenderer` and `FontManagerTextEngine` bootstrap from SystemUI instead of hardcoded Inter.
+
+### 1.2 Non-Goals
 
 This RFC does **not** define:
 
-* Font fallback per script — RFC-049 already does that.
-* Runtime theme font overrides — RFC-HAL-106.
-* Dynamic font loading from user paths — RFC-HAL-104.
-* Typography tuning (tracking/kerning adjustments) — RFC-HAL-105.
+* Arbitrary user font selection / font pickers.
+* Full-blown font management UI or configuration files.
+* Complex styled stacks like `"system-ui, -apple-system, BlinkMacSystemFont, ..."` (that’s RFC-HAL-104 territory).
+* Fine-grained platform-specific weight/optical-size gymnastics (SF text vs display, etc).
+
+We keep it to:
+
+> **“Give me the OS default UI text font, load it, and use it as `SystemUI`.”**
 
 ---
 
-## **2. Data Model Additions**
+## 2. Core Types & Contracts
 
-### **2.1 New Variant in `FontFamily`**
+### 2.1 System Font Descriptor
 
-Extend `FontFamily`:
+New shared type in `src/platform/system_font_provider.rs`:
 
 ```rust
-pub enum FontFamily {
-    Named(String),
+/// Platform-neutral description of a single system font face.
+pub struct SystemFontDescriptor {
+    /// UTF-8 family name (e.g., "Segoe UI", ".SF NS Text", "DejaVu Sans").
+    pub family_name: String,
 
-    /// Platform-native text font. Always resolves to the OS UI font.
-    SystemUI,
+    /// PostScript / full name if available (for stable IDs & debugging).
+    pub postscript_name: Option<String>,
+
+    /// OS-specific style properties.
+    pub weight: u16,   // 100–900
+    pub italic: bool,
+
+    /// Raw font bytes (entire font file or single-face stream).
+    pub data: Vec<u8>,
 }
 ```
 
-### **2.2 Font Resolution Result**
+This replaces the informal “here’s some Inter bytes, trust me” flow.
 
-Unified structure returned by backend selectors:
+### 2.2 System Font Provider API
+
+New/updated API:
 
 ```rust
-pub struct ResolvedFont {
-    pub family_name: String,     // actual OS font
-    pub path: PathBuf,           // platform-provided or resolved file path
-    pub index: u32,              // TTC index if applicable
+pub mod system_font_provider {
+    use super::SystemFontDescriptor;
+
+    /// Return the primary system UI font face for text UI.
+    pub fn load_default_system_ui_font() -> Option<SystemFontDescriptor> {
+        // Platform-specific implementations under cfg(target_os)
+    }
+
+    /// Legacy: access embedded Inter as a fallback for tests/tools.
+    pub fn load_legacy_embedded_inter() -> SystemFontDescriptor {
+        // wraps existing static EMBEDDED_DEFAULT_FONT
+    }
 }
 ```
 
----
+Rules:
 
-## **3. Platform Rules for SystemUI Resolution**
-
-### **3.1 macOS**
-
-Primary:
-
-* `.SFNS-Regular` (San Francisco UI Serifless)
-  or via CoreText: `"SF Pro Text"` / `"SF Pro Display"` depending on weight/size.
-
-Halcyon must always choose **SF Pro Text** for UI, unless a typography rule overrides.
-
-Resolution path:
-
-1. CoreText → `CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, ...)`
-2. Query resulting descriptor for family + file path.
-3. Load via existing FreeType/DirectWrite abstraction.
-
-### **3.2 Windows**
-
-Primary:
-
-* `"Segoe UI Variable"` (Windows 11+)
-  Fallback:
-* `"Segoe UI"` (Windows 8–10)
-
-Resolution:
-
-1. Ask DirectWrite for the family `"Segoe UI Variable"`.
-2. If unavailable, fallback to `"Segoe UI"`.
-3. Use DWrite’s file loader to obtain font file path + index.
-
-### **3.3 Linux (Generic)**
-
-Preferred:
-
-1. `"Inter"` **only if installed system-wide** (not bundled).
-2. `"Ubuntu"` or `"Cantarell"` depending on distro.
-3. Final fallback: `"DejaVu Sans"`.
-
-Resolution process:
-
-* Query Fontconfig for `"system-ui"` alias → typically returns Cantarell or Inter.
-* If missing, run fallback cascade above.
-
-### **3.4 Global Fallback Chain**
-
-For missing glyphs (RFC-049):
-
-1. SystemUI primary
-2. Noto Sans (per script)
-3. Last resort: Noto Symbols / Emoji
+* `load_default_system_ui_font()` must **never** silently use Inter. If platform discovery fails, it returns `None`.
+* Embedding Inter remains available, but under a clearly named legacy API.
 
 ---
 
-## **4. Integration with Halcyon Font Engine**
+## 3. Integration Points
 
-### **4.1 Paragraph & Shaping Engine**
+### 3.1 FontManagerTextEngine
 
-Wherever a `TextStyle` resolves a font:
+File: `src/platform/font_manager_text_engine.rs`
 
-```rust
-if style.font_family == FontFamily::SystemUI {
-    backend.resolve_system_ui(style)
-}
-```
+Current issues:
 
-Return `ResolvedFont` containing:
+* `compute_font_id_for_inter(data)` hardcodes `"Inter", weight=400, italic=false`.
+* Text engine initialization assumes Inter as root font.
 
-* Actual path to .ttf/.otf/.ttc
-* Correct index
-* The platform’s correct typographic metrics (not recomputed manually)
+Required changes:
 
-### **4.2 Font Metrics Normalization**
+1. Replace Inter-specific ID pipeline with generic:
 
-Because SystemUI fonts have platform-specific metrics, Halcyon must normalize:
+   ```rust
+   pub struct FontIdentity {
+       pub family_name: String,
+       pub postscript_name: Option<String>,
+       pub weight: u16,
+       pub italic: bool,
+   }
 
-* Ascent
-* Descent
-* Line gap
-* Units-per-em
-* Baseline offset
+   impl FontManagerTextEngine {
+       pub fn compute_font_id(identity: &FontIdentity) -> u64 { /* stable hash */ }
+   }
+   ```
 
-This avoids the inconsistent baseline behaviors seen with Inter.
+2. Add constructor that uses SystemUI:
 
-Normalization rules will be defined fully in RFC-HAL-105.
+   ```rust
+   impl FontManagerTextEngine {
+       pub fn new_with_system_ui() -> Self {
+           // 1. Try system_font_provider::load_default_system_ui_font()
+           // 2. Register that font in FontManager as the primary face for FontFamily::SystemUI
+           // 3. If that fails, fall back to load_legacy_embedded_inter()
+       }
+   }
+   ```
 
-For now:
+3. Remove or deprecate `compute_font_id_for_inter` and any “Inter-only” assumptions. Inter becomes just another registered face.
 
-* Use backend-provided metrics **as authoritative**.
-* Do not replace them with Inter-derived or pre-baked values.
+### 3.2 WgpuRenderer Bootstrapping
 
----
+File: `src/renderer/wgpu_renderer.rs`
 
-## **5. Theme & Typography Integration**
+Current:
 
-Every `TextStyle` using `"Default"` `"Body"` `"Label"` or unspecified family must **implicitly** map to `FontFamily::SystemUI`.
+* It directly calls `embedded_inter_data()` and `compute_font_id_for_inter()` to create a `TextShaper` from Inter.
 
-### Example:
+Required:
 
-```rust
-TextStyle {
-    size: 14.0,
-    family: FontFamily::SystemUI,
-    weight: FontWeight::Regular,
-    ..
-}
-```
+* Switch to using the **same SystemUI font** as `FontManagerTextEngine`:
 
-Widgets should rarely specify Named fonts directly.
+  ```rust
+  // Pseudocode
+  let text_engine = FontManagerTextEngine::new_with_system_ui();
+  let primary_face = text_engine.primary_system_ui_face(); // returns data + identity
+  let shaper = TextShaper::from_data(primary_face.data.clone())
+      .expect("Failed to create TextShaper from system UI font");
+  ```
 
-Typography defaults defined in theme:
+* Guarantee: renderer + text engine share the **same primary font bytes** and identity. No split-brain.
 
-```rust
-pub struct Typography {
-    pub body: TextStyle,
-    pub caption: TextStyle,
-    pub title: TextStyle,
-    pub code: TextStyle,   // may use a monospaced system font (Menlo, Consolas, etc.)
-}
-```
+### 3.3 FontResolver & FontFamily::SystemUI
 
-`body` MUST use `SystemUI`.
+File: `src/platform/font_resolver.rs`
 
-`code` uses platform monospaced fonts:
+Current:
 
-* macOS → Menlo
-* Windows → Consolas
-* Linux → JetBrains Mono or DejaVu Mono (Fontconfig-driven)
+* `FontFamily::SystemUI` is mapped to `find_generic_family("SystemUI")`, which only searches within already-loaded fonts by name pattern.
 
----
+Required:
 
-## **6. API Surface Changes**
+* Introduce a **well-defined resolution chain**:
 
-### **6.1 Public API**
+  ```text
+  FontFamily::SystemUI
+    1. Prefer the font that SystemFontProvider registered as "SystemUI primary"
+    2. If missing, fall back to:
+       - Windows: family name contains "segoe"
+       - macOS: family name indicates SF / system
+       - Linux: any font flagged as default UI (from fontconfig)
+    3. If still nothing, fall back to legacy Inter-embedded face
+  ```
 
-New helper:
-
-```rust
-pub fn system_ui_font() -> FontFamily {
-    FontFamily::SystemUI
-}
-```
-
-In theme builders:
-
-```rust
-Theme::builder()
-    .typography(|t| {
-        t.body.font_family = FontFamily::SystemUI;
-        t
-    })
-```
-
-### **6.2 `FontManager` Additions**
-
-* cache: `Option<ResolvedFont>` for SystemUI
-* lazy-load on first request
-* hot-reload allowed in future RFC
+* The “generic family” heuristic stays as a **secondary backup**, not the primary resolution.
 
 ---
 
-## **7. Renderer & Atlas Implications**
+## 4. Platform Responsibilities
 
-SystemUI fonts may use:
+### 4.1 Windows (DirectWrite)
 
-* Variable fonts (Windows)
-* TTC collections (macOS)
-* Multiple scripts across fallback families
+File: `src/platform/native_font_backend_directwrite.rs` and `system_font_provider.rs` under `cfg(target_os = "windows")`.
 
-The atlas must:
+Contract:
 
-* Support multiple OS-provided font files.
-* Gracefully update glyph pages when fallback families load.
-* Recompute kerning + shaping per new font asset.
+* Use DirectWrite **system font collection** to identify the default UI font, typically `"Segoe UI"`.
 
-No renderer changes except correct path + index ingestion.
+High level:
+
+1. Query the system font collection.
+2. Locate the UI family (Segoe UI or whatever is configured).
+3. Get a face matching Regular, weight=400, non-italic.
+4. Obtain a **file reference or stream**, read bytes into `Vec<u8>`.
+5. Fill `SystemFontDescriptor`.
+
+If anything fails, `load_default_system_ui_font()` returns `None` and higher layers fall back to embedded Inter.
+
+### 4.2 macOS (CoreText)
+
+File: `src/platform/native_font_backend_coretext.rs` and `system_font_provider.rs` under `cfg(target_os = "macos")`.
+
+Contract:
+
+* Use CoreText to get the standard system UI font (SF).
+
+High level:
+
+1. Create a system UI `CTFont` instance via the proper CoreText API.
+2. Obtain its descriptor, locate the backing font data provider.
+3. Extract font bytes into `Vec<u8>`.
+4. Populate `SystemFontDescriptor` with family and PostScript name.
+
+Again, failure returns `None`, not silent Inter.
+
+### 4.3 Linux (FreeType + fontconfig)
+
+File: `src/platform/native_font_backend_freetype.rs` and `system_font_provider.rs` under `cfg(target_os = "linux")` (and other Unix-y).
+
+Current:
+
+* Hardcoded path `/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf`.
+
+Required:
+
+* Replace the hardcoded path with **fontconfig-based discovery** of the default UI font (or at least default sans).
+
+High level:
+
+1. Use fontconfig to resolve either:
+
+    * `system-ui` generic, or
+    * default UI / Sans family.
+2. Obtain the resolved font file path.
+3. Read bytes into `Vec<u8>`, wrap into `SystemFontDescriptor`.
+
+If fontconfig isn’t available or fails, we can still fall back to DejaVuSans as a **platform-local default**, but `SystemUI` must be wired through the `system_font_provider` contract, not random paths.
+
+If even that fails, the ultimate fallback remains embedded Inter.
+
+Where exact C-level API details are needed, they must be implemented in the platform module; this RFC just fixes the behavior and contracts.
+If Claude needs concrete function names and they’re not available with certainty, the correct answer is: **“Exact verified detail not available.”**
 
 ---
 
-## **8. Constraints & Edge Cases**
+## 5. Theme & Typography Defaults
 
-1. **No bundled Inter fallback** unless missing system fonts.
+File: `src/core/theme.rs`, `TypographySpec`, plus text widgets.
 
-2. **SystemUI must always be present**; if resolution fails, fallback to `"DejaVu Sans"`.
+Required behavioral change:
 
-3. Weight mapping:
+* **Default font family** used by widgets should be `FontFamily::SystemUI` rather than some implicit Inter assumption.
+* `TextStyle::default()` / `TypographySpec` remain size/line/Baseline definitions; font family resolves through SystemUI.
 
-    * Regular → platform “Regular/Text”
-    * Medium/Bold → platform equivalents
-    * Variable fonts: use named instances (`wght=400`)
+Rules:
 
-4. Metrics differences **must not be overridden manually**.
-
-5. Linux variability is expected — Fontconfig solves it.
+1. Any widget that currently relies on “whatever the engine uses” should, after this RFC, effectively land on `SystemUI` as primary.
+2. Inter remains usable as an **explicitly named font** if loaded, but not the engine-wide default.
 
 ---
 
-## **9. Implementation Plan (Stages for Claude)**
+## 6. Backwards Compatibility & Tests
 
-### **Stage 1 — Add FontFamily::SystemUI + stub resolution**
+### 6.1 Behavior Guarantees
 
-* Add enum variant.
-* Modify style resolution so SystemUI passes through the backend.
-* Unit test: verifying `FontFamily::SystemUI` is routed properly.
+* On all platforms, the default font for simple text widgets becomes the native UI font.
+* If OS font discovery fails, engine falls back to **embedded Inter** and logs a warning in debug builds.
+* No API breakage for external users:
 
-### **Stage 2 — Backend resolution: macOS, Windows, Linux**
+    * `FontFamily` remains the same.
+    * Text widgets still resolve via `FontFamily` + `FontResolver`.
 
-* macOS → CoreText system UI font descriptor.
-* Windows → DirectWrite lookup `"Segoe UI Variable"` → fallback to `"Segoe UI"`.
-* Linux → Fontconfig `"system-ui"` alias → fallback chain.
+### 6.2 Tests to Add / Adjust
 
-Return clean `ResolvedFont`.
+1. **SystemUI bootstrap test** (per platform, behind `#[cfg]`):
 
-### **Stage 3 — Hook SystemUI into Theme / Typography defaults**
+    * Confirm that `FontManagerTextEngine::new_with_system_ui()` registers at least one face tagged as SystemUI.
+2. **FontResolver SystemUI test**:
 
-* Replace Inter with SystemUI as default in the global theme.
-* Ensure all widgets using default styles inherit SystemUI automatically.
-* Code style uses SystemUI monospace complements.
+    * Ensure `FontFamily::SystemUI` resolves to the SystemUI face if registered.
+3. **Fallback test**:
 
-### **Stage 4 — Replace engine-level “default font path”**
+    * Simulate failure in `load_default_system_ui_font()` (e.g., test-only stub) and check fallback to embedded Inter.
+4. **No-more-hardcoded-Inter test**:
 
-* Remove any hardcoded Inter references.
-* All default paths must now resolve through SystemUI.
-* Update tests expecting `Inter` metrics to reflect SystemUI metrics.
+    * Ensure no production code path still calls `compute_font_id_for_inter` or uses Inter by name except in legacy helper or tests.
 
-### **Stage 5 — Ensure ParagraphEngine handles SystemUI metrics**
+---
 
-* Confirm ascent/descent/line gap passed directly from backend.
-* Run glyph-quad debug examples to verify consistent baselines.
-* Ensure shaping behaves identically across OSes.
+## 7. Implementation Plan (Stages for Claude)
 
-### **Stage 6 — Fallback integration**
+Every stage must compile and keep existing tests green.
+Inter stays as fallback until the final switch, to avoid bricking text.
 
-* Ensure RFC-049 fallback rules activate automatically when SystemUI lacks glyphs.
-* Validate emoji + CJK scripts load fallback families.
+### Stage 1 – Extract & Rename Legacy Inter Provider
 
-### **Stage 7 — Clean integration & robust error handling**
+* Move existing `EMBEDDED_DEFAULT_FONT` logic into `load_legacy_embedded_inter()`.
+* Introduce `SystemFontDescriptor` and `load_default_system_ui_font()` stub that just returns `None` on all platforms.
+* No behavior change yet – text engine still uses legacy Inter helper.
 
-* Error if absolutely no font can be resolved.
-* Provide diagnostic messages.
-* Ensure atlas rebuilds correctly after SystemUI is loaded.
+### Stage 2 – Generic FontIdentity & ID Computation
+
+* Introduce `FontIdentity` and `compute_font_id(identity: &FontIdentity)`.
+* Replace `compute_font_id_for_inter` internally with `compute_font_id` using a constructed `FontIdentity`.
+* No behavior change – still using Inter for everything, but plumbing is now generic.
+
+### Stage 3 – Text Engine Bootstrap via SystemUI Contract
+
+* Add `FontManagerTextEngine::new_with_system_ui()`:
+
+    * Try `load_default_system_ui_font()`.
+    * If success:
+
+        * Register that face as the primary SystemUI font in `FontManager`.
+    * If failure:
+
+        * Use `load_legacy_embedded_inter()` and register as SystemUI.
+
+* Make existing entry points (examples / renderer) use `new_with_system_ui()` instead of raw Inter helpers.
+
+### Stage 4 – Implement Windows SystemUI Provider
+
+* Implement `load_default_system_ui_font()` for Windows using DirectWrite.
+* Wire it to `FontManagerTextEngine::new_with_system_ui()`.
+* Add a Windows-only test that at least asserts `load_default_system_ui_font().is_some()` on a typical environment (skippable if env lacks fonts).
+
+### Stage 5 – Implement macOS SystemUI Provider
+
+* Implement `load_default_system_ui_font()` for macOS using CoreText.
+* Same integration as Windows.
+
+### Stage 6 – Implement Linux SystemUI Provider
+
+* Implement `load_default_system_ui_font()` using fontconfig discovery (or compatible mechanism).
+* If fontconfig is not available, **clearly documented** fallback to DejaVuSans via existing path, but still returning `SystemFontDescriptor` through the new contract.
+
+### Stage 7 – Hook FontFamily::SystemUI & Theme Defaults
+
+* Ensure `FontFamily::SystemUI` resolves directly to the SystemUI face registered by the provider.
+* Switch theme / text defaults so that:
+
+    * `TextStyle::default()` → `FontFamily::SystemUI`.
+* Remove any leftover hidden coupling to Inter as default.
+
+### Stage 8 – Cleanup & Diagnostics
+
+* Remove or internalize any Inter-special-case functions that are no longer needed.
+* Ensure all Inter-specific references are either:
+
+    * Part of legacy fallback, or
+    * Test-only.
+* Add `debug` log lines (only in debug builds) that clearly state which SystemUI font is active (family + PostScript) at startup.

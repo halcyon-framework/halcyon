@@ -759,9 +759,6 @@ impl SceneBuilder {
         color: Color,
         z_index: ZIndex,
     ) {
-        // DEBUG: SceneBuilder coordinate audit
-        println!("=== SCENEBUILDER push_text DEBUG ===");
-        println!("position.y      = {:.2} (stored in SceneNode)", position.y);
         self.nodes.push(SceneNode::Text(TextNode {
             position,
             text,
