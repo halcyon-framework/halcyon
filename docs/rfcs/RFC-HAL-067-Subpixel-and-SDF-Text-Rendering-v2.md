@@ -14,6 +14,8 @@
 * RFC-HAL-050 HarfBuzz Complex Shaping
 * RFC-HAL-051 Font Loading / Hot-Swap
 * RFC-HAL-066 Unified Glyph Raster Pipeline
+* RFC-HAL-092 Unified Typography Rules
+* RFC-HAL-104 Pixel-Stable Text Metrics
 
 ---
 
@@ -109,12 +111,26 @@ Subpixel AA for small/medium UI text, SDF/MSDF for large/dynamic text.
 
 ## **4. Rendering Paths**
 
-### **4.1 Native Subpixel Path**
+### **4.1 Native Grayscale Path**
+
+* Uses grayscale AA from platform rasterizer
+* Outputs `GlyphBitmap` with `GlyphFormat::Grayscale`
+* MAY use `SubpixelBinX` for horizontal positioning stability, but it is optional if only vertical crispness is required
+* Recommended to use `SubpixelBinX` to match egui-style behavior for consistent results
+
+### **4.2 Native Subpixel RGB Path (LCD-AA)**
 
 * Uses LCD-AA from platform rasterizer
 * Outputs `GlyphBitmap` with `GlyphFormat::SubpixelRgb`
-* Preserves fractional x/y
 * Best for 10–40px UI text
+
+#### SubpixelBinX Requirement (MANDATORY)
+
+`SubpixelBinX` is **mandatory** for subpixel RGB glyphs:
+
+* Subpixel RGB glyphs MUST be rasterized and cached per `SubpixelBinX` to ensure stable sampling of LCD subpixels.
+* Rendering the same glyph at different bins MUST result in different bitmaps keyed by `SubpixelBinX`.
+* The atlas key MUST include `subpixel_bin_x` as defined in RFC-HAL-066 Section 5.4.
 
 #### Supported backends:
 
@@ -122,7 +138,11 @@ Subpixel AA for small/medium UI text, SDF/MSDF for large/dynamic text.
 * CoreText: LCD smoothing
 * FreeType: `FT_LOAD_TARGET_LCD` + 3-channel bitmaps
 
-### **4.2 SDF/MSDF Path**
+#### No Feedback Loop Rule
+
+Subpixel phase, sampling offsets, and bin selection influence rendering output only. They MUST NOT feed back into layout, shaping, or metric calculations. No render-time values may be used as layout inputs (RFC-HAL-002).
+
+### **4.3 SDF/MSDF Path**
 
 * Vector-based signed distance fields
 * Best for 40px+ or transformed text
@@ -130,7 +150,13 @@ Subpixel AA for small/medium UI text, SDF/MSDF for large/dynamic text.
 * Multi-channel SDF (MSDF) for sharp corners
 * Output stored as `GlyphBitmap` with `GlyphFormat::Sdf`
 
-### **4.3 Background Stability Constraint**
+#### SubpixelBinX Handling (SDF-Specific)
+
+For SDF/MSDF formats, `SubpixelBinX = Zero` (or equivalent) MUST be used for cache keying. Subpixel phase is expressed purely as continuous sampling in the shader, not through discrete atlas variants.
+
+SDF/MSDF is inherently phase-flexible and does not require per-bin variants in the atlas. The signed distance field allows the shader to sample at arbitrary subpixel positions without pre-rasterizing multiple variants.
+
+### **4.4 Background Stability Constraint**
 
 Native LCD-AA *requires* stable opaque backgrounds.
 Renderer must detect:
@@ -148,7 +174,7 @@ RenderMode::Grayscale
 
 This mirrors macOS, Windows, Chrome, Safari, and Skia behavior.
 
-### **4.4 Decision Rule**
+### **4.5 Decision Rule**
 
 ```
 if text_size <= threshold_px && transform == identity:
@@ -158,6 +184,14 @@ else:
 ```
 
 Threshold default: **40px**.
+
+### **4.6 Stable-Phase Selection**
+
+Format resolution (Grayscale / SubpixelRgb / SDF) occurs before Phase 5. It MUST NOT change dynamically during Phase 6 (Renderer), ensuring no mid-frame mutation or layout invalidation.
+
+### **4.7 Ephemerality Constraint**
+
+Subpixel variants and raster outputs are frame-local assets. They MUST NOT be persisted across frames as references or stateful objects. Only atlas-resident immutable bitmaps may carry over.
 
 ---
 
@@ -397,7 +431,19 @@ No changes.
 * Works with unified raster pipeline (RFC-066)
 * No changes to ParagraphEngine
 
-### **12.2 Future RFCs**
+### **12.2 RFC-HAL-104 Pipeline Integration**
+
+RFC-HAL-104 considers `SubpixelBinX` when mapping physical X positions to atlas entries, and relies on RFC-HAL-067's guarantee that subpixel-aware formats have correct per-bin rasters. Without this guarantee, RFC-HAL-104's stability guarantees for subpixel text do not hold.
+
+Summary of format-specific `SubpixelBinX` requirements:
+
+| Format         | SubpixelBinX Usage                        |
+| -------------- | ----------------------------------------- |
+| Grayscale      | Optional (recommended for consistency)    |
+| SubpixelRgb    | **Mandatory** (per-bin rasterization)     |
+| SDF/MSDF       | Fixed to `Zero` (shader handles phase)    |
+
+### **12.3 Future RFCs**
 
 * RFC-HAL-068 — Text Compositing Effects
 * RFC-HAL-069 — Text Animations & Morphing

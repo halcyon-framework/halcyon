@@ -13,6 +13,8 @@
 * RFC-HAL-050 HarfBuzz Complex Shaping
 * RFC-HAL-051 Font Loading / Hot-Swap
 * RFC-HAL-065 Shaping Implementation
+* RFC-HAL-092 Unified Typography Rules
+* RFC-HAL-104 Pixel-Stable Text Metrics (for subpixel bin usage)
 
 **Implements:**
 A single, unified, cross-platform glyph pipeline:
@@ -24,6 +26,12 @@ A single, unified, cross-platform glyph pipeline:
 5. Text fragment shader (grayscale now, RGB AA later with 064)
 
 This is the final piece before the renderer-level RFCs (028/034/040/045).
+
+---
+
+## **Constitutional Purity Rule**
+
+The raster pipeline is a pure functional stage. It MUST NOT read or mutate WidgetState or AppState. It MUST NOT hold references to shaping, layout, or paragraph data. All AtlasEntry values are immutable.
 
 ---
 
@@ -181,13 +189,45 @@ Atlas stores coverage; renderer must composite using:
 
 This prevents developers from assuming SubpixelRgb is a normal texture.
 
-### **5.3 Atlas Key**
+### **5.3 Subpixel Horizontal Bins (SubpixelBinX)**
+
+To achieve pixel-stable text rendering (per RFC-HAL-104), glyphs MUST be cached with awareness of their horizontal subpixel phase.
+
+#### 5.3.1 Concept
+
+Introduce `SubpixelBinX` — a discrete horizontal subpixel phase:
 
 ```
-(font_id, glyph_id, px_size, format)
+pub enum SubpixelBinX {
+    Zero,   // 0.00 - 0.125
+    One,    // 0.125 - 0.375
+    Two,    // 0.375 - 0.625
+    Three,  // 0.625 - 0.875
+    // Values >= 0.875 wrap to Zero of next integer pixel
+}
 ```
 
-### **5.4 Structure**
+The exact fractional thresholds are tied to the device's logical → physical mapping and MAY be adjusted, but the count (4 bins) is fixed by this RFC.
+
+#### 5.3.2 Bin Purpose
+
+Different subpixel phases produce visually different rasterizations of the same glyph. By quantizing to 4 bins, Halcyon:
+
+* Limits atlas memory usage (4 variants max per glyph/size)
+* Ensures repeated glyphs at the same phase re-use identical bitmaps
+* Enables stable text appearance across frames
+
+### **5.4 Atlas Key (Extended)**
+
+The glyph cache key MUST include the subpixel bin:
+
+```
+(font_id, glyph_id, px_size, glyph_format, subpixel_bin_x)
+```
+
+For formats that do not benefit from subpixel positioning (e.g., SDF/MSDF), `subpixel_bin_x` MUST be fixed to `Zero`.
+
+### **5.5 Structure**
 
 ```
 pub struct GlyphAtlas {
@@ -197,17 +237,77 @@ pub struct GlyphAtlas {
 }
 ```
 
-### **5.5 Insertion Algorithm**
+### **5.6 Subpixel Quantization Rules**
 
-1. Check if atlas contains key
+#### 5.6.1 Mapping Physical X to Bins
+
+Define a deterministic function `quantize_x_to_bin(x_phys: f32)` that returns:
+
+* `x_int_px: i32` — integer pixel position
+* `bin: SubpixelBinX` — one of the four phases
+
+```
+fn quantize_x_to_bin(x_phys: f32) -> (i32, SubpixelBinX) {
+    let x_int = x_phys.floor() as i32;
+    let frac = x_phys - x_phys.floor();
+    let bin = match frac {
+        f if f < 0.125 => SubpixelBinX::Zero,
+        f if f < 0.375 => SubpixelBinX::One,
+        f if f < 0.625 => SubpixelBinX::Two,
+        f if f < 0.875 => SubpixelBinX::Three,
+        _ => SubpixelBinX::Zero,  // wraps to next pixel handled by caller
+    };
+    (x_int, bin)
+}
+```
+
+#### 5.6.2 Quantization Requirements
+
+* Rounding thresholds MUST be stable and monotonic (no randomness).
+* For CJK or other script classes where integer-only positioning is preferred, the policy MAY force `bin = Zero` (integer-only X).
+* The quantization function MUST be deterministic: the same `x_phys` value MUST always produce the same `(x_int_px, bin)` pair.
+
+#### 5.6.3 Cache Guarantee
+
+For any given `(font_id, glyph_id, px_size, format, bin)`, the glyph's bitmap is rasterized **at most once** and reused for all occurrences with the same bin. Different bins are allowed to produce different bitmaps of the same glyph.
+
+### **5.7 Atlas Entry with Subpixel Bin**
+
+Each atlas entry MUST store the `subpixel_bin_x` associated with that glyph variant:
+
+```
+pub struct AtlasEntry {
+    pub uv_min: [f32; 2],
+    pub uv_max: [f32; 2],
+    pub offset_px: (i32, i32),
+    pub bitmap_size_px: (u32, u32),
+    pub subpixel_bin_x: SubpixelBinX,
+}
+```
+
+This value is part of the lookup key and MUST NOT be ignored at quad-building time.
+
+RFC-HAL-104 uses `subpixel_bin_x` to ensure stable mapping from glyph physical X positions into atlas variants; the combination of `x_int_px` and `subpixel_bin_x` ensures repeated glyphs re-use identical bitmaps at identical phases.
+
+### **5.7.1 Reference Safety Rule**
+
+AtlasEntry MUST NOT contain references into shaper output, font parser structures, or paragraph/line allocations. Only raw numeric fields and texture coordinates are allowed.
+
+### **5.8 Insertion Algorithm**
+
+1. Check if atlas contains key (including `subpixel_bin_x`)
 2. If not → allocate shelf region
 3. Upload bitmap to correct channel format
-4. Store `uv_min`, `uv_max`, `advance`, bearings
+4. Store `uv_min`, `uv_max`, `offset_px`, `bitmap_size_px`, `subpixel_bin_x`
 
-### **5.6 Eviction (Future RFC)**
+### **5.9 Eviction (Future RFC)**
 
 066 requires no eviction.
 Atlas grows until full.
+
+### **5.10 Frame Phase Placement**
+
+Atlas lookup occurs in Phase 5 (Scene Build). Rasterization or atlas uploads occur only between frames. No rasterization work is permitted during active frame phases (RFC-HAL-001).
 
 ---
 

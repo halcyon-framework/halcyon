@@ -13,6 +13,7 @@
 * RFC-HAL-066 Unified Glyph Raster Pipeline
 * RFC-HAL-067 Subpixel & SDF Text Rendering v2
 * RFC-HAL-068 Text Compositing Effects
+* RFC-HAL-104 Pixel-Stable Text Metrics & Glyph Quad Normalization
 
 ---
 
@@ -21,6 +22,28 @@
 **Not implemented**
 
 Animated text effects are not implemented.
+
+---
+
+## **RFC-HAL-104 Stability Invariant**
+
+All animated text effects defined in this RFC operate on top of RFC-HAL-104-compliant glyph quads. Base text geometry MUST already satisfy RFC-HAL-104's pixel stability rules before any effects are applied.
+
+### Invariant Requirements
+
+1. Base glyph quad positions (prior to applying FX) are **integer physical pixels** as per RFC-HAL-104 Rule 5.
+2. Effect systems are allowed to apply **fractional offsets** to the rendered vertices for visual animation.
+3. These fractional offsets are considered purely visual and MUST NOT feed back into any cached metrics, layout, or hit-testing.
+
+### No Feedback Loop Rule
+
+Animated offsets MUST NOT be used as input to any metric, layout, or baseline computation. Any sampling of text geometry for layout or measurement MUST use the unmodified RFC-HAL-104 base positions.
+
+This ensures that animated effects remain purely cosmetic and do not compromise the stability guarantees established by RFC-HAL-104.
+
+### Phase Isolation Rule
+
+All animated text effects operate strictly in Phase 5 (Scene Build) and Phase 6 (Renderer). They MUST NOT mutate WidgetState, AppState, text buffers, or layout metrics during any frame phase.
 
 ---
 
@@ -217,6 +240,10 @@ fn curve_breathe(t, freq) -> f32 {
 scale = base_radius * (1.0 + amplitude * curve_pulse(time+phase, frequency));
 ```
 
+### Purely Visual Offset Rule
+
+Fractional offsets applied for animation are visual only. They MUST NOT be incorporated into layout, hit-testing, caret placement, or measurement. All of those use the unmodified RFC-HAL-104 integer-aligned quads.
+
 #### **Breathing Outline**
 
 ```
@@ -228,8 +255,10 @@ thickness = lerp(min_thickness, max_thickness,
 
 ```
 offset = vec2(dx, dy) * curve_sin(time+phase, frequency);
-quad_position += offset;
+quad_position += offset;  // Fractional offset applied at render time only
 ```
+
+Note: This offset is purely visual. The base `quad_position` remains the RFC-HAL-104-compliant integer pixel position. The animated offset is applied only during vertex emission to the GPU and does not affect layout, hit-testing, or cached geometry.
 
 #### **Color Shift**
 
