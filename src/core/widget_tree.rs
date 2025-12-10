@@ -320,6 +320,34 @@ impl WidgetTree {
 
     /// Remove a node and all its children
     pub fn remove_node(&mut self, node_id: NodeId) {
+        // First, unlink the top-level node from its parent's child list
+        if let Some(node) = &self.nodes[node_id.0] {
+            if let Some(parent_id) = node.parent {
+                let next_sibling = node.next_sibling;
+                if let Some(parent) = &mut self.nodes[parent_id.0] {
+                    if parent.first_child == Some(node_id) {
+                        // Node is first child - update parent's first_child
+                        parent.first_child = next_sibling;
+                    } else {
+                        // Node is in sibling chain - find and unlink
+                        let mut prev_id = parent.first_child;
+                        while let Some(pid) = prev_id {
+                            if let Some(prev_node) = &mut self.nodes[pid.0] {
+                                if prev_node.next_sibling == Some(node_id) {
+                                    prev_node.next_sibling = next_sibling;
+                                    break;
+                                }
+                                prev_id = prev_node.next_sibling;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Now remove the node and all its children
         let mut to_remove = vec![node_id];
 
         while let Some(current_id) = to_remove.pop() {

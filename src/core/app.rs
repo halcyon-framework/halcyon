@@ -2260,7 +2260,7 @@ impl App {
         // Create widget tree with ScreenHost as root
         let mut widget_tree = WidgetTree::new();
         let screen_host = widget_tree.create_root(
-            Box::new(crate::widgets::container::Container::new(NodeId(0), 0.0)),
+            Box::new(crate::widgets::screen_host::ScreenHost::new()),
             None,
             0,
         );
@@ -2268,6 +2268,9 @@ impl App {
         // Set up AppRoot with proper Screen infrastructure
         let mut app_root = AppRoot::new(AppContext::new(theme.clone()), screen_host);
         app_root.push_screen(Box::new(screen));
+
+        // Initial rebuild to populate the tree before first frame
+        app_root.rebuild_active_view(&mut widget_tree);
 
         let mut event_router = EventRouter::new();
         let mut input_fusion = crate::core::input_fusion::InputFusion::new();
