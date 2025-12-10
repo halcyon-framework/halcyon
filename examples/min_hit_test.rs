@@ -4,6 +4,7 @@
 // No GUI - pure layout/paint/hit-test verification
 
 use halcyon::prelude::*;
+use halcyon::replace_widget;
 
 fn main() {
     // Enable logging
@@ -118,22 +119,14 @@ fn build_extended_tree() -> WidgetTree {
     let button_label = tree.add_child(button_container, Box::new(Label::new("Click Me")), None, 0);
 
     // Replace button_container with actual Button
-    let (temp_container, _, _) = tree.take_widget(button_container).unwrap();
-    drop(temp_container);
-    tree.restore_widget(
+    replace_widget!(
+        tree,
         button_container,
-        Box::new(Button::new(button_label).with_padding(8.0)),
-        RectF::zero(),
+        Button::new(button_label).with_padding(8.0)
     );
 
     // Update Container to reference Row
-    let (container_widget, _, _) = tree.take_widget(container).unwrap();
-    drop(container_widget);
-    tree.restore_widget(
-        container,
-        Box::new(Container::new(row, 20.0)),
-        RectF::zero(),
-    );
+    replace_widget!(tree, container, Container::new(row, 20.0));
 
     // Fixed vertical spacer (50px) - RFC-HAL-011 v2.0 FixedSpacer
     tree.add_child(root, Box::new(FixedSpacer::vertical(50.0)), None, 0);

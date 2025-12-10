@@ -3,6 +3,7 @@
 // RFC-HAL-087: Updated to use NodeId-based lookup instead of WidgetId
 
 use halcyon::prelude::*;
+use halcyon::replace_widget;
 
 /// Holds the key NodeIds we need for testing
 struct ShowcaseNodes {
@@ -215,12 +216,10 @@ fn build_showcase_structure() -> (WidgetTree, ShowcaseNodes) {
     let btn1_container = tree.add_child(button_row, Box::new(Label::new("placeholder")), None, 0);
     let btn1_label = tree.add_child(btn1_container, Box::new(Label::new("Click Me")), None, 0);
 
-    let (temp, _, _) = tree.take_widget(btn1_container).unwrap();
-    drop(temp);
-    tree.restore_widget(
+    replace_widget!(
+        tree,
         btn1_container,
-        Box::new(Button::new(btn1_label).with_padding(8.0)),
-        RectF::zero(),
+        Button::new(btn1_label).with_padding(8.0)
     );
     let btn1 = btn1_container;
 
@@ -232,12 +231,10 @@ fn build_showcase_structure() -> (WidgetTree, ShowcaseNodes) {
     let btn2_container = tree.add_child(button_row, Box::new(Label::new("placeholder")), None, 0);
     let btn2_label = tree.add_child(btn2_container, Box::new(Label::new("Another")), None, 0);
 
-    let (temp, _, _) = tree.take_widget(btn2_container).unwrap();
-    drop(temp);
-    tree.restore_widget(
+    replace_widget!(
+        tree,
         btn2_container,
-        Box::new(Button::new(btn2_label).with_padding(8.0)),
-        RectF::zero(),
+        Button::new(btn2_label).with_padding(8.0)
     );
     let _btn2 = btn2_container;
 
@@ -247,13 +244,7 @@ fn build_showcase_structure() -> (WidgetTree, ShowcaseNodes) {
     let panel = tree.add_child(root, Box::new(Label::new("placeholder")), None, 0);
     let panel_label = tree.add_child(panel, Box::new(Label::new("Inside Panel")), None, 0);
 
-    let (temp, _, _) = tree.take_widget(panel).unwrap();
-    drop(temp);
-    tree.restore_widget(
-        panel,
-        Box::new(Panel::new(panel_label).with_padding(20.0)),
-        RectF::zero(),
-    );
+    replace_widget!(tree, panel, Panel::new(panel_label).with_padding(20.0));
 
     let nodes = ShowcaseNodes {
         root,

@@ -6,6 +6,7 @@ use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameConte
 use halcyon::core::layout::FlexParams;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
+use halcyon::replace_widget;
 
 const GUTTER: f32 = 8.0;
 
@@ -48,9 +49,10 @@ impl Screen for FlowGridMegatestScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         // Root ScrollArea with padding container
         let scroll_area = cx.mount_child(Box::new(ScrollArea::new(NodeId(0))));
+        let tree = &mut cx.tree;
 
         // Create vertical Flex::column to stack all sections
-        let main_column = cx.tree.add_child(
+        let main_column = tree.add_child(
             scroll_area,
             Box::new(Flex::column().with_spacing(16.0)),
             None,
@@ -60,13 +62,9 @@ impl Screen for FlowGridMegatestScreen {
         // ========================================================================
         // SECTION 1: Responsive Elastic FlowGrid
         // ========================================================================
-        add_section_header(
-            &mut cx.tree,
-            main_column,
-            "Section 1 - Responsive Elastic FlowGrid",
-        );
+        add_section_header(tree, main_column, "Section 1 - Responsive Elastic FlowGrid");
 
-        let section1_grid = cx.tree.add_child(
+        let section1_grid = tree.add_child(
             main_column,
             Box::new(FlowGrid::new(100.0).with_spacing(GUTTER)),
             None,
@@ -74,19 +72,15 @@ impl Screen for FlowGridMegatestScreen {
         );
 
         for i in 1..=8 {
-            add_elastic_button(&mut cx.tree, section1_grid, &format!("Elastic {}", i), i);
+            add_elastic_button(tree, section1_grid, &format!("Elastic {}", i), i);
         }
 
         // ========================================================================
         // SECTION 2: Fixed Tile Grid (fixed width AND height)
         // ========================================================================
-        add_section_header(
-            &mut cx.tree,
-            main_column,
-            "Section 2 - Fixed Tile Grid (100x60)",
-        );
+        add_section_header(tree, main_column, "Section 2 - Fixed Tile Grid (100x60)");
 
-        let section2_grid = cx.tree.add_child(
+        let section2_grid = tree.add_child(
             main_column,
             Box::new(
                 Flex::row()
@@ -99,26 +93,15 @@ impl Screen for FlowGridMegatestScreen {
         );
 
         for i in 1..=10 {
-            add_fixed_tile(
-                &mut cx.tree,
-                section2_grid,
-                &format!("Tile {}", i),
-                100.0,
-                60.0,
-                i,
-            );
+            add_fixed_tile(tree, section2_grid, &format!("Tile {}", i), 100.0, 60.0, i);
         }
 
         // ========================================================================
         // SECTION 3: Fixed Width Only (natural height from content)
         // ========================================================================
-        add_section_header(
-            &mut cx.tree,
-            main_column,
-            "Section 3 - Fixed Width Only (120px)",
-        );
+        add_section_header(tree, main_column, "Section 3 - Fixed Width Only (120px)");
 
-        let section3_grid = cx.tree.add_child(
+        let section3_grid = tree.add_child(
             main_column,
             Box::new(
                 Flex::row()
@@ -131,25 +114,15 @@ impl Screen for FlowGridMegatestScreen {
         );
 
         for i in 1..=8 {
-            add_fixed_width_button(
-                &mut cx.tree,
-                section3_grid,
-                &format!("Width {}", i),
-                120.0,
-                i,
-            );
+            add_fixed_width_button(tree, section3_grid, &format!("Width {}", i), 120.0, i);
         }
 
         // ========================================================================
         // SECTION 4: Min Width Only (standard FlowGrid behavior)
         // ========================================================================
-        add_section_header(
-            &mut cx.tree,
-            main_column,
-            "Section 4 - Min Width Only (80px basis)",
-        );
+        add_section_header(tree, main_column, "Section 4 - Min Width Only (80px basis)");
 
-        let section4_grid = cx.tree.add_child(
+        let section4_grid = tree.add_child(
             main_column,
             Box::new(FlowGrid::new(80.0).with_spacing(GUTTER)),
             None,
@@ -157,15 +130,15 @@ impl Screen for FlowGridMegatestScreen {
         );
 
         for i in 1..=12 {
-            add_elastic_button(&mut cx.tree, section4_grid, &format!("Min {}", i), i + 100);
+            add_elastic_button(tree, section4_grid, &format!("Min {}", i), i + 100);
         }
 
         // ========================================================================
         // SECTION 5: Mixed Constraints Grid
         // ========================================================================
-        add_section_header(&mut cx.tree, main_column, "Section 5 - Mixed Constraints");
+        add_section_header(tree, main_column, "Section 5 - Mixed Constraints");
 
-        let section5_grid = cx.tree.add_child(
+        let section5_grid = tree.add_child(
             main_column,
             Box::new(
                 Flex::row()
@@ -178,29 +151,23 @@ impl Screen for FlowGridMegatestScreen {
         );
 
         // Fixed width items
-        add_fixed_width_button(&mut cx.tree, section5_grid, "FW 100", 100.0, 201);
-        add_fixed_width_button(&mut cx.tree, section5_grid, "FW 150", 150.0, 202);
+        add_fixed_width_button(tree, section5_grid, "FW 100", 100.0, 201);
+        add_fixed_width_button(tree, section5_grid, "FW 150", 150.0, 202);
 
         // Fixed height items (with grow)
-        add_fixed_height_button(&mut cx.tree, section5_grid, "FH 40", 40.0, 203);
-        add_fixed_height_button(&mut cx.tree, section5_grid, "FH 60", 60.0, 204);
+        add_fixed_height_button(tree, section5_grid, "FH 40", 40.0, 203);
+        add_fixed_height_button(tree, section5_grid, "FH 60", 60.0, 204);
 
         // Fixed tile items
-        add_fixed_tile(&mut cx.tree, section5_grid, "80x50", 80.0, 50.0, 205);
-        add_fixed_tile(&mut cx.tree, section5_grid, "120x70", 120.0, 70.0, 206);
+        add_fixed_tile(tree, section5_grid, "80x50", 80.0, 50.0, 205);
+        add_fixed_tile(tree, section5_grid, "120x70", 120.0, 70.0, 206);
 
         // Elastic items with basis
-        add_elastic_with_basis(&mut cx.tree, section5_grid, "Grow 1", 100.0, 1.0, 207);
-        add_elastic_with_basis(&mut cx.tree, section5_grid, "Grow 2", 100.0, 2.0, 208);
+        add_elastic_with_basis(tree, section5_grid, "Grow 1", 100.0, 1.0, 207);
+        add_elastic_with_basis(tree, section5_grid, "Grow 2", 100.0, 2.0, 208);
 
         // Update scroll_area with correct content NodeId
-        let (temp, _, _) = cx.tree.take_widget(scroll_area).unwrap();
-        drop(temp);
-        cx.tree.restore_widget(
-            scroll_area,
-            Box::new(ScrollArea::new(main_column)),
-            RectF::zero(),
-        );
+        replace_widget!(tree, scroll_area, ScrollArea::new(main_column));
 
         &mut self.placeholder
     }
@@ -241,16 +208,12 @@ fn add_section_header(tree: &mut WidgetTree, parent: NodeId, text: &str) {
     );
 
     // Update container with correct child
-    let (temp, _, _) = tree.take_widget(header_container).unwrap();
-    drop(temp);
-    tree.restore_widget(
+    replace_widget!(
+        tree,
         header_container,
-        Box::new(
-            Container::new(header_label, 8.0)
-                .with_background(Color::from_hex(0x333333))
-                .with_radius(4.0),
-        ),
-        RectF::zero(),
+        Container::new(header_label, 8.0)
+            .with_background(Color::from_hex(0x333333))
+            .with_radius(4.0)
     );
 }
 
@@ -274,23 +237,19 @@ fn add_elastic_button(tree: &mut WidgetTree, parent: NodeId, text: &str, id: usi
     );
 
     // Update button with correct child
-    let (temp, _, _) = tree.take_widget(button).unwrap();
-    drop(temp);
-    tree.restore_widget(
+    replace_widget!(
+        tree,
         button,
-        Box::new(Button::new(label).with_padding(8.0).on_click(move || {
+        Button::new(label).with_padding(8.0).on_click(move || {
             println!("CLICK: {} (id={})", text_owned, id);
-        })),
-        RectF::zero(),
+        })
     );
 
     // Update container with button and fixed height for uniform look
-    let (temp, _, _) = tree.take_widget(container).unwrap();
-    drop(temp);
-    tree.restore_widget(
+    replace_widget!(
+        tree,
         container,
-        Box::new(Container::new(button, 0.0).with_height(40.0)),
-        RectF::zero(),
+        Container::new(button, 0.0).with_height(40.0)
     );
 }
 
@@ -321,27 +280,21 @@ fn add_fixed_tile(
     );
 
     // Update button with correct child
-    let (temp, _, _) = tree.take_widget(button).unwrap();
-    drop(temp);
-    tree.restore_widget(
+    replace_widget!(
+        tree,
         button,
-        Box::new(Button::new(label).with_padding(4.0).on_click(move || {
+        Button::new(label).with_padding(4.0).on_click(move || {
             println!("CLICK: {} (id={})", text_owned, id);
-        })),
-        RectF::zero(),
+        })
     );
 
     // Update container with fixed width AND height
-    let (temp, _, _) = tree.take_widget(container).unwrap();
-    drop(temp);
-    tree.restore_widget(
+    replace_widget!(
+        tree,
         container,
-        Box::new(
-            Container::new(button, 0.0)
-                .with_width(width)
-                .with_height(height),
-        ),
-        RectF::zero(),
+        Container::new(button, 0.0)
+            .with_width(width)
+            .with_height(height)
     );
 }
 
@@ -371,23 +324,19 @@ fn add_fixed_width_button(
     );
 
     // Update button with correct child
-    let (temp, _, _) = tree.take_widget(button).unwrap();
-    drop(temp);
-    tree.restore_widget(
+    replace_widget!(
+        tree,
         button,
-        Box::new(Button::new(label).with_padding(8.0).on_click(move || {
+        Button::new(label).with_padding(8.0).on_click(move || {
             println!("CLICK: {} (id={})", text_owned, id);
-        })),
-        RectF::zero(),
+        })
     );
 
     // Update container with fixed width only
-    let (temp, _, _) = tree.take_widget(container).unwrap();
-    drop(temp);
-    tree.restore_widget(
+    replace_widget!(
+        tree,
         container,
-        Box::new(Container::new(button, 0.0).with_width(width)),
-        RectF::zero(),
+        Container::new(button, 0.0).with_width(width)
     );
 }
 
@@ -417,23 +366,19 @@ fn add_fixed_height_button(
     );
 
     // Update button with correct child
-    let (temp, _, _) = tree.take_widget(button).unwrap();
-    drop(temp);
-    tree.restore_widget(
+    replace_widget!(
+        tree,
         button,
-        Box::new(Button::new(label).with_padding(8.0).on_click(move || {
+        Button::new(label).with_padding(8.0).on_click(move || {
             println!("CLICK: {} (id={})", text_owned, id);
-        })),
-        RectF::zero(),
+        })
     );
 
     // Update container with fixed height only
-    let (temp, _, _) = tree.take_widget(container).unwrap();
-    drop(temp);
-    tree.restore_widget(
+    replace_widget!(
+        tree,
         container,
-        Box::new(Container::new(button, 0.0).with_height(height)),
-        RectF::zero(),
+        Container::new(button, 0.0).with_height(height)
     );
 
     // Set flex params for grow behavior
@@ -474,23 +419,19 @@ fn add_elastic_with_basis(
     );
 
     // Update button with correct child
-    let (temp, _, _) = tree.take_widget(button).unwrap();
-    drop(temp);
-    tree.restore_widget(
+    replace_widget!(
+        tree,
         button,
-        Box::new(Button::new(label).with_padding(8.0).on_click(move || {
+        Button::new(label).with_padding(8.0).on_click(move || {
             println!("CLICK: {} (id={})", text_owned, id);
-        })),
-        RectF::zero(),
+        })
     );
 
     // Update container with fixed height
-    let (temp, _, _) = tree.take_widget(container).unwrap();
-    drop(temp);
-    tree.restore_widget(
+    replace_widget!(
+        tree,
         container,
-        Box::new(Container::new(button, 0.0).with_height(40.0)),
-        RectF::zero(),
+        Container::new(button, 0.0).with_height(40.0)
     );
 
     // Set custom flex params

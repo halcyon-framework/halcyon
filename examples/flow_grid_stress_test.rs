@@ -6,6 +6,7 @@ use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameConte
 use halcyon::core::scene::Color;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
+use halcyon::replace_widget;
 
 const NUM_BUTTONS: usize = 100;
 const MIN_BUTTON_WIDTH: f32 = 120.0;
@@ -49,9 +50,10 @@ impl Screen for FlowGridStressScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         // Create ScrollArea as the screen root
         let scroll_area = cx.mount_child(Box::new(ScrollArea::new(NodeId(0))));
+        let tree = &mut cx.tree;
 
         // Create FlowGrid as the scrollable content
-        let flow_grid = cx.tree.add_child(
+        let flow_grid = tree.add_child(
             scroll_area,
             Box::new(FlowGrid::new(MIN_BUTTON_WIDTH).with_spacing(GUTTER)),
             None,
@@ -62,11 +64,10 @@ impl Screen for FlowGridStressScreen {
         for button_num in 1..=NUM_BUTTONS {
             // Create container to hold button with fixed height
             let container =
-                cx.tree
-                    .add_child(flow_grid, Box::new(Container::new(NodeId(0), 0.0)), None, 0);
+                tree.add_child(flow_grid, Box::new(Container::new(NodeId(0), 0.0)), None, 0);
 
             // Create button with label child
-            let button = cx.tree.add_child(
+            let button = tree.add_child(
                 container,
                 Box::new(Button::new(NodeId(0)).with_padding(8.0)),
                 None,
@@ -74,7 +75,7 @@ impl Screen for FlowGridStressScreen {
             );
 
             // Create label for button text
-            let label = cx.tree.add_child(
+            let label = tree.add_child(
                 button,
                 Box::new(
                     Label::new(&format!("Button {}", button_num))
@@ -86,34 +87,24 @@ impl Screen for FlowGridStressScreen {
             );
 
             // Update button with correct child
-            let (temp, _, _) = cx.tree.take_widget(button).unwrap();
-            drop(temp);
-            cx.tree.restore_widget(
+            replace_widget!(
+                tree,
                 button,
-                Box::new(Button::new(label).with_padding(8.0).on_click(move || {
+                Button::new(label).with_padding(8.0).on_click(move || {
                     println!("CLICK: Button {}", button_num);
-                })),
-                RectF::zero(),
+                })
             );
 
             // Update container with button and fixed height
-            let (temp, _, _) = cx.tree.take_widget(container).unwrap();
-            drop(temp);
-            cx.tree.restore_widget(
+            replace_widget!(
+                tree,
                 container,
-                Box::new(Container::new(button, 0.0).with_height(BUTTON_HEIGHT)),
-                RectF::zero(),
+                Container::new(button, 0.0).with_height(BUTTON_HEIGHT)
             );
         }
 
         // Update scroll_area with correct content NodeId
-        let (temp, _, _) = cx.tree.take_widget(scroll_area).unwrap();
-        drop(temp);
-        cx.tree.restore_widget(
-            scroll_area,
-            Box::new(ScrollArea::new(flow_grid)),
-            RectF::zero(),
-        );
+        replace_widget!(tree, scroll_area, ScrollArea::new(flow_grid));
 
         // Return placeholder - the actual UI is mounted in the tree via mount_child
         &mut self.placeholder
