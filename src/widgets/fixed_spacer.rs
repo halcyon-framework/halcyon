@@ -5,7 +5,7 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-use crate::utils::math::{RectF, Size};
+use crate::core::math::{RectF, Size};
 
 /// Fixed-size spacer widget.
 ///

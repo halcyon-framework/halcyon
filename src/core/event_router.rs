@@ -1272,7 +1272,7 @@ mod tests {
     use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
     use crate::core::widget_tree::{NodeId, WidgetTree};
     use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-    use crate::utils::math::{Point, RectF, Size};
+    use crate::core::math::{Point, RectF, Size};
     use std::cell::RefCell;
     use std::rc::Rc;
 

@@ -6,7 +6,7 @@ use halcyon::core::app::{Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::scene::Color;
 use halcyon::core::widget::Widget;
-use halcyon::utils::math::RectF;
+use halcyon::core::math::RectF;
 use halcyon::widgets::label::Label;
 
 /// DebugScreen: A secondary screen demonstrating navigation.

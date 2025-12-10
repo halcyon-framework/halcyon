@@ -9,7 +9,7 @@
 use crate::platform::native_font_backend::GlyphFormat;
 use crate::renderer::FrameEpoch;
 use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId, GpuResourceKind};
-use crate::utils::math::{RectF, Size};
+use crate::core::math::{RectF, Size};
 use std::collections::HashMap;
 
 /// wgpu requires bytes_per_row to be a multiple of 256 for texture uploads.

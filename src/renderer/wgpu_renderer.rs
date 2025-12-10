@@ -23,7 +23,7 @@ use crate::renderer::pipelines::path_pipeline::PathVertex;
 use crate::renderer::pipelines::text_pipeline::{TextPipeline, create_text_pipeline};
 use crate::renderer::staging_pool::StagingBufferPool;
 use crate::renderer::text_vertex::TextVertex;
-use crate::utils::math::RectF;
+use crate::core::math::RectF;
 use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 

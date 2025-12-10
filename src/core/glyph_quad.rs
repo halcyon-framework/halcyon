@@ -260,7 +260,7 @@ pub fn run_advance_logical(clusters: &[ShapedCluster], scale_factor: f32) -> f32
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::utils::math::{RectF, Size};
+    use crate::core::math::{RectF, Size};
 
     fn make_entry(advance: f32, bearing_x: f32, bearing_y: f32, w: f32, h: f32) -> AtlasEntry {
         AtlasEntry {

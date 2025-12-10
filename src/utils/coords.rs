@@ -6,7 +6,7 @@
 //!
 //! See RFC-HAL-024 Layer C for the canonical coordinate space definitions.
 
-use crate::utils::math::{Point, RectF};
+use crate::core::math::{Point, RectF};
 
 /// DPI scale factors for converting between logical and physical coordinates.
 ///

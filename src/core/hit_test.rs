@@ -5,7 +5,7 @@
 // Query returns candidates; caller iterates in reverse for front-to-back.
 
 use crate::core::widget_tree::NodeId;
-use crate::utils::math::{Point, RectF};
+use crate::core::math::{Point, RectF};
 
 /// Cell width for the hit-test grid (logical pixels).
 pub const HIT_TEST_CELL_WIDTH: f32 = 64.0;

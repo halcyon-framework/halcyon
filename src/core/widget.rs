@@ -6,7 +6,7 @@ use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use crate::utils::math::{RectF, Size};
+use crate::core::math::{RectF, Size};
 use std::any::Any;
 
 // ============================================================================
@@ -112,7 +112,7 @@ impl<'a> LayoutContext<'a> {
     pub fn relayout_child_with_size(
         &mut self,
         child_id: crate::core::widget_tree::NodeId,
-        size: crate::utils::math::Size,
+        size: crate::core::math::Size,
     ) {
         // Get existing rect for position
         let old_rect = match self.tree.get_rect(child_id) {
@@ -236,9 +236,9 @@ pub struct EventContext<'a> {
 
     // RFC-HAL-033 Phase 2: Fused event fields (internal, not exposed to widgets yet)
     /// Global cursor/pointer position
-    fused_global_pos: Option<crate::utils::math::Point>,
+    fused_global_pos: Option<crate::core::math::Point>,
     /// Local position relative to widget bounds
-    fused_local_pos: Option<crate::utils::math::Point>,
+    fused_local_pos: Option<crate::core::math::Point>,
     /// Pointer movement delta
     fused_delta: Option<(f32, f32)>,
     /// Click count for multi-click detection
@@ -274,8 +274,8 @@ impl<'a> EventContext<'a> {
         widget_id: TreeWidgetId,
         tree: *mut WidgetTree,
         frame_time_ms: u64,
-        global_pos: Option<crate::utils::math::Point>,
-        local_pos: Option<crate::utils::math::Point>,
+        global_pos: Option<crate::core::math::Point>,
+        local_pos: Option<crate::core::math::Point>,
         delta: Option<(f32, f32)>,
         click_count: Option<u32>,
         buttons: Option<crate::core::event::PointerButtonsState>,

@@ -1,6 +1,6 @@
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::TreeWidgetId;
-use crate::utils::math::Point;
+use crate::core::math::Point;
 
 // ============================================================================
 // RFC-HAL-009: Event Types

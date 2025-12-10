@@ -5,7 +5,7 @@ use crate::core::hit_test::{
 use crate::core::layout::{Constraints, FlexParams, LayoutResult};
 use crate::core::widget::{Widget, WidgetContentKey};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use crate::utils::math::{Point, RectF, Size};
+use crate::core::math::{Point, RectF, Size};
 use std::any::Any;
 use std::collections::HashMap;
 

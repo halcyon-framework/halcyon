@@ -20,7 +20,7 @@ pub mod prelude {
     pub use crate::platform::window::*;
     pub use crate::renderer::wgpu_renderer::*;
     pub use crate::utils::id::*;
-    pub use crate::utils::math::*;
+    pub use crate::core::math::*;
     // RFC-HAL-011 v2.0: Tier-1 Widgets
     pub use crate::widgets::button::*;
     pub use crate::widgets::container::*;

@@ -12,7 +12,7 @@
 // These are not standalone Widget implementations - they are owned by ScrollArea.
 
 use crate::core::scene::Color;
-use crate::utils::math::RectF;
+use crate::core::math::RectF;
 
 // =============================================================================
 // RFC-HAL-086 Stage 10: Correct thumb→scroll mapping helpers

@@ -8,7 +8,7 @@ use crate::core::scene::Color;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-use crate::utils::math::RectF;
+use crate::core::math::RectF;
 use crate::widgets::flex::Flex;
 
 /// A responsive grid that wraps items into rows

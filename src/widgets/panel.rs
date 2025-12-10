@@ -9,7 +9,7 @@ use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-use crate::utils::math::{RectF, Size};
+use crate::core::math::{RectF, Size};
 
 /// Framed container with border and background
 pub struct Panel {

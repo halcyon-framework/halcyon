@@ -5,7 +5,7 @@ use crate::core::scene::Color;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-use crate::utils::math::{RectF, Size};
+use crate::core::math::{RectF, Size};
 
 /// Legend widget - fieldset-style container with inline caption
 ///

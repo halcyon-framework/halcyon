@@ -17,3 +17,4 @@ pub mod text_shaper;
 pub mod theme;
 pub mod widget;
 pub mod widget_tree;
+pub mod math;

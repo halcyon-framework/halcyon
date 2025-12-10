@@ -1,5 +1,5 @@
 use crate::utils::id::TreeWidgetId;
-use crate::utils::math::{Point, RectF};
+use crate::core::math::{Point, RectF};
 use std::cell::UnsafeCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

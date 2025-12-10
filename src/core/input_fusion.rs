@@ -9,7 +9,7 @@ use crate::core::event::{
     PointerDevice, RawButtonState, RawInputEvent, ScrollSource, ShortcutId, ShortcutScope,
     WheelDelta,
 };
-use crate::utils::math::Point;
+use crate::core::math::Point;
 use std::collections::HashSet;
 use std::time::Instant;
 

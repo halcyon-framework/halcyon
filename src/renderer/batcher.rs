@@ -44,7 +44,7 @@
 
 use crate::core::scene::{Color, SceneNode, ZIndex};
 use crate::renderer::path::{PathDebugMode, PathDraw};
-use crate::utils::math::{Point, RectF};
+use crate::core::math::{Point, RectF};
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -418,7 +418,7 @@ pub enum PrimitiveData {
     },
     /// Text placeholder (text handled separately by glyphon)
     Text {
-        position: crate::utils::math::Point,
+        position: crate::core::math::Point,
         text: String,
         font_size: f32,
         color: Color,
@@ -428,26 +428,26 @@ pub enum PrimitiveData {
     // RFC-R-003: Shape primitives (Stage 1 scaffold - no rendering yet)
     /// Circle shape
     Circle {
-        center: crate::utils::math::Point,
+        center: crate::core::math::Point,
         radius: f32,
         color: Color,
     },
     /// Ellipse shape
     Ellipse {
-        center: crate::utils::math::Point,
-        radii: crate::utils::math::Point,
+        center: crate::core::math::Point,
+        radii: crate::core::math::Point,
         color: Color,
     },
     /// Line segment
     Line {
-        a: crate::utils::math::Point,
-        b: crate::utils::math::Point,
+        a: crate::core::math::Point,
+        b: crate::core::math::Point,
         width: f32,
         color: Color,
     },
     /// Polyline (connected line segments)
     Polyline {
-        points: Vec<crate::utils::math::Point>,
+        points: Vec<crate::core::math::Point>,
         width: f32,
         color: Color,
     },
@@ -834,7 +834,7 @@ impl Batcher {
     /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
     pub fn add_text(
         &mut self,
-        position: crate::utils::math::Point,
+        position: crate::core::math::Point,
         text: String,
         font_size: f32,
         color: Color,
@@ -889,7 +889,7 @@ impl Batcher {
     /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
     pub fn add_circle(
         &mut self,
-        center: crate::utils::math::Point,
+        center: crate::core::math::Point,
         radius: f32,
         color: Color,
         z_index: ZIndex,
@@ -918,8 +918,8 @@ impl Batcher {
     /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
     pub fn add_ellipse(
         &mut self,
-        center: crate::utils::math::Point,
-        radii: crate::utils::math::Point,
+        center: crate::core::math::Point,
+        radii: crate::core::math::Point,
         color: Color,
         z_index: ZIndex,
     ) {
@@ -947,8 +947,8 @@ impl Batcher {
     /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
     pub fn add_line(
         &mut self,
-        a: crate::utils::math::Point,
-        b: crate::utils::math::Point,
+        a: crate::core::math::Point,
+        b: crate::core::math::Point,
         width: f32,
         color: Color,
         z_index: ZIndex,
@@ -979,7 +979,7 @@ impl Batcher {
     /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
     pub fn add_polyline(
         &mut self,
-        points: Vec<crate::utils::math::Point>,
+        points: Vec<crate::core::math::Point>,
         width: f32,
         color: Color,
         z_index: ZIndex,
@@ -1246,7 +1246,7 @@ impl Batcher {
         mesh: &crate::renderer::path::PathMesh,
         mode: PathDebugMode,
     ) {
-        use crate::utils::math::Point;
+        use crate::core::math::Point;
 
         // Debug overlay color: bright magenta for visibility
         let debug_color = Color::rgba(1.0, 0.0, 1.0, 1.0);

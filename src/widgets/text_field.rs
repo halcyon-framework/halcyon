@@ -7,7 +7,7 @@ use crate::core::text_engine::TextEngine;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-use crate::utils::math::{RectF, Size};
+use crate::core::math::{RectF, Size};
 use std::cell::Cell;
 
 /// Stage-6 TextField widget.

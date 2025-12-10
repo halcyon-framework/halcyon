@@ -19,7 +19,7 @@
 // motion regardless of PointerMove rate. Drag uses a snappier lerp factor
 // for responsive thumb tracking while still getting frame-rate interpolation.
 
-use crate::utils::math::Size;
+use crate::core::math::Size;
 
 /// RFC-HAL-086 Stage 4: Scroll input mode determines smoothing behavior.
 ///

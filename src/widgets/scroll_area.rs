@@ -13,7 +13,7 @@ use crate::core::scroll_container::ScrollContainer;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use crate::utils::math::{Point, RectF, Size};
+use crate::core::math::{Point, RectF, Size};
 use crate::widgets::scrollbar::{ScrollbarH, ScrollbarV};
 
 /// Scrolling container for large content

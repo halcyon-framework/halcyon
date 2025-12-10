@@ -10,7 +10,7 @@ use crate::core::widget::{LayoutContext, PaintContext};
 use crate::core::widget_tree::{NodeId, OverflowMode, WidgetDirty, WidgetTree};
 use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::runtime::ActionRegistry;
-use crate::utils::math::{Point, RectF, Size};
+use crate::core::math::{Point, RectF, Size};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -2257,7 +2257,7 @@ impl App {
             HalcyonEvent, Window, convert_modifiers, convert_window_event, create_event_loop,
         };
         use crate::renderer::wgpu_renderer::WgpuRenderer;
-        use crate::utils::math::Point;
+        use crate::core::math::Point;
         use std::sync::Arc;
         use std::time::Instant;
         use winit::event::{Event as WinitEvent, StartCause, WindowEvent as WinitWindowEvent};

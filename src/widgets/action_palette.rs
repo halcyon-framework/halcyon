@@ -9,7 +9,7 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::NodeId;
 use crate::runtime::actions::{Action, ActionId, ActionRegistry};
 use crate::utils::id::WidgetInternalId;
-use crate::utils::math::{RectF, Size};
+use crate::core::math::{RectF, Size};
 
 /// Action palette widget for searching and selecting actions.
 ///
@@ -166,7 +166,7 @@ impl ActionPalette {
     /// Returns the row index if the point is inside a result row.
     /// Does NOT mutate state. Does NOT close modal. Does NOT execute actions.
     /// Palette remains strictly presentation + internal state.
-    pub fn hit_row(&self, point: crate::utils::math::Point, palette_rect: RectF) -> Option<usize> {
+    pub fn hit_row(&self, point: crate::core::math::Point, palette_rect: RectF) -> Option<usize> {
         // Input area: top 40px (10px padding + 30px input + gap)
         let input_height = 50.0; // 10px top + 30px input + 10px gap
         let results_y = palette_rect.y + input_height;

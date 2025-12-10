@@ -9,7 +9,7 @@ use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
 use crate::core::text_shaper::TextShaper;
 use crate::platform::native_font_backend::NativeFontBackend;
 use crate::renderer::glyph_atlas::GlyphKey;
-use crate::utils::math::Point;
+use crate::core::math::Point;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;

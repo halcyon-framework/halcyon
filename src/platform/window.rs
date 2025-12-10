@@ -3,7 +3,7 @@ use crate::core::event::{
     RawInputEvent, WheelDelta, WindowEvent,
 };
 use crate::utils::coords::physical_xy_to_logical_point;
-use crate::utils::math::Point;
+use crate::core::math::Point;
 use std::time::Instant;
 use winit::event::{ElementState, MouseButton, WindowEvent as WinitWindowEvent};
 use winit::event_loop::{ControlFlow, EventLoop};
