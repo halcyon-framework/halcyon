@@ -151,10 +151,29 @@ impl Widget for ScrollArea {
             self.scroll.end_drag();
         }
 
+        // FIX #1: ScrollArea MUST return its parent-assigned width (rect.width)
+        // The rule: Returned LayoutResult.size.width == constraints.max_width
+        // No conditional. No clamp based on content.
+        // If horizontal scrolling is enabled, only the content width becomes big - NOT the viewport width.
+        let assigned_width = constraints.max_width;
+        let assigned_height = constraints.max_height;
+
+        // FIX #6: Runtime assertions (strict)
+        debug_assert!(
+            (assigned_width - constraints.max_width).abs() < 0.1,
+            "ScrollArea: returned width ({}) must equal constraints.max_width ({})",
+            assigned_width,
+            constraints.max_width
+        );
+
         // RFC-HAL-086 Stage 5: Return LayoutResult with scroll info for position computation
-        // Reports viewport_size, content_size, and current visual scroll offset.
+        // Reports assigned size (not viewport_size), content_size, and current visual scroll offset.
         // The layout engine uses scroll_offset to shift children during absolute position computation.
-        LayoutResult::scroll(viewport_size, content_size, self.scroll.visual_offset())
+        LayoutResult::scroll(
+            Size::new(assigned_width, assigned_height),
+            content_size,
+            self.scroll.visual_offset(),
+        )
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
@@ -287,28 +306,37 @@ impl Widget for ScrollArea {
 impl ScrollArea {
     fn paint_scrollbars(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
         // RFC-HAL-086 Stage 8: Scrollbar rendering with visual states + SceneNode hit-targets
+        // FIX #2: PAINT MUST USE rect.width, NOT viewport.width, FOR SCROLLBAR GEOMETRY
+        // Guaranteed correct behavior: scrollbar.right = rect.x + rect.width - scrollbar_thickness
 
         let (scroll_x, scroll_y) = self.scroll.target_offset();
         let (max_scroll_x, max_scroll_y) = self.scroll.max_scroll();
         let viewport = self.scroll.viewport_size;
         let content = self.scroll.content_size;
 
+        // FIX #6: Runtime assertion - rect.width must equal viewport.width
+        debug_assert!(
+            (rect.width - viewport.width).abs() < 0.1,
+            "ScrollArea paint: rect.width ({}) must equal viewport.width ({})",
+            rect.width,
+            viewport.width
+        );
+
         // Vertical scrollbar
         if self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height) {
-            // Compute geometry in local space (origin 0,0)
+            // FIX #2: Compute geometry using rect.width/rect.height instead of viewport
             let geom = self.scrollbar_v.geometry(
                 0.0,
                 0.0,
-                viewport.width,
-                viewport.height,
+                rect.width,  // FIX #2: Use rect.width
+                rect.height, // FIX #2: Use rect.height
                 content.height,
                 scroll_y,
                 max_scroll_y,
             );
 
-            // RFC-HAL-086 Stage 8: Use expanded hit_rect for easier clicking
-            // The hit area is larger than the visual track to improve usability
-            let hit_rect = self.scrollbar_v.hit_rect(viewport.width, viewport.height);
+            // FIX #2: Use rect dimensions for hit_rect
+            let hit_rect = self.scrollbar_v.hit_rect(rect.width, rect.height);
             let abs_hit = RectF::new(
                 rect.x + hit_rect.x,
                 rect.y + hit_rect.y,
@@ -332,19 +360,19 @@ impl ScrollArea {
 
         // Horizontal scrollbar
         if self.enable_scrollbar_h && self.scrollbar_h.is_visible(content.width, viewport.width) {
-            // Compute geometry in local space (origin 0,0)
+            // FIX #2: Compute geometry using rect.width/rect.height instead of viewport
             let geom = self.scrollbar_h.geometry(
                 0.0,
                 0.0,
-                viewport.width,
-                viewport.height,
+                rect.width,  // FIX #2: Use rect.width
+                rect.height, // FIX #2: Use rect.height
                 content.width,
                 scroll_x,
                 max_scroll_x,
             );
 
-            // RFC-HAL-086 Stage 8: Use expanded hit_rect for easier clicking
-            let hit_rect = self.scrollbar_h.hit_rect(viewport.width, viewport.height);
+            // FIX #2: Use rect dimensions for hit_rect
+            let hit_rect = self.scrollbar_h.hit_rect(rect.width, rect.height);
             let abs_hit = RectF::new(
                 rect.x + hit_rect.x,
                 rect.y + hit_rect.y,

@@ -445,6 +445,14 @@ impl WidgetTree {
         self.node(node_id).map(|n| n.flex).unwrap_or_default()
     }
 
+    /// FIX #3: Check if a node wants scroll (i.e., is a ScrollArea)
+    /// Used by Flex to ensure ScrollArea children always get full cross-axis width
+    pub fn wants_scroll(&self, node_id: NodeId) -> bool {
+        self.node(node_id)
+            .map(|n| n.widget.wants_scroll())
+            .unwrap_or(false)
+    }
+
     /// RFC-HAL-088 Stage 3: Set overflow mode for a node.
     /// Controls whether this node clips its children during hit-testing and painting.
     pub fn set_overflow(&mut self, node_id: NodeId, overflow: OverflowMode) {

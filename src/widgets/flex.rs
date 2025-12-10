@@ -329,8 +329,15 @@ impl Flex {
 
         // Position each child
         for it in &items {
+            // FIX #3: ScrollArea MUST NEVER have its cross-axis shrunk
+            // If child is ScrollArea, force item_cross = cross_max_space
+            let is_scroll_area = cx.tree.wants_scroll(it.node);
+
             // Cross axis alignment
-            let item_cross = if self.align_items == Alignment::Stretch {
+            let item_cross = if is_scroll_area {
+                // FIX #3: ScrollArea always gets full cross-axis space
+                cross_max_space
+            } else if self.align_items == Alignment::Stretch {
                 cross_size_final
             } else {
                 it.cross
@@ -635,7 +642,13 @@ impl Flex {
             };
 
             for (idx, it) in line.items.iter().enumerate() {
-                let item_cross = if self.align_items == Alignment::Stretch {
+                // FIX #3: ScrollArea MUST NEVER have its cross-axis shrunk
+                let is_scroll_area = cx.tree.wants_scroll(it.node);
+
+                let item_cross = if is_scroll_area {
+                    // FIX #3: ScrollArea always gets full cross-axis space
+                    cross_max_space
+                } else if self.align_items == Alignment::Stretch {
                     line_cross
                 } else {
                     it.cross
@@ -757,7 +770,13 @@ impl Flex {
 
             for (idx, it) in line.items.iter().enumerate() {
                 if let Some(old_rect) = cx.tree.get_rect(it.node) {
-                    let item_cross = if self.align_items == Alignment::Stretch {
+                    // FIX #3: ScrollArea MUST NEVER have its cross-axis shrunk
+                    let is_scroll_area = cx.tree.wants_scroll(it.node);
+
+                    let item_cross = if is_scroll_area {
+                        // FIX #3: ScrollArea always gets full cross-axis space
+                        cross_max_space
+                    } else if self.align_items == Alignment::Stretch {
                         line_cross
                     } else {
                         cross_size(Size::new(old_rect.width, old_rect.height), self.axis)

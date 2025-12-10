@@ -112,14 +112,20 @@ impl Widget for Legend {
             content_max_height,
         );
 
+        // FIX #4: Legend MUST NOT shrink content width
+        // Content width = inner_constraints.max_width (full available)
+        // Self width = constraints.max_width (parent-assigned)
+        let content_max_width = inner_constraints.max_width;
+
         // 5. Layout content
         // RFC-HAL-086 Stage 2: Extract size from LayoutResult
         if let Some((mut content_widget, content_children, _)) = cx.tree.take_widget(self.content) {
             let result = content_widget.layout(cx, inner_constraints, &content_children);
             let size = result.size;
 
-            // 6. Position content
-            let content_rect = RectF::new(self.padding.left, content_y, size.width, size.height);
+            // FIX #4: Position content with FULL available width, not content's natural width
+            let content_rect =
+                RectF::new(self.padding.left, content_y, content_max_width, size.height);
             cx.tree
                 .restore_widget(self.content, content_widget, content_rect);
         }
@@ -131,18 +137,11 @@ impl Widget for Legend {
             content_y
         };
 
-        let content_width = if let Some(content_rect) = cx.tree.get_rect(self.content) {
-            content_rect.width
-        } else {
-            0.0
-        };
-
-        let width = content_width + self.padding.left + self.padding.right;
         let height = content_bottom + self.padding.bottom;
 
-        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
-        let size = constraints.constrain(Size::new(width, height));
-        LayoutResult::fit(size)
+        // FIX #4: Return constraints.max_width as our width (parent-assigned)
+        let size = Size::new(constraints.max_width, height);
+        LayoutResult::fit(constraints.constrain(size))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

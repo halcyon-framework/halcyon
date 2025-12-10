@@ -226,10 +226,18 @@ fn main() {
 fn build_legends() -> WidgetTree {
     let mut tree = WidgetTree::new();
 
-    let root = tree.create_root(Box::new(Label::new("")), None, 0);
+    // FIX #5: Root is constructed as Container DIRECTLY, not replaced later
+    // 1. Create root as Container (with placeholder child NodeId(0))
+    let root = tree.create_root(
+        Box::new(Container::new(NodeId(0), 8.0).with_background(Color::from_hex(0x1a1a1a))),
+        None,
+        0,
+    );
+
+    // 2. Create ScrollArea AFTER Container (with placeholder content NodeId(0))
     let scroll_area = tree.add_child(root, Box::new(ScrollArea::new(NodeId(0))), None, 0);
 
-    // Main vertical column to stack all sections
+    // 3. Main vertical column to stack all sections
     let main_column = tree.add_child(
         scroll_area,
         Box::new(Flex::column().with_spacing(16.0)),
@@ -252,7 +260,7 @@ fn build_legends() -> WidgetTree {
     // ========================================================================
     build_section3(&mut tree, main_column);
 
-    // Update scroll_area with correct content NodeId
+    // FIX #5: Update scroll_area with correct content NodeId
     let (temp, _, _) = tree.take_widget(scroll_area).unwrap();
     drop(temp);
     tree.restore_widget(
@@ -261,7 +269,7 @@ fn build_legends() -> WidgetTree {
         RectF::zero(),
     );
 
-    // Replace root with scroll area container
+    // FIX #5: Update root Container with correct child (scroll_area)
     let (temp, _, _) = tree.take_widget(root).unwrap();
     drop(temp);
     tree.restore_widget(
