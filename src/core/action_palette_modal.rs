@@ -102,7 +102,7 @@ impl Default for ActionPaletteModal {
 }
 
 impl Screen for ActionPaletteModal {
-    fn build<'a>(&'a mut self, cx: &mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+    fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         // Update search results from registry
         self.palette.update_search(&cx.app.registry);
 

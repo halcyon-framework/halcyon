@@ -1131,7 +1131,7 @@ pub trait Screen {
     /// Navigation (push/pop/replace) must NOT happen inside build().
     fn build<'a>(
         &'a mut self,
-        cx: &mut ScreenFrameContext<'a>,
+        cx: &'a mut ScreenFrameContext<'a>,
     ) -> &'a mut dyn crate::core::widget::Widget;
 
     /// Called when this screen becomes the active (top) screen.
@@ -2141,5 +2141,309 @@ impl AppRoot {
     /// Modals that haven't been built yet will not be included.
     pub fn modal_mounted_nodes(&self) -> Vec<NodeId> {
         self.modals.mounted_nodes()
+    }
+}
+
+// ============================================================================
+// RFC-HAL-018 Stage 16: App Facade for Simplified Example Setup
+// ============================================================================
+
+/// RFC-HAL-018 Stage 16: Configuration for the App facade.
+///
+/// Allows customizing window title, size, and theme before running.
+pub struct AppConfig {
+    /// Window title
+    pub title: String,
+    /// Window width in logical pixels
+    pub width: f32,
+    /// Window height in logical pixels
+    pub height: f32,
+    /// Theme for widget rendering
+    pub theme: Theme,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            title: "Halcyon App".to_string(),
+            width: 800.0,
+            height: 600.0,
+            theme: Theme::dark(),
+        }
+    }
+}
+
+impl AppConfig {
+    /// Create a new AppConfig with a title
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            ..Default::default()
+        }
+    }
+
+    /// Set window size
+    pub fn with_size(mut self, width: f32, height: f32) -> Self {
+        self.width = width;
+        self.height = height;
+        self
+    }
+
+    /// Set theme
+    pub fn with_theme(mut self, theme: Theme) -> Self {
+        self.theme = theme;
+        self
+    }
+}
+
+/// RFC-HAL-018 Stage 16: Simplified App facade for examples.
+///
+/// Provides a high-level API for running Halcyon applications:
+/// ```ignore
+/// let app = App::new(AppConfig::new("My App").with_size(800.0, 600.0));
+/// app.run(MyScreen::new());
+/// ```
+///
+/// The App facade:
+/// - Creates the window and renderer
+/// - Sets up AppRoot with proper ScreenHost
+/// - Runs the event loop with correct frame timing
+/// - Ensures widgets live under AppRoot → ScreenHost → Screen hierarchy
+///
+/// This is the ONLY supported way to run examples. Direct WidgetTree::new()
+/// and create_root() calls bypass the proper constraint propagation pipeline.
+pub struct App {
+    config: AppConfig,
+}
+
+impl App {
+    /// Create a new App with the given configuration
+    pub fn new(config: AppConfig) -> Self {
+        Self { config }
+    }
+
+    /// Run the application with the given initial screen.
+    ///
+    /// This is a blocking call that runs the event loop until the window is closed.
+    /// The screen's `build()` method will be called to construct the widget tree.
+    pub fn run<S: Screen + 'static>(self, screen: S) {
+        use crate::core::event::Modifiers;
+        use crate::platform::window::{
+            HalcyonEvent, Window, convert_modifiers, convert_window_event, create_event_loop,
+        };
+        use crate::renderer::wgpu_renderer::WgpuRenderer;
+        use crate::utils::math::Point;
+        use std::sync::Arc;
+        use std::time::Instant;
+        use winit::event::{Event as WinitEvent, StartCause, WindowEvent as WinitWindowEvent};
+        use winit::event_loop::ControlFlow;
+
+        let event_loop = create_event_loop();
+        let window_obj = Window::new(
+            &event_loop,
+            &self.config.title,
+            self.config.width as u32,
+            self.config.height as u32,
+        );
+        let scale_factor = window_obj.scale_factor;
+        let window = Arc::new(window_obj.winit_window);
+
+        let physical_size = window.inner_size();
+        let mut renderer = pollster::block_on(WgpuRenderer::new(
+            window.clone(),
+            physical_size.width,
+            physical_size.height,
+        ));
+
+        let theme = self.config.theme.clone();
+
+        // Create widget tree with ScreenHost as root
+        let mut widget_tree = WidgetTree::new();
+        let screen_host = widget_tree.create_root(
+            Box::new(crate::widgets::container::Container::new(NodeId(0), 0.0)),
+            None,
+            0,
+        );
+
+        // Set up AppRoot with proper Screen infrastructure
+        let mut app_root = AppRoot::new(AppContext::new(theme.clone()), screen_host);
+        app_root.push_screen(Box::new(screen));
+
+        let mut event_router = EventRouter::new();
+        let mut input_fusion = crate::core::input_fusion::InputFusion::new();
+        let mut ticker = EngineTicker::new(Instant::now());
+        let mut fused_events = Vec::new();
+        let mut last_cursor_pos = (0.0, 0.0);
+        let mut current_modifiers = Modifiers::default();
+
+        event_loop
+            .run(move |event, elwt| {
+                elwt.set_control_flow(ControlFlow::Wait);
+
+                match event {
+                    WinitEvent::WindowEvent {
+                        event: win_event, ..
+                    } => {
+                        // Track focus state
+                        if let WinitWindowEvent::Focused(focused) = &win_event {
+                            renderer.set_focused(*focused);
+                            if *focused {
+                                window.request_redraw();
+                            }
+                        }
+
+                        // Track modifier key state
+                        if let WinitWindowEvent::ModifiersChanged(mods) = &win_event {
+                            current_modifiers = convert_modifiers(&mods.state());
+                        }
+
+                        // Handle cursor movement
+                        if let WinitWindowEvent::CursorMoved { position, .. } = &win_event {
+                            let new_pos = (
+                                position.x as f32 / scale_factor,
+                                position.y as f32 / scale_factor,
+                            );
+                            if let Some(HalcyonEvent::RawInput(raw)) = convert_window_event(
+                                &win_event,
+                                scale_factor,
+                                last_cursor_pos,
+                                current_modifiers,
+                            ) {
+                                input_fusion.process_raw(raw, &mut fused_events);
+                            }
+                            last_cursor_pos = new_pos;
+                            window.request_redraw();
+                        } else if let Some(halcyon_event) = convert_window_event(
+                            &win_event,
+                            scale_factor,
+                            last_cursor_pos,
+                            current_modifiers,
+                        ) {
+                            if let HalcyonEvent::RawInput(raw) = halcyon_event {
+                                input_fusion.process_raw(raw, &mut fused_events);
+                                window.request_redraw();
+                            }
+                        }
+
+                        match win_event {
+                            WinitWindowEvent::CloseRequested => {
+                                elwt.exit();
+                            }
+                            WinitWindowEvent::Resized(size) => {
+                                renderer.resize(size.width, size.height);
+                                ticker.notify_reason(FrameReason::Forced);
+                                window.request_redraw();
+                            }
+                            WinitWindowEvent::RedrawRequested => {
+                                let physical_size = window.inner_size();
+                                let scale = renderer.scale_factor();
+                                let logical_w = physical_size.width as f32 / scale;
+                                let logical_h = physical_size.height as f32 / scale;
+                                let constraints =
+                                    Constraints::loose(Size::new(logical_w, logical_h));
+
+                                // RFC-HAL-041/042: Canonical frame timing
+                                let frame_time = ticker.begin_frame();
+
+                                // RFC-HAL-088 Stage 3: Update scroll animations BEFORE event routing
+                                let dt_secs = frame_time.dt.as_secs_f32();
+                                widget_tree.update_scroll_animations(dt_secs);
+
+                                // RFC-HAL-088 Stage 3: Recompute positions and viewports for hit-testing
+                                let active_root = app_root.active_root_node();
+                                compute_absolute_positions(
+                                    &mut widget_tree,
+                                    active_root,
+                                    Point::zero(),
+                                );
+                                compute_absolute_paint_rects(
+                                    &mut widget_tree,
+                                    active_root,
+                                    Point::zero(),
+                                );
+                                widget_tree.compute_viewports(active_root);
+
+                                // RFC-HAL-086 Stage 12: Signal animation when scroll needs continuous frames
+                                if widget_tree.any_scroll_needs_animation() {
+                                    ticker.notify_reason(FrameReason::Animation);
+                                }
+
+                                // RFC-HAL-101 Stage-4C: Signal animation if any widget needs continuous frames
+                                if widget_tree.any_widget_needs_animation() {
+                                    ticker.notify_reason(FrameReason::Animation);
+                                }
+
+                                // Process input fusion
+                                input_fusion.process_frame(
+                                    &frame_time,
+                                    &mut ticker,
+                                    &mut fused_events,
+                                );
+
+                                // RFC-HAL-101 Stage-4: Set frame time for caret blinking
+                                event_router
+                                    .set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
+
+                                // Route events through AppRoot first
+                                for event in fused_events.drain(..) {
+                                    if app_root
+                                        .handle_fused_input_modal_first(&event, &mut widget_tree)
+                                    {
+                                        continue;
+                                    }
+                                    event_router.route_input_event(
+                                        &mut widget_tree,
+                                        event,
+                                        Some(active_root),
+                                    );
+                                }
+
+                                // Process navigation commands
+                                app_root.process_nav_queue();
+
+                                // Rebuild active view
+                                app_root.rebuild_active_view(&mut widget_tree);
+
+                                // Sync focus scopes with modal state
+                                let modal_nodes = app_root.modal_mounted_nodes();
+                                event_router.sync_focus_scopes(&mut widget_tree, &modal_nodes);
+
+                                // Check throttling
+                                if ticker.should_throttle(frame_time.now) {
+                                    return;
+                                }
+
+                                // Build and render scene
+                                let frame_time_ms = ticker.frame_time_ms(frame_time.now);
+                                let scene = build_scene(
+                                    &mut widget_tree,
+                                    active_root,
+                                    constraints,
+                                    &theme,
+                                    renderer.text_engine_mut(),
+                                    frame_time_ms,
+                                );
+
+                                if let Err(e) = renderer.render(&scene) {
+                                    tracing::error!("Render error: {:?}", e);
+                                }
+
+                                ticker.mark_rendered(frame_time.now);
+                            }
+                            _ => {}
+                        }
+                    }
+                    WinitEvent::NewEvents(StartCause::Init) => {
+                        window.request_redraw();
+                    }
+                    WinitEvent::AboutToWait => {
+                        if renderer.is_focused() {
+                            window.request_redraw();
+                        }
+                    }
+                    _ => {}
+                }
+            })
+            .unwrap();
     }
 }

@@ -185,6 +185,9 @@ pub struct WidgetTree {
     /// RFC-HAL-086 Stage 8: Overlay hit regions (scrollbars) for hit-testing
     /// Populated from SceneGraph after paint, checked first in hit_test()
     overlay_hit_regions: Vec<OverlayHitRegion>,
+    /// RFC-HAL-018 Stage 16: Track root creation count for debugging.
+    /// Calling create_root() multiple times indicates improper tree setup.
+    root_creation_count: usize,
 }
 
 impl WidgetTree {
@@ -199,6 +202,7 @@ impl WidgetTree {
             hit_test_grid: None,
             hit_test_nodes: Vec::new(),
             overlay_hit_regions: Vec::new(),
+            root_creation_count: 0,
         }
     }
 
@@ -219,13 +223,41 @@ impl WidgetTree {
         }
     }
 
-    /// Create root widget
+    /// Create root widget.
+    ///
+    /// RFC-HAL-018 Stage 16: Examples should use `App::run()` which creates the root
+    /// via AppRoot. Direct calls to `create_root()` bypass the proper constraint
+    /// propagation pipeline and result in incorrect ScrollArea dimensions.
+    ///
+    /// # Panics
+    /// In debug builds, panics if called more than once (indicates multiple roots).
     pub fn create_root(
         &mut self,
         widget: Box<dyn Widget>,
         key: Option<WidgetKey>,
         z_order: i16,
     ) -> NodeId {
+        // RFC-HAL-018 Stage 16: Track root creation count
+        self.root_creation_count += 1;
+
+        // RFC-HAL-018 Stage 16: Debug warning when root already exists
+        if self.root.is_some() {
+            tracing::warn!(
+                "create_root() called {} times - multiple roots detected. \
+                 Examples should use App::run() instead of creating their own roots.",
+                self.root_creation_count
+            );
+        }
+
+        // RFC-HAL-018 Stage 16: Panic on multiple roots in debug builds
+        debug_assert!(
+            self.root_creation_count <= 1,
+            "create_root() called {} times. Only one root is allowed per WidgetTree. \
+             Examples must use App::run() with a Screen implementation instead of \
+             calling create_root() directly.",
+            self.root_creation_count
+        );
+
         let widget_id = self.alloc_widget_id();
         let node_id = self.alloc_node_id();
 
