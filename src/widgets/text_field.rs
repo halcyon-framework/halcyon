@@ -1,6 +1,7 @@
-// RFC-HAL-101: TextField Widget Stage-6
-// Single-line scrolling and clipping
+// RFC-HAL-101: TextField Widget
+// RFC-HAL-105: Stage 1 — State Unification (Cleanup)
 
+use crate::core::editing::{Selection, TextCursor, WordBoundary};
 use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
@@ -8,68 +9,137 @@ use crate::core::text_engine::TextEngine;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::text_document::TextDocument;
+use crate::widgets::text_layout_cache::TextLayoutCache;
 use std::cell::Cell;
 
-/// Stage-6 TextField widget.
+// ============================================================================
+// TextFieldConfig
+// ============================================================================
+
+/// Configuration options for TextField behavior.
+pub struct TextFieldConfig {
+    pub placeholder: Option<String>,
+    pub is_password: bool,
+    pub select_all_on_focus: bool,
+    pub commit_on_enter: bool,
+    pub max_len_bytes: Option<usize>,
+    pub is_read_only: bool,
+    pub is_enabled: bool,
+}
+
+impl Default for TextFieldConfig {
+    fn default() -> Self {
+        Self {
+            placeholder: None,
+            is_password: false,
+            select_all_on_focus: false,
+            commit_on_enter: false,
+            max_len_bytes: None,
+            is_read_only: false,
+            is_enabled: true,
+        }
+    }
+}
+
+// ============================================================================
+// TextFieldDragMode
+// ============================================================================
+
+/// Drag mode for pointer-based selection.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TextFieldDragMode {
+    None,
+    Character { anchor: usize },
+    Word { initial: WordBoundary },
+    Line { anchor_line: usize },
+}
+
+impl Default for TextFieldDragMode {
+    fn default() -> Self {
+        Self::None
+    }
+}
+
+// ============================================================================
+// TextFieldState
+// ============================================================================
+
+/// Unified editing state for TextField widget.
+/// Contains only editing substrate state (document, cursor, selection, cache, scroll, drag).
+pub struct TextFieldState {
+    pub document: TextDocument,
+    pub cursor: TextCursor,
+    pub selection: Selection,
+    pub layout_cache: TextLayoutCache,
+    pub scroll_x: Cell<f32>,
+    pub drag_mode: TextFieldDragMode,
+}
+
+impl TextFieldState {
+    pub fn new() -> Self {
+        Self {
+            document: TextDocument::new(),
+            cursor: TextCursor::new(),
+            selection: Selection::new(),
+            layout_cache: TextLayoutCache::default(),
+            scroll_x: Cell::new(0.0),
+            drag_mode: TextFieldDragMode::None,
+        }
+    }
+}
+
+impl Default for TextFieldState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ============================================================================
+// TextField
+// ============================================================================
+
+/// Single-line editable text widget.
 ///
-/// Displays text or placeholder with themed styling.
-/// Proper hit-testing, focus/blur lifecycle, hover lifecycle.
-/// Visible caret with blinking driven by frame_time_ms.
-/// Real text editing with logical caret index.
-/// Horizontal scrolling with clipping for overflow text.
+/// RFC-HAL-105 Stage 1: State unification complete.
+/// Uses TextDocument, TextCursor, Selection from editing substrate.
 pub struct TextField {
     id: WidgetInternalId,
-    text: String,
-    placeholder: String,
+    state: TextFieldState,
     focused: bool,
     hover: bool,
-    // Stage-4: Caret state using milliseconds from EngineTicker
-    caret_visible: Cell<bool>,
     last_blink_ms: Cell<u64>,
-    caret_pos: Cell<f32>,
-    // Stage-4C: Font metrics computed once in layout(), used in paint()
+    caret_visible: Cell<bool>,
+    config: TextFieldConfig,
+    // Widget-level UI state (not editing substrate)
+    pending_click_x: Cell<Option<f32>>,
+    // Cached metrics for paint (computed in layout)
     ascent: f32,
     descent: f32,
-    // Stage-5: Logical caret index (byte offset into text)
-    // Stage-6: Now Cell<usize> for deferred click-to-position in paint()
-    caret_index: Cell<usize>,
-    // Stage-6: Horizontal scroll offset for text and caret (logical pixels)
-    text_offset_x: Cell<f32>,
-    // Stage-6: Pending click X position for deferred caret positioning (needs text_engine)
-    pending_click_x: Cell<Option<f32>>,
 }
 
 impl TextField {
     pub fn new() -> Self {
         Self {
             id: WidgetInternalId::new(),
-            text: String::new(),
-            placeholder: String::new(),
+            state: TextFieldState::new(),
             focused: false,
             hover: false,
-            caret_visible: Cell::new(false),
             last_blink_ms: Cell::new(0),
-            caret_pos: Cell::new(0.0),
-            // Stage-4C: Will be set by layout()
+            caret_visible: Cell::new(false),
+            config: TextFieldConfig::default(),
+            pending_click_x: Cell::new(None),
             ascent: 0.0,
             descent: 0.0,
-            // Stage-5: Caret starts at beginning
-            caret_index: Cell::new(0),
-            // Stage-6: No horizontal scroll initially
-            text_offset_x: Cell::new(0.0),
-            // Stage-6: No pending click
-            pending_click_x: Cell::new(None),
         }
     }
 
     /// RFC-HAL-101 Stage-4: Update caret blink state using frame time.
-    /// Called from event handlers that have access to EventContext.
     fn update_caret_blink(&self, cx: &EventContext, blink_interval_ms: u64) {
         self.update_caret_blink_from_frame_time(cx.frame_time_ms(), blink_interval_ms);
     }
 
     /// RFC-HAL-101 Stage-4C: Update caret blink from raw frame time.
-    /// Can be called from paint() using PaintContext::frame_time_ms().
     fn update_caret_blink_from_frame_time(&self, now_ms: u64, blink_interval_ms: u64) {
         if !self.focused {
             return;
@@ -82,30 +152,33 @@ impl TextField {
     }
 
     pub fn with_text(mut self, text: impl Into<String>) -> Self {
-        self.text = text.into();
+        self.state.document.set_text(text);
         self
     }
 
     pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Self {
-        self.placeholder = placeholder.into();
+        self.config.placeholder = Some(placeholder.into());
         self
     }
 
     pub fn text(&self) -> &str {
-        &self.text
+        self.state.document.text()
     }
 
     pub fn set_text(&mut self, text: impl Into<String>) {
-        self.text = text.into();
-        self.caret_index
-            .set(self.caret_index.get().min(self.text.len()));
+        self.state.document.set_text(text);
+        // Clamp cursor to valid range
+        let len = self.state.document.len();
+        if self.state.cursor.pos > len {
+            self.state.cursor.pos = len;
+        }
     }
 
     // =========================================================================
-    // Stage-5: Text editing helpers
+    // Text editing helpers (Stage 1: minimal changes for compilation)
     // =========================================================================
 
-    /// Reset caret blink to visible (call after any caret movement or text edit)
+    /// Reset caret blink to visible
     fn reset_caret_blink(&self, cx: &EventContext) {
         self.caret_visible.set(true);
         self.last_blink_ms.set(cx.frame_time_ms());
@@ -113,132 +186,136 @@ impl TextField {
 
     /// Insert text at caret position
     fn insert_text_at_caret(&mut self, s: &str) {
-        let idx = self.caret_index.get();
-        let mut buf = String::new();
-        buf.push_str(&self.text[..idx]);
-        buf.push_str(s);
-        buf.push_str(&self.text[idx..]);
-        self.text = buf;
-        self.caret_index.set(idx + s.len());
+        let idx = self.state.cursor.pos;
+        let text = self.state.document.content_mut();
+        text.insert_str(idx, s);
+        self.state.cursor.pos = idx + s.len();
+        self.state.document.mark_modified();
     }
 
     /// Delete character before caret (Backspace)
     fn delete_backspace(&mut self) {
-        let idx = self.caret_index.get();
+        let idx = self.state.cursor.pos;
         if idx == 0 {
             return;
         }
         // Find previous char boundary
+        let text = self.state.document.text();
         let mut prev = 0;
-        for (byte_idx, _) in self.text.char_indices() {
+        for (byte_idx, _) in text.char_indices() {
             if byte_idx >= idx {
                 break;
             }
             prev = byte_idx;
         }
-        self.text.drain(prev..idx);
-        self.caret_index.set(prev);
+        let text = self.state.document.content_mut();
+        text.drain(prev..idx);
+        self.state.cursor.pos = prev;
+        self.state.document.mark_modified();
     }
 
     /// Delete character at caret (Delete key)
     fn delete_forward(&mut self) {
-        let idx = self.caret_index.get();
-        if idx >= self.text.len() {
+        let idx = self.state.cursor.pos;
+        let text_len = self.state.document.len();
+        if idx >= text_len {
             return;
         }
         // Find next char boundary
-        let mut next = self.text.len();
-        for (byte_idx, _) in self.text.char_indices() {
+        let text = self.state.document.text();
+        let mut next = text_len;
+        for (byte_idx, _) in text.char_indices() {
             if byte_idx > idx {
                 next = byte_idx;
                 break;
             }
         }
-        self.text.drain(idx..next);
+        let text = self.state.document.content_mut();
+        text.drain(idx..next);
+        self.state.document.mark_modified();
     }
 
     /// Move caret left by one character
     fn move_caret_left(&mut self) {
-        let idx = self.caret_index.get();
+        let idx = self.state.cursor.pos;
         if idx == 0 {
             return;
         }
+        let text = self.state.document.text();
         let mut prev = 0;
-        for (byte_idx, _) in self.text.char_indices() {
+        for (byte_idx, _) in text.char_indices() {
             if byte_idx >= idx {
                 break;
             }
             prev = byte_idx;
         }
-        self.caret_index.set(prev);
+        self.state.cursor.pos = prev;
     }
 
     /// Move caret right by one character
     fn move_caret_right(&mut self) {
-        let idx = self.caret_index.get();
-        if idx >= self.text.len() {
+        let idx = self.state.cursor.pos;
+        let text = self.state.document.text();
+        let text_len = text.len();
+        if idx >= text_len {
             return;
         }
-        let mut found = self.text.len();
-        for (byte_idx, _) in self.text.char_indices() {
+        let mut found = text_len;
+        for (byte_idx, _) in text.char_indices() {
             if byte_idx > idx {
                 found = byte_idx;
                 break;
             }
         }
-        self.caret_index.set(found);
+        self.state.cursor.pos = found;
     }
 
     /// Move caret to beginning of text
     fn move_caret_home(&mut self) {
-        self.caret_index.set(0);
+        self.state.cursor.pos = 0;
     }
 
     /// Move caret to end of text
     fn move_caret_end(&mut self) {
-        self.caret_index.set(self.text.len());
+        self.state.cursor.pos = self.state.document.len();
     }
 
     // =========================================================================
-    // Stage-6: Scrolling helpers
+    // Scrolling helpers
     // =========================================================================
 
     /// Small margin so caret is not glued to edges
     const CARET_MARGIN: f32 = 4.0;
 
-    /// Ensure caret is visible within text viewport, adjusting text_offset_x as needed.
-    /// Uses Cell for interior mutability so it can be called from paint(&self).
+    /// Ensure caret is visible within text viewport.
+    /// Uses Cell for scroll_x to allow mutation from &self context.
     fn ensure_caret_visible(
         &self,
+        caret_idx: usize,
         font_size: f32,
         text_viewport: RectF,
         text_engine: &mut dyn TextEngine,
     ) {
-        // Shape full text to get total width
-        let full_run = text_engine.shape(&self.text, font_size);
+        let text = self.state.document.text();
+        let full_run = text_engine.shape(text, font_size);
 
-        // Compute raw caret X (before scroll offset)
         let text_start_x = text_viewport.x;
-        let caret_idx = self.caret_index.get();
         let caret_x_raw = if caret_idx == 0 {
             text_start_x
-        } else if caret_idx >= self.text.len() {
+        } else if caret_idx >= text.len() {
             text_start_x + full_run.width
         } else {
-            let prefix = &self.text[..caret_idx];
+            let prefix = &text[..caret_idx];
             let prefix_run = text_engine.shape(prefix, font_size);
             text_start_x + prefix_run.width
         };
 
-        // Visible band for caret (with margin)
         let vis_min = text_viewport.x + Self::CARET_MARGIN;
         let vis_max = text_viewport.x + text_viewport.width - Self::CARET_MARGIN;
 
-        // Current scrolled caret position
-        let offset = self.text_offset_x.get();
+        let offset = self.state.scroll_x.get();
         let caret_x_scrolled = caret_x_raw - offset;
 
-        // Adjust scroll if caret is outside visible band
         let mut new_offset = offset;
         if caret_x_scrolled < vis_min {
             let delta = vis_min - caret_x_scrolled;
@@ -248,37 +325,37 @@ impl TextField {
             new_offset = offset + delta;
         }
 
-        // Clamp so we never scroll past end of text
         let max_offset = (full_run.width - text_viewport.width + Self::CARET_MARGIN * 2.0).max(0.0);
         if new_offset > max_offset {
             new_offset = max_offset;
         }
 
-        self.text_offset_x.set(new_offset);
+        self.state.scroll_x.set(new_offset);
     }
 
     /// Compute caret X position with scroll offset applied
     fn caret_x_scrolled(
         &self,
+        caret_idx: usize,
         font_size: f32,
         text_viewport: RectF,
         text_engine: &mut dyn TextEngine,
     ) -> f32 {
+        let text = self.state.document.text();
         let text_start_x = text_viewport.x;
-        let caret_idx = self.caret_index.get();
 
-        let caret_x_raw = if self.text.is_empty() || caret_idx == 0 {
+        let caret_x_raw = if text.is_empty() || caret_idx == 0 {
             text_start_x
-        } else if caret_idx >= self.text.len() {
-            let run = text_engine.shape(&self.text, font_size);
+        } else if caret_idx >= text.len() {
+            let run = text_engine.shape(text, font_size);
             text_start_x + run.width
         } else {
-            let prefix = &self.text[..caret_idx];
+            let prefix = &text[..caret_idx];
             let prefix_run = text_engine.shape(prefix, font_size);
             text_start_x + prefix_run.width
         };
 
-        caret_x_raw - self.text_offset_x.get()
+        caret_x_raw - self.state.scroll_x.get()
     }
 
     /// Compute text viewport rect from widget rect and padding
@@ -291,8 +368,7 @@ impl TextField {
         )
     }
 
-    /// Stage-6: Compute character index from click X position (widget-local).
-    /// Returns byte index into text where caret should be placed.
+    /// Compute character index from click X position
     fn char_index_from_x(
         &self,
         click_x: f32,
@@ -300,22 +376,20 @@ impl TextField {
         font_size: f32,
         text_engine: &mut dyn TextEngine,
     ) -> usize {
-        if self.text.is_empty() {
+        let text = self.state.document.text();
+        if text.is_empty() {
             return 0;
         }
 
-        // Convert click X to text-relative X (accounting for scroll and padding)
-        // click_x is widget-local, text starts at padding_x from widget left
-        let scroll_offset = self.text_offset_x.get();
+        let scroll_offset = self.state.scroll_x.get();
         let text_relative_x = click_x - padding_x + scroll_offset;
 
         if text_relative_x <= 0.0 {
             return 0;
         }
 
-        // Find character boundary using raw prefix widths (no midpoint averaging)
-        for (byte_idx, _) in self.text.char_indices() {
-            let prefix = &self.text[..byte_idx];
+        for (byte_idx, _) in text.char_indices() {
+            let prefix = &text[..byte_idx];
             let run = text_engine.shape(prefix, font_size);
 
             if run.width >= text_relative_x {
@@ -323,7 +397,7 @@ impl TextField {
             }
         }
 
-        self.text.len()
+        text.len()
     }
 }
 
@@ -350,27 +424,31 @@ impl Widget for TextField {
         let font_size = cx.theme.typography.font_size;
         let line_height = cx.theme.typography.line_height;
         let padding_y = geom.padding_y;
+        let padding_x = geom.padding_x;
 
-        // Store font metrics for caret positioning (not for layout geometry)
         let metrics = cx.text_engine.font_metrics(font_size);
         self.ascent = metrics.ascent;
         self.descent = metrics.descent;
 
-        // Height = padding * 2 + line_height (line_height defines UI geometry)
-        let height = padding_y * 2.0 + line_height;
+        // Process pending click during layout (has &mut self)
+        if let Some(click_x) = self.pending_click_x.get() {
+            let new_idx = self.char_index_from_x(click_x, padding_x, font_size, cx.text_engine);
+            self.state.cursor.pos = new_idx;
+            self.pending_click_x.set(None);
+        }
 
+        let height = padding_y * 2.0 + line_height;
         let width = constraints.max_width;
         LayoutResult::fit(Size::new(width, height))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-101 Stage-4C: Update caret blink on every frame
         self.update_caret_blink_from_frame_time(cx.frame_time_ms(), 530);
 
         let t = cx.theme;
         let geom = t.geometry.text_field;
 
-        // Border - draw first (behind background)
+        // Border
         let border_color = if self.focused {
             t.colors.border_focused
         } else {
@@ -379,7 +457,7 @@ impl Widget for TextField {
         cx.scene
             .push_rounded_rect(rect, border_color, geom.radius, 0);
 
-        // Background - inset by 1px for border effect
+        // Background
         let bg_color = t.colors.surface;
         let inset_rect = RectF::new(
             rect.x + 1.0,
@@ -390,7 +468,6 @@ impl Widget for TextField {
         cx.scene
             .push_rounded_rect(inset_rect, bg_color, (geom.radius - 1.0).max(0.0), 1);
 
-        // Stage-6: Compute text viewport and baseline
         let padding_x = geom.padding_x;
         let padding_y = geom.padding_y;
         let baseline_offset = t.typography.baseline_offset;
@@ -401,41 +478,37 @@ impl Widget for TextField {
         let text_viewport = self.text_viewport(rect, padding_x, padding_y);
         let baseline_y = text_viewport.y + baseline_offset;
 
-        // Stage-6: Process pending click-to-position (deferred from event handler)
-        if let Some(click_x) = self.pending_click_x.get() {
-            let new_idx = self.char_index_from_x(click_x, padding_x, font_size, cx.text_engine);
-            self.caret_index.set(new_idx);
-            self.pending_click_x.set(None);
-        }
+        // Get current caret position
+        let caret_idx = self.state.cursor.pos;
 
-        // Stage-6: Ensure caret is visible (adjusts text_offset_x if needed)
-        self.ensure_caret_visible(font_size, text_viewport, cx.text_engine);
+        // Ensure caret is visible (uses Cell for scroll_x)
+        self.ensure_caret_visible(caret_idx, font_size, text_viewport, cx.text_engine);
 
-        // Stage-6: Text X with scroll offset applied
-        let text_x = text_viewport.x - self.text_offset_x.get();
+        // Text X with scroll offset applied
+        let text_x = text_viewport.x - self.state.scroll_x.get();
 
-        // Stage-6: Begin clip to text viewport
+        // Begin clip
         cx.scene.begin_clip(text_viewport, None);
 
-        // Stage-6: Draw text or placeholder with scrolling
-        if !self.text.is_empty() {
-            let run = cx.text_engine.shape(&self.text, font_size);
+        // Draw text or placeholder
+        let text = self.state.document.text();
+        if !text.is_empty() {
+            let run = cx.text_engine.shape(text, font_size);
             cx.text_engine
                 .draw(&run, text_x, baseline_y, t.colors.text, cx.scene);
-        } else if !self.placeholder.is_empty() {
-            let run = cx.text_engine.shape(&self.placeholder, font_size);
-            let mut color = t.colors.placeholder;
-            color.a = t.typography.placeholder_opacity;
-            // Placeholder doesn't scroll
-            cx.text_engine
-                .draw(&run, text_viewport.x, baseline_y, color, cx.scene);
+        } else if let Some(ref placeholder) = self.config.placeholder {
+            if !placeholder.is_empty() {
+                let run = cx.text_engine.shape(placeholder, font_size);
+                let mut color = t.colors.placeholder;
+                color.a = t.typography.placeholder_opacity;
+                cx.text_engine
+                    .draw(&run, text_viewport.x, baseline_y, color, cx.scene);
+            }
         }
 
-        // Stage-6: Compute caret X with scroll offset
-        let caret_x = self.caret_x_scrolled(font_size, text_viewport, cx.text_engine);
-        self.caret_pos.set(caret_x);
+        // Caret
+        let caret_x = self.caret_x_scrolled(caret_idx, font_size, text_viewport, cx.text_engine);
 
-        // Caret drawing (inside clip)
         if self.focused && self.caret_visible.get() {
             let caret_top = baseline_y;
             let caret_height = ascent + descent;
@@ -451,39 +524,35 @@ impl Widget for TextField {
             );
         }
 
-        // Stage-6: End clip
+        // End clip
         cx.scene.end_clip();
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        // RFC-HAL-009: Only handle in Target phase
         if phase != EventPhase::Target {
             return false;
         }
 
-        // Stage-4: Update caret blink on any event (blink_interval from theme default 530ms)
         self.update_caret_blink(cx, 530);
 
         match event {
             Event::Pointer(pe) => match pe.kind {
                 PointerEventKind::Down => {
-                    // RFC-HAL-100: Only respond to primary button
                     if pe.button != Some(PointerButton::Primary) {
                         return false;
                     }
                     tracing::info!("TextField: PointerDown → requesting focus");
-                    // Request focus through proper channel
                     cx.request_focus();
                     self.focused = true;
-                    // Stage-6: Store click X for deferred caret positioning (computed in paint)
+
+                    // Store click X for deferred caret positioning (processed in layout)
                     self.pending_click_x.set(Some(pe.local_pos.0));
+
                     self.reset_caret_blink(cx);
                     true
                 }
-                // PointerUp, PointerMove handled by hover lifecycle
                 _ => false,
             },
-            // Stage-5: Keyboard event handling
             Event::Key(KeyEvent {
                 key_code,
                 is_down: true,
@@ -521,7 +590,6 @@ impl Widget for TextField {
                 }
                 handled
             }
-            // Stage-5: Text input handling
             Event::Text(text_event) if self.focused => {
                 self.insert_text_at_caret(&text_event.text);
                 self.reset_caret_blink(cx);
@@ -535,22 +603,17 @@ impl Widget for TextField {
         self.id
     }
 
-    // RFC-HAL-038: Focus system - TextField accepts keyboard focus
     fn focusable(&self) -> bool {
-        true
+        self.config.is_enabled
     }
 
-    // RFC-HAL-101 Stage-4C: Request animation frames while focused (for caret blink)
     fn needs_animation(&self) -> bool {
         self.focused
     }
 
-    // RFC-HAL-038: Focus lifecycle - authoritative source for focus state
-    // RFC-HAL-101 Stage-4: Caret management on focus using frame_time_ms
     fn on_focus(&mut self, cx: &mut EventContext) {
         tracing::info!("TextField: on_focus");
         self.focused = true;
-        // Stage-4: Show caret and reset blink timer using frame time
         self.caret_visible.set(true);
         self.last_blink_ms.set(cx.frame_time_ms());
     }
@@ -558,15 +621,12 @@ impl Widget for TextField {
     fn on_blur(&mut self, _cx: &mut EventContext) {
         tracing::info!("TextField: on_blur");
         self.focused = false;
-        // Stage-4: Hide caret on blur
         self.caret_visible.set(false);
     }
 
-    // RFC-HAL-038 Stage-7: Hover lifecycle - authoritative source for hover state
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
         tracing::info!("TextField: on_hover_enter");
         self.hover = true;
-        // Stage-4: Update caret blink on hover (for continuous updates while mouse over widget)
         self.update_caret_blink(cx, 530);
     }
 
