@@ -1,8 +1,8 @@
+use crate::core::math::Point;
 use crate::core::scene::{Color, SceneBuilder};
 use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
 use crate::platform::font_loader::load_inter_font;
 use crate::renderer::glyph_atlas::GlyphMetrics;
-use crate::core::math::Point;
 use glyphon::fontdb;
 use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache};
 use std::collections::HashMap;

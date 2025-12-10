@@ -2,11 +2,11 @@
 
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::math::{RectF, Size};
 use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-use crate::core::math::{RectF, Size};
 
 /// Text label widget
 pub struct Label {

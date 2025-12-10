@@ -5,11 +5,11 @@ use halcyon::core::event::{
     Event, EventPhase, Modifiers, PointerButton, PointerEvent, PointerEventKind,
 };
 use halcyon::core::layout::{Alignment, Constraints, FlexParams};
+use halcyon::core::math::Size;
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::{EventContext, Widget};
 use halcyon::core::widget_tree::WidgetTree;
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::core::math::Size;
 use halcyon::widgets::button::{Button, ButtonState};
 use halcyon::widgets::fixed_spacer::FixedSpacer;
 use halcyon::widgets::flex::Flex;

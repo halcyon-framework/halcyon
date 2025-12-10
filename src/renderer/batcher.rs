@@ -42,9 +42,9 @@
 //! - Independent of HashMap iteration order
 //! - Stable across multiple runs with identical input
 
+use crate::core::math::{Point, RectF};
 use crate::core::scene::{Color, SceneNode, ZIndex};
 use crate::renderer::path::{PathDebugMode, PathDraw};
-use crate::core::math::{Point, RectF};
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};

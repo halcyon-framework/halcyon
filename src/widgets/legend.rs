@@ -1,11 +1,11 @@
 // Legend Widget - Fieldset-style group box with inline caption
 
 use crate::core::layout::{Constraints, LayoutResult, Padding};
+use crate::core::math::{RectF, Size};
 use crate::core::scene::Color;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-use crate::core::math::{RectF, Size};
 
 /// Legend widget - fieldset-style container with inline caption
 ///

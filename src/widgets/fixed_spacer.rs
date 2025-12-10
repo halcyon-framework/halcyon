@@ -2,10 +2,10 @@
 // A simple spacer with fixed dimensions. No children, no events, no painting.
 
 use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::math::{RectF, Size};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-use crate::core::math::{RectF, Size};
 
 /// Fixed-size spacer widget.
 ///

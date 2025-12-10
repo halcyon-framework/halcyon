@@ -4,11 +4,11 @@ use crate::core::layout::{
     Alignment, Axis, Borders, Constraints, EdgeInsets, FlexWrap, Justification, LayoutResult,
     Margins, compute_box_model, shrink_constraints,
 };
+use crate::core::math::{RectF, Size};
 use crate::core::scene::Color;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-use crate::core::math::{RectF, Size};
 
 /// Flex layout container
 pub struct Flex {

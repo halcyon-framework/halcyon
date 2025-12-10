@@ -5,10 +5,10 @@
 // where AppRoot rebuilds the active view subtree each frame.
 
 use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::math::{RectF, Size};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-use crate::core::math::{RectF, Size};
 
 /// RFC-HAL-018 Stage 4: Host widget for screen and modal subtrees.
 ///

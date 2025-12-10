@@ -12,12 +12,12 @@
 //! For actual multi-font support with FontResolver-based fallback, use
 //! `ParagraphLayoutEngine::layout_with_fonts()` which takes a `&FontManager`.
 
+use crate::core::math::Point;
 use crate::core::scene::{Color, SceneBuilder};
 use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
 use crate::core::text_shaper::TextShaper;
 use crate::platform::system_font_provider;
 use crate::renderer::glyph_atlas::GlyphKey;
-use crate::core::math::Point;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;

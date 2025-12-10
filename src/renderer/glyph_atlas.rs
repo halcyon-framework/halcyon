@@ -6,10 +6,10 @@
 //! Per RFC-HAL-066, the atlas supports both grayscale (R8) and subpixel (RGBA8)
 //! glyph formats, keyed by (font_id, glyph_id, px_size, format).
 
+use crate::core::math::{RectF, Size};
 use crate::platform::native_font_backend::GlyphFormat;
 use crate::renderer::FrameEpoch;
 use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId, GpuResourceKind};
-use crate::core::math::{RectF, Size};
 use std::collections::HashMap;
 
 /// wgpu requires bytes_per_row to be a multiple of 256 for texture uploads.

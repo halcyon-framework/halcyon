@@ -3,10 +3,10 @@
 // Use with tree.set_flex(node, FlexParams::flexible(1.0)) for flex behavior.
 
 use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::math::{RectF, Size};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-use crate::core::math::{RectF, Size};
 
 /// Flexible spacer widget.
 ///

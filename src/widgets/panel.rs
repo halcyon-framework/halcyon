@@ -5,11 +5,11 @@ use crate::core::layout::{
     Borders, Constraints, CornerRadius, LayoutResult, Margins, Padding, compute_box_model,
     shrink_constraints,
 };
+use crate::core::math::{RectF, Size};
 use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-use crate::core::math::{RectF, Size};
 
 /// Framed container with border and background
 pub struct Panel {

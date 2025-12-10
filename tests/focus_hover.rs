@@ -4,10 +4,10 @@ use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_position
 use halcyon::core::event::{FusedInputEvent, PointerButton, PointerButtonsState, PointerDevice};
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
+use halcyon::core::math::{Point, RectF, Size};
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
 use halcyon::utils::id::WidgetInternalId;
-use halcyon::core::math::{Point, RectF, Size};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;

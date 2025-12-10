@@ -8,8 +8,8 @@
 //!
 //! CPU-only - no GPU code, batching, or renderer integration.
 
-use crate::renderer::pipelines::path_pipeline::PathInstance;
 use crate::core::math::RectF;
+use crate::renderer::pipelines::path_pipeline::PathInstance;
 
 // ============================================================================
 // RFC-R-004 Stage 17: Path Debug Mode

@@ -12,6 +12,7 @@ use crate::platform::native_font_backend_directwrite::DirectWriteBackend;
 #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
 use crate::platform::native_font_backend_freetype::FreeTypeBackend;
 
+use crate::core::math::RectF;
 #[cfg(target_arch = "wasm32")]
 use crate::platform::native_font_backend_glyphon::GlyphonBackend;
 use crate::renderer::FrameEpoch;
@@ -23,7 +24,6 @@ use crate::renderer::pipelines::path_pipeline::PathVertex;
 use crate::renderer::pipelines::text_pipeline::{TextPipeline, create_text_pipeline};
 use crate::renderer::staging_pool::StagingBufferPool;
 use crate::renderer::text_vertex::TextVertex;
-use crate::core::math::RectF;
 use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 

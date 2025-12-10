@@ -86,11 +86,7 @@ impl Screen for FlowGridLegendsScreen {
         );
 
         // Wire ScrollArea to use padded_root as its content
-        replace_widget!(
-            tree,
-            scroll_area,
-            ScrollArea::new(padded_root)
-        );
+        replace_widget!(tree, scroll_area, ScrollArea::new(padded_root));
 
         &mut self.placeholder
     }

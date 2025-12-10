@@ -2,8 +2,8 @@ use crate::core::event::{
     KeyCode as HalcyonKeyCode, KeyState, Modifiers, PointerButton, PointerDevice, RawButtonState,
     RawInputEvent, WheelDelta, WindowEvent,
 };
-use crate::utils::coords::physical_xy_to_logical_point;
 use crate::core::math::Point;
+use crate::utils::coords::physical_xy_to_logical_point;
 use std::time::Instant;
 use winit::event::{ElementState, MouseButton, WindowEvent as WinitWindowEvent};
 use winit::event_loop::{ControlFlow, EventLoop};

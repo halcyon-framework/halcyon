@@ -4,11 +4,11 @@ use crate::core::layout::{
     Borders, Constraints, CornerRadius, LayoutResult, Margins, Padding, compute_box_model,
     shrink_constraints,
 };
+use crate::core::math::{RectF, Size};
 use crate::core::scene::Color;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-use crate::core::math::{RectF, Size};
 
 /// Generic wrapper for layout grouping & background
 pub struct Container {

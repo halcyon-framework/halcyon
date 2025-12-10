@@ -7,10 +7,10 @@ use halcyon::core::event::{
     Event, EventPhase, Modifiers, PointerButton, PointerEvent, PointerEventKind,
 };
 use halcyon::core::layout::{Constraints, LayoutResult};
+use halcyon::core::math::{RectF, Size};
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
 use halcyon::utils::id::WidgetInternalId;
-use halcyon::core::math::{RectF, Size};
 use halcyon::widgets::button::{Button, ButtonState};
 use halcyon::widgets::label::Label;
 use std::cell::RefCell;

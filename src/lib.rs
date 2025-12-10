@@ -9,6 +9,7 @@ pub mod prelude {
     pub use crate::core::app::*;
     pub use crate::core::event::*;
     pub use crate::core::layout::*;
+    pub use crate::core::math::*;
     pub use crate::core::scene::*;
     pub use crate::core::scheduler::*;
     pub use crate::core::text_engine::*;
@@ -20,7 +21,6 @@ pub mod prelude {
     pub use crate::platform::window::*;
     pub use crate::renderer::wgpu_renderer::*;
     pub use crate::utils::id::*;
-    pub use crate::core::math::*;
     // RFC-HAL-011 v2.0: Tier-1 Widgets
     pub use crate::widgets::button::*;
     pub use crate::widgets::container::*;

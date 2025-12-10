@@ -4,9 +4,9 @@
 
 use halcyon::core::app::{Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::math::RectF;
 use halcyon::core::scene::Color;
 use halcyon::core::widget::Widget;
-use halcyon::core::math::RectF;
 use halcyon::widgets::label::Label;
 
 use super::{DebugScreen, SimpleModal};

@@ -1,5 +1,5 @@
-use crate::core::scene::Color;
 use crate::core::math::Size;
+use crate::core::scene::Color;
 
 // ============================================================================
 // RFC-HAL-086 Stage 2: Viewport-Aware Layout Protocol

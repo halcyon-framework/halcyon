@@ -4,12 +4,12 @@
 //! Per RFC-HAL-065, shaping is handled by TextShaper (rustybuzz), not the backend.
 //! Widgets and layout code continue using `TextEngine` unchanged.
 
+use crate::core::math::Point;
 use crate::core::scene::{Color, SceneBuilder};
 use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
 use crate::core::text_shaper::TextShaper;
 use crate::platform::native_font_backend::NativeFontBackend;
 use crate::renderer::glyph_atlas::GlyphKey;
-use crate::core::math::Point;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
