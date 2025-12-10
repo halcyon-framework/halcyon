@@ -78,13 +78,13 @@ pub struct ProcessedCluster {
 
 /// Build a glyph quad from a shaped cluster and atlas entry.
 ///
-/// This is the core of the run→quad pipeline per RFC-066.
+/// RFC-HAL-104: Pixel-stable text rendering using integer positions.
 ///
 /// # Arguments
-/// * `cluster` - Shaped cluster from TextShaper (rustybuzz)
+/// * `cluster` - Shaped cluster from TextShaper (rustybuzz) with snapped integer offsets
 /// * `entry` - Atlas entry with UVs and metrics
 /// * `params` - Run parameters (origin, ascent, scale, color)
-/// * `pen_x` - Current pen X position in physical pixels
+/// * `pen_x_px` - Current pen X position in physical pixels (INTEGER)
 ///
 /// # Returns
 /// A positioned GlyphQuad in logical coordinates, or None for empty glyphs.
@@ -92,7 +92,7 @@ pub fn build_quad_from_cluster(
     cluster: &ShapedCluster,
     entry: &AtlasEntry,
     params: &RunToQuadParams,
-    pen_x_phys: f32,
+    pen_x_px: i32,
 ) -> Option<GlyphQuad> {
     // Skip empty glyphs (spaces)
     if entry.size.width == 0.0 || entry.size.height == 0.0 {
@@ -105,26 +105,25 @@ pub fn build_quad_from_cluster(
     let text_origin_x_phys = (params.origin_x * scale).round();
     let text_origin_y_phys = (params.origin_y * scale).round();
 
-    // Baseline in physical pixels
-    let ascent_phys = params.ascent * scale;
+    // Baseline in physical pixels (snapped)
+    let ascent_phys = (params.ascent * scale).round();
     let baseline_y_phys = text_origin_y_phys + ascent_phys;
 
-    // Glyph position in physical pixels
-    let glyph_origin_x_phys = text_origin_x_phys + pen_x_phys + cluster.x_offset_phys;
-    let glyph_origin_y_phys = baseline_y_phys + cluster.y_offset_phys;
+    // RFC-HAL-104: Use INTEGER offsets from shaping
+    let glyph_x_px = pen_x_px + cluster.x_offset_px;
+    let glyph_y_px = cluster.y_offset_px;
 
-    // Snap baseline once (all glyphs share same baseline)
-    let baseline_y_snapped = glyph_origin_y_phys.round();
+    // Ideal position including bearing
+    let ideal_x = text_origin_x_phys + glyph_x_px as f32 + entry.bearing_x;
+    let ideal_y = baseline_y_phys + glyph_y_px as f32 - entry.bearing_y;
 
-    // Snap X per glyph for crisp pixels
-    let bitmap_x_phys = (glyph_origin_x_phys + entry.bearing_x).round();
-
-    // Apply bearing_y (distance from baseline to top of glyph)
-    let bitmap_y_phys = (baseline_y_snapped - entry.bearing_y).round();
+    // RFC-HAL-104 Rule 5: SNAP final position to integer pixels
+    let snapped_x = ideal_x.round();
+    let snapped_y = ideal_y.round();
 
     // Convert to logical pixels
-    let x_logical = bitmap_x_phys / scale;
-    let y_logical = bitmap_y_phys / scale;
+    let x_logical = snapped_x / scale;
+    let y_logical = snapped_y / scale;
     let w_logical = entry.size.width / scale;
     let h_logical = entry.size.height / scale;
 
@@ -167,8 +166,16 @@ pub struct GlyphToQuadParams {
 
 /// Build a glyph quad from a Glyph and atlas entry.
 ///
-/// RFC-066 single-snap model: the text origin is PRE-SNAPPED by the renderer.
-/// This function performs NO additional rounding to prevent phase drift.
+/// RFC-HAL-104: Pixel-stable text rendering.
+///
+/// The text origin is PRE-SNAPPED by the renderer. This function:
+/// 1. Computes ideal physical position from origin + glyph offset + bearing
+/// 2. SNAPS the final position to integer pixels
+/// 3. Uses integer bitmap dimensions from atlas
+///
+/// This ensures every glyph lands on pixel boundaries, eliminating
+/// the "weight wobble" effect where glyphs appear thicker/thinner
+/// based on their fractional position.
 ///
 /// # Arguments
 /// * `glyph` - Glyph with logical-pixel position (from shape_with_keys)
@@ -192,36 +199,30 @@ pub fn build_quad_from_glyph(
     // Baseline in physical pixels (origin already snapped by renderer)
     let baseline_phys = params.origin_phys_y + params.metrics.ascent * scale;
 
-    // DEBUG: Glyph quad coordinate audit (first glyph only to reduce spam)
-    static DEBUG_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if !DEBUG_ONCE.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        println!("=== GLYPH_QUAD DEBUG (first glyph) ===");
-        println!(
-            "origin_phys_y   = {:.2} (from scene node position.y * scale)",
-            params.origin_phys_y
-        );
-        println!("metrics.ascent  = {:.2}", params.metrics.ascent);
-        println!("scale_factor    = {:.2}", scale);
-        println!(
-            "baseline_phys   = {:.2} (origin_phys_y + ascent * scale)",
-            baseline_phys
-        );
-        println!(">>> RENDERER ADDS ASCENT TO Y <<<");
-    }
-
     // Glyph origin in physical pixels (pen position included in glyph.x/y)
+    // Note: glyph.x/y come from integer-accumulated pen_x_px converted to logical
     let gx_phys = params.origin_phys_x + glyph.x * scale;
     let gy_phys = baseline_phys + glyph.y * scale;
 
-    // Bitmap position in physical pixels (NO snapping - single-snap model)
-    let bitmap_x_phys = gx_phys + entry.bearing_x;
-    let bitmap_y_phys = gy_phys - entry.bearing_y;
+    // Ideal bitmap position in physical pixels (before snapping)
+    let ideal_x_phys = gx_phys + entry.bearing_x;
+    let ideal_y_phys = gy_phys - entry.bearing_y;
 
-    // Convert to logical pixels
-    let x_logical = bitmap_x_phys / scale;
-    let y_logical = bitmap_y_phys / scale;
-    let w_logical = entry.size.width / scale;
-    let h_logical = entry.size.height / scale;
+    // RFC-HAL-104 Rule 5: SNAP final position to integer pixels
+    // This is the critical fix for pixel stability
+    let snapped_x_phys = ideal_x_phys.round();
+    let snapped_y_phys = ideal_y_phys.round();
+
+    // RFC-HAL-104: Use integer bitmap dimensions from atlas
+    // (entry.size is in physical pixels after padding)
+    let w_phys = entry.size.width;
+    let h_phys = entry.size.height;
+
+    // Convert to logical pixels for GlyphQuad (renderer expects logical coords)
+    let x_logical = snapped_x_phys / scale;
+    let y_logical = snapped_y_phys / scale;
+    let w_logical = w_phys / scale;
+    let h_logical = h_phys / scale;
 
     // Debug assertions for sanity checking
     debug_assert!(w_logical >= 0.0, "Quad width must be non-negative");
@@ -281,6 +282,10 @@ mod tests {
             y_offset_phys: y_off,
             advance_phys: advance,
             cluster: 0,
+            // RFC-HAL-104: Snapped integer values
+            x_offset_px: x_off.round() as i32,
+            y_offset_px: y_off.round() as i32,
+            advance_px: advance.round() as i32,
         }
     }
 
@@ -296,7 +301,8 @@ mod tests {
             color: Color::WHITE,
         };
 
-        let quad = build_quad_from_cluster(&cluster, &entry, &params, 0.0);
+        // RFC-HAL-104: pen_x_px is now i32
+        let quad = build_quad_from_cluster(&cluster, &entry, &params, 0);
         assert!(quad.is_some());
 
         let q = quad.unwrap();
@@ -316,7 +322,8 @@ mod tests {
             color: Color::WHITE,
         };
 
-        let quad = build_quad_from_cluster(&cluster, &entry, &params, 0.0);
+        // RFC-HAL-104: pen_x_px is now i32
+        let quad = build_quad_from_cluster(&cluster, &entry, &params, 0);
         assert!(quad.is_none());
     }
 
@@ -405,9 +412,9 @@ mod tests {
     }
 
     #[test]
-    fn test_single_snap_no_drift() {
-        // Test that fractional positions don't cause drift
-        // Origin is pre-snapped, glyph positions remain floating-point
+    fn test_pixel_snap_no_drift() {
+        // RFC-HAL-104: Test that positions are snapped to integer pixels
+        // This eliminates "weight wobble" by ensuring consistent pixel alignment
         let glyph = make_glyph(65, 5.5, 0.0, 10.0); // fractional x position
         let entry = make_entry(10.0, 1.0, 12.0, 8.0, 14.0);
         let params = GlyphToQuadParams {
@@ -422,8 +429,10 @@ mod tests {
         assert!(quad.is_some());
 
         let q = quad.unwrap();
-        // Position should preserve fractional component (no per-glyph snapping)
-        // x = origin_phys_x + glyph.x * scale + bearing_x = 100 + 5.5 + 1.0 = 106.5
-        assert_eq!(q.x, 106.5);
+        // RFC-HAL-104: Position MUST be snapped to integer pixels
+        // ideal_x = origin_phys_x + glyph.x * scale + bearing_x = 100 + 5.5 + 1.0 = 106.5
+        // snapped_x = round(106.5) = 107.0
+        // x_logical = 107.0 / 1.0 = 107.0
+        assert_eq!(q.x, 107.0);
     }
 }

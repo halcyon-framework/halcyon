@@ -30,13 +30,63 @@ fn align_to_copy_row(x: u32) -> u32 {
 }
 
 // ============================================================================
+// SubpixelBinX - Horizontal subpixel quantization for atlas keying
+// ============================================================================
+
+/// RFC-HAL-066/104: Horizontal subpixel phase quantization.
+///
+/// Quantizes the fractional X position into 4 bins for atlas keying.
+/// This ensures glyphs at different subpixel phases get separate atlas entries,
+/// which is critical for pixel-stable rendering (especially for LCD-AA).
+///
+/// egui uses exactly this model: 4 bins at 0.125, 0.375, 0.625, 0.875 centers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(u8)]
+pub enum SubpixelBinX {
+    /// 0.000 - 0.125 fractional X
+    #[default]
+    Zero = 0,
+    /// 0.125 - 0.375 fractional X
+    One = 1,
+    /// 0.375 - 0.625 fractional X
+    Two = 2,
+    /// 0.625 - 0.875 fractional X (and 0.875 - 1.0 wraps to Zero)
+    Three = 3,
+}
+
+impl SubpixelBinX {
+    /// Compute the subpixel bin from a fractional X position.
+    ///
+    /// RFC-HAL-104: This should be called with the FINAL physical X position
+    /// (after block origin snapping + glyph accumulation).
+    #[inline]
+    pub fn from_x(x: f32) -> Self {
+        let frac = x - x.floor();
+        if frac < 0.125 {
+            SubpixelBinX::Zero
+        } else if frac < 0.375 {
+            SubpixelBinX::One
+        } else if frac < 0.625 {
+            SubpixelBinX::Two
+        } else if frac < 0.875 {
+            SubpixelBinX::Three
+        } else {
+            SubpixelBinX::Zero // 0.875-1.0 wraps to Zero
+        }
+    }
+}
+
+// ============================================================================
 // GlyphKey - Unique identifier for cached glyphs
 // ============================================================================
 
 /// Unique key for a glyph in the atlas.
 ///
-/// Per RFC-HAL-066, this serves as the AtlasKey: (font_id, glyph_id, px_size, format).
+/// Per RFC-HAL-066/104, this serves as the AtlasKey:
+/// (font_id, glyph_id, px_size, format, subpixel_bin_x).
+///
 /// Two glyphs with the same key are guaranteed to produce identical bitmaps.
+/// The subpixel_bin_x ensures glyphs at different horizontal phases are cached separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GlyphKey {
     /// Font face identifier (0 for default)
@@ -49,9 +99,15 @@ pub struct GlyphKey {
     pub dpi_scaled: u16,
     /// Glyph format (grayscale or subpixel RGB)
     pub format: GlyphFormat,
+    /// RFC-HAL-104: Horizontal subpixel phase bin
+    pub subpixel_bin_x: SubpixelBinX,
 }
 
 impl GlyphKey {
+    /// Create a key with default subpixel bin (Zero).
+    ///
+    /// RFC-HAL-104: For proper pixel stability, use `with_subpixel_bin` instead
+    /// and compute the bin from the actual glyph position.
     pub fn new(font_id: u64, font_size: f32, glyph_id: u32, dpi: f32) -> Self {
         Self {
             font_id,
@@ -59,6 +115,7 @@ impl GlyphKey {
             glyph_id,
             dpi_scaled: (dpi * 100.0) as u16,
             format: GlyphFormat::Grayscale,
+            subpixel_bin_x: SubpixelBinX::Zero,
         }
     }
 
@@ -76,6 +133,29 @@ impl GlyphKey {
             glyph_id,
             dpi_scaled: (dpi * 100.0) as u16,
             format,
+            subpixel_bin_x: SubpixelBinX::Zero,
+        }
+    }
+
+    /// RFC-HAL-104: Create a key with explicit subpixel bin.
+    ///
+    /// This is the preferred constructor for pixel-stable rendering.
+    /// The subpixel_bin should be computed from the glyph's final X position
+    /// using `SubpixelBinX::from_x()`.
+    pub fn with_subpixel_bin(
+        font_id: u64,
+        font_size: f32,
+        glyph_id: u32,
+        dpi: f32,
+        subpixel_bin_x: SubpixelBinX,
+    ) -> Self {
+        Self {
+            font_id,
+            font_size_scaled: (font_size * 100.0) as u32,
+            glyph_id,
+            dpi_scaled: (dpi * 100.0) as u16,
+            format: GlyphFormat::Grayscale,
+            subpixel_bin_x,
         }
     }
 }
@@ -747,6 +827,8 @@ mod tests {
         assert_ne!(k1, k3);
         // Default format is Grayscale
         assert_eq!(k1.format, GlyphFormat::Grayscale);
+        // Default subpixel bin is Zero
+        assert_eq!(k1.subpixel_bin_x, SubpixelBinX::Zero);
     }
 
     #[test]
@@ -758,6 +840,41 @@ mod tests {
         assert_ne!(k1, k2);
         assert_eq!(k1.format, GlyphFormat::Grayscale);
         assert_eq!(k2.format, GlyphFormat::SubpixelRgb);
+    }
+
+    #[test]
+    fn test_glyph_key_subpixel_bin() {
+        let k1 = GlyphKey::new(0, 16.0, 65, 1.0);
+        let k2 = GlyphKey::with_subpixel_bin(0, 16.0, 65, 1.0, SubpixelBinX::One);
+        let k3 = GlyphKey::with_subpixel_bin(0, 16.0, 65, 1.0, SubpixelBinX::Two);
+
+        // Same glyph, different subpixel bin = different key
+        assert_ne!(k1, k2);
+        assert_ne!(k2, k3);
+        assert_eq!(k1.subpixel_bin_x, SubpixelBinX::Zero);
+        assert_eq!(k2.subpixel_bin_x, SubpixelBinX::One);
+        assert_eq!(k3.subpixel_bin_x, SubpixelBinX::Two);
+    }
+
+    #[test]
+    fn test_subpixel_bin_from_x() {
+        // Test bin boundaries
+        assert_eq!(SubpixelBinX::from_x(0.0), SubpixelBinX::Zero);
+        assert_eq!(SubpixelBinX::from_x(0.1), SubpixelBinX::Zero);
+        assert_eq!(SubpixelBinX::from_x(0.125), SubpixelBinX::One);
+        assert_eq!(SubpixelBinX::from_x(0.3), SubpixelBinX::One);
+        assert_eq!(SubpixelBinX::from_x(0.375), SubpixelBinX::Two);
+        assert_eq!(SubpixelBinX::from_x(0.5), SubpixelBinX::Two);
+        assert_eq!(SubpixelBinX::from_x(0.625), SubpixelBinX::Three);
+        assert_eq!(SubpixelBinX::from_x(0.8), SubpixelBinX::Three);
+        assert_eq!(SubpixelBinX::from_x(0.875), SubpixelBinX::Zero); // wraps
+        assert_eq!(SubpixelBinX::from_x(0.99), SubpixelBinX::Zero);
+
+        // Test with integer + fraction
+        assert_eq!(SubpixelBinX::from_x(100.0), SubpixelBinX::Zero);
+        assert_eq!(SubpixelBinX::from_x(100.3), SubpixelBinX::One);
+        assert_eq!(SubpixelBinX::from_x(100.5), SubpixelBinX::Two);
+        assert_eq!(SubpixelBinX::from_x(100.7), SubpixelBinX::Three);
     }
 
     #[test]
