@@ -1,4 +1,13 @@
 **RFC-HAL-010: Halcyon — Widget System & Composition Model**
+
+### **IMPORTANT: ScrollArea is a fixed-width container.**
+
+It fills all available cross-axis space provided by its parent.
+Children never influence ScrollArea's width.
+Scrollbars always align to ScrollArea.rect.
+
+---
+
 **Author:** Daedalus
 **Date:** 2025-11-17
 **Status:** Draft
@@ -640,3 +649,17 @@ When you/CC implement RFC-009:
     * dynamic children diffing with keys,
     * removal triggers `on_unmount`,
     * very basic layout recursion sanity check.
+
+---
+
+## **ScrollArea Contract (HAL-010 Extension)**
+
+A ScrollArea widget must:
+
+* ScrollArea occupies 100% of the parent's inner width.
+* ScrollArea must report this width unchanged to the layout engine.
+* ScrollArea computes viewport + scrollbar geometry STRICTLY from scroll_area.rect.
+* No wrapper widget is allowed to shrink ScrollArea horizontally. Wrapper logic must pass full width.
+
+Inner ScrollAreas follow the same rule: full width relative to their own parent rect.
+Scrollbars anchor to THEIR rect, not the outer one.

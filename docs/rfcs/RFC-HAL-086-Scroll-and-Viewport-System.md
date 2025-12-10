@@ -1,5 +1,13 @@
 # **RFC-HAL-086 — Scroll & Viewport System (Unified Scroll Model v1)**
 
+### **IMPORTANT: ScrollArea is a fixed-width container.**
+
+It fills all available cross-axis space provided by its parent.
+Children never influence ScrollArea's width.
+Scrollbars always align to ScrollArea.rect.
+
+---
+
 **RFC-HAL-086**
 **Scroll & Viewport System (Unified Scroll Model v1)**
 **Author:** Halcyon Architect
@@ -395,5 +403,151 @@ No special scroll passes; it’s all baked into transforms.
 ## **13. Implementation Notes**
 
 * Scroll & Viewport are required for all serious UIs.
-* This RFC must be implemented before “fancy” scroll-linked animations or physics.
+* This RFC must be implemented before "fancy" scroll-linked animations or physics.
 * R-series GPU work assumes ScrollNode semantics are stable.
+
+---
+
+## **HALCYON SCROLL SYSTEM — HARDENED RULESET (FINAL)**
+
+### **14.1 Ownership of Layout Space**
+
+A ScrollArea's assigned rect from its parent is the **only** spatial authority for:
+
+* viewport size
+* scrollbar anchoring
+* hit regions
+* scroll offset bounds
+
+ScrollArea may **not** exceed or modify its parent-assigned rect.
+
+---
+
+### **14.2 Width Authority Rule (Non-negotiable)**
+
+```
+ScrollArea.width = parent.assigned_inner_width
+```
+
+This width is determined *only* by the parent's constraint propagation and padding model.
+
+Children, content size, or child shrink-to-fit behavior MUST NOT reduce or override ScrollArea.width.
+
+---
+
+### **14.3 Viewport Model**
+
+```
+Viewport.width = ScrollArea.rect.width
+Viewport.height = ScrollArea.rect.height
+```
+
+Viewport is a direct mirror of ScrollArea.rect.
+There is no scenario where viewport dimensions differ from the assigned rect.
+
+---
+
+### **14.4 Scrollbar Anchoring Invariant**
+
+Scrollbars anchor **exclusively** to scroll_area.rect:
+
+```
+scrollbar.right_edge = scroll_area.rect.right
+```
+
+Not:
+
+* viewport rect
+* inner content rect
+* child rects
+* padded rects of ancestors
+
+This invariant overrides all earlier text.
+
+---
+
+### **14.5 Parent Padding and Margins**
+
+ScrollArea **must respect**:
+
+* parent.padding
+* parent.margin
+* parent.border
+
+A ScrollArea may never draw scrollbars outside its assigned rect.
+
+Parent padding reduces available width for ScrollArea.
+ScrollArea fills the parent's inner width AFTER padding.
+ScrollArea must NEVER draw outside the padded inner rect of its parent.
+
+---
+
+### **14.6 Children of ScrollArea**
+
+Children layout rules remain intact:
+
+* children always respect ScrollArea's own padding
+* children respect their own padding/margins
+* children NEVER bypass ancestor padding
+* children NEVER draw into forbidden ancestor space
+
+ScrollArea's width rule affects only ScrollArea itself, not its descendants' margin/padding rules.
+
+---
+
+### **14.7 Nested ScrollAreas**
+
+Nested scroll areas inherit all rules recursively:
+
+Outer ScrollArea
+→ assigns rect to inner
+→ inner fills its assigned width
+→ inner scrollbars align to inner.rect, not outer rect
+
+This mirrors native UI behavior.
+
+---
+
+### **14.8 Absolutely Forbidden Behaviors**
+
+The following are explicitly outlawed:
+
+* shrink-to-content ScrollAreas
+* width inference from child content
+* scrollbar anchoring to viewport instead of scroll_area.rect
+* any Flex/Legend logic that reduces ScrollArea's width
+* padding propagation into ScrollArea's viewport
+* dynamic resize of ScrollArea width based on children
+
+These must be removed wherever present.
+
+---
+
+## **15. Final Enforcement Layer (HAL-086)**
+
+These invariants are required for a correct ScrollArea implementation:
+
+```
+scroll_area.rect.width == scroll_area.viewport.width
+scroll_area.viewport.width == assigned_layout_width
+scrollbar.right_edge == scroll_area.rect.right
+children.max_width <= scroll_area.inner_width
+```
+
+If any of these fail at runtime, it indicates a layout bug in:
+
+* Flex cross-axis sizing
+* Legend width assignment
+* Constraint propagation logic
+* ScrollArea implementation
+
+Scrollbars MUST align to scroll_area.rect, no exceptions.
+
+---
+
+### **15.1 Dual-Width Model Prohibition**
+
+ScrollArea MUST NOT have two competing width sources.
+
+Allowed source: assigned rect from parent.
+Forbidden sources: viewport-size-only models, child-content-sized models.

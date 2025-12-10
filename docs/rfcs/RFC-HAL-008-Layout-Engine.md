@@ -1,10 +1,18 @@
 ````markdown
 **RFC-HAL-008: Halcyon Layout Engine & Flex Containers**
 
-**Author:** Daedalus  
-**Date:** 2025-11-16  
-**Status:** Draft  
-**Scope:** Layout model, layout pass, `Row` / `Column` containers, alignment/spacing, and performance constraints.  
+### **IMPORTANT: ScrollArea is a fixed-width container.**
+
+It fills all available cross-axis space provided by its parent.
+Children never influence ScrollArea's width.
+Scrollbars always align to ScrollArea.rect.
+
+---
+
+**Author:** Daedalus
+**Date:** 2025-11-16
+**Status:** Draft
+**Scope:** Layout model, layout pass, `Row` / `Column` containers, alignment/spacing, and performance constraints.
 **Primary Use-Case:** Trading-grade dense UIs (panels, ladders, blotters, forms, dashboards).
 
 ---
@@ -41,6 +49,14 @@ Each widget:
 - Receives **constraints** `[min_width, max_width] × [min_height, max_height]`.
 - Returns a concrete **Size { width, height }` satisfying those constraints.
 - Stores its **final position** (x, y) in its own local coordinate space (or via a layout tree).
+
+**SPECIAL CASE: ScrollArea cross-axis rule**
+When a ScrollArea appears as a child in a Column, its cross-axis constraint (width) is ALWAYS parent.max_width_after_padding.
+
+Flex must NOT compute ScrollArea width from:
+– max_child_cross
+– intrinsic child widths
+– shrink-to-fit heuristics
 
 Layout pass is **top-down**:
 
@@ -514,5 +530,18 @@ When you start coding this RFC, the concrete TODO list is:
     * `AlignCross::Start/Center/End/Stretch`,
     * `flex_grow` and `flex_shrink` sanity tests.
 
-That’s the layout backbone you need to start building real screens later, including trading layouts and eventually the chart widget.
+That's the layout backbone you need to start building real screens later, including trading layouts and eventually the chart widget.
 Everything else (events, renderer, docking, etc.) will sit on top of this.
+
+---
+
+## **ScrollArea Width Propagation Invariants (HAL-008 Extension)**
+
+1. Parent passes **max_width** to children.
+2. ScrollArea receives parent.max_width_after_padding as its max_width.
+3. ScrollArea returns EXACTLY this width in LayoutResult.size.width.
+4. No container (Legend, Flex, Grid, FlowGrid) may clamp, reduce, or infer a smaller width for ScrollArea.
+
+**Flex::column correction note:**
+Flex::column must NEVER use measured child widths to infer container width if the child is ScrollArea.
+ScrollArea is always treated as "stretch to full width" regardless of alignment.
