@@ -1,640 +1,412 @@
-# RFC-HAL-001: Halcyon UI Framework — Core Architecture
+# RFC-HAL-001: **Core Architecture**
+
+### *Definitive Specification of the Halcyon UI Engine*
 
 **Author:** Daedalus
-**Date:** 2025-11-16
-**Status:** Draft
-**Scope:** Core architecture for the Halcyon UI framework (layout, widgets, rendering, state model, event loop, theming).
-**Primary Use-Case:** High-end trading frontends (multi-panel dashboards, charts, order entry, heatmaps, tools).
+**Status:** Foundational
+**Depends on:**
+
+* **RFC-HAL-002** (Constitution & Architectural Invariants)
+* **RFC-HAL-002A** (Amendment Guidelines)
+* RFC-HAL-018 (App/Screen framework)
+* RFC-HAL-007 (State Model)
+* RFC-HAL-009 (Event Routing)
+* RFC-HAL-024/026 (Coordinate & Layout Invalidation Models)
+* RFC-HAL-047–067 (Text & Font System)
+* RFC-HAL-092 (Unified Typography Rules)
+* RFC-HAL-103/104 (Font Metrics & Pixel Stability)
 
 ---
 
-## 1. Purpose
+# 1. Purpose
 
-Halcyon is a **GPU-accelerated, retained-mode UI framework built on `wgpu`**, designed to be:
+This RFC defines the **core architectural model** of the Halcyon UI Engine.
 
-* Generic enough for any desktop-class tool (IDE-like apps, dashboards, node editors, forms).
-* Strong enough to drive a complex **trading workstation UI**:
+It documents:
 
-    * Many panels (charts, ladders, order grids, blotters).
-    * High-frequency updates (quotes, order states).
-    * Dense data visualization (heatmaps, volume profiles).
+* The structural identity of Halcyon
+* How apps are organized
+* How screens and navigation function
+* How the widget tree is formed
+* How state flows through the system
+* How phases are orchestrated
+* How safety and determinism are enforced
+* How rendering is derived from pure state
 
-This RFC defines the architecture *once*, so we don’t rebuild this stack again.
-
----
-
-## 2. Non-Goals
-
-* No web stack (no HTML/CSS/DOM, no WebView core).
-* No immediate-mode UI (no egui/react style diff-each-call spam).
-* No MVVM/XAML/JSX.
-* No multi-backend bloat (Halcyon is **desktop, `wgpu`-first**).
-* No mobile UI (for now).
-* No auto “binding graphs” or magic observers.
+This RFC is the **central authoritative overview** that all later RFCs refine.
 
 ---
 
-## 3. Design Principles (Pillars)
+# 2. Architectural Overview
 
-### Pillar A — Retained Mode
+Halcyon is a **retained-mode, GPU-first UI framework** designed for:
 
-* There is a **persistent widget tree** in memory.
-* Each widget has identity, internal state, and children.
-* Frames **reuse** that structure; we only update what changed.
+* correctness
+* determinism
+* architectural safety
+* extremely high rendering stability
+* high-performance text systems
+* complex application flows
 
-### Pillar B — Scene Graph
+The architecture is built around **Constitutional invariants** (RFC-HAL-002) that prevent all known failure modes of Rust UI engines.
 
-* There is a separate **scene graph** that represents GPU-ready drawables:
+At the highest level, Halcyon is composed of:
 
-    * Rect, RoundedRect, BorderRect
-    * TextRun
-    * Image
-    * ClipNode
-    * LayerNode (offscreen layers for effects / compositing)
-* Widgets **paint** into a `SceneBuilder` which builds this graph.
+1. **App** (root controller, owns state and navigation)
+2. **Screens** (top-level UI containers)
+3. **WidgetTree** (retained-mode UI structure)
+4. **Phased engine** (rebuild → layout → scene → paint)
+5. **Scene graph + renderer**
+6. **Event routing & input fusion**
+7. **Font, text, and typography pipelines**
 
-### Pillar C — Declarative Props, Explicit State Changes
-
-* App defines a plain `AppState` struct.
-* Each frame:
-
-    * Events mutate `AppState` and widget internal state.
-    * UI is built from `AppState` (props).
-* No implicit observable graph, no two-way binding tangle.
-* “Bindings” are just closures that get `&mut AppState`.
-
-### Pillar D — Unified Layout System (Flexbox)
-
-* Layout is **flexbox-like**, Yoga-style:
-
-    * Rows, Columns, wrapping, alignment, justification.
-    * Min/max widths, grow/shrink, flex basis.
-* The layout engine is deterministic and independent of rendering.
-
-### Pillar E — Skinnable Rendering Pipeline
-
-* Visuals are **theme-driven**: fonts, radii, shadows, colors.
-* No hardcoded magic constants inside widgets.
-* Theme can be swapped at runtime.
-
-### Pillar F — Strict Event Routing
-
-* Input events go through:
-
-    1. **Hit test** → target widget.
-    2. **Capture → Target → Bubble** phases.
-    3. Widgets can stop propagation explicitly.
-* Predictable, deterministic.
-
-### Pillar G — High Performance
-
-* All rendering batched by primitive type & material.
-* Persistent GPU buffers; no per-frame allocations in steady state.
-* Scene graph diffing (reuse nodes where possible).
-* Text shaping cached.
+This document describes how these parts interrelate.
 
 ---
 
-## 4. High-Level Architecture
+# 3. The App
 
-Data flow:
+The **App** is the root of the entire UI system.
 
-```text
-AppState --------------+
-                       |
-                       v
-                +------------------+
-                |   Widget Tree    |  (retained, stateful)
-                +------------------+
-                       | layout + paint
-                       v
-                +------------------+
-                |   Scene Graph    |  (draw primitives)
-                +------------------+
-                       | render
-                       v
-                      GPU
+Responsibilities:
+
+* Own the global `AppState`
+* Maintain the `NavigationStack`
+* Execute all phase orchestration
+* Accept OS events
+* Schedule deferred mutations
+* Host global services (fonts, theme, time, etc.)
+* Provide a stable root widget (AppRoot)
+* Trigger frame rendering
+
+The App never stores widget references.
+It stores:
+
+* IDs
+* State
+* Screen stack
+* Global environment
+
+---
+
+# 4. Screens
+
+A **Screen** is a top-level view.
+Only one screen is active at a time, but the stack may contain many.
+
+Screens:
+
+* Are pure factories: `(state) -> WidgetTree`
+* Do not store references to other screens
+* Communicate solely via navigation events
+* May mutate AppState during callbacks
+* Are rebuilt whenever navigated to
+
+Navigation is entirely **event-driven**, per RFC-HAL-018 and Constitution.
+
+Screens must obey:
+
+* no persistent references to parents
+* no mutation outside callbacks
+* no direct access to other screens
+* no cross-tree references
+
+Screens render via a root widget just like any other UI node.
+
+---
+
+# 5. WidgetTree (Retained-Mode UI Structure)
+
+The WidgetTree is Halcyon’s persistent UI structure.
+
+### Properties:
+
+* Owned exclusively by the App
+* Indexed by stable `WidgetId`
+* Nodes store widget instances and widget-local state
+* Rebuilt partially or fully every frame depending on dirtiness
+* Used for:
+
+  * event routing
+  * layout
+  * scene building
+
+This tree is **not a DOM**.
+There are no pointers — only IDs.
+
+Conforms to constitutional rules:
+
+* No parent references inside nodes
+* No sibling references
+* No persistent borrows across frames
+* All relationships via integer IDs
+
+Widget instances are purely retained-mode objects with:
+
+* props
+* internal state
+* children
+* identity key
+
+---
+
+# 6. State Model
+
+Halcyon uses a **unidirectional state flow**:
+
+### 6.1 Global State (`AppState`)
+
+* Application-level data
+* Shared across screens
+* Mutated through explicit `cx.update(...)` calls
+* Never mutated implicitly
+
+### 6.2 Widget Local State
+
+* Lives inside the WidgetTree
+* Identified by `WidgetId`
+* Survives rebuilds
+* Immutable during layout and paint
+* Only mutated during designated state update phase
+
+### 6.3 Ephemeral State (layout/text/etc.)
+
+* Recreated each frame
+* Not stored persistently
+* Not referenced by widgets
+* Not accessible outside their phase
+
+This model ensures deterministic updates and safe memory behavior.
+
+---
+
+# 7. Event System & Input Fusion
+
+Events flow:
+
+1. OS input events arrive
+2. InputFusion normalizes them
+3. EventRouter dispatches them to widgets using:
+
+  * hit-testing
+  * focus model
+  * routing rules
+4. Widget callbacks may:
+
+  * update local state
+  * update AppState
+  * emit navigation events
+  * request tree mutations
+
+**Direct tree mutation is forbidden** outside the mutation queue.
+
+Event-handling must be:
+
+* synchronous
+* pure except for controlled mutations
+* order-deterministic
+
+---
+
+# 8. Navigation Model
+
+Navigation is a **stack**:
+
+```
+ScreenStack = Vec<ScreenInstance>
 ```
 
-Event flow:
+Screens push, pop, or replace via **NavEvents**, not direct calls.
 
-```text
-OS / Window → Event Loop → Hit Test → Event Routing → Widgets → AppState
-```
+Screens themselves:
 
-Modules (conceptual):
+* never hold references to one another
+* are rebuilt fresh from AppState when navigated to
+* cannot mutate navigation during layout or paint
 
-* `halcyon_core` — widget traits, layout engine, scene graph, event system.
-* `halcyon_wgpu` — renderer (wgpu pipelines, GPU resources).
-* `halcyon_widgets` — standard widgets (Button, TextField, ListView, etc.).
-* `halcyon_theme` — theme system, skinning.
-* `halcyon_app` — app shell, main loop, platform glue (winit).
+Valid actions:
 
----
+* `Push(ScreenId)`
+* `Pop`
+* `PopTo(index)`
+* `Replace(ScreenId)`
+* `Custom(...)`
 
-## 5. Concurrency & State Model
-
-* UI runs on a **single main thread**:
-
-    * `AppState` is a plain Rust struct, not `Arc<Mutex<_>>`.
-    * All widget state and layout happens on this thread.
-* Background tasks (networking, trading engine, etc.):
-
-    * Communicate via channels, message queues, or snapshot swaps.
-    * They **do not touch widgets** directly.
-* You can have:
-
-    * Trading engine in separate process or thread.
-    * Halcyon just pulls **snapshots** (orders, positions, prices) and renders.
-
-This is aligned with your trading stack: engine and backends are separate; Halcyon is the presentation layer.
+Navigation events are applied only during Deferred Mutation phase.
 
 ---
 
-## 6. Widget Tree
+# 9. The Frame Phases
 
-Widgets are retained objects:
+Every frame is organized strictly as defined in RFC-HAL-002:
 
-```rust
-pub trait Widget {
-    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints) -> Size;
-    fn paint(&self, cx: &mut PaintContext);
-    fn handle_event(&mut self, cx: &mut EventContext, event: &Event);
-}
-```
+### **Phase 1 — Intake**
 
-Each widget owns:
+Raw OS events captured.
 
-* **Props** – inputs from `AppState` (values, labels, flags).
-* **Internal state** – cursor, scroll offsets, selection, focus flags.
-* **Children** – for composites (Column, Row, Panel, etc.).
+### **Phase 2 — Deferred Mutations**
 
-Widget tree:
+All requested mutations applied:
 
-* Stored in stable structures (e.g. arenas, IDs).
-* Reused every frame; not recreated wholesale.
-* Rebuild step:
+* navigation
+* widget tree edits
+* internal state transitions
+* async results applied safely
 
-    * Uses some builder DSL to wire children based on `AppState`.
-    * Internal state is kept by stable IDs/slots.
+### **Phase 3 — Rebuild**
 
----
+Widgets rebuilt from:
 
-## 7. Layout Engine (Flexbox Baseline)
+* AppState
+* old retained children
+* props
 
-Halcyon uses **flexbox** as the primary layout system:
+Rebuild is deterministic and identity-based.
 
-* `Row` and `Column` as primary layout containers.
-* Properties:
+### **Phase 4 — Layout**
 
-    * `flex_grow`, `flex_shrink`, `flex_basis`
-    * `justify_content`, `align_items`, `align_self`
-    * `padding`, `margin`, `gap`
-* Flow:
+Layout engine computes:
 
-    1. Root widget receives available size.
-    2. Layout walks widget tree:
+* sizes
+* positions
+* constraints
+* baselines
+* scroll ranges
 
-        * Each widget chooses size within constraints.
-        * Flexbox containers distribute remaining space.
+No mutation allowed.
 
-This covers typical trading UI layouts:
+### **Phase 5 — Scene Build**
 
-* Horizontal strip with:
+WidgetTree generates:
 
-    * left: instrument tree
-    * center: charts
-    * right: ladder/order panel
-* Vertical stacks of modules.
-* Resizable split panes (later via SplitView widget).
+* draw commands
+* text runs
+* vector shapes
+* quad lists
 
-Future: we can add constraint layout for complex editors, but flexbox is the baseline.
+Scene graph is immutable once built.
+
+### **Phase 6 — GPU Render**
+
+Renderer consumes scene graph.
+No tree access allowed.
 
 ---
 
-## 8. Scene Graph & Rendering
+# 10. Renderer Overview
 
-### 8.1 Scene Graph Nodes
+Rendering follows these rules:
 
-Primitives:
+* scene graph is immutable per-frame
+* text quads follow pixel-stability rules (104)
+* batching by brush/material
+* GPU passes deterministic
+* shader inputs never mutate widget state
+* renderer never accesses AppState directly
 
-* `Rect` — solid rect.
-* `BorderRect` — rect with stroke.
-* `RoundedRect` — rect with border radius.
-* `TextRun` — layouted glyph run.
-* `Image` — textured quad.
-* `ClipNode` — define clip region for children.
-* `LayerNode` — offscreen layer (for shadows, blur, composition).
-
-The **scene graph** is a tree of these nodes plus z-order and materials.
-
-### 8.2 Pipelines (wgpu)
-
-Renderer has a small number of pipelines:
-
-* Rect / RoundedRect pipeline
-* Border-only pipeline or merged with rect pipeline
-* Text pipeline (via `glyphon` or custom shaping)
-* Image pipeline
-* Layer/clip pipeline
-
-Rendering pass:
-
-1. Traverse scene graph.
-2. Group draw calls by pipeline/material.
-3. Upload vertices/instances (using persistent buffers).
-4. Submit draw commands in z-order.
-
-Trading-specific guarantee:
-Rendering must handle **many small primitives** (grids, highlights, small text) at **120 FPS** without choking.
+The renderer must always operate on a **frozen snapshot**.
 
 ---
 
-## 9. Event System
+# 11. Text & Typography Pipeline (Foundational Summary)
 
-### 9.1 Event Types
+Halcyon’s text engine integrates:
 
-Core events:
+* HarfBuzz shaping (RFC-050)
+* Paragraph layout engine (RFC-048)
+* Font management (047–051)
+* Pixel-stable metrics (103 & 104)
+* Unified typography rules (092)
+* Glyph atlas + subpixel model (066–067)
+* MacOS/CoreText and system fonts (047, 103)
 
-* Pointer:
+All text layout structures are **ephemeral**.
+All formatting is **pure**.
+No widget stores references to paragraph internals.
 
-    * `PointerDown`, `PointerUp`, `PointerMove`
-    * `PointerEnter`, `PointerLeave`
-    * `Scroll`
-* Keyboard:
+Quad construction follows:
 
-    * `KeyDown`, `KeyUp`
-    * `TextInput` (for IME / text fields)
-* Focus:
-
-    * `Focus`, `Blur`
-* Window:
-
-    * `Resize`, `CloseRequested`
-
-### 9.2 Hit-Testing
-
-* Scene graph stores bounding boxes for nodes.
-* Hit test walks **topmost nodes first** (reverse z-order).
-* Returns the widget ID under the pointer.
-
-Supports:
-
-* interactive candles (chart)
-* draggable splitters
-* scrollable regions
-* draggable windows (if implemented later)
-* any widget that draws something and registers hit regions
-
-### 9.3 Routing: Capture → Target → Bubble
-
-Event dispatch phases:
-
-1. **Capture**:
-
-    * From root down to target.
-    * Parents can “intercept” (e.g. global overlay, modal).
-2. **Target**:
-
-    * Event reaches the actual widget under the pointer / focus.
-3. **Bubble**:
-
-    * Event moves back up the tree to parents.
-
-Each handler can:
-
-* `stop_propagation()` → stops further bubble.
-* `stop_immediate_propagation()` → stops all phases.
-
-This is important for trading UI where some controls must **consume** events (e.g. ladder scroll vs panel scroll) deterministically.
+* physical pixel rounding
+* atlas offset baking
+* subpixel binning when required
+* strict coordinate normalization
 
 ---
 
-## 10. State & Programming Model
+# 12. Identity Model
 
-### 10.1 AppState
+Every widget instance has:
 
-Your app defines a single `AppState` struct (or hierarchy of structs):
+* a stable `WidgetId`
+* internal retained state
+* optional identity key for reusing state across rebuilds
+* deterministic parent-child order
 
-```rust
-pub struct AppState {
-    pub username: String,
-    pub balance: f64,
-    pub connection_status: ConnectionStatus,
-    pub selected_account: Option<AccountId>,
-    pub active_symbol: Option<SymbolId>,
-    pub layout_config: LayoutConfig,
-    // trading specific:
-    pub orders: Vec<Order>,
-    pub positions: Vec<Position>,
-    pub quotes: QuoteBookSnapshot,
-}
-```
+Identity must remain stable:
 
-### 10.2 Frame Loop
+* across rebuilds
+* across screen transitions
+* across async updates
 
-Typical loop:
-
-1. Pull OS events (winit).
-2. For each event:
-
-    * Route through widget tree.
-    * Widgets may mutate:
-
-        * Their internal state.
-        * `AppState` (via callbacks).
-3. After event batch:
-
-    * Rebuild widget tree *props* from `AppState` snapshot.
-    * Run layout pass.
-    * Run paint pass → scene graph.
-    * Render via `wgpu`.
-
-### 10.3 “Binding” Model
-
-There is no magical binding graph. Instead:
-
-* Widgets accept **borrowed values** to display:
-
-  ```rust
-  TextField::new()
-      .value(&state.username)
-  ```
-
-* And accept closures to update state:
-
-  ```rust
-  .on_change(|new_value, app: &mut AppState| {
-      app.username = new_value;
-  })
-  ```
-
-You can think of this as **one-way data down, explicit callbacks up**.
+Widget IDs must never be reused within a single rebuild cycle.
 
 ---
 
-## 11. Widget API Examples
+# 13. Coordination with Constitution (RFC-HAL-002)
 
-### 11.1 Builder Style
+RFC-HAL-001 must always be interpreted in compliance with RFC-HAL-002:
 
-```rust
-// RFC-HAL-011 v2.0: Uses Flex::column() and Flex::row() for layout
-fn build_ui(app: &AppState) -> impl Widget {
-    Flex::column()
-        .with_spacing(8.0)
-        .child(
-            Flex::row()
-                .with_spacing(4.0)
-                .child(Label::new("User:"))
-                .child(
-                    TextField::new()
-                        .value(&app.username)
-                        .on_change(|v, app| app.username = v)
-                )
-        )
-        .child(
-            Button::new("Connect")
-                .enabled(!app.connection_status.is_connected())
-                .on_click(|app| {
-                    app.connection_status = ConnectionStatus::Connecting;
-                })
-        )
-}
-```
+* No cross-widget references
+* No mutation during traversal
+* Deferred mutation only
+* Navigation must be event-driven
+* Layout and paint must be pure
+* Ephemeral types must not escape their phases
+* WidgetTree is the sole owner
 
-Internal state (cursor, focus) is stored inside the widget tree, not in `AppState`.
+Any ambiguity must be resolved in favor of the Constitution.
 
 ---
 
-## 12. Internal Widget State
+# 14. Extensibility and Future Systems
 
-Example: `TextFieldState`:
+Halcyon must remain compatible with:
 
-```rust
-pub struct TextFieldState {
-    pub cursor: usize,
-    pub selection: Option<std::ops::Range<usize>>,
-    pub scroll_x: f32,
-    pub has_focus: bool,
-}
-```
+* portals
+* popups
+* overlays
+* composition layers
+* docking systems
+* multi-window output
+* embedded surfaces
+* 3D backdrops
+* accessibility nodes
 
-The framework manages a stable mapping from “widget identity” to its state:
+All extensions must obey constitutional invariants:
 
-* Identity can be:
+* ID-based identity
+* clean phase separation
+* deferred mutation
+* ephemeral layout products
+* snapshot-based rendering
 
-    * Builder keys (`key("main_username")`)
-    * Positional indices if stable
-* The tree reuses state slots based on identity across frames.
-
----
-
-## 13. Theming & Skinning
-
-### 13.1 Theme Struct
-
-Core theme:
-
-```rust
-pub struct Theme {
-    pub colors: Colors,
-    pub radius: Radius,
-    pub text: TextSizes,
-    pub shadows: ShadowSet,
-    pub paddings: PaddingSet,
-    pub button: ButtonStyle,
-    pub text_field: TextFieldStyle,
-    // etc.
-}
-```
-
-Example TOML:
-
-```toml
-[colors]
-background = "#1e1e1e"
-foreground = "#ffffff"
-primary = "#5bc0ff"
-border = "#505050"
-danger = "#ff4d4f"
-success = "#4caf50"
-
-[radius]
-small = 3
-medium = 6
-large = 12
-
-[text]
-size_small = 11
-size_normal = 13
-size_large = 16
-```
-
-* Theme is injected at the root and passed down via a `ThemeRef`.
-* Widgets query theme for styles instead of hardcoding.
-
-For trading UI, you will need:
-
-* Color semantics:
-
-    * up / down / neutral
-    * bid / ask
-    * PnL positive/negative
-* Emphasis for alerts, errors, etc.
-
-These are just extra entries in `Theme`.
+No extension may weaken RFC-HAL-002.
 
 ---
 
-## 14. Essential Widgets (Baseline Set)
+# 15. Conclusion
 
-Phase 1 goal: Minimal set that already allows building usable trading tools.
+RFC-HAL-001 defines the **complete, modern core architecture** of Halcyon:
 
-**Tier 1 (Foundation):**
+* App as conductor
+* Screens as pure factories
+* WidgetTree as retained state owner
+* Unidirectional state flow
+* Event-driven navigation
+* Pure functional layout
+* Immutable scene graph
+* GPU-first rendering model
+* Text pipeline designed for absolute pixel stability
+* Constitution guarding architectural safety
 
-1. `Container` (generic wrapper).
-2. `Row`, `Column` (flex layout).
-3. `Label` / `Text`.
-4. `Button`.
-5. `Panel` (rect background + border + padding).
-
-**Tier 2 (Interaction/Core):**
-
-6. `TextField` (with cursor, selection, IME).
-7. `Checkbox` / `Toggle`.
-8. `Slider`.
-9. `ScrollArea`.
-10. `SplitView` (resizable splitter for panels).
-
-**Tier 3 (Data Views):**
-
-11. `ListView` (virtualizable).
-12. `TreeView`.
-13. `Dropdown` / `ComboBox`.
-14. `TabView`.
-
-Trading-specific components (later RFCs):
-
-* `OrderGrid` (open orders table).
-* `PositionGrid`.
-* `LadderView` / `DOM` (price ladder).
-* `SymbolSearch` with autocomplete.
-* Chart widgets (your candle renderer becomes just another Halcyon widget).
-
----
-
-## 15. Rendering Primitives (Required)
-
-To support all above widgets plus trading UIs:
-
-* Filled rects (with rounded corners).
-* Borders (stroke width, color, corner radius).
-* Text runs (with font family, size, weight).
-* Clip rects for scroll and nested containers.
-* Layers (offscreen buffers) for:
-
-    * drop shadows
-    * overlays
-    * modal dimming
-
-These primitives are enough to build windows, panels, forms, and dense grids.
-
----
-
-## 16. Implementation Phases
-
-### Phase 1 — Core Engine
-
-* Widget trait + widget tree storage.
-* Flexbox layout engine.
-* Scene graph structures + `SceneBuilder`.
-* Basic wgpu renderer with:
-
-    * Rect / RoundedRect / Border
-    * Text (glyphon or equivalent)
-* Event routing + hit-testing.
-
-### Phase 2 — Basic Widgets
-
-* `Row`, `Column`, `Container`, `Panel`.
-* `Label`, `Button`.
-* Static layout demos.
-* Theme struct + basic theme.
-
-### Phase 3 — Input Widgets
-
-* `TextField` with:
-
-    * cursor movement
-    * selection
-    * IME input
-    * horizontal scrolling
-* `Checkbox`, `Toggle`, `Slider`.
-* Focus management and tab navigation.
-
-### Phase 4 — Scrolling & Lists
-
-* `ScrollArea`.
-* `ListView` with virtualization.
-* `TreeView` (lazy).
-
-### Phase 5 — Layout & Split Views
-
-* `SplitView` (horizontal & vertical splitters).
-* Persistent panel sizes.
-* Dock-like layout if desired.
-
-### Phase 6 — Advanced Theming
-
-* Full theme dictionary.
-* Theme switching at runtime.
-* High-contrast mode (for long trading sessions).
-
-### Phase 7 — Trading Components (Separate RFC)
-
-* Charts (your candle renderer embedded as widget).
-* LadderView / DOM.
-* Order / Position grids.
-* Alert panels.
-
----
-
-## 17. Performance & Trading Requirements
-
-Halcyon must be able to:
-
-* Run **120 FPS** on a modern GPU with:
-
-    * multiple charts
-    * multiple grids
-    * continuous updates of quotes and orders.
-* Handle **thousands of visible cells** (grids) and primitives.
-* Avoid allocations in steady-state (after initial layout).
-* Ensure:
-
-    * Layout pass for ~2000 widgets < 1 ms.
-    * Scene graph build < 1–2 ms.
-    * GPU render bound, not CPU bound.
-
-For trading, we assume:
-
-* Engine sends snapshots at some rate (e.g. 10–60 Hz).
-* Halcyon applies those snapshots between frames without locking.
-* UI never blocks on network / engine.
-
----
-
-## 18. Safety & Licensing
-
-* Design is based on **generic UI concepts**:
-
-    * retained widget tree
-    * scene graph
-    * flexbox
-    * themed widgets
-* No copying from proprietary code.
-* API shapes and type names are original (Halcyon).
-* Flexbox is standardized, open.
-* Scene graphs are a generic pattern.
-
-There is no realistic IP risk implementing this as your own codebase.
+This RFC forms the stable foundation for the entire system.
