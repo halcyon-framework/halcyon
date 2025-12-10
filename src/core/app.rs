@@ -912,6 +912,8 @@ pub struct AppContext {
     nav_queue: Vec<NavCommand>,
     /// RFC-HAL-020 Stage 1: Action registry (placeholder, not yet used in event routing).
     pub registry: ActionRegistry,
+    /// Exit request flag - when true, App::run will exit the event loop.
+    exit_requested: bool,
 }
 
 impl AppContext {
@@ -920,6 +922,7 @@ impl AppContext {
             theme,
             nav_queue: Vec::new(),
             registry: ActionRegistry::new(),
+            exit_requested: false,
         }
     }
 
@@ -936,6 +939,20 @@ impl AppContext {
     /// Called by AppRoot::process_nav_queue() to drain the queue.
     pub fn take_nav_queue(&mut self) -> Vec<NavCommand> {
         std::mem::take(&mut self.nav_queue)
+    }
+
+    /// Request application exit.
+    ///
+    /// Sets a flag that App::run checks each frame. When true, the event loop
+    /// will exit cleanly. Use this from Screen::handle_input for "Escape to exit"
+    /// or similar functionality.
+    pub fn request_exit(&mut self) {
+        self.exit_requested = true;
+    }
+
+    /// Check if exit has been requested.
+    pub fn exit_requested(&self) -> bool {
+        self.exit_requested
     }
 }
 
@@ -1026,6 +1043,14 @@ impl<'a> ScreenContext<'a> {
     /// The rebuild will happen on the next frame in rebuild_active_view.
     pub fn request_modal_rebuild(&mut self) {
         self.modals.mark_top_rebuild();
+    }
+
+    /// Request application exit.
+    ///
+    /// Call this from handle_input to exit the application (e.g., on Escape key).
+    /// The exit will happen at the end of the current frame.
+    pub fn request_exit(&mut self) {
+        self.app.request_exit();
     }
 }
 
@@ -2403,6 +2428,12 @@ impl App {
 
                                 // Process navigation commands
                                 app_root.process_nav_queue();
+
+                                // Check for exit request
+                                if app_root.context.exit_requested() {
+                                    elwt.exit();
+                                    return;
+                                }
 
                                 // Rebuild active view
                                 app_root.rebuild_active_view(&mut widget_tree);

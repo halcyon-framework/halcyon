@@ -1,58 +1,16 @@
 // FlowGrid Legends - Demonstrates fieldset-style Legend widget
 // Tests Legend widgets containing FlowGrids and nested Legends
+// RFC-HAL-018: Migrated to App + Screen pattern
 
-use halcyon::core::app::{
-    EngineTicker, FrameReason, compute_absolute_paint_rects, compute_absolute_positions,
-    run_single_frame,
-};
-use halcyon::core::event::Modifiers;
-use halcyon::core::event_router::EventRouter;
-use halcyon::core::input_fusion::InputFusion;
+use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::layout::FlexParams;
-use halcyon::platform::window::{HalcyonEvent, convert_modifiers, convert_window_event};
+use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
-use halcyon::utils::math::Point;
-use std::sync::Arc;
-use std::time::Instant;
-use winit::event::{Event as WinitEvent, StartCause, WindowEvent as WinitWindowEvent};
-use winit::event_loop::ControlFlow;
-
-const WINDOW_WIDTH: f32 = 1000.0;
-const WINDOW_HEIGHT: f32 = 800.0;
 
 fn main() {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
         .init();
-
-    let event_loop = create_event_loop();
-    let window_obj = Window::new(
-        &event_loop,
-        "FlowGrid Legends - Fieldset Composability",
-        WINDOW_WIDTH as u32,
-        WINDOW_HEIGHT as u32,
-    );
-    let scale_factor = window_obj.scale_factor;
-    let window = Arc::new(window_obj.winit_window);
-
-    let physical_size = window.inner_size();
-    let mut renderer = pollster::block_on(WgpuRenderer::new(
-        window.clone(),
-        physical_size.width,
-        physical_size.height,
-    ));
-
-    let theme = Theme::dark();
-
-    let mut widget_tree = build_legends();
-    let root = widget_tree.root.unwrap();
-
-    let mut event_router = EventRouter::new();
-    let mut input_fusion = InputFusion::new();
-    let mut ticker = EngineTicker::new(Instant::now());
-    let mut fused_events = Vec::new();
-    let mut last_cursor_pos = (0.0, 0.0);
-    let mut current_modifiers = Modifiers::default();
 
     println!("=== FlowGrid Legends ===");
     println!("Demonstrates fieldset-style Legend widget:");
@@ -62,223 +20,94 @@ fn main() {
     println!("Resize window to see responsive behavior");
     println!("=========================");
 
-    event_loop
-        .run(move |event, elwt| {
-            elwt.set_control_flow(ControlFlow::Wait);
-
-            match event {
-                WinitEvent::WindowEvent {
-                    event: win_event, ..
-                } => {
-                    // Track focus state in renderer to skip rendering when unfocused
-                    if let WinitWindowEvent::Focused(focused) = &win_event {
-                        renderer.set_focused(*focused);
-                        if *focused {
-                            window.request_redraw();
-                        }
-                    }
-
-                    // Track modifier key state
-                    if let WinitWindowEvent::ModifiersChanged(mods) = &win_event {
-                        current_modifiers = convert_modifiers(&mods.state());
-                    }
-
-                    if let WinitWindowEvent::CursorMoved { position, .. } = &win_event {
-                        let new_pos = (
-                            position.x as f32 / scale_factor,
-                            position.y as f32 / scale_factor,
-                        );
-                        if let Some(halcyon_event) = convert_window_event(
-                            &win_event,
-                            scale_factor,
-                            last_cursor_pos,
-                            current_modifiers,
-                        ) {
-                            match halcyon_event {
-                                HalcyonEvent::RawInput(raw) => {
-                                    input_fusion.process_raw(raw, &mut fused_events);
-                                    for fused in fused_events.drain(..) {
-                                        event_router.route_input_event(
-                                            &mut widget_tree,
-                                            fused,
-                                            Some(root),
-                                        );
-                                    }
-                                    window.request_redraw();
-                                }
-                                HalcyonEvent::Window(_) => {}
-                            }
-                        }
-                        last_cursor_pos = new_pos;
-                    } else if let Some(halcyon_event) = convert_window_event(
-                        &win_event,
-                        scale_factor,
-                        last_cursor_pos,
-                        current_modifiers,
-                    ) {
-                        match halcyon_event {
-                            HalcyonEvent::RawInput(raw) => {
-                                input_fusion.process_raw(raw, &mut fused_events);
-                                for fused in fused_events.drain(..) {
-                                    event_router.route_input_event(
-                                        &mut widget_tree,
-                                        fused,
-                                        Some(root),
-                                    );
-                                }
-                                window.request_redraw();
-                            }
-                            HalcyonEvent::Window(_) => {}
-                        }
-                    }
-
-                    match win_event {
-                        WinitWindowEvent::CloseRequested => {
-                            elwt.exit();
-                        }
-                        WinitWindowEvent::Resized(size) => {
-                            renderer.resize(size.width, size.height);
-                            ticker.notify_reason(FrameReason::Forced); // Resize always forces a frame
-
-                            let scale = renderer.scale_factor();
-                            let logical_w = size.width as f32 / scale;
-                            let logical_h = size.height as f32 / scale;
-                            let constraints = Constraints::loose(Size::new(logical_w, logical_h));
-
-                            {
-                                let text_engine = renderer.text_engine_mut();
-                                layout_tree(
-                                    &mut widget_tree,
-                                    root,
-                                    constraints,
-                                    &theme,
-                                    text_engine,
-                                );
-                            }
-
-                            window.request_redraw();
-                        }
-                        WinitWindowEvent::RedrawRequested => {
-                            let physical_size = window.inner_size();
-                            let scale = renderer.scale_factor();
-                            let logical_w = physical_size.width as f32 / scale;
-                            let logical_h = physical_size.height as f32 / scale;
-                            let constraints = Constraints::loose(Size::new(logical_w, logical_h));
-
-                            // RFC-HAL-041/042: Canonical frame timing (begin_frame calls Instant::now internally)
-                            let frame_time = ticker.begin_frame();
-
-                            // RFC-HAL-088 Stage 3: Update scroll animations BEFORE event routing
-                            let dt_secs = frame_time.dt.as_secs_f32();
-                            widget_tree.update_scroll_animations(dt_secs);
-
-                            // RFC-HAL-088 Stage 3: Recompute positions and viewports for hit-testing
-                            compute_absolute_positions(&mut widget_tree, root, Point::zero());
-                            compute_absolute_paint_rects(&mut widget_tree, root, Point::zero());
-                            widget_tree.compute_viewports(root);
-
-                            // Now route events with current viewports
-                            input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
-                            for fused in fused_events.drain(..) {
-                                event_router.route_input_event(&mut widget_tree, fused, Some(root));
-                            }
-
-                            // RFC-HAL-086 Stage 12: Signal animation when scroll needs continuous frames
-                            if widget_tree.any_scroll_needs_animation() {
-                                ticker.notify_reason(FrameReason::Animation);
-                            }
-
-                            // RFC-HAL-043 Phase 4: Skip render when throttled (idle + interval not met)
-                            if ticker.should_throttle(frame_time.now) {
-                                return;
-                            }
-
-                            // RFC-HAL-042 Phase-2: Canonical layout + paint + render
-                            run_single_frame(
-                                &mut widget_tree,
-                                root,
-                                constraints,
-                                &theme,
-                                &mut renderer,
-                            );
-
-                            // RFC-HAL-043: Mark that we actually rendered
-                            ticker.mark_rendered(frame_time.now);
-                        }
-                        _ => {}
-                    }
-                }
-                WinitEvent::NewEvents(StartCause::Init) => {
-                    // Request initial redraw immediately on startup to avoid white flash
-                    window.request_redraw();
-                }
-                WinitEvent::AboutToWait => {
-                    if renderer.is_focused() {
-                        window.request_redraw();
-                    }
-                }
-                _ => {}
-            }
-        })
-        .unwrap();
+    let app = App::new(
+        AppConfig::new("FlowGrid Legends - Fieldset Composability").with_size(1000.0, 800.0),
+    );
+    app.run(FlowGridLegendsScreen::new());
 }
 
-fn build_legends() -> WidgetTree {
-    let mut tree = WidgetTree::new();
+struct FlowGridLegendsScreen {
+    needs_rebuild: bool,
+    placeholder: Label,
+}
 
-    // FIX #5: Root is constructed as Container DIRECTLY, not replaced later
-    // 1. Create root as Container (with placeholder child NodeId(0))
-    let root = tree.create_root(
-        Box::new(Container::new(NodeId(0), 8.0).with_background(Color::from_hex(0x1a1a1a))),
-        None,
-        0,
-    );
+impl FlowGridLegendsScreen {
+    fn new() -> Self {
+        Self {
+            needs_rebuild: true,
+            placeholder: Label::new(""),
+        }
+    }
+}
 
-    // 2. Create ScrollArea AFTER Container (with placeholder content NodeId(0))
-    let scroll_area = tree.add_child(root, Box::new(ScrollArea::new(NodeId(0))), None, 0);
+impl Screen for FlowGridLegendsScreen {
+    fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+        // Root: Container with padding and ScrollArea
+        let root_container = cx.mount_child(Box::new(
+            Container::new(NodeId(0), 8.0).with_background(Color::from_hex(0x1a1a1a)),
+        ));
 
-    // 3. Main vertical column to stack all sections
-    let main_column = tree.add_child(
-        scroll_area,
-        Box::new(Flex::column().with_spacing(16.0)),
-        None,
-        0,
-    );
+        // Create ScrollArea
+        let scroll_area = cx.tree.add_child(
+            root_container,
+            Box::new(ScrollArea::new(NodeId(0))),
+            None,
+            0,
+        );
 
-    // ========================================================================
-    // SECTION 1: Simple Legend with FlowGrid
-    // ========================================================================
-    build_section1(&mut tree, main_column);
+        // Main vertical column to stack all sections
+        let main_column = cx.tree.add_child(
+            scroll_area,
+            Box::new(Flex::column().with_spacing(16.0)),
+            None,
+            0,
+        );
 
-    // ========================================================================
-    // SECTION 2: Two Legends side-by-side
-    // ========================================================================
-    build_section2(&mut tree, main_column);
+        // ========================================================================
+        // SECTION 1: Simple Legend with FlowGrid
+        // ========================================================================
+        build_section1(&mut cx.tree, main_column);
 
-    // ========================================================================
-    // SECTION 3: Nested Legends
-    // ========================================================================
-    build_section3(&mut tree, main_column);
+        // ========================================================================
+        // SECTION 2: Two Legends side-by-side
+        // ========================================================================
+        build_section2(&mut cx.tree, main_column);
 
-    // FIX #5: Update scroll_area with correct content NodeId
-    let (temp, _, _) = tree.take_widget(scroll_area).unwrap();
-    drop(temp);
-    tree.restore_widget(
-        scroll_area,
-        Box::new(ScrollArea::new(main_column)),
-        RectF::zero(),
-    );
+        // ========================================================================
+        // SECTION 3: Nested Legends
+        // ========================================================================
+        build_section3(&mut cx.tree, main_column);
 
-    // FIX #5: Update root Container with correct child (scroll_area)
-    let (temp, _, _) = tree.take_widget(root).unwrap();
-    drop(temp);
-    tree.restore_widget(
-        root,
-        Box::new(Container::new(scroll_area, 8.0).with_background(Color::from_hex(0x1a1a1a))),
-        RectF::new(0.0, 0.0, WINDOW_WIDTH, WINDOW_HEIGHT),
-    );
+        // Update scroll_area with correct content NodeId
+        let (temp, _, _) = cx.tree.take_widget(scroll_area).unwrap();
+        drop(temp);
+        cx.tree.restore_widget(
+            scroll_area,
+            Box::new(ScrollArea::new(main_column)),
+            RectF::zero(),
+        );
 
-    tree
+        // Update root Container with correct child (scroll_area)
+        let (temp, _, _) = cx.tree.take_widget(root_container).unwrap();
+        drop(temp);
+        cx.tree.restore_widget(
+            root_container,
+            Box::new(Container::new(scroll_area, 8.0).with_background(Color::from_hex(0x1a1a1a))),
+            RectF::zero(),
+        );
+
+        &mut self.placeholder
+    }
+
+    fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {}
+
+    fn mark_rebuild(&mut self) {
+        self.needs_rebuild = true;
+    }
+
+    fn take_rebuild_flag(&mut self) -> bool {
+        std::mem::take(&mut self.needs_rebuild)
+    }
 }
 
 fn build_section1(tree: &mut WidgetTree, parent: NodeId) {
