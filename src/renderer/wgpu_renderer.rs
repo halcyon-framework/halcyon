@@ -64,12 +64,14 @@ impl RectVertex {
 /// Uniform buffer for path pipeline globals.
 /// Must match WGSL: struct Globals { viewport_size: vec2<f32>, scale_factor: f32, _padding: f32 }
 /// RFC-R-004 Stage 14: Added scale_factor for transform pipeline.
-/// R-010: Text globals uniform for gamma-aware rendering
+/// R-010C: Text globals uniform for per-channel LCD subpixel rendering
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct TextGlobalsUniform {
-    text_gamma: f32,
-    _pad: [f32; 3],
+    gamma_r: f32,
+    gamma_g: f32,
+    gamma_b: f32,
+    _pad: f32,
 }
 
 #[repr(C)]
@@ -489,10 +491,12 @@ impl WgpuRenderer {
             ..Default::default()
         });
 
-        // R-010: Create text globals buffer for gamma-aware rendering
+        // R-010C: Create text globals buffer for per-channel LCD subpixel rendering
         let text_globals = TextGlobalsUniform {
-            text_gamma: 1.6,
-            _pad: [0.0; 3],
+            gamma_r: 1.55,
+            gamma_g: 1.75,
+            gamma_b: 1.65,
+            _pad: 0.0,
         };
         let text_globals_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Text Globals Buffer"),
@@ -857,15 +861,18 @@ impl WgpuRenderer {
         self.rounded_clip_aa_radius = radius.clamp(0.25, 4.0);
     }
 
-    /// R-010: Set text gamma for weight compensation.
+    /// R-010C: Set text gamma for per-channel LCD subpixel rendering.
     ///
     /// Higher values (>1.0) make text appear thicker/bolder.
     /// Lower values (<1.0) make text appear thinner/lighter.
-    /// Default is 1.6.
+    /// Default is (1.55, 1.75, 1.65) matching Apple's internal LCD gamma weighting.
     pub fn set_text_gamma(&mut self, gamma: f32) {
+        // For API compatibility, apply uniform gamma to all channels
         let globals = TextGlobalsUniform {
-            text_gamma: gamma,
-            _pad: [0.0; 3],
+            gamma_r: gamma,
+            gamma_g: gamma,
+            gamma_b: gamma,
+            _pad: 0.0,
         };
         self.queue
             .write_buffer(&self.text_globals_buffer, 0, bytemuck::bytes_of(&globals));

@@ -13,12 +13,12 @@ struct VSOut {
     @location(2) downsample_u: f32,
 }
 
-// R-010: Text globals uniform for gamma-aware rendering
+// R-010C: Text globals uniform for per-channel LCD subpixel rendering
 struct TextGlobals {
-    text_gamma: f32,
-    _pad0: f32,
-    _pad1: f32,
-    _pad2: f32,
+    gamma_r: f32,
+    gamma_g: f32,
+    gamma_b: f32,
+    _pad: f32,
 }
 
 @group(0) @binding(0)
@@ -47,32 +47,39 @@ fn vs_main(input: VertexInput) -> VSOut {
     return output;
 }
 
-// R-010: Gamma-aware grayscale mask shader for macOS
-// R-010B FIX: Per-glyph downsample offset eliminates baseline drift
-// CoreText rasterizes high-quality AA glyphs - we apply gamma compensation for weight
+// R-010C: TRUE SUBPIXEL LCD RENDERING (RGB MASK MODE)
+// Per-channel subpixel sampling matching CoreText / Quartz
 @fragment
 fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
-    // R-010B FIX: Use per-glyph offset instead of global atlas_texel
     let offset = in.downsample_u;
 
-    let cov0 = textureSample(atlas_tex, atlas_sampler, in.uv);
-    let cov1 = textureSample(atlas_tex, atlas_sampler, in.uv + vec2<f32>(offset, 0.0));
-    let cov2 = textureSample(atlas_tex, atlas_sampler, in.uv - vec2<f32>(offset, 0.0));
+    // Three taps for RGB subpixel structure
+    let left   = textureSample(atlas_tex, atlas_sampler, in.uv - vec2<f32>(offset, 0.0));
+    let center = textureSample(atlas_tex, atlas_sampler, in.uv);
+    let right  = textureSample(atlas_tex, atlas_sampler, in.uv + vec2<f32>(offset, 0.0));
 
-    // Average the three samples
-    let cov = (cov0 + cov1 + cov2) / 3.0;
+    // The atlas AA mask stores coverage in RGB channels.
+    // We reconstruct LCD coverage by channel:
+    let cov_r = left.r;
+    let cov_g = center.g;
+    let cov_b = right.b;
 
-    // Average RGB to get grayscale coverage
-    // (CoreText LCD glyphs have per-channel values, averaging gives smooth AA)
-    let cov_raw = (cov.r + cov.g + cov.b) / 3.0;
+    // Apply per-channel gamma
+    let gamma_r = text_globals.gamma_r;
+    let gamma_g = text_globals.gamma_g;
+    let gamma_b = text_globals.gamma_b;
 
-    // R-010: Gamma compensation to thicken strokes slightly
-    // Convert coverage to approximate linear for proper blending
-    let cov_lin = pow(cov_raw, 1.0 / text_globals.text_gamma);
+    let cov_r2 = pow(cov_r, 1.0 / gamma_r);
+    let cov_g2 = pow(cov_g, 1.0 / gamma_g);
+    let cov_b2 = pow(cov_b, 1.0 / gamma_b);
 
-    // Foreground color from vertex
-    let fg = in.color.rgb;
+    // Apply coverage to glyph color
+    let final_color = vec4<f32>(
+        in.color.r * cov_r2,
+        in.color.g * cov_g2,
+        in.color.b * cov_b2,
+        max(max(cov_r2, cov_g2), cov_b2)
+    );
 
-    // Simple mask: fg * coverage, with premultiplied output
-    return vec4(fg * cov_lin, cov_lin);
+    return final_color;
 }
