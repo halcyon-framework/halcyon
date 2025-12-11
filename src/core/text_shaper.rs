@@ -79,8 +79,8 @@ fn unicode_bidi_class(ch: char) -> BidiClass {
 /// Multiple codepoints may map to a single cluster (ligatures) or a single
 /// codepoint may produce multiple glyphs (decomposition).
 ///
-/// RFC-HAL-104: All physical values are rounded to integers immediately after
-/// shaping to ensure pixel-stable accumulation and positioning.
+/// All values are in physical pixels as f32 to preserve subpixel precision.
+/// Integer truncation caused horizontal quantization artifacts (staircase pattern).
 #[derive(Debug, Clone, Copy)]
 pub struct ShapedCluster {
     /// Glyph ID from the font (for rasterization)
@@ -93,12 +93,12 @@ pub struct ShapedCluster {
     pub advance_phys: f32,
     /// Original cluster index (byte offset in source text)
     pub cluster: u32,
-    /// RFC-HAL-104: X offset snapped to integer pixels
-    pub x_offset_px: i32,
-    /// RFC-HAL-104: Y offset snapped to integer pixels
-    pub y_offset_px: i32,
-    /// RFC-HAL-104: Advance snapped to integer pixels
-    pub advance_px: i32,
+    /// X offset in physical pixels (f32 to preserve subpixel precision)
+    pub x_offset_px: f32,
+    /// Y offset in physical pixels (f32 to preserve subpixel precision)
+    pub y_offset_px: f32,
+    /// Advance in physical pixels (f32 to preserve subpixel precision)
+    pub advance_px: f32,
 }
 
 /// Unified text shaper using rustybuzz.
@@ -209,16 +209,15 @@ impl TextShaper {
         let mut clusters = Vec::with_capacity(glyph_infos.len());
 
         for (info, pos) in glyph_infos.iter().zip(glyph_positions.iter()) {
-            // Raw float values from HarfBuzz
+            // Float values from HarfBuzz - keep as f32 to preserve subpixel precision
             let x_offset_phys = pos.x_offset as f32 * scale;
             let y_offset_phys = pos.y_offset as f32 * scale;
             let advance_phys = pos.x_advance as f32 * scale;
 
-            // RFC-HAL-104: Snap to integers IMMEDIATELY after shaping
-            // This is the single conversion point - no float accumulation downstream
-            let x_offset_px = x_offset_phys.round() as i32;
-            let y_offset_px = y_offset_phys.round() as i32;
-            let advance_px = advance_phys.round() as i32;
+            // Keep as f32 - no integer truncation to avoid horizontal quantization
+            let x_offset_px = x_offset_phys;
+            let y_offset_px = y_offset_phys;
+            let advance_px = advance_phys;
 
             clusters.push(ShapedCluster {
                 glyph_id: info.glyph_id,

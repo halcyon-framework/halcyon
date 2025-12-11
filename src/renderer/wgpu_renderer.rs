@@ -65,13 +65,11 @@ impl RectVertex {
 /// Must match WGSL: struct Globals { viewport_size: vec2<f32>, scale_factor: f32, _padding: f32 }
 /// RFC-R-004 Stage 14: Added scale_factor for transform pipeline.
 /// R-010: Text globals uniform for gamma-aware rendering
-/// R-010B: Added atlas_texel for downsample kernel
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct TextGlobalsUniform {
     text_gamma: f32,
-    atlas_texel: f32, // 1.0 / atlas_width
-    _pad: [f32; 2],
+    _pad: [f32; 3],
 }
 
 #[repr(C)]
@@ -492,11 +490,9 @@ impl WgpuRenderer {
         });
 
         // R-010: Create text globals buffer for gamma-aware rendering
-        // R-010B: Include atlas_texel for downsample kernel
         let text_globals = TextGlobalsUniform {
             text_gamma: 1.6,
-            atlas_texel: 1.0 / glyph_atlas.width() as f32,
-            _pad: [0.0; 2],
+            _pad: [0.0; 3],
         };
         let text_globals_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Text Globals Buffer"),
@@ -869,8 +865,7 @@ impl WgpuRenderer {
     pub fn set_text_gamma(&mut self, gamma: f32) {
         let globals = TextGlobalsUniform {
             text_gamma: gamma,
-            atlas_texel: 1.0 / self.glyph_atlas.width() as f32,
-            _pad: [0.0; 2],
+            _pad: [0.0; 3],
         };
         self.queue
             .write_buffer(&self.text_globals_buffer, 0, bytemuck::bytes_of(&globals));
@@ -1842,18 +1837,6 @@ impl WgpuRenderer {
                                 if self.glyph_atlas.texture_id != self.last_atlas_texture_id {
                                     self.pipeline_generation += 1;
                                     self.last_atlas_texture_id = self.glyph_atlas.texture_id;
-
-                                    // R-010B: Update atlas_texel in text globals since atlas grew
-                                    let globals = TextGlobalsUniform {
-                                        text_gamma: 1.6, // TODO: track current gamma
-                                        atlas_texel: 1.0 / self.glyph_atlas.width() as f32,
-                                        _pad: [0.0; 2],
-                                    };
-                                    self.queue.write_buffer(
-                                        &self.text_globals_buffer,
-                                        0,
-                                        bytemuck::bytes_of(&globals),
-                                    );
                                 }
 
                                 // NOTE: We no longer recreate text_bind_group here.
@@ -1874,6 +1857,7 @@ impl WgpuRenderer {
                     {
                         // Convert GlyphQuad to TextQuad for renderer
                         // RFC-R-020: Include clip_rect for unified scissor clipping
+                        // R-010B FIX: Include per-glyph downsample_u
                         text_quads.push(TextQuad {
                             pos: RectF::new(
                                 glyph_quad.x,
@@ -1884,6 +1868,7 @@ impl WgpuRenderer {
                             uv: atlas_entry.uv_rect,
                             color: text_node.color,
                             clip_rect: current_clip,
+                            downsample_u: glyph_quad.downsample_u,
                         });
                     }
                 }
@@ -1952,29 +1937,34 @@ impl WgpuRenderer {
             let sv1 = (px_y + px_h) / phys_h;
 
             // Add vertices (top-left, top-right, bottom-right, bottom-left)
+            // R-010B FIX: Include per-glyph downsample_u
             vertices.push(TextVertex {
                 position: [x0, y0],
                 uv: [u0, v0],
                 color: color_array,
                 screen_uv: [su0, sv0],
+                downsample_u: quad.downsample_u,
             });
             vertices.push(TextVertex {
                 position: [x1, y0],
                 uv: [u1, v0],
                 color: color_array,
                 screen_uv: [su1, sv0],
+                downsample_u: quad.downsample_u,
             });
             vertices.push(TextVertex {
                 position: [x1, y1],
                 uv: [u1, v1],
                 color: color_array,
                 screen_uv: [su1, sv1],
+                downsample_u: quad.downsample_u,
             });
             vertices.push(TextVertex {
                 position: [x0, y1],
                 uv: [u0, v1],
                 color: color_array,
                 screen_uv: [su0, sv1],
+                downsample_u: quad.downsample_u,
             });
 
             // Add indices for two triangles

@@ -473,11 +473,6 @@ impl GlyphAtlas {
         self.entries.contains_key(key)
     }
 
-    /// R-010B: Get atlas width for shader downsample kernel
-    pub fn width(&self) -> u32 {
-        self.width
-    }
-
     /// Insert a glyph into the atlas.
     ///
     /// Returns the atlas entry with UV coordinates.

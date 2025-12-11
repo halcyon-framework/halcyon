@@ -30,12 +30,18 @@ pub struct GlyphQuad {
     pub uv_max: [f32; 2],
     /// Text color (RGBA, 0.0-1.0)
     pub color: [f32; 4],
+    /// R-010B FIX: Per-glyph downsample offset in UV space
+    pub downsample_u: f32,
 }
 
 impl GlyphQuad {
     /// Create a new GlyphQuad from position, atlas entry, and color.
     /// R-010B: Accounts for oversample factor when computing display size.
     pub fn new(x: f32, y: f32, entry: &AtlasEntry, color: Color) -> Self {
+        // R-010B FIX: Compute per-glyph UV texel width for downsample kernel
+        let glyph_texel_u = entry.uv_rect.width / entry.size.width;
+        let downsample_offset_u = glyph_texel_u * 0.25; // 0.5 subpixel / oversample(=2)
+
         Self {
             x,
             y,
@@ -47,6 +53,7 @@ impl GlyphQuad {
                 entry.uv_rect.y + entry.uv_rect.height,
             ],
             color: [color.r, color.g, color.b, color.a],
+            downsample_u: downsample_offset_u,
         }
     }
 }
@@ -82,10 +89,10 @@ pub struct ProcessedCluster {
 /// RFC-HAL-104: Pixel-stable text rendering using integer positions.
 ///
 /// # Arguments
-/// * `cluster` - Shaped cluster from TextShaper (rustybuzz) with snapped integer offsets
+/// * `cluster` - Shaped cluster from TextShaper (rustybuzz) with f32 offsets
 /// * `entry` - Atlas entry with UVs and metrics
 /// * `params` - Run parameters (origin, ascent, scale, color)
-/// * `pen_x_px` - Current pen X position in physical pixels (INTEGER)
+/// * `pen_x_px` - Current pen X position in physical pixels (f32 for subpixel precision)
 ///
 /// # Returns
 /// A positioned GlyphQuad in logical coordinates, or None for empty glyphs.
@@ -93,7 +100,7 @@ pub fn build_quad_from_cluster(
     cluster: &ShapedCluster,
     entry: &AtlasEntry,
     params: &RunToQuadParams,
-    pen_x_px: i32,
+    pen_x_px: f32,
 ) -> Option<GlyphQuad> {
     // Skip empty glyphs (spaces)
     if entry.size.width == 0.0 || entry.size.height == 0.0 {
@@ -112,17 +119,18 @@ pub fn build_quad_from_cluster(
     let ascent_phys = (params.ascent * scale).round();
     let baseline_y_phys = text_origin_y_phys + ascent_phys;
 
-    // RFC-HAL-104: Use INTEGER offsets from shaping
+    // Use f32 offsets from shaping - no integer truncation
     let glyph_x_px = pen_x_px + cluster.x_offset_px;
     let glyph_y_px = cluster.y_offset_px;
 
     // Ideal position including bearing
     // R-010B: bearing_x/y are at oversample resolution, divide by oversample
-    let ideal_x = text_origin_x_phys + glyph_x_px as f32 + entry.bearing_x / oversample;
-    let ideal_y = baseline_y_phys + glyph_y_px as f32 - entry.bearing_y / oversample;
+    let ideal_x = text_origin_x_phys + glyph_x_px + entry.bearing_x / oversample;
+    let ideal_y = baseline_y_phys + glyph_y_px - entry.bearing_y / oversample;
 
-    // RFC-HAL-104 Rule 5: SNAP final position to integer pixels
-    let snapped_x = ideal_x.round();
+    // RFC-HAL-104: Only snap baseline vertically.
+    // Horizontal snapping per glyph causes total line length jitter across sizes.
+    let snapped_x = ideal_x;
     let snapped_y = ideal_y.round();
 
     // Convert to logical pixels
@@ -131,6 +139,10 @@ pub fn build_quad_from_cluster(
     let y_logical = snapped_y / scale;
     let w_logical = entry.size.width / oversample / scale;
     let h_logical = entry.size.height / oversample / scale;
+
+    // R-010B FIX: Compute per-glyph UV texel width for downsample kernel
+    let glyph_texel_u = entry.uv_rect.width / entry.size.width;
+    let downsample_offset_u = glyph_texel_u * 0.25; // 0.5 subpixel / oversample(=2)
 
     Some(GlyphQuad {
         x: x_logical,
@@ -148,6 +160,7 @@ pub fn build_quad_from_cluster(
             params.color.b,
             params.color.a,
         ],
+        downsample_u: downsample_offset_u,
     })
 }
 
@@ -216,9 +229,9 @@ pub fn build_quad_from_glyph(
     let ideal_x_phys = gx_phys + entry.bearing_x / oversample;
     let ideal_y_phys = gy_phys - entry.bearing_y / oversample;
 
-    // RFC-HAL-104 Rule 5: SNAP final position to integer pixels
-    // This is the critical fix for pixel stability
-    let snapped_x_phys = ideal_x_phys.round();
+    // RFC-HAL-104: Only snap vertically; leave X in subpixel space.
+    // Per-glyph X snapping introduces 1px quantization noise in total line length.
+    let snapped_x_phys = ideal_x_phys;
     let snapped_y_phys = ideal_y_phys.round();
 
     // RFC-HAL-104: Use integer bitmap dimensions from atlas
@@ -231,6 +244,10 @@ pub fn build_quad_from_glyph(
     let y_logical = snapped_y_phys / scale;
     let w_logical = w_phys / scale;
     let h_logical = h_phys / scale;
+
+    // R-010B FIX: Compute per-glyph UV texel width for downsample kernel
+    let glyph_texel_u = entry.uv_rect.width / entry.size.width;
+    let downsample_offset_u = glyph_texel_u * 0.25; // 0.5 subpixel / oversample(=2)
 
     // Debug assertions for sanity checking
     debug_assert!(w_logical >= 0.0, "Quad width must be non-negative");
@@ -252,6 +269,7 @@ pub fn build_quad_from_glyph(
             params.color.b,
             params.color.a,
         ],
+        downsample_u: downsample_offset_u,
     })
 }
 
@@ -291,10 +309,10 @@ mod tests {
             y_offset_phys: y_off,
             advance_phys: advance,
             cluster: 0,
-            // RFC-HAL-104: Snapped integer values
-            x_offset_px: x_off.round() as i32,
-            y_offset_px: y_off.round() as i32,
-            advance_px: advance.round() as i32,
+            // f32 values - no integer truncation
+            x_offset_px: x_off,
+            y_offset_px: y_off,
+            advance_px: advance,
         }
     }
 
@@ -310,8 +328,8 @@ mod tests {
             color: Color::WHITE,
         };
 
-        // RFC-HAL-104: pen_x_px is now i32
-        let quad = build_quad_from_cluster(&cluster, &entry, &params, 0);
+        // pen_x_px is f32 for subpixel precision
+        let quad = build_quad_from_cluster(&cluster, &entry, &params, 0.0);
         assert!(quad.is_some());
 
         let q = quad.unwrap();
@@ -331,8 +349,8 @@ mod tests {
             color: Color::WHITE,
         };
 
-        // RFC-HAL-104: pen_x_px is now i32
-        let quad = build_quad_from_cluster(&cluster, &entry, &params, 0);
+        // pen_x_px is f32 for subpixel precision
+        let quad = build_quad_from_cluster(&cluster, &entry, &params, 0.0);
         assert!(quad.is_none());
     }
 

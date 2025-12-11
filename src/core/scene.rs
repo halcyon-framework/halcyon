@@ -319,6 +319,7 @@ pub struct TextNode {
 /// becomes one TextQuad with UV coordinates into the glyph atlas.
 ///
 /// RFC-R-020: Added clip_rect for unified scissor-based clipping.
+/// R-010B FIX: Added downsample_u for per-glyph downsample offset.
 #[derive(Debug, Clone, Copy)]
 pub struct TextQuad {
     /// Position rectangle in logical pixels
@@ -332,6 +333,8 @@ pub struct TextQuad {
     /// RFC-R-020: Text quads now carry their clip rect for consistent
     /// scissor-based clipping with other primitives.
     pub clip_rect: Option<RectF>,
+    /// R-010B FIX: Per-glyph downsample offset in UV space
+    pub downsample_u: f32,
 }
 
 /// A batch of text quads sharing the same font size/atlas.

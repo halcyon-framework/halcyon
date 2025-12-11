@@ -167,23 +167,24 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         let shaped_clusters = shaper.shape_auto(text, font_size, self.scale);
 
         // RFC-HAL-104: Convert ShapedCluster to Glyph using INTEGER accumulation
-        // This eliminates float drift that causes "weight wobble" every few characters
+        // Use f32 accumulation to preserve subpixel precision
+        // Integer truncation caused horizontal quantization artifacts (staircase pattern)
         let mut glyphs = Vec::with_capacity(shaped_clusters.len());
         let mut glyph_keys = Vec::with_capacity(shaped_clusters.len());
 
-        // CRITICAL: Use integer accumulation to prevent drift
-        let mut pen_x_px: i32 = 0;
+        // Use f32 accumulation for subpixel precision
+        let mut pen_x_px: f32 = 0.0;
 
         for cluster in &shaped_clusters {
-            // RFC-HAL-104: Use snapped integer values for position calculation
+            // Use f32 values - no integer truncation
             let glyph_x_px = pen_x_px + cluster.x_offset_px;
 
             glyphs.push(Glyph {
                 id: cluster.glyph_id,
                 // Convert back to logical for Glyph struct (required by current API)
-                x: glyph_x_px as f32 / self.scale,
-                y: cluster.y_offset_px as f32 / self.scale,
-                advance: cluster.advance_px as f32 / self.scale,
+                x: glyph_x_px / self.scale,
+                y: cluster.y_offset_px / self.scale,
+                advance: cluster.advance_px / self.scale,
             });
 
             glyph_keys.push(GlyphKey::new(
@@ -193,12 +194,12 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
                 self.scale,
             ));
 
-            // INTEGER accumulation - no float drift possible
+            // f32 accumulation - preserves subpixel precision
             pen_x_px += cluster.advance_px;
         }
 
-        // Compute dimensions from integer accumulator
-        let width = pen_x_px as f32 / self.scale;
+        // Compute dimensions from f32 accumulator
+        let width = pen_x_px / self.scale;
         let height = metrics.line_height;
 
         let run = GlyphRun {

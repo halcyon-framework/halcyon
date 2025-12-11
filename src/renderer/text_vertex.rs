@@ -6,6 +6,7 @@ use bytemuck::{Pod, Zeroable};
 ///
 /// RFC-HAL-064 Phase 5: Added screen_uv for background sampling.
 /// screen_uv is computed on CPU for pixel-perfect alignment.
+/// R-010B FIX: Added downsample_u for per-glyph downsample offset.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct TextVertex {
@@ -18,6 +19,8 @@ pub struct TextVertex {
     /// RFC-HAL-064 Phase 5: Screen-space UV for background texture sampling
     /// Computed on CPU as (phys_x / surface_width, phys_y / surface_height)
     pub screen_uv: [f32; 2],
+    /// R-010B FIX: Per-glyph downsample offset in UV space
+    pub downsample_u: f32,
 }
 
 impl TextVertex {
@@ -46,6 +49,12 @@ impl TextVertex {
                     offset: 32, // 16 (color offset) + 16 (color size)
                     shader_location: 3,
                     format: wgpu::VertexFormat::Float32x2, // screen_uv
+                },
+                // R-010B FIX: downsample_u for per-glyph offset
+                wgpu::VertexAttribute {
+                    offset: 40, // 32 (screen_uv offset) + 8 (screen_uv size)
+                    shader_location: 4,
+                    format: wgpu::VertexFormat::Float32, // downsample_u
                 },
             ],
         }
