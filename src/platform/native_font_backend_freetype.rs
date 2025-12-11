@@ -90,7 +90,9 @@ impl NativeFontBackend for FreeTypeBackend {
     fn rasterize_glyph(&mut self, key: &GlyphKey, scale: f32) -> Option<GlyphBitmap> {
         let glyph_index = key.glyph_id;
         let font_size = key.font_size_scaled as f32 / 100.0;
-        let physical_size = font_size * scale;
+        // R-010B: 2× oversample for sharper LCD text
+        let oversample = 2.0_f32;
+        let physical_size = font_size * scale * oversample;
 
         let char_height_26_6 = (physical_size * 64.0).round() as isize;
         self.face.set_char_size(0, char_height_26_6, 72, 72).ok()?;

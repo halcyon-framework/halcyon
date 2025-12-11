@@ -34,12 +34,13 @@ pub struct GlyphQuad {
 
 impl GlyphQuad {
     /// Create a new GlyphQuad from position, atlas entry, and color.
+    /// R-010B: Accounts for oversample factor when computing display size.
     pub fn new(x: f32, y: f32, entry: &AtlasEntry, color: Color) -> Self {
         Self {
             x,
             y,
-            width: entry.size.width,
-            height: entry.size.height,
+            width: entry.size.width / entry.oversample,
+            height: entry.size.height / entry.oversample,
             uv_min: [entry.uv_rect.x, entry.uv_rect.y],
             uv_max: [
                 entry.uv_rect.x + entry.uv_rect.width,
@@ -100,6 +101,8 @@ pub fn build_quad_from_cluster(
     }
 
     let scale = params.scale_factor;
+    // R-010B: Account for oversample factor - bearing and size are at oversample resolution
+    let oversample = entry.oversample;
 
     // Text origin in physical pixels (snapped for crispness)
     let text_origin_x_phys = (params.origin_x * scale).round();
@@ -114,18 +117,20 @@ pub fn build_quad_from_cluster(
     let glyph_y_px = cluster.y_offset_px;
 
     // Ideal position including bearing
-    let ideal_x = text_origin_x_phys + glyph_x_px as f32 + entry.bearing_x;
-    let ideal_y = baseline_y_phys + glyph_y_px as f32 - entry.bearing_y;
+    // R-010B: bearing_x/y are at oversample resolution, divide by oversample
+    let ideal_x = text_origin_x_phys + glyph_x_px as f32 + entry.bearing_x / oversample;
+    let ideal_y = baseline_y_phys + glyph_y_px as f32 - entry.bearing_y / oversample;
 
     // RFC-HAL-104 Rule 5: SNAP final position to integer pixels
     let snapped_x = ideal_x.round();
     let snapped_y = ideal_y.round();
 
     // Convert to logical pixels
+    // R-010B: entry.size is at oversample resolution, divide by oversample for display size
     let x_logical = snapped_x / scale;
     let y_logical = snapped_y / scale;
-    let w_logical = entry.size.width / scale;
-    let h_logical = entry.size.height / scale;
+    let w_logical = entry.size.width / oversample / scale;
+    let h_logical = entry.size.height / oversample / scale;
 
     Some(GlyphQuad {
         x: x_logical,
@@ -195,6 +200,8 @@ pub fn build_quad_from_glyph(
     }
 
     let scale = params.scale_factor;
+    // R-010B: Account for oversample factor - bearing and size are at oversample resolution
+    let oversample = entry.oversample;
 
     // Baseline in physical pixels (origin already snapped by renderer)
     let baseline_phys = params.origin_phys_y + params.metrics.ascent * scale;
@@ -205,8 +212,9 @@ pub fn build_quad_from_glyph(
     let gy_phys = baseline_phys + glyph.y * scale;
 
     // Ideal bitmap position in physical pixels (before snapping)
-    let ideal_x_phys = gx_phys + entry.bearing_x;
-    let ideal_y_phys = gy_phys - entry.bearing_y;
+    // R-010B: bearing_x/y are at oversample resolution, divide by oversample
+    let ideal_x_phys = gx_phys + entry.bearing_x / oversample;
+    let ideal_y_phys = gy_phys - entry.bearing_y / oversample;
 
     // RFC-HAL-104 Rule 5: SNAP final position to integer pixels
     // This is the critical fix for pixel stability
@@ -214,9 +222,9 @@ pub fn build_quad_from_glyph(
     let snapped_y_phys = ideal_y_phys.round();
 
     // RFC-HAL-104: Use integer bitmap dimensions from atlas
-    // (entry.size is in physical pixels after padding)
-    let w_phys = entry.size.width;
-    let h_phys = entry.size.height;
+    // R-010B: entry.size is at oversample resolution, divide by oversample for display size
+    let w_phys = entry.size.width / oversample;
+    let h_phys = entry.size.height / oversample;
 
     // Convert to logical pixels for GlyphQuad (renderer expects logical coords)
     let x_logical = snapped_x_phys / scale;
@@ -272,6 +280,7 @@ mod tests {
             ascender: 12.0,
             descender: 4.0,
             line_height: 16.0,
+            oversample: 1.0, // Tests use 1.0 for simplicity
         }
     }
 

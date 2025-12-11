@@ -65,11 +65,13 @@ impl RectVertex {
 /// Must match WGSL: struct Globals { viewport_size: vec2<f32>, scale_factor: f32, _padding: f32 }
 /// RFC-R-004 Stage 14: Added scale_factor for transform pipeline.
 /// R-010: Text globals uniform for gamma-aware rendering
+/// R-010B: Added atlas_texel for downsample kernel
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct TextGlobalsUniform {
     text_gamma: f32,
-    _pad: [f32; 3],
+    atlas_texel: f32, // 1.0 / atlas_width
+    _pad: [f32; 2],
 }
 
 #[repr(C)]
@@ -490,9 +492,11 @@ impl WgpuRenderer {
         });
 
         // R-010: Create text globals buffer for gamma-aware rendering
+        // R-010B: Include atlas_texel for downsample kernel
         let text_globals = TextGlobalsUniform {
             text_gamma: 1.6,
-            _pad: [0.0; 3],
+            atlas_texel: 1.0 / glyph_atlas.width() as f32,
+            _pad: [0.0; 2],
         };
         let text_globals_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Text Globals Buffer"),
@@ -865,7 +869,8 @@ impl WgpuRenderer {
     pub fn set_text_gamma(&mut self, gamma: f32) {
         let globals = TextGlobalsUniform {
             text_gamma: gamma,
-            _pad: [0.0; 3],
+            atlas_texel: 1.0 / self.glyph_atlas.width() as f32,
+            _pad: [0.0; 2],
         };
         self.queue
             .write_buffer(&self.text_globals_buffer, 0, bytemuck::bytes_of(&globals));
@@ -1814,12 +1819,15 @@ impl WgpuRenderer {
                             }
 
                             // RFC-HAL-040 Stage 5: Pass arena/epoch for texture growth tracking
+                            // R-010B: 2× oversample for sharper LCD text
+                            let oversample = 2.0_f32;
                             let epoch = self.frame_epoch;
                             if let Some(entry) = self.glyph_atlas.insert_glyph(
                                 *key,
                                 &bitmap.pixels,
                                 bitmap.format,
                                 bitmap.metrics,
+                                oversample,
                                 &self.device,
                                 &self.queue,
                                 &mut self.gpu_arena,
@@ -1834,6 +1842,18 @@ impl WgpuRenderer {
                                 if self.glyph_atlas.texture_id != self.last_atlas_texture_id {
                                     self.pipeline_generation += 1;
                                     self.last_atlas_texture_id = self.glyph_atlas.texture_id;
+
+                                    // R-010B: Update atlas_texel in text globals since atlas grew
+                                    let globals = TextGlobalsUniform {
+                                        text_gamma: 1.6, // TODO: track current gamma
+                                        atlas_texel: 1.0 / self.glyph_atlas.width() as f32,
+                                        _pad: [0.0; 2],
+                                    };
+                                    self.queue.write_buffer(
+                                        &self.text_globals_buffer,
+                                        0,
+                                        bytemuck::bytes_of(&globals),
+                                    );
                                 }
 
                                 // NOTE: We no longer recreate text_bind_group here.

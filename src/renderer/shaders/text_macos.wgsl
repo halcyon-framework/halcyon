@@ -12,9 +12,10 @@ struct VSOut {
 }
 
 // R-010: Text globals uniform for gamma-aware rendering
+// R-010B: Added atlas_texel for downsample kernel
 struct TextGlobals {
     text_gamma: f32,
-    _pad0: f32,
+    atlas_texel: f32,  // 1.0 / atlas_width
     _pad1: f32,
     _pad2: f32,
 }
@@ -45,11 +46,21 @@ fn vs_main(input: VertexInput) -> VSOut {
 }
 
 // R-010: Gamma-aware grayscale mask shader for macOS
+// R-010B: 3-sample horizontal downsample for sharp LCD text from 2× oversampled atlas
 // CoreText rasterizes high-quality AA glyphs - we apply gamma compensation for weight
 @fragment
 fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
-    // Sample coverage from atlas (RGB channels contain coverage)
-    let cov = textureSample(atlas_tex, atlas_sampler, in.uv);
+    // R-010B: Downsample kernel - sample center and ±0.5 texel horizontally
+    // Offset = 0.5 / oversample = 0.5 / 2.0 = 0.25 texels in oversampled space
+    // In UV space: offset = 0.25 * atlas_texel
+    let offset = text_globals.atlas_texel * 0.25;
+
+    let cov0 = textureSample(atlas_tex, atlas_sampler, in.uv);
+    let cov1 = textureSample(atlas_tex, atlas_sampler, in.uv + vec2<f32>(offset, 0.0));
+    let cov2 = textureSample(atlas_tex, atlas_sampler, in.uv + vec2<f32>(-offset, 0.0));
+
+    // Average the three samples
+    let cov = (cov0 + cov1 + cov2) / 3.0;
 
     // Average RGB to get grayscale coverage
     // (CoreText LCD glyphs have per-channel values, averaging gives smooth AA)

@@ -200,7 +200,7 @@ pub struct AtlasEntry {
     pub bearing_x: f32,
     /// Vertical bearing
     pub bearing_y: f32,
-    /// Size of the glyph in pixels
+    /// Size of the glyph in pixels (at oversample resolution)
     pub size: Size,
     /// Font ascender (reserved for future use)
     pub ascender: f32,
@@ -208,6 +208,8 @@ pub struct AtlasEntry {
     pub descender: f32,
     /// Line height (reserved for future use)
     pub line_height: f32,
+    /// R-010B: Oversample factor (bitmap is this many times larger than display size)
+    pub oversample: f32,
 }
 
 // ============================================================================
@@ -471,6 +473,11 @@ impl GlyphAtlas {
         self.entries.contains_key(key)
     }
 
+    /// R-010B: Get atlas width for shader downsample kernel
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
     /// Insert a glyph into the atlas.
     ///
     /// Returns the atlas entry with UV coordinates.
@@ -485,12 +492,16 @@ impl GlyphAtlas {
     ///
     /// `bitmap_format` specifies the actual format of the bitmap pixels,
     /// which may differ from the key's format field.
+    ///
+    /// `oversample` is the R-010B oversample factor (default 2.0). The bitmap
+    /// is this many times larger than the display size.
     pub fn insert_glyph(
         &mut self,
         key: GlyphKey,
         bitmap: &[u8],
         bitmap_format: GlyphFormat,
         metrics: GlyphMetrics,
+        oversample: f32,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         arena: &mut GpuResourceArena,
@@ -629,6 +640,7 @@ impl GlyphAtlas {
             ascender: metrics.ascender,
             descender: metrics.descender,
             line_height: metrics.line_height,
+            oversample,
         };
 
         self.entries.insert(key, entry);

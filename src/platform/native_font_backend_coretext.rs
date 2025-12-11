@@ -149,7 +149,9 @@ impl NativeFontBackend for CoreTextBackend {
 
     fn rasterize_glyph(&mut self, key: &GlyphKey, scale: f32) -> Option<GlyphBitmap> {
         let font_size = key.font_size_scaled as f32 / 100.0;
-        let physical_size = font_size * scale;
+        // R-010B: 2× oversample for sharper LCD text
+        let oversample = 2.0_f32;
+        let physical_size = font_size * scale * oversample;
         let font = self.create_font(physical_size);
 
         let glyph_id = key.glyph_id as CGGlyph;

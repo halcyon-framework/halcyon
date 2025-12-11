@@ -217,7 +217,9 @@ impl NativeFontBackend for GlyphonBackend {
 
         // Compute physical size from key
         let font_size = key.font_size_scaled as f32 / 100.0;
-        let physical_size = font_size * scale;
+        // R-010B: 2× oversample for sharper LCD text
+        let oversample = 2.0_f32;
+        let physical_size = font_size * scale * oversample;
 
         let (pixels, metrics) =
             self.rasterize_glyph_internal(key.glyph_id, font_id, physical_size)?;

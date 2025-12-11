@@ -162,7 +162,9 @@ impl NativeFontBackend for DirectWriteBackend {
         let face = self.font_face.as_ref()?;
         let glyph_index = key.glyph_id as u16;
         let font_size = key.font_size_scaled as f32 / 100.0;
-        let physical_size = font_size * scale;
+        // R-010B: 2× oversample for sharper LCD text
+        let oversample = 2.0_f32;
+        let physical_size = font_size * scale * oversample;
 
         let fm = face.metrics();
         let design_units_per_em = get_design_units_per_em(&fm) as f32;
