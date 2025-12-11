@@ -368,6 +368,30 @@ impl TextField {
         )
     }
 
+    #[cfg(debug_assertions)]
+    fn debug_log_boundaries(&self, context: &str) {
+        use std::env;
+
+        if env::var("HAL_DEBUG_TEXTFIELD").is_err() {
+            return;
+        }
+
+        let text = self.state.document.text();
+        let boundaries = self.state.layout_cache.boundaries();
+
+        eprintln!("[TF][{context}] text = {:?} (len = {})", text, text.len());
+        eprintln!("  boundaries (up to 16):");
+        for (i, b) in boundaries.iter().take(16).enumerate() {
+            eprintln!(
+                "    {:02}: [{}..{}] line={} x={}",
+                i, b.byte_start, b.byte_end, b.line_index, b.x_logical
+            );
+        }
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn debug_log_boundaries(&self, _context: &str) {}
+
     /// Compute character index from click X position
     fn char_index_from_x(
         &self,
@@ -451,6 +475,18 @@ impl Widget for TextField {
         if cache.needs_rebuild(doc_version, text_width) {
             cache.rebuild(doc.text(), doc_version, text_width, cx.text_engine);
         }
+
+        debug_assert!(
+            !cache.boundaries().is_empty(),
+            "TextLayoutCache: no boundaries for TextField"
+        );
+        debug_assert!(
+            !cache.lines().is_empty(),
+            "TextLayoutCache: no lines for TextField"
+        );
+
+        #[cfg(debug_assertions)]
+        self.debug_log_boundaries("layout");
 
         // Process pending click during layout (has &mut self)
         if let Some(click_x) = self.pending_click_x.get() {
