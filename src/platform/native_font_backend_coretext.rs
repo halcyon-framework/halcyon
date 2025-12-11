@@ -37,6 +37,45 @@ unsafe extern "C" {
         size: f64,
         language: *const std::ffi::c_void,
     ) -> CTFontRef;
+
+    // Font identity verification FFI
+    fn CTFontCopyPostScriptName(font: CTFontRef) -> core_foundation::string::CFStringRef;
+    fn CTFontCopyFamilyName(font: CTFontRef) -> core_foundation::string::CFStringRef;
+    fn CTFontCopyFullName(font: CTFontRef) -> core_foundation::string::CFStringRef;
+    fn CTFontGetSize(font: CTFontRef) -> f64;
+}
+
+/// Helper to print font identity for debugging
+fn print_font_identity(font: &CTFont, context: &str) {
+    use core_foundation::string::CFString;
+    let font_ref: CTFontRef = font.as_concrete_TypeRef();
+    unsafe {
+        let ps_name_ref = CTFontCopyPostScriptName(font_ref);
+        let family_ref = CTFontCopyFamilyName(font_ref);
+        let full_ref = CTFontCopyFullName(font_ref);
+        let size = CTFontGetSize(font_ref);
+
+        let ps_name = if !ps_name_ref.is_null() {
+            CFString::wrap_under_create_rule(ps_name_ref).to_string()
+        } else {
+            "<null>".to_string()
+        };
+        let family = if !family_ref.is_null() {
+            CFString::wrap_under_create_rule(family_ref).to_string()
+        } else {
+            "<null>".to_string()
+        };
+        let full = if !full_ref.is_null() {
+            CFString::wrap_under_create_rule(full_ref).to_string()
+        } else {
+            "<null>".to_string()
+        };
+
+        println!(
+            "[HALCYON FONT] {}: name={}, family={}, full={}, size={}",
+            context, ps_name, family, full, size
+        );
+    }
 }
 
 /// macOS CoreText implementation of `NativeFontBackend`.
@@ -136,6 +175,13 @@ impl NativeFontBackend for CoreTextBackend {
         let font_size_phys = font_size * scale;
         let font = self.create_font(font_size_phys);
 
+        // STAGE 1: Font identity verification (only log once per session)
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static LOGGED_METRICS: AtomicBool = AtomicBool::new(false);
+        if !LOGGED_METRICS.swap(true, Ordering::Relaxed) {
+            print_font_identity(&font, "metrics");
+        }
+
         // Metrics are now in PHYSICAL pixels (at scale)
         let ascent = font.ascent() as f32;
         let descent = font.descent() as f32;
@@ -160,6 +206,13 @@ impl NativeFontBackend for CoreTextBackend {
         // Oversampled size for bitmap rasterization
         let font_size_oversampled = font_size_phys * oversample;
         let font = self.create_font(font_size_oversampled);
+
+        // STAGE 1: Font identity verification (only log once per session)
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static LOGGED_RASTERIZER: AtomicBool = AtomicBool::new(false);
+        if !LOGGED_RASTERIZER.swap(true, Ordering::Relaxed) {
+            print_font_identity(&font, "rasterizer");
+        }
 
         let glyph_id = key.glyph_id as CGGlyph;
         let glyphs: [CGGlyph; 1] = [glyph_id];
