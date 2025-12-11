@@ -1,7 +1,7 @@
 // RFC-HAL-101: TextField Widget
 // RFC-HAL-105: Stage 1 — State Unification (Cleanup)
 
-use crate::core::editing::{Selection, TextCursor, WordBoundary};
+use crate::core::editing::{Selection, TextCursor, WordBoundary, hit_test_x_y};
 use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
@@ -373,31 +373,36 @@ impl TextField {
         &self,
         click_x: f32,
         padding_x: f32,
-        font_size: f32,
-        text_engine: &mut dyn TextEngine,
+        _font_size: f32,
+        _text_engine: &mut dyn TextEngine,
     ) -> usize {
         let text = self.state.document.text();
         if text.is_empty() {
             return 0;
         }
 
+        let boundaries = self.state.layout_cache.boundaries();
+        if boundaries.is_empty() {
+            // Fallback: no layout yet, behave like "start of text"
+            return 0;
+        }
+
+        // Map click X into text space:
+        //   - subtract left padding
+        //   - add horizontal scroll offset
         let scroll_offset = self.state.scroll_x.get();
         let text_relative_x = click_x - padding_x + scroll_offset;
 
+        // If clearly left of content → caret at start
         if text_relative_x <= 0.0 {
             return 0;
         }
 
-        for (byte_idx, _) in text.char_indices() {
-            let prefix = &text[..byte_idx];
-            let run = text_engine.shape(prefix, font_size);
+        // Single-line TextField for now → y = 0.0 line-slot
+        let byte_idx = hit_test_x_y(boundaries, text_relative_x, 0.0);
 
-            if run.width >= text_relative_x {
-                return byte_idx;
-            }
-        }
-
-        text.len()
+        // Ensure we never produce an index beyond the string
+        byte_idx.min(text.len())
     }
 }
 
@@ -429,6 +434,23 @@ impl Widget for TextField {
         let metrics = cx.text_engine.font_metrics(font_size);
         self.ascent = metrics.ascent;
         self.descent = metrics.descent;
+
+        // Text viewport width (inside padding)
+        let max_width = constraints.max_width;
+        let text_width = (max_width - padding_x * 2.0).max(0.0);
+
+        let doc = &self.state.document;
+        let doc_version = doc.version();
+
+        // Configure cache
+        let cache = &mut self.state.layout_cache;
+        cache.set_font_size(font_size);
+        cache.set_color(cx.theme.colors.text); // use the main text color
+
+        // Rebuild if needed
+        if cache.needs_rebuild(doc_version, text_width) {
+            cache.rebuild(doc.text(), doc_version, text_width, cx.text_engine);
+        }
 
         // Process pending click during layout (has &mut self)
         if let Some(click_x) = self.pending_click_x.get() {
