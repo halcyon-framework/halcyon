@@ -407,14 +407,14 @@ impl GlyphAtlas {
         // RFC-HAL-040 Stage 5: Register texture in arena for lifetime tracking
         let texture_id = arena.register(GpuResourceKind::Texture, epoch);
 
-        // Point sampling (Nearest) for crisp text - no filtering blur
+        // Linear filtering for smooth anti-aliased text
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Glyph Atlas Sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Nearest,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
         });
@@ -439,7 +439,8 @@ impl GlyphAtlas {
         width: u32,
         height: u32,
     ) -> (wgpu::Texture, wgpu::TextureView) {
-        // RFC-HAL-064 Phase 2: Use RGBA8 for LCD subpixel coverage
+        // RFC-HAL-064 Phase 2: Use RGBA8 linear for LCD subpixel coverage
+        // R-010: Linear format (not sRGB) for correct gamma-aware blending in shader
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Glyph Atlas Texture"),
             size: wgpu::Extent3d {
@@ -450,7 +451,7 @@ impl GlyphAtlas {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });

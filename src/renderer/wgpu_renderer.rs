@@ -2,6 +2,7 @@ use crate::core::glyph_quad::{GlyphToQuadParams, build_quad_from_glyph};
 use crate::core::scene::{Color, SceneGraph, SceneNode, TextQuad};
 use crate::platform::backend_text_engine::BackendTextEngine;
 use crate::platform::native_font_backend::NativeFontBackend;
+use wgpu::util::DeviceExt;
 
 #[cfg(target_os = "macos")]
 use crate::platform::native_font_backend_coretext::CoreTextBackend;
@@ -63,6 +64,14 @@ impl RectVertex {
 /// Uniform buffer for path pipeline globals.
 /// Must match WGSL: struct Globals { viewport_size: vec2<f32>, scale_factor: f32, _padding: f32 }
 /// RFC-R-004 Stage 14: Added scale_factor for transform pipeline.
+/// R-010: Text globals uniform for gamma-aware rendering
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct TextGlobalsUniform {
+    text_gamma: f32,
+    _pad: [f32; 3],
+}
+
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct PathGlobalsUniform {
@@ -260,6 +269,8 @@ pub struct WgpuRenderer {
     // Dedicated sampler for background (NOT atlas sampler)
     // Linear filtering, ClampToEdge addressing
     text_bg_sampler: wgpu::Sampler,
+    // R-010: Text globals buffer for gamma-aware rendering
+    text_globals_buffer: wgpu::Buffer,
 
     // RFC-R-004: Path rendering (owns PathPipeline + PathBatchOwned)
     path_renderer: PathRenderer,
@@ -478,13 +489,25 @@ impl WgpuRenderer {
             ..Default::default()
         });
 
-        // RFC-HAL-064 Phase 5: Create text bind group with all 4 bindings
+        // R-010: Create text globals buffer for gamma-aware rendering
+        let text_globals = TextGlobalsUniform {
+            text_gamma: 1.6,
+            _pad: [0.0; 3],
+        };
+        let text_globals_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Text Globals Buffer"),
+            contents: bytemuck::bytes_of(&text_globals),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
+        // RFC-HAL-064 Phase 5: Create text bind group with all 5 bindings
         let text_bind_group = Self::create_text_bind_group(
             &device,
             &text_pipeline.bind_group_layout,
             &glyph_atlas,
             &text_bg_view,
             &text_bg_sampler,
+            &text_globals_buffer,
         );
 
         // Load Inter font for RFC-HAL-065 unified shaping
@@ -589,6 +612,8 @@ impl WgpuRenderer {
             text_bg_texture,
             text_bg_view,
             text_bg_sampler,
+            // R-010: Text globals buffer
+            text_globals_buffer,
             path_renderer,
             path_globals_buffer,
             path_globals_bind_group,
@@ -743,6 +768,7 @@ impl WgpuRenderer {
         atlas: &GlyphAtlas,
         bg_view: &wgpu::TextureView,
         bg_sampler: &wgpu::Sampler,
+        text_globals_buffer: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Text Bind Group"),
@@ -767,6 +793,11 @@ impl WgpuRenderer {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::Sampler(bg_sampler),
+                },
+                // @binding(4) text_globals (R-010)
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: text_globals_buffer.as_entire_binding(),
                 },
             ],
         })
@@ -801,6 +832,7 @@ impl WgpuRenderer {
                 &self.glyph_atlas,
                 &self.text_bg_view,
                 &self.text_bg_sampler,
+                &self.text_globals_buffer,
             );
 
             self.reconfigure_surface();
@@ -823,6 +855,20 @@ impl WgpuRenderer {
     /// Default is 1.0.
     pub fn set_rounded_clip_aa_radius(&mut self, radius: f32) {
         self.rounded_clip_aa_radius = radius.clamp(0.25, 4.0);
+    }
+
+    /// R-010: Set text gamma for weight compensation.
+    ///
+    /// Higher values (>1.0) make text appear thicker/bolder.
+    /// Lower values (<1.0) make text appear thinner/lighter.
+    /// Default is 1.6.
+    pub fn set_text_gamma(&mut self, gamma: f32) {
+        let globals = TextGlobalsUniform {
+            text_gamma: gamma,
+            _pad: [0.0; 3],
+        };
+        self.queue
+            .write_buffer(&self.text_globals_buffer, 0, bytemuck::bytes_of(&globals));
     }
 
     /// RFC-HAL-040 Stage 6: Centralized surface reconfiguration.
@@ -898,14 +944,15 @@ impl WgpuRenderer {
         self.text_bg_texture = new_bg_tex;
         self.text_bg_view = new_bg_view;
 
-        // RFC-HAL-064 Phase 5: Rebuild text bind group with all 4 bindings
-        // (atlas_tex, atlas_sampler, bg_tex, bg_sampler)
+        // RFC-HAL-064 Phase 5: Rebuild text bind group with all 5 bindings
+        // (atlas_tex, atlas_sampler, bg_tex, bg_sampler, text_globals)
         self.text_bind_group = Self::create_text_bind_group(
             &self.device,
             &self.text_pipeline.bind_group_layout,
             &self.glyph_atlas,
             &self.text_bg_view,
             &self.text_bg_sampler,
+            &self.text_globals_buffer,
         );
 
         // Update tracking
@@ -2126,13 +2173,14 @@ impl WgpuRenderer {
         // Invalidate glyph atlas - all glyphs are scale-dependent
         self.glyph_atlas.clear(&self.queue);
 
-        // RFC-HAL-064 Phase 5: Recreate bind group with all 4 bindings
+        // RFC-HAL-064 Phase 5: Recreate bind group with all 5 bindings
         self.text_bind_group = Self::create_text_bind_group(
             &self.device,
             &self.text_pipeline.bind_group_layout,
             &self.glyph_atlas,
             &self.text_bg_view,
             &self.text_bg_sampler,
+            &self.text_globals_buffer,
         );
 
         // Update text engine scale (clears its internal shape cache)

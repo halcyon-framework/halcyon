@@ -31,7 +31,7 @@ pub fn create_text_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) 
         source: wgpu::ShaderSource::Wgsl(TEXT_SHADER.into()),
     });
 
-    // Bind group layout with 4 bindings (all platforms, for compatibility)
+    // Bind group layout with 5 bindings (all platforms, for compatibility)
     let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("Text Bind Group Layout"),
         entries: &[
@@ -69,6 +69,17 @@ pub fn create_text_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) 
                 binding: 3,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            // @binding(4) text_globals (R-010: gamma uniform)
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
                 count: None,
             },
         ],
