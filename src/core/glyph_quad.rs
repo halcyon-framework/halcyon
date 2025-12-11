@@ -108,7 +108,8 @@ pub fn build_quad_from_cluster(
     }
 
     let scale = params.scale_factor;
-    // R-010B: Account for oversample factor - bearing and size are at oversample resolution
+    // R-010B: Account for oversample factor - size is at oversample resolution
+    // Note: bearing_x/y are now normalized to physical pixels (not oversample)
     let oversample = entry.oversample;
 
     // Text origin in physical pixels (snapped for crispness)
@@ -116,7 +117,8 @@ pub fn build_quad_from_cluster(
     let text_origin_y_phys = (params.origin_y * scale).round();
 
     // Baseline in physical pixels (snapped)
-    let ascent_phys = (params.ascent * scale).round();
+    // params.ascent is already in physical pixels (font_metrics now uses font_size * scale)
+    let ascent_phys = params.ascent.round();
     let baseline_y_phys = text_origin_y_phys + ascent_phys;
 
     // Use f32 offsets from shaping - no integer truncation
@@ -124,9 +126,9 @@ pub fn build_quad_from_cluster(
     let glyph_y_px = cluster.y_offset_px;
 
     // Ideal position including bearing
-    // R-010B: bearing_x/y are at oversample resolution, divide by oversample
-    let ideal_x = text_origin_x_phys + glyph_x_px + entry.bearing_x / oversample;
-    let ideal_y = baseline_y_phys + glyph_y_px - entry.bearing_y / oversample;
+    // bearing_x/y are now normalized to physical pixels (not oversample resolution)
+    let ideal_x = text_origin_x_phys + glyph_x_px + entry.bearing_x;
+    let ideal_y = baseline_y_phys + glyph_y_px - entry.bearing_y;
 
     // RFC-HAL-104: Only snap baseline vertically.
     // Horizontal snapping per glyph causes total line length jitter across sizes.
@@ -213,11 +215,13 @@ pub fn build_quad_from_glyph(
     }
 
     let scale = params.scale_factor;
-    // R-010B: Account for oversample factor - bearing and size are at oversample resolution
+    // R-010B: Account for oversample factor - size is at oversample resolution
+    // Note: bearing_x/y are now normalized to physical pixels (not oversample)
     let oversample = entry.oversample;
 
     // Baseline in physical pixels (origin already snapped by renderer)
-    let baseline_phys = params.origin_phys_y + params.metrics.ascent * scale;
+    // metrics.ascent is already in physical pixels (font_metrics now uses font_size * scale)
+    let baseline_phys = params.origin_phys_y + params.metrics.ascent;
 
     // Glyph origin in physical pixels (pen position included in glyph.x/y)
     // Note: glyph.x/y come from integer-accumulated pen_x_px converted to logical
@@ -225,9 +229,9 @@ pub fn build_quad_from_glyph(
     let gy_phys = baseline_phys + glyph.y * scale;
 
     // Ideal bitmap position in physical pixels (before snapping)
-    // R-010B: bearing_x/y are at oversample resolution, divide by oversample
-    let ideal_x_phys = gx_phys + entry.bearing_x / oversample;
-    let ideal_y_phys = gy_phys - entry.bearing_y / oversample;
+    // bearing_x/y are now normalized to physical pixels (not oversample resolution)
+    let ideal_x_phys = gx_phys + entry.bearing_x;
+    let ideal_y_phys = gy_phys - entry.bearing_y;
 
     // RFC-HAL-104: Only snap vertically; leave X in subpixel space.
     // Per-glyph X snapping introduces 1px quantization noise in total line length.
@@ -440,8 +444,8 @@ mod tests {
 
     #[test]
     fn test_pixel_snap_no_drift() {
-        // RFC-HAL-104: Test that positions are snapped to integer pixels
-        // This eliminates "weight wobble" by ensuring consistent pixel alignment
+        // RFC-HAL-104: Test that X is NOT snapped (only Y is snapped)
+        // Per-glyph X snapping introduces quantization noise in total line length
         let glyph = make_glyph(65, 5.5, 0.0, 10.0); // fractional x position
         let entry = make_entry(10.0, 1.0, 12.0, 8.0, 14.0);
         let params = GlyphToQuadParams {
@@ -456,10 +460,10 @@ mod tests {
         assert!(quad.is_some());
 
         let q = quad.unwrap();
-        // RFC-HAL-104: Position MUST be snapped to integer pixels
+        // RFC-HAL-104: X is NOT snapped (preserves subpixel precision)
         // ideal_x = origin_phys_x + glyph.x * scale + bearing_x = 100 + 5.5 + 1.0 = 106.5
-        // snapped_x = round(106.5) = 107.0
-        // x_logical = 107.0 / 1.0 = 107.0
-        assert_eq!(q.x, 107.0);
+        // snapped_x = ideal_x (no rounding for X)
+        // x_logical = 106.5 / 1.0 = 106.5
+        assert_eq!(q.x, 106.5);
     }
 }

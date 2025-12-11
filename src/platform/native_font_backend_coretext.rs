@@ -130,10 +130,13 @@ impl Default for CoreTextBackend {
 }
 
 impl NativeFontBackend for CoreTextBackend {
-    fn font_metrics(&mut self, font_size: f32, _scale: f32) -> TextMetrics {
-        let font = self.create_font(font_size);
+    fn font_metrics(&mut self, font_size: f32, scale: f32) -> TextMetrics {
+        // Unify font size: use physical size (font_size * scale) for metrics
+        // This ensures metrics match the canonical physical size used in rasterization
+        let font_size_phys = font_size * scale;
+        let font = self.create_font(font_size_phys);
 
-        // Raw CoreText metrics (logical units, fractional allowed)
+        // Metrics are now in PHYSICAL pixels (at scale)
         let ascent = font.ascent() as f32;
         let descent = font.descent() as f32;
         let leading = font.leading() as f32;
@@ -148,11 +151,15 @@ impl NativeFontBackend for CoreTextBackend {
     }
 
     fn rasterize_glyph(&mut self, key: &GlyphKey, scale: f32) -> Option<GlyphBitmap> {
-        let font_size = key.font_size_scaled as f32 / 100.0;
+        let font_size_logical = key.font_size_scaled as f32 / 100.0;
         // R-010B: 2× oversample for sharper LCD text
         let oversample = 2.0_f32;
-        let physical_size = font_size * scale * oversample;
-        let font = self.create_font(physical_size);
+
+        // Canonical physical size (same as font_metrics uses)
+        let font_size_phys = font_size_logical * scale;
+        // Oversampled size for bitmap rasterization
+        let font_size_oversampled = font_size_phys * oversample;
+        let font = self.create_font(font_size_oversampled);
 
         let glyph_id = key.glyph_id as CGGlyph;
         let glyphs: [CGGlyph; 1] = [glyph_id];
@@ -181,19 +188,20 @@ impl NativeFontBackend for CoreTextBackend {
             );
         }
 
-        let advance = advances[0].width as f32;
+        let advance_raw = advances[0].width as f32;
 
         // Empty glyph check - use grayscale fallback
         if rect.size.width <= 0.0 || rect.size.height <= 0.0 || glyph_id == 0 {
+            // Normalize metrics to canonical physical size (divide by oversample)
             let metrics = GlyphMetrics {
-                advance,
+                advance: advance_raw / oversample,
                 bearing_x: 0.0,
-                bearing_y: ascent_px,
+                bearing_y: ascent_px / oversample,
                 width: 1,
                 height: (ascent_px + descent_px) as u32 + 2,
-                ascender: ascent,
-                descender: descent,
-                line_height,
+                ascender: ascent / oversample,
+                descender: descent / oversample,
+                line_height: line_height / oversample,
             };
             return Some(GlyphBitmap {
                 key: *key,
@@ -277,15 +285,17 @@ impl NativeFontBackend for CoreTextBackend {
             *pixel = 255 - *pixel;
         }
 
+        // Normalize metrics to canonical physical size (divide by oversample)
+        // This ensures metrics match font_metrics() output at font_size * scale
         let metrics = GlyphMetrics {
-            advance,
-            bearing_x,
-            bearing_y,
-            width,
-            height,
-            ascender: ascent,
-            descender: descent,
-            line_height,
+            advance: advance_raw / oversample,
+            bearing_x: bearing_x / oversample,
+            bearing_y: bearing_y / oversample,
+            width,  // bitmap at oversample resolution
+            height, // bitmap at oversample resolution
+            ascender: ascent / oversample,
+            descender: descent / oversample,
+            line_height: line_height / oversample,
         };
 
         Some(GlyphBitmap {
