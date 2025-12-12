@@ -514,10 +514,10 @@ impl WgpuRenderer {
             &text_globals_buffer,
         );
 
-        // Load Inter font for RFC-HAL-065 unified shaping
-        // Use shared embedded font data and FontManager-compatible font_id computation
+        // RFC-HAL-103 Stage 1: Load legacy Inter font for unified shaping
+        // Use shared legacy Inter font data and FontManager-compatible font_id computation
         let font_data =
-            crate::platform::font_manager_text_engine::FontManagerTextEngine::embedded_inter_data();
+            crate::platform::font_manager_text_engine::FontManagerTextEngine::legacy_inter_data();
         let font_id = crate::platform::font_manager_text_engine::FontManagerTextEngine::compute_font_id_for_inter(&font_data);
 
         // Create TextShaper from font data (rustybuzz)

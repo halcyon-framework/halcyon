@@ -1,7 +1,7 @@
-//! Single-font text engine with FontManager-compatible identity.
+//! RFC-HAL-103 Stage 1: Single-font text engine with FontManager-compatible identity.
 //!
 //! This is a lightweight, Send-safe text engine for the UI thread that:
-//! - Uses the default system font from SystemFontProvider for all shaping
+//! - Uses the legacy embedded Inter font (until OS font discovery is implemented)
 //! - Computes font_id using the same algorithm as FontManager
 //! - Ensures UI thread shaping and platform thread rasterization use identical font identity
 //!
@@ -60,14 +60,14 @@ struct ShapeCacheEntry {
     glyph_keys: Vec<GlyphKey>,
 }
 
-/// Single-font text engine using the default system font.
+/// Single-font text engine using the legacy embedded Inter font.
 ///
 /// This is a Send-safe TextEngine implementation for the UI thread.
 /// It shapes text using rustybuzz and produces GlyphKeys with a font_id
 /// that matches what FontManager would assign for the same font bytes.
 ///
 /// Key properties:
-/// - Single font only (default system font from SystemFontProvider)
+/// - Single font only (legacy Inter until RFC-HAL-103 OS font discovery)
 /// - font_id computed via `compute_font_id_for_inter()` matches FontManager
 /// - Does NOT hold FontManager reference (lightweight, Send-safe)
 /// - Suitable for simple UI text (labels, buttons, etc.)
@@ -89,19 +89,22 @@ pub struct FontManagerTextEngine {
 }
 
 impl FontManagerTextEngine {
-    /// Create a new FontManagerTextEngine with the default system font.
+    /// Create a new FontManagerTextEngine with the legacy embedded Inter font.
     ///
     /// The font_id is computed using the same algorithm as FontManager
     /// to ensure consistency between UI thread shaping and platform thread rasterization.
+    ///
+    /// RFC-HAL-103: Currently uses legacy Inter. Future stages will try
+    /// `load_default_system_ui_font()` first, falling back to Inter.
     pub fn new() -> Self {
-        let descriptor = system_font_provider::load_default_system_font()
-            .expect("Failed to load default system font");
+        // RFC-HAL-103 Stage 1: Use legacy Inter explicitly
+        let descriptor = system_font_provider::load_legacy_embedded_inter();
         let font_data = descriptor.data.clone();
 
         // Create shaper (from_data infers units_per_em from font)
         let shaper = Arc::new(
             TextShaper::from_data(font_data.clone())
-                .expect("Failed to create shaper for default system font"),
+                .expect("Failed to create shaper for legacy Inter font"),
         );
 
         // Get units_per_em from ttf-parser
@@ -174,14 +177,18 @@ impl FontManagerTextEngine {
         hasher.finish()
     }
 
-    /// Get the default system font data.
+    /// Get the legacy embedded Inter font data.
     ///
-    /// Use this to ensure the same font bytes are used everywhere.
-    /// Named `embedded_inter_data` for backward compatibility with existing call sites.
+    /// RFC-HAL-103 Stage 1: Explicitly named to indicate this is legacy Inter,
+    /// not the OS system UI font.
+    pub fn legacy_inter_data() -> Arc<Vec<u8>> {
+        system_font_provider::load_legacy_embedded_inter().data
+    }
+
+    /// Backwards compatibility alias for `legacy_inter_data()`.
+    #[deprecated(since = "0.1.3", note = "Use legacy_inter_data() instead")]
     pub fn embedded_inter_data() -> Arc<Vec<u8>> {
-        system_font_provider::load_default_system_font()
-            .expect("Failed to load default system font")
-            .data
+        Self::legacy_inter_data()
     }
 
     /// Get the font ID.
@@ -356,7 +363,7 @@ mod tests {
 
         // Get font_id from FontManager by registering the same font
         let mut font_manager = FontManager::new();
-        let font_data = FontManagerTextEngine::embedded_inter_data();
+        let font_data = FontManagerTextEngine::legacy_inter_data();
         let font_manager_font_id = font_manager.load_font_bytes(
             font_data,
             "Inter".to_string(),
@@ -375,7 +382,7 @@ mod tests {
     /// Test that font_id computation is deterministic across multiple calls.
     #[test]
     fn test_font_id_determinism() {
-        let data = FontManagerTextEngine::embedded_inter_data();
+        let data = FontManagerTextEngine::legacy_inter_data();
 
         let id1 = FontManagerTextEngine::compute_font_id_for_inter(&data);
         let id2 = FontManagerTextEngine::compute_font_id_for_inter(&data);
@@ -407,18 +414,18 @@ mod tests {
         }
     }
 
-    /// Test that embedded_inter_data returns consistent data.
+    /// Test that legacy_inter_data returns consistent data.
     #[test]
-    fn test_embedded_inter_data_consistency() {
-        let data1 = FontManagerTextEngine::embedded_inter_data();
-        let data2 = FontManagerTextEngine::embedded_inter_data();
+    fn test_legacy_inter_data_consistency() {
+        let data1 = FontManagerTextEngine::legacy_inter_data();
+        let data2 = FontManagerTextEngine::legacy_inter_data();
 
         assert_eq!(
             data1.len(),
             data2.len(),
-            "Embedded data should be consistent"
+            "Legacy Inter data should be consistent"
         );
-        assert_eq!(&*data1, &*data2, "Embedded data bytes should match");
+        assert_eq!(&*data1, &*data2, "Legacy Inter data bytes should match");
     }
 
     /// Test that FontManagerTextEngine's font_id matches what WgpuRenderer would use.
@@ -426,7 +433,7 @@ mod tests {
     #[test]
     fn test_font_id_matches_renderer_computation() {
         // Simulate what WgpuRenderer does
-        let font_data = FontManagerTextEngine::embedded_inter_data();
+        let font_data = FontManagerTextEngine::legacy_inter_data();
         let renderer_font_id = FontManagerTextEngine::compute_font_id_for_inter(&font_data);
 
         // Create text engine
