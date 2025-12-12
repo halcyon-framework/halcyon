@@ -3,7 +3,8 @@
 
 use crate::core::editing::{
     Selection, TextCursor, TextEditOp, WordBoundary, apply_edit_op, apply_insert_op,
-    hit_test_click, move_end, move_home, move_left_collapse, move_right_collapse,
+    hit_test_click, move_end, move_end_select, move_home, move_home_select, move_left_collapse,
+    move_left_select, move_right_collapse, move_right_select,
 };
 use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
@@ -519,25 +520,40 @@ impl Widget for TextField {
                 let boundaries = self.state.layout_cache.boundaries();
                 let handled = match key_code {
                     KeyCode::Left => {
-                        move_left_collapse(
-                            &mut self.state.cursor,
-                            &mut self.state.selection,
-                            boundaries,
-                        );
+                        if modifiers.shift {
+                            move_left_select(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                            );
+                        } else {
+                            move_left_collapse(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                            );
+                        }
                         true
                     }
                     KeyCode::Right => {
-                        move_right_collapse(
-                            &mut self.state.cursor,
-                            &mut self.state.selection,
-                            boundaries,
-                        );
+                        if modifiers.shift {
+                            move_right_select(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                            );
+                        } else {
+                            move_right_collapse(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                            );
+                        }
                         true
                     }
                     KeyCode::Home => {
                         if modifiers.shift {
-                            // TODO: move_home_select when selection is enabled
-                            move_home(
+                            move_home_select(
                                 &mut self.state.cursor,
                                 &mut self.state.selection,
                                 boundaries,
@@ -553,8 +569,7 @@ impl Widget for TextField {
                     }
                     KeyCode::End => {
                         if modifiers.shift {
-                            // TODO: move_end_select when selection is enabled
-                            move_end(
+                            move_end_select(
                                 &mut self.state.cursor,
                                 &mut self.state.selection,
                                 boundaries,
@@ -577,6 +592,9 @@ impl Widget for TextField {
                             TextEditOp::Backspace,
                         );
                         self.state.document.mark_modified();
+                        // Text-mutating: need layout rebuild
+                        self.layout_dirty.set(true);
+                        cx.invalidate_layout();
                         true
                     }
                     KeyCode::Delete => {
@@ -588,16 +606,15 @@ impl Widget for TextField {
                             TextEditOp::Delete,
                         );
                         self.state.document.mark_modified();
+                        // Text-mutating: need layout rebuild
+                        self.layout_dirty.set(true);
+                        cx.invalidate_layout();
                         true
                     }
                     _ => false,
                 };
                 if handled {
                     self.reset_caret_blink(cx);
-                    // RFC-HAL-107: Mark layout dirty so cache rebuilds with fresh boundaries
-                    self.layout_dirty.set(true);
-                    // RFC-HAL-026: Tell widget tree to re-run layout (needed for backspace/delete)
-                    cx.invalidate_layout();
                 }
                 handled
             }
