@@ -56,7 +56,7 @@ fn main() {
 
     let config = UiThreadConfig {
         theme: Theme::dark(),
-        text_engine: Box::new(FontManagerTextEngine::new()),
+        text_engine: Box::new(FontManagerTextEngine::new_with_system_ui()),
         initial_constraints,
         // RFC-HAL-018: Provide initial screen via builder closure
         initial_screen: Some(Box::new(|| Box::new(MainScreen::new()))),

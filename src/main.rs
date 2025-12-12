@@ -58,7 +58,7 @@ fn main() {
 
     let config = UiThreadConfig {
         theme: Theme::dark(),
-        text_engine: Box::new(FontManagerTextEngine::new()),
+        text_engine: Box::new(FontManagerTextEngine::new_with_system_ui()),
         initial_constraints,
         // No initial screen - this is a minimal harness.
         // For the full demo, run: cargo run --example rfc018_demo
