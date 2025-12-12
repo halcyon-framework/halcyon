@@ -1,11 +1,13 @@
 // RFC-HAL-101: TextField Widget
 // RFC-HAL-105: Stage 1 — State Unification (Cleanup)
 
-use crate::core::editing::{Selection, TextCursor, WordBoundary, hit_test_x_y};
+use crate::core::editing::{
+    Selection, TextCursor, TextEditOp, WordBoundary, apply_edit_op, apply_insert_op,
+    hit_test_click, move_end, move_home, move_left_collapse, move_right_collapse,
+};
 use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::text_engine::TextEngine;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -113,6 +115,8 @@ pub struct TextField {
     config: TextFieldConfig,
     // Widget-level UI state (not editing substrate)
     pending_click_x: Cell<Option<f32>>,
+    // RFC-HAL-107: Layout dirty flag - set by editing events, cleared by layout()
+    layout_dirty: Cell<bool>,
     // Cached metrics for paint (computed in layout)
     ascent: f32,
     descent: f32,
@@ -129,6 +133,7 @@ impl TextField {
             caret_visible: Cell::new(false),
             config: TextFieldConfig::default(),
             pending_click_x: Cell::new(None),
+            layout_dirty: Cell::new(true),
             ascent: 0.0,
             descent: 0.0,
         }
@@ -184,102 +189,6 @@ impl TextField {
         self.last_blink_ms.set(cx.frame_time_ms());
     }
 
-    /// Insert text at caret position
-    fn insert_text_at_caret(&mut self, s: &str) {
-        let idx = self.state.cursor.pos;
-        let text = self.state.document.content_mut();
-        text.insert_str(idx, s);
-        self.state.cursor.pos = idx + s.len();
-        self.state.document.mark_modified();
-    }
-
-    /// Delete character before caret (Backspace)
-    fn delete_backspace(&mut self) {
-        let idx = self.state.cursor.pos;
-        if idx == 0 {
-            return;
-        }
-        // Find previous char boundary
-        let text = self.state.document.text();
-        let mut prev = 0;
-        for (byte_idx, _) in text.char_indices() {
-            if byte_idx >= idx {
-                break;
-            }
-            prev = byte_idx;
-        }
-        let text = self.state.document.content_mut();
-        text.drain(prev..idx);
-        self.state.cursor.pos = prev;
-        self.state.document.mark_modified();
-    }
-
-    /// Delete character at caret (Delete key)
-    fn delete_forward(&mut self) {
-        let idx = self.state.cursor.pos;
-        let text_len = self.state.document.len();
-        if idx >= text_len {
-            return;
-        }
-        // Find next char boundary
-        let text = self.state.document.text();
-        let mut next = text_len;
-        for (byte_idx, _) in text.char_indices() {
-            if byte_idx > idx {
-                next = byte_idx;
-                break;
-            }
-        }
-        let text = self.state.document.content_mut();
-        text.drain(idx..next);
-        self.state.document.mark_modified();
-    }
-
-    /// Move caret left by one character
-    fn move_caret_left(&mut self) {
-        let idx = self.state.cursor.pos;
-        if idx == 0 {
-            return;
-        }
-        let text = self.state.document.text();
-        let mut prev = 0;
-        for (byte_idx, _) in text.char_indices() {
-            if byte_idx >= idx {
-                break;
-            }
-            prev = byte_idx;
-        }
-        self.state.cursor.pos = prev;
-    }
-
-    /// Move caret right by one character
-    fn move_caret_right(&mut self) {
-        let idx = self.state.cursor.pos;
-        let text = self.state.document.text();
-        let text_len = text.len();
-        if idx >= text_len {
-            return;
-        }
-        let mut found = text_len;
-        for (byte_idx, _) in text.char_indices() {
-            if byte_idx > idx {
-                found = byte_idx;
-                break;
-            }
-        }
-        self.state.cursor.pos = found;
-    }
-
-    /// Move caret to beginning of text
-    fn move_caret_home(&mut self) {
-        self.state.cursor.pos = 0;
-    }
-
-    /// Move caret to end of text
-    fn move_caret_end(&mut self) {
-        self.state.cursor.pos = self.state.document.len();
-    }
-
     // =========================================================================
     // Scrolling helpers
     // =========================================================================
@@ -287,28 +196,36 @@ impl TextField {
     /// Small margin so caret is not glued to edges
     const CARET_MARGIN: f32 = 4.0;
 
-    /// Ensure caret is visible within text viewport.
-    /// Uses Cell for scroll_x to allow mutation from &self context.
-    fn ensure_caret_visible(
-        &self,
-        caret_idx: usize,
-        font_size: f32,
-        text_viewport: RectF,
-        text_engine: &mut dyn TextEngine,
-    ) {
-        let text = self.state.document.text();
-        let full_run = text_engine.shape(text, font_size);
+    /// RFC-HAL-107: Single-line TextField uses huge width to prevent wrapping.
+    /// Paragraph engine will never wrap at this width, ensuring single visual line.
+    const SINGLE_LINE_LAYOUT_WIDTH: f32 = 100_000.0;
 
+    /// RFC-HAL-107: Get caret x_logical from boundaries (no shaping)
+    fn caret_x_from_boundaries(&self, caret_idx: usize) -> f32 {
+        let boundaries = self.state.layout_cache.boundaries();
+        // Find boundary where byte_start == caret_idx
+        for b in boundaries {
+            if b.byte_start == caret_idx {
+                return b.x_logical;
+            }
+        }
+        // Fallback: if caret_idx not found, use sentinel (last boundary) x_logical
+        boundaries.last().map(|b| b.x_logical).unwrap_or(0.0)
+    }
+
+    /// RFC-HAL-107: Get total text width from boundaries (sentinel's x_logical)
+    fn text_width_from_boundaries(&self) -> f32 {
+        let boundaries = self.state.layout_cache.boundaries();
+        // Sentinel is the last boundary on line 0 - its x_logical is the line width
+        boundaries.last().map(|b| b.x_logical).unwrap_or(0.0)
+    }
+
+    /// Ensure caret is visible within text viewport.
+    /// RFC-HAL-107: Uses boundary lookup instead of prefix-shaping.
+    fn ensure_caret_visible(&self, caret_idx: usize, text_viewport: RectF) {
         let text_start_x = text_viewport.x;
-        let caret_x_raw = if caret_idx == 0 {
-            text_start_x
-        } else if caret_idx >= text.len() {
-            text_start_x + full_run.width
-        } else {
-            let prefix = &text[..caret_idx];
-            let prefix_run = text_engine.shape(prefix, font_size);
-            text_start_x + prefix_run.width
-        };
+        let caret_x_raw = text_start_x + self.caret_x_from_boundaries(caret_idx);
+        let full_width = self.text_width_from_boundaries();
 
         let vis_min = text_viewport.x + Self::CARET_MARGIN;
         let vis_max = text_viewport.x + text_viewport.width - Self::CARET_MARGIN;
@@ -325,7 +242,7 @@ impl TextField {
             new_offset = offset + delta;
         }
 
-        let max_offset = (full_run.width - text_viewport.width + Self::CARET_MARGIN * 2.0).max(0.0);
+        let max_offset = (full_width - text_viewport.width + Self::CARET_MARGIN * 2.0).max(0.0);
         if new_offset > max_offset {
             new_offset = max_offset;
         }
@@ -334,27 +251,10 @@ impl TextField {
     }
 
     /// Compute caret X position with scroll offset applied
-    fn caret_x_scrolled(
-        &self,
-        caret_idx: usize,
-        font_size: f32,
-        text_viewport: RectF,
-        text_engine: &mut dyn TextEngine,
-    ) -> f32 {
-        let text = self.state.document.text();
+    /// RFC-HAL-107: Uses boundary lookup instead of prefix-shaping.
+    fn caret_x_scrolled(&self, caret_idx: usize, text_viewport: RectF) -> f32 {
         let text_start_x = text_viewport.x;
-
-        let caret_x_raw = if text.is_empty() || caret_idx == 0 {
-            text_start_x
-        } else if caret_idx >= text.len() {
-            let run = text_engine.shape(text, font_size);
-            text_start_x + run.width
-        } else {
-            let prefix = &text[..caret_idx];
-            let prefix_run = text_engine.shape(prefix, font_size);
-            text_start_x + prefix_run.width
-        };
-
+        let caret_x_raw = text_start_x + self.caret_x_from_boundaries(caret_idx);
         caret_x_raw - self.state.scroll_x.get()
     }
 
@@ -391,43 +291,6 @@ impl TextField {
 
     #[cfg(not(debug_assertions))]
     fn debug_log_boundaries(&self, _context: &str) {}
-
-    /// Compute character index from click X position
-    fn char_index_from_x(
-        &self,
-        click_x: f32,
-        padding_x: f32,
-        _font_size: f32,
-        _text_engine: &mut dyn TextEngine,
-    ) -> usize {
-        let text = self.state.document.text();
-        if text.is_empty() {
-            return 0;
-        }
-
-        let boundaries = self.state.layout_cache.boundaries();
-        if boundaries.is_empty() {
-            // Fallback: no layout yet, behave like "start of text"
-            return 0;
-        }
-
-        // Map click X into text space:
-        //   - subtract left padding
-        //   - add horizontal scroll offset
-        let scroll_offset = self.state.scroll_x.get();
-        let text_relative_x = click_x - padding_x + scroll_offset;
-
-        // If clearly left of content → caret at start
-        if text_relative_x <= 0.0 {
-            return 0;
-        }
-
-        // Single-line TextField for now → y = 0.0 line-slot
-        let byte_idx = hit_test_x_y(boundaries, text_relative_x, 0.0);
-
-        // Ensure we never produce an index beyond the string
-        byte_idx.min(text.len())
-    }
 }
 
 impl Default for TextField {
@@ -471,9 +334,34 @@ impl Widget for TextField {
         cache.set_font_size(font_size);
         cache.set_color(cx.theme.colors.text); // use the main text color
 
-        // Rebuild if needed
-        if cache.needs_rebuild(doc_version, text_width) {
-            cache.rebuild(doc.text(), doc_version, text_width, cx.text_engine);
+        // RFC-HAL-107: Rebuild if layout_dirty OR cache needs rebuild
+        // layout_dirty is set by editing events in handle_event()
+        if self.layout_dirty.get()
+            || cache.needs_rebuild(doc_version, Self::SINGLE_LINE_LAYOUT_WIDTH)
+        {
+            cache.rebuild(
+                doc.text(),
+                doc_version,
+                Self::SINGLE_LINE_LAYOUT_WIDTH,
+                cx.text_engine,
+            );
+            self.layout_dirty.set(false);
+        }
+
+        #[cfg(debug_assertions)]
+        {
+            let b = cache.boundaries();
+            let t = doc.text();
+            debug_assert!(
+                b.len() >= 2 || t.is_empty(),
+                "TextField layout cache must provide at least 2 boundaries (clusters + sentinel) for non-empty text"
+            );
+            if !t.is_empty() {
+                debug_assert!(
+                    b.last().unwrap().byte_start == t.len(),
+                    "TextField cache sentinel must end at text.len()"
+                );
+            }
         }
 
         debug_assert!(
@@ -488,10 +376,20 @@ impl Widget for TextField {
         #[cfg(debug_assertions)]
         self.debug_log_boundaries("layout");
 
-        // Process pending click during layout (has &mut self)
+        // RFC-HAL-107: Process pending click using substrate hit_test_click
         if let Some(click_x) = self.pending_click_x.get() {
-            let new_idx = self.char_index_from_x(click_x, padding_x, font_size, cx.text_engine);
-            self.state.cursor.pos = new_idx;
+            let boundaries = self.state.layout_cache.boundaries();
+            // Convert widget-local click_x to text-space x (accounting for padding and scroll)
+            let scroll_x = self.state.scroll_x.get();
+            let x = click_x - padding_x + scroll_x;
+            let y = 0.0; // Single-line: always line 0
+            hit_test_click(
+                &mut self.state.cursor,
+                &mut self.state.selection,
+                boundaries,
+                x,
+                y,
+            );
             self.pending_click_x.set(None);
         }
 
@@ -539,8 +437,8 @@ impl Widget for TextField {
         // Get current caret position
         let caret_idx = self.state.cursor.pos;
 
-        // Ensure caret is visible (uses Cell for scroll_x)
-        self.ensure_caret_visible(caret_idx, font_size, text_viewport, cx.text_engine);
+        // RFC-HAL-107: Ensure caret is visible (uses boundaries, not shaping)
+        self.ensure_caret_visible(caret_idx, text_viewport);
 
         // Text X with scroll offset applied
         let text_x = text_viewport.x - self.state.scroll_x.get();
@@ -564,8 +462,8 @@ impl Widget for TextField {
             }
         }
 
-        // Caret
-        let caret_x = self.caret_x_scrolled(caret_idx, font_size, text_viewport, cx.text_engine);
+        // RFC-HAL-107: Caret position from boundaries
+        let caret_x = self.caret_x_scrolled(caret_idx, text_viewport);
 
         if self.focused && self.caret_visible.get() {
             let caret_top = baseline_y;
@@ -611,46 +509,114 @@ impl Widget for TextField {
                 }
                 _ => false,
             },
+            // RFC-HAL-107: Key handling via substrate (no char-based helpers)
             Event::Key(KeyEvent {
                 key_code,
+                modifiers,
                 is_down: true,
                 ..
             }) if self.focused => {
+                let boundaries = self.state.layout_cache.boundaries();
                 let handled = match key_code {
                     KeyCode::Left => {
-                        self.move_caret_left();
+                        move_left_collapse(
+                            &mut self.state.cursor,
+                            &mut self.state.selection,
+                            boundaries,
+                        );
                         true
                     }
                     KeyCode::Right => {
-                        self.move_caret_right();
+                        move_right_collapse(
+                            &mut self.state.cursor,
+                            &mut self.state.selection,
+                            boundaries,
+                        );
                         true
                     }
                     KeyCode::Home => {
-                        self.move_caret_home();
+                        if modifiers.shift {
+                            // TODO: move_home_select when selection is enabled
+                            move_home(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                            );
+                        } else {
+                            move_home(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                            );
+                        }
                         true
                     }
                     KeyCode::End => {
-                        self.move_caret_end();
+                        if modifiers.shift {
+                            // TODO: move_end_select when selection is enabled
+                            move_end(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                            );
+                        } else {
+                            move_end(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                            );
+                        }
                         true
                     }
                     KeyCode::Backspace => {
-                        self.delete_backspace();
+                        apply_edit_op(
+                            self.state.document.content_mut(),
+                            &mut self.state.selection,
+                            &mut self.state.cursor,
+                            boundaries,
+                            TextEditOp::Backspace,
+                        );
+                        self.state.document.mark_modified();
                         true
                     }
                     KeyCode::Delete => {
-                        self.delete_forward();
+                        apply_edit_op(
+                            self.state.document.content_mut(),
+                            &mut self.state.selection,
+                            &mut self.state.cursor,
+                            boundaries,
+                            TextEditOp::Delete,
+                        );
+                        self.state.document.mark_modified();
                         true
                     }
                     _ => false,
                 };
                 if handled {
                     self.reset_caret_blink(cx);
+                    // RFC-HAL-107: Mark layout dirty so cache rebuilds with fresh boundaries
+                    self.layout_dirty.set(true);
+                    // RFC-HAL-026: Tell widget tree to re-run layout (needed for backspace/delete)
+                    cx.invalidate_layout();
                 }
                 handled
             }
+            // RFC-HAL-107: Text input via substrate
             Event::Text(text_event) if self.focused => {
-                self.insert_text_at_caret(&text_event.text);
+                let boundaries = self.state.layout_cache.boundaries();
+                apply_insert_op(
+                    self.state.document.content_mut(),
+                    &mut self.state.selection,
+                    &mut self.state.cursor,
+                    boundaries,
+                    &text_event.text,
+                );
+                self.state.document.mark_modified();
                 self.reset_caret_blink(cx);
+                // RFC-HAL-107: Mark layout dirty so cache rebuilds with fresh boundaries
+                self.layout_dirty.set(true);
+                // RFC-HAL-026: Tell widget tree to re-run layout
+                cx.invalidate_layout();
                 true
             }
             _ => false,

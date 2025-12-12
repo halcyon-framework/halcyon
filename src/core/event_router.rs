@@ -381,7 +381,7 @@ impl EventRouter {
         if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
             if let Some(node) = tree.node_mut(node_id) {
                 if matches!(event, Event::Pointer(_)) {
-                    tracing::info!(
+                    tracing::debug!(
                         "DISPATCH: TreeWidgetId({:?}) receiving event in {:?} phase",
                         widget_id.0,
                         phase
@@ -1148,6 +1148,31 @@ impl EventRouter {
                 repeat,
                 ..
             } => {
+                // RFC-HAL-107: Build KeyEvent first, dispatch to focused widget before fallbacks
+                let key_event = KeyEvent {
+                    key_code,
+                    is_down: true,
+                    is_repeat: repeat,
+                    modifiers,
+                    text: None,
+                };
+
+                // RFC-HAL-107: If there's a focused widget, dispatch to it first.
+                // If it handles the key, skip all fallback logic.
+                if let Some(focused_id) = self.focus_manager.focused() {
+                    let handled = self.dispatch_to_widget(
+                        tree,
+                        focused_id,
+                        &Event::Key(key_event.clone()),
+                        EventPhase::Target,
+                    );
+                    if handled {
+                        return;
+                    }
+                }
+
+                // Fallback logic: only reached if no focused widget or widget didn't handle key
+
                 // RFC-HAL-038 Stage 5: Intercept ESC for focus reset (before Tab/Arrow)
                 if key_code == KeyCode::Escape {
                     if self.handle_escape(tree) {
@@ -1193,13 +1218,7 @@ impl EventRouter {
                     // No root or no navigation target, fall through to normal routing
                 }
 
-                let key_event = KeyEvent {
-                    key_code,
-                    is_down: true,
-                    is_repeat: repeat,
-                    modifiers,
-                    text: None,
-                };
+                // No fallback handled it, route normally (will be a no-op if already dispatched)
                 self.route_key_event(tree, key_event);
             }
 
