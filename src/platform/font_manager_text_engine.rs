@@ -281,8 +281,14 @@ impl FontManagerTextEngine {
     ///
     /// The renderer should use this constructor to get the appropriate font.
     pub fn new_with_system_ui() -> Self {
+        eprintln!("[HALCYON STAGE4 DIAG] FontManagerTextEngine::new_with_system_ui() ENTRY");
+
         // 1. Try OS SystemUI
         if let Some(descriptor) = system_font_provider::load_default_system_ui_font() {
+            eprintln!(
+                "[HALCYON STAGE4 DIAG] BRANCH: SystemUI (OS font) family={}",
+                descriptor.family_name
+            );
             let font_data = descriptor.data.clone();
             let shaper = Arc::new(
                 TextShaper::from_data(font_data.clone())
@@ -323,6 +329,7 @@ impl FontManagerTextEngine {
         }
 
         // 2. Fallback — legacy Inter
+        eprintln!("[HALCYON STAGE4 DIAG] BRANCH: Fallback (Inter)");
         Self::new()
     }
 
