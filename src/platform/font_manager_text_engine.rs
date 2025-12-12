@@ -1,8 +1,8 @@
-//! RFC-HAL-103 Stage 1: Single-font text engine with FontManager-compatible identity.
+//! RFC-HAL-103 Stage 2: Single-font text engine with generic font identity.
 //!
 //! This is a lightweight, Send-safe text engine for the UI thread that:
 //! - Uses the legacy embedded Inter font (until OS font discovery is implemented)
-//! - Computes font_id using the same algorithm as FontManager
+//! - Computes font_id using generic `compute_font_id()` with `FontIdentity`
 //! - Ensures UI thread shaping and platform thread rasterization use identical font identity
 //!
 //! IMPORTANT: This engine does NOT hold or interact with FontManager at runtime.
@@ -16,11 +16,140 @@ use crate::core::math::Point;
 use crate::core::scene::{Color, SceneBuilder};
 use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
 use crate::core::text_shaper::TextShaper;
+use crate::platform::font_manager::FontWeight;
 use crate::platform::system_font_provider;
 use crate::renderer::glyph_atlas::GlyphKey;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
+
+// ============================================================================
+// RFC-HAL-103 Stage 2: FontIdentity - Generic font identification
+// ============================================================================
+
+/// Font identity descriptor for generic font ID computation.
+///
+/// RFC-HAL-103 Stage 2: This struct captures all identity components needed
+/// to compute a stable, unique font_id. No font-specific assumptions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FontIdentity {
+    /// Human-readable family name (e.g., "Inter", "Segoe UI", ".AppleSystemUIFont")
+    pub family_name: String,
+    /// PostScript name if available (preferred for precise identification)
+    pub postscript_name: Option<String>,
+    /// Font weight
+    pub weight: FontWeight,
+    /// Whether the font is italic
+    pub italic: bool,
+}
+
+impl FontIdentity {
+    /// Create a new FontIdentity.
+    pub fn new(
+        family_name: impl Into<String>,
+        postscript_name: Option<String>,
+        weight: FontWeight,
+        italic: bool,
+    ) -> Self {
+        Self {
+            family_name: family_name.into(),
+            postscript_name,
+            weight,
+            italic,
+        }
+    }
+
+    /// Create FontIdentity for legacy embedded Inter font.
+    pub fn legacy_inter() -> Self {
+        Self {
+            family_name: "Inter".to_string(),
+            postscript_name: Some("Inter-Regular".to_string()),
+            weight: FontWeight::Regular,
+            italic: false,
+        }
+    }
+
+    /// Extract FontIdentity from font data using ttf-parser.
+    ///
+    /// Falls back to provided defaults if parsing fails.
+    pub fn from_font_data(data: &[u8], fallback_family: &str) -> Self {
+        let (family_name, postscript_name, weight, italic) =
+            if let Ok(face) = ttf_parser::Face::parse(data, 0) {
+                let family = face
+                    .names()
+                    .into_iter()
+                    .find(|n| n.name_id == ttf_parser::name_id::FAMILY)
+                    .and_then(|n| n.to_string())
+                    .unwrap_or_else(|| fallback_family.to_string());
+
+                let ps_name = face
+                    .names()
+                    .into_iter()
+                    .find(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME)
+                    .and_then(|n| n.to_string());
+
+                let weight = face
+                    .tables()
+                    .os2
+                    .map(|os2| FontWeight::from_value(os2.weight().to_number()))
+                    .unwrap_or(FontWeight::Regular);
+
+                let italic = face.is_italic();
+
+                (family, ps_name, weight, italic)
+            } else {
+                (
+                    fallback_family.to_string(),
+                    None,
+                    FontWeight::Regular,
+                    false,
+                )
+            };
+
+        Self {
+            family_name,
+            postscript_name,
+            weight,
+            italic,
+        }
+    }
+}
+
+/// Compute a stable font_id from identity and font data.
+///
+/// RFC-HAL-103 Stage 2: Generic font ID computation. No font-specific assumptions.
+/// Uses the same algorithm as `FontManager::compute_font_id`.
+///
+/// Hash inputs (in order):
+/// 1. family_name
+/// 2. postscript_name (or empty string if None)
+/// 3. weight (as u16)
+/// 4. italic (bool)
+/// 5. SHA-256 hash of font bytes
+pub fn compute_font_id(identity: &FontIdentity, data: &[u8]) -> u64 {
+    use sha2::{Digest, Sha256};
+    use std::collections::hash_map::DefaultHasher;
+
+    // Compute SHA-256 of full font data
+    let mut data_hasher = Sha256::new();
+    data_hasher.update(data);
+    let data_hash = data_hasher.finalize();
+
+    // Combine all identity components into final hash
+    // MUST match FontManager::compute_font_id exactly
+    let mut hasher = DefaultHasher::new();
+    identity.family_name.hash(&mut hasher);
+    // PostScript name: use actual value or empty string for None
+    identity
+        .postscript_name
+        .as_deref()
+        .unwrap_or("")
+        .hash(&mut hasher);
+    identity.weight.to_value().hash(&mut hasher);
+    identity.italic.hash(&mut hasher);
+    data_hash.as_slice().hash(&mut hasher);
+    hasher.finish()
+}
 
 /// Cache key for shaped text results.
 #[derive(Clone)]
@@ -68,7 +197,7 @@ struct ShapeCacheEntry {
 ///
 /// Key properties:
 /// - Single font only (legacy Inter until RFC-HAL-103 OS font discovery)
-/// - font_id computed via `compute_font_id_for_inter()` matches FontManager
+/// - font_id computed via generic `compute_font_id()` with `FontIdentity`
 /// - Does NOT hold FontManager reference (lightweight, Send-safe)
 /// - Suitable for simple UI text (labels, buttons, etc.)
 ///
@@ -82,6 +211,8 @@ pub struct FontManagerTextEngine {
     units_per_em: u16,
     /// Font ID from FontManager (MUST match renderer's font_id)
     font_id: u64,
+    /// Font identity (RFC-HAL-103 Stage 2)
+    identity: FontIdentity,
     /// Shape cache
     shape_cache: HashMap<ShapeKey, ShapeCacheEntry>,
     /// Current scale factor
@@ -112,17 +243,36 @@ impl FontManagerTextEngine {
             .map(|f| f.units_per_em())
             .unwrap_or(1000);
 
-        // Compute font_id using same algorithm as FontManager (RFC-049/051)
-        let font_id = Self::compute_font_id_for_inter(&font_data);
+        // RFC-HAL-103 Stage 2: Construct identity explicitly, no Inter assumptions
+        let identity = FontIdentity::new(
+            descriptor.family_name,
+            Self::extract_postscript_name(&font_data),
+            descriptor.weight,
+            descriptor.italic,
+        );
+
+        // Compute font_id using generic compute_font_id (RFC-HAL-103 Stage 2)
+        let font_id = compute_font_id(&identity, &font_data);
 
         Self {
             shaper,
             font_data,
             units_per_em,
             font_id,
+            identity,
             shape_cache: HashMap::new(),
             scale: 1.0,
         }
+    }
+
+    /// Extract PostScript name from font data.
+    pub fn extract_postscript_name(data: &[u8]) -> Option<String> {
+        ttf_parser::Face::parse(data, 0).ok().and_then(|face| {
+            face.names()
+                .into_iter()
+                .find(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME)
+                .and_then(|n| n.to_string())
+        })
     }
 
     /// Create with explicit font_id from FontManager.
@@ -135,46 +285,39 @@ impl FontManagerTextEngine {
             .map(|f| f.units_per_em())
             .unwrap_or(1000);
 
+        // RFC-HAL-103 Stage 2: Extract identity from font data
+        let identity = FontIdentity::from_font_data(&font_data, "Unknown");
+
         Some(Self {
             shaper,
             font_data,
             units_per_em,
             font_id,
+            identity,
             shape_cache: HashMap::new(),
             scale: 1.0,
         })
     }
 
-    /// Compute font_id for embedded Inter font (same algorithm as FontManager).
+    /// Compute font_id for embedded Inter font.
+    ///
+    /// RFC-HAL-103 Stage 2: This is now a thin wrapper around `compute_font_id()`.
+    /// Kept for backward compatibility with existing call sites.
     ///
     /// This ensures the UI thread and platform thread use identical font_ids.
+    #[deprecated(
+        since = "0.1.3",
+        note = "Use compute_font_id() with FontIdentity instead"
+    )]
     pub fn compute_font_id_for_inter(data: &[u8]) -> u64 {
-        use sha2::{Digest, Sha256};
-        use std::collections::hash_map::DefaultHasher;
-
-        // Extract postscript name from font
-        let postscript_name = ttf_parser::Face::parse(data, 0)
-            .ok()
-            .and_then(|face| {
-                face.names()
-                    .into_iter()
-                    .find(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME)
-                    .and_then(|n| n.to_string())
-            })
-            .unwrap_or_else(|| "Inter".to_string());
-
-        // Same algorithm as FontManager::compute_font_id
-        let mut data_hasher = Sha256::new();
-        data_hasher.update(data);
-        let data_hash = data_hasher.finalize();
-
-        let mut hasher = DefaultHasher::new();
-        "Inter".hash(&mut hasher); // family_name
-        postscript_name.hash(&mut hasher); // postscript_name
-        400u16.hash(&mut hasher); // weight (Regular = 400)
-        false.hash(&mut hasher); // italic
-        data_hash.as_slice().hash(&mut hasher);
-        hasher.finish()
+        // RFC-HAL-103 Stage 2: Construct identity from data, use generic compute_font_id
+        let identity = FontIdentity::new(
+            "Inter",
+            Self::extract_postscript_name(data),
+            FontWeight::Regular,
+            false,
+        );
+        compute_font_id(&identity, data)
     }
 
     /// Get the legacy embedded Inter font data.
@@ -194,6 +337,11 @@ impl FontManagerTextEngine {
     /// Get the font ID.
     pub fn font_id(&self) -> u64 {
         self.font_id
+    }
+
+    /// Get the font identity (RFC-HAL-103 Stage 2).
+    pub fn identity(&self) -> &FontIdentity {
+        &self.identity
     }
 
     /// Get the font data.
@@ -351,7 +499,101 @@ impl TextEngine for FontManagerTextEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::font_manager::{FontManager, FontWeight};
+    use crate::platform::font_manager::FontManager;
+
+    // ========================================================================
+    // RFC-HAL-103 Stage 2: FontIdentity and compute_font_id tests
+    // ========================================================================
+
+    /// RFC-HAL-103 Stage 2 TEST: Same identity + same data → same ID (determinism)
+    #[test]
+    fn test_compute_font_id_determinism() {
+        let data = FontManagerTextEngine::legacy_inter_data();
+        let identity = FontIdentity::legacy_inter();
+
+        let id1 = compute_font_id(&identity, &data);
+        let id2 = compute_font_id(&identity, &data);
+
+        assert_eq!(id1, id2, "compute_font_id must be deterministic");
+    }
+
+    /// RFC-HAL-103 Stage 2 TEST: Same bytes + different family name → different ID
+    #[test]
+    fn test_compute_font_id_identity_sensitivity() {
+        let data = FontManagerTextEngine::legacy_inter_data();
+
+        let identity_inter = FontIdentity::new(
+            "Inter",
+            Some("Inter-Regular".to_string()),
+            FontWeight::Regular,
+            false,
+        );
+
+        let identity_other = FontIdentity::new(
+            "OtherFont", // Different family name
+            Some("Inter-Regular".to_string()),
+            FontWeight::Regular,
+            false,
+        );
+
+        let id_inter = compute_font_id(&identity_inter, &data);
+        let id_other = compute_font_id(&identity_other, &data);
+
+        assert_ne!(
+            id_inter, id_other,
+            "Different family name must produce different font_id"
+        );
+    }
+
+    /// RFC-HAL-103 Stage 2 TEST: Backward compatibility - Inter ID must match previous
+    #[test]
+    #[allow(deprecated)]
+    fn test_compute_font_id_backward_compatibility() {
+        let data = FontManagerTextEngine::legacy_inter_data();
+
+        // Old API (deprecated)
+        let old_id = FontManagerTextEngine::compute_font_id_for_inter(&data);
+
+        // New API with explicit identity
+        let identity = FontIdentity::new(
+            "Inter",
+            FontManagerTextEngine::extract_postscript_name(&data),
+            FontWeight::Regular,
+            false,
+        );
+        let new_id = compute_font_id(&identity, &data);
+
+        assert_eq!(
+            old_id, new_id,
+            "New compute_font_id must produce same ID as deprecated compute_font_id_for_inter"
+        );
+    }
+
+    /// RFC-HAL-103 Stage 2 TEST: FontIdentity::legacy_inter() produces correct identity
+    #[test]
+    fn test_font_identity_legacy_inter() {
+        let identity = FontIdentity::legacy_inter();
+        assert_eq!(identity.family_name, "Inter");
+        assert_eq!(identity.postscript_name, Some("Inter-Regular".to_string()));
+        assert_eq!(identity.weight, FontWeight::Regular);
+        assert!(!identity.italic);
+    }
+
+    /// RFC-HAL-103 Stage 2 TEST: FontIdentity::from_font_data extracts correct values
+    #[test]
+    fn test_font_identity_from_font_data() {
+        let data = FontManagerTextEngine::legacy_inter_data();
+        let identity = FontIdentity::from_font_data(&data, "Fallback");
+
+        assert_eq!(identity.family_name, "Inter");
+        assert!(identity.postscript_name.is_some());
+        assert_eq!(identity.weight, FontWeight::Regular);
+        assert!(!identity.italic);
+    }
+
+    // ========================================================================
+    // Original tests (updated for Stage 2)
+    // ========================================================================
 
     /// RFC-049/051 INVARIANT TEST: FontManagerTextEngine and FontManager
     /// must produce identical font_ids for the same font data.
@@ -377,17 +619,6 @@ mod tests {
             "FontManagerTextEngine font_id ({}) must match FontManager font_id ({}) for same font data",
             text_engine_font_id, font_manager_font_id
         );
-    }
-
-    /// Test that font_id computation is deterministic across multiple calls.
-    #[test]
-    fn test_font_id_determinism() {
-        let data = FontManagerTextEngine::legacy_inter_data();
-
-        let id1 = FontManagerTextEngine::compute_font_id_for_inter(&data);
-        let id2 = FontManagerTextEngine::compute_font_id_for_inter(&data);
-
-        assert_eq!(id1, id2, "font_id must be deterministic");
     }
 
     /// Test that FontManagerTextEngine correctly shapes text and produces valid glyph keys.
@@ -431,8 +662,9 @@ mod tests {
     /// Test that FontManagerTextEngine's font_id matches what WgpuRenderer would use.
     /// This ensures UI thread shaping and platform thread rasterization use the same font.
     #[test]
+    #[allow(deprecated)]
     fn test_font_id_matches_renderer_computation() {
-        // Simulate what WgpuRenderer does
+        // Simulate what WgpuRenderer does (still uses deprecated API for now)
         let font_data = FontManagerTextEngine::legacy_inter_data();
         let renderer_font_id = FontManagerTextEngine::compute_font_id_for_inter(&font_data);
 
@@ -444,5 +676,16 @@ mod tests {
             renderer_font_id,
             "FontManagerTextEngine font_id must match renderer's font_id computation"
         );
+    }
+
+    /// RFC-HAL-103 Stage 2 TEST: Engine stores and exposes identity
+    #[test]
+    fn test_engine_stores_identity() {
+        let engine = FontManagerTextEngine::new();
+        let identity = engine.identity();
+
+        assert_eq!(identity.family_name, "Inter");
+        assert_eq!(identity.weight, FontWeight::Regular);
+        assert!(!identity.italic);
     }
 }
