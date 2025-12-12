@@ -1,7 +1,10 @@
-//! RFC-HAL-103 Stage 1: System font provider with legacy Inter separation.
+//! RFC-HAL-103 Stage 1-4: System font provider with platform-specific discovery.
 //!
 //! This module provides:
-//! - `load_default_system_ui_font()` - Returns native OS UI font (currently stub, returns None)
+//! - `load_default_system_ui_font()` - Returns native OS UI font
+//!   - Windows: Segoe UI via DirectWrite (Stage 4)
+//!   - macOS: SF system font via CoreText (Stage 5 - not yet implemented)
+//!   - Linux: system-ui via fontconfig (Stage 6 - not yet implemented)
 //! - `load_legacy_embedded_inter()` - Returns bundled Inter-Regular as explicit legacy fallback
 //!
 //! RULE: No function named "system" may ever return Inter implicitly.
@@ -35,15 +38,89 @@ pub struct SystemFontDescriptor {
 /// `None` if discovery fails or is not yet implemented.
 ///
 /// # Platform behavior
-/// - macOS: Will query CoreText for SF system font (not yet implemented)
-/// - Windows: Will query DirectWrite for Segoe UI (not yet implemented)
-/// - Linux: Will query fontconfig for system-ui (not yet implemented)
-///
-/// Currently returns `None` on all platforms (RFC-HAL-103 Stage 1 stub).
+/// - Windows: Queries DirectWrite for Segoe UI Regular (RFC-HAL-103 Stage 4)
+/// - macOS: Will query CoreText for SF system font (Stage 5 - not yet implemented)
+/// - Linux: Will query fontconfig for system-ui (Stage 6 - not yet implemented)
 pub fn load_default_system_ui_font() -> Option<SystemFontDescriptor> {
-    // RFC-HAL-103 Stage 1: Stub - no OS font discovery yet
-    // Stage 5 (macOS), Stage 4 (Windows), Stage 6 (Linux) will implement this
-    None
+    #[cfg(target_os = "windows")]
+    {
+        load_windows_system_ui_font()
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        // RFC-HAL-103 Stage 5-6: macOS and Linux not yet implemented
+        None
+    }
+}
+
+// ============================================================================
+// RFC-HAL-103 Stage 4: Windows SystemUI via DirectWrite
+// ============================================================================
+
+/// Load Segoe UI Regular via DirectWrite system font collection.
+///
+/// Discovery flow:
+/// 1. Get system font collection
+/// 2. Find "Segoe UI" family
+/// 3. Select Regular weight, non-italic face
+/// 4. Extract font file bytes via IDWriteFontFileStream
+///
+/// Returns `None` on any failure (family not found, wrong weight, stream error).
+#[cfg(target_os = "windows")]
+fn load_windows_system_ui_font() -> Option<SystemFontDescriptor> {
+    use dwrote::{FontCollection, FontStretch, FontStyle, FontWeight as DWriteFontWeight};
+
+    // 1. Get system font collection
+    let collection = FontCollection::system();
+
+    // 2. Find Segoe UI family (case-insensitive by DirectWrite)
+    let family = collection.font_family_by_name("Segoe UI").ok()??;
+
+    // 3. Select Regular, non-italic face
+    let font = family
+        .first_matching_font(
+            DWriteFontWeight::Regular,
+            FontStretch::Normal,
+            FontStyle::Normal,
+        )
+        .ok()?;
+
+    // 4. Get FontFace and extract files
+    let font_face = font.create_font_face();
+    let files = font_face.files().ok()?;
+
+    // 5. Extract font file bytes
+    // Accept multiple files – Windows 10/11 may expose Segoe UI as TTC or variable font
+    // dwrote abstracts this correctly and returns valid bytes from any backing file
+    let mut data: Option<Vec<u8>> = None;
+
+    for file in files {
+        if let Ok(bytes) = file.font_file_bytes() {
+            if !bytes.is_empty() {
+                data = Some(bytes);
+                break;
+            }
+        }
+    }
+
+    let data = data?;
+
+    let descriptor = SystemFontDescriptor {
+        family_name: "Segoe UI".to_string(),
+        weight: FontWeight::Regular,
+        italic: false,
+        data: Arc::new(data),
+    };
+
+    #[cfg(debug_assertions)]
+    eprintln!(
+        "[HALCYON SYSTEMUI] Windows font loaded: family={} bytes={}",
+        descriptor.family_name,
+        descriptor.data.len()
+    );
+
+    Some(descriptor)
 }
 
 /// Load the legacy embedded Inter font as fallback.
@@ -68,13 +145,30 @@ pub fn load_legacy_embedded_inter() -> SystemFontDescriptor {
 mod tests {
     use super::*;
 
+    /// On non-Windows platforms, load_default_system_ui_font returns None (not yet implemented)
     #[test]
-    fn test_load_default_system_ui_font_returns_none() {
-        // RFC-HAL-103 Stage 1: Must return None until OS discovery is implemented
+    #[cfg(not(target_os = "windows"))]
+    fn test_load_default_system_ui_font_returns_none_on_non_windows() {
+        // RFC-HAL-103 Stage 5-6: macOS and Linux not yet implemented
         assert!(
             load_default_system_ui_font().is_none(),
-            "Stage 1 stub must return None"
+            "Non-Windows platforms should return None until Stage 5-6"
         );
+    }
+
+    /// On Windows, load_default_system_ui_font returns Segoe UI
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn test_load_default_system_ui_font_returns_segoe_ui_on_windows() {
+        // RFC-HAL-103 Stage 4: Windows should return Segoe UI
+        let descriptor = load_default_system_ui_font();
+        assert!(descriptor.is_some(), "Windows should find Segoe UI");
+
+        let descriptor = descriptor.unwrap();
+        assert_eq!(descriptor.family_name, "Segoe UI");
+        assert_eq!(descriptor.weight, FontWeight::Regular);
+        assert!(!descriptor.italic);
+        assert!(!descriptor.data.is_empty(), "Font data should not be empty");
     }
 
     #[test]

@@ -751,15 +751,24 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-103 Stage 3: SystemUI bootstrap tests
+    // RFC-HAL-103 Stage 3-4: SystemUI bootstrap tests
     // ========================================================================
 
-    /// RFC-HAL-103 Stage 3 TEST: new_with_system_ui falls back to Inter
-    /// (until OS font discovery is implemented in Stage 4-6)
+    /// RFC-HAL-103 Stage 3 TEST: new_with_system_ui falls back to Inter on non-Windows
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn test_new_with_system_ui_falls_back_to_inter() {
         let engine = FontManagerTextEngine::new_with_system_ui();
         let id = engine.identity();
         assert_eq!(id.family_name, "Inter");
+    }
+
+    /// RFC-HAL-103 Stage 4 TEST: new_with_system_ui returns Segoe UI on Windows
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn test_new_with_system_ui_returns_segoe_ui_on_windows() {
+        let engine = FontManagerTextEngine::new_with_system_ui();
+        let id = engine.identity();
+        assert_eq!(id.family_name, "Segoe UI");
     }
 }
