@@ -214,6 +214,37 @@ impl TextField {
         boundaries.last().map(|b| b.x_logical).unwrap_or(0.0)
     }
 
+    /// Get x_logical for selection start edge (left edge of first selected cluster).
+    fn x_for_selection_start(&self, byte_idx: usize) -> f32 {
+        let boundaries = self.state.layout_cache.boundaries();
+        for b in boundaries {
+            if b.byte_start == byte_idx {
+                return b.x_logical;
+            }
+        }
+        // Fallback: sentinel
+        boundaries.last().map(|b| b.x_logical).unwrap_or(0.0)
+    }
+
+    /// Get x_logical for selection end edge (right edge of last selected cluster).
+    /// Returns the NEXT boundary's x_logical to include full glyph width.
+    fn x_for_selection_end(&self, byte_idx: usize) -> f32 {
+        let boundaries = self.state.layout_cache.boundaries();
+        // Find the boundary at byte_idx, then return the next boundary's x_logical
+        for (i, b) in boundaries.iter().enumerate() {
+            if b.byte_start == byte_idx {
+                // Return next boundary's x_logical if it exists
+                if let Some(next) = boundaries.get(i + 1) {
+                    return next.x_logical;
+                }
+                // No next boundary - use this one (shouldn't happen for valid selection)
+                return b.x_logical;
+            }
+        }
+        // Fallback: sentinel
+        boundaries.last().map(|b| b.x_logical).unwrap_or(0.0)
+    }
+
     /// RFC-HAL-107: Get total text width from boundaries (sentinel's x_logical)
     fn text_width_from_boundaries(&self) -> f32 {
         let boundaries = self.state.layout_cache.boundaries();
@@ -446,6 +477,36 @@ impl Widget for TextField {
 
         // Begin clip
         cx.scene.begin_clip(text_viewport, None);
+
+        // Draw selection highlight (before text, z-order 2)
+        if self.focused && self.state.selection.anchor != self.state.selection.head {
+            let sel_start = self.state.selection.anchor.min(self.state.selection.head);
+            let sel_end = self.state.selection.anchor.max(self.state.selection.head);
+
+            // Get x positions from boundaries (start = left edge, end = right edge of last glyph)
+            let x0_logical = self.x_for_selection_start(sel_start);
+            let x1_logical = self.x_for_selection_end(sel_end);
+
+            // Clamp in logical space first
+            let scroll_x = self.state.scroll_x.get();
+            let visible_left = scroll_x;
+            let visible_right = scroll_x + text_viewport.width;
+            let clamped_x0 = x0_logical.max(visible_left).min(visible_right);
+            let clamped_x1 = x1_logical.max(visible_left).min(visible_right);
+
+            // Convert to widget space
+            let left = text_viewport.x + clamped_x0 - scroll_x;
+            let right = text_viewport.x + clamped_x1 - scroll_x;
+
+            if right > left {
+                // Selection rect matches text viewport vertically
+                cx.scene.push_rect(
+                    RectF::new(left, text_viewport.y, right - left, text_viewport.height),
+                    t.colors.selection,
+                    2,
+                );
+            }
+        }
 
         // Draw text or placeholder
         let text = self.state.document.text();
