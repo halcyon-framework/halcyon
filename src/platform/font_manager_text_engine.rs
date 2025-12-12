@@ -754,9 +754,9 @@ mod tests {
     // RFC-HAL-103 Stage 3-4: SystemUI bootstrap tests
     // ========================================================================
 
-    /// RFC-HAL-103 Stage 3 TEST: new_with_system_ui falls back to Inter on non-Windows
+    /// RFC-HAL-103 Stage 3 TEST: new_with_system_ui falls back to Inter on Linux
     #[test]
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     fn test_new_with_system_ui_falls_back_to_inter() {
         let engine = FontManagerTextEngine::new_with_system_ui();
         let id = engine.identity();
@@ -770,5 +770,19 @@ mod tests {
         let engine = FontManagerTextEngine::new_with_system_ui();
         let id = engine.identity();
         assert_eq!(id.family_name, "Segoe UI");
+    }
+
+    /// RFC-HAL-103 Stage 5 TEST: new_with_system_ui returns system font on macOS
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn test_new_with_system_ui_returns_system_font_on_macos() {
+        let engine = FontManagerTextEngine::new_with_system_ui();
+        let id = engine.identity();
+        // macOS system font is typically ".AppleSystemUIFont" or ".SF NS"
+        assert!(!id.family_name.is_empty());
+        assert_ne!(
+            id.family_name, "Inter",
+            "Should not fall back to Inter on macOS"
+        );
     }
 }

@@ -1,9 +1,9 @@
-//! RFC-HAL-103 Stage 1-4: System font provider with platform-specific discovery.
+//! RFC-HAL-103 Stage 1-5: System font provider with platform-specific discovery.
 //!
 //! This module provides:
 //! - `load_default_system_ui_font()` - Returns native OS UI font
 //!   - Windows: Segoe UI via DirectWrite (Stage 4)
-//!   - macOS: SF system font via CoreText (Stage 5 - not yet implemented)
+//!   - macOS: SF system font via CoreText (Stage 5)
 //!   - Linux: system-ui via fontconfig (Stage 6 - not yet implemented)
 //! - `load_legacy_embedded_inter()` - Returns bundled Inter-Regular as explicit legacy fallback
 //!
@@ -39,7 +39,7 @@ pub struct SystemFontDescriptor {
 ///
 /// # Platform behavior
 /// - Windows: Queries DirectWrite for Segoe UI Regular (RFC-HAL-103 Stage 4)
-/// - macOS: Will query CoreText for SF system font (Stage 5 - not yet implemented)
+/// - macOS: Queries CoreText for SF system font (RFC-HAL-103 Stage 5)
 /// - Linux: Will query fontconfig for system-ui (Stage 6 - not yet implemented)
 pub fn load_default_system_ui_font() -> Option<SystemFontDescriptor> {
     #[cfg(target_os = "windows")]
@@ -47,9 +47,14 @@ pub fn load_default_system_ui_font() -> Option<SystemFontDescriptor> {
         load_windows_system_ui_font()
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
     {
-        // RFC-HAL-103 Stage 5-6: macOS and Linux not yet implemented
+        load_macos_system_ui_font()
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        // RFC-HAL-103 Stage 6: Linux not yet implemented
         None
     }
 }
@@ -121,6 +126,202 @@ fn load_windows_system_ui_font() -> Option<SystemFontDescriptor> {
     Some(descriptor)
 }
 
+// ============================================================================
+// RFC-HAL-103 Stage 5: macOS SystemUI via CoreText
+// ============================================================================
+
+/// Load the macOS system UI font via CoreText.
+///
+/// Discovery flow:
+/// 1. Create system UI font via CTFontCreateUIFontForLanguage
+/// 2. Get CGFont from CTFont
+/// 3. Create CGDataProvider and extract font table data
+/// 4. Build complete font file with required tables
+///
+/// Returns `None` on any failure.
+#[cfg(target_os = "macos")]
+fn load_macos_system_ui_font() -> Option<SystemFontDescriptor> {
+    use core_foundation::base::TCFType;
+    use core_foundation::data::CFData;
+    use core_foundation::string::CFString;
+    use core_text::font::{CTFont, CTFontRef, kCTFontSystemFontType};
+
+    // FFI for CoreText functions
+    unsafe extern "C" {
+        fn CTFontCreateUIFontForLanguage(
+            ui_type: u32,
+            size: f64,
+            language: *const std::ffi::c_void,
+        ) -> CTFontRef;
+        fn CTFontCopyFamilyName(font: CTFontRef) -> core_foundation::string::CFStringRef;
+        fn CTFontCopyGraphicsFont(
+            font: CTFontRef,
+            attributes: *const std::ffi::c_void,
+        ) -> *mut std::ffi::c_void;
+        fn CGFontCopyTableTags(font: *const std::ffi::c_void) -> *const std::ffi::c_void;
+        fn CGFontCopyTableForTag(
+            font: *const std::ffi::c_void,
+            tag: u32,
+        ) -> *const std::ffi::c_void;
+    }
+
+    // 1. Create system UI font
+    let ct_font_ref =
+        unsafe { CTFontCreateUIFontForLanguage(kCTFontSystemFontType, 12.0, std::ptr::null()) };
+    if ct_font_ref.is_null() {
+        return None;
+    }
+    let _ct_font = unsafe { CTFont::wrap_under_create_rule(ct_font_ref) };
+
+    // 2. Get family name
+    let family_name = unsafe {
+        let name_ref = CTFontCopyFamilyName(ct_font_ref);
+        if name_ref.is_null() {
+            ".AppleSystemUIFont".to_string()
+        } else {
+            CFString::wrap_under_create_rule(name_ref).to_string()
+        }
+    };
+
+    // 3. Get CGFont for table access
+    let cg_font_ptr = unsafe { CTFontCopyGraphicsFont(ct_font_ref, std::ptr::null()) };
+    if cg_font_ptr.is_null() {
+        return None;
+    }
+
+    // 4. Get table tags
+    let tags_array_ptr = unsafe { CGFontCopyTableTags(cg_font_ptr) };
+    if tags_array_ptr.is_null() {
+        return None;
+    }
+    let tags_array = unsafe {
+        core_foundation::array::CFArray::<u32>::wrap_under_create_rule(tags_array_ptr as _)
+    };
+
+    // 5. Collect all tables
+    let mut tables: Vec<(u32, Vec<u8>)> = Vec::new();
+    for i in 0..tags_array.len() {
+        let tag = *tags_array.get(i).unwrap();
+        let data_ptr = unsafe { CGFontCopyTableForTag(cg_font_ptr, tag) };
+        if !data_ptr.is_null() {
+            let cf_data = unsafe { CFData::wrap_under_create_rule(data_ptr as _) };
+            tables.push((tag, cf_data.bytes().to_vec()));
+        }
+    }
+
+    if tables.is_empty() {
+        return None;
+    }
+
+    // 6. Build OpenType font file
+    let data = build_otf_from_tables(&tables)?;
+
+    let descriptor = SystemFontDescriptor {
+        family_name: family_name.clone(),
+        weight: FontWeight::Regular,
+        italic: false,
+        data: Arc::new(data),
+    };
+
+    #[cfg(debug_assertions)]
+    eprintln!(
+        "[HALCYON SYSTEMUI] macOS font loaded: family={} bytes={}",
+        descriptor.family_name,
+        descriptor.data.len()
+    );
+
+    Some(descriptor)
+}
+
+/// Build a valid OpenType font file from table data.
+#[cfg(target_os = "macos")]
+fn build_otf_from_tables(tables: &[(u32, Vec<u8>)]) -> Option<Vec<u8>> {
+    let num_tables = tables.len() as u16;
+    if num_tables == 0 {
+        return None;
+    }
+
+    // Calculate searchRange, entrySelector, rangeShift
+    let mut search_range = 1u16;
+    let mut entry_selector = 0u16;
+    while search_range * 2 <= num_tables {
+        search_range *= 2;
+        entry_selector += 1;
+    }
+    search_range *= 16;
+    let range_shift = num_tables * 16 - search_range;
+
+    // Header size: 12 bytes + 16 bytes per table record
+    let header_size = 12 + (num_tables as usize) * 16;
+
+    // Calculate table offsets
+    let mut current_offset = header_size as u32;
+    let mut table_records: Vec<(u32, u32, u32, u32)> = Vec::new(); // (tag, checksum, offset, length)
+
+    for (tag, data) in tables {
+        let checksum = calculate_table_checksum(data);
+        let length = data.len() as u32;
+        table_records.push((*tag, checksum, current_offset, length));
+        // Align to 4 bytes
+        current_offset += (length + 3) & !3;
+    }
+
+    // Build the font file
+    let total_size = current_offset as usize;
+    let mut font_data = vec![0u8; total_size];
+
+    // Write offset table header
+    // sfntVersion: 'OTTO' for CFF, 0x00010000 for TrueType
+    // Use 'true' (0x74727565) which works for both
+    font_data[0..4].copy_from_slice(&0x00010000u32.to_be_bytes());
+    font_data[4..6].copy_from_slice(&num_tables.to_be_bytes());
+    font_data[6..8].copy_from_slice(&search_range.to_be_bytes());
+    font_data[8..10].copy_from_slice(&entry_selector.to_be_bytes());
+    font_data[10..12].copy_from_slice(&range_shift.to_be_bytes());
+
+    // Write table records
+    for (i, (tag, checksum, offset, length)) in table_records.iter().enumerate() {
+        let record_offset = 12 + i * 16;
+        font_data[record_offset..record_offset + 4].copy_from_slice(&tag.to_be_bytes());
+        font_data[record_offset + 4..record_offset + 8].copy_from_slice(&checksum.to_be_bytes());
+        font_data[record_offset + 8..record_offset + 12].copy_from_slice(&offset.to_be_bytes());
+        font_data[record_offset + 12..record_offset + 16].copy_from_slice(&length.to_be_bytes());
+    }
+
+    // Write table data
+    for ((_, data), (_, _, offset, _)) in tables.iter().zip(table_records.iter()) {
+        let start = *offset as usize;
+        font_data[start..start + data.len()].copy_from_slice(data);
+    }
+
+    Some(font_data)
+}
+
+/// Calculate OpenType table checksum.
+#[cfg(target_os = "macos")]
+fn calculate_table_checksum(data: &[u8]) -> u32 {
+    let mut sum = 0u32;
+    let mut i = 0;
+    while i + 4 <= data.len() {
+        sum = sum.wrapping_add(u32::from_be_bytes([
+            data[i],
+            data[i + 1],
+            data[i + 2],
+            data[i + 3],
+        ]));
+        i += 4;
+    }
+    // Handle remaining bytes
+    if i < data.len() {
+        let mut last = [0u8; 4];
+        for (j, byte) in data[i..].iter().enumerate() {
+            last[j] = *byte;
+        }
+        sum = sum.wrapping_add(u32::from_be_bytes(last));
+    }
+    sum
+}
+
 /// Load the legacy embedded Inter font as fallback.
 ///
 /// This is the ONLY way to access the bundled Inter font.
@@ -143,15 +344,34 @@ pub fn load_legacy_embedded_inter() -> SystemFontDescriptor {
 mod tests {
     use super::*;
 
-    /// On non-Windows platforms, load_default_system_ui_font returns None (not yet implemented)
+    /// On Linux, load_default_system_ui_font returns None (not yet implemented)
     #[test]
-    #[cfg(not(target_os = "windows"))]
-    fn test_load_default_system_ui_font_returns_none_on_non_windows() {
-        // RFC-HAL-103 Stage 5-6: macOS and Linux not yet implemented
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn test_load_default_system_ui_font_returns_none_on_linux() {
+        // RFC-HAL-103 Stage 6: Linux not yet implemented
         assert!(
             load_default_system_ui_font().is_none(),
-            "Non-Windows platforms should return None until Stage 5-6"
+            "Linux should return None until Stage 6"
         );
+    }
+
+    /// On macOS, load_default_system_ui_font returns the system UI font
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn test_load_default_system_ui_font_returns_system_font_on_macos() {
+        // RFC-HAL-103 Stage 5: macOS should return system UI font
+        let descriptor = load_default_system_ui_font();
+        assert!(descriptor.is_some(), "macOS should find system UI font");
+
+        let descriptor = descriptor.unwrap();
+        // Family name is typically ".AppleSystemUIFont" or "SF Pro"
+        assert!(
+            !descriptor.family_name.is_empty(),
+            "Family name should not be empty"
+        );
+        assert_eq!(descriptor.weight, FontWeight::Regular);
+        assert!(!descriptor.italic);
+        assert!(!descriptor.data.is_empty(), "Font data should not be empty");
     }
 
     /// On Windows, load_default_system_ui_font returns Segoe UI
