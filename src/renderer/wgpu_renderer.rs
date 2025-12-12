@@ -514,22 +514,16 @@ impl WgpuRenderer {
             &text_globals_buffer,
         );
 
-        // RFC-HAL-103 Stage 2: Load legacy Inter font for unified shaping
-        // Use shared legacy Inter font data and generic FontIdentity-based font_id computation
-        let font_data =
-            crate::platform::font_manager_text_engine::FontManagerTextEngine::legacy_inter_data();
-        let identity = crate::platform::font_manager_text_engine::FontIdentity::new(
-            "Inter",
-            crate::platform::font_manager_text_engine::FontManagerTextEngine::extract_postscript_name(&font_data),
-            crate::platform::font_manager::FontWeight::Regular,
-            false,
-        );
-        let font_id =
-            crate::platform::font_manager_text_engine::compute_font_id(&identity, &font_data);
+        // RFC-HAL-103 Stage 3: Bootstrap text engine with SystemUI (falls back to Inter)
+        // Renderer consumes the engine's identity verbatim - no recomputation
+        let bootstrap_engine =
+            crate::platform::font_manager_text_engine::FontManagerTextEngine::new_with_system_ui();
+        let font_data = bootstrap_engine.font_data().clone();
+        let font_id = bootstrap_engine.font_id();
 
-        // Create TextShaper from font data (rustybuzz)
+        // Create TextShaper from the same font data (rustybuzz)
         let shaper = crate::core::text_shaper::TextShaper::from_data(font_data.clone())
-            .expect("Failed to create TextShaper from Inter font");
+            .expect("Failed to create shaper from SystemUI/legacy font");
         let shaper = Arc::new(shaper);
 
         // Create backend from the SAME font data (ensures glyph ID match)

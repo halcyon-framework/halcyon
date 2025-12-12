@@ -254,7 +254,7 @@ impl FontManagerTextEngine {
         // Compute font_id using generic compute_font_id (RFC-HAL-103 Stage 2)
         let font_id = compute_font_id(&identity, &font_data);
 
-        Self {
+        let engine = Self {
             shaper,
             font_data,
             units_per_em,
@@ -262,7 +262,68 @@ impl FontManagerTextEngine {
             identity,
             shape_cache: HashMap::new(),
             scale: 1.0,
+        };
+
+        #[cfg(debug_assertions)]
+        eprintln!(
+            "[HALCYON FONT BOOTSTRAP] family={} ps={:?}",
+            engine.identity.family_name, engine.identity.postscript_name
+        );
+
+        engine
+    }
+
+    /// Create a new FontManagerTextEngine, trying OS SystemUI font first.
+    ///
+    /// RFC-HAL-103 Stage 3: This is the future-proof entry point.
+    /// - First attempts to load the OS system UI font via `load_default_system_ui_font()`
+    /// - Falls back to legacy embedded Inter if OS font unavailable
+    ///
+    /// The renderer should use this constructor to get the appropriate font.
+    pub fn new_with_system_ui() -> Self {
+        // 1. Try OS SystemUI
+        if let Some(descriptor) = system_font_provider::load_default_system_ui_font() {
+            let font_data = descriptor.data.clone();
+            let shaper = Arc::new(
+                TextShaper::from_data(font_data.clone())
+                    .expect("Failed to create shaper for SystemUI font"),
+            );
+
+            let units_per_em = ttf_parser::Face::parse(&font_data, 0)
+                .ok()
+                .map(|f| f.units_per_em())
+                .unwrap_or(1000);
+
+            let identity = FontIdentity::new(
+                descriptor.family_name,
+                Self::extract_postscript_name(&font_data),
+                descriptor.weight,
+                descriptor.italic,
+            );
+
+            let font_id = compute_font_id(&identity, &font_data);
+
+            let engine = Self {
+                shaper,
+                font_data,
+                units_per_em,
+                font_id,
+                identity,
+                shape_cache: HashMap::new(),
+                scale: 1.0,
+            };
+
+            #[cfg(debug_assertions)]
+            eprintln!(
+                "[HALCYON FONT BOOTSTRAP] family={} ps={:?}",
+                engine.identity.family_name, engine.identity.postscript_name
+            );
+
+            return engine;
         }
+
+        // 2. Fallback — legacy Inter
+        Self::new()
     }
 
     /// Extract PostScript name from font data.
@@ -687,5 +748,18 @@ mod tests {
         assert_eq!(identity.family_name, "Inter");
         assert_eq!(identity.weight, FontWeight::Regular);
         assert!(!identity.italic);
+    }
+
+    // ========================================================================
+    // RFC-HAL-103 Stage 3: SystemUI bootstrap tests
+    // ========================================================================
+
+    /// RFC-HAL-103 Stage 3 TEST: new_with_system_ui falls back to Inter
+    /// (until OS font discovery is implemented in Stage 4-6)
+    #[test]
+    fn test_new_with_system_ui_falls_back_to_inter() {
+        let engine = FontManagerTextEngine::new_with_system_ui();
+        let id = engine.identity();
+        assert_eq!(id.family_name, "Inter");
     }
 }
