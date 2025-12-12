@@ -42,14 +42,6 @@ pub struct SystemFontDescriptor {
 /// - macOS: Will query CoreText for SF system font (Stage 5 - not yet implemented)
 /// - Linux: Will query fontconfig for system-ui (Stage 6 - not yet implemented)
 pub fn load_default_system_ui_font() -> Option<SystemFontDescriptor> {
-    // Hard proof startup log
-    eprintln!(
-        "[HALCYON STAGE4 DIAG] OS={} ARCH={}",
-        std::env::consts::OS,
-        std::env::consts::ARCH
-    );
-    eprintln!("[HALCYON STAGE4 DIAG] load_default_system_ui_font() ENTRY");
-
     #[cfg(target_os = "windows")]
     {
         load_windows_system_ui_font()
@@ -57,7 +49,6 @@ pub fn load_default_system_ui_font() -> Option<SystemFontDescriptor> {
 
     #[cfg(not(target_os = "windows"))]
     {
-        eprintln!("[HALCYON STAGE4 DIAG] Not Windows, returning None");
         // RFC-HAL-103 Stage 5-6: macOS and Linux not yet implemented
         None
     }
@@ -80,105 +71,38 @@ pub fn load_default_system_ui_font() -> Option<SystemFontDescriptor> {
 fn load_windows_system_ui_font() -> Option<SystemFontDescriptor> {
     use dwrote::{FontCollection, FontStretch, FontStyle, FontWeight as DWriteFontWeight};
 
-    eprintln!("[HALCYON STAGE4 DIAG] load_windows_system_ui_font() ENTRY");
-
     // 1. Get system font collection
     let collection = FontCollection::system();
-    eprintln!("[HALCYON STAGE4 DIAG] FontCollection::system() OK");
 
     // 2. Find Segoe UI family (case-insensitive by DirectWrite)
-    let family_result = collection.font_family_by_name("Segoe UI");
-    let family = match family_result {
-        Ok(Some(f)) => {
-            eprintln!("[HALCYON STAGE4 DIAG] font_family_by_name(\"Segoe UI\") = FOUND");
-            f
-        }
-        Ok(None) => {
-            eprintln!("[HALCYON STAGE4 DIAG] font_family_by_name(\"Segoe UI\") = NOT FOUND (None)");
-            return None;
-        }
-        Err(e) => {
-            eprintln!(
-                "[HALCYON STAGE4 DIAG] font_family_by_name(\"Segoe UI\") = ERROR {:?}",
-                e
-            );
-            return None;
-        }
-    };
+    let family = collection.font_family_by_name("Segoe UI").ok()??;
 
     // 3. Select Regular, non-italic face
-    let font = match family.first_matching_font(
-        DWriteFontWeight::Regular,
-        FontStretch::Normal,
-        FontStyle::Normal,
-    ) {
-        Ok(f) => {
-            eprintln!("[HALCYON STAGE4 DIAG] first_matching_font() = OK");
-            f
-        }
-        Err(e) => {
-            eprintln!(
-                "[HALCYON STAGE4 DIAG] first_matching_font() = ERROR {:?}",
-                e
-            );
-            return None;
-        }
-    };
+    let font = family
+        .first_matching_font(
+            DWriteFontWeight::Regular,
+            FontStretch::Normal,
+            FontStyle::Normal,
+        )
+        .ok()?;
 
     // 4. Get FontFace and extract files
     let font_face = font.create_font_face();
-    let files = match font_face.files() {
-        Ok(f) => {
-            eprintln!(
-                "[HALCYON STAGE4 DIAG] font_face.files() = OK, count={}",
-                f.len()
-            );
-            f
-        }
-        Err(e) => {
-            eprintln!("[HALCYON STAGE4 DIAG] font_face.files() = ERROR {:?}", e);
-            return None;
-        }
-    };
+    let files = font_face.files().ok()?;
 
     // 5. Extract font file bytes
     // Accept multiple files – Windows 10/11 may expose Segoe UI as TTC or variable font
     // dwrote abstracts this correctly and returns valid bytes from any backing file
     let mut data: Option<Vec<u8>> = None;
-
-    for (i, file) in files.into_iter().enumerate() {
-        match file.font_file_bytes() {
-            Ok(bytes) if !bytes.is_empty() => {
-                eprintln!(
-                    "[HALCYON STAGE4 DIAG] file[{}].font_file_bytes() = OK, len={}",
-                    i,
-                    bytes.len()
-                );
+    for file in files {
+        if let Ok(bytes) = file.font_file_bytes() {
+            if !bytes.is_empty() {
                 data = Some(bytes);
                 break;
             }
-            Ok(_) => {
-                eprintln!(
-                    "[HALCYON STAGE4 DIAG] file[{}].font_file_bytes() = EMPTY",
-                    i
-                );
-            }
-            Err(e) => {
-                eprintln!(
-                    "[HALCYON STAGE4 DIAG] file[{}].font_file_bytes() = ERROR {:?}",
-                    i, e
-                );
-            }
         }
     }
-
-    let data = match data {
-        Some(d) => d,
-        None => {
-            eprintln!("[HALCYON STAGE4 DIAG] No valid font file bytes found");
-            return None;
-        }
-    };
+    let data = data?;
 
     let descriptor = SystemFontDescriptor {
         family_name: "Segoe UI".to_string(),
@@ -187,8 +111,9 @@ fn load_windows_system_ui_font() -> Option<SystemFontDescriptor> {
         data: Arc::new(data),
     };
 
+    #[cfg(debug_assertions)]
     eprintln!(
-        "[HALCYON STAGE4 DIAG] SUCCESS: family={} bytes={}",
+        "[HALCYON SYSTEMUI] Windows font loaded: family={} bytes={}",
         descriptor.family_name,
         descriptor.data.len()
     );
