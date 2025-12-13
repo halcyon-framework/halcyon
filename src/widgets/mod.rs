@@ -17,6 +17,7 @@ pub mod panel;
 pub mod screen_host;
 pub mod scroll_area;
 pub mod scrollbar;
+pub mod text_area;
 pub mod text_block;
 pub mod text_document;
 pub mod text_edit;
