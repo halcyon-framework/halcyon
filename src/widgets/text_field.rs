@@ -2,9 +2,10 @@
 // RFC-HAL-105: Stage 1 — State Unification (Cleanup)
 
 use crate::core::editing::{
-    Selection, TextCursor, TextEditOp, WordBoundary, apply_edit_op, apply_insert_op,
+    Selection, TextCursor, TextEditOp, WordBoundary, apply_edit_op, apply_insert_op, find_word_at,
     hit_test_click, move_end, move_end_select, move_home, move_home_select, move_left_collapse,
-    move_left_select, move_right_collapse, move_right_select,
+    move_left_select, move_right_collapse, move_right_select, move_word_left,
+    move_word_left_select, move_word_right, move_word_right_select,
 };
 use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
@@ -569,6 +570,29 @@ impl Widget for TextField {
                     self.reset_caret_blink(cx);
                     true
                 }
+                PointerEventKind::DoubleClick => {
+                    if pe.button != Some(PointerButton::Primary) {
+                        return false;
+                    }
+                    // Double-click: select word at click position
+                    let boundaries = self.state.layout_cache.boundaries();
+                    let text = self.state.document.text();
+                    let scroll_x = self.state.scroll_x.get();
+                    let padding_x = 8.0; // Match layout padding
+                    let x = pe.local_pos.0 - padding_x + scroll_x;
+
+                    // Hit-test to get byte position, then find word
+                    let hit_pos = crate::core::editing::hit_test_x_y(boundaries, x, 0.0);
+                    let word = find_word_at(boundaries, text, hit_pos);
+
+                    // Set selection to cover the word
+                    self.state.selection.anchor = word.start;
+                    self.state.selection.head = word.end;
+                    self.state.cursor.pos = word.end;
+
+                    self.reset_caret_blink(cx);
+                    true
+                }
                 _ => false,
             },
             // RFC-HAL-107: Key handling via substrate (no char-based helpers)
@@ -581,7 +605,22 @@ impl Widget for TextField {
                 let boundaries = self.state.layout_cache.boundaries();
                 let handled = match key_code {
                     KeyCode::Left => {
-                        if modifiers.shift {
+                        let text = self.state.document.text();
+                        if modifiers.ctrl && modifiers.shift {
+                            move_word_left_select(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                                text,
+                            );
+                        } else if modifiers.ctrl {
+                            move_word_left(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                                text,
+                            );
+                        } else if modifiers.shift {
                             move_left_select(
                                 &mut self.state.cursor,
                                 &mut self.state.selection,
@@ -597,7 +636,22 @@ impl Widget for TextField {
                         true
                     }
                     KeyCode::Right => {
-                        if modifiers.shift {
+                        let text = self.state.document.text();
+                        if modifiers.ctrl && modifiers.shift {
+                            move_word_right_select(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                                text,
+                            );
+                        } else if modifiers.ctrl {
+                            move_word_right(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                                text,
+                            );
+                        } else if modifiers.shift {
                             move_right_select(
                                 &mut self.state.cursor,
                                 &mut self.state.selection,
