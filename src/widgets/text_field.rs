@@ -7,6 +7,7 @@ use crate::core::editing::{
     move_left_select, move_right_collapse, move_right_select, move_word_left,
     move_word_left_select, move_word_right, move_word_right_select,
 };
+use crate::core::editing_history::{EditKind, EditSnapshot, UndoHistory};
 use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
@@ -70,7 +71,7 @@ impl Default for TextFieldDragMode {
 // ============================================================================
 
 /// Unified editing state for TextField widget.
-/// Contains only editing substrate state (document, cursor, selection, cache, scroll, drag).
+/// Contains only editing substrate state (document, cursor, selection, cache, scroll, drag, undo).
 pub struct TextFieldState {
     pub document: TextDocument,
     pub cursor: TextCursor,
@@ -78,6 +79,8 @@ pub struct TextFieldState {
     pub layout_cache: TextLayoutCache,
     pub scroll_x: Cell<f32>,
     pub drag_mode: TextFieldDragMode,
+    /// RFC-HAL-055: Undo/redo history
+    pub undo_history: UndoHistory,
 }
 
 impl TextFieldState {
@@ -89,6 +92,7 @@ impl TextFieldState {
             layout_cache: TextLayoutCache::default(),
             scroll_x: Cell::new(0.0),
             drag_mode: TextFieldDragMode::None,
+            undo_history: UndoHistory::new(),
         }
     }
 }
@@ -186,6 +190,73 @@ impl TextField {
     fn reset_caret_blink(&self, cx: &EventContext) {
         self.caret_visible.set(true);
         self.last_blink_ms.set(cx.frame_time_ms());
+    }
+
+    // =========================================================================
+    // RFC-HAL-055: Undo/Redo helpers
+    // =========================================================================
+
+    /// Capture current state as an EditSnapshot for undo/redo.
+    fn capture_snapshot(&self) -> EditSnapshot {
+        EditSnapshot::capture(
+            self.state.document.text(),
+            &self.state.cursor,
+            &self.state.selection,
+        )
+    }
+
+    /// Record an edit in undo history.
+    ///
+    /// Call this AFTER the mutation is complete, passing the before snapshot.
+    fn record_edit(&mut self, before: EditSnapshot, kind: EditKind, timestamp_ms: u64) {
+        let after = self.capture_snapshot();
+        self.state
+            .undo_history
+            .record(before, after, kind, timestamp_ms);
+    }
+
+    /// Perform undo operation.
+    ///
+    /// Returns true if undo was performed, false if nothing to undo.
+    fn perform_undo(&mut self, cx: &mut EventContext) -> bool {
+        if let Some(snapshot) = self.state.undo_history.undo() {
+            // Clone to avoid borrow issues
+            let snapshot = snapshot.clone();
+            snapshot.restore(
+                self.state.document.content_mut(),
+                &mut self.state.cursor,
+                &mut self.state.selection,
+            );
+            self.state.document.mark_modified();
+            self.layout_dirty.set(true);
+            cx.invalidate_layout();
+            self.reset_caret_blink(cx);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Perform redo operation.
+    ///
+    /// Returns true if redo was performed, false if nothing to redo.
+    fn perform_redo(&mut self, cx: &mut EventContext) -> bool {
+        if let Some(snapshot) = self.state.undo_history.redo() {
+            // Clone to avoid borrow issues
+            let snapshot = snapshot.clone();
+            snapshot.restore(
+                self.state.document.content_mut(),
+                &mut self.state.cursor,
+                &mut self.state.selection,
+            );
+            self.state.document.mark_modified();
+            self.layout_dirty.set(true);
+            cx.invalidate_layout();
+            self.reset_caret_blink(cx);
+            true
+        } else {
+            false
+        }
     }
 
     // =========================================================================
@@ -751,6 +822,15 @@ impl Widget for TextField {
                         cursor_moved = true;
                     }
                     KeyCode::Backspace => {
+                        // RFC-HAL-055: Determine edit kind based on selection
+                        let edit_kind = if self.state.selection.anchor != self.state.selection.head
+                        {
+                            EditKind::SelectionDelete
+                        } else {
+                            EditKind::Backspace
+                        };
+                        let before = self.capture_snapshot();
+                        let timestamp = cx.frame_time_ms();
                         apply_edit_op(
                             self.state.document.content_mut(),
                             &mut self.state.selection,
@@ -758,12 +838,22 @@ impl Widget for TextField {
                             boundaries,
                             TextEditOp::Backspace,
                         );
+                        self.record_edit(before, edit_kind, timestamp);
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
                         cx.invalidate_layout();
                         cursor_moved = true;
                     }
                     KeyCode::Delete => {
+                        // RFC-HAL-055: Determine edit kind based on selection
+                        let edit_kind = if self.state.selection.anchor != self.state.selection.head
+                        {
+                            EditKind::SelectionDelete
+                        } else {
+                            EditKind::Delete
+                        };
+                        let before = self.capture_snapshot();
+                        let timestamp = cx.frame_time_ms();
                         apply_edit_op(
                             self.state.document.content_mut(),
                             &mut self.state.selection,
@@ -771,6 +861,7 @@ impl Widget for TextField {
                             boundaries,
                             TextEditOp::Delete,
                         );
+                        self.record_edit(before, edit_kind, timestamp);
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
                         cx.invalidate_layout();
@@ -802,6 +893,44 @@ impl Widget for TextField {
                     return true;
                 }
 
+                // RFC-HAL-055: Undo - Cmd/Ctrl + Z (without Shift)
+                if shortcut_mod
+                    && !text_event.modifiers.shift
+                    && (text_event.text == "z" || text_event.text == "Z")
+                {
+                    self.perform_undo(cx);
+                    return true;
+                }
+
+                // RFC-HAL-055: Redo - Shift+Cmd+Z (macOS) or Ctrl+Y / Ctrl+Shift+Z (Windows/Linux)
+                #[cfg(target_os = "macos")]
+                {
+                    if text_event.modifiers.meta
+                        && text_event.modifiers.shift
+                        && (text_event.text == "z" || text_event.text == "Z")
+                    {
+                        self.perform_redo(cx);
+                        return true;
+                    }
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    // Ctrl+Y or Ctrl+Shift+Z
+                    if text_event.modifiers.ctrl
+                        && (text_event.text == "y" || text_event.text == "Y")
+                    {
+                        self.perform_redo(cx);
+                        return true;
+                    }
+                    if text_event.modifiers.ctrl
+                        && text_event.modifiers.shift
+                        && (text_event.text == "z" || text_event.text == "Z")
+                    {
+                        self.perform_redo(cx);
+                        return true;
+                    }
+                }
+
                 // RFC-HAL-056: Copy - Cmd/Ctrl + C
                 if shortcut_mod && (text_event.text == "c" || text_event.text == "C") {
                     // Only copy if there's a selection
@@ -830,6 +959,9 @@ impl Widget for TextField {
                     if let Some(selected_text) = text.get(sel_start..sel_end) {
                         cx.clipboard_set_text(selected_text);
                     }
+                    // RFC-HAL-055: Record before snapshot
+                    let before = self.capture_snapshot();
+                    let timestamp = cx.frame_time_ms();
                     // Delete selection via substrate
                     let boundaries = self.state.layout_cache.boundaries();
                     apply_edit_op(
@@ -839,6 +971,8 @@ impl Widget for TextField {
                         boundaries,
                         TextEditOp::Delete,
                     );
+                    // RFC-HAL-055: Record cut (atomic, never merges)
+                    self.record_edit(before, EditKind::Cut, timestamp);
                     self.state.document.mark_modified();
                     self.layout_dirty.set(true);
                     cx.invalidate_layout();
@@ -856,6 +990,9 @@ impl Widget for TextField {
                         clipboard_text = clipboard_text.replace('\n', " ");
 
                         if !clipboard_text.is_empty() {
+                            // RFC-HAL-055: Record before snapshot
+                            let before = self.capture_snapshot();
+                            let timestamp = cx.frame_time_ms();
                             let boundaries = self.state.layout_cache.boundaries();
                             // Delete selection first if any, then insert
                             apply_insert_op(
@@ -865,6 +1002,8 @@ impl Widget for TextField {
                                 boundaries,
                                 &clipboard_text,
                             );
+                            // RFC-HAL-055: Record paste (atomic, never merges)
+                            self.record_edit(before, EditKind::Paste, timestamp);
                             self.state.document.mark_modified();
                             self.reset_caret_blink(cx);
                             self.layout_dirty.set(true);
@@ -879,6 +1018,15 @@ impl Widget for TextField {
                     return false;
                 }
 
+                // RFC-HAL-055: Determine edit kind - typing over selection is atomic
+                let edit_kind = if self.state.selection.anchor != self.state.selection.head {
+                    EditKind::SelectionDelete
+                } else {
+                    EditKind::Insert
+                };
+                let before = self.capture_snapshot();
+                let timestamp = cx.frame_time_ms();
+
                 let boundaries = self.state.layout_cache.boundaries();
                 apply_insert_op(
                     self.state.document.content_mut(),
@@ -887,6 +1035,8 @@ impl Widget for TextField {
                     boundaries,
                     &text_event.text,
                 );
+                // RFC-HAL-055: Record insert (may merge with previous inserts)
+                self.record_edit(before, edit_kind, timestamp);
                 self.state.document.mark_modified();
                 self.reset_caret_blink(cx);
                 // RFC-HAL-107: Mark layout dirty so cache rebuilds with fresh boundaries

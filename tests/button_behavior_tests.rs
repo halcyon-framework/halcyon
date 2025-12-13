@@ -83,9 +83,9 @@ fn setup_button_test(click_count: Rc<RefCell<u32>>) -> (Button, WidgetTree) {
 
 fn get_event_context(tree: &mut WidgetTree, root: NodeId) -> EventContext<'_> {
     let tree_id = tree.node(root).unwrap().id;
-    // Create EventContext with valid TreeWidgetId, null tree pointer, and 0 frame time
-    // (We don't actually use the tree pointer or frame time in these tests)
-    EventContext::new(tree_id, std::ptr::null_mut(), 0)
+    // Create EventContext with valid TreeWidgetId, null tree pointer, 0 frame time, null clipboard
+    // (We don't actually use the tree pointer, frame time, or clipboard in these tests)
+    EventContext::new(tree_id, std::ptr::null_mut(), 0, std::ptr::null_mut())
 }
 
 // ============================================================================

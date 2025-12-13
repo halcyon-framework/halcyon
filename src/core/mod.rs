@@ -1,6 +1,7 @@
 pub mod action_palette_modal;
 pub mod app;
 pub mod editing;
+pub mod editing_history;
 pub mod event;
 pub mod event_router;
 pub mod glyph_quad;
