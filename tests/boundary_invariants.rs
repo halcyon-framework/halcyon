@@ -7,8 +7,8 @@
 // UTF-8 multi-byte tests construct explicit boundaries.
 
 use halcyon::core::editing::{
-    apply_edit_op, apply_insert_op, move_left_collapse, move_right_collapse, ClusterBoundary,
-    Selection, TextCursor, TextEditOp,
+    ClusterBoundary, Selection, TextCursor, TextEditOp, apply_edit_op, apply_insert_op,
+    move_left_collapse, move_right_collapse,
 };
 
 // ============================================================================
@@ -143,7 +143,11 @@ fn empty_text_has_sentinel_boundary_rfc_107_2_2() {
     let text = "";
     let boundaries = make_ascii_boundaries(text);
 
-    assert_eq!(boundaries.len(), 1, "Empty text must have exactly 1 boundary (sentinel)");
+    assert_eq!(
+        boundaries.len(),
+        1,
+        "Empty text must have exactly 1 boundary (sentinel)"
+    );
     assert_eq!(
         boundaries[0].byte_start, 0,
         "Empty text sentinel must be at position 0"
@@ -227,7 +231,13 @@ fn boundaries_reflect_new_text_after_insert_rfc_107_2_5() {
     let mut cursor = TextCursor::at(1);
     let mut selection = Selection::at(1);
 
-    apply_insert_op(&mut text, &mut selection, &mut cursor, &old_boundaries, "XY");
+    apply_insert_op(
+        &mut text,
+        &mut selection,
+        &mut cursor,
+        &old_boundaries,
+        "XY",
+    );
 
     // Rebuild boundaries for new text
     let new_boundaries = make_ascii_boundaries(&text);
@@ -286,7 +296,13 @@ fn old_boundaries_not_reused_after_edit_rfc_107_2_5() {
     let mut cursor = TextCursor::at(3);
     let mut selection = Selection::at(3);
 
-    apply_insert_op(&mut text, &mut selection, &mut cursor, &old_boundaries, "DEF");
+    apply_insert_op(
+        &mut text,
+        &mut selection,
+        &mut cursor,
+        &old_boundaries,
+        "DEF",
+    );
 
     // Old boundaries still have old length (stale)
     assert_eq!(old_len, 4, "Old boundaries had 4 entries");
@@ -368,7 +384,9 @@ fn anchor_valid_after_insert_rfc_107_2_6() {
 
     // Rebuild and verify anchor is at valid boundary
     let new_boundaries = make_ascii_boundaries(&text);
-    let anchor_is_boundary = new_boundaries.iter().any(|b| b.byte_start == selection.anchor);
+    let anchor_is_boundary = new_boundaries
+        .iter()
+        .any(|b| b.byte_start == selection.anchor);
     assert!(
         anchor_is_boundary,
         "anchor {} must be valid boundary after insert",
@@ -432,7 +450,10 @@ fn anchor_stable_when_no_selection_replaced_on_insert_rfc_107_2_7() {
     let mut cursor = TextCursor::at(2);
     let mut selection = Selection::at(2); // Collapsed selection
 
-    assert_eq!(selection.anchor, selection.head, "Selection must be collapsed");
+    assert_eq!(
+        selection.anchor, selection.head,
+        "Selection must be collapsed"
+    );
 
     apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, "X");
 
@@ -445,7 +466,10 @@ fn anchor_stable_when_no_selection_replaced_on_insert_rfc_107_2_7() {
         selection.head, cursor.pos,
         "Head moves to cursor after insert"
     );
-    assert_eq!(selection.anchor, selection.head, "Selection remains collapsed");
+    assert_eq!(
+        selection.anchor, selection.head,
+        "Selection remains collapsed"
+    );
 }
 
 #[test]

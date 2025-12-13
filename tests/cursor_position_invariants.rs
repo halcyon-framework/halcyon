@@ -7,7 +7,7 @@
 // UTF-8 multi-byte tests use explicit boundary construction.
 
 use halcyon::core::editing::{
-    apply_edit_op, apply_insert_op, ClusterBoundary, Selection, TextCursor, TextEditOp,
+    ClusterBoundary, Selection, TextCursor, TextEditOp, apply_edit_op, apply_insert_op,
 };
 
 // ============================================================================
@@ -228,7 +228,10 @@ fn backspace_at_start_is_noop_rfc_107_1_5() {
     );
 
     // Assert: text unchanged
-    assert_eq!(text, original_text, "Backspace at start must not modify text");
+    assert_eq!(
+        text, original_text,
+        "Backspace at start must not modify text"
+    );
 
     // Assert: cursor unchanged
     assert_eq!(cursor.pos, 0, "Backspace at start must not move cursor");
@@ -279,7 +282,13 @@ fn cursor_advances_by_inserted_length_rfc_107_1_6() {
     let insert_str = "XYZ";
     let insert_len = insert_str.len();
 
-    apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, insert_str);
+    apply_insert_op(
+        &mut text,
+        &mut selection,
+        &mut cursor,
+        &boundaries,
+        insert_str,
+    );
 
     // Assert: cursor advanced by exactly insert_len
     assert_eq!(
@@ -306,7 +315,13 @@ fn cursor_advances_by_multibyte_insert_length_rfc_107_1_6() {
     let insert_len = insert_str.len();
     assert_eq!(insert_len, 6);
 
-    apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, insert_str);
+    apply_insert_op(
+        &mut text,
+        &mut selection,
+        &mut cursor,
+        &boundaries,
+        insert_str,
+    );
 
     // Assert: cursor advanced by byte length, not char count
     assert_eq!(
@@ -463,7 +478,10 @@ fn cursor_at_valid_boundary_after_insert_rfc_107_1_9() {
         cursor_is_valid_boundary,
         "cursor.pos {} must be a valid boundary after insert. Boundaries: {:?}",
         cursor.pos,
-        new_boundaries.iter().map(|b| b.byte_start).collect::<Vec<_>>()
+        new_boundaries
+            .iter()
+            .map(|b| b.byte_start)
+            .collect::<Vec<_>>()
     );
 }
 
@@ -494,6 +512,9 @@ fn cursor_at_valid_boundary_after_delete_rfc_107_1_9() {
         cursor_is_valid_boundary,
         "cursor.pos {} must be a valid boundary after delete. Boundaries: {:?}",
         cursor.pos,
-        new_boundaries.iter().map(|b| b.byte_start).collect::<Vec<_>>()
+        new_boundaries
+            .iter()
+            .map(|b| b.byte_start)
+            .collect::<Vec<_>>()
     );
 }
