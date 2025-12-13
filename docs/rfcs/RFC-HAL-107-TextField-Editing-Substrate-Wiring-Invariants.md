@@ -354,7 +354,75 @@ If *any* of these break, the editor is broken, even if it “looks okay”.
 
 ---
 
-## 6. Selection Invariants
+## 6. Mouse Hit-Testing & Caret Placement Invariants
+
+### 6.1 Coordinate → Boundary Mapping
+
+1. Mouse click resolves to **exactly one ClusterBoundary**
+2. The resolved boundary **must exist** in the active boundary list
+3. Caret position after click equals `boundary.byte_start`
+4. Caret **never** lands between boundaries
+5. Caret **never** lands inside a UTF-8 codepoint
+
+### 6.2 Horizontal Resolution (X axis)
+
+1. Click X position maps to the **nearest boundary by x_logical**
+2. If click X is left of first boundary on line → caret = line start
+3. If click X is right of last boundary on line → caret = line end
+4. No midpoint heuristics unless explicitly defined (nearest wins)
+
+### 6.3 Vertical Resolution (Y axis)
+
+1. Click Y position resolves to **exactly one visual line**
+2. Resolved line is the one whose vertical span contains Y
+3. If Y is above first line → first line
+4. If Y is below last line → last line
+5. Caret placement never skips lines
+
+### 6.4 Combined X/Y Resolution
+
+1. Line is resolved **before** horizontal boundary selection
+2. Horizontal boundary search is restricted to resolved line only
+3. Cross-line boundary selection is forbidden
+
+### 6.5 Newline Semantics
+
+1. Clicking **after end of line** places caret at line end boundary (before `\n`), not on previous/next line
+2. Clicking on visual area representing newline glyph (if any) resolves to newline boundary
+3. Newline is treated as an ordinary boundary for hit-testing
+
+### 6.6 Empty / Short Line Handling
+
+1. Clicking on empty line places caret at line start
+2. Clicking past end of short line clamps to last boundary
+3. Clicking on a line shorter than preferred column does **not** reuse preferred_x
+
+### 6.7 Selection Reset Rules
+
+1. Plain click (no modifiers): collapses selection, anchor == head == caret
+2. Shift-click: anchor preserved, head set to clicked caret position
+3. Mouse click clears `preferred_x`
+
+### 6.8 Stability & Determinism
+
+1. Same click input must always resolve to same caret position
+2. Resolution is deterministic given same boundaries
+3. No dependence on previous cursor position
+
+### 6.9 UTF-8 Safety
+
+1. Mouse placement never lands inside multi-byte UTF-8 sequence
+2. All resolved caret positions satisfy `is_char_boundary`
+
+### 6.10 Boundary Authority
+
+1. Mouse hit-testing **must not compute new positions**
+2. Only existing `ClusterBoundary` entries may be used
+3. Rendering geometry does not override boundary authority
+
+---
+
+## 7. Selection Invariants
 
 1. A selection is defined by two positions:
 
@@ -379,7 +447,7 @@ If *any* of these break, the editor is broken, even if it “looks okay”.
 
 ---
 
-## 7. Text Insertion Invariants
+## 8. Text Insertion Invariants
 
 1. Inserting text:
 
@@ -407,7 +475,7 @@ If *any* of these break, the editor is broken, even if it “looks okay”.
 
 ---
 
-## 8. Deletion Invariants
+## 9. Deletion Invariants
 
 1. Backspace deletes:
 
@@ -432,7 +500,7 @@ If *any* of these break, the editor is broken, even if it “looks okay”.
 
 ---
 
-## 9. Layout Invariants (Critical for Your Bug)
+## 10. Layout Invariants
 
 1. Layout output preserves **document order**.
 2. Runs are produced in **strictly increasing byte ranges**.
@@ -447,7 +515,7 @@ If *any* of these break, the editor is broken, even if it “looks okay”.
 
 ---
 
-## 10. Cursor ↔ Layout Contract
+## 11. Cursor ↔ Layout Contract
 
 1. Cursor logic depends on boundaries, not rendering.
 2. Layout must produce boundaries consistent with text.
@@ -457,7 +525,7 @@ If *any* of these break, the editor is broken, even if it “looks okay”.
 
 ---
 
-## 11. “Nothing Weird Happens” Invariants
+## 12. "Nothing Weird Happens" Invariants
 
 These sound dumb. They are not.
 
@@ -481,14 +549,14 @@ Below is a **fully expanded, unambiguous version** of the “Nothing Weird Happe
 
 ---
 
-# 11. “Nothing Weird Happens” — **Expanded Operational Invariants**
+# 12. "Nothing Weird Happens" — **Expanded Operational Invariants**
 
 These are **user-visible guarantees** that must fall directly out of engine behavior.
 Each one must be testable *without rendering*, purely via text + cursor state.
 
 ---
 
-## 11.1 Enter Key — Core Semantics
+## 12.1 Enter Key — Core Semantics
 
 1. **Pressing Enter inserts exactly one `\n` character**
 
@@ -514,7 +582,7 @@ Each one must be testable *without rendering*, purely via text + cursor state.
 
 ---
 
-## 11.2 Cursor State After Enter
+## 12.2 Cursor State After Enter
 
 4. **After pressing Enter, the cursor position is**:
 
@@ -535,7 +603,7 @@ Each one must be testable *without rendering*, purely via text + cursor state.
 
 ---
 
-## 11.3 Enter at Specific Positions
+## 12.3 Enter at Specific Positions
 
 7. **Pressing Enter at column 0 (start of a line)**:
 
@@ -587,7 +655,7 @@ Each one must be testable *without rendering*, purely via text + cursor state.
 
 ---
 
-## 11.4 Enter with Existing Newlines
+## 12.4 Enter with Existing Newlines
 
 11. **Pressing Enter on any line works identically**
 
@@ -607,7 +675,7 @@ Each one must be testable *without rendering*, purely via text + cursor state.
 
 ---
 
-## 11.5 Things That Must NEVER Happen on Enter
+## 12.5 Things That Must NEVER Happen on Enter
 
 14. **Pressing Enter never moves unrelated text**
 
@@ -636,7 +704,7 @@ Each one must be testable *without rendering*, purely via text + cursor state.
 
 ---
 
-## 11.6 Cursor Stability / “No Teleportation”
+## 12.6 Cursor Stability / "No Teleportation"
 
 19. **The cursor never teleports**
 
@@ -651,7 +719,7 @@ Each one must be testable *without rendering*, purely via text + cursor state.
 
 ---
 
-## 11.7 Visual Consistency (Derived, Not Primary)
+## 12.7 Visual Consistency (Derived, Not Primary)
 
 22. **Visual order must reflect document order**
 
@@ -663,7 +731,7 @@ Each one must be testable *without rendering*, purely via text + cursor state.
 
 ---
 
-## 11.8 Absolute Rule
+## 12.8 Absolute Rule
 
 25. **If something looks impossible or confusing, the engine is wrong — not the user**
 
