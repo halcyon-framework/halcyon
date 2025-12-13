@@ -817,6 +817,35 @@ impl Widget for TextField {
                     return true;
                 }
 
+                // RFC-HAL-056: Cut - Cmd/Ctrl + X
+                if shortcut_mod && (text_event.text == "x" || text_event.text == "X") {
+                    // No selection → do nothing
+                    if self.state.selection.anchor == self.state.selection.head {
+                        return true;
+                    }
+                    // Copy selected text to clipboard
+                    let sel_start = self.state.selection.anchor.min(self.state.selection.head);
+                    let sel_end = self.state.selection.anchor.max(self.state.selection.head);
+                    let text = self.state.document.text();
+                    if let Some(selected_text) = text.get(sel_start..sel_end) {
+                        cx.clipboard_set_text(selected_text);
+                    }
+                    // Delete selection via substrate
+                    let boundaries = self.state.layout_cache.boundaries();
+                    apply_edit_op(
+                        self.state.document.content_mut(),
+                        &mut self.state.selection,
+                        &mut self.state.cursor,
+                        boundaries,
+                        TextEditOp::Delete,
+                    );
+                    self.state.document.mark_modified();
+                    self.layout_dirty.set(true);
+                    cx.invalidate_layout();
+                    self.reset_caret_blink(cx);
+                    return true;
+                }
+
                 // RFC-HAL-056: Paste - Cmd/Ctrl + V
                 if shortcut_mod && (text_event.text == "v" || text_event.text == "V") {
                     if let Some(mut clipboard_text) = cx.clipboard_get_text() {
