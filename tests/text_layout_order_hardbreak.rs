@@ -91,7 +91,10 @@ fn test_layout_order_simple_multiline() {
     cache.rebuild(text, 1, 300.0, &mut text_engine);
 
     let ranges = collect_run_ranges(&cache);
-    println!("[test_layout_order_simple_multiline] text={:?}, ranges={:?}", text, ranges);
+    println!(
+        "[test_layout_order_simple_multiline] text={:?}, ranges={:?}",
+        text, ranges
+    );
 
     // Assert ranges are in order
     assert_monotonic_ranges(&ranges, text, "A\\nB\\nC");
@@ -111,7 +114,10 @@ fn test_layout_order_textarea_sample() {
     cache.rebuild(text, 1, 300.0, &mut text_engine);
 
     let ranges = collect_run_ranges(&cache);
-    println!("[test_layout_order_textarea_sample] text={:?}, ranges={:?}", text, ranges);
+    println!(
+        "[test_layout_order_textarea_sample] text={:?}, ranges={:?}",
+        text, ranges
+    );
 
     // Assert ranges are in order
     assert_monotonic_ranges(&ranges, text, "Welcome to TextArea! sample");
@@ -131,7 +137,10 @@ fn test_layout_order_leading_newline() {
     cache.rebuild(text, 1, 300.0, &mut text_engine);
 
     let ranges = collect_run_ranges(&cache);
-    println!("[test_layout_order_leading_newline] text={:?}, ranges={:?}", text, ranges);
+    println!(
+        "[test_layout_order_leading_newline] text={:?}, ranges={:?}",
+        text, ranges
+    );
 
     // Assert ranges are in order
     assert_monotonic_ranges(&ranges, text, "Leading newline");
@@ -160,7 +169,10 @@ fn test_layout_order_empty_line() {
     cache.rebuild(text, 1, 300.0, &mut text_engine);
 
     let ranges = collect_run_ranges(&cache);
-    println!("[test_layout_order_empty_line] text={:?}, ranges={:?}", text, ranges);
+    println!(
+        "[test_layout_order_empty_line] text={:?}, ranges={:?}",
+        text, ranges
+    );
 
     // Assert ranges are in order
     assert_monotonic_ranges(&ranges, text, "Empty line");
@@ -180,7 +192,11 @@ fn test_layout_order_long_text_with_newlines() {
     cache.rebuild(text, 1, 300.0, &mut text_engine);
 
     let ranges = collect_run_ranges(&cache);
-    println!("[test_layout_order_long_text] text len={}, ranges={:?}", text.len(), ranges);
+    println!(
+        "[test_layout_order_long_text] text len={}, ranges={:?}",
+        text.len(),
+        ranges
+    );
 
     // Assert ranges are in order
     assert_monotonic_ranges(&ranges, text, "Long text");
@@ -208,7 +224,10 @@ fn test_layout_order_single_line() {
     cache.rebuild(text, 1, 300.0, &mut text_engine);
 
     let ranges = collect_run_ranges(&cache);
-    println!("[test_layout_order_single_line] text={:?}, ranges={:?}", text, ranges);
+    println!(
+        "[test_layout_order_single_line] text={:?}, ranges={:?}",
+        text, ranges
+    );
 
     // Assert ranges are in order
     assert_monotonic_ranges(&ranges, text, "Single line");

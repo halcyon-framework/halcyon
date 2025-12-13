@@ -9,7 +9,7 @@
 // 3. Rebuild layout from new text
 // 4. Verify ordering
 
-use halcyon::core::editing::{apply_insert_op, ClusterBoundary, Selection, TextCursor};
+use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor, apply_insert_op};
 use halcyon::core::scene::Color;
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::widgets::text_layout_cache::TextLayoutCache;
@@ -86,7 +86,10 @@ fn test_enter_middle_of_first_line_layout_order() {
     println!(
         "[test_enter_middle] BEFORE: text={:?}, boundaries={:?}",
         text,
-        boundaries_before.iter().map(|b| b.byte_start).collect::<Vec<_>>()
+        boundaries_before
+            .iter()
+            .map(|b| b.byte_start)
+            .collect::<Vec<_>>()
     );
 
     // Simulate Enter at position 7 (after "Welcome")
@@ -95,9 +98,18 @@ fn test_enter_middle_of_first_line_layout_order() {
     let mut selection = Selection::at(cursor_pos);
 
     // This is EXACTLY what TextArea does: use OLD boundaries with insert
-    apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries_before, "\n");
+    apply_insert_op(
+        &mut text,
+        &mut selection,
+        &mut cursor,
+        &boundaries_before,
+        "\n",
+    );
 
-    println!("[test_enter_middle] AFTER INSERT: text={:?}, cursor={}", text, cursor.pos);
+    println!(
+        "[test_enter_middle] AFTER INSERT: text={:?}, cursor={}",
+        text, cursor.pos
+    );
 
     // Now rebuild layout from NEW text
     cache.rebuild(&text, 2, 300.0, &mut text_engine);
@@ -126,7 +138,13 @@ fn test_enter_at_start_layout_order() {
     let mut cursor = TextCursor::at(0);
     let mut selection = Selection::at(0);
 
-    apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries_before, "\n");
+    apply_insert_op(
+        &mut text,
+        &mut selection,
+        &mut cursor,
+        &boundaries_before,
+        "\n",
+    );
 
     println!("[test_enter_at_start] AFTER INSERT: text={:?}", text);
 
@@ -155,7 +173,13 @@ fn test_enter_at_end_layout_order() {
     let mut cursor = TextCursor::at(cursor_pos);
     let mut selection = Selection::at(cursor_pos);
 
-    apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries_before, "\n");
+    apply_insert_op(
+        &mut text,
+        &mut selection,
+        &mut cursor,
+        &boundaries_before,
+        "\n",
+    );
 
     println!("[test_enter_at_end] AFTER INSERT: text={:?}", text);
 
@@ -184,7 +208,13 @@ fn test_enter_creates_empty_line_layout_order() {
     let mut cursor = TextCursor::at(cursor_pos);
     let mut selection = Selection::at(cursor_pos);
 
-    apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries_before, "\n");
+    apply_insert_op(
+        &mut text,
+        &mut selection,
+        &mut cursor,
+        &boundaries_before,
+        "\n",
+    );
 
     println!("[test_empty_line] AFTER INSERT: text={:?}", text);
 
@@ -258,7 +288,13 @@ fn test_textarea_exact_scenario() {
     let mut cursor = TextCursor::at(7);
     let mut selection = Selection::at(7);
 
-    apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries_before, "\n");
+    apply_insert_op(
+        &mut text,
+        &mut selection,
+        &mut cursor,
+        &boundaries_before,
+        "\n",
+    );
 
     println!("[test_textarea_exact] After Enter: {:?}", text);
 
@@ -266,7 +302,10 @@ fn test_textarea_exact_scenario() {
     cache.rebuild(&text, 2, 300.0, &mut text_engine);
 
     let ranges_after = collect_run_ranges(&cache);
-    println!("[test_textarea_exact] After rebuild ranges: {:?}", ranges_after);
+    println!(
+        "[test_textarea_exact] After rebuild ranges: {:?}",
+        ranges_after
+    );
 
     // THE CRITICAL CHECK
     assert_monotonic_ranges(&ranges_after, &text, "After Enter in TextArea scenario");

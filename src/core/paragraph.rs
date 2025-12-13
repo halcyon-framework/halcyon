@@ -827,16 +827,14 @@ impl ParagraphLayoutEngine {
                     last_break_opportunity = None;
 
                     // Recursively process remaining content (may contain more newlines)
+                    // IMPORTANT: Hard breaks are definitive line boundaries. Extend with ALL
+                    // remaining lines in order; don't try to merge first line back into
+                    // current_line_runs (which would push it at the wrong position).
                     if let Some(after) = after_break {
                         let remaining_runs = vec![after];
-                        let mut remaining_lines =
+                        let remaining_lines =
                             Self::break_and_assemble(text, remaining_runs, params);
-                        if let Some(first) = remaining_lines.first_mut() {
-                            // First line of remaining becomes current line
-                            current_line_runs.extend(first.runs.drain(..));
-                            current_line_width = current_line_runs.iter().map(|r| r.width).sum();
-                        }
-                        lines.extend(remaining_lines.into_iter().skip(1));
+                        lines.extend(remaining_lines);
                     }
                 }
             }
