@@ -555,11 +555,6 @@ impl Widget for TextField {
                         let x_logical = pe.local_pos.0 - PADDING_X + scroll_x;
                         let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
 
-                        eprintln!(
-                            "Down: local_x={:.1}, x_logical={:.1}, hit_pos={}",
-                            pe.local_pos.0, x_logical, hit_pos
-                        );
-
                         // Collapse selection to click position
                         self.state.cursor.pos = hit_pos;
                         self.state.selection.anchor = hit_pos;
@@ -579,11 +574,6 @@ impl Widget for TextField {
                             let x_logical = pe.local_pos.0 - PADDING_X + scroll_x;
                             let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
 
-                            eprintln!(
-                                "Move: local_x={:.1}, x_logical={:.1}, hit_pos={}, anchor={}",
-                                pe.local_pos.0, x_logical, hit_pos, anchor
-                            );
-
                             // Update selection: anchor stays, head follows mouse
                             self.state.selection.anchor = anchor;
                             self.state.selection.head = hit_pos;
@@ -599,10 +589,6 @@ impl Widget for TextField {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
-                        eprintln!(
-                            "Up: selection anchor={}, head={}",
-                            self.state.selection.anchor, self.state.selection.head
-                        );
                         // End drag mode and release capture
                         self.state.drag_mode = TextFieldDragMode::None;
                         cx.release_pointer();
@@ -620,11 +606,6 @@ impl Widget for TextField {
                         let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
                         let word = find_word_at(boundaries, text, hit_pos);
 
-                        eprintln!(
-                            "DoubleClick: hit_pos={}, word={}..{}",
-                            hit_pos, word.start, word.end
-                        );
-
                         // Set selection to cover the word
                         self.state.selection.anchor = word.start;
                         self.state.selection.head = word.end;
@@ -636,6 +617,8 @@ impl Widget for TextField {
                         self.reset_caret_blink(cx);
                         true
                     }
+                    // TODO: Triple-click select-all requires PointerEventKind::TripleClick
+                    // or manual click-count tracking with timing. Defer to core event plumbing.
                     _ => false,
                 }
             }
@@ -792,6 +775,26 @@ impl Widget for TextField {
             }
             // RFC-HAL-107: Text input via substrate
             Event::Text(text_event) if self.focused => {
+                // Select All: Cmd+A (macOS) or Ctrl+A (Windows/Linux)
+                #[cfg(target_os = "macos")]
+                let select_all_mod = text_event.modifiers.meta;
+                #[cfg(not(target_os = "macos"))]
+                let select_all_mod = text_event.modifiers.ctrl;
+
+                if select_all_mod && (text_event.text == "a" || text_event.text == "A") {
+                    let text_len = self.state.document.len();
+                    self.state.selection.anchor = 0;
+                    self.state.selection.head = text_len;
+                    self.state.cursor.pos = text_len;
+                    self.reset_caret_blink(cx);
+                    return true;
+                }
+
+                // Skip text insertion for modifier combos that aren't select-all
+                if text_event.modifiers.ctrl || text_event.modifiers.meta {
+                    return false;
+                }
+
                 let boundaries = self.state.layout_cache.boundaries();
                 apply_insert_op(
                     self.state.document.content_mut(),
