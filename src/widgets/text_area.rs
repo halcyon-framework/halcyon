@@ -11,9 +11,7 @@
 
 use crate::core::editing::{
     Selection, TextCursor, TextEditOp, WordBoundary, apply_edit_op, apply_insert_op, find_word_at,
-    hit_test, move_down, move_down_select, move_end, move_end_select, move_home, move_home_select,
-    move_left_collapse, move_left_select, move_right_collapse, move_right_select, move_up,
-    move_up_select, move_word_left, move_word_left_select, move_word_right, move_word_right_select,
+    hit_test,
 };
 use crate::core::editing_history::{EditKind, EditSnapshot, UndoHistory};
 use crate::core::event::{
@@ -293,32 +291,8 @@ impl TextArea {
 
     /// Ensure caret is visible within viewport (vertical scrolling)
     fn ensure_caret_visible(&self) {
-        let (caret_line, _caret_x) = self.caret_position(self.state.cursor.pos);
-        let line_y = self.state.layout_cache.line_y(caret_line);
-        let line_height = self.state.layout_cache.line_height();
-
-        let viewport = self.text_viewport();
-        let scroll_y = self.state.scroll.borrow().visual_offset().1;
-
-        let caret_top = line_y;
-        let caret_bottom = line_y + line_height;
-
-        // Check if caret is above visible area
-        if caret_top < scroll_y + Self::CARET_MARGIN {
-            let new_y = (caret_top - Self::CARET_MARGIN).max(0.0);
-            self.state
-                .scroll
-                .borrow_mut()
-                .set_target_offset((0.0, new_y));
-        }
-        // Check if caret is below visible area
-        else if caret_bottom > scroll_y + viewport.height - Self::CARET_MARGIN {
-            let new_y = caret_bottom - viewport.height + Self::CARET_MARGIN;
-            self.state
-                .scroll
-                .borrow_mut()
-                .set_target_offset((0.0, new_y));
-        }
+        // Auto-height mode: no vertical clipping, no scrolling
+        // Early-return since viewport always encompasses full content
     }
 
     /// Get x_logical for selection start edge
@@ -460,7 +434,8 @@ impl Widget for TextArea {
             self.paint_selection(cx, text_viewport, scroll_y);
         }
 
-        // Draw text line by line
+        // Auto-height mode: no vertical clipping, no scrolling
+        // Draw text line by line - all lines painted unconditionally
         let text = self.state.document.text();
         let lines = self.state.layout_cache.lines();
 
@@ -469,15 +444,6 @@ impl Widget for TextArea {
             for (_line_idx, line) in lines.iter().enumerate() {
                 let line_top = y_offset - scroll_y;
                 let baseline_y = text_viewport.y + line_top + line.baseline;
-
-                // Skip lines outside viewport
-                if line_top + line.height < 0.0 {
-                    y_offset += line.height;
-                    continue;
-                }
-                if line_top > text_viewport.height {
-                    break;
-                }
 
                 // Draw each run in this line
                 let mut run_x = 0.0_f32;
@@ -511,26 +477,24 @@ impl Widget for TextArea {
             }
         }
 
-        // Draw caret
+        // Auto-height mode: no vertical clipping, no scrolling
+        // Draw caret unconditionally if focused
         if self.focused && self.caret_visible.get() {
             let (caret_line, caret_x) = self.caret_position(self.state.cursor.pos);
             let line_y = self.state.layout_cache.line_y(caret_line);
             let caret_top = text_viewport.y + line_y - scroll_y;
             let caret_height = self.ascent + self.descent;
 
-            // Only draw if in viewport
-            if caret_top + caret_height > 0.0 && caret_top < text_viewport.height {
-                cx.scene.push_rect(
-                    RectF::new(
-                        text_viewport.x + caret_x,
-                        caret_top, // Match TextField: caret starts at line top
-                        t.typography.caret_thickness,
-                        caret_height,
-                    ),
-                    t.colors.caret,
-                    3,
-                );
-            }
+            cx.scene.push_rect(
+                RectF::new(
+                    text_viewport.x + caret_x,
+                    caret_top,
+                    t.typography.caret_thickness,
+                    caret_height,
+                ),
+                t.colors.caret,
+                3,
+            );
         }
 
         // End clip
@@ -652,9 +616,9 @@ impl Widget for TextArea {
                     }
                 }
             }
+            // Stage 0: ONLY handle arrow keys, ignore all modifiers
             Event::Key(KeyEvent {
                 key_code,
-                modifiers,
                 is_down: true,
                 ..
             }) if self.focused => {
@@ -662,141 +626,96 @@ impl Widget for TextArea {
                 let mut cursor_moved = false;
 
                 match key_code {
+                    // Stage 0: Simple arrow key navigation only
                     KeyCode::Left => {
-                        let text = self.state.document.text();
-                        #[cfg(target_os = "macos")]
-                        let word_mod = modifiers.alt;
-                        #[cfg(not(target_os = "macos"))]
-                        let word_mod = modifiers.ctrl;
-
-                        if word_mod && modifiers.shift {
-                            move_word_left_select(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                                text,
-                            );
-                        } else if word_mod {
-                            move_word_left(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                                text,
-                            );
-                        } else if modifiers.shift {
-                            move_left_select(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        } else {
-                            move_left_collapse(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        }
+                        self.state.cursor.move_left(boundaries);
+                        self.state.cursor.preferred_x = None; // Stage 1: reset on horizontal move
                         cursor_moved = true;
                     }
                     KeyCode::Right => {
-                        let text = self.state.document.text();
-                        #[cfg(target_os = "macos")]
-                        let word_mod = modifiers.alt;
-                        #[cfg(not(target_os = "macos"))]
-                        let word_mod = modifiers.ctrl;
-
-                        if word_mod && modifiers.shift {
-                            move_word_right_select(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                                text,
-                            );
-                        } else if word_mod {
-                            move_word_right(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                                text,
-                            );
-                        } else if modifiers.shift {
-                            move_right_select(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        } else {
-                            move_right_collapse(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        }
+                        self.state.cursor.move_right(boundaries);
+                        self.state.cursor.preferred_x = None; // Stage 1: reset on horizontal move
                         cursor_moved = true;
                     }
+                    // Stage 1: Column-preserving vertical navigation
+                    //
+                    // preferred_x lifetime:
+                    //   - Set on first Up/Down if None
+                    //   - Cleared on Left/Right (horizontal movement resets column intent)
+                    //   - Preserved across consecutive Up/Down moves
+                    //
+                    // Why closest x instead of first boundary:
+                    //   - First boundary always lands at column 0
+                    //   - Closest x preserves visual column through short lines
                     KeyCode::Up => {
-                        if modifiers.shift {
-                            move_up_select(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        } else {
-                            move_up(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
+                        let (current_line, x) = self.caret_position(self.state.cursor.pos);
+                        if self.state.cursor.preferred_x.is_none() {
+                            self.state.cursor.preferred_x = Some(x);
                         }
+                        let preferred = self.state.cursor.preferred_x.unwrap_or(x);
+                        let target_line = if current_line > 0 {
+                            current_line - 1
+                        } else {
+                            0
+                        };
+                        let mut best_pos: Option<usize> = None;
+                        let mut best_dist = f32::MAX;
+                        for b in boundaries {
+                            if b.line_index == target_line {
+                                let dist = (b.x_logical - preferred).abs();
+                                if dist < best_dist {
+                                    best_dist = dist;
+                                    best_pos = Some(b.byte_start);
+                                }
+                            }
+                        }
+                        if let Some(pos) = best_pos {
+                            self.state.cursor.pos = pos;
+                        }
+                        debug_assert!(
+                            boundaries
+                                .iter()
+                                .any(|b| b.byte_start == self.state.cursor.pos)
+                        );
                         cursor_moved = true;
                     }
                     KeyCode::Down => {
-                        if modifiers.shift {
-                            move_down_select(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        } else {
-                            move_down(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
+                        let lines = self.state.layout_cache.lines();
+                        let last_line_index = if lines.is_empty() { 0 } else { lines.len() - 1 };
+                        let (current_line, x) = self.caret_position(self.state.cursor.pos);
+                        if self.state.cursor.preferred_x.is_none() {
+                            self.state.cursor.preferred_x = Some(x);
                         }
+                        let preferred = self.state.cursor.preferred_x.unwrap_or(x);
+                        let target_line = if current_line < last_line_index {
+                            current_line + 1
+                        } else {
+                            last_line_index
+                        };
+                        let mut best_pos: Option<usize> = None;
+                        let mut best_dist = f32::MAX;
+                        for b in boundaries {
+                            if b.line_index == target_line {
+                                let dist = (b.x_logical - preferred).abs();
+                                if dist < best_dist {
+                                    best_dist = dist;
+                                    best_pos = Some(b.byte_start);
+                                }
+                            }
+                        }
+                        if let Some(pos) = best_pos {
+                            self.state.cursor.pos = pos;
+                        }
+                        debug_assert!(
+                            boundaries
+                                .iter()
+                                .any(|b| b.byte_start == self.state.cursor.pos)
+                        );
                         cursor_moved = true;
                     }
-                    KeyCode::Home => {
-                        if modifiers.shift {
-                            move_home_select(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        } else {
-                            move_home(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        }
-                        cursor_moved = true;
-                    }
-                    KeyCode::End => {
-                        if modifiers.shift {
-                            move_end_select(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        } else {
-                            move_end(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        }
-                        cursor_moved = true;
+                    // Stage 0: Disable Home/End for now
+                    KeyCode::Home | KeyCode::End => {
+                        // Do nothing in Stage 0
                     }
                     KeyCode::Enter => {
                         // Insert newline
@@ -869,6 +788,9 @@ impl Widget for TextArea {
                 }
 
                 if cursor_moved {
+                    // Stage 0: Always collapse selection after cursor move
+                    self.state.selection.anchor = self.state.cursor.pos;
+                    self.state.selection.head = self.state.cursor.pos;
                     self.ensure_caret_visible();
                     self.reset_caret_blink(cx);
                 }
