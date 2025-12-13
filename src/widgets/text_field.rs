@@ -603,21 +603,26 @@ impl Widget for TextField {
                 ..
             }) if self.focused => {
                 let boundaries = self.state.layout_cache.boundaries();
-                let handled = match key_code {
+                let mut cursor_moved = false;
+
+                match key_code {
                     KeyCode::Left => {
                         let text = self.state.document.text();
-                        if modifiers.ctrl && !modifiers.shift {
-                            move_word_left(
+                        // Word navigation: Option on macOS, Ctrl on other platforms
+                        #[cfg(target_os = "macos")]
+                        let word_mod = modifiers.alt;
+                        #[cfg(not(target_os = "macos"))]
+                        let word_mod = modifiers.ctrl;
+
+                        if word_mod && modifiers.shift {
+                            move_word_left_select(
                                 &mut self.state.cursor,
                                 &mut self.state.selection,
                                 boundaries,
                                 text,
                             );
-                            self.reset_caret_blink(cx);
-                            return true;
-                        }
-                        if modifiers.ctrl && modifiers.shift {
-                            move_word_left_select(
+                        } else if word_mod {
+                            move_word_left(
                                 &mut self.state.cursor,
                                 &mut self.state.selection,
                                 boundaries,
@@ -636,22 +641,25 @@ impl Widget for TextField {
                                 boundaries,
                             );
                         }
-                        true
+                        cursor_moved = true;
                     }
                     KeyCode::Right => {
                         let text = self.state.document.text();
-                        if modifiers.ctrl && !modifiers.shift {
-                            move_word_right(
+                        // Word navigation: Option on macOS, Ctrl on other platforms
+                        #[cfg(target_os = "macos")]
+                        let word_mod = modifiers.alt;
+                        #[cfg(not(target_os = "macos"))]
+                        let word_mod = modifiers.ctrl;
+
+                        if word_mod && modifiers.shift {
+                            move_word_right_select(
                                 &mut self.state.cursor,
                                 &mut self.state.selection,
                                 boundaries,
                                 text,
                             );
-                            self.reset_caret_blink(cx);
-                            return true;
-                        }
-                        if modifiers.ctrl && modifiers.shift {
-                            move_word_right_select(
+                        } else if word_mod {
+                            move_word_right(
                                 &mut self.state.cursor,
                                 &mut self.state.selection,
                                 boundaries,
@@ -670,7 +678,7 @@ impl Widget for TextField {
                                 boundaries,
                             );
                         }
-                        true
+                        cursor_moved = true;
                     }
                     KeyCode::Home => {
                         if modifiers.shift {
@@ -686,7 +694,7 @@ impl Widget for TextField {
                                 boundaries,
                             );
                         }
-                        true
+                        cursor_moved = true;
                     }
                     KeyCode::End => {
                         if modifiers.shift {
@@ -702,7 +710,7 @@ impl Widget for TextField {
                                 boundaries,
                             );
                         }
-                        true
+                        cursor_moved = true;
                     }
                     KeyCode::Backspace => {
                         apply_edit_op(
@@ -713,10 +721,9 @@ impl Widget for TextField {
                             TextEditOp::Backspace,
                         );
                         self.state.document.mark_modified();
-                        // Text-mutating: need layout rebuild
                         self.layout_dirty.set(true);
                         cx.invalidate_layout();
-                        true
+                        cursor_moved = true;
                     }
                     KeyCode::Delete => {
                         apply_edit_op(
@@ -727,17 +734,17 @@ impl Widget for TextField {
                             TextEditOp::Delete,
                         );
                         self.state.document.mark_modified();
-                        // Text-mutating: need layout rebuild
                         self.layout_dirty.set(true);
                         cx.invalidate_layout();
-                        true
+                        cursor_moved = true;
                     }
-                    _ => false,
-                };
-                if handled {
+                    _ => {}
+                }
+
+                if cursor_moved {
                     self.reset_caret_blink(cx);
                 }
-                handled
+                cursor_moved
             }
             // RFC-HAL-107: Text input via substrate
             Event::Text(text_event) if self.focused => {
