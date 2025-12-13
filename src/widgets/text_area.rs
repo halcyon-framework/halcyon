@@ -523,7 +523,7 @@ impl Widget for TextArea {
                 cx.scene.push_rect(
                     RectF::new(
                         text_viewport.x + caret_x,
-                        caret_top + self.ascent - caret_height,
+                        caret_top, // Match TextField: caret starts at line top
                         t.typography.caret_thickness,
                         caret_height,
                     ),
