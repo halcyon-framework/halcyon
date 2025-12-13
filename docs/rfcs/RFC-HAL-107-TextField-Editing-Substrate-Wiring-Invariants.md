@@ -223,3 +223,518 @@ Any future TextField change violating this RFC:
 * MUST be rejected
 * MUST be reverted
 * MUST reference this RFC in review
+
+---
+
+# Text Editor — Fundamental Invariants
+
+These are **engine-level truths**.
+If *any* of these break, the editor is broken, even if it “looks okay”.
+
+---
+
+## 0. Text Representation Invariants
+
+1. The document text is a **linear sequence of Unicode scalar values**, stored as UTF-8.
+2. Every edit produces a **single, well-defined byte sequence**.
+3. Text order is **never altered implicitly**.
+
+    * No reordering
+    * No swapping
+    * No visual rearrangement that does not correspond to byte order
+4. Newlines (`\n`) are **ordinary characters** with semantic meaning.
+5. The document always has a **stable length in bytes**.
+
+---
+
+## 1. Cursor Position Invariants
+
+1. The cursor position is a **byte index** into the document.
+2. The cursor position is **always valid**:
+
+    * `0 <= cursor.pos <= text.len()`
+3. The cursor is allowed to be:
+
+    * At the start of the document
+    * Between any two characters
+    * At the end of the document
+4. The cursor **never points into the middle of a UTF-8 codepoint**.
+5. The cursor position **never depends on layout state**.
+6. The cursor does **not move unless explicitly instructed**.
+
+---
+
+## 2. Boundary / Anchor Invariants
+
+1. Every valid cursor position must correspond to a **legal boundary**.
+2. A boundary exists:
+
+    * Before the first character
+    * After the last character
+    * Between every adjacent pair of characters
+3. Boundaries are **monotonic in document order**.
+4. Boundary byte indices are **strictly increasing**.
+5. No boundary may:
+
+    * Go backwards
+    * Be duplicated
+    * Be skipped arbitrarily
+6. Boundaries **do not depend on rendering order**.
+7. Boundaries **do not disappear** after edits.
+
+---
+
+## 3. Line / Newline Invariants
+
+1. A newline (`\n`) splits text into **logical lines**.
+2. Every newline creates:
+
+    * A line end boundary **before** `\n`
+    * A line start boundary **after** `\n`
+3. Every line has:
+
+    * A valid start boundary
+    * A valid end boundary
+4. Empty lines are valid lines.
+5. Consecutive newlines create multiple empty lines.
+6. The first line always starts at byte `0`.
+7. The last line may or may not end with a newline.
+8. The cursor is allowed to sit:
+
+    * At the start of a line
+    * At the end of a line
+    * On the newline itself
+
+---
+
+## 4. Cursor Movement — Horizontal
+
+1. Moving left:
+
+    * Moves the cursor to the **previous boundary**
+2. Moving right:
+
+    * Moves the cursor to the **next boundary**
+3. Horizontal movement:
+
+    * Never skips characters
+    * Never jumps lines implicitly
+4. Moving right from the last character of a line:
+
+    * Lands on the newline boundary (if present)
+5. Moving right from end-of-document:
+
+    * Is a no-op
+6. Moving left from start-of-document:
+
+    * Is a no-op
+7. Horizontal movement clears vertical intent (preferred column).
+
+---
+
+## 5. Cursor Movement — Vertical
+
+1. Vertical movement is **visual-line based**, not byte based.
+2. Moving up/down:
+
+    * Preserves horizontal intent (preferred column)
+3. Preferred column:
+
+    * Is captured on first vertical move
+    * Is preserved across consecutive vertical moves
+    * Is cleared by horizontal movement
+4. Moving up from the first line:
+
+    * Is a no-op or clamps to first line
+5. Moving down from the last line:
+
+    * Is a no-op or clamps to last line
+6. Vertical movement never changes document order.
+7. Vertical movement always lands on a valid boundary.
+
+---
+
+## 6. Selection Invariants
+
+1. A selection is defined by two positions:
+
+    * `anchor`
+    * `head`
+2. A collapsed selection has:
+
+    * `anchor == head`
+3. Selection order is irrelevant:
+
+    * `start = min(anchor, head)`
+    * `end = max(anchor, head)`
+4. Selection boundaries are valid cursor positions.
+5. Extending selection:
+
+    * Moves `head`
+    * Leaves `anchor` unchanged
+6. Collapsing selection:
+
+    * Sets both to the cursor position
+7. Selection never points outside the document.
+
+---
+
+## 7. Text Insertion Invariants
+
+1. Inserting text:
+
+    * Inserts **exactly at cursor.pos**
+2. Insertion preserves:
+
+    * Prefix order
+    * Inserted text order
+    * Suffix order
+3. Inserting at any boundary is valid.
+4. Inserting at start-of-line is valid.
+5. Inserting at end-of-line is valid.
+6. Inserting `\n`:
+
+    * Splits the current line
+    * Creates a new line
+7. After insertion:
+
+    * Cursor advances by inserted byte length
+8. No insertion:
+
+    * Reorders existing text
+    * Drops characters
+    * Moves unrelated text
+
+---
+
+## 8. Deletion Invariants
+
+1. Backspace deletes:
+
+    * The character *before* the cursor
+2. Delete deletes:
+
+    * The character *after* the cursor
+3. Deleting a selection:
+
+    * Removes the entire selected range
+4. Deleting a newline:
+
+    * Merges two lines
+5. After deletion:
+
+    * Cursor lands at a valid boundary
+6. Deletion never:
+
+    * Skips characters
+    * Deletes more than specified
+    * Reorders text
+
+---
+
+## 9. Layout Invariants (Critical for Your Bug)
+
+1. Layout output preserves **document order**.
+2. Runs are produced in **strictly increasing byte ranges**.
+3. Lines are produced in **document order**.
+4. No layout step may:
+
+    * Swap runs
+    * Reorder lines
+    * Reattach suffix before prefix
+5. Layout may **never change meaning** of text.
+6. Layout must be **rebuildable deterministically** from text alone.
+
+---
+
+## 10. Cursor ↔ Layout Contract
+
+1. Cursor logic depends on boundaries, not rendering.
+2. Layout must produce boundaries consistent with text.
+3. Cursor positions must remain valid after layout rebuild.
+4. Layout must not invalidate cursor positions.
+5. If layout cannot represent a cursor position, layout is wrong.
+
+---
+
+## 11. “Nothing Weird Happens” Invariants
+
+These sound dumb. They are not.
+
+1. Pressing Enter inserts a newline.
+2. Pressing Enter never moves unrelated text.
+3. Pressing Enter never does nothing.
+4. Pressing Enter at column 0 works.
+5. Pressing Enter at end of line works.
+6. Pressing Enter on any line works.
+7. Cursor never teleports.
+8. Text never jumps lines on its own.
+9. Text never appears to reorder visually.
+10. If something looks impossible, it is a bug.
+
+---
+
+Good. You’re right: those need to be **operationally explicit**, not slogan-level.
+I’ll rewrite **section 11 only**, but in the same *engine-grade* style as the rest: concrete, testable, no interpretation room.
+
+Below is a **fully expanded, unambiguous version** of the “Nothing Weird Happens” invariants.
+
+---
+
+# 11. “Nothing Weird Happens” — **Expanded Operational Invariants**
+
+These are **user-visible guarantees** that must fall directly out of engine behavior.
+Each one must be testable *without rendering*, purely via text + cursor state.
+
+---
+
+## 11.1 Enter Key — Core Semantics
+
+1. **Pressing Enter inserts exactly one `\n` character**
+
+    * At the current cursor position
+    * No other characters are inserted or removed
+
+2. **The document after Enter is exactly**:
+
+   ```
+   prefix + "\n" + suffix
+   ```
+
+   where:
+
+    * `prefix = text[0 .. cursor.pos]`
+    * `suffix = text[cursor.pos .. end]`
+
+3. **The relative order of all existing characters is preserved**
+
+    * Every character in `prefix` stays before `\n`
+    * Every character in `suffix` stays after `\n`
+    * No character changes position relative to any other existing character
+
+---
+
+## 11.2 Cursor State After Enter
+
+4. **After pressing Enter, the cursor position is**:
+
+   ```
+   old_cursor_pos + 1
+   ```
+
+   (byte length of `"\n"`)
+
+5. **The cursor ends up immediately *after* the inserted newline**
+
+    * The cursor is positioned at the start of the new line
+    * The cursor is *before* any text that was previously to the right
+
+6. **The cursor does not depend on layout or rendering state**
+
+    * Its new position is derived purely from text mutation
+
+---
+
+## 11.3 Enter at Specific Positions
+
+7. **Pressing Enter at column 0 (start of a line)**:
+
+    * Inserts a newline *before* the current line’s content
+    * Produces an empty line above
+    * Moves the cursor to the start of the newly created empty line
+
+   Example:
+
+   ```
+   "|Hello"
+   Enter →
+   "\n|Hello"
+   ```
+
+8. **Pressing Enter in the middle of a line**:
+
+    * Splits the line into two logical lines
+    * Left part stays on the original line
+    * Right part moves to the next line
+    * Cursor moves to the beginning of the second line
+
+   Example:
+
+   ```
+   "Hel|lo"
+   Enter →
+   "Hel\n|lo"
+   ```
+
+9. **Pressing Enter at end of a line**:
+
+    * Inserts a newline after the line
+    * Produces an empty line below
+    * Cursor moves to the start of the empty line
+
+   Example:
+
+   ```
+   "Hello|"
+   Enter →
+   "Hello\n|"
+   ```
+
+10. **Pressing Enter at end of document**:
+
+    * Appends a newline
+    * Cursor moves to the new final position
+
+---
+
+## 11.4 Enter with Existing Newlines
+
+11. **Pressing Enter on any line works identically**
+
+    * First line
+    * Middle line
+    * Last line
+    * Empty line
+
+12. **Repeated Enter presses produce multiple consecutive newlines**
+
+    * Each Enter inserts exactly one `\n`
+    * No collapsing or deduplication occurs
+
+13. **Empty lines are preserved**
+
+    * Inserting Enter on an empty line creates another empty line
+
+---
+
+## 11.5 Things That Must NEVER Happen on Enter
+
+14. **Pressing Enter never moves unrelated text**
+
+    * Text before the cursor never moves
+    * Text after the cursor never jumps to a different line except by being shifted *after* the inserted newline
+
+15. **Pressing Enter never reorders text**
+
+    * No suffix text may appear above prefix text
+    * No line swapping
+    * No visual order that contradicts byte order
+
+16. **Pressing Enter never does nothing**
+
+    * If Enter is accepted, the document must change
+
+17. **Pressing Enter never depends on cursor column**
+
+    * Column 0 is valid
+    * Last column is valid
+    * Any column is valid
+
+18. **Pressing Enter never depends on layout height or viewport**
+
+    * Auto-height, scrolling, clipping must not affect insertion
+
+---
+
+## 11.6 Cursor Stability / “No Teleportation”
+
+19. **The cursor never teleports**
+
+    * Cursor movement after Enter is exactly `+1 byte`
+    * No jumps to start or end of document
+
+20. **The cursor never jumps to a different logical line except as a direct result of the newline insertion**
+
+21. **The cursor never lands on an invalid boundary**
+
+    * After Enter, cursor position must correspond to a valid boundary in rebuilt layout
+
+---
+
+## 11.7 Visual Consistency (Derived, Not Primary)
+
+22. **Visual order must reflect document order**
+
+    * If the visual result looks reordered, the engine is wrong
+
+23. **If a user sees text “jump upward” or “fall downward” unrelated to the cursor, it is a bug**
+
+24. **If pressing Enter appears to move text somewhere unexpected, the engine violated invariants above**
+
+---
+
+## 11.8 Absolute Rule
+
+25. **If something looks impossible or confusing, the engine is wrong — not the user**
+
+---
+
+## Additional Fundamental Invariants (Addendum)
+
+### A. Document / Byte Semantics
+
+1. Text is never implicitly normalized (no NFC/NFD, no newline normalization).
+2. Each edit is atomic; no intermediate document states are observable.
+3. Document byte length changes exactly by the inserted/deleted byte count.
+4. No operation may implicitly modify text outside its explicit range.
+
+---
+
+### B. Cursor Stability
+
+5. Cursor position is valid **before and after** every operation.
+6. Cursor position is unchanged by no-op actions.
+7. One user action produces at most one cursor movement.
+8. Cursor position never changes during layout rebuilds.
+
+---
+
+### C. Boundary Guarantees
+
+9. Boundary generation is deterministic for identical text.
+10. Boundary count changes **only** when text changes.
+11. Every valid cursor position maps to exactly one boundary.
+12. Boundaries fully cover `[0 .. text.len()]` with no gaps.
+
+---
+
+### D. Line / Newline Semantics
+
+13. A newline belongs to exactly one logical line (terminates the previous).
+14. Line start is distinct from the previous line’s newline boundary.
+15. Every line has representable start and end boundaries.
+16. Soft wrapping never creates or removes logical lines.
+
+---
+
+### E. Enter Edge Guarantees
+
+17. Enter at column 0 does not consume or move existing characters.
+18. Enter at end of line advances cursor by exactly one byte.
+19. Enter behavior is independent of selection direction.
+20. Enter on an empty line creates exactly one empty line.
+
+---
+
+### F. Selection Stability
+
+21. Selection state is invariant under layout rebuilds.
+22. Collapsed selection is semantically identical to no selection.
+23. Selection deletion is exactly equivalent to deleting `[start, end)`.
+
+---
+
+### G. Layout Order Constraints
+
+24. Flattened layout runs must have strictly increasing byte ranges.
+25. Layout recursion must preserve document order.
+26. Layout output must be idempotent for unchanged text.
+27. Layout must not reorder, rotate, or interleave byte ranges.
+
+---
+
+### H. Enforcement
+
+28. Any invariant violation is a bug.
+29. Silent correction of invariant violations is forbidden.
+30. Unit tests are authoritative over demo behavior.
