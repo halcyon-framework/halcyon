@@ -31,6 +31,7 @@ pub enum PointerEventKind {
     Move,
     Scroll { delta_x: f32, delta_y: f32 },
     DoubleClick,
+    TripleClick,
 }
 
 /// Pointer event with both global and local positions

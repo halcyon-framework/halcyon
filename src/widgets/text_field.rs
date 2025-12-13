@@ -617,8 +617,19 @@ impl Widget for TextField {
                         self.reset_caret_blink(cx);
                         true
                     }
-                    // TODO: Triple-click select-all requires PointerEventKind::TripleClick
-                    // or manual click-count tracking with timing. Defer to core event plumbing.
+                    PointerEventKind::TripleClick => {
+                        if pe.button != Some(PointerButton::Primary) {
+                            return false;
+                        }
+                        // Triple-click: select all (single-line TextField)
+                        let text_len = self.state.document.len();
+                        self.state.selection.anchor = 0;
+                        self.state.selection.head = text_len;
+                        self.state.cursor.pos = text_len;
+                        self.state.drag_mode = TextFieldDragMode::None;
+                        self.reset_caret_blink(cx);
+                        true
+                    }
                     _ => false,
                 }
             }

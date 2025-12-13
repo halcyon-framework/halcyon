@@ -69,7 +69,9 @@ impl EventRouter {
 
             // Down event: hit-test to find target, capture will be set by widget
             // RFC-HAL-038 Stage 8: If capture is active, route Down to captured widget
-            PointerEventKind::Down | PointerEventKind::DoubleClick => {
+            PointerEventKind::Down
+            | PointerEventKind::DoubleClick
+            | PointerEventKind::TripleClick => {
                 if let Some(captured_id) = self.pointer_capture.captured_widget {
                     // RFC-HAL-038 Stage 8: During capture, route Down to captured widget
                     // This prevents other widgets from stealing capture or receiving input
@@ -1060,8 +1062,10 @@ impl EventRouter {
                     }
                 }
 
-                // Use click_count to determine if we should emit DoubleClick
-                let kind = if click_count >= 2 {
+                // Use click_count to determine event kind
+                let kind = if click_count >= 3 {
+                    PointerEventKind::TripleClick
+                } else if click_count == 2 {
                     PointerEventKind::DoubleClick
                 } else {
                     PointerEventKind::Down
