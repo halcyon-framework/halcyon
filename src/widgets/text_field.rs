@@ -8,7 +8,9 @@ use crate::core::editing::{
     move_word_left_select, move_word_right, move_word_right_select,
 };
 use crate::core::editing_history::{EditKind, EditSnapshot, UndoHistory};
-use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind};
+use crate::core::event::{
+    Event, EventPhase, ImeEvent, KeyCode, KeyEvent, PointerButton, PointerEventKind,
+};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
@@ -81,6 +83,8 @@ pub struct TextFieldState {
     pub drag_mode: TextFieldDragMode,
     /// RFC-HAL-055: Undo/redo history
     pub undo_history: UndoHistory,
+    /// RFC-HAL-055 Stage 1.1: Snapshot before IME composition started (for atomic undo)
+    pub ime_pre_composition_snapshot: Option<EditSnapshot>,
 }
 
 impl TextFieldState {
@@ -93,7 +97,18 @@ impl TextFieldState {
             scroll_x: Cell::new(0.0),
             drag_mode: TextFieldDragMode::None,
             undo_history: UndoHistory::new(),
+            ime_pre_composition_snapshot: None,
         }
+    }
+
+    /// RFC-HAL-055 Stage 1.1: Check if IME composition is active.
+    pub fn is_composing(&self) -> bool {
+        self.ime_pre_composition_snapshot.is_some()
+    }
+
+    /// RFC-HAL-055 Stage 1.1: Clear IME composition state.
+    pub fn clear_composition(&mut self) {
+        self.ime_pre_composition_snapshot = None;
     }
 }
 
@@ -218,7 +233,12 @@ impl TextField {
     /// Perform undo operation.
     ///
     /// Returns true if undo was performed, false if nothing to undo.
+    /// RFC-HAL-055 Stage 1.1: Clears any active IME composition.
     fn perform_undo(&mut self, cx: &mut EventContext) -> bool {
+        // RFC-HAL-055 Stage 1.1: Clear IME composition on undo
+        self.state.clear_composition();
+        self.state.undo_history.resume();
+
         if let Some(snapshot) = self.state.undo_history.undo() {
             // Clone to avoid borrow issues
             let snapshot = snapshot.clone();
@@ -240,7 +260,12 @@ impl TextField {
     /// Perform redo operation.
     ///
     /// Returns true if redo was performed, false if nothing to redo.
+    /// RFC-HAL-055 Stage 1.1: Clears any active IME composition.
     fn perform_redo(&mut self, cx: &mut EventContext) -> bool {
+        // RFC-HAL-055 Stage 1.1: Clear IME composition on redo
+        self.state.clear_composition();
+        self.state.undo_history.resume();
+
         if let Some(snapshot) = self.state.undo_history.redo() {
             // Clone to avoid borrow issues
             let snapshot = snapshot.clone();
@@ -1045,6 +1070,60 @@ impl Widget for TextField {
                 cx.invalidate_layout();
                 true
             }
+            // RFC-HAL-055 Stage 1.1: IME composition events
+            Event::Ime(ime_event) if self.focused => {
+                match ime_event {
+                    ImeEvent::PreEdit { text, cursor: _ } => {
+                        // First PreEdit: capture snapshot and suspend history
+                        if !self.state.is_composing() {
+                            self.state.ime_pre_composition_snapshot = Some(self.capture_snapshot());
+                            self.state.undo_history.suspend();
+                        }
+                        // Visual-only update: replace any existing pre-edit with new
+                        // (For Stage 1, we just track state; visual rendering is TODO)
+                        let _ = text; // Acknowledge pre-edit text
+                        self.reset_caret_blink(cx);
+                        true
+                    }
+                    ImeEvent::Commit { text } => {
+                        // Resume history recording
+                        self.state.undo_history.resume();
+
+                        // Get the before snapshot (from pre-composition or current)
+                        let before = self
+                            .state
+                            .ime_pre_composition_snapshot
+                            .take()
+                            .unwrap_or_else(|| self.capture_snapshot());
+                        let timestamp = cx.frame_time_ms();
+
+                        // Insert the committed text
+                        let boundaries = self.state.layout_cache.boundaries();
+                        apply_insert_op(
+                            self.state.document.content_mut(),
+                            &mut self.state.selection,
+                            &mut self.state.cursor,
+                            boundaries,
+                            text,
+                        );
+
+                        // Record as atomic ImeCommit (never merges)
+                        self.record_edit(before, EditKind::ImeCommit, timestamp);
+                        self.state.document.mark_modified();
+                        self.reset_caret_blink(cx);
+                        self.layout_dirty.set(true);
+                        cx.invalidate_layout();
+                        true
+                    }
+                    ImeEvent::Cancel => {
+                        // Discard composition, resume history, no transaction
+                        self.state.clear_composition();
+                        self.state.undo_history.resume();
+                        self.reset_caret_blink(cx);
+                        true
+                    }
+                }
+            }
             _ => false,
         }
     }
@@ -1074,6 +1153,9 @@ impl Widget for TextField {
         self.caret_visible.set(false);
         // Clear drag mode on blur
         self.state.drag_mode = TextFieldDragMode::None;
+        // RFC-HAL-055 Stage 1.1: Clear IME composition on blur
+        self.state.clear_composition();
+        self.state.undo_history.resume();
     }
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {

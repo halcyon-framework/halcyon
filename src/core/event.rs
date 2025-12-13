@@ -116,6 +116,8 @@ pub enum Event {
     Window(WindowEvent),
     /// RFC-HAL-033 Phase 2: Direct text input event (no synthetic KeyEvent)
     Text(TextInputEvent),
+    /// RFC-HAL-055 Stage 1.1: IME composition event
+    Ime(ImeEvent),
 }
 
 /// RFC-HAL-033 Phase 2: Text input event (internal routing, not synthesized from KeyEvent)
@@ -125,6 +127,25 @@ pub struct TextInputEvent {
     pub text: String,
     /// Keyboard modifiers at time of input
     pub modifiers: Modifiers,
+}
+
+/// RFC-HAL-055 Stage 1.1: IME composition events
+#[derive(Debug, Clone)]
+pub enum ImeEvent {
+    /// IME composition started or updated (pre-edit text)
+    PreEdit {
+        /// Current composition text (may be empty on start)
+        text: String,
+        /// Cursor position within composition (byte offset, or None)
+        cursor: Option<usize>,
+    },
+    /// IME composition committed (final text to insert)
+    Commit {
+        /// The committed text to insert
+        text: String,
+    },
+    /// IME composition cancelled (discard pre-edit)
+    Cancel,
 }
 
 // ============================================================================

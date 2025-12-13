@@ -23,6 +23,8 @@ pub enum EditKind {
     Cut,
     /// Selection deletion (e.g., typing over selection) - never merges
     SelectionDelete,
+    /// IME composition commit - never merges, always atomic
+    ImeCommit,
 }
 
 impl EditKind {
@@ -194,6 +196,8 @@ impl UndoTransaction {
 ///
 /// Maintains separate undo and redo stacks. Redo stack is cleared
 /// on any new edit after undo.
+///
+/// Stage 1.1: IME-safe integration via suspend/resume.
 #[derive(Debug, Clone)]
 pub struct UndoHistory {
     /// Stack of undo transactions (most recent at end)
@@ -204,6 +208,8 @@ pub struct UndoHistory {
     max_levels: usize,
     /// Merge window for consecutive edits (milliseconds)
     merge_window_ms: u64,
+    /// RFC-HAL-055 Stage 1.1: Suspended during IME composition
+    suspended: bool,
 }
 
 impl Default for UndoHistory {
@@ -220,6 +226,7 @@ impl UndoHistory {
             redo_stack: Vec::new(),
             max_levels: 100,
             merge_window_ms: DEFAULT_MERGE_WINDOW_MS,
+            suspended: false,
         }
     }
 
@@ -230,8 +237,36 @@ impl UndoHistory {
             redo_stack: Vec::new(),
             max_levels,
             merge_window_ms,
+            suspended: false,
         }
     }
+
+    // =========================================================================
+    // RFC-HAL-055 Stage 1.1: IME suspension
+    // =========================================================================
+
+    /// Suspend history recording (for IME composition).
+    ///
+    /// While suspended, `record()` is a no-op.
+    pub fn suspend(&mut self) {
+        self.suspended = true;
+    }
+
+    /// Resume history recording (after IME composition ends).
+    ///
+    /// Does NOT auto-record; caller must explicitly record if needed.
+    pub fn resume(&mut self) {
+        self.suspended = false;
+    }
+
+    /// Check if history recording is suspended.
+    pub fn is_suspended(&self) -> bool {
+        self.suspended
+    }
+
+    // =========================================================================
+    // Core operations
+    // =========================================================================
 
     /// Check if undo is available.
     pub fn can_undo(&self) -> bool {
@@ -257,6 +292,7 @@ impl UndoHistory {
     /// Record an edit, potentially merging with the previous transaction.
     ///
     /// Returns true if a new transaction was created, false if merged.
+    /// Returns false immediately if history is suspended (IME composition).
     pub fn record(
         &mut self,
         before: EditSnapshot,
@@ -264,6 +300,11 @@ impl UndoHistory {
         kind: EditKind,
         timestamp_ms: u64,
     ) -> bool {
+        // RFC-HAL-055 Stage 1.1: No-op during IME composition
+        if self.suspended {
+            return false;
+        }
+
         // Clear redo on any new edit
         self.clear_redo();
 
