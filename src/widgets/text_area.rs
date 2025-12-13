@@ -443,7 +443,10 @@ impl Widget for TextArea {
             let mut y_offset = 0.0_f32;
             for (_line_idx, line) in lines.iter().enumerate() {
                 let line_top = y_offset - scroll_y;
-                let baseline_y = text_viewport.y + line_top + line.baseline;
+                // Stage 3.1: Use line_top directly without adding baseline/ascent offset
+                // The text engine draws glyphs relative to the given Y position
+                // Matches caret positioning: both use line_top as the reference
+                let baseline_y = text_viewport.y + line_top;
 
                 // Draw each run in this line
                 let mut run_x = 0.0_f32;
@@ -467,8 +470,8 @@ impl Widget for TextArea {
             }
         } else if let Some(ref placeholder) = self.config.placeholder {
             if !placeholder.is_empty() {
-                let _line_height = self.state.layout_cache.line_height();
-                let baseline_y = text_viewport.y + self.ascent;
+                // Stage 3.1: Same Y formula as text - no ascent offset
+                let baseline_y = text_viewport.y;
                 let run = cx.text_engine.shape(placeholder, font_size);
                 let mut color = t.colors.placeholder;
                 color.a = t.typography.placeholder_opacity;
