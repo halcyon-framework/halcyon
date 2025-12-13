@@ -234,6 +234,9 @@ pub struct EventContext<'a> {
     /// RFC-HAL-101 Stage-4: Frame time in milliseconds from EngineTicker
     frame_time_ms: u64,
 
+    /// RFC-HAL-056: Clipboard access for copy/paste
+    clipboard: *mut crate::platform::clipboard::Clipboard,
+
     // RFC-HAL-033 Phase 2: Fused event fields (internal, not exposed to widgets yet)
     /// Global cursor/pointer position
     fused_global_pos: Option<crate::core::math::Point>,
@@ -250,7 +253,12 @@ pub struct EventContext<'a> {
 }
 
 impl<'a> EventContext<'a> {
-    pub fn new(widget_id: TreeWidgetId, tree: *mut WidgetTree, frame_time_ms: u64) -> Self {
+    pub fn new(
+        widget_id: TreeWidgetId,
+        tree: *mut WidgetTree,
+        frame_time_ms: u64,
+        clipboard: *mut crate::platform::clipboard::Clipboard,
+    ) -> Self {
         Self {
             widget_id,
             capture_requested: None,
@@ -259,6 +267,7 @@ impl<'a> EventContext<'a> {
             tree,
             _phantom: std::marker::PhantomData,
             frame_time_ms,
+            clipboard,
             // RFC-HAL-033 Phase 2: Initialize fused fields
             fused_global_pos: None,
             fused_local_pos: None,
@@ -270,10 +279,12 @@ impl<'a> EventContext<'a> {
     }
 
     /// RFC-HAL-033 Phase 2: Create EventContext with fused event data populated
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn with_fused_data(
         widget_id: TreeWidgetId,
         tree: *mut WidgetTree,
         frame_time_ms: u64,
+        clipboard: *mut crate::platform::clipboard::Clipboard,
         global_pos: Option<crate::core::math::Point>,
         local_pos: Option<crate::core::math::Point>,
         delta: Option<(f32, f32)>,
@@ -289,6 +300,7 @@ impl<'a> EventContext<'a> {
             tree,
             _phantom: std::marker::PhantomData,
             frame_time_ms,
+            clipboard,
             fused_global_pos: global_pos,
             fused_local_pos: local_pos,
             fused_delta: delta,
@@ -364,6 +376,27 @@ impl<'a> EventContext<'a> {
             let node_id = tree.find_by_id(self.widget_id)?;
             let node = tree.node(node_id)?;
             Some(node.absolute_paint_rect)
+        }
+    }
+
+    /// RFC-HAL-056: Get text from clipboard.
+    ///
+    /// Returns None if clipboard is empty, unavailable, or contains non-text data.
+    pub fn clipboard_get_text(&mut self) -> Option<String> {
+        // Safety: clipboard pointer is valid for duration of event dispatch
+        unsafe { self.clipboard.as_mut().and_then(|c| c.get_text()) }
+    }
+
+    /// RFC-HAL-056: Set text to clipboard.
+    ///
+    /// Returns true if successful, false otherwise.
+    pub fn clipboard_set_text(&mut self, text: &str) -> bool {
+        // Safety: clipboard pointer is valid for duration of event dispatch
+        unsafe {
+            self.clipboard
+                .as_mut()
+                .map(|c| c.set_text(text))
+                .unwrap_or(false)
         }
     }
 }

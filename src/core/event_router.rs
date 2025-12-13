@@ -30,6 +30,8 @@ pub struct EventRouter {
     hovered_widget: Option<TreeWidgetId>,
     /// RFC-HAL-101 Stage-4: Current frame time in ms for caret blinking
     frame_time_ms: u64,
+    /// RFC-HAL-056: Platform clipboard for copy/paste
+    clipboard: Option<crate::platform::clipboard::Clipboard>,
 }
 
 impl EventRouter {
@@ -39,12 +41,21 @@ impl EventRouter {
             pointer_capture: PointerCapture::new(),
             hovered_widget: None,
             frame_time_ms: 0,
+            clipboard: crate::platform::clipboard::Clipboard::new(),
         }
     }
 
     /// RFC-HAL-101 Stage-4: Set the current frame time before routing events.
     pub fn set_frame_time_ms(&mut self, frame_time_ms: u64) {
         self.frame_time_ms = frame_time_ms;
+    }
+
+    /// RFC-HAL-056: Get clipboard pointer for EventContext
+    fn clipboard_ptr(&mut self) -> *mut crate::platform::clipboard::Clipboard {
+        self.clipboard
+            .as_mut()
+            .map(|c| c as *mut _)
+            .unwrap_or(std::ptr::null_mut())
     }
 
     /// Route a pointer event through the widget tree
@@ -379,6 +390,8 @@ impl EventRouter {
 
         // RFC-HAL-026: Get tree pointer before mutable borrow of node
         let tree_ptr = tree as *mut WidgetTree;
+        // RFC-HAL-056: Get clipboard pointer
+        let clipboard_ptr = self.clipboard_ptr();
 
         if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
             if let Some(node) = tree.node_mut(node_id) {
@@ -389,7 +402,8 @@ impl EventRouter {
                         phase
                     );
                 }
-                let mut cx = EventContext::new(widget_id, tree_ptr, self.frame_time_ms);
+                let mut cx =
+                    EventContext::new(widget_id, tree_ptr, self.frame_time_ms, clipboard_ptr);
                 let handled = node.widget.handle_event(&mut cx, event, phase);
 
                 // Process capture/focus requests from widget
@@ -445,12 +459,14 @@ impl EventRouter {
         }
 
         let tree_ptr = tree as *mut WidgetTree;
+        let clipboard_ptr = self.clipboard_ptr();
 
         // Call on_blur on old focused widget
         if let Some(old_id) = old_focus {
             if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
                 if let Some(node) = tree.node_mut(node_id) {
-                    let mut cx = EventContext::new(old_id, tree_ptr, self.frame_time_ms);
+                    let mut cx =
+                        EventContext::new(old_id, tree_ptr, self.frame_time_ms, clipboard_ptr);
                     node.widget.on_blur(&mut cx);
                     tracing::debug!(
                         "RFC-HAL-038: on_blur called for TreeWidgetId({:?})",
@@ -464,7 +480,8 @@ impl EventRouter {
         if let Some(new_id) = new_focus {
             if let Some(node_id) = tree.find_node_by_widget_id(new_id) {
                 if let Some(node) = tree.node_mut(node_id) {
-                    let mut cx = EventContext::new(new_id, tree_ptr, self.frame_time_ms);
+                    let mut cx =
+                        EventContext::new(new_id, tree_ptr, self.frame_time_ms, clipboard_ptr);
                     node.widget.on_focus(&mut cx);
                     tracing::debug!(
                         "RFC-HAL-038: on_focus called for TreeWidgetId({:?})",
@@ -481,11 +498,13 @@ impl EventRouter {
     pub fn clear_focus(&mut self, tree: &mut WidgetTree) {
         use crate::core::widget::EventContext;
 
+        let clipboard_ptr = self.clipboard_ptr();
         if let Some(old_id) = self.focus_manager.clear_focus() {
             let tree_ptr = tree as *mut WidgetTree;
             if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
                 if let Some(node) = tree.node_mut(node_id) {
-                    let mut cx = EventContext::new(old_id, tree_ptr, self.frame_time_ms);
+                    let mut cx =
+                        EventContext::new(old_id, tree_ptr, self.frame_time_ms, clipboard_ptr);
                     node.widget.on_blur(&mut cx);
                     tracing::debug!(
                         "RFC-HAL-038: on_blur called for TreeWidgetId({:?}) (focus cleared)",
@@ -919,8 +938,9 @@ impl EventRouter {
 
         // Call on_keyboard_activate (mutable borrow)
         let tree_ptr = tree as *mut WidgetTree;
+        let clipboard_ptr = self.clipboard_ptr();
         if let Some(node) = tree.node_mut(node_id) {
-            let mut cx = EventContext::new(focused_id, tree_ptr, self.frame_time_ms);
+            let mut cx = EventContext::new(focused_id, tree_ptr, self.frame_time_ms, clipboard_ptr);
             node.widget.on_keyboard_activate(&mut cx);
             tracing::debug!(
                 "RFC-HAL-038 Stage 6: Activated TreeWidgetId({:?}) via keyboard",
@@ -968,12 +988,14 @@ impl EventRouter {
         }
 
         let tree_ptr = tree as *mut WidgetTree;
+        let clipboard_ptr = self.clipboard_ptr();
 
         // Fire on_hover_leave on previous
         if let Some(old_id) = self.hovered_widget {
             if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
                 if let Some(node) = tree.node_mut(node_id) {
-                    let mut cx = EventContext::new(old_id, tree_ptr, self.frame_time_ms);
+                    let mut cx =
+                        EventContext::new(old_id, tree_ptr, self.frame_time_ms, clipboard_ptr);
                     node.widget.on_hover_leave(&mut cx);
                     tracing::debug!(
                         "RFC-HAL-038 Stage 7: on_hover_leave for TreeWidgetId({:?})",
@@ -987,7 +1009,8 @@ impl EventRouter {
         if let Some(new_id) = effective_new {
             if let Some(node_id) = tree.find_node_by_widget_id(new_id) {
                 if let Some(node) = tree.node_mut(node_id) {
-                    let mut cx = EventContext::new(new_id, tree_ptr, self.frame_time_ms);
+                    let mut cx =
+                        EventContext::new(new_id, tree_ptr, self.frame_time_ms, clipboard_ptr);
                     node.widget.on_hover_enter(&mut cx);
                     tracing::debug!(
                         "RFC-HAL-038 Stage 7: on_hover_enter for TreeWidgetId({:?})",

@@ -786,13 +786,14 @@ impl Widget for TextField {
             }
             // RFC-HAL-107: Text input via substrate
             Event::Text(text_event) if self.focused => {
-                // Select All: Cmd+A (macOS) or Ctrl+A (Windows/Linux)
+                // Clipboard and selection shortcuts: Cmd (macOS) or Ctrl (Windows/Linux)
                 #[cfg(target_os = "macos")]
-                let select_all_mod = text_event.modifiers.meta;
+                let shortcut_mod = text_event.modifiers.meta;
                 #[cfg(not(target_os = "macos"))]
-                let select_all_mod = text_event.modifiers.ctrl;
+                let shortcut_mod = text_event.modifiers.ctrl;
 
-                if select_all_mod && (text_event.text == "a" || text_event.text == "A") {
+                // Select All: Cmd/Ctrl + A
+                if shortcut_mod && (text_event.text == "a" || text_event.text == "A") {
                     let text_len = self.state.document.len();
                     self.state.selection.anchor = 0;
                     self.state.selection.head = text_len;
@@ -801,7 +802,50 @@ impl Widget for TextField {
                     return true;
                 }
 
-                // Skip text insertion for modifier combos that aren't select-all
+                // RFC-HAL-056: Copy - Cmd/Ctrl + C
+                if shortcut_mod && (text_event.text == "c" || text_event.text == "C") {
+                    // Only copy if there's a selection
+                    if self.state.selection.anchor != self.state.selection.head {
+                        let sel_start = self.state.selection.anchor.min(self.state.selection.head);
+                        let sel_end = self.state.selection.anchor.max(self.state.selection.head);
+                        let text = self.state.document.text();
+                        // Safe slice using get() to handle UTF-8 boundaries
+                        if let Some(selected_text) = text.get(sel_start..sel_end) {
+                            cx.clipboard_set_text(selected_text);
+                        }
+                    }
+                    return true;
+                }
+
+                // RFC-HAL-056: Paste - Cmd/Ctrl + V
+                if shortcut_mod && (text_event.text == "v" || text_event.text == "V") {
+                    if let Some(mut clipboard_text) = cx.clipboard_get_text() {
+                        // Normalize line breaks for single-line TextField
+                        // Replace \r\n -> \n, then \r -> \n, then \n -> space
+                        clipboard_text = clipboard_text.replace("\r\n", "\n");
+                        clipboard_text = clipboard_text.replace('\r', "\n");
+                        clipboard_text = clipboard_text.replace('\n', " ");
+
+                        if !clipboard_text.is_empty() {
+                            let boundaries = self.state.layout_cache.boundaries();
+                            // Delete selection first if any, then insert
+                            apply_insert_op(
+                                self.state.document.content_mut(),
+                                &mut self.state.selection,
+                                &mut self.state.cursor,
+                                boundaries,
+                                &clipboard_text,
+                            );
+                            self.state.document.mark_modified();
+                            self.reset_caret_blink(cx);
+                            self.layout_dirty.set(true);
+                            cx.invalidate_layout();
+                        }
+                    }
+                    return true;
+                }
+
+                // Skip text insertion for other modifier combos
                 if text_event.modifiers.ctrl || text_event.modifiers.meta {
                     return false;
                 }

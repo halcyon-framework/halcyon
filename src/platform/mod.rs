@@ -1,4 +1,5 @@
 pub mod backend_text_engine;
+pub mod clipboard;
 pub mod font_manager;
 pub mod font_manager_text_engine;
 pub mod font_resolver;
