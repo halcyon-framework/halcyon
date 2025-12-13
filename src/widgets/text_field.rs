@@ -606,15 +606,18 @@ impl Widget for TextField {
                 let handled = match key_code {
                     KeyCode::Left => {
                         let text = self.state.document.text();
-                        if modifiers.ctrl && modifiers.shift {
-                            move_word_left_select(
+                        if modifiers.ctrl && !modifiers.shift {
+                            move_word_left(
                                 &mut self.state.cursor,
                                 &mut self.state.selection,
                                 boundaries,
                                 text,
                             );
-                        } else if modifiers.ctrl {
-                            move_word_left(
+                            self.reset_caret_blink(cx);
+                            return true;
+                        }
+                        if modifiers.ctrl && modifiers.shift {
+                            move_word_left_select(
                                 &mut self.state.cursor,
                                 &mut self.state.selection,
                                 boundaries,
@@ -637,15 +640,18 @@ impl Widget for TextField {
                     }
                     KeyCode::Right => {
                         let text = self.state.document.text();
-                        if modifiers.ctrl && modifiers.shift {
-                            move_word_right_select(
+                        if modifiers.ctrl && !modifiers.shift {
+                            move_word_right(
                                 &mut self.state.cursor,
                                 &mut self.state.selection,
                                 boundaries,
                                 text,
                             );
-                        } else if modifiers.ctrl {
-                            move_word_right(
+                            self.reset_caret_blink(cx);
+                            return true;
+                        }
+                        if modifiers.ctrl && modifiers.shift {
+                            move_word_right_select(
                                 &mut self.state.cursor,
                                 &mut self.state.selection,
                                 boundaries,
