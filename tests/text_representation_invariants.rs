@@ -1,6 +1,11 @@
 // RFC-HAL-107-V
 // Any failing test indicates a violation of RFC-HAL-107.
 // Demo behavior is non-authoritative.
+//
+// NOTE:
+// These tests intentionally use ASCII-only boundary generation.
+// They do NOT validate grapheme clustering or Unicode boundary correctness.
+// Those are covered by separate invariant groups.
 
 use halcyon::core::editing::{apply_insert_op, ClusterBoundary, Selection, TextCursor};
 
@@ -33,9 +38,11 @@ fn make_ascii_boundaries(text: &str) -> Vec<ClusterBoundary> {
 // ============================================================================
 
 #[test]
-fn text_is_linear_utf8_sequence() {
+fn string_representation_is_utf8_by_construction() {
     // RFC-HAL-107 §0.1: Document text is a valid UTF-8 scalar sequence.
     // Rust's String type guarantees UTF-8 validity.
+    //
+    // This test is a representation guard, not a behavioral test.
 
     let text = String::from("Hello, World!");
 
