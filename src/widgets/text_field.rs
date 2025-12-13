@@ -3,7 +3,7 @@
 
 use crate::core::editing::{
     Selection, TextCursor, TextEditOp, WordBoundary, apply_edit_op, apply_insert_op, find_word_at,
-    hit_test_click, move_end, move_end_select, move_home, move_home_select, move_left_collapse,
+    hit_test_x_y, move_end, move_end_select, move_home, move_home_select, move_left_collapse,
     move_left_select, move_right_collapse, move_right_select, move_word_left,
     move_word_left_select, move_word_right, move_word_right_select,
 };
@@ -115,8 +115,6 @@ pub struct TextField {
     last_blink_ms: Cell<u64>,
     caret_visible: Cell<bool>,
     config: TextFieldConfig,
-    // Widget-level UI state (not editing substrate)
-    pending_click_x: Cell<Option<f32>>,
     // RFC-HAL-107: Layout dirty flag - set by editing events, cleared by layout()
     layout_dirty: Cell<bool>,
     // Cached metrics for paint (computed in layout)
@@ -134,7 +132,6 @@ impl TextField {
             last_blink_ms: Cell::new(0),
             caret_visible: Cell::new(false),
             config: TextFieldConfig::default(),
-            pending_click_x: Cell::new(None),
             layout_dirty: Cell::new(true),
             ascent: 0.0,
             descent: 0.0,
@@ -409,23 +406,6 @@ impl Widget for TextField {
         #[cfg(debug_assertions)]
         self.debug_log_boundaries("layout");
 
-        // RFC-HAL-107: Process pending click using substrate hit_test_click
-        if let Some(click_x) = self.pending_click_x.get() {
-            let boundaries = self.state.layout_cache.boundaries();
-            // Convert widget-local click_x to text-space x (accounting for padding and scroll)
-            let scroll_x = self.state.scroll_x.get();
-            let x = click_x - padding_x + scroll_x;
-            let y = 0.0; // Single-line: always line 0
-            hit_test_click(
-                &mut self.state.cursor,
-                &mut self.state.selection,
-                boundaries,
-                x,
-                y,
-            );
-            self.pending_click_x.set(None);
-        }
-
         let height = padding_y * 2.0 + line_height;
         let width = constraints.max_width;
         LayoutResult::fit(Size::new(width, height))
@@ -555,46 +535,110 @@ impl Widget for TextField {
         self.update_caret_blink(cx, 530);
 
         match event {
-            Event::Pointer(pe) => match pe.kind {
-                PointerEventKind::Down => {
-                    if pe.button != Some(PointerButton::Primary) {
-                        return false;
+            Event::Pointer(pe) => {
+                const PADDING_X: f32 = 8.0; // Match layout padding
+
+                match pe.kind {
+                    PointerEventKind::Down => {
+                        if pe.button != Some(PointerButton::Primary) {
+                            return false;
+                        }
+                        cx.request_focus();
+                        self.focused = true;
+
+                        // Request pointer capture for drag
+                        cx.capture_pointer(PointerButton::Primary);
+
+                        // Immediate caret placement via hit-test
+                        let boundaries = self.state.layout_cache.boundaries();
+                        let scroll_x = self.state.scroll_x.get();
+                        let x_logical = pe.local_pos.0 - PADDING_X + scroll_x;
+                        let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
+
+                        eprintln!(
+                            "Down: local_x={:.1}, x_logical={:.1}, hit_pos={}",
+                            pe.local_pos.0, x_logical, hit_pos
+                        );
+
+                        // Collapse selection to click position
+                        self.state.cursor.pos = hit_pos;
+                        self.state.selection.anchor = hit_pos;
+                        self.state.selection.head = hit_pos;
+
+                        // Start drag mode
+                        self.state.drag_mode = TextFieldDragMode::Character { anchor: hit_pos };
+
+                        self.reset_caret_blink(cx);
+                        true
                     }
-                    tracing::info!("TextField: PointerDown → requesting focus");
-                    cx.request_focus();
-                    self.focused = true;
+                    PointerEventKind::Move => {
+                        // Drag selection while button is held
+                        if let TextFieldDragMode::Character { anchor } = self.state.drag_mode {
+                            let boundaries = self.state.layout_cache.boundaries();
+                            let scroll_x = self.state.scroll_x.get();
+                            let x_logical = pe.local_pos.0 - PADDING_X + scroll_x;
+                            let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
 
-                    // Store click X for deferred caret positioning (processed in layout)
-                    self.pending_click_x.set(Some(pe.local_pos.0));
+                            eprintln!(
+                                "Move: local_x={:.1}, x_logical={:.1}, hit_pos={}, anchor={}",
+                                pe.local_pos.0, x_logical, hit_pos, anchor
+                            );
 
-                    self.reset_caret_blink(cx);
-                    true
-                }
-                PointerEventKind::DoubleClick => {
-                    if pe.button != Some(PointerButton::Primary) {
-                        return false;
+                            // Update selection: anchor stays, head follows mouse
+                            self.state.selection.anchor = anchor;
+                            self.state.selection.head = hit_pos;
+                            self.state.cursor.pos = hit_pos;
+
+                            self.reset_caret_blink(cx);
+                            true
+                        } else {
+                            false
+                        }
                     }
-                    // Double-click: select word at click position
-                    let boundaries = self.state.layout_cache.boundaries();
-                    let text = self.state.document.text();
-                    let scroll_x = self.state.scroll_x.get();
-                    let padding_x = 8.0; // Match layout padding
-                    let x = pe.local_pos.0 - padding_x + scroll_x;
+                    PointerEventKind::Up => {
+                        if pe.button != Some(PointerButton::Primary) {
+                            return false;
+                        }
+                        eprintln!(
+                            "Up: selection anchor={}, head={}",
+                            self.state.selection.anchor, self.state.selection.head
+                        );
+                        // End drag mode and release capture
+                        self.state.drag_mode = TextFieldDragMode::None;
+                        cx.release_pointer();
+                        true
+                    }
+                    PointerEventKind::DoubleClick => {
+                        if pe.button != Some(PointerButton::Primary) {
+                            return false;
+                        }
+                        // Double-click: select word at click position
+                        let boundaries = self.state.layout_cache.boundaries();
+                        let text = self.state.document.text();
+                        let scroll_x = self.state.scroll_x.get();
+                        let x_logical = pe.local_pos.0 - PADDING_X + scroll_x;
+                        let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
+                        let word = find_word_at(boundaries, text, hit_pos);
 
-                    // Hit-test to get byte position, then find word
-                    let hit_pos = crate::core::editing::hit_test_x_y(boundaries, x, 0.0);
-                    let word = find_word_at(boundaries, text, hit_pos);
+                        eprintln!(
+                            "DoubleClick: hit_pos={}, word={}..{}",
+                            hit_pos, word.start, word.end
+                        );
 
-                    // Set selection to cover the word
-                    self.state.selection.anchor = word.start;
-                    self.state.selection.head = word.end;
-                    self.state.cursor.pos = word.end;
+                        // Set selection to cover the word
+                        self.state.selection.anchor = word.start;
+                        self.state.selection.head = word.end;
+                        self.state.cursor.pos = word.end;
 
-                    self.reset_caret_blink(cx);
-                    true
+                        // Don't start drag on double-click
+                        self.state.drag_mode = TextFieldDragMode::None;
+
+                        self.reset_caret_blink(cx);
+                        true
+                    }
+                    _ => false,
                 }
-                _ => false,
-            },
+            }
             // RFC-HAL-107: Key handling via substrate (no char-based helpers)
             Event::Key(KeyEvent {
                 key_code,
@@ -791,6 +835,8 @@ impl Widget for TextField {
         tracing::info!("TextField: on_blur");
         self.focused = false;
         self.caret_visible.set(false);
+        // Clear drag mode on blur
+        self.state.drag_mode = TextFieldDragMode::None;
     }
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
