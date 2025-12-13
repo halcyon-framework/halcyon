@@ -88,7 +88,10 @@ fn test_enter_middle_of_first_line() {
     );
 
     // Assert cursor.pos == 8 (after the inserted newline)
-    assert_eq!(cursor.pos, 8, "Cursor should advance by 1 after inserting newline");
+    assert_eq!(
+        cursor.pos, 8,
+        "Cursor should advance by 1 after inserting newline"
+    );
 
     // Assert selection collapsed at cursor.pos
     assert_eq!(
@@ -268,7 +271,10 @@ fn test_enter_replaces_selection() {
     apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, "\n");
 
     // "Hell" + "\n" + "rld" = "Hell\nrld"
-    assert_eq!(text, "Hell\nrld", "Enter should replace selection with newline");
+    assert_eq!(
+        text, "Hell\nrld",
+        "Enter should replace selection with newline"
+    );
     assert_eq!(cursor.pos, 5, "Cursor should be after inserted newline");
     assert_eq!(selection.anchor, 5, "Selection should collapse to cursor");
     assert_eq!(selection.head, 5, "Selection should collapse to cursor");
@@ -288,22 +294,14 @@ fn test_many_sequential_enters() {
 
     // Press Enter 5 times
     for i in 0..5 {
-        assert_valid_boundary(
-            &boundaries,
-            cursor.pos,
-            &format!("Before Enter #{}", i + 1),
-        );
+        assert_valid_boundary(&boundaries, cursor.pos, &format!("Before Enter #{}", i + 1));
 
         apply_insert_op(&mut text, &mut selection, &mut cursor, &boundaries, "\n");
 
         // Rebuild boundaries after each insert
         boundaries = make_multiline_ascii_boundaries(&text);
 
-        assert_valid_boundary(
-            &boundaries,
-            cursor.pos,
-            &format!("After Enter #{}", i + 1),
-        );
+        assert_valid_boundary(&boundaries, cursor.pos, &format!("After Enter #{}", i + 1));
     }
 
     assert_eq!(text, "A\n\n\n\n\n", "Should have 5 newlines after 'A'");

@@ -390,6 +390,34 @@ impl Widget for TextArea {
         if self.layout_dirty.get() || cache.needs_rebuild(doc_version, text_width) {
             cache.rebuild(doc.text(), doc_version, text_width, cx.text_engine);
             self.layout_dirty.set(false);
+
+            // DEBUG: Post-rebuild validation
+            #[cfg(debug_assertions)]
+            {
+                let boundaries = cache.boundaries();
+                let cursor_pos = self.state.cursor.pos;
+                let cursor_valid = boundaries.iter().any(|b| b.byte_start == cursor_pos);
+
+                if !cursor_valid {
+                    eprintln!(
+                        "[TextArea Layout] ERROR: cursor.pos={} NOT in rebuilt boundaries! \
+                         doc_len={}, boundary_count={}, valid_positions={:?}",
+                        cursor_pos,
+                        doc.len(),
+                        boundaries.len(),
+                        boundaries.iter().map(|b| b.byte_start).collect::<Vec<_>>()
+                    );
+                }
+
+                debug_assert!(
+                    cursor_valid,
+                    "[TextArea Layout] cursor.pos={} not valid after rebuild! \
+                     doc_len={}, boundaries={:?}",
+                    cursor_pos,
+                    doc.len(),
+                    boundaries.iter().map(|b| b.byte_start).collect::<Vec<_>>()
+                );
+            }
         }
 
         // Compute content height
@@ -655,6 +683,36 @@ impl Widget for TextArea {
                 ..
             }) if self.focused => {
                 let boundaries = self.state.layout_cache.boundaries();
+
+                // DEBUG: Epoch validation - assert boundaries are fresh
+                #[cfg(debug_assertions)]
+                {
+                    let doc_len = self.state.document.len();
+                    let boundary_count = boundaries.len();
+                    let cursor_in_bounds = boundaries
+                        .iter()
+                        .any(|b| b.byte_start == self.state.cursor.pos);
+
+                    if self.layout_dirty.get() {
+                        eprintln!(
+                            "[TextArea DEBUG] WARNING: Key event with layout_dirty=true! \
+                             doc_len={}, boundaries={}, cursor={}",
+                            doc_len, boundary_count, self.state.cursor.pos
+                        );
+                    }
+
+                    if !cursor_in_bounds {
+                        eprintln!(
+                            "[TextArea DEBUG] ERROR: cursor.pos={} NOT in boundaries! \
+                             doc_len={}, boundary_count={}, valid_positions={:?}",
+                            self.state.cursor.pos,
+                            doc_len,
+                            boundary_count,
+                            boundaries.iter().map(|b| b.byte_start).collect::<Vec<_>>()
+                        );
+                    }
+                }
+
                 let mut cursor_moved = false;
                 let shift = modifiers.shift;
                 let ctrl = modifiers.ctrl;
@@ -808,6 +866,29 @@ impl Widget for TextArea {
                     // ============================================================
                     (KeyCode::Enter, _, _) => {
                         // Insert newline
+
+                        // DEBUG: Pre-Enter state capture
+                        #[cfg(debug_assertions)]
+                        let pre_doc_len = self.state.document.len();
+                        #[cfg(debug_assertions)]
+                        let pre_cursor_pos = self.state.cursor.pos;
+
+                        // DEBUG: Assert cursor is valid before Enter
+                        #[cfg(debug_assertions)]
+                        {
+                            let cursor_valid = boundaries
+                                .iter()
+                                .any(|b| b.byte_start == self.state.cursor.pos);
+                            debug_assert!(
+                                cursor_valid,
+                                "[TextArea Enter] PRE: cursor.pos={} not in boundaries! \
+                                 doc_len={}, boundaries={:?}",
+                                self.state.cursor.pos,
+                                self.state.document.len(),
+                                boundaries.iter().map(|b| b.byte_start).collect::<Vec<_>>()
+                            );
+                        }
+
                         let edit_kind = if self.state.selection.anchor != self.state.selection.head
                         {
                             EditKind::SelectionDelete
@@ -827,6 +908,40 @@ impl Widget for TextArea {
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
                         cx.invalidate_layout();
+
+                        // DEBUG: Post-Enter assertions
+                        #[cfg(debug_assertions)]
+                        {
+                            let post_doc_len = self.state.document.len();
+                            let post_cursor_pos = self.state.cursor.pos;
+
+                            debug_assert!(
+                                post_doc_len == pre_doc_len + 1,
+                                "[TextArea Enter] POST: doc_len did not increase by 1! \
+                                 pre={}, post={}",
+                                pre_doc_len,
+                                post_doc_len
+                            );
+
+                            debug_assert!(
+                                post_cursor_pos == pre_cursor_pos + 1,
+                                "[TextArea Enter] POST: cursor did not advance by 1! \
+                                 pre={}, post={}",
+                                pre_cursor_pos,
+                                post_cursor_pos
+                            );
+
+                            debug_assert!(
+                                self.layout_dirty.get(),
+                                "[TextArea Enter] POST: layout_dirty should be true!"
+                            );
+
+                            eprintln!(
+                                "[TextArea Enter] OK: doc {} -> {}, cursor {} -> {}, layout_dirty=true",
+                                pre_doc_len, post_doc_len, pre_cursor_pos, post_cursor_pos
+                            );
+                        }
+
                         cursor_moved = true;
                     }
                     (KeyCode::Backspace, _, _) => {
