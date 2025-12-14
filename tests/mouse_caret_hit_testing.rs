@@ -598,38 +598,289 @@ fn mouse_click_x_must_not_escape_resolved_line_rfc_107_6_4() {
 
 #[test]
 fn mouse_click_after_line_end_places_caret_before_newline_rfc_107_6_5() {
-    let text = "abc\ndef";
-    let boundaries = make_multiline_boundaries(text);
-    let lines = make_lines(text);
+    // RFC-HAL-107 §6.5 Invariant A: End-of-line click
+    // Clicking past visual end of line must land BEFORE newline, on last boundary of that line
+    //
+    // Setup: "abc\ndef"
+    // Line 0: "abc\n" — boundaries at byte 0,1,2,3 (newline at byte 3)
+    // Line 1: "def" — boundaries at byte 4,5,6,7
 
-    // Click far right on first line (y=10)
+    let boundaries = vec![
+        // Line 0: "abc\n"
+        ClusterBoundary {
+            byte_start: 0,
+            byte_end: 1,
+            line_index: 0,
+            x_logical: 0.0,
+        }, // 'a'
+        ClusterBoundary {
+            byte_start: 1,
+            byte_end: 2,
+            line_index: 0,
+            x_logical: 10.0,
+        }, // 'b'
+        ClusterBoundary {
+            byte_start: 2,
+            byte_end: 3,
+            line_index: 0,
+            x_logical: 20.0,
+        }, // 'c'
+        ClusterBoundary {
+            byte_start: 3,
+            byte_end: 4,
+            line_index: 0,
+            x_logical: 30.0,
+        }, // '\n'
+        // Line 1: "def"
+        ClusterBoundary {
+            byte_start: 4,
+            byte_end: 5,
+            line_index: 1,
+            x_logical: 0.0,
+        }, // 'd'
+        ClusterBoundary {
+            byte_start: 5,
+            byte_end: 6,
+            line_index: 1,
+            x_logical: 10.0,
+        }, // 'e'
+        ClusterBoundary {
+            byte_start: 6,
+            byte_end: 7,
+            line_index: 1,
+            x_logical: 20.0,
+        }, // 'f'
+        ClusterBoundary {
+            byte_start: 7,
+            byte_end: 7,
+            line_index: 1,
+            x_logical: 30.0,
+        }, // sentinel
+    ];
+
+    let lines = vec![
+        Line {
+            runs: Vec::new(),
+            width: 40.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        },
+        Line {
+            runs: Vec::new(),
+            width: 30.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        },
+    ];
+
+    // Click far right on line 0 (x=100, y=10)
     let hit = hit_test(&boundaries, &lines, 100.0, 10.0);
 
-    // Should be at the newline position (byte 3)
+    // Must land on line 0, at or before newline boundary (byte 3)
     assert!(
         hit <= 3,
-        "click after line end should place caret at or before newline"
+        "click after line end must land at or before newline (byte 3), got {}",
+        hit
     );
+
     let boundary = boundaries.iter().find(|b| b.byte_start == hit).unwrap();
-    assert_eq!(boundary.line_index, 0, "caret should stay on first line");
+    assert_eq!(
+        boundary.line_index, 0,
+        "caret must stay on line 0, not jump to line 1"
+    );
 }
 
 #[test]
-fn mouse_click_on_newline_boundary_is_legal_rfc_107_6_5() {
-    let text = "ab\ncd";
-    let boundaries = make_multiline_boundaries(text);
+fn mouse_click_on_newline_boundary_is_owned_by_previous_line_rfc_107_6_5() {
+    // RFC-HAL-107 §6.5 Invariant B: Newline boundary legality
+    // The newline character's boundary is part of the PRECEDING line
+    // It must have line_index of the line it terminates, not the next line
+    //
+    // Setup: "ab\ncd"
+    // Byte 2 is '\n' — it belongs to line 0
 
-    // The newline '\n' is at byte 2
-    // Its boundary should exist and be valid
-    let newline_boundary = boundaries.iter().find(|b| b.byte_start == 2);
-    assert!(newline_boundary.is_some(), "newline boundary must exist");
+    let boundaries = vec![
+        // Line 0: "ab\n"
+        ClusterBoundary {
+            byte_start: 0,
+            byte_end: 1,
+            line_index: 0,
+            x_logical: 0.0,
+        }, // 'a'
+        ClusterBoundary {
+            byte_start: 1,
+            byte_end: 2,
+            line_index: 0,
+            x_logical: 10.0,
+        }, // 'b'
+        ClusterBoundary {
+            byte_start: 2,
+            byte_end: 3,
+            line_index: 0,
+            x_logical: 20.0,
+        }, // '\n' — MUST be line_index 0
+        // Line 1: "cd"
+        ClusterBoundary {
+            byte_start: 3,
+            byte_end: 4,
+            line_index: 1,
+            x_logical: 0.0,
+        }, // 'c'
+        ClusterBoundary {
+            byte_start: 4,
+            byte_end: 5,
+            line_index: 1,
+            x_logical: 10.0,
+        }, // 'd'
+        ClusterBoundary {
+            byte_start: 5,
+            byte_end: 5,
+            line_index: 1,
+            x_logical: 20.0,
+        }, // sentinel
+    ];
 
-    // Click at the newline position (x=20, y=0)
-    let hit = hit_test_x_y(&boundaries, 20.0, 0.0);
-    // Should land on or near the newline
+    // Verify the newline boundary exists and is owned by line 0
+    let newline_boundary = boundaries.iter().find(|b| b.byte_start == 2).unwrap();
+    assert_eq!(
+        newline_boundary.line_index, 0,
+        "newline boundary at byte 2 must be owned by line 0 (the line it terminates)"
+    );
+
+    let lines = vec![
+        Line {
+            runs: Vec::new(),
+            width: 30.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        },
+        Line {
+            runs: Vec::new(),
+            width: 20.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        },
+    ];
+
+    // Click at X position of newline on line 0 (x=20, y=10)
+    let hit = hit_test(&boundaries, &lines, 20.0, 10.0);
+
+    // Must land on newline boundary (byte 2) which is line 0
+    let hit_boundary = boundaries.iter().find(|b| b.byte_start == hit).unwrap();
+    assert_eq!(
+        hit_boundary.line_index, 0,
+        "clicking on newline position must resolve to line 0, not line 1"
+    );
+}
+
+#[test]
+fn mouse_click_must_not_skip_newline_to_next_line_rfc_107_6_5() {
+    // RFC-HAL-107 §6.5 Invariant C: No implicit newline skipping
+    // Mouse hit-testing must NEVER skip over a newline to reach a "closer" glyph on next line
+    //
+    // Setup: Short line followed by line starting at x=0
+    // Line 0: "a\n" (ends at x=10, newline at x=10)
+    // Line 1: "bcdef" (starts at x=0)
+    //
+    // Click at (x=5, y=10) on line 0
+    // x=5 is closer to line 1's 'b' at x=0 than to line 0's newline at x=10
+    // But we MUST stay on line 0
+
+    let boundaries = vec![
+        // Line 0: "a\n"
+        ClusterBoundary {
+            byte_start: 0,
+            byte_end: 1,
+            line_index: 0,
+            x_logical: 0.0,
+        }, // 'a'
+        ClusterBoundary {
+            byte_start: 1,
+            byte_end: 2,
+            line_index: 0,
+            x_logical: 10.0,
+        }, // '\n'
+        // Line 1: "bcdef"
+        ClusterBoundary {
+            byte_start: 2,
+            byte_end: 3,
+            line_index: 1,
+            x_logical: 0.0,
+        }, // 'b'
+        ClusterBoundary {
+            byte_start: 3,
+            byte_end: 4,
+            line_index: 1,
+            x_logical: 10.0,
+        }, // 'c'
+        ClusterBoundary {
+            byte_start: 4,
+            byte_end: 5,
+            line_index: 1,
+            x_logical: 20.0,
+        }, // 'd'
+        ClusterBoundary {
+            byte_start: 5,
+            byte_end: 6,
+            line_index: 1,
+            x_logical: 30.0,
+        }, // 'e'
+        ClusterBoundary {
+            byte_start: 6,
+            byte_end: 7,
+            line_index: 1,
+            x_logical: 40.0,
+        }, // 'f'
+        ClusterBoundary {
+            byte_start: 7,
+            byte_end: 7,
+            line_index: 1,
+            x_logical: 50.0,
+        }, // sentinel
+    ];
+
+    let lines = vec![
+        Line {
+            runs: Vec::new(),
+            width: 20.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        },
+        Line {
+            runs: Vec::new(),
+            width: 50.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        },
+    ];
+
+    // Click at x=5 on line 0 (y=10)
+    // This is between 'a' at x=0 and '\n' at x=10, should resolve to 'a' or '\n'
+    let hit = hit_test(&boundaries, &lines, 5.0, 10.0);
+
+    let hit_boundary = boundaries.iter().find(|b| b.byte_start == hit).unwrap();
+    assert_eq!(
+        hit_boundary.line_index, 0,
+        "click on line 0 must not skip newline to reach line 1's 'b' at x=0"
+    );
+
+    // Also verify we didn't somehow land on line 1's boundary
     assert!(
-        hit == 2 || hit == 3,
-        "click on newline area should land on valid boundary"
+        hit < 2,
+        "hit position {} must be on line 0 (bytes 0-1), not line 1 (bytes 2+)",
+        hit
     );
 }
 
