@@ -446,6 +446,27 @@ If *any* of these break, the editor is broken, even if it “looks okay”.
     * Sets both to the cursor position
 7. Selection never points outside the document.
 
+### 7.6 Mouse-Initiated Caret + Selection Semantics — Preferred X Handling
+
+Mouse-initiated caret placement (including single click and Shift+click) **clears `preferred_x`**.
+
+Mouse input does not establish or preserve horizontal navigation intent.
+`preferred_x` is reserved exclusively for keyboard-driven vertical movement (Up/Down).
+
+**Normative Rules:**
+
+1. Any mouse click resets `preferred_x` to `None`
+2. Shift+click resets `preferred_x` to `None`
+3. Clicks on empty lines do not carry horizontal intent
+4. Clicks above/below text bounds do not establish horizontal intent
+5. Repeated clicks are idempotent with respect to `preferred_x`
+
+**Rationale:**
+
+Horizontal intent (`preferred_x`) exists to preserve the user's desired column position across vertical keyboard navigation. Mouse clicks represent explicit positional intent — the user clicked where they want the caret. There is no "memory" to preserve; the click itself is the intent.
+
+Clearing `preferred_x` on mouse click ensures that subsequent Up/Down navigation starts fresh from the clicked position rather than jumping to a previously remembered column.
+
 ---
 
 ## 8. Text Insertion Invariants
