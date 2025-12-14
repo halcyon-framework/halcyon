@@ -168,3 +168,16 @@ impl Default for TextLayoutCache {
         Self::new(16.0, Color::WHITE)
     }
 }
+
+// ============================================================================
+// Test Harness Primitives (RFC-HAL-109 Stage A)
+// ============================================================================
+
+#[cfg(test)]
+impl TextLayoutCache {
+    /// Inject pre-built cluster boundaries for testing.
+    /// Bypasses layout() entirely - no text shaping, no engine access.
+    pub fn set_boundaries_for_test(&mut self, boundaries: Vec<ClusterBoundary>) {
+        self.boundaries = boundaries;
+    }
+}

@@ -1319,3 +1319,31 @@ impl TextArea {
         }
     }
 }
+
+// ============================================================================
+// Test Harness Primitives (RFC-HAL-109 Stage A)
+// ============================================================================
+
+#[cfg(test)]
+use crate::core::editing::ClusterBoundary;
+
+#[cfg(test)]
+impl TextArea {
+    /// Set focused state directly for testing.
+    /// Does NOT call focus handlers or trigger side effects.
+    pub fn set_focused_for_test(&mut self, focused: bool) {
+        self.focused = focused;
+    }
+
+    /// Replace config for testing policy behavior.
+    /// No validation, no derived state recomputation.
+    pub fn set_config_for_test(&mut self, config: TextAreaConfig) {
+        self.config = config;
+    }
+
+    /// Inject pre-built cluster boundaries for testing.
+    /// Bypasses layout() entirely - writes directly to layout_cache.
+    pub fn set_boundaries_for_test(&mut self, boundaries: Vec<ClusterBoundary>) {
+        self.state.layout_cache.set_boundaries_for_test(boundaries);
+    }
+}
