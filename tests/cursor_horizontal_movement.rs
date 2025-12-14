@@ -641,3 +641,175 @@ fn utf8_movement_visits_correct_byte_positions_rfc_107_3_5() {
         expected, visited
     );
 }
+
+// ============================================================================
+// RFC-HAL-107 §7.1 — Per-Line Horizontal Movement (Multi-Line)
+// ============================================================================
+
+/// Helper: Create boundaries for multi-line text with explicit line_index.
+/// Text: "AB\nCD\nEF" (3 lines, 2 chars each + newlines)
+fn make_multiline_boundaries() -> Vec<ClusterBoundary> {
+    // Line 0: "AB\n" -> bytes 0,1,2 (newline at 2)
+    // Line 1: "CD\n" -> bytes 3,4,5 (newline at 5)
+    // Line 2: "EF"   -> bytes 6,7 (no trailing newline)
+    vec![
+        // Line 0: A, B, \n
+        ClusterBoundary {
+            byte_start: 0,
+            byte_end: 1,
+            line_index: 0,
+            x_logical: 0.0,
+        },
+        ClusterBoundary {
+            byte_start: 1,
+            byte_end: 2,
+            line_index: 0,
+            x_logical: 10.0,
+        },
+        ClusterBoundary {
+            byte_start: 2,
+            byte_end: 3,
+            line_index: 0,
+            x_logical: 20.0,
+        }, // \n sentinel for line 0
+        // Line 1: C, D, \n
+        ClusterBoundary {
+            byte_start: 3,
+            byte_end: 4,
+            line_index: 1,
+            x_logical: 0.0,
+        },
+        ClusterBoundary {
+            byte_start: 4,
+            byte_end: 5,
+            line_index: 1,
+            x_logical: 10.0,
+        },
+        ClusterBoundary {
+            byte_start: 5,
+            byte_end: 6,
+            line_index: 1,
+            x_logical: 20.0,
+        }, // \n sentinel for line 1
+        // Line 2: E, F, sentinel
+        ClusterBoundary {
+            byte_start: 6,
+            byte_end: 7,
+            line_index: 2,
+            x_logical: 0.0,
+        },
+        ClusterBoundary {
+            byte_start: 7,
+            byte_end: 8,
+            line_index: 2,
+            x_logical: 10.0,
+        },
+        ClusterBoundary {
+            byte_start: 8,
+            byte_end: 8,
+            line_index: 2,
+            x_logical: 20.0,
+        }, // sentinel
+    ]
+}
+
+#[test]
+fn cursor_left_moves_to_previous_boundary_rfc_107_7_1() {
+    // RFC-HAL-107 §7.1: Left arrow moves to previous boundary.byte_start on same line.
+    // Text: "AB\nCD\nEF"
+    let boundaries = make_multiline_boundaries();
+
+    // Cursor at position 4 (D on line 1), move left should go to 3 (C on line 1)
+    let mut cursor = TextCursor::at(4);
+    let mut selection = Selection::at(4);
+
+    move_left_collapse(&mut cursor, &mut selection, &boundaries);
+
+    assert_eq!(
+        cursor.pos, 3,
+        "RFC-HAL-107 §7.1: Left must move to previous boundary on same line. Expected 3 (C), got {}",
+        cursor.pos
+    );
+
+    // Verify we stayed on line 1
+    let landing_boundary = boundaries
+        .iter()
+        .find(|b| b.byte_start == cursor.pos)
+        .unwrap();
+    assert_eq!(
+        landing_boundary.line_index, 1,
+        "RFC-HAL-107 §7.1: Left must not cross line boundary. Expected line 1, got {}",
+        landing_boundary.line_index
+    );
+}
+
+#[test]
+fn cursor_right_moves_to_next_boundary_rfc_107_7_1() {
+    // RFC-HAL-107 §7.1: Right arrow moves to next boundary.byte_start on same line.
+    // Text: "AB\nCD\nEF"
+    let boundaries = make_multiline_boundaries();
+
+    // Cursor at position 3 (C on line 1), move right should go to 4 (D on line 1)
+    let mut cursor = TextCursor::at(3);
+    let mut selection = Selection::at(3);
+
+    move_right_collapse(&mut cursor, &mut selection, &boundaries);
+
+    assert_eq!(
+        cursor.pos, 4,
+        "RFC-HAL-107 §7.1: Right must move to next boundary on same line. Expected 4 (D), got {}",
+        cursor.pos
+    );
+
+    // Verify we stayed on line 1
+    let landing_boundary = boundaries
+        .iter()
+        .find(|b| b.byte_start == cursor.pos)
+        .unwrap();
+    assert_eq!(
+        landing_boundary.line_index, 1,
+        "RFC-HAL-107 §7.1: Right must not cross line boundary. Expected line 1, got {}",
+        landing_boundary.line_index
+    );
+}
+
+#[test]
+fn cursor_left_at_line_start_is_noop_rfc_107_7_1() {
+    // RFC-HAL-107 §7.1: At start of line, left does nothing (no implicit line crossing).
+    // Text: "AB\nCD\nEF"
+    let boundaries = make_multiline_boundaries();
+
+    // Cursor at position 3 (C, start of line 1), move left should be noop
+    let mut cursor = TextCursor::at(3);
+    let mut selection = Selection::at(3);
+
+    move_left_collapse(&mut cursor, &mut selection, &boundaries);
+
+    assert_eq!(
+        cursor.pos, 3,
+        "RFC-HAL-107 §7.1: Left at line start must be noop. Expected 3, got {} (would be {} if crossed line)",
+        cursor.pos, 2
+    );
+}
+
+#[test]
+fn cursor_right_at_line_end_is_noop_rfc_107_7_1() {
+    // RFC-HAL-107 §7.1: At end of line, right does nothing (no implicit line crossing).
+    // Text: "AB\nCD\nEF"
+    let boundaries = make_multiline_boundaries();
+
+    // Cursor at position 5 (\n sentinel, end of line 1), move right should be noop
+    // Actually, cursor should be at the last content position before newline
+    // Position 4 is 'D', position 5 is the newline boundary
+    // At position 5 (line 1 end sentinel), right should NOT cross to position 6 (line 2)
+    let mut cursor = TextCursor::at(5);
+    let mut selection = Selection::at(5);
+
+    move_right_collapse(&mut cursor, &mut selection, &boundaries);
+
+    assert_eq!(
+        cursor.pos, 5,
+        "RFC-HAL-107 §7.1: Right at line end must be noop. Expected 5, got {} (would be {} if crossed line)",
+        cursor.pos, 6
+    );
+}

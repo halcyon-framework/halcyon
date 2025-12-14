@@ -1788,9 +1788,15 @@ pub fn move_left_collapse(
     }
 
     // Normal left movement
+    // RFC-HAL-107 §7.1: Constrain by line_index - do not cross lines
     let i = find_cluster_index(boundaries, cursor.pos);
     if i > 0 {
-        cursor.pos = boundaries[i - 1].byte_start;
+        let current_line = boundaries[i].line_index;
+        let target_line = boundaries[i - 1].line_index;
+        if current_line == target_line {
+            cursor.pos = boundaries[i - 1].byte_start;
+        }
+        // else: at line start, noop
     }
     selection.clear(cursor.pos);
 }
@@ -1815,9 +1821,15 @@ pub fn move_right_collapse(
     }
 
     // Normal right movement
+    // RFC-HAL-107 §7.1: Constrain by line_index - do not cross lines
     let i = find_cluster_index(boundaries, cursor.pos);
     if i + 1 < boundaries.len() {
-        cursor.pos = boundaries[i + 1].byte_start;
+        let current_line = boundaries[i].line_index;
+        let target_line = boundaries[i + 1].line_index;
+        if current_line == target_line {
+            cursor.pos = boundaries[i + 1].byte_start;
+        }
+        // else: at line end, noop
     }
     selection.clear(cursor.pos);
 }
