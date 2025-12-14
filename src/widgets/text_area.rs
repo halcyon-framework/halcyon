@@ -38,6 +38,11 @@ use crate::core::editing::{
     move_right_select,
     move_up,
     move_up_select,
+    // Word navigation
+    move_word_left,
+    move_word_left_select,
+    move_word_right,
+    move_word_right_select,
 };
 use crate::core::editing_history::{EditKind, EditSnapshot, UndoHistory};
 use crate::core::event::{
@@ -784,24 +789,85 @@ impl Widget for TextArea {
                     }
 
                     // ============================================================
-                    // Shift: Selection extension
+                    // Left/Right: Word navigation + character navigation
+                    // Word-mod: Alt on macOS, Ctrl on non-macOS
                     // ============================================================
-                    (KeyCode::Left, true, false) => {
-                        move_left_select(
-                            &mut self.state.cursor,
-                            &mut self.state.selection,
-                            boundaries,
-                        );
+                    (KeyCode::Left, _, _) => {
+                        let text = self.state.document.text();
+                        #[cfg(target_os = "macos")]
+                        let word_mod = modifiers.alt;
+                        #[cfg(not(target_os = "macos"))]
+                        let word_mod = modifiers.ctrl;
+
+                        if word_mod && modifiers.shift {
+                            move_word_left_select(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                                text,
+                            );
+                        } else if word_mod {
+                            move_word_left(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                                text,
+                            );
+                        } else if modifiers.shift {
+                            move_left_select(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                            );
+                        } else {
+                            move_left_collapse(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                            );
+                        }
                         cursor_moved = true;
                     }
-                    (KeyCode::Right, true, false) => {
-                        move_right_select(
-                            &mut self.state.cursor,
-                            &mut self.state.selection,
-                            boundaries,
-                        );
+                    (KeyCode::Right, _, _) => {
+                        let text = self.state.document.text();
+                        #[cfg(target_os = "macos")]
+                        let word_mod = modifiers.alt;
+                        #[cfg(not(target_os = "macos"))]
+                        let word_mod = modifiers.ctrl;
+
+                        if word_mod && modifiers.shift {
+                            move_word_right_select(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                                text,
+                            );
+                        } else if word_mod {
+                            move_word_right(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                                text,
+                            );
+                        } else if modifiers.shift {
+                            move_right_select(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                            );
+                        } else {
+                            move_right_collapse(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                            );
+                        }
                         cursor_moved = true;
                     }
+
+                    // ============================================================
+                    // Shift: Selection extension (Up/Down/Home/End)
+                    // ============================================================
                     (KeyCode::Up, true, false) => {
                         move_up_select(
                             &mut self.state.cursor,
@@ -836,24 +902,9 @@ impl Widget for TextArea {
                     }
 
                     // ============================================================
-                    // No modifiers: Basic navigation
+                    // No modifiers: Basic navigation (Up/Down/Home/End)
+                    // Note: Left/Right handled above with word navigation
                     // ============================================================
-                    (KeyCode::Left, false, false) => {
-                        move_left_collapse(
-                            &mut self.state.cursor,
-                            &mut self.state.selection,
-                            boundaries,
-                        );
-                        cursor_moved = true;
-                    }
-                    (KeyCode::Right, false, false) => {
-                        move_right_collapse(
-                            &mut self.state.cursor,
-                            &mut self.state.selection,
-                            boundaries,
-                        );
-                        cursor_moved = true;
-                    }
                     (KeyCode::Up, false, false) => {
                         move_up(
                             &mut self.state.cursor,

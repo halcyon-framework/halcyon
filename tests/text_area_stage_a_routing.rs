@@ -432,7 +432,6 @@ fn t4_policy_allow_navigation_end() {
 /// Test: From position 11, word-nav-left should move to 8, then to 4.
 /// This proves word navigation, not char navigation (which would move 11→10→9...).
 #[test]
-#[ignore = "Word navigation routing not yet implemented in TextArea (INV-A.12)"]
 fn t5_word_navigation_alt_left() {
     let text = "abc def ghi";
     let mut textarea = TextArea::new().with_text(text);
