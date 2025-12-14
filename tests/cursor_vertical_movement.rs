@@ -689,3 +689,42 @@ fn single_line_move_down_is_noop_rfc_107_4_7() {
         "move_down on single line must not change position"
     );
 }
+
+// ============================================================================
+// RFC-HAL-107 §7.2 — Horizontal Intent Preservation (Vertical Movement)
+// ============================================================================
+
+#[test]
+fn cursor_down_preserves_horizontal_intent_rfc_107_7_2() {
+    // RFC-HAL-107 §7.2: Down arrow preserves horizontal intent (preferred_x).
+    // When moving down to a line of equal or greater width, cursor lands at same X.
+    todo!("§7.2 skeleton - down preserves horizontal intent")
+}
+
+#[test]
+fn cursor_up_preserves_horizontal_intent_rfc_107_7_2() {
+    // RFC-HAL-107 §7.2: Up arrow preserves horizontal intent (preferred_x).
+    // When moving up to a line of equal or greater width, cursor lands at same X.
+    todo!("§7.2 skeleton - up preserves horizontal intent")
+}
+
+#[test]
+fn cursor_down_clamps_to_line_end_if_shorter_rfc_107_7_2() {
+    // RFC-HAL-107 §7.2: If target line is shorter, cursor clamps to line end.
+    // Horizontal intent is preserved in preferred_x for future moves.
+    todo!("§7.2 skeleton - down clamps to shorter line end")
+}
+
+#[test]
+fn cursor_up_clamps_to_line_end_if_shorter_rfc_107_7_2() {
+    // RFC-HAL-107 §7.2: If target line is shorter, cursor clamps to line end.
+    // Horizontal intent is preserved in preferred_x for future moves.
+    todo!("§7.2 skeleton - up clamps to shorter line end")
+}
+
+#[test]
+fn cursor_vertical_movement_ignores_previous_line_width_rfc_107_7_2() {
+    // RFC-HAL-107 §7.2: Vertical movement uses preferred_x, not previous line width.
+    // Moving from short line to long line should NOT stop at previous line's width.
+    todo!("§7.2 skeleton - ignores previous line width")
+}
