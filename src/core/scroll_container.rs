@@ -401,6 +401,19 @@ impl ScrollContainer {
     }
 }
 
+// ============================================================================
+// Test Harness (RFC-HAL-109 Stage D)
+// ============================================================================
+
+#[cfg(any(test, feature = "test-harness"))]
+impl ScrollContainer {
+    /// Set visual offset directly for testing Stage D paint invariants.
+    /// Allows testing visual vs target separation without animation.
+    pub fn set_visual_offset_for_test(&mut self, offset: (f32, f32)) {
+        self.scroll_offset_visual = offset;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

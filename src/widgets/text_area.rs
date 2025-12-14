@@ -1451,6 +1451,19 @@ impl TextArea {
         (self.state.selection.anchor, self.state.selection.head)
     }
 
+    /// Set cursor position directly for testing.
+    pub fn set_cursor_for_test(&mut self, pos: usize) {
+        self.state.cursor.pos = pos;
+    }
+
+    /// Set selection range directly for testing.
+    /// Sets anchor and head, and moves cursor to head.
+    pub fn set_selection_for_test(&mut self, anchor: usize, head: usize) {
+        self.state.selection.anchor = anchor;
+        self.state.selection.head = head;
+        self.state.cursor.pos = head;
+    }
+
     // ========================================================================
     // Stage C Test Harness: Scroll Introspection
     // ========================================================================
@@ -1485,5 +1498,109 @@ impl TextArea {
         self.state
             .layout_cache
             .set_lines_for_test(line_count, line_height);
+    }
+
+    // ========================================================================
+    // Stage D Test Harness: Paint Inspection
+    // ========================================================================
+
+    /// Get the clip rect (text_viewport) used for painting.
+    /// INV-D.CLIP1: Clip rect equals viewport in S_layout.
+    pub fn clip_rect_for_test(&self) -> crate::core::math::RectF {
+        self.text_viewport()
+    }
+
+    /// Compute caret rect in S_layout coordinates for given visual scroll.
+    /// Returns None if caret_visible is false.
+    /// INV-D.CARET1-2: Caret geometry in S_content, transformed to S_layout.
+    pub fn caret_rect_for_test(&self, scroll_y_visual: f32) -> Option<crate::core::math::RectF> {
+        if !self.caret_visible.get() {
+            return None;
+        }
+        let text_viewport = self.text_viewport();
+        let (caret_line, caret_x) = self.caret_position(self.state.cursor.pos);
+        let line_y = self.state.layout_cache.line_y(caret_line);
+        let caret_top = text_viewport.y + line_y - scroll_y_visual;
+        let caret_height = self.ascent + self.descent;
+        Some(crate::core::math::RectF::new(
+            text_viewport.x + caret_x,
+            caret_top,
+            2.0, // caret thickness (simplified)
+            caret_height,
+        ))
+    }
+
+    /// Compute selection rects in S_layout coordinates for given visual scroll.
+    /// INV-D.SEL1-2: Selection rects in S_content, transformed to S_layout.
+    pub fn selection_rects_for_test(&self, scroll_y_visual: f32) -> Vec<crate::core::math::RectF> {
+        let sel_start = self.state.selection.anchor.min(self.state.selection.head);
+        let sel_end = self.state.selection.anchor.max(self.state.selection.head);
+
+        if sel_start == sel_end {
+            return Vec::new();
+        }
+
+        let text_viewport = self.text_viewport();
+        let start_line = self.line_for_byte(sel_start);
+        let end_line = self.line_for_byte(sel_end);
+        let lines = self.state.layout_cache.lines();
+
+        let mut rects = Vec::new();
+
+        for line_idx in start_line..=end_line {
+            let line = match lines.get(line_idx) {
+                Some(l) => l,
+                None => continue,
+            };
+
+            let line_y = self.state.layout_cache.line_y(line_idx);
+            let rect_top = text_viewport.y + line_y - scroll_y_visual;
+
+            let (rect_left, rect_right) = if line_idx == start_line && line_idx == end_line {
+                (self.x_for_byte(sel_start), self.x_for_byte(sel_end))
+            } else if line_idx == start_line {
+                (self.x_for_byte(sel_start), self.line_end_x(line_idx))
+            } else if line_idx == end_line {
+                (0.0, self.x_for_byte(sel_end))
+            } else {
+                (0.0, self.line_end_x(line_idx))
+            };
+
+            let width = (rect_right - rect_left).max(0.0);
+            if width > 0.0 {
+                rects.push(crate::core::math::RectF::new(
+                    text_viewport.x + rect_left,
+                    rect_top,
+                    width,
+                    line.height,
+                ));
+            }
+        }
+
+        rects
+    }
+
+    /// Get current visual scroll offset for testing.
+    pub fn visual_scroll_y_for_test(&self) -> f32 {
+        self.state.scroll.borrow().visual_offset().1
+    }
+
+    /// Set visual scroll offset directly for testing Stage D.
+    /// Allows testing visual vs target separation without animation.
+    pub fn set_visual_scroll_for_test(&mut self, scroll_y: f32) {
+        self.state
+            .scroll
+            .borrow_mut()
+            .set_visual_offset_for_test((0.0, scroll_y));
+    }
+
+    /// Force caret visible for paint tests.
+    pub fn set_caret_visible_for_test(&mut self, visible: bool) {
+        self.caret_visible.set(visible);
+    }
+
+    /// Set widget rect for geometry tests.
+    pub fn set_widget_rect_for_test(&mut self, rect: crate::core::math::RectF) {
+        self.widget_rect.set(rect);
     }
 }
