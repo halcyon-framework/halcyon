@@ -830,3 +830,34 @@ Each one must be testable *without rendering*, purely via text + cursor state.
 28. Any invariant violation is a bug.
 29. Silent correction of invariant violations is forbidden.
 30. Unit tests are authoritative over demo behavior.
+
+---
+
+## 13. Deletion Modifier Semantics
+
+1. **Shift does NOT change deletion semantics**
+   * Shift+Backspace behaves identically to Backspace
+   * Shift+Delete behaves identically to Delete
+   * Shift MUST NOT extend deletion range
+
+2. **Ctrl/Opt modifies granularity only**
+   * Ctrl+Backspace / Opt+Backspace: deletes previous word/cluster per substrate rules
+   * Ctrl+Delete / Opt+Delete: deletes next word/cluster per substrate rules
+   * No other semantic changes
+
+3. **Ctrl/Opt + Shift has no additional semantics**
+   * Ctrl+Shift+Backspace behaves identically to Ctrl+Backspace
+   * Ctrl+Shift+Delete behaves identically to Ctrl+Delete
+   * Opt+Shift+Backspace behaves identically to Opt+Backspace
+   * Opt+Shift+Delete behaves identically to Opt+Delete
+
+4. **Range deletion is selection-driven only**
+   * Deleting a range of text MUST use selection (anchor ≠ head)
+   * Modifier keys MUST NOT create implicit selection for deletion
+   * Workflow: Shift+Home/End to select, then Backspace/Delete
+
+5. **Implementation guidance**
+   * If platform/driver delivers Shift+Delete or Ctrl+Shift+Delete, implementation MAY:
+     * Ignore Shift (treat as Ctrl+Delete)
+     * Treat as unhandled
+   * Implementation MUST NOT invent extended deletion semantics
