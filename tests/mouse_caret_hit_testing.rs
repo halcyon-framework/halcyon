@@ -470,6 +470,128 @@ fn mouse_click_never_crosses_lines_rfc_107_6_4() {
     );
 }
 
+#[test]
+fn mouse_click_x_must_not_escape_resolved_line_rfc_107_6_4() {
+    // RFC-HAL-107 §6.4: X resolution is strictly constrained to resolved line
+    //
+    // Setup:
+    // - Line 0: "ab" (2 chars, boundaries at x=0, x=10, x=20)
+    // - Line 1: "cdefghij" (8 chars, boundaries at x=0..80)
+    //
+    // Click at (x=50, y=5) — Y is clearly inside line 0
+    // x=50 is closer to line 1's boundaries (x=50 is 'd' on line 1)
+    // But X resolution must be constrained to line 0's boundaries
+    //
+    // If global-nearest was used: would pick line 1's boundary at x=50
+    // With §6.4 enforcement: must stay on line 0, clamp to x=20 (end of line)
+
+    let boundaries = vec![
+        // Line 0: "ab\n"
+        ClusterBoundary {
+            byte_start: 0,
+            byte_end: 1,
+            line_index: 0,
+            x_logical: 0.0,
+        },
+        ClusterBoundary {
+            byte_start: 1,
+            byte_end: 2,
+            line_index: 0,
+            x_logical: 10.0,
+        },
+        ClusterBoundary {
+            byte_start: 2,
+            byte_end: 3,
+            line_index: 0,
+            x_logical: 20.0,
+        }, // newline
+        // Line 1: "cdefghij"
+        ClusterBoundary {
+            byte_start: 3,
+            byte_end: 4,
+            line_index: 1,
+            x_logical: 0.0,
+        },
+        ClusterBoundary {
+            byte_start: 4,
+            byte_end: 5,
+            line_index: 1,
+            x_logical: 10.0,
+        },
+        ClusterBoundary {
+            byte_start: 5,
+            byte_end: 6,
+            line_index: 1,
+            x_logical: 20.0,
+        },
+        ClusterBoundary {
+            byte_start: 6,
+            byte_end: 7,
+            line_index: 1,
+            x_logical: 30.0,
+        },
+        ClusterBoundary {
+            byte_start: 7,
+            byte_end: 8,
+            line_index: 1,
+            x_logical: 40.0,
+        },
+        ClusterBoundary {
+            byte_start: 8,
+            byte_end: 9,
+            line_index: 1,
+            x_logical: 50.0,
+        }, // 'h' at x=50
+        ClusterBoundary {
+            byte_start: 9,
+            byte_end: 10,
+            line_index: 1,
+            x_logical: 60.0,
+        },
+        ClusterBoundary {
+            byte_start: 10,
+            byte_end: 11,
+            line_index: 1,
+            x_logical: 70.0,
+        },
+        ClusterBoundary {
+            byte_start: 11,
+            byte_end: 11,
+            line_index: 1,
+            x_logical: 80.0,
+        }, // sentinel
+    ];
+
+    let lines = vec![
+        Line {
+            runs: Vec::new(),
+            width: 30.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        },
+        Line {
+            runs: Vec::new(),
+            width: 80.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        },
+    ];
+
+    // Click at x=50, y=5 — clearly inside line 0 (y=0..20), but x=50 is closer to line 1's glyph
+    let hit = hit_test(&boundaries, &lines, 50.0, 5.0);
+
+    let boundary = boundaries.iter().find(|b| b.byte_start == hit).unwrap();
+    assert_eq!(
+        boundary.line_index, 0,
+        "X resolution must not escape to line 1 even though x=50 is closer to line 1's boundaries. \
+         §6.4 requires X search be constrained to resolved line."
+    );
+}
+
 // =============================================================================
 // RFC-HAL-107 §6.5 — Newline Semantics
 // =============================================================================
