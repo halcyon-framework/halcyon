@@ -905,3 +905,261 @@ fn cursor_vertical_movement_ignores_previous_line_width_rfc_107_7_2() {
         "preferred_x must remain at original intent (70.0)"
     );
 }
+
+// ============================================================================
+// RFC-HAL-107 §7.3 — Vertical Movement Across Empty / Zero-Width Lines
+// ============================================================================
+
+#[test]
+fn cursor_down_into_empty_line_lands_at_start_rfc_107_7_3() {
+    // RFC-HAL-107 §7.3: Down into empty line lands at line start.
+    // preferred_x is preserved for future moves.
+
+    // Text: "ABCDE\n\nFGHIJ"
+    // Line 0: A(0) B(1) C(2) D(3) E(4) \n(5)
+    // Line 1: \n(6) - empty line
+    // Line 2: F(7) G(8) H(9) I(10) J(11) sentinel(12)
+    let text = "ABCDE\n\nFGHIJ";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'C' on line 0 (byte 2, x=20.0)
+    let mut cursor = TextCursor::at(2);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(2);
+
+    // Move down to empty line 1
+    move_down(&mut cursor, &mut selection, &boundaries);
+
+    // Should land at line 1 start (the \n at byte 6)
+    assert_eq!(
+        cursor.pos, 6,
+        "RFC-HAL-107 §7.3: Down into empty line must land at line start. Expected 6, got {}",
+        cursor.pos
+    );
+
+    // preferred_x must be preserved (20.0 from 'C')
+    assert_eq!(
+        cursor.preferred_x.unwrap(),
+        20.0,
+        "RFC-HAL-107 §7.3: preferred_x must be preserved when entering empty line"
+    );
+}
+
+#[test]
+fn cursor_up_into_empty_line_lands_at_start_rfc_107_7_3() {
+    // RFC-HAL-107 §7.3: Up into empty line lands at line start.
+    // preferred_x is preserved for future moves.
+
+    // Text: "ABCDE\n\nFGHIJ"
+    // Line 0: A(0) B(1) C(2) D(3) E(4) \n(5)
+    // Line 1: \n(6) - empty line
+    // Line 2: F(7) G(8) H(9) I(10) J(11) sentinel(12)
+    let text = "ABCDE\n\nFGHIJ";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'H' on line 2 (byte 9, x=20.0)
+    let mut cursor = TextCursor::at(9);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(9);
+
+    // Move up to empty line 1
+    move_up(&mut cursor, &mut selection, &boundaries);
+
+    // Should land at line 1 start (the \n at byte 6)
+    assert_eq!(
+        cursor.pos, 6,
+        "RFC-HAL-107 §7.3: Up into empty line must land at line start. Expected 6, got {}",
+        cursor.pos
+    );
+
+    // preferred_x must be preserved (20.0 from 'H')
+    assert_eq!(
+        cursor.preferred_x.unwrap(),
+        20.0,
+        "RFC-HAL-107 §7.3: preferred_x must be preserved when entering empty line"
+    );
+}
+
+#[test]
+fn cursor_down_across_consecutive_empty_lines_rfc_107_7_3() {
+    // RFC-HAL-107 §7.3: Down across multiple consecutive empty lines.
+    // Deterministic per-line landing, no skipping, preferred_x unchanged.
+
+    // Text: "ABC\n\n\n\nDEF"
+    // Line 0: A(0) B(1) C(2) \n(3)
+    // Line 1: \n(4) - empty
+    // Line 2: \n(5) - empty
+    // Line 3: \n(6) - empty
+    // Line 4: D(7) E(8) F(9) sentinel(10)
+    let text = "ABC\n\n\n\nDEF";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'B' on line 0 (byte 1, x=10.0)
+    let mut cursor = TextCursor::at(1);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(1);
+
+    // Move down - should land on line 1 (empty)
+    move_down(&mut cursor, &mut selection, &boundaries);
+    assert_eq!(
+        cursor.pos, 4,
+        "First down: expected line 1 (byte 4), got {}",
+        cursor.pos
+    );
+    let px = cursor.preferred_x.unwrap();
+
+    // Move down - should land on line 2 (empty)
+    move_down(&mut cursor, &mut selection, &boundaries);
+    assert_eq!(
+        cursor.pos, 5,
+        "Second down: expected line 2 (byte 5), got {}",
+        cursor.pos
+    );
+    assert_eq!(
+        cursor.preferred_x.unwrap(),
+        px,
+        "preferred_x must not change"
+    );
+
+    // Move down - should land on line 3 (empty)
+    move_down(&mut cursor, &mut selection, &boundaries);
+    assert_eq!(
+        cursor.pos, 6,
+        "Third down: expected line 3 (byte 6), got {}",
+        cursor.pos
+    );
+    assert_eq!(
+        cursor.preferred_x.unwrap(),
+        px,
+        "preferred_x must not change"
+    );
+}
+
+#[test]
+fn cursor_up_across_consecutive_empty_lines_rfc_107_7_3() {
+    // RFC-HAL-107 §7.3: Up across multiple consecutive empty lines.
+    // Deterministic per-line landing, no skipping, preferred_x unchanged.
+
+    // Text: "ABC\n\n\n\nDEF"
+    // Line 0: A(0) B(1) C(2) \n(3)
+    // Line 1: \n(4) - empty
+    // Line 2: \n(5) - empty
+    // Line 3: \n(6) - empty
+    // Line 4: D(7) E(8) F(9) sentinel(10)
+    let text = "ABC\n\n\n\nDEF";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'E' on line 4 (byte 8, x=10.0)
+    let mut cursor = TextCursor::at(8);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(8);
+
+    // Move up - should land on line 3 (empty)
+    move_up(&mut cursor, &mut selection, &boundaries);
+    assert_eq!(
+        cursor.pos, 6,
+        "First up: expected line 3 (byte 6), got {}",
+        cursor.pos
+    );
+    let px = cursor.preferred_x.unwrap();
+
+    // Move up - should land on line 2 (empty)
+    move_up(&mut cursor, &mut selection, &boundaries);
+    assert_eq!(
+        cursor.pos, 5,
+        "Second up: expected line 2 (byte 5), got {}",
+        cursor.pos
+    );
+    assert_eq!(
+        cursor.preferred_x.unwrap(),
+        px,
+        "preferred_x must not change"
+    );
+
+    // Move up - should land on line 1 (empty)
+    move_up(&mut cursor, &mut selection, &boundaries);
+    assert_eq!(
+        cursor.pos, 4,
+        "Third up: expected line 1 (byte 4), got {}",
+        cursor.pos
+    );
+    assert_eq!(
+        cursor.preferred_x.unwrap(),
+        px,
+        "preferred_x must not change"
+    );
+}
+
+#[test]
+fn cursor_empty_to_nonempty_reprojects_preferred_x_rfc_107_7_3() {
+    // RFC-HAL-107 §7.3: Moving from empty line to non-empty line.
+    // Reproject using preserved preferred_x, ignore empty line width (0).
+
+    // Text: "ABCDEFGH\n\nIJKLMNOP"
+    // Line 0: A(0) B(1) C(2) D(3) E(4) F(5) G(6) H(7) \n(8)
+    // Line 1: \n(9) - empty
+    // Line 2: I(10) J(11) K(12) L(13) M(14) N(15) O(16) P(17) sentinel(18)
+    let text = "ABCDEFGH\n\nIJKLMNOP";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'F' on line 0 (byte 5, x=50.0)
+    let mut cursor = TextCursor::at(5);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(5);
+
+    // Move down to empty line 1
+    move_down(&mut cursor, &mut selection, &boundaries);
+    assert_eq!(cursor.pos, 9, "Should land on empty line 1");
+    assert_eq!(cursor.preferred_x.unwrap(), 50.0, "preferred_x preserved");
+
+    // Move down to line 2 - should reproject to x=50
+    move_down(&mut cursor, &mut selection, &boundaries);
+
+    // Line 2: I(10,x=0) J(11,x=10) K(12,x=20) L(13,x=30) M(14,x=40) N(15,x=50)
+    assert_eq!(
+        cursor.pos, 15,
+        "RFC-HAL-107 §7.3: Must reproject preferred_x from empty line. Expected 15 ('N'), got {}",
+        cursor.pos
+    );
+}
+
+#[test]
+fn cursor_nonempty_empty_nonempty_preserves_intent_rfc_107_7_3() {
+    // RFC-HAL-107 §7.3: Non-empty → empty → non-empty sequence.
+    // Empty lines do not reset or clamp intent.
+    // Final landing uses original preferred_x.
+
+    // Text: "ABCDEFGHIJ\n\n\nKLMNOPQRST"
+    // Line 0: A-J (10 chars, x: 0-90)
+    // Line 1: empty
+    // Line 2: empty
+    // Line 3: K-T (10 chars, x: 0-90)
+    let text = "ABCDEFGHIJ\n\n\nKLMNOPQRST";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'H' on line 0 (byte 7, x=70.0)
+    let mut cursor = TextCursor::at(7);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(7);
+
+    // Move down through empty lines to line 3
+    move_down(&mut cursor, &mut selection, &boundaries); // Line 1 (empty)
+    move_down(&mut cursor, &mut selection, &boundaries); // Line 2 (empty)
+    move_down(&mut cursor, &mut selection, &boundaries); // Line 3 (non-empty)
+
+    // Should land at x=70 on line 3
+    // Line 3 starts at byte 13: K(13) L(14) M(15) N(16) O(17) P(18) Q(19) R(20) S(21) T(22)
+    // x=70 corresponds to 'R' at byte 20
+    assert_eq!(
+        cursor.pos, 20,
+        "RFC-HAL-107 §7.3: After empty lines, must use original preferred_x. Expected 20 ('R'), got {}",
+        cursor.pos
+    );
+
+    // preferred_x must still be 70.0
+    assert_eq!(
+        cursor.preferred_x.unwrap(),
+        70.0,
+        "preferred_x must remain at original intent through empty lines"
+    );
+}
