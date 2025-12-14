@@ -698,33 +698,210 @@ fn single_line_move_down_is_noop_rfc_107_4_7() {
 fn cursor_down_preserves_horizontal_intent_rfc_107_7_2() {
     // RFC-HAL-107 §7.2: Down arrow preserves horizontal intent (preferred_x).
     // When moving down to a line of equal or greater width, cursor lands at same X.
-    todo!("§7.2 skeleton - down preserves horizontal intent")
+
+    // Lines of equal width:
+    // Line 0: ABCDE\n  (5 chars, x: 0,10,20,30,40)
+    // Line 1: FGHIJ\n  (5 chars, x: 0,10,20,30,40)
+    // Line 2: KLMNO    (5 chars, x: 0,10,20,30,40)
+    let text = "ABCDE\nFGHIJ\nKLMNO";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'C' on line 0 (byte 2, x=20.0)
+    let mut cursor = TextCursor::at(2);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(2);
+
+    // Move down to line 1
+    move_down(&mut cursor, &mut selection, &boundaries);
+
+    // Should land at 'H' on line 1 (byte 8, x=20.0 - same horizontal position)
+    assert_eq!(
+        cursor.pos, 8,
+        "RFC-HAL-107 §7.2: Down must land at same X position. Expected 8 ('H'), got {}",
+        cursor.pos
+    );
+
+    // preferred_x should be set
+    assert!(
+        cursor.preferred_x.is_some(),
+        "preferred_x must be set after vertical move"
+    );
+    assert_eq!(
+        cursor.preferred_x.unwrap(),
+        20.0,
+        "preferred_x must match original X position"
+    );
 }
 
 #[test]
 fn cursor_up_preserves_horizontal_intent_rfc_107_7_2() {
     // RFC-HAL-107 §7.2: Up arrow preserves horizontal intent (preferred_x).
     // When moving up to a line of equal or greater width, cursor lands at same X.
-    todo!("§7.2 skeleton - up preserves horizontal intent")
+
+    // Lines of equal width:
+    // Line 0: ABCDE\n  (5 chars)
+    // Line 1: FGHIJ\n  (5 chars)
+    // Line 2: KLMNO    (5 chars)
+    let text = "ABCDE\nFGHIJ\nKLMNO";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'N' on line 2 (byte 15, x=30.0)
+    let mut cursor = TextCursor::at(15);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(15);
+
+    // Move up to line 1
+    move_up(&mut cursor, &mut selection, &boundaries);
+
+    // Should land at 'I' on line 1 (byte 9, x=30.0 - same horizontal position)
+    // Line 1: F(6,x=0) G(7,x=10) H(8,x=20) I(9,x=30) J(10,x=40)
+    assert_eq!(
+        cursor.pos, 9,
+        "RFC-HAL-107 §7.2: Up must land at same X position. Expected 9 ('I'), got {}",
+        cursor.pos
+    );
+
+    // preferred_x should be preserved
+    assert!(
+        cursor.preferred_x.is_some(),
+        "preferred_x must be set after vertical move"
+    );
+    assert_eq!(
+        cursor.preferred_x.unwrap(),
+        30.0,
+        "preferred_x must match original X position"
+    );
 }
 
 #[test]
 fn cursor_down_clamps_to_line_end_if_shorter_rfc_107_7_2() {
     // RFC-HAL-107 §7.2: If target line is shorter, cursor clamps to line end.
     // Horizontal intent is preserved in preferred_x for future moves.
-    todo!("§7.2 skeleton - down clamps to shorter line end")
+
+    // Lines of varying widths:
+    // Line 0: ABCDEFGH\n  (8 chars, x: 0-70)
+    // Line 1: IJ\n        (2 chars, x: 0-10)
+    // Line 2: KLMNOPQR    (8 chars, x: 0-70)
+    let text = "ABCDEFGH\nIJ\nKLMNOPQR";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'F' on line 0 (byte 5, x=50.0)
+    let mut cursor = TextCursor::at(5);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(5);
+
+    // Move down to short line 1
+    move_down(&mut cursor, &mut selection, &boundaries);
+
+    // Line 1 is only "IJ\n", so cursor should clamp to end of content
+    // 'J' is at byte 10, \n is at byte 11
+    // Expected: land at 'J' (byte 10) or newline boundary (byte 11)
+    assert!(
+        cursor.pos >= 9 && cursor.pos <= 11,
+        "RFC-HAL-107 §7.2: Down to shorter line must clamp to line end. Expected 9-11, got {}",
+        cursor.pos
+    );
+
+    // preferred_x must be PRESERVED at original value (50.0), not overwritten
+    assert_eq!(
+        cursor.preferred_x.unwrap(),
+        50.0,
+        "RFC-HAL-107 §7.2: preferred_x must be preserved when clamping to shorter line"
+    );
+
+    // Move down again to line 2 (long line) - should return to original X
+    move_down(&mut cursor, &mut selection, &boundaries);
+
+    // Should land at 'P' on line 2 (x=50.0)
+    // Line 2 starts at byte 12: K(12) L(13) M(14) N(15) O(16) P(17) Q(18) R(19)
+    assert_eq!(
+        cursor.pos, 17,
+        "RFC-HAL-107 §7.2: After short line, must return to preferred_x. Expected 17 ('P'), got {}",
+        cursor.pos
+    );
 }
 
 #[test]
 fn cursor_up_clamps_to_line_end_if_shorter_rfc_107_7_2() {
     // RFC-HAL-107 §7.2: If target line is shorter, cursor clamps to line end.
     // Horizontal intent is preserved in preferred_x for future moves.
-    todo!("§7.2 skeleton - up clamps to shorter line end")
+
+    // Lines of varying widths:
+    // Line 0: ABCDEFGH\n  (8 chars)
+    // Line 1: IJ\n        (2 chars)
+    // Line 2: KLMNOPQR    (8 chars)
+    let text = "ABCDEFGH\nIJ\nKLMNOPQR";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'P' on line 2 (byte 17, x=50.0)
+    let mut cursor = TextCursor::at(17);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(17);
+
+    // Move up to short line 1
+    move_up(&mut cursor, &mut selection, &boundaries);
+
+    // Should clamp to end of line 1
+    assert!(
+        cursor.pos >= 9 && cursor.pos <= 11,
+        "RFC-HAL-107 §7.2: Up to shorter line must clamp to line end. Expected 9-11, got {}",
+        cursor.pos
+    );
+
+    // preferred_x must be preserved
+    assert_eq!(
+        cursor.preferred_x.unwrap(),
+        50.0,
+        "RFC-HAL-107 §7.2: preferred_x must be preserved when clamping to shorter line"
+    );
+
+    // Move up again to line 0 (long line)
+    move_up(&mut cursor, &mut selection, &boundaries);
+
+    // Should land at 'F' on line 0 (byte 5, x=50.0)
+    assert_eq!(
+        cursor.pos, 5,
+        "RFC-HAL-107 §7.2: After short line, must return to preferred_x. Expected 5 ('F'), got {}",
+        cursor.pos
+    );
 }
 
 #[test]
 fn cursor_vertical_movement_ignores_previous_line_width_rfc_107_7_2() {
     // RFC-HAL-107 §7.2: Vertical movement uses preferred_x, not previous line width.
     // Moving from short line to long line should NOT stop at previous line's width.
-    todo!("§7.2 skeleton - ignores previous line width")
+
+    // Lines:
+    // Line 0: ABCDEFGHIJ\n  (10 chars, x: 0-90)
+    // Line 1: KL\n          (2 chars, x: 0-10)
+    // Line 2: MNOPQRSTUV    (10 chars, x: 0-90)
+    let text = "ABCDEFGHIJ\nKL\nMNOPQRSTUV";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'H' on line 0 (byte 7, x=70.0)
+    let mut cursor = TextCursor::at(7);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(7);
+
+    // Move down to short line 1 - clamps to 'L' but remembers x=70
+    move_down(&mut cursor, &mut selection, &boundaries);
+    let pos_after_first = cursor.pos;
+
+    // Move down to long line 2 - should land at x=70, NOT at previous line's end
+    move_down(&mut cursor, &mut selection, &boundaries);
+
+    // Line 2 starts at byte 14: M(14) N(15) O(16) P(17) Q(18) R(19) S(20) T(21) U(22) V(23)
+    // x=70 corresponds to 'T' at byte 21
+    assert_eq!(
+        cursor.pos, 21,
+        "RFC-HAL-107 §7.2: Must use preferred_x, not previous line width. Expected 21 ('T'), got {}. Previous pos was {}",
+        cursor.pos, pos_after_first
+    );
+
+    // Verify preferred_x is still 70.0
+    assert_eq!(
+        cursor.preferred_x.unwrap(),
+        70.0,
+        "preferred_x must remain at original intent (70.0)"
+    );
 }
