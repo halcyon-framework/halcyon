@@ -13,6 +13,7 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
+use crate::core::text_edit_policy::{PolicyDecision, TextEditPolicy, decide_text_edit_policy};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -629,6 +630,19 @@ impl Widget for TextField {
         }
 
         self.update_caret_blink(cx, 530);
+
+        // RFC-HAL-108 §13: Centralized policy enforcement (focused Key/Text only)
+        if self.focused && matches!(event, Event::Key(_) | Event::Text(_)) {
+            let policy = TextEditPolicy {
+                enabled: self.config.is_enabled,
+                read_only: self.config.is_read_only,
+            };
+            match decide_text_edit_policy(&policy, event) {
+                PolicyDecision::Allow => {}
+                PolicyDecision::DenyConsume => return true,
+                PolicyDecision::DenyBubble => return false,
+            }
+        }
 
         match event {
             Event::Pointer(pe) => {

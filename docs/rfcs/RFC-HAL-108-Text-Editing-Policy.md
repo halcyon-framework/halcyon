@@ -316,3 +316,49 @@ User-initiated resize permission is a **policy decision**.
 * Policy MUST NOT define resize handle hit-testing.
 * Policy MUST NOT define pointer cursor changes.
 * Policy MUST NOT define drag mechanics.
+
+---
+
+## 13. Policy Enforcement Invariants
+
+### 13.1 Centralization
+
+**INV-P1 — Policy decision is centralized**
+
+There exists exactly one function that maps `(policy, event)` → decision.
+Widgets MUST NOT re-encode policy logic.
+
+### 13.2 Decision Outcomes
+
+**INV-P2 — Allowed interaction**
+
+If policy allows an event:
+
+* Widget continues normal routing
+* No early return is performed
+
+**INV-P3 — Deny + Consume**
+
+If policy denies a mutation:
+
+* Widget MUST NOT call any mutation substrate API
+* Widget MUST return `true`
+* Document, cursor, selection state MUST remain unchanged
+
+**INV-P4 — Deny + Bubble**
+
+If policy denies interaction entirely:
+
+* Widget MUST return `false`
+* No editor state may change
+
+### 13.3 Constraints
+
+**INV-P5 — No hidden behavior**
+
+Policy enforcement MUST NOT:
+
+* modify events
+* inspect layout/geometry
+* depend on widget type
+* depend on platform beyond modifier classification already present in `event.rs`
