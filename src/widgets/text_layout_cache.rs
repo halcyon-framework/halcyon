@@ -173,7 +173,7 @@ impl Default for TextLayoutCache {
 // Test Harness Primitives (RFC-HAL-109 Stage A)
 // ============================================================================
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-harness"))]
 impl TextLayoutCache {
     /// Inject pre-built cluster boundaries for testing.
     /// Bypasses layout() entirely - no text shaping, no engine access.

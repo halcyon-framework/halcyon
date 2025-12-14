@@ -362,3 +362,38 @@ Policy enforcement MUST NOT:
 * inspect layout/geometry
 * depend on widget type
 * depend on platform beyond modifier classification already present in `event.rs`
+
+### 13.4 Test Harness Invariants
+
+**INV-H1 — Feature gate**
+
+Harness APIs are available if and only if:
+```
+#[cfg(any(test, feature = "test-harness"))]
+```
+
+Default builds (`cargo build`) MUST NOT include harness APIs.
+
+**INV-H2 — Side-effect free**
+
+Harness APIs MUST NOT:
+
+* trigger layout recomputation
+* trigger paint
+* trigger scroll
+* modify undo history
+* emit events
+* call focus/blur handlers
+
+**INV-H3 — Read-only introspection**
+
+Getter APIs (e.g., `cursor_byte_pos_for_test`) MUST be pure reads:
+
+* No recomputation
+* No caching side effects
+* No state mutation
+
+**INV-H4 — Non-production use**
+
+Harness APIs MUST NOT be called from non-test code paths.
+The `test-harness` feature MUST NOT be enabled in production builds.

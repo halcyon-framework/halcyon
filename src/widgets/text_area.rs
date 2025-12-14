@@ -1324,10 +1324,10 @@ impl TextArea {
 // Test Harness Primitives (RFC-HAL-109 Stage A)
 // ============================================================================
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-harness"))]
 use crate::core::editing::ClusterBoundary;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-harness"))]
 impl TextArea {
     /// Set focused state directly for testing.
     /// Does NOT call focus handlers or trigger side effects.
@@ -1345,5 +1345,18 @@ impl TextArea {
     /// Bypasses layout() entirely - writes directly to layout_cache.
     pub fn set_boundaries_for_test(&mut self, boundaries: Vec<ClusterBoundary>) {
         self.state.layout_cache.set_boundaries_for_test(boundaries);
+    }
+
+    /// Get cursor byte position for test assertions.
+    /// Pure read-only access, no side effects (INV-H3).
+    pub fn cursor_byte_pos_for_test(&self) -> usize {
+        self.state.cursor.pos
+    }
+
+    /// Get selection range for test assertions.
+    /// Returns (anchor, head) — anchor is where selection started, head is where cursor is.
+    /// Pure read-only access, no side effects (INV-H3).
+    pub fn selection_range_for_test(&self) -> (usize, usize) {
+        (self.state.selection.anchor, self.state.selection.head)
     }
 }

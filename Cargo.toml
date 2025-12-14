@@ -3,6 +3,10 @@ name = "halcyon"
 version = "0.1.2"
 edition = "2024"
 
+[features]
+default = []
+test-harness = []  # Enables test-only APIs for widget testing
+
 [dependencies]
 winit = "0.30.12"
 wgpu = "25.0.0"
