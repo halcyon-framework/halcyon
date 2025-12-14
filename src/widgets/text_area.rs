@@ -366,7 +366,7 @@ impl TextArea {
         self.state
             .scroll
             .borrow_mut()
-            .set_scroll_offset((0.0, clamped_scroll_y));
+            .set_target_offset((0.0, clamped_scroll_y));
     }
 
     /// Get x_logical for selection start edge
@@ -629,7 +629,8 @@ impl Widget for TextArea {
         match event {
             Event::Pointer(pe) => {
                 let _text_viewport = self.text_viewport();
-                let scroll_y = self.state.scroll.borrow().visual_offset().1;
+                // INV-D.S2: Hit-test uses target_offset, not visual_offset
+                let scroll_y = self.state.scroll.borrow().target_offset().1;
 
                 match pe.kind {
                     PointerEventKind::Down => {
@@ -1471,7 +1472,7 @@ impl TextArea {
         let mut scroll = self.state.scroll.borrow_mut();
         scroll.set_viewport_size(Size::new(200.0, viewport_height));
         scroll.set_content_size(Size::new(200.0, content_height));
-        scroll.set_scroll_offset((0.0, scroll_y));
+        scroll.set_target_offset((0.0, scroll_y));
     }
 
     /// Get line height for test calculations.

@@ -925,3 +925,278 @@ Stage C establishes that:
 * Scroll bounds are strictly enforced (no negative, no over-scroll)
 * Scroll adjustment NEVER mutates cursor, selection, or document
 * Stage B coordinate guarantees remain intact after scroll adjustment
+
+---
+
+## Stage D: Paint Order + Clipping Enforcement
+
+### D.1 Stage Ownership
+
+Stage D owns:
+
+* Paint-time transform usage (which scroll offset is used for rendering)
+* Paint order of: background → selection → text → caret
+* Clip stack discipline (push/pop) for viewport clipping
+* Ensuring caret/selection/text all share identical scroll transform
+* Eliminating "red line" artifacts by **never clamping geometry to viewport edges**
+
+Stage D does NOT own:
+
+* Coordinate space definitions / equations (Stage B)
+* Scroll-to-caret math (Stage C)
+* Hit-test mapping (Stage B)
+* Scroll wheel behavior
+* Layout, shaping, boundaries generation
+
+---
+
+### D.2 Render-time Scroll Offset Authority
+
+**INV-D.S1 — Render uses visual scroll only**
+
+All rendering that depends on scroll uses:
+
+* `scroll_y_visual = self.state.scroll.borrow().visual_offset().1`
+
+This includes:
+
+* Text glyph positions
+* Selection rectangles
+* Caret rectangle
+
+**FORBID-D.S1 — Target scroll used for rendering is forbidden**
+
+Using `target_offset().1` for any paint-time transform is forbidden.
+
+**INV-D.S2 — Logic uses target scroll only**
+
+All non-render logic uses:
+
+* `scroll_y_target = self.state.scroll.borrow().target_offset().1`
+
+This includes:
+
+* ensure_caret_visible (Stage C)
+* hit-test mapping (Stage B)
+* any post-mutation decisions
+
+**FORBID-D.S2 — Visual scroll used for logic is forbidden**
+
+Using `visual_offset().1` for hit-test or ensure_caret_visible is forbidden.
+
+---
+
+### D.3 Paint Order Invariants
+
+**INV-D.O1 — Paint order is fixed**
+
+Within the text viewport clip:
+
+1. Background (viewport fill, if any)
+2. Selection (all selection rects)
+3. Text glyphs
+4. Caret
+
+**FORBID-D.O1 — Caret under text is forbidden**
+
+Caret must be painted after text, always.
+
+**FORBID-D.O2 — Selection over caret is forbidden**
+
+Selection must be painted before caret, always.
+
+---
+
+### D.4 Clip Rect Authority
+
+**INV-D.CLIP1 — Clip rect is defined in S_layout and equals viewport**
+
+The clip rect is:
+
+* Origin: `(padding_left, padding_top)` in S_layout
+* Size: `(viewport_width, viewport_height)` in S_layout
+
+**INV-D.CLIP2 — Clip stack is balanced**
+
+Every `push_clip(clip_rect)` MUST have exactly one matching `pop_clip()` on all code paths.
+
+**INV-D.CLIP3 — Clip encloses selection + text + caret**
+
+Selection, text, and caret must be emitted while the viewport clip is active.
+
+**FORBID-D.CLIP1 — No partial clipping hacks**
+
+Forbidden:
+
+* Clamping caret_y to `[0, viewport_height]`
+* Drawing a "proxy caret" at edge when caret is off-screen
+* "Fixing" overflow by changing geometry instead of clipping
+
+That specific behavior is the red-line bug generator.
+
+---
+
+### D.5 Paint-space Mapping Invariants
+
+Definitions:
+
+* `p_content` is in **S_content**
+* `p_viewport` is in **S_viewport**
+* `p_layout` is in **S_layout**
+
+Let:
+
+* `scroll_y_visual` be the ONLY dynamic render-time parameter
+
+**INV-D.XFORM1 — Content → viewport transform**
+
+* `x_viewport = x_content`
+* `y_viewport = y_content - scroll_y_visual`
+
+**INV-D.XFORM2 — Viewport → layout transform**
+
+* `x_layout = x_viewport + padding_left`
+* `y_layout = y_viewport + padding_top`
+
+**INV-D.XFORM3 — Identical transform for caret/selection/text**
+
+Caret, selection rects, and glyph positions MUST all use the exact same mapping chain.
+
+**FORBID-D.XFORM1 — Double scroll is forbidden**
+
+Applying scroll in both geometry generation and paint emission is forbidden.
+
+**FORBID-D.XFORM2 — Mixed scroll values are forbidden**
+
+In a single paint pass, all three (text/selection/caret) must use the same `scroll_y_visual`.
+
+---
+
+### D.6 Caret Paint Discipline
+
+**INV-D.CARET1 — Caret geometry is computed in S_content**
+
+Caret rect is derived from boundaries / line metrics in S_content.
+
+**INV-D.CARET2 — Caret is transformed then clipped, never clamped**
+
+Caret rect becomes S_layout via INV-D.XFORM1–2, then clip applies.
+
+**FORBID-D.CARET1 — Edge caret is forbidden**
+
+If caret is fully outside viewport (above or below), Stage D must emit either:
+
+* nothing (fully clipped), or
+* a rect that gets clipped naturally
+
+It must never "snap" to the viewport edge.
+
+---
+
+### D.7 Selection Paint Discipline
+
+**INV-D.SEL1 — Selection rects are computed in S_content**
+
+Selection rectangles are generated in S_content (line-based segments).
+
+**INV-D.SEL2 — Selection rects are transformed then clipped**
+
+Transform to S_layout using the same mapping as caret/text, then clip applies.
+
+**FORBID-D.SEL1 — Viewport-based selection clamping is forbidden**
+
+Selection must not be truncated by altering its geometry. Only the clip may truncate visibility.
+
+---
+
+### D.8 Text Paint Discipline
+
+**INV-D.TEXT1 — Glyph positions are in S_content**
+
+Text layout output positions are treated as S_content.
+
+**INV-D.TEXT2 — Glyph emission uses render-time visual scroll**
+
+All glyph positions are transformed using `scroll_y_visual` before emission.
+
+---
+
+### D.9 Stage D Forbidden Behaviors
+
+**FORBID-D.1 — Any "red line" fallback**
+
+No drawing at viewport edge as a substitute for offscreen geometry.
+
+**FORBID-D.2 — Paint-time mutation**
+
+Paint must not mutate:
+
+* scroll offsets
+* cursor / selection
+* document
+* layout_cache
+
+**FORBID-D.3 — Clip affects semantics**
+
+Clip must not affect:
+
+* cursor.pos
+* selection ranges
+* hit-test output
+* ensure_caret_visible decisions
+
+---
+
+### D.10 Stage D Test Anchors
+
+These tests require **paint output inspection** (scene command stream / clip stack / emitted rects).
+
+1. **T-D.1 Clip present**
+   Painting TextArea emits a viewport `push_clip` with rect exactly `(padding_left, padding_top, viewport_w, viewport_h)`.
+
+2. **T-D.2 Clip balanced**
+   For every paint call, clip stack depth ends where it started.
+
+3. **T-D.3 Caret clipped below**
+   With `scroll_y_visual = 0`, caret on a line whose `caret_viewport_top >= viewport_height` results in **no visible caret geometry** (i.e., caret rect is emitted but clipped away, or not emitted). No edge caret.
+
+4. **T-D.4 Caret clipped above**
+   With `scroll_y_visual` large, caret whose `caret_viewport_bottom <= 0` yields no visible caret. No edge caret.
+
+5. **T-D.5 Selection clipped**
+   Selection spanning multiple lines beyond viewport yields emitted selection rects that are clipped by viewport, with no geometry clamping.
+
+6. **T-D.6 Shared transform**
+   For the same cursor position, the relative y-delta between glyph baseline, selection rect, and caret uses the identical `scroll_y_visual` (detect by comparing emitted y positions).
+
+7. **T-D.7 Visual vs target separation**
+   If `visual_offset().1 != target_offset().1`, paint uses the visual value (detect by emitted caret y; it must match `caret_content_y - scroll_y_visual`, not target).
+
+---
+
+### D.11 Minimal Required Test Harness (Stage D)
+
+To make T-D.* mechanically testable, the engine must expose, under `#[cfg(any(test, feature="test-harness"))]`, one read-only path to inspect the paint output for TextArea, for example:
+
+* a way to retrieve the generated `Scene` / command list for a widget paint, including:
+
+  * clip push/pop commands and rects
+  * emitted caret rect draw(s)
+  * emitted selection rect draw(s)
+  * emitted text draw(s) with positions (or at least bounding rects)
+
+No mutation. Pure reads only.
+
+---
+
+### D.12 Stage D Summary
+
+Stage D establishes that:
+
+* Rendering uses `visual_offset()` exclusively; logic uses `target_offset()` exclusively
+* Paint order is fixed: background → selection → text → caret (within clip)
+* Clip stack is balanced: every begin_clip has exactly one end_clip
+* Caret, selection, and text all use identical scroll transform
+* No geometry clamping—only GPU clipping truncates visibility
+* No "red line" edge caret artifacts under any circumstances
+* Paint is read-only: no mutation of scroll, cursor, selection, or document
