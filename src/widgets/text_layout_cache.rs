@@ -180,4 +180,22 @@ impl TextLayoutCache {
     pub fn set_boundaries_for_test(&mut self, boundaries: Vec<ClusterBoundary>) {
         self.boundaries = boundaries;
     }
+
+    /// Set uniform line heights for testing.
+    /// Creates `line_count` lines with the given height.
+    pub fn set_lines_for_test(&mut self, line_count: usize, line_height: f32) {
+        use crate::core::paragraph::Line;
+        self.lines = (0..line_count)
+            .map(|_| Line {
+                runs: Vec::new(),
+                width: 100.0,
+                ascent: line_height * 0.8,
+                descent: line_height * 0.2,
+                height: line_height,
+                baseline: line_height * 0.8,
+            })
+            .collect();
+        self.line_height = line_height;
+        self.content_height = line_count as f32 * line_height;
+    }
 }

@@ -1449,4 +1449,40 @@ impl TextArea {
     pub fn selection_range_for_test(&self) -> (usize, usize) {
         (self.state.selection.anchor, self.state.selection.head)
     }
+
+    // ========================================================================
+    // Stage C Test Harness: Scroll Introspection
+    // ========================================================================
+
+    /// Get current scroll_y (target offset) for test assertions.
+    pub fn scroll_y_for_test(&self) -> f32 {
+        self.state.scroll.borrow().target_offset().1
+    }
+
+    /// Set scroll container state for testing Stage C.
+    /// Sets viewport_height, content_height, and scroll_y directly.
+    pub fn set_scroll_state_for_test(
+        &mut self,
+        viewport_height: f32,
+        content_height: f32,
+        scroll_y: f32,
+    ) {
+        use crate::core::math::Size;
+        let mut scroll = self.state.scroll.borrow_mut();
+        scroll.set_viewport_size(Size::new(200.0, viewport_height));
+        scroll.set_content_size(Size::new(200.0, content_height));
+        scroll.set_scroll_offset((0.0, scroll_y));
+    }
+
+    /// Get line height for test calculations.
+    pub fn line_height_for_test(&self) -> f32 {
+        self.ascent + self.descent
+    }
+
+    /// Set line data for testing (needed for line_y calculations).
+    pub fn set_lines_for_test(&mut self, line_count: usize, line_height: f32) {
+        self.state
+            .layout_cache
+            .set_lines_for_test(line_count, line_height);
+    }
 }
