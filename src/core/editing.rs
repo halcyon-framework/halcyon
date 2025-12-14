@@ -1382,9 +1382,9 @@ pub fn move_up(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &
 
     if current_line == 0 {
         // At first visual line - move to start of line
+        // RFC-HAL-107 §7.4: Do NOT overwrite preferred_x at edge
         if let Some(start_idx) = grid.line_start(0) {
             cursor.pos = boundaries[start_idx].byte_start;
-            cursor.preferred_x = Some(boundaries[start_idx].x_logical);
         }
         selection.clear(cursor.pos);
         return;

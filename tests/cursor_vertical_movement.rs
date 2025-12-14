@@ -1163,3 +1163,197 @@ fn cursor_nonempty_empty_nonempty_preserves_intent_rfc_107_7_3() {
         "preferred_x must remain at original intent through empty lines"
     );
 }
+
+// ============================================================================
+// RFC-HAL-107 §7.4 — Vertical Movement Edge Constraints
+// ============================================================================
+
+#[test]
+fn cursor_up_at_top_is_noop_preserves_preferred_x_rfc_107_7_4() {
+    // RFC-HAL-107 §7.4: move_up on first line is noop, preferred_x unchanged.
+
+    let text = "ABCDE\nFGHIJ\nKLMNO";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'C' on line 0 (byte 2, x=20.0), set preferred_x
+    let mut cursor = TextCursor::at(2);
+    cursor.preferred_x = Some(20.0);
+    let mut selection = Selection::at(2);
+
+    let pos_before = cursor.pos;
+    let px_before = cursor.preferred_x;
+
+    // move_up at top line
+    move_up(&mut cursor, &mut selection, &boundaries);
+
+    // Position should clamp to line start (existing behavior) but preferred_x preserved
+    // Note: §4.3 says "up on first line moves to start", so pos changes to 0
+    // But preferred_x must NOT be reset
+    assert_eq!(
+        cursor.preferred_x, px_before,
+        "RFC-HAL-107 §7.4: preferred_x must not change at top boundary. Was {:?}, now {:?}",
+        px_before, cursor.preferred_x
+    );
+}
+
+#[test]
+fn cursor_down_at_bottom_is_noop_preserves_preferred_x_rfc_107_7_4() {
+    // RFC-HAL-107 §7.4: move_down on last line is noop, preferred_x unchanged.
+
+    let text = "ABCDE\nFGHIJ\nKLMNO";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'M' on line 2 (byte 14, x=20.0), set preferred_x
+    let mut cursor = TextCursor::at(14);
+    cursor.preferred_x = Some(20.0);
+    let mut selection = Selection::at(14);
+
+    let pos_before = cursor.pos;
+    let px_before = cursor.preferred_x;
+
+    // move_down at bottom line
+    move_down(&mut cursor, &mut selection, &boundaries);
+
+    // Position should not change (noop)
+    assert_eq!(
+        cursor.pos, pos_before,
+        "RFC-HAL-107 §7.4: move_down at bottom must be noop. Expected {}, got {}",
+        pos_before, cursor.pos
+    );
+
+    // preferred_x must not change
+    assert_eq!(
+        cursor.preferred_x, px_before,
+        "RFC-HAL-107 §7.4: preferred_x must not change at bottom boundary"
+    );
+}
+
+#[test]
+fn cursor_up_cannot_cross_past_empty_top_rfc_107_7_4() {
+    // RFC-HAL-107 §7.4: Empty lines at top do not allow crossing past document start.
+
+    // Text: "\n\nABCDE" (two empty lines, then content)
+    // Line 0: \n(0) - empty
+    // Line 1: \n(1) - empty
+    // Line 2: A(2) B(3) C(4) D(5) E(6) sentinel(7)
+    let text = "\n\nABCDE";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at empty line 1 (byte 1)
+    let mut cursor = TextCursor::at(1);
+    cursor.preferred_x = Some(30.0);
+    let mut selection = Selection::at(1);
+
+    // Move up to line 0 (empty)
+    move_up(&mut cursor, &mut selection, &boundaries);
+    assert_eq!(cursor.pos, 0, "Should land on line 0 (byte 0)");
+
+    // Move up again - should stay at line 0 start (noop or clamp)
+    let pos_before = cursor.pos;
+    move_up(&mut cursor, &mut selection, &boundaries);
+
+    // Cannot cross past document start
+    assert_eq!(
+        cursor.pos, 0,
+        "RFC-HAL-107 §7.4: Cannot cross past document start. Expected 0, got {}",
+        cursor.pos
+    );
+}
+
+#[test]
+fn cursor_down_cannot_cross_past_empty_bottom_rfc_107_7_4() {
+    // RFC-HAL-107 §7.4: Empty lines at bottom do not allow crossing past document end.
+
+    // Text: "ABCDE\n\n" (content, then two empty lines)
+    // Line 0: A(0) B(1) C(2) D(3) E(4) \n(5)
+    // Line 1: \n(6) - empty
+    // Line 2: sentinel(7) - empty (just sentinel)
+    let text = "ABCDE\n\n";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at empty line 1 (byte 6)
+    let mut cursor = TextCursor::at(6);
+    cursor.preferred_x = Some(30.0);
+    let mut selection = Selection::at(6);
+
+    // Move down - should stay at or near end
+    move_down(&mut cursor, &mut selection, &boundaries);
+    let pos_after_first = cursor.pos;
+
+    // Move down again - should not move further
+    move_down(&mut cursor, &mut selection, &boundaries);
+
+    // Cannot cross past document end
+    assert!(
+        cursor.pos <= boundaries.last().unwrap().byte_start,
+        "RFC-HAL-107 §7.4: Cannot cross past document end. pos={}, max={}",
+        cursor.pos,
+        boundaries.last().unwrap().byte_start
+    );
+}
+
+#[test]
+fn cursor_repeated_up_at_top_is_stable_rfc_107_7_4() {
+    // RFC-HAL-107 §7.4: Repeated move_up at top edge is stable (no drift, no state mutation).
+
+    let text = "ABCDE\nFGHIJ";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at line 0
+    let mut cursor = TextCursor::at(2);
+    cursor.preferred_x = Some(20.0);
+    let mut selection = Selection::at(2);
+
+    // First move_up clamps to start
+    move_up(&mut cursor, &mut selection, &boundaries);
+    let pos_after_first = cursor.pos;
+    let px_after_first = cursor.preferred_x;
+
+    // Repeated move_up should not change anything
+    for i in 0..5 {
+        move_up(&mut cursor, &mut selection, &boundaries);
+        assert_eq!(
+            cursor.pos, pos_after_first,
+            "RFC-HAL-107 §7.4: Repeated up at top must be stable. Iteration {}, expected {}, got {}",
+            i, pos_after_first, cursor.pos
+        );
+        assert_eq!(
+            cursor.preferred_x, px_after_first,
+            "RFC-HAL-107 §7.4: preferred_x must remain stable at top. Iteration {}",
+            i
+        );
+    }
+}
+
+#[test]
+fn cursor_repeated_down_at_bottom_is_stable_rfc_107_7_4() {
+    // RFC-HAL-107 §7.4: Repeated move_down at bottom edge is stable (no drift, no state mutation).
+
+    let text = "ABCDE\nFGHIJ";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at line 1 (last line)
+    let mut cursor = TextCursor::at(8);
+    cursor.preferred_x = Some(20.0);
+    let mut selection = Selection::at(8);
+
+    // First move_down should be noop (already on last line)
+    move_down(&mut cursor, &mut selection, &boundaries);
+    let pos_after_first = cursor.pos;
+    let px_after_first = cursor.preferred_x;
+
+    // Repeated move_down should not change anything
+    for i in 0..5 {
+        move_down(&mut cursor, &mut selection, &boundaries);
+        assert_eq!(
+            cursor.pos, pos_after_first,
+            "RFC-HAL-107 §7.4: Repeated down at bottom must be stable. Iteration {}, expected {}, got {}",
+            i, pos_after_first, cursor.pos
+        );
+        assert_eq!(
+            cursor.preferred_x, px_after_first,
+            "RFC-HAL-107 §7.4: preferred_x must remain stable at bottom. Iteration {}",
+            i
+        );
+    }
+}
