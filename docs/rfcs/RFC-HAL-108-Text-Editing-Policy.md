@@ -228,3 +228,91 @@ This RFC establishes a **clear separation** between:
 * *user interaction* (widget)
 
 It prevents future regressions and allows TextField and TextArea to evolve independently without architectural debt.
+
+---
+
+## 10. Geometry & Growth Policy
+
+Widget geometry is a **policy decision**, not a substrate or layout algorithm concern.
+
+### 10.1 Policy Fields (Conceptual)
+
+* `initial_height`: starting height when widget is created
+* `min_height`: floor for shrinking
+* `max_height`: ceiling for growth (optional)
+* `vertical_growth_allowed`: whether height may increase
+
+### 10.2 Invariants
+
+1. Policy decides **whether** geometry may change, not **how**.
+2. Substrate MUST NOT know geometry exists.
+3. Layout may obey or clamp geometry, but MUST NOT invent behavior.
+4. Growth beyond `max_height` is forbidden unless redirected to scrolling.
+5. If `vertical_growth_allowed == false`, height is fixed at `initial_height`.
+6. If `max_height == None` and `vertical_growth_allowed == true`, growth is unbounded.
+7. `min_height <= initial_height <= max_height` (when all defined).
+
+### 10.3 Forbidden
+
+* Policy MUST NOT define pixel math.
+* Policy MUST NOT reference content measurement.
+* Policy MUST NOT interact with caret position.
+
+---
+
+## 11. Scrolling Policy
+
+Scrolling permission is a **policy decision**, separate from scroll mechanics.
+
+### 11.1 Policy Fields (Conceptual)
+
+* `scrolling_allowed`: whether scrolling is permitted
+* `scroll_on_overflow_only`: scroll only when content exceeds visible bounds
+
+### 11.2 Invariants
+
+1. Scrolling permission is policy-level.
+2. Scroll offset mechanics are **out of scope** for this RFC.
+3. Caret visibility guarantees are **not defined here** (reserved for future RFC).
+4. When `enabled == false`: scrolling is forbidden.
+5. When `read_only == true` and `scrolling_allowed == true`: scrolling is permitted.
+6. If `scrolling_allowed == false`, overflow content is clipped (not scrollable).
+7. If `scroll_on_overflow_only == true`, scroll UI is hidden when no overflow exists.
+
+### 11.3 Interaction with Geometry Policy
+
+* If growth is capped by `max_height` and `scrolling_allowed == true`, overflow triggers scroll.
+* If growth is capped and `scrolling_allowed == false`, overflow is clipped.
+
+### 11.4 Forbidden
+
+* Policy MUST NOT define scroll delta math.
+* Policy MUST NOT define viewport bounds.
+* Policy MUST NOT define scroll bar rendering.
+
+---
+
+## 12. Resize Policy
+
+User-initiated resize permission is a **policy decision**.
+
+### 12.1 Policy Fields (Conceptual)
+
+* `user_resize_allowed`: whether user may resize widget interactively
+* `resize_direction`: vertical / horizontal / both / none
+
+### 12.2 Invariants
+
+1. Resize permission is policy-level.
+2. Pointer mechanics are **out of scope** for this RFC.
+3. Resize MUST NOT mutate document state.
+4. When `enabled == false`: resize is forbidden.
+5. When `user_resize_allowed == true`, resize is bounded by `min_height` / `max_height` from geometry policy.
+6. Resize beyond geometry bounds MUST be clamped, not ignored.
+7. Programmatic resize (via API) is not subject to `user_resize_allowed`.
+
+### 12.3 Forbidden
+
+* Policy MUST NOT define resize handle hit-testing.
+* Policy MUST NOT define pointer cursor changes.
+* Policy MUST NOT define drag mechanics.
