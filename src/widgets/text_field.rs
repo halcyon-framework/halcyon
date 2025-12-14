@@ -13,7 +13,9 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::text_edit_policy::{PolicyDecision, TextEditPolicy, decide_text_edit_policy};
+use crate::core::text_edit_policy::{
+    PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy,
+};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -135,6 +137,8 @@ pub struct TextField {
     last_blink_ms: Cell<u64>,
     caret_visible: Cell<bool>,
     config: TextFieldConfig,
+    // RFC-HAL-109 Stage F: Single-line vs multi-line editing policy
+    editing_policy: TextEditingPolicy,
     // RFC-HAL-107: Layout dirty flag - set by editing events, cleared by layout()
     layout_dirty: Cell<bool>,
     // Cached metrics for paint (computed in layout)
@@ -152,6 +156,7 @@ impl TextField {
             last_blink_ms: Cell::new(0),
             caret_visible: Cell::new(false),
             config: TextFieldConfig::default(),
+            editing_policy: TextEditingPolicy::single_line(),
             layout_dirty: Cell::new(true),
             ascent: 0.0,
             descent: 0.0,
@@ -294,7 +299,17 @@ impl TextField {
 
     /// RFC-HAL-107: Single-line TextField uses huge width to prevent wrapping.
     /// Paragraph engine will never wrap at this width, ensuring single visual line.
+    /// RFC-HAL-109 Stage F: Used when editing_policy.single_line is true.
     const SINGLE_LINE_LAYOUT_WIDTH: f32 = 100_000.0;
+
+    /// Get layout width based on editing policy.
+    fn layout_width_for_policy(&self, constrained_width: f32) -> f32 {
+        if self.editing_policy.single_line {
+            Self::SINGLE_LINE_LAYOUT_WIDTH
+        } else {
+            constrained_width
+        }
+    }
 
     /// RFC-HAL-107: Get caret x_logical from boundaries (no shaping)
     fn caret_x_from_boundaries(&self, caret_idx: usize) -> f32 {
@@ -456,6 +471,9 @@ impl Widget for TextField {
         let doc = &self.state.document;
         let doc_version = doc.version();
 
+        // RFC-HAL-109 Stage F: Get layout width from policy
+        let layout_width = self.layout_width_for_policy(text_width);
+
         // Configure cache
         let cache = &mut self.state.layout_cache;
         cache.set_font_size(font_size);
@@ -463,15 +481,8 @@ impl Widget for TextField {
 
         // RFC-HAL-107: Rebuild if layout_dirty OR cache needs rebuild
         // layout_dirty is set by editing events in handle_event()
-        if self.layout_dirty.get()
-            || cache.needs_rebuild(doc_version, Self::SINGLE_LINE_LAYOUT_WIDTH)
-        {
-            cache.rebuild(
-                doc.text(),
-                doc_version,
-                Self::SINGLE_LINE_LAYOUT_WIDTH,
-                cx.text_engine,
-            );
+        if self.layout_dirty.get() || cache.needs_rebuild(doc_version, layout_width) {
+            cache.rebuild(doc.text(), doc_version, layout_width, cx.text_engine);
             self.layout_dirty.set(false);
         }
 
@@ -1031,11 +1042,14 @@ impl Widget for TextField {
                 // RFC-HAL-056: Paste - Cmd/Ctrl + V
                 if shortcut_mod && (text_event.text == "v" || text_event.text == "V") {
                     if let Some(mut clipboard_text) = cx.clipboard_get_text() {
-                        // Normalize line breaks for single-line TextField
-                        // Replace \r\n -> \n, then \r -> \n, then \n -> space
-                        clipboard_text = clipboard_text.replace("\r\n", "\n");
-                        clipboard_text = clipboard_text.replace('\r', "\n");
-                        clipboard_text = clipboard_text.replace('\n', " ");
+                        // RFC-HAL-109 Stage F: Policy-controlled newline normalization
+                        if self.editing_policy.normalize_paste_newlines {
+                            // Normalize line breaks for single-line TextField
+                            // Replace \r\n -> \n, then \r -> \n, then \n -> space
+                            clipboard_text = clipboard_text.replace("\r\n", "\n");
+                            clipboard_text = clipboard_text.replace('\r', "\n");
+                            clipboard_text = clipboard_text.replace('\n', " ");
+                        }
 
                         if !clipboard_text.is_empty() {
                             // RFC-HAL-055: Record before snapshot

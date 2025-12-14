@@ -5,6 +5,59 @@
 
 use crate::core::event::{Event, KeyCode, KeyEvent};
 
+// ============================================================================
+// RFC-HAL-109 Stage F: Single-line vs Multi-line Editing Policy
+// ============================================================================
+
+/// Policy governing single-line vs multi-line editing behavior.
+///
+/// This struct captures all legitimate behavioral differences between
+/// TextField and TextArea. INV-F.P1 requires all such differences to
+/// consult this policy explicitly.
+#[derive(Debug, Clone, Copy)]
+pub struct TextEditingPolicy {
+    /// True for single-line widgets (TextField), false for multi-line (TextArea).
+    pub single_line: bool,
+    /// Whether Enter key inserts a newline. False for TextField.
+    pub allow_newline: bool,
+    /// Whether pasted newlines are normalized to spaces. True for TextField.
+    pub normalize_paste_newlines: bool,
+    /// Whether Up/Down arrow navigation is enabled. False for TextField.
+    pub allow_vertical_navigation: bool,
+    /// Whether scroll wheel events are handled. False for TextField.
+    pub allow_vertical_scroll: bool,
+}
+
+impl TextEditingPolicy {
+    /// Policy for single-line text fields.
+    pub fn single_line() -> Self {
+        Self {
+            single_line: true,
+            allow_newline: false,
+            normalize_paste_newlines: true,
+            allow_vertical_navigation: false,
+            allow_vertical_scroll: false,
+        }
+    }
+
+    /// Policy for multi-line text areas.
+    pub fn multi_line() -> Self {
+        Self {
+            single_line: false,
+            allow_newline: true,
+            normalize_paste_newlines: false,
+            allow_vertical_navigation: true,
+            allow_vertical_scroll: true,
+        }
+    }
+}
+
+impl Default for TextEditingPolicy {
+    fn default() -> Self {
+        Self::multi_line()
+    }
+}
+
 /// Policy configuration for text editing widgets.
 ///
 /// This mirrors the conceptual TextEditPolicy from RFC-HAL-108.

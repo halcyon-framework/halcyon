@@ -51,7 +51,9 @@ use crate::core::event::{
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::scroll_container::ScrollContainer;
-use crate::core::text_edit_policy::{PolicyDecision, TextEditPolicy, decide_text_edit_policy};
+use crate::core::text_edit_policy::{
+    PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy,
+};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -162,6 +164,8 @@ pub struct TextArea {
     last_blink_ms: Cell<u64>,
     caret_visible: Cell<bool>,
     config: TextAreaConfig,
+    // RFC-HAL-109 Stage F: Single-line vs multi-line editing policy
+    editing_policy: TextEditingPolicy,
     layout_dirty: Cell<bool>,
     // Cached metrics for paint (computed in layout)
     ascent: f32,
@@ -175,6 +179,17 @@ impl TextArea {
     const PADDING: f32 = 8.0;
     /// Small margin so caret is not glued to edges
     const CARET_MARGIN: f32 = 4.0;
+    /// RFC-HAL-109 Stage F: Single-line mode uses huge width to prevent wrapping.
+    const SINGLE_LINE_LAYOUT_WIDTH: f32 = 100_000.0;
+
+    /// Get layout width based on editing policy.
+    fn layout_width_for_policy(&self, constrained_width: f32) -> f32 {
+        if self.editing_policy.single_line {
+            Self::SINGLE_LINE_LAYOUT_WIDTH
+        } else {
+            constrained_width
+        }
+    }
 
     pub fn new() -> Self {
         Self {
@@ -185,6 +200,7 @@ impl TextArea {
             last_blink_ms: Cell::new(0),
             caret_visible: Cell::new(false),
             config: TextAreaConfig::default(),
+            editing_policy: TextEditingPolicy::multi_line(),
             layout_dirty: Cell::new(true),
             ascent: 0.0,
             descent: 0.0,
@@ -429,14 +445,17 @@ impl Widget for TextArea {
         let doc = &self.state.document;
         let doc_version = doc.version();
 
+        // RFC-HAL-109 Stage F: Get layout width from policy
+        let layout_width = self.layout_width_for_policy(text_width);
+
         // Configure cache
         let cache = &mut self.state.layout_cache;
         cache.set_font_size(font_size);
         cache.set_color(cx.theme.colors.text);
 
         // Rebuild if layout_dirty OR cache needs rebuild
-        if self.layout_dirty.get() || cache.needs_rebuild(doc_version, text_width) {
-            cache.rebuild(doc.text(), doc_version, text_width, cx.text_engine);
+        if self.layout_dirty.get() || cache.needs_rebuild(doc_version, layout_width) {
+            cache.rebuild(doc.text(), doc_version, layout_width, cx.text_engine);
             self.layout_dirty.set(false);
 
             // DEBUG: Post-rebuild validation
@@ -738,11 +757,16 @@ impl Widget for TextArea {
                         delta_x: _,
                         delta_y,
                     } => {
-                        self.state
-                            .scroll
-                            .borrow_mut()
-                            .scroll_by(0.0, -delta_y * 20.0);
-                        true
+                        // RFC-HAL-109 Stage F: Policy-controlled vertical scroll
+                        if self.editing_policy.allow_vertical_scroll {
+                            self.state
+                                .scroll
+                                .borrow_mut()
+                                .scroll_by(0.0, -delta_y * 20.0);
+                            true
+                        } else {
+                            false
+                        }
                     }
                 }
             }
@@ -793,8 +817,9 @@ impl Widget for TextArea {
                 match (key_code, shift, ctrl) {
                     // ============================================================
                     // Shift+Ctrl: Block movement with selection extension
+                    // RFC-HAL-109 Stage F: Policy-controlled vertical navigation
                     // ============================================================
-                    (KeyCode::Up, true, true) => {
+                    (KeyCode::Up, true, true) if self.editing_policy.allow_vertical_navigation => {
                         ctrl_move_up_select(
                             &mut self.state.cursor,
                             &mut self.state.selection,
@@ -802,7 +827,9 @@ impl Widget for TextArea {
                         );
                         cursor_moved = true;
                     }
-                    (KeyCode::Down, true, true) => {
+                    (KeyCode::Down, true, true)
+                        if self.editing_policy.allow_vertical_navigation =>
+                    {
                         ctrl_move_down_select(
                             &mut self.state.cursor,
                             &mut self.state.selection,
@@ -813,8 +840,9 @@ impl Widget for TextArea {
 
                     // ============================================================
                     // Ctrl: Block movement (paragraph boundaries)
+                    // RFC-HAL-109 Stage F: Policy-controlled vertical navigation
                     // ============================================================
-                    (KeyCode::Up, false, true) => {
+                    (KeyCode::Up, false, true) if self.editing_policy.allow_vertical_navigation => {
                         ctrl_move_up(
                             &mut self.state.cursor,
                             &mut self.state.selection,
@@ -822,7 +850,9 @@ impl Widget for TextArea {
                         );
                         cursor_moved = true;
                     }
-                    (KeyCode::Down, false, true) => {
+                    (KeyCode::Down, false, true)
+                        if self.editing_policy.allow_vertical_navigation =>
+                    {
                         ctrl_move_down(
                             &mut self.state.cursor,
                             &mut self.state.selection,
@@ -910,8 +940,9 @@ impl Widget for TextArea {
 
                     // ============================================================
                     // Shift: Selection extension (Up/Down/Home/End)
+                    // RFC-HAL-109 Stage F: Policy-controlled vertical navigation
                     // ============================================================
-                    (KeyCode::Up, true, false) => {
+                    (KeyCode::Up, true, false) if self.editing_policy.allow_vertical_navigation => {
                         move_up_select(
                             &mut self.state.cursor,
                             &mut self.state.selection,
@@ -919,7 +950,9 @@ impl Widget for TextArea {
                         );
                         cursor_moved = true;
                     }
-                    (KeyCode::Down, true, false) => {
+                    (KeyCode::Down, true, false)
+                        if self.editing_policy.allow_vertical_navigation =>
+                    {
                         move_down_select(
                             &mut self.state.cursor,
                             &mut self.state.selection,
@@ -947,8 +980,11 @@ impl Widget for TextArea {
                     // ============================================================
                     // No modifiers: Basic navigation (Up/Down/Home/End)
                     // Note: Left/Right handled above with word navigation
+                    // RFC-HAL-109 Stage F: Policy-controlled vertical navigation
                     // ============================================================
-                    (KeyCode::Up, false, false) => {
+                    (KeyCode::Up, false, false)
+                        if self.editing_policy.allow_vertical_navigation =>
+                    {
                         move_up(
                             &mut self.state.cursor,
                             &mut self.state.selection,
@@ -956,7 +992,9 @@ impl Widget for TextArea {
                         );
                         cursor_moved = true;
                     }
-                    (KeyCode::Down, false, false) => {
+                    (KeyCode::Down, false, false)
+                        if self.editing_policy.allow_vertical_navigation =>
+                    {
                         move_down(
                             &mut self.state.cursor,
                             &mut self.state.selection,
@@ -983,7 +1021,8 @@ impl Widget for TextArea {
                     // ============================================================
                     // Editing keys (ignore modifiers for these)
                     // ============================================================
-                    (KeyCode::Enter, _, _) => {
+                    (KeyCode::Enter, _, _) if self.editing_policy.allow_newline => {
+                        // RFC-HAL-109 Stage F: Policy-controlled newline insertion
                         // Insert newline
 
                         // DEBUG: Pre-Enter state capture
@@ -1216,9 +1255,17 @@ impl Widget for TextArea {
                     return true;
                 }
 
-                // Paste: Cmd/Ctrl + V (NO newline normalization for TextArea)
+                // Paste: Cmd/Ctrl + V
+                // RFC-HAL-109 Stage F: Policy-controlled newline normalization
                 if shortcut_mod && (text_event.text == "v" || text_event.text == "V") {
-                    if let Some(clipboard_text) = cx.clipboard_get_text() {
+                    if let Some(mut clipboard_text) = cx.clipboard_get_text() {
+                        if self.editing_policy.normalize_paste_newlines {
+                            // Normalize line breaks for single-line mode
+                            clipboard_text = clipboard_text.replace("\r\n", "\n");
+                            clipboard_text = clipboard_text.replace('\r', "\n");
+                            clipboard_text = clipboard_text.replace('\n', " ");
+                        }
+
                         if !clipboard_text.is_empty() {
                             let before = self.capture_snapshot();
                             let timestamp = cx.frame_time_ms();
