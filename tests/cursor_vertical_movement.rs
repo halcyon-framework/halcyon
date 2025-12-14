@@ -1357,3 +1357,567 @@ fn cursor_repeated_down_at_bottom_is_stable_rfc_107_7_4() {
         );
     }
 }
+
+// ============================================================================
+// RFC-HAL-107 §7.5 — Selection Semantics During Vertical Movement
+// ============================================================================
+
+// ---------------------------------------------------------------------------
+// §7.5.1: No modifier (plain Up/Down) — Selection collapses
+// ---------------------------------------------------------------------------
+
+#[test]
+fn plain_up_collapses_selection_clears_anchor_rfc_107_7_5() {
+    // RFC-HAL-107 §7.5: Plain Up collapses selection, anchor cleared, preferred_x preserved.
+
+    let text = "ABCDE\nFGHIJ\nKLMNO";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start with non-empty selection on line 2
+    // Selection: from byte 8 ('H') to byte 15 ('N')
+    let mut cursor = TextCursor::at(15);
+    cursor.preferred_x = Some(30.0);
+    let mut selection = Selection::new();
+    selection.anchor = 8;
+    selection.head = 15;
+
+    assert!(!selection.is_empty(), "Precondition: selection non-empty");
+
+    // Plain move_up should collapse selection
+    move_up(&mut cursor, &mut selection, &boundaries);
+
+    // Selection must be collapsed (anchor == head == cursor.pos)
+    assert!(
+        selection.is_empty(),
+        "RFC-HAL-107 §7.5: Plain Up must collapse selection. anchor={}, head={}",
+        selection.anchor,
+        selection.head
+    );
+    assert_eq!(
+        selection.anchor, cursor.pos,
+        "RFC-HAL-107 §7.5: anchor must equal cursor.pos after collapse"
+    );
+}
+
+#[test]
+fn plain_down_collapses_selection_clears_anchor_rfc_107_7_5() {
+    // RFC-HAL-107 §7.5: Plain Down collapses selection, anchor cleared, preferred_x preserved.
+
+    let text = "ABCDE\nFGHIJ\nKLMNO";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start with non-empty selection spanning lines 0-1
+    // Selection: from byte 2 ('C') to byte 8 ('H')
+    let mut cursor = TextCursor::at(8);
+    cursor.preferred_x = Some(20.0);
+    let mut selection = Selection::new();
+    selection.anchor = 2;
+    selection.head = 8;
+
+    assert!(!selection.is_empty(), "Precondition: selection non-empty");
+
+    // Plain move_down should collapse selection
+    move_down(&mut cursor, &mut selection, &boundaries);
+
+    // Selection must be collapsed
+    assert!(
+        selection.is_empty(),
+        "RFC-HAL-107 §7.5: Plain Down must collapse selection. anchor={}, head={}",
+        selection.anchor,
+        selection.head
+    );
+    assert_eq!(
+        selection.anchor, cursor.pos,
+        "RFC-HAL-107 §7.5: anchor must equal cursor.pos after collapse"
+    );
+}
+
+#[test]
+fn plain_vertical_movement_preserves_preferred_x_after_collapse_rfc_107_7_5() {
+    // RFC-HAL-107 §7.5: After selection collapse, preferred_x is preserved (not reset).
+
+    let text = "ABCDE\nFGHIJ\nKLMNO";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start with selection and established preferred_x
+    let mut cursor = TextCursor::at(15);
+    cursor.preferred_x = Some(30.0); // established from prior vertical move
+    let mut selection = Selection::new();
+    selection.anchor = 8;
+    selection.head = 15;
+
+    let px_before = cursor.preferred_x;
+
+    // Plain move_up collapses selection
+    move_up(&mut cursor, &mut selection, &boundaries);
+
+    // preferred_x must be preserved through the collapse
+    assert_eq!(
+        cursor.preferred_x, px_before,
+        "RFC-HAL-107 §7.5: preferred_x must be preserved after collapse. Was {:?}, now {:?}",
+        px_before, cursor.preferred_x
+    );
+}
+
+// ---------------------------------------------------------------------------
+// §7.5.2: With Shift (Shift+Up / Shift+Down) — Selection extends
+// ---------------------------------------------------------------------------
+
+#[test]
+fn shift_up_extends_selection_anchor_fixed_rfc_107_7_5() {
+    // RFC-HAL-107 §7.5: Shift+Up extends selection upward, anchor remains at original position.
+
+    let text = "ABCDE\nFGHIJ\nKLMNO";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'N' on line 2 (byte 15, x=30.0), no selection
+    let mut cursor = TextCursor::at(15);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(15);
+
+    assert!(selection.is_empty(), "Precondition: no selection");
+
+    // Shift+Up (move_up_select)
+    move_up_select(&mut cursor, &mut selection, &boundaries);
+
+    // Anchor must be fixed at original position (15)
+    assert_eq!(
+        selection.anchor, 15,
+        "RFC-HAL-107 §7.5: Shift+Up must fix anchor at original position (15), got {}",
+        selection.anchor
+    );
+
+    // Head follows cursor
+    assert_eq!(
+        selection.head, cursor.pos,
+        "RFC-HAL-107 §7.5: head must follow cursor"
+    );
+
+    // Selection is non-empty
+    assert!(
+        !selection.is_empty(),
+        "RFC-HAL-107 §7.5: Selection must be non-empty after Shift+Up"
+    );
+
+    // Another Shift+Up
+    move_up_select(&mut cursor, &mut selection, &boundaries);
+
+    // Anchor must STILL be 15
+    assert_eq!(
+        selection.anchor, 15,
+        "RFC-HAL-107 §7.5: Anchor must remain fixed after second Shift+Up, got {}",
+        selection.anchor
+    );
+}
+
+#[test]
+fn shift_down_extends_selection_anchor_fixed_rfc_107_7_5() {
+    // RFC-HAL-107 §7.5: Shift+Down extends selection downward, anchor remains at original position.
+
+    let text = "ABCDE\nFGHIJ\nKLMNO";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'C' on line 0 (byte 2, x=20.0), no selection
+    let mut cursor = TextCursor::at(2);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(2);
+
+    assert!(selection.is_empty(), "Precondition: no selection");
+
+    // Shift+Down (move_down_select)
+    move_down_select(&mut cursor, &mut selection, &boundaries);
+
+    // Anchor must be fixed at original position (2)
+    assert_eq!(
+        selection.anchor, 2,
+        "RFC-HAL-107 §7.5: Shift+Down must fix anchor at original position (2), got {}",
+        selection.anchor
+    );
+
+    // Head follows cursor
+    assert_eq!(
+        selection.head, cursor.pos,
+        "RFC-HAL-107 §7.5: head must follow cursor"
+    );
+
+    // Selection is non-empty
+    assert!(
+        !selection.is_empty(),
+        "RFC-HAL-107 §7.5: Selection must be non-empty after Shift+Down"
+    );
+
+    // Another Shift+Down
+    move_down_select(&mut cursor, &mut selection, &boundaries);
+
+    // Anchor must STILL be 2
+    assert_eq!(
+        selection.anchor, 2,
+        "RFC-HAL-107 §7.5: Anchor must remain fixed after second Shift+Down, got {}",
+        selection.anchor
+    );
+}
+
+#[test]
+fn shift_vertical_preserves_preferred_x_during_selection_growth_rfc_107_7_5() {
+    // RFC-HAL-107 §7.5: preferred_x preserved across selection growth.
+
+    // Lines of varying width:
+    // Line 0: ABCDEFGH\n  (8 chars, x: 0-70)
+    // Line 1: IJ\n        (2 chars, x: 0-10)
+    // Line 2: KLMNOPQR    (8 chars, x: 0-70)
+    let text = "ABCDEFGH\nIJ\nKLMNOPQR";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'F' on line 0 (byte 5, x=50.0)
+    let mut cursor = TextCursor::at(5);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(5);
+
+    // Shift+Down to short line 1 - clamps, but preferred_x should be captured at 50.0
+    move_down_select(&mut cursor, &mut selection, &boundaries);
+    let px_first = cursor.preferred_x.unwrap();
+    assert_eq!(px_first, 50.0, "preferred_x should be captured at 50.0");
+
+    // Shift+Down to line 2 - preferred_x should be preserved
+    move_down_select(&mut cursor, &mut selection, &boundaries);
+    assert_eq!(
+        cursor.preferred_x.unwrap(),
+        px_first,
+        "RFC-HAL-107 §7.5: preferred_x must be preserved during selection growth"
+    );
+
+    // Cursor should land at x=50 on line 2 ('N' at byte 15)
+    // Line 2: K(12) L(13) M(14) N(15) O(16) P(17) Q(18) R(19)
+    assert_eq!(
+        cursor.pos, 17,
+        "Should land at 'P' (byte 17, x=50) on line 2, got {}",
+        cursor.pos
+    );
+}
+
+#[test]
+fn shift_direction_reversal_preserves_anchor_rfc_107_7_5() {
+    // RFC-HAL-107 §7.5: Shift+Up then Shift+Down reversal preserves anchor, head moves.
+
+    let text = "ABCDE\nFGHIJ\nKLMNO";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'H' on line 1 (byte 8, x=20.0)
+    let mut cursor = TextCursor::at(8);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(8);
+
+    // Shift+Up (select upward)
+    move_up_select(&mut cursor, &mut selection, &boundaries);
+    assert_eq!(selection.anchor, 8, "Anchor fixed at 8");
+
+    // Now Shift+Down (reverse direction)
+    move_down_select(&mut cursor, &mut selection, &boundaries);
+
+    // Anchor must STILL be 8 (the original starting point)
+    assert_eq!(
+        selection.anchor, 8,
+        "RFC-HAL-107 §7.5: Direction reversal must preserve anchor at original position (8), got {}",
+        selection.anchor
+    );
+
+    // Head follows cursor
+    assert_eq!(
+        selection.head, cursor.pos,
+        "head must follow cursor after reversal"
+    );
+}
+
+#[test]
+fn shift_direction_reversal_can_shrink_selection_rfc_107_7_5() {
+    // RFC-HAL-107 §7.5: Reversing direction shrinks selection correctly.
+
+    let text = "ABCDE\nFGHIJ\nKLMNO\nPQRST";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'H' on line 1 (byte 8, x=20.0)
+    let mut cursor = TextCursor::at(8);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(8);
+
+    // Shift+Down twice (extend selection downward)
+    move_down_select(&mut cursor, &mut selection, &boundaries);
+    move_down_select(&mut cursor, &mut selection, &boundaries);
+
+    // Now selection spans from anchor=8 to head (somewhere on line 3)
+    let head_after_expand = selection.head;
+    assert!(
+        head_after_expand > selection.anchor,
+        "Selection expanded downward"
+    );
+
+    // Reverse: Shift+Up (shrink selection)
+    move_up_select(&mut cursor, &mut selection, &boundaries);
+
+    // Anchor still 8
+    assert_eq!(selection.anchor, 8, "Anchor must remain fixed at 8");
+
+    // Head has moved up (shrunk)
+    assert!(
+        selection.head < head_after_expand,
+        "RFC-HAL-107 §7.5: Reversing must shrink selection. head was {}, now {}",
+        head_after_expand,
+        selection.head
+    );
+}
+
+// ---------------------------------------------------------------------------
+// §7.5.3: Edge interaction with Shift
+// ---------------------------------------------------------------------------
+
+#[test]
+fn shift_up_at_top_does_not_expand_past_start_rfc_107_7_5() {
+    // RFC-HAL-107 §7.5: Shift+Up at top line does NOT expand selection past document start.
+
+    let text = "ABCDE\nFGHIJ";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'C' on line 0 (byte 2), select upward
+    let mut cursor = TextCursor::at(2);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(2);
+
+    // Shift+Up at top line
+    move_up_select(&mut cursor, &mut selection, &boundaries);
+
+    // Anchor should be at original (2), head at line start (0)
+    assert_eq!(selection.anchor, 2, "Anchor fixed at 2");
+
+    // Head should be at line start (0), not negative or invalid
+    assert_eq!(
+        selection.head, 0,
+        "RFC-HAL-107 §7.5: Shift+Up at top must clamp head to document start (0), got {}",
+        selection.head
+    );
+
+    // Cursor pos should also be at 0
+    assert_eq!(cursor.pos, 0, "cursor.pos should be at document start");
+}
+
+#[test]
+fn shift_down_at_bottom_does_not_expand_past_end_rfc_107_7_5() {
+    // RFC-HAL-107 §7.5: Shift+Down at bottom line does NOT expand selection past document end.
+
+    let text = "ABCDE\nFGHIJ";
+    let boundaries = make_multiline_boundaries(text);
+    let doc_end = boundaries.last().unwrap().byte_start;
+
+    // Start at 'H' on line 1 (byte 8), select downward
+    let mut cursor = TextCursor::at(8);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(8);
+
+    // Shift+Down at bottom line
+    move_down_select(&mut cursor, &mut selection, &boundaries);
+
+    // Anchor should be at original (8)
+    assert_eq!(selection.anchor, 8, "Anchor fixed at 8");
+
+    // Head should not exceed document end
+    assert!(
+        selection.head <= doc_end,
+        "RFC-HAL-107 §7.5: Shift+Down at bottom must not expand past document end. head={}, max={}",
+        selection.head,
+        doc_end
+    );
+
+    // Cursor should not exceed document end
+    assert!(
+        cursor.pos <= doc_end,
+        "cursor.pos must not exceed document end"
+    );
+}
+
+#[test]
+fn shift_repeated_up_at_top_is_stable_rfc_107_7_5() {
+    // RFC-HAL-107 §7.5: Repeated Shift+Up at top is stable (selection does not drift or mutate).
+
+    let text = "ABCDE\nFGHIJ";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'C' on line 0 (byte 2)
+    let mut cursor = TextCursor::at(2);
+    cursor.preferred_x = Some(20.0);
+    let mut selection = Selection::at(2);
+
+    // First Shift+Up
+    move_up_select(&mut cursor, &mut selection, &boundaries);
+    let anchor_after = selection.anchor;
+    let head_after = selection.head;
+    let pos_after = cursor.pos;
+
+    // Repeated Shift+Up at top edge should be stable
+    for i in 0..5 {
+        move_up_select(&mut cursor, &mut selection, &boundaries);
+        assert_eq!(
+            selection.anchor, anchor_after,
+            "RFC-HAL-107 §7.5: Anchor must remain stable at top. Iteration {}, expected {}, got {}",
+            i, anchor_after, selection.anchor
+        );
+        assert_eq!(
+            selection.head, head_after,
+            "RFC-HAL-107 §7.5: Head must remain stable at top. Iteration {}, expected {}, got {}",
+            i, head_after, selection.head
+        );
+        assert_eq!(
+            cursor.pos, pos_after,
+            "RFC-HAL-107 §7.5: cursor.pos must remain stable at top. Iteration {}",
+            i
+        );
+    }
+}
+
+#[test]
+fn shift_repeated_down_at_bottom_is_stable_rfc_107_7_5() {
+    // RFC-HAL-107 §7.5: Repeated Shift+Down at bottom is stable.
+
+    let text = "ABCDE\nFGHIJ";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'H' on line 1 (byte 8)
+    let mut cursor = TextCursor::at(8);
+    cursor.preferred_x = Some(20.0);
+    let mut selection = Selection::at(8);
+
+    // First Shift+Down
+    move_down_select(&mut cursor, &mut selection, &boundaries);
+    let anchor_after = selection.anchor;
+    let head_after = selection.head;
+    let pos_after = cursor.pos;
+
+    // Repeated Shift+Down at bottom edge should be stable
+    for i in 0..5 {
+        move_down_select(&mut cursor, &mut selection, &boundaries);
+        assert_eq!(
+            selection.anchor, anchor_after,
+            "RFC-HAL-107 §7.5: Anchor must remain stable at bottom. Iteration {}, expected {}, got {}",
+            i, anchor_after, selection.anchor
+        );
+        assert_eq!(
+            selection.head, head_after,
+            "RFC-HAL-107 §7.5: Head must remain stable at bottom. Iteration {}, expected {}, got {}",
+            i, head_after, selection.head
+        );
+        assert_eq!(
+            cursor.pos, pos_after,
+            "RFC-HAL-107 §7.5: cursor.pos must remain stable at bottom. Iteration {}",
+            i
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// §7.5.4: Empty-line interaction with Shift
+// ---------------------------------------------------------------------------
+
+#[test]
+fn shift_up_through_empty_line_deterministic_rfc_107_7_5() {
+    // RFC-HAL-107 §7.5: Shift+Up through empty line is deterministic, empty line participates.
+
+    // Text: "ABCDE\n\nFGHIJ"
+    // Line 0: A(0) B(1) C(2) D(3) E(4) \n(5)
+    // Line 1: \n(6) - empty
+    // Line 2: F(7) G(8) H(9) I(10) J(11) sentinel(12)
+    let text = "ABCDE\n\nFGHIJ";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'H' on line 2 (byte 9, x=20.0)
+    let mut cursor = TextCursor::at(9);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(9);
+
+    // First Shift+Up goes to empty line 1
+    move_up_select(&mut cursor, &mut selection, &boundaries);
+    assert_eq!(selection.anchor, 9, "Anchor fixed at 9");
+    assert_eq!(cursor.pos, 6, "Should land on empty line 1 (byte 6)");
+    assert_eq!(selection.head, 6, "head follows cursor to empty line");
+
+    // Second Shift+Up goes to line 0
+    move_up_select(&mut cursor, &mut selection, &boundaries);
+    assert_eq!(selection.anchor, 9, "Anchor still at 9");
+    // Should land at x=20 on line 0 = 'C' at byte 2
+    assert_eq!(cursor.pos, 2, "Should land at 'C' (byte 2) on line 0");
+    assert_eq!(selection.head, 2, "head follows cursor");
+
+    // Selection spans from 9 to 2 (via empty line)
+    assert!(!selection.is_empty(), "Selection must be non-empty");
+}
+
+#[test]
+fn shift_down_through_empty_line_deterministic_rfc_107_7_5() {
+    // RFC-HAL-107 §7.5: Shift+Down through empty line is deterministic, empty line participates.
+
+    // Text: "ABCDE\n\nFGHIJ"
+    // Line 0: A(0) B(1) C(2) D(3) E(4) \n(5)
+    // Line 1: \n(6) - empty
+    // Line 2: F(7) G(8) H(9) I(10) J(11) sentinel(12)
+    let text = "ABCDE\n\nFGHIJ";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'C' on line 0 (byte 2, x=20.0)
+    let mut cursor = TextCursor::at(2);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(2);
+
+    // First Shift+Down goes to empty line 1
+    move_down_select(&mut cursor, &mut selection, &boundaries);
+    assert_eq!(selection.anchor, 2, "Anchor fixed at 2");
+    assert_eq!(cursor.pos, 6, "Should land on empty line 1 (byte 6)");
+    assert_eq!(selection.head, 6, "head follows cursor to empty line");
+
+    // Second Shift+Down goes to line 2
+    move_down_select(&mut cursor, &mut selection, &boundaries);
+    assert_eq!(selection.anchor, 2, "Anchor still at 2");
+    // Should land at x=20 on line 2 = 'H' at byte 9
+    assert_eq!(cursor.pos, 9, "Should land at 'H' (byte 9) on line 2");
+    assert_eq!(selection.head, 9, "head follows cursor");
+
+    // Selection spans from 2 to 9 (via empty line)
+    assert!(!selection.is_empty(), "Selection must be non-empty");
+}
+
+#[test]
+fn shift_through_empty_line_preserves_preferred_x_rfc_107_7_5() {
+    // RFC-HAL-107 §7.5: preferred_x unaffected by empty line during selection extension.
+
+    // Lines:
+    // Line 0: ABCDEFGH\n  (8 chars, x: 0-70)
+    // Line 1: \n          (empty)
+    // Line 2: IJKLMNOP    (8 chars, x: 0-70)
+    let text = "ABCDEFGH\n\nIJKLMNOP";
+    let boundaries = make_multiline_boundaries(text);
+
+    // Start at 'F' on line 0 (byte 5, x=50.0)
+    let mut cursor = TextCursor::at(5);
+    cursor.preferred_x = None;
+    let mut selection = Selection::at(5);
+
+    // Shift+Down to empty line 1
+    move_down_select(&mut cursor, &mut selection, &boundaries);
+    let px_after_empty = cursor.preferred_x.unwrap();
+    assert_eq!(
+        px_after_empty, 50.0,
+        "preferred_x should be 50.0 after entering empty line"
+    );
+
+    // Shift+Down to line 2 - preferred_x should still be 50.0
+    move_down_select(&mut cursor, &mut selection, &boundaries);
+    assert_eq!(
+        cursor.preferred_x.unwrap(),
+        px_after_empty,
+        "RFC-HAL-107 §7.5: preferred_x must be preserved through empty line during selection"
+    );
+
+    // Should land at x=50 on line 2 = 'N' at byte 15
+    // Line 2: I(10) J(11) K(12) L(13) M(14) N(15) O(16) P(17)
+    assert_eq!(
+        cursor.pos, 15,
+        "Should land at 'N' (byte 15, x=50) on line 2, got {}",
+        cursor.pos
+    );
+}
