@@ -617,3 +617,311 @@ Stage B establishes that:
 * Visual output coordinates map correctly with scroll transform
 * Clipping is visual-only and does not affect coordinate semantics
 * The "red line" bug is a clipping enforcement failure, not a coordinate failure
+
+---
+
+## Stage C: Scroll-to-Caret Discipline
+
+### C.1 Stage Ownership
+
+Stage C owns:
+
+* Rules for when `scroll_y` must be adjusted
+* Rules for how much `scroll_y` changes
+* Caret visibility guarantees
+* Scroll bounds enforcement
+
+Stage C does NOT own:
+
+* Coordinate space definitions (Stage B)
+* Transform equations (Stage B)
+* Clipping mechanics (Stage B)
+* Scroll bar rendering (Stage D)
+* Pointer wheel handling (out of scope)
+* Animation / easing (out of scope)
+* ScrollContainer internals
+
+---
+
+### C.2 State Definitions
+
+Stage C reads:
+
+* `scroll_y` — current vertical scroll offset
+* `viewport_height` — visible region height
+* `content_height` — total laid-out content height
+* `caret_content_y` — caret **top edge** in S_content (not center, not bottom)
+* `caret_height` — caret height (typically line_height)
+
+Stage C mutates:
+
+* `scroll_y` — and ONLY scroll_y
+
+Stage C MUST NOT mutate:
+
+* `cursor.pos`
+* `selection.anchor`
+* `selection.head`
+* `document` text
+* `boundaries`
+* Any coordinate space definition
+
+---
+
+### C.3 Visibility Definitions
+
+**Caret visibility** is defined in S_viewport coordinates.
+
+```
+caret_viewport_top = caret_content_y - scroll_y
+caret_viewport_bottom = caret_viewport_top + caret_height
+```
+
+**INV-C.VIS1 — Caret fully visible**
+
+Caret is fully visible iff:
+```
+caret_viewport_top >= 0 AND caret_viewport_bottom <= viewport_height
+```
+
+**INV-C.VIS2 — Caret partially visible**
+
+Caret is partially visible iff:
+```
+caret_viewport_bottom > 0 AND caret_viewport_top < viewport_height
+```
+(at least some portion is within viewport)
+
+**INV-C.VIS3 — Caret fully clipped**
+
+Caret is fully clipped iff:
+```
+caret_viewport_bottom <= 0 OR caret_viewport_top >= viewport_height
+```
+
+---
+
+### C.4 Scroll Adjustment Rules
+
+**INV-C.ADJ1 — Adjustment trigger**
+
+Scroll adjustment MUST occur when caret is NOT fully visible (INV-C.VIS1 fails).
+
+**INV-C.ADJ2 — Adjustment timing**
+
+Scroll adjustment occurs AFTER cursor/selection mutation, NEVER before.
+
+Sequence:
+1. Substrate updates cursor position
+2. Widget detects caret visibility failure
+3. Widget adjusts scroll_y
+4. Next paint reflects new scroll position
+
+**INV-C.ADJ3 — Minimal scroll (caret above viewport)**
+
+When caret is above viewport (`caret_viewport_top < 0`):
+```
+new_scroll_y = caret_content_y
+```
+This places caret at viewport top edge.
+
+**INV-C.ADJ4 — Minimal scroll (caret below viewport)**
+
+When caret is below viewport (`caret_viewport_bottom > viewport_height`):
+```
+new_scroll_y = caret_content_y + caret_height - viewport_height
+```
+This places caret at viewport bottom edge.
+
+**INV-C.ADJ5 — No adjustment when visible**
+
+When caret is fully visible (INV-C.VIS1 holds):
+```
+new_scroll_y = scroll_y  // unchanged
+```
+
+**INV-C.ADJ6 — Scroll direction matches movement**
+
+* Cursor moves down → scroll_y increases (or unchanged)
+* Cursor moves up → scroll_y decreases (or unchanged)
+
+Scroll MUST NOT move opposite to cursor movement direction.
+
+---
+
+### C.5 Scroll Bounds Invariants
+
+**INV-C.BOUND1 — Minimum scroll**
+
+```
+scroll_y >= 0
+```
+
+Negative scroll is forbidden.
+
+**INV-C.BOUND2 — Maximum scroll**
+
+```
+scroll_y <= max(0, content_height - viewport_height)
+```
+
+Cannot scroll past content end.
+
+**INV-C.BOUND3 — No scroll when content fits**
+
+When `content_height <= viewport_height`:
+```
+scroll_y == 0
+```
+
+Scrolling is meaningless when all content is visible.
+
+**INV-C.BOUND4 — Bounds enforcement after adjustment**
+
+After any scroll adjustment:
+```
+scroll_y = clamp(scroll_y, 0, max(0, content_height - viewport_height))
+```
+
+---
+
+### C.6 Idempotence Invariants
+
+**INV-C.IDEM1 — No jitter**
+
+Calling ensure_caret_visible twice with unchanged cursor position
+MUST produce identical scroll_y values.
+
+**INV-C.IDEM2 — Stable when visible**
+
+If caret is fully visible before ensure_caret_visible:
+* scroll_y MUST NOT change
+* No "centering" or "preferred position" logic
+
+**INV-C.IDEM3 — Single adjustment per cursor move**
+
+Each cursor mutation triggers at most ONE scroll adjustment.
+No cascading adjustments. No re-entrancy.
+
+---
+
+### C.7 Independence Invariants
+
+**INV-C.IND1 — No hit-test dependency**
+
+Scroll adjustment logic MUST NOT:
+* Call hit_test()
+* Read pointer position
+* Depend on mouse button state
+
+**INV-C.IND2 — No selection dependency**
+
+Scroll adjustment is based on CARET position only.
+Selection anchor position does not affect scroll adjustment.
+
+**INV-C.IND3 — No layout dependency**
+
+Scroll adjustment reads layout output (boundaries, line positions)
+but MUST NOT trigger layout recomputation.
+
+**INV-C.IND4 — No rendering dependency**
+
+Scroll adjustment MUST NOT depend on:
+* Previous frame's rendered state
+* Glyph atlas state
+* GPU buffer state
+
+---
+
+### C.8 Interaction with Stage B
+
+**INV-C.STAGE1 — Stage B transforms remain valid**
+
+After scroll adjustment:
+* All Stage B coordinate transforms remain correct
+* INV-B.T1–T4 still hold
+* INV-B.HIT1–HIT5 still hold
+
+**INV-C.STAGE2 — Scroll adjustment is a transform parameter change**
+
+Scroll adjustment changes the `scroll_y` parameter in Stage B transforms.
+It does NOT change the transform equations themselves.
+
+**INV-C.STAGE3 — Clipping rules unchanged**
+
+After scroll adjustment:
+* INV-B.CLIP1–CLIP5 still apply
+* Content outside new viewport is still clipped
+
+---
+
+### C.9 Forbidden Behaviors (Stage C)
+
+**FORBID-C.1 — Cursor mutation during scroll**
+
+ensure_caret_visible MUST NOT modify cursor.pos.
+
+**FORBID-C.2 — Selection mutation during scroll**
+
+ensure_caret_visible MUST NOT modify selection.anchor or selection.head.
+
+**FORBID-C.3 — Document mutation during scroll**
+
+ensure_caret_visible MUST NOT modify document text.
+
+**FORBID-C.4 — Over-scroll**
+
+scroll_y MUST NOT exceed bounds defined in INV-C.BOUND1–BOUND2.
+
+**FORBID-C.5 — Scroll before cursor move**
+
+Widget MUST NOT adjust scroll_y in anticipation of cursor movement.
+Adjustment is reactive, not predictive.
+
+**FORBID-C.6 — Centering logic**
+
+Widget MUST NOT center caret in viewport.
+Minimal scroll only—caret at edge, not middle.
+
+**FORBID-C.7 — Scroll on focus alone**
+
+Gaining focus MUST NOT trigger scroll adjustment
+unless caret is already outside viewport.
+
+**FORBID-C.8 — Scroll during text input**
+
+Text insertion may move caret, which may trigger scroll.
+But the scroll adjustment is due to caret movement, not text insertion directly.
+(Causation: insert → caret moves → scroll adjusts)
+
+---
+
+### C.10 Stage C Test Anchors
+
+Tests for Stage C MUST verify:
+
+1. **T-C.1**: Caret at content_y=0, scroll_y=0, viewport_height=100 → no scroll adjustment
+2. **T-C.2**: Caret at content_y=150, scroll_y=0, viewport_height=100 → `scroll_y == caret_content_y + caret_height - viewport_height` (caret at bottom edge)
+3. **T-C.3**: Caret at content_y=50, scroll_y=100, viewport_height=100 → `scroll_y == caret_content_y` (caret at top edge)
+4. **T-C.4**: Caret moves down repeatedly → scroll_y never decreases
+5. **T-C.5**: Caret moves up repeatedly → scroll_y never increases
+6. **T-C.6**: content_height=50, viewport_height=100 → scroll_y always 0
+7. **T-C.7**: After ensure_caret_visible, cursor.pos unchanged
+8. **T-C.8**: After ensure_caret_visible, selection unchanged
+9. **T-C.9**: Two calls to ensure_caret_visible with same cursor → same scroll_y (idempotence)
+10. **T-C.10**: scroll_y never negative after any operation
+11. **T-C.11**: scroll_y never exceeds (content_height - viewport_height) after any operation
+
+---
+
+### C.11 Stage C Summary
+
+Stage C establishes that:
+
+* Caret visibility is defined precisely in S_viewport coordinates
+* Scroll adjustment occurs AFTER cursor mutation, never before
+* Adjustment is minimal: caret at edge, not centered
+* No adjustment when caret already visible (idempotence)
+* Scroll bounds are strictly enforced (no negative, no over-scroll)
+* Scroll adjustment NEVER mutates cursor, selection, or document
+* Stage B coordinate guarantees remain intact after scroll adjustment
