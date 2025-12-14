@@ -889,35 +889,411 @@ fn mouse_click_must_not_skip_newline_to_next_line_rfc_107_6_5() {
 // =============================================================================
 
 #[test]
-fn mouse_click_on_empty_line_places_caret_at_start_rfc_107_6_6() {
-    let text = "abc\n\ndef"; // empty line at index 1
-    let boundaries = make_multiline_boundaries(text);
-    let lines = make_lines(text);
+fn mouse_click_on_empty_line_places_caret_at_line_start_rfc_107_6_6() {
+    // RFC-HAL-107 §6.6 Invariant A: Empty line ownership
+    // If a line has no glyph boundaries except newline, caret lands at line start
+    //
+    // Setup: "a\n\nb" — line 1 is empty (just a newline at byte 2)
+    // Line 0: "a\n" (bytes 0-1)
+    // Line 1: "\n" (byte 2 only — empty line)
+    // Line 2: "b" (bytes 3-4)
 
-    // Click on empty line (y=30, which is line 1)
+    let boundaries = vec![
+        // Line 0: "a\n"
+        ClusterBoundary {
+            byte_start: 0,
+            byte_end: 1,
+            line_index: 0,
+            x_logical: 0.0,
+        }, // 'a'
+        ClusterBoundary {
+            byte_start: 1,
+            byte_end: 2,
+            line_index: 0,
+            x_logical: 10.0,
+        }, // '\n'
+        // Line 1: empty line (only has the newline boundary)
+        ClusterBoundary {
+            byte_start: 2,
+            byte_end: 3,
+            line_index: 1,
+            x_logical: 0.0,
+        }, // '\n' (this IS the empty line)
+        // Line 2: "b"
+        ClusterBoundary {
+            byte_start: 3,
+            byte_end: 4,
+            line_index: 2,
+            x_logical: 0.0,
+        }, // 'b'
+        ClusterBoundary {
+            byte_start: 4,
+            byte_end: 4,
+            line_index: 2,
+            x_logical: 10.0,
+        }, // sentinel
+    ];
+
+    let lines = vec![
+        Line {
+            runs: Vec::new(),
+            width: 20.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        },
+        Line {
+            runs: Vec::new(),
+            width: 0.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        }, // empty line, width=0
+        Line {
+            runs: Vec::new(),
+            width: 10.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        },
+    ];
+
+    // Click on empty line 1 (y=30, in range 20..40)
     let hit = hit_test(&boundaries, &lines, 50.0, 30.0);
 
-    // Should be at the start of the empty line (byte 4, right after first \n)
     let boundary = boundaries.iter().find(|b| b.byte_start == hit).unwrap();
-    assert_eq!(boundary.line_index, 1, "should land on the empty line");
-    // The only valid position on an empty line is its start
+    assert_eq!(
+        boundary.line_index, 1,
+        "click on empty line must land on that empty line, not jump elsewhere"
+    );
+    assert_eq!(hit, 2, "caret must land at line start (byte 2)");
+}
+
+#[test]
+fn mouse_click_on_consecutive_empty_lines_is_deterministic_rfc_107_6_6() {
+    // RFC-HAL-107 §6.6 Invariant C: Determinism across multiple empty lines
+    // For "a\n\n\nb", clicking on empty line 1 vs empty line 2 must be distinct
+    //
+    // Setup: "a\n\n\nb"
+    // Line 0: "a\n" (bytes 0-1)
+    // Line 1: "\n" (byte 2) — first empty line
+    // Line 2: "\n" (byte 3) — second empty line
+    // Line 3: "b" (bytes 4-5)
+
+    let boundaries = vec![
+        // Line 0: "a\n"
+        ClusterBoundary {
+            byte_start: 0,
+            byte_end: 1,
+            line_index: 0,
+            x_logical: 0.0,
+        }, // 'a'
+        ClusterBoundary {
+            byte_start: 1,
+            byte_end: 2,
+            line_index: 0,
+            x_logical: 10.0,
+        }, // '\n'
+        // Line 1: first empty line
+        ClusterBoundary {
+            byte_start: 2,
+            byte_end: 3,
+            line_index: 1,
+            x_logical: 0.0,
+        }, // '\n'
+        // Line 2: second empty line
+        ClusterBoundary {
+            byte_start: 3,
+            byte_end: 4,
+            line_index: 2,
+            x_logical: 0.0,
+        }, // '\n'
+        // Line 3: "b"
+        ClusterBoundary {
+            byte_start: 4,
+            byte_end: 5,
+            line_index: 3,
+            x_logical: 0.0,
+        }, // 'b'
+        ClusterBoundary {
+            byte_start: 5,
+            byte_end: 5,
+            line_index: 3,
+            x_logical: 10.0,
+        }, // sentinel
+    ];
+
+    let lines = vec![
+        Line {
+            runs: Vec::new(),
+            width: 20.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        },
+        Line {
+            runs: Vec::new(),
+            width: 0.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        }, // empty
+        Line {
+            runs: Vec::new(),
+            width: 0.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        }, // empty
+        Line {
+            runs: Vec::new(),
+            width: 10.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        },
+    ];
+
+    // Click on first empty line (line 1, y=30, in range 20..40)
+    let hit1 = hit_test(&boundaries, &lines, 50.0, 30.0);
+    let boundary1 = boundaries.iter().find(|b| b.byte_start == hit1).unwrap();
+    assert_eq!(
+        boundary1.line_index, 1,
+        "click on line 1 must resolve to line 1"
+    );
+    assert_eq!(hit1, 2, "line 1 caret must be at byte 2");
+
+    // Click on second empty line (line 2, y=50, in range 40..60)
+    let hit2 = hit_test(&boundaries, &lines, 50.0, 50.0);
+    let boundary2 = boundaries.iter().find(|b| b.byte_start == hit2).unwrap();
+    assert_eq!(
+        boundary2.line_index, 2,
+        "click on line 2 must resolve to line 2"
+    );
+    assert_eq!(hit2, 3, "line 2 caret must be at byte 3");
+
+    // Verify they are distinct
+    assert_ne!(
+        hit1, hit2,
+        "consecutive empty lines must resolve to distinct positions"
+    );
+}
+
+#[test]
+fn mouse_click_on_zero_width_line_does_not_jump_rfc_107_6_6() {
+    // RFC-HAL-107 §6.6 Invariant D: Zero-width line safety
+    // If a line's layout width is 0.0, caret still lands at line start, never escapes
+    //
+    // Setup: Line with width=0 but valid boundary
+    // Line 0: "abc\n" (normal)
+    // Line 1: has boundary but width=0 (zero-width line)
+    // Line 2: "def" (normal)
+
+    let boundaries = vec![
+        // Line 0: "abc\n"
+        ClusterBoundary {
+            byte_start: 0,
+            byte_end: 1,
+            line_index: 0,
+            x_logical: 0.0,
+        },
+        ClusterBoundary {
+            byte_start: 1,
+            byte_end: 2,
+            line_index: 0,
+            x_logical: 10.0,
+        },
+        ClusterBoundary {
+            byte_start: 2,
+            byte_end: 3,
+            line_index: 0,
+            x_logical: 20.0,
+        },
+        ClusterBoundary {
+            byte_start: 3,
+            byte_end: 4,
+            line_index: 0,
+            x_logical: 30.0,
+        }, // '\n'
+        // Line 1: zero-width line (has single boundary at x=0)
+        ClusterBoundary {
+            byte_start: 4,
+            byte_end: 5,
+            line_index: 1,
+            x_logical: 0.0,
+        }, // '\n' or single char
+        // Line 2: "def"
+        ClusterBoundary {
+            byte_start: 5,
+            byte_end: 6,
+            line_index: 2,
+            x_logical: 0.0,
+        },
+        ClusterBoundary {
+            byte_start: 6,
+            byte_end: 7,
+            line_index: 2,
+            x_logical: 10.0,
+        },
+        ClusterBoundary {
+            byte_start: 7,
+            byte_end: 8,
+            line_index: 2,
+            x_logical: 20.0,
+        },
+        ClusterBoundary {
+            byte_start: 8,
+            byte_end: 8,
+            line_index: 2,
+            x_logical: 30.0,
+        }, // sentinel
+    ];
+
+    let lines = vec![
+        Line {
+            runs: Vec::new(),
+            width: 40.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        },
+        Line {
+            runs: Vec::new(),
+            width: 0.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        }, // zero width!
+        Line {
+            runs: Vec::new(),
+            width: 30.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        },
+    ];
+
+    // Click on zero-width line (line 1, y=30) with large X
+    let hit = hit_test(&boundaries, &lines, 100.0, 30.0);
+
+    let boundary = boundaries.iter().find(|b| b.byte_start == hit).unwrap();
+    assert_eq!(
+        boundary.line_index, 1,
+        "click on zero-width line must stay on that line, not jump to line 0 or 2"
+    );
+    assert_eq!(hit, 4, "caret must land at line 1 start (byte 4)");
 }
 
 #[test]
 fn mouse_click_past_short_line_clamps_to_last_boundary_rfc_107_6_6() {
-    let text = "ab\ncdefgh";
-    let boundaries = make_multiline_boundaries(text);
-    let lines = make_lines(text);
+    // Short line (not empty) — clicking past end clamps to last boundary on that line
+    //
+    // Setup: "ab\ncdefgh"
+    // Line 0: "ab\n" (short, 3 chars)
+    // Line 1: "cdefgh" (long)
 
-    // Click far right on first line (short line with only 'ab')
+    let boundaries = vec![
+        // Line 0: "ab\n"
+        ClusterBoundary {
+            byte_start: 0,
+            byte_end: 1,
+            line_index: 0,
+            x_logical: 0.0,
+        }, // 'a'
+        ClusterBoundary {
+            byte_start: 1,
+            byte_end: 2,
+            line_index: 0,
+            x_logical: 10.0,
+        }, // 'b'
+        ClusterBoundary {
+            byte_start: 2,
+            byte_end: 3,
+            line_index: 0,
+            x_logical: 20.0,
+        }, // '\n'
+        // Line 1: "cdefgh"
+        ClusterBoundary {
+            byte_start: 3,
+            byte_end: 4,
+            line_index: 1,
+            x_logical: 0.0,
+        },
+        ClusterBoundary {
+            byte_start: 4,
+            byte_end: 5,
+            line_index: 1,
+            x_logical: 10.0,
+        },
+        ClusterBoundary {
+            byte_start: 5,
+            byte_end: 6,
+            line_index: 1,
+            x_logical: 20.0,
+        },
+        ClusterBoundary {
+            byte_start: 6,
+            byte_end: 7,
+            line_index: 1,
+            x_logical: 30.0,
+        },
+        ClusterBoundary {
+            byte_start: 7,
+            byte_end: 8,
+            line_index: 1,
+            x_logical: 40.0,
+        },
+        ClusterBoundary {
+            byte_start: 8,
+            byte_end: 9,
+            line_index: 1,
+            x_logical: 50.0,
+        },
+        ClusterBoundary {
+            byte_start: 9,
+            byte_end: 9,
+            line_index: 1,
+            x_logical: 60.0,
+        }, // sentinel
+    ];
+
+    let lines = vec![
+        Line {
+            runs: Vec::new(),
+            width: 30.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        },
+        Line {
+            runs: Vec::new(),
+            width: 60.0,
+            ascent: 14.0,
+            descent: 6.0,
+            height: 20.0,
+            baseline: 14.0,
+        },
+    ];
+
+    // Click far right on short line 0 (x=200, y=10)
     let hit = hit_test(&boundaries, &lines, 200.0, 10.0);
 
-    // Should clamp to end of first line (newline or just before)
     let boundary = boundaries.iter().find(|b| b.byte_start == hit).unwrap();
-    assert_eq!(boundary.line_index, 0, "should stay on short line");
+    assert_eq!(boundary.line_index, 0, "must stay on short line 0");
     assert!(
         hit <= 2,
-        "should clamp to last valid position on short line"
+        "must clamp to last valid position on line 0 (byte 0, 1, or 2)"
     );
 }
 
