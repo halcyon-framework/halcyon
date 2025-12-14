@@ -12,10 +12,7 @@
 use crate::core::editing::{
     Selection,
     TextCursor,
-    TextEditOp,
     WordBoundary,
-    apply_edit_op,
-    apply_insert_op,
     // Ctrl variants (paragraph/block movement)
     ctrl_move_down,
     ctrl_move_down_select,
@@ -23,26 +20,11 @@ use crate::core::editing::{
     ctrl_move_up_select,
     find_word_at,
     hit_test,
-    // Stage A+B: Canonical navigation functions (pure delegation)
-    // No-modifier variants
+    // Vertical navigation (TextArea-specific)
     move_down,
-    // Shift variants (selection extension)
     move_down_select,
-    move_end,
-    move_end_select,
-    move_home,
-    move_home_select,
-    move_left_collapse,
-    move_left_select,
-    move_right_collapse,
-    move_right_select,
     move_up,
     move_up_select,
-    // Word navigation
-    move_word_left,
-    move_word_left_select,
-    move_word_right,
-    move_word_right_select,
 };
 use crate::core::editing_history::{EditKind, EditSnapshot, UndoHistory};
 use crate::core::event::{
@@ -51,6 +33,7 @@ use crate::core::event::{
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::scroll_container::ScrollContainer;
+use crate::core::text_edit_delegate as delegate;
 use crate::core::text_edit_policy::{
     PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy,
 };
@@ -209,18 +192,23 @@ impl TextArea {
     }
 
     fn update_caret_blink(&self, cx: &EventContext, blink_interval_ms: u64) {
-        self.update_caret_blink_from_frame_time(cx.frame_time_ms(), blink_interval_ms);
+        delegate::update_caret_blink(
+            self.focused,
+            &self.last_blink_ms,
+            &self.caret_visible,
+            cx.frame_time_ms(),
+            blink_interval_ms,
+        );
     }
 
     fn update_caret_blink_from_frame_time(&self, now_ms: u64, blink_interval_ms: u64) {
-        if !self.focused {
-            return;
-        }
-        let last_ms = self.last_blink_ms.get();
-        if now_ms.saturating_sub(last_ms) >= blink_interval_ms {
-            self.caret_visible.set(!self.caret_visible.get());
-            self.last_blink_ms.set(now_ms);
-        }
+        delegate::update_caret_blink(
+            self.focused,
+            &self.last_blink_ms,
+            &self.caret_visible,
+            now_ms,
+            blink_interval_ms,
+        );
     }
 
     pub fn with_text(mut self, text: impl Into<String>) -> Self {
@@ -250,12 +238,11 @@ impl TextArea {
     // =========================================================================
 
     fn reset_caret_blink(&self, cx: &EventContext) {
-        self.caret_visible.set(true);
-        self.last_blink_ms.set(cx.frame_time_ms());
+        delegate::reset_caret_blink(&self.last_blink_ms, &self.caret_visible, cx.frame_time_ms());
     }
 
     fn capture_snapshot(&self) -> EditSnapshot {
-        EditSnapshot::capture(
+        delegate::capture_snapshot(
             self.state.document.text(),
             &self.state.cursor,
             &self.state.selection,
@@ -263,52 +250,49 @@ impl TextArea {
     }
 
     fn record_edit(&mut self, before: EditSnapshot, kind: EditKind, timestamp_ms: u64) {
-        let after = self.capture_snapshot();
-        self.state
-            .undo_history
-            .record(before, after, kind, timestamp_ms);
+        delegate::record_edit(
+            &mut self.state.undo_history,
+            self.state.document.text(),
+            &self.state.cursor,
+            &self.state.selection,
+            before,
+            kind,
+            timestamp_ms,
+        );
     }
 
     fn perform_undo(&mut self, cx: &mut EventContext) -> bool {
-        self.state.clear_composition();
-        self.state.undo_history.resume();
-
-        if let Some(snapshot) = self.state.undo_history.undo() {
-            let snapshot = snapshot.clone();
-            snapshot.restore(
-                self.state.document.content_mut(),
-                &mut self.state.cursor,
-                &mut self.state.selection,
-            );
+        let performed = delegate::perform_undo(
+            &mut self.state.ime_pre_composition_snapshot,
+            &mut self.state.undo_history,
+            self.state.document.content_mut(),
+            &mut self.state.cursor,
+            &mut self.state.selection,
+            &self.layout_dirty,
+        );
+        if performed {
             self.state.document.mark_modified();
-            self.layout_dirty.set(true);
             cx.invalidate_layout();
             self.reset_caret_blink(cx);
-            true
-        } else {
-            false
         }
+        performed
     }
 
     fn perform_redo(&mut self, cx: &mut EventContext) -> bool {
-        self.state.clear_composition();
-        self.state.undo_history.resume();
-
-        if let Some(snapshot) = self.state.undo_history.redo() {
-            let snapshot = snapshot.clone();
-            snapshot.restore(
-                self.state.document.content_mut(),
-                &mut self.state.cursor,
-                &mut self.state.selection,
-            );
+        let performed = delegate::perform_redo(
+            &mut self.state.ime_pre_composition_snapshot,
+            &mut self.state.undo_history,
+            self.state.document.content_mut(),
+            &mut self.state.cursor,
+            &mut self.state.selection,
+            &self.layout_dirty,
+        );
+        if performed {
             self.state.document.mark_modified();
-            self.layout_dirty.set(true);
             cx.invalidate_layout();
             self.reset_caret_blink(cx);
-            true
-        } else {
-            false
         }
+        performed
     }
 
     /// Get text viewport rect from widget rect
@@ -867,74 +851,24 @@ impl Widget for TextArea {
                     // ============================================================
                     (KeyCode::Left, _, _) => {
                         let text = self.state.document.text();
-                        #[cfg(target_os = "macos")]
-                        let word_mod = modifiers.alt;
-                        #[cfg(not(target_os = "macos"))]
-                        let word_mod = modifiers.ctrl;
-
-                        if word_mod && modifiers.shift {
-                            move_word_left_select(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                                text,
-                            );
-                        } else if word_mod {
-                            move_word_left(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                                text,
-                            );
-                        } else if modifiers.shift {
-                            move_left_select(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        } else {
-                            move_left_collapse(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        }
+                        delegate::handle_left_key(
+                            &mut self.state.cursor,
+                            &mut self.state.selection,
+                            boundaries,
+                            text,
+                            modifiers,
+                        );
                         cursor_moved = true;
                     }
                     (KeyCode::Right, _, _) => {
                         let text = self.state.document.text();
-                        #[cfg(target_os = "macos")]
-                        let word_mod = modifiers.alt;
-                        #[cfg(not(target_os = "macos"))]
-                        let word_mod = modifiers.ctrl;
-
-                        if word_mod && modifiers.shift {
-                            move_word_right_select(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                                text,
-                            );
-                        } else if word_mod {
-                            move_word_right(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                                text,
-                            );
-                        } else if modifiers.shift {
-                            move_right_select(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        } else {
-                            move_right_collapse(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        }
+                        delegate::handle_right_key(
+                            &mut self.state.cursor,
+                            &mut self.state.selection,
+                            boundaries,
+                            text,
+                            modifiers,
+                        );
                         cursor_moved = true;
                     }
 
@@ -961,18 +895,20 @@ impl Widget for TextArea {
                         cursor_moved = true;
                     }
                     (KeyCode::Home, true, false) => {
-                        move_home_select(
+                        delegate::handle_home_key(
                             &mut self.state.cursor,
                             &mut self.state.selection,
                             boundaries,
+                            true,
                         );
                         cursor_moved = true;
                     }
                     (KeyCode::End, true, false) => {
-                        move_end_select(
+                        delegate::handle_end_key(
                             &mut self.state.cursor,
                             &mut self.state.selection,
                             boundaries,
+                            true,
                         );
                         cursor_moved = true;
                     }
@@ -1003,18 +939,20 @@ impl Widget for TextArea {
                         cursor_moved = true;
                     }
                     (KeyCode::Home, false, false) => {
-                        move_home(
+                        delegate::handle_home_key(
                             &mut self.state.cursor,
                             &mut self.state.selection,
                             boundaries,
+                            false,
                         );
                         cursor_moved = true;
                     }
                     (KeyCode::End, false, false) => {
-                        move_end(
+                        delegate::handle_end_key(
                             &mut self.state.cursor,
                             &mut self.state.selection,
                             boundaries,
+                            false,
                         );
                         cursor_moved = true;
                     }
@@ -1023,39 +961,15 @@ impl Widget for TextArea {
                     // ============================================================
                     (KeyCode::Enter, _, _) if self.editing_policy.allow_newline => {
                         // RFC-HAL-109 Stage F: Policy-controlled newline insertion
-                        // Insert newline
-
-                        // DEBUG: Pre-Enter state capture
                         #[cfg(debug_assertions)]
                         let pre_doc_len = self.state.document.len();
                         #[cfg(debug_assertions)]
                         let pre_cursor_pos = self.state.cursor.pos;
 
-                        // DEBUG: Assert cursor is valid before Enter
-                        #[cfg(debug_assertions)]
-                        {
-                            let cursor_valid = boundaries
-                                .iter()
-                                .any(|b| b.byte_start == self.state.cursor.pos);
-                            debug_assert!(
-                                cursor_valid,
-                                "[TextArea Enter] PRE: cursor.pos={} not in boundaries! \
-                                 doc_len={}, boundaries={:?}",
-                                self.state.cursor.pos,
-                                self.state.document.len(),
-                                boundaries.iter().map(|b| b.byte_start).collect::<Vec<_>>()
-                            );
-                        }
-
-                        let edit_kind = if self.state.selection.anchor != self.state.selection.head
-                        {
-                            EditKind::SelectionDelete
-                        } else {
-                            EditKind::Insert
-                        };
+                        let edit_kind = delegate::edit_kind_for_insert(&self.state.selection);
                         let before = self.capture_snapshot();
                         let timestamp = cx.frame_time_ms();
-                        apply_insert_op(
+                        delegate::perform_text_insert(
                             self.state.document.content_mut(),
                             &mut self.state.selection,
                             &mut self.state.cursor,
@@ -1067,56 +981,35 @@ impl Widget for TextArea {
                         self.layout_dirty.set(true);
                         cx.invalidate_layout();
 
-                        // DEBUG: Post-Enter assertions
                         #[cfg(debug_assertions)]
                         {
                             let post_doc_len = self.state.document.len();
                             let post_cursor_pos = self.state.cursor.pos;
-
                             debug_assert!(
                                 post_doc_len == pre_doc_len + 1,
-                                "[TextArea Enter] POST: doc_len did not increase by 1! \
-                                 pre={}, post={}",
+                                "[TextArea Enter] POST: doc_len did not increase by 1! pre={}, post={}",
                                 pre_doc_len,
                                 post_doc_len
                             );
-
                             debug_assert!(
                                 post_cursor_pos == pre_cursor_pos + 1,
-                                "[TextArea Enter] POST: cursor did not advance by 1! \
-                                 pre={}, post={}",
+                                "[TextArea Enter] POST: cursor did not advance by 1! pre={}, post={}",
                                 pre_cursor_pos,
                                 post_cursor_pos
-                            );
-
-                            debug_assert!(
-                                self.layout_dirty.get(),
-                                "[TextArea Enter] POST: layout_dirty should be true!"
-                            );
-
-                            eprintln!(
-                                "[TextArea Enter] OK: doc {} -> {}, cursor {} -> {}, layout_dirty=true",
-                                pre_doc_len, post_doc_len, pre_cursor_pos, post_cursor_pos
                             );
                         }
 
                         cursor_moved = true;
                     }
                     (KeyCode::Backspace, _, _) => {
-                        let edit_kind = if self.state.selection.anchor != self.state.selection.head
-                        {
-                            EditKind::SelectionDelete
-                        } else {
-                            EditKind::Backspace
-                        };
+                        let edit_kind = delegate::edit_kind_for_backspace(&self.state.selection);
                         let before = self.capture_snapshot();
                         let timestamp = cx.frame_time_ms();
-                        apply_edit_op(
+                        delegate::perform_backspace(
                             self.state.document.content_mut(),
                             &mut self.state.selection,
                             &mut self.state.cursor,
                             boundaries,
-                            TextEditOp::Backspace,
                         );
                         self.record_edit(before, edit_kind, timestamp);
                         self.state.document.mark_modified();
@@ -1125,20 +1018,14 @@ impl Widget for TextArea {
                         cursor_moved = true;
                     }
                     (KeyCode::Delete, _, _) => {
-                        let edit_kind = if self.state.selection.anchor != self.state.selection.head
-                        {
-                            EditKind::SelectionDelete
-                        } else {
-                            EditKind::Delete
-                        };
+                        let edit_kind = delegate::edit_kind_for_delete(&self.state.selection);
                         let before = self.capture_snapshot();
                         let timestamp = cx.frame_time_ms();
-                        apply_edit_op(
+                        delegate::perform_delete(
                             self.state.document.content_mut(),
                             &mut self.state.selection,
                             &mut self.state.cursor,
                             boundaries,
-                            TextEditOp::Delete,
                         );
                         self.record_edit(before, edit_kind, timestamp);
                         self.state.document.mark_modified();
@@ -1163,10 +1050,11 @@ impl Widget for TextArea {
 
                 // Select All: Cmd/Ctrl + A
                 if shortcut_mod && (text_event.text == "a" || text_event.text == "A") {
-                    let text_len = self.state.document.len();
-                    self.state.selection.anchor = 0;
-                    self.state.selection.head = text_len;
-                    self.state.cursor.pos = text_len;
+                    delegate::select_all(
+                        &mut self.state.cursor,
+                        &mut self.state.selection,
+                        self.state.document.len(),
+                    );
                     self.reset_caret_blink(cx);
                     return true;
                 }
@@ -1214,68 +1102,62 @@ impl Widget for TextArea {
 
                 // Copy: Cmd/Ctrl + C
                 if shortcut_mod && (text_event.text == "c" || text_event.text == "C") {
-                    if self.state.selection.anchor != self.state.selection.head {
-                        let sel_start = self.state.selection.anchor.min(self.state.selection.head);
-                        let sel_end = self.state.selection.anchor.max(self.state.selection.head);
-                        let text = self.state.document.text();
-                        if let Some(selected_text) = text.get(sel_start..sel_end) {
-                            cx.clipboard_set_text(selected_text);
-                        }
+                    if let Some(selected_text) = delegate::get_selection_text(
+                        self.state.document.text(),
+                        &self.state.selection,
+                    ) {
+                        cx.clipboard_set_text(selected_text);
                     }
                     return true;
                 }
 
                 // Cut: Cmd/Ctrl + X
                 if shortcut_mod && (text_event.text == "x" || text_event.text == "X") {
-                    if self.state.selection.anchor == self.state.selection.head {
-                        return true;
-                    }
-                    let sel_start = self.state.selection.anchor.min(self.state.selection.head);
-                    let sel_end = self.state.selection.anchor.max(self.state.selection.head);
-                    let text = self.state.document.text();
-                    if let Some(selected_text) = text.get(sel_start..sel_end) {
+                    if let Some(selected_text) = delegate::get_selection_text(
+                        self.state.document.text(),
+                        &self.state.selection,
+                    ) {
                         cx.clipboard_set_text(selected_text);
+
+                        let before = self.capture_snapshot();
+                        let timestamp = cx.frame_time_ms();
+                        let boundaries = self.state.layout_cache.boundaries();
+                        delegate::perform_cut(
+                            self.state.document.content_mut(),
+                            &mut self.state.selection,
+                            &mut self.state.cursor,
+                            boundaries,
+                        );
+                        self.record_edit(before, EditKind::Cut, timestamp);
+                        self.state.document.mark_modified();
+                        self.layout_dirty.set(true);
+                        cx.invalidate_layout();
+                        self.ensure_caret_visible();
+                        self.reset_caret_blink(cx);
                     }
-                    let before = self.capture_snapshot();
-                    let timestamp = cx.frame_time_ms();
-                    let boundaries = self.state.layout_cache.boundaries();
-                    apply_edit_op(
-                        self.state.document.content_mut(),
-                        &mut self.state.selection,
-                        &mut self.state.cursor,
-                        boundaries,
-                        TextEditOp::Delete,
-                    );
-                    self.record_edit(before, EditKind::Cut, timestamp);
-                    self.state.document.mark_modified();
-                    self.layout_dirty.set(true);
-                    cx.invalidate_layout();
-                    self.ensure_caret_visible();
-                    self.reset_caret_blink(cx);
                     return true;
                 }
 
                 // Paste: Cmd/Ctrl + V
                 // RFC-HAL-109 Stage F: Policy-controlled newline normalization
                 if shortcut_mod && (text_event.text == "v" || text_event.text == "V") {
-                    if let Some(mut clipboard_text) = cx.clipboard_get_text() {
-                        if self.editing_policy.normalize_paste_newlines {
-                            // Normalize line breaks for single-line mode
-                            clipboard_text = clipboard_text.replace("\r\n", "\n");
-                            clipboard_text = clipboard_text.replace('\r', "\n");
-                            clipboard_text = clipboard_text.replace('\n', " ");
-                        }
+                    if let Some(clipboard_text) = cx.clipboard_get_text() {
+                        let paste_text = if self.editing_policy.normalize_paste_newlines {
+                            delegate::normalize_paste_newlines(clipboard_text)
+                        } else {
+                            clipboard_text
+                        };
 
-                        if !clipboard_text.is_empty() {
+                        if !paste_text.is_empty() {
                             let before = self.capture_snapshot();
                             let timestamp = cx.frame_time_ms();
                             let boundaries = self.state.layout_cache.boundaries();
-                            apply_insert_op(
+                            delegate::perform_paste(
                                 self.state.document.content_mut(),
                                 &mut self.state.selection,
                                 &mut self.state.cursor,
                                 boundaries,
-                                &clipboard_text,
+                                &paste_text,
                             );
                             self.record_edit(before, EditKind::Paste, timestamp);
                             self.state.document.mark_modified();
@@ -1294,15 +1176,11 @@ impl Widget for TextArea {
                 }
 
                 // Regular text input
-                let edit_kind = if self.state.selection.anchor != self.state.selection.head {
-                    EditKind::SelectionDelete
-                } else {
-                    EditKind::Insert
-                };
+                let edit_kind = delegate::edit_kind_for_insert(&self.state.selection);
                 let before = self.capture_snapshot();
                 let timestamp = cx.frame_time_ms();
                 let boundaries = self.state.layout_cache.boundaries();
-                apply_insert_op(
+                delegate::perform_text_insert(
                     self.state.document.content_mut(),
                     &mut self.state.selection,
                     &mut self.state.cursor,
@@ -1319,30 +1197,31 @@ impl Widget for TextArea {
             }
             Event::Ime(ime_event) if self.focused => match ime_event {
                 ImeEvent::PreEdit { text, cursor: _ } => {
-                    if !self.state.is_composing() {
-                        self.state.ime_pre_composition_snapshot = Some(self.capture_snapshot());
-                        self.state.undo_history.suspend();
-                    }
+                    delegate::handle_ime_preedit(
+                        &mut self.state.ime_pre_composition_snapshot,
+                        &mut self.state.undo_history,
+                        self.state.document.text(),
+                        &self.state.cursor,
+                        &self.state.selection,
+                    );
                     let _ = text;
                     self.reset_caret_blink(cx);
                     true
                 }
                 ImeEvent::Commit { text } => {
-                    self.state.undo_history.resume();
-                    let before = self
-                        .state
-                        .ime_pre_composition_snapshot
-                        .take()
-                        .unwrap_or_else(|| self.capture_snapshot());
-                    let timestamp = cx.frame_time_ms();
                     let boundaries = self.state.layout_cache.boundaries();
-                    apply_insert_op(
+                    let current_text = self.state.document.text().to_string();
+                    let before = delegate::handle_ime_commit(
+                        &mut self.state.ime_pre_composition_snapshot,
+                        &mut self.state.undo_history,
                         self.state.document.content_mut(),
                         &mut self.state.selection,
                         &mut self.state.cursor,
                         boundaries,
+                        &current_text,
                         text,
                     );
+                    let timestamp = cx.frame_time_ms();
                     self.record_edit(before, EditKind::ImeCommit, timestamp);
                     self.state.document.mark_modified();
                     self.layout_dirty.set(true);
@@ -1352,8 +1231,10 @@ impl Widget for TextArea {
                     true
                 }
                 ImeEvent::Cancel => {
-                    self.state.clear_composition();
-                    self.state.undo_history.resume();
+                    delegate::handle_ime_cancel(
+                        &mut self.state.ime_pre_composition_snapshot,
+                        &mut self.state.undo_history,
+                    );
                     self.reset_caret_blink(cx);
                     true
                 }

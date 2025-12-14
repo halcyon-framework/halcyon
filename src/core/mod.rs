@@ -13,6 +13,7 @@ pub mod paragraph;
 pub mod scene;
 pub mod scheduler;
 pub mod scroll_container;
+pub mod text_edit_delegate;
 pub mod text_edit_policy;
 pub mod text_engine;
 pub mod text_linebreaker;

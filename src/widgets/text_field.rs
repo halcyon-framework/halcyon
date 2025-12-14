@@ -1,18 +1,14 @@
 // RFC-HAL-101: TextField Widget
 // RFC-HAL-105: Stage 1 — State Unification (Cleanup)
 
-use crate::core::editing::{
-    Selection, TextCursor, TextEditOp, WordBoundary, apply_edit_op, apply_insert_op, find_word_at,
-    hit_test_x_y, move_end, move_end_select, move_home, move_home_select, move_left_collapse,
-    move_left_select, move_right_collapse, move_right_select, move_word_left,
-    move_word_left_select, move_word_right, move_word_right_select,
-};
+use crate::core::editing::{Selection, TextCursor, WordBoundary, find_word_at, hit_test_x_y};
 use crate::core::editing_history::{EditKind, EditSnapshot, UndoHistory};
 use crate::core::event::{
     Event, EventPhase, ImeEvent, KeyCode, KeyEvent, PointerButton, PointerEventKind,
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
+use crate::core::text_edit_delegate as delegate;
 use crate::core::text_edit_policy::{
     PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy,
 };
@@ -165,19 +161,24 @@ impl TextField {
 
     /// RFC-HAL-101 Stage-4: Update caret blink state using frame time.
     fn update_caret_blink(&self, cx: &EventContext, blink_interval_ms: u64) {
-        self.update_caret_blink_from_frame_time(cx.frame_time_ms(), blink_interval_ms);
+        delegate::update_caret_blink(
+            self.focused,
+            &self.last_blink_ms,
+            &self.caret_visible,
+            cx.frame_time_ms(),
+            blink_interval_ms,
+        );
     }
 
     /// RFC-HAL-101 Stage-4C: Update caret blink from raw frame time.
     fn update_caret_blink_from_frame_time(&self, now_ms: u64, blink_interval_ms: u64) {
-        if !self.focused {
-            return;
-        }
-        let last_ms = self.last_blink_ms.get();
-        if now_ms.saturating_sub(last_ms) >= blink_interval_ms {
-            self.caret_visible.set(!self.caret_visible.get());
-            self.last_blink_ms.set(now_ms);
-        }
+        delegate::update_caret_blink(
+            self.focused,
+            &self.last_blink_ms,
+            &self.caret_visible,
+            now_ms,
+            blink_interval_ms,
+        );
     }
 
     pub fn with_text(mut self, text: impl Into<String>) -> Self {
@@ -209,8 +210,7 @@ impl TextField {
 
     /// Reset caret blink to visible
     fn reset_caret_blink(&self, cx: &EventContext) {
-        self.caret_visible.set(true);
-        self.last_blink_ms.set(cx.frame_time_ms());
+        delegate::reset_caret_blink(&self.last_blink_ms, &self.caret_visible, cx.frame_time_ms());
     }
 
     // =========================================================================
@@ -219,7 +219,7 @@ impl TextField {
 
     /// Capture current state as an EditSnapshot for undo/redo.
     fn capture_snapshot(&self) -> EditSnapshot {
-        EditSnapshot::capture(
+        delegate::capture_snapshot(
             self.state.document.text(),
             &self.state.cursor,
             &self.state.selection,
@@ -230,10 +230,15 @@ impl TextField {
     ///
     /// Call this AFTER the mutation is complete, passing the before snapshot.
     fn record_edit(&mut self, before: EditSnapshot, kind: EditKind, timestamp_ms: u64) {
-        let after = self.capture_snapshot();
-        self.state
-            .undo_history
-            .record(before, after, kind, timestamp_ms);
+        delegate::record_edit(
+            &mut self.state.undo_history,
+            self.state.document.text(),
+            &self.state.cursor,
+            &self.state.selection,
+            before,
+            kind,
+            timestamp_ms,
+        );
     }
 
     /// Perform undo operation.
@@ -241,26 +246,20 @@ impl TextField {
     /// Returns true if undo was performed, false if nothing to undo.
     /// RFC-HAL-055 Stage 1.1: Clears any active IME composition.
     fn perform_undo(&mut self, cx: &mut EventContext) -> bool {
-        // RFC-HAL-055 Stage 1.1: Clear IME composition on undo
-        self.state.clear_composition();
-        self.state.undo_history.resume();
-
-        if let Some(snapshot) = self.state.undo_history.undo() {
-            // Clone to avoid borrow issues
-            let snapshot = snapshot.clone();
-            snapshot.restore(
-                self.state.document.content_mut(),
-                &mut self.state.cursor,
-                &mut self.state.selection,
-            );
+        let performed = delegate::perform_undo(
+            &mut self.state.ime_pre_composition_snapshot,
+            &mut self.state.undo_history,
+            self.state.document.content_mut(),
+            &mut self.state.cursor,
+            &mut self.state.selection,
+            &self.layout_dirty,
+        );
+        if performed {
             self.state.document.mark_modified();
-            self.layout_dirty.set(true);
             cx.invalidate_layout();
             self.reset_caret_blink(cx);
-            true
-        } else {
-            false
         }
+        performed
     }
 
     /// Perform redo operation.
@@ -268,26 +267,20 @@ impl TextField {
     /// Returns true if redo was performed, false if nothing to redo.
     /// RFC-HAL-055 Stage 1.1: Clears any active IME composition.
     fn perform_redo(&mut self, cx: &mut EventContext) -> bool {
-        // RFC-HAL-055 Stage 1.1: Clear IME composition on redo
-        self.state.clear_composition();
-        self.state.undo_history.resume();
-
-        if let Some(snapshot) = self.state.undo_history.redo() {
-            // Clone to avoid borrow issues
-            let snapshot = snapshot.clone();
-            snapshot.restore(
-                self.state.document.content_mut(),
-                &mut self.state.cursor,
-                &mut self.state.selection,
-            );
+        let performed = delegate::perform_redo(
+            &mut self.state.ime_pre_composition_snapshot,
+            &mut self.state.undo_history,
+            self.state.document.content_mut(),
+            &mut self.state.cursor,
+            &mut self.state.selection,
+            &self.layout_dirty,
+        );
+        if performed {
             self.state.document.mark_modified();
-            self.layout_dirty.set(true);
             cx.invalidate_layout();
             self.reset_caret_blink(cx);
-            true
-        } else {
-            false
         }
+        performed
     }
 
     // =========================================================================
@@ -776,126 +769,53 @@ impl Widget for TextField {
                 match key_code {
                     KeyCode::Left => {
                         let text = self.state.document.text();
-                        // Word navigation: Option on macOS, Ctrl on other platforms
-                        #[cfg(target_os = "macos")]
-                        let word_mod = modifiers.alt;
-                        #[cfg(not(target_os = "macos"))]
-                        let word_mod = modifiers.ctrl;
-
-                        if word_mod && modifiers.shift {
-                            move_word_left_select(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                                text,
-                            );
-                        } else if word_mod {
-                            move_word_left(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                                text,
-                            );
-                        } else if modifiers.shift {
-                            move_left_select(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        } else {
-                            move_left_collapse(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        }
+                        delegate::handle_left_key(
+                            &mut self.state.cursor,
+                            &mut self.state.selection,
+                            boundaries,
+                            text,
+                            modifiers,
+                        );
                         cursor_moved = true;
                     }
                     KeyCode::Right => {
                         let text = self.state.document.text();
-                        // Word navigation: Option on macOS, Ctrl on other platforms
-                        #[cfg(target_os = "macos")]
-                        let word_mod = modifiers.alt;
-                        #[cfg(not(target_os = "macos"))]
-                        let word_mod = modifiers.ctrl;
-
-                        if word_mod && modifiers.shift {
-                            move_word_right_select(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                                text,
-                            );
-                        } else if word_mod {
-                            move_word_right(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                                text,
-                            );
-                        } else if modifiers.shift {
-                            move_right_select(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        } else {
-                            move_right_collapse(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        }
+                        delegate::handle_right_key(
+                            &mut self.state.cursor,
+                            &mut self.state.selection,
+                            boundaries,
+                            text,
+                            modifiers,
+                        );
                         cursor_moved = true;
                     }
                     KeyCode::Home => {
-                        if modifiers.shift {
-                            move_home_select(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        } else {
-                            move_home(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        }
+                        delegate::handle_home_key(
+                            &mut self.state.cursor,
+                            &mut self.state.selection,
+                            boundaries,
+                            modifiers.shift,
+                        );
                         cursor_moved = true;
                     }
                     KeyCode::End => {
-                        if modifiers.shift {
-                            move_end_select(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        } else {
-                            move_end(
-                                &mut self.state.cursor,
-                                &mut self.state.selection,
-                                boundaries,
-                            );
-                        }
+                        delegate::handle_end_key(
+                            &mut self.state.cursor,
+                            &mut self.state.selection,
+                            boundaries,
+                            modifiers.shift,
+                        );
                         cursor_moved = true;
                     }
                     KeyCode::Backspace => {
-                        // RFC-HAL-055: Determine edit kind based on selection
-                        let edit_kind = if self.state.selection.anchor != self.state.selection.head
-                        {
-                            EditKind::SelectionDelete
-                        } else {
-                            EditKind::Backspace
-                        };
+                        let edit_kind = delegate::edit_kind_for_backspace(&self.state.selection);
                         let before = self.capture_snapshot();
                         let timestamp = cx.frame_time_ms();
-                        apply_edit_op(
+                        delegate::perform_backspace(
                             self.state.document.content_mut(),
                             &mut self.state.selection,
                             &mut self.state.cursor,
                             boundaries,
-                            TextEditOp::Backspace,
                         );
                         self.record_edit(before, edit_kind, timestamp);
                         self.state.document.mark_modified();
@@ -904,21 +824,14 @@ impl Widget for TextField {
                         cursor_moved = true;
                     }
                     KeyCode::Delete => {
-                        // RFC-HAL-055: Determine edit kind based on selection
-                        let edit_kind = if self.state.selection.anchor != self.state.selection.head
-                        {
-                            EditKind::SelectionDelete
-                        } else {
-                            EditKind::Delete
-                        };
+                        let edit_kind = delegate::edit_kind_for_delete(&self.state.selection);
                         let before = self.capture_snapshot();
                         let timestamp = cx.frame_time_ms();
-                        apply_edit_op(
+                        delegate::perform_delete(
                             self.state.document.content_mut(),
                             &mut self.state.selection,
                             &mut self.state.cursor,
                             boundaries,
-                            TextEditOp::Delete,
                         );
                         self.record_edit(before, edit_kind, timestamp);
                         self.state.document.mark_modified();
@@ -944,10 +857,11 @@ impl Widget for TextField {
 
                 // Select All: Cmd/Ctrl + A
                 if shortcut_mod && (text_event.text == "a" || text_event.text == "A") {
-                    let text_len = self.state.document.len();
-                    self.state.selection.anchor = 0;
-                    self.state.selection.head = text_len;
-                    self.state.cursor.pos = text_len;
+                    delegate::select_all(
+                        &mut self.state.cursor,
+                        &mut self.state.selection,
+                        self.state.document.len(),
+                    );
                     self.reset_caret_blink(cx);
                     return true;
                 }
@@ -992,79 +906,63 @@ impl Widget for TextField {
 
                 // RFC-HAL-056: Copy - Cmd/Ctrl + C
                 if shortcut_mod && (text_event.text == "c" || text_event.text == "C") {
-                    // Only copy if there's a selection
-                    if self.state.selection.anchor != self.state.selection.head {
-                        let sel_start = self.state.selection.anchor.min(self.state.selection.head);
-                        let sel_end = self.state.selection.anchor.max(self.state.selection.head);
-                        let text = self.state.document.text();
-                        // Safe slice using get() to handle UTF-8 boundaries
-                        if let Some(selected_text) = text.get(sel_start..sel_end) {
-                            cx.clipboard_set_text(selected_text);
-                        }
+                    if let Some(selected_text) = delegate::get_selection_text(
+                        self.state.document.text(),
+                        &self.state.selection,
+                    ) {
+                        cx.clipboard_set_text(selected_text);
                     }
                     return true;
                 }
 
                 // RFC-HAL-056: Cut - Cmd/Ctrl + X
                 if shortcut_mod && (text_event.text == "x" || text_event.text == "X") {
-                    // No selection → do nothing
-                    if self.state.selection.anchor == self.state.selection.head {
-                        return true;
-                    }
-                    // Copy selected text to clipboard
-                    let sel_start = self.state.selection.anchor.min(self.state.selection.head);
-                    let sel_end = self.state.selection.anchor.max(self.state.selection.head);
-                    let text = self.state.document.text();
-                    if let Some(selected_text) = text.get(sel_start..sel_end) {
+                    // Copy selected text to clipboard first
+                    if let Some(selected_text) = delegate::get_selection_text(
+                        self.state.document.text(),
+                        &self.state.selection,
+                    ) {
                         cx.clipboard_set_text(selected_text);
+
+                        let before = self.capture_snapshot();
+                        let timestamp = cx.frame_time_ms();
+                        let boundaries = self.state.layout_cache.boundaries();
+                        delegate::perform_cut(
+                            self.state.document.content_mut(),
+                            &mut self.state.selection,
+                            &mut self.state.cursor,
+                            boundaries,
+                        );
+                        self.record_edit(before, EditKind::Cut, timestamp);
+                        self.state.document.mark_modified();
+                        self.layout_dirty.set(true);
+                        cx.invalidate_layout();
+                        self.reset_caret_blink(cx);
                     }
-                    // RFC-HAL-055: Record before snapshot
-                    let before = self.capture_snapshot();
-                    let timestamp = cx.frame_time_ms();
-                    // Delete selection via substrate
-                    let boundaries = self.state.layout_cache.boundaries();
-                    apply_edit_op(
-                        self.state.document.content_mut(),
-                        &mut self.state.selection,
-                        &mut self.state.cursor,
-                        boundaries,
-                        TextEditOp::Delete,
-                    );
-                    // RFC-HAL-055: Record cut (atomic, never merges)
-                    self.record_edit(before, EditKind::Cut, timestamp);
-                    self.state.document.mark_modified();
-                    self.layout_dirty.set(true);
-                    cx.invalidate_layout();
-                    self.reset_caret_blink(cx);
                     return true;
                 }
 
                 // RFC-HAL-056: Paste - Cmd/Ctrl + V
                 if shortcut_mod && (text_event.text == "v" || text_event.text == "V") {
-                    if let Some(mut clipboard_text) = cx.clipboard_get_text() {
+                    if let Some(clipboard_text) = cx.clipboard_get_text() {
                         // RFC-HAL-109 Stage F: Policy-controlled newline normalization
-                        if self.editing_policy.normalize_paste_newlines {
-                            // Normalize line breaks for single-line TextField
-                            // Replace \r\n -> \n, then \r -> \n, then \n -> space
-                            clipboard_text = clipboard_text.replace("\r\n", "\n");
-                            clipboard_text = clipboard_text.replace('\r', "\n");
-                            clipboard_text = clipboard_text.replace('\n', " ");
-                        }
+                        let paste_text = if self.editing_policy.normalize_paste_newlines {
+                            delegate::normalize_paste_newlines(clipboard_text)
+                        } else {
+                            clipboard_text
+                        };
 
-                        if !clipboard_text.is_empty() {
-                            // RFC-HAL-055: Record before snapshot
+                        if !paste_text.is_empty() {
                             let before = self.capture_snapshot();
                             let timestamp = cx.frame_time_ms();
                             let boundaries = self.state.layout_cache.boundaries();
-                            // Delete selection first if any, then insert
-                            apply_insert_op(
+                            delegate::perform_paste(
                                 self.state.document.content_mut(),
                                 &mut self.state.selection,
                                 &mut self.state.cursor,
                                 boundaries,
-                                &clipboard_text,
+                                &paste_text,
                             );
-                            // RFC-HAL-055: Record paste (atomic, never merges)
                             self.record_edit(before, EditKind::Paste, timestamp);
                             self.state.document.mark_modified();
                             self.reset_caret_blink(cx);
@@ -1080,30 +978,21 @@ impl Widget for TextField {
                     return false;
                 }
 
-                // RFC-HAL-055: Determine edit kind - typing over selection is atomic
-                let edit_kind = if self.state.selection.anchor != self.state.selection.head {
-                    EditKind::SelectionDelete
-                } else {
-                    EditKind::Insert
-                };
+                let edit_kind = delegate::edit_kind_for_insert(&self.state.selection);
                 let before = self.capture_snapshot();
                 let timestamp = cx.frame_time_ms();
-
                 let boundaries = self.state.layout_cache.boundaries();
-                apply_insert_op(
+                delegate::perform_text_insert(
                     self.state.document.content_mut(),
                     &mut self.state.selection,
                     &mut self.state.cursor,
                     boundaries,
                     &text_event.text,
                 );
-                // RFC-HAL-055: Record insert (may merge with previous inserts)
                 self.record_edit(before, edit_kind, timestamp);
                 self.state.document.mark_modified();
                 self.reset_caret_blink(cx);
-                // RFC-HAL-107: Mark layout dirty so cache rebuilds with fresh boundaries
                 self.layout_dirty.set(true);
-                // RFC-HAL-026: Tell widget tree to re-run layout
                 cx.invalidate_layout();
                 true
             }
@@ -1111,40 +1000,31 @@ impl Widget for TextField {
             Event::Ime(ime_event) if self.focused => {
                 match ime_event {
                     ImeEvent::PreEdit { text, cursor: _ } => {
-                        // First PreEdit: capture snapshot and suspend history
-                        if !self.state.is_composing() {
-                            self.state.ime_pre_composition_snapshot = Some(self.capture_snapshot());
-                            self.state.undo_history.suspend();
-                        }
-                        // Visual-only update: replace any existing pre-edit with new
-                        // (For Stage 1, we just track state; visual rendering is TODO)
+                        delegate::handle_ime_preedit(
+                            &mut self.state.ime_pre_composition_snapshot,
+                            &mut self.state.undo_history,
+                            self.state.document.text(),
+                            &self.state.cursor,
+                            &self.state.selection,
+                        );
                         let _ = text; // Acknowledge pre-edit text
                         self.reset_caret_blink(cx);
                         true
                     }
                     ImeEvent::Commit { text } => {
-                        // Resume history recording
-                        self.state.undo_history.resume();
-
-                        // Get the before snapshot (from pre-composition or current)
-                        let before = self
-                            .state
-                            .ime_pre_composition_snapshot
-                            .take()
-                            .unwrap_or_else(|| self.capture_snapshot());
-                        let timestamp = cx.frame_time_ms();
-
-                        // Insert the committed text
                         let boundaries = self.state.layout_cache.boundaries();
-                        apply_insert_op(
+                        let current_text = self.state.document.text().to_string();
+                        let before = delegate::handle_ime_commit(
+                            &mut self.state.ime_pre_composition_snapshot,
+                            &mut self.state.undo_history,
                             self.state.document.content_mut(),
                             &mut self.state.selection,
                             &mut self.state.cursor,
                             boundaries,
+                            &current_text,
                             text,
                         );
-
-                        // Record as atomic ImeCommit (never merges)
+                        let timestamp = cx.frame_time_ms();
                         self.record_edit(before, EditKind::ImeCommit, timestamp);
                         self.state.document.mark_modified();
                         self.reset_caret_blink(cx);
@@ -1153,9 +1033,10 @@ impl Widget for TextField {
                         true
                     }
                     ImeEvent::Cancel => {
-                        // Discard composition, resume history, no transaction
-                        self.state.clear_composition();
-                        self.state.undo_history.resume();
+                        delegate::handle_ime_cancel(
+                            &mut self.state.ime_pre_composition_snapshot,
+                            &mut self.state.undo_history,
+                        );
                         self.reset_caret_blink(cx);
                         true
                     }
