@@ -402,7 +402,7 @@ If *any* of these break, the editor is broken, even if it “looks okay”.
 
 1. Plain click (no modifiers): collapses selection, anchor == head == caret
 2. Shift-click: anchor preserved, head set to clicked caret position
-3. Mouse click clears `preferred_x`
+3. Mouse click clears `preferred_x` (see §7.6 for authoritative semantics)
 
 ### 6.8 Stability & Determinism
 
@@ -447,6 +447,8 @@ If *any* of these break, the editor is broken, even if it “looks okay”.
 7. Selection never points outside the document.
 
 ### 7.6 Mouse-Initiated Caret + Selection Semantics — Preferred X Handling
+
+**Ownership:** `preferred_x` is **caret navigation state**. It is not owned by selection. It is not owned by mouse hit-testing. §5 (Cursor Movement — Vertical) defines its keyboard semantics. This section is authoritative for how mouse input affects `preferred_x`.
 
 Mouse-initiated caret placement (including single click and Shift+click) **clears `preferred_x`**.
 
