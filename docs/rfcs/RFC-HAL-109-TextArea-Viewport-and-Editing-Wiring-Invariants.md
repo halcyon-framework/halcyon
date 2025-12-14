@@ -283,7 +283,7 @@ Any future TextArea change violating this RFC:
 
 ### Final note (intentional, not decorative)
 
-If TextArea “mostly works” but:
+If TextArea "mostly works" but:
 
 * text escapes viewport
 * caret disappears
@@ -293,3 +293,327 @@ If TextArea “mostly works” but:
 then **TextArea is broken**, regardless of demo appearance.
 
 This RFC exists to prevent exactly that.
+
+---
+
+## Stage B: Coordinate Space Consistency
+
+### B.1 Stage Ownership
+
+Stage B owns:
+
+* Coordinate space definitions
+* Transform equations between spaces
+* Hit-test coordinate mapping
+* Visual output coordinate mapping
+* Clipping rect coordinate authority
+
+Stage B does NOT own:
+
+* Scrolling mechanics (ensure_caret_visible)
+* Geometry growth policy
+* Rendering order (Stage D)
+* Pointer cursor UX
+* Substrate logic
+
+---
+
+### B.2 Coordinate Space Definitions
+
+Five coordinate spaces exist. Names are canonical.
+
+**S_content** — Content coordinates
+
+* Origin: top-left of laid-out text content
+* Units: logical pixels
+* Range: `(0, 0)` to `(content_width, content_height)`
+* Owner: `TextLayoutCache` (lines, boundaries, glyphs)
+* Invariant: Content coordinates are **scroll-agnostic**
+
+**S_viewport** — Viewport coordinates
+
+* Origin: top-left of visible text region (inside padding)
+* Units: logical pixels
+* Range: `(0, 0)` to `(viewport_width, viewport_height)`
+* Owner: TextArea layout pass
+* Invariant: Viewport size ≤ widget size minus padding
+
+**S_layout** — Widget-local layout coordinates
+
+* Origin: top-left of widget bounding box
+* Units: logical pixels
+* Range: `(0, 0)` to `(widget_width, widget_height)`
+* Owner: TextArea layout pass
+* Invariant: Layout coordinates are widget-relative, not scene-relative
+
+**S_world** — Scene/window coordinates
+
+* Origin: top-left of application window
+* Units: logical pixels (scaled by DPI)
+* Range: unbounded
+* Owner: Renderer / scene graph
+* Invariant: World = Layout + widget_rect.origin
+
+**S_hit** — Hit-test input coordinates
+
+* Origin: depends on event source
+* For pointer events: S_world (then transformed to S_content)
+* For caret placement: must map to S_content
+* Owner: `handle_event`
+* Invariant: Hit-test coordinates MUST be transformed to S_content before substrate calls
+
+---
+
+### B.3 Canonical Transforms
+
+#### B.3.1 Vertical transforms (scrolling axis)
+
+```
+content_to_viewport_y(y_content) = y_content - scroll_y
+viewport_to_content_y(y_viewport) = y_viewport + scroll_y
+```
+
+#### B.3.2 Horizontal transforms
+
+TextArea currently does NOT support horizontal scrolling.
+
+```
+content_to_viewport_x(x_content) = x_content
+viewport_to_content_x(x_viewport) = x_viewport
+```
+
+**INV-B.H1 — No horizontal scroll**
+
+TextArea MUST NOT apply horizontal scroll offset.
+If horizontal scrolling is added, this invariant must be revised.
+
+#### B.3.3 Viewport to layout
+
+```
+layout_to_viewport(p_layout) = p_layout - (padding_left, padding_top)
+viewport_to_layout(p_viewport) = p_viewport + (padding_left, padding_top)
+```
+
+#### B.3.4 Layout to world
+
+```
+layout_to_world(p_layout) = p_layout + widget_rect.origin
+world_to_layout(p_world) = p_world - widget_rect.origin
+```
+
+---
+
+### B.4 Transform Invariants
+
+**INV-B.T1 — Transform composition is associative**
+
+For any point P in S_content:
+```
+world(P) = widget_rect.origin + padding + (P.x, P.y - scroll_y)
+```
+
+**INV-B.T2 — Transforms are invertible**
+
+Every transform has a well-defined inverse.
+Round-trip through transforms MUST preserve coordinates (within floating-point epsilon).
+
+**INV-B.T3 — Scroll offset is the ONLY dynamic transform**
+
+All other transforms (padding, widget_rect) are fixed for a given frame.
+Only `scroll_y` changes during interaction without triggering re-layout.
+
+**INV-B.T4 — Transform application order**
+
+Content → (apply scroll) → Viewport → (apply padding) → Layout → (apply widget_rect) → World
+
+Reversing: World → Layout → Viewport → Content
+
+---
+
+### B.5 Hit-Test Mapping Invariants
+
+**INV-B.HIT1 — Pointer events arrive in S_world**
+
+Pointer events from the platform provide coordinates in S_world.
+
+**INV-B.HIT2 — Hit-test requires S_content coordinates**
+
+The substrate's `hit_test()` function operates in S_content.
+Widget MUST transform pointer coordinates before calling substrate.
+
+**INV-B.HIT3 — Hit-test transform equation**
+
+```
+content_x = world_x - widget_rect.x - padding_left
+content_y = world_y - widget_rect.y - padding_top + scroll_y
+```
+
+**INV-B.HIT4 — Hit-test is valid even when clipped**
+
+If pointer is within widget bounds but content is scrolled out of view,
+hit-test MUST still map to valid S_content coordinates.
+The substrate returns the nearest valid boundary.
+
+**INV-B.HIT5 — Caret placement uses hit-test result directly**
+
+After hit-test returns a byte position, cursor is set to that position.
+No additional coordinate transforms apply to the byte position.
+
+---
+
+### B.6 Visual Mapping Invariants
+
+**INV-B.VIS1 — Caret rect is computed in S_content**
+
+Caret position → boundary lookup → `(x_content, y_content, width, height)`
+
+**INV-B.VIS2 — Caret rendering requires S_viewport transform**
+
+Before rendering, caret rect MUST be transformed:
+```
+caret_viewport_y = caret_content_y - scroll_y
+```
+
+**INV-B.VIS3 — Selection rects follow same transform**
+
+All selection rectangles are computed in S_content, then transformed to S_viewport.
+
+**INV-B.VIS4 — Text glyphs follow same transform**
+
+Glyph positions from layout are in S_content.
+Rendering applies scroll offset to produce S_viewport positions.
+
+**INV-B.VIS5 — Visual order matches document order**
+
+Transform application MUST NOT reorder visual elements.
+Line N appears above Line N+1 in both S_content and S_viewport.
+
+---
+
+### B.7 Clipping Invariants
+
+**INV-B.CLIP1 — Clip rect is defined in S_layout**
+
+```
+clip_rect = Rect {
+    x: padding_left,
+    y: padding_top,
+    width: viewport_width,
+    height: viewport_height,
+}
+```
+
+**INV-B.CLIP2 — Clip rect bounds the viewport**
+
+Content outside clip_rect MUST NOT be visible.
+
+**INV-B.CLIP3 — Clipping is visual-only**
+
+Clipping MUST NOT affect:
+* Cursor byte position
+* Selection anchor/head
+* Document text
+* Hit-test results (before clipping check)
+* Boundary computation
+
+**INV-B.CLIP4 — Caret clipping matches content clipping**
+
+If text on line N is clipped, caret on line N MUST also be clipped.
+Partial caret visibility is allowed (caret may be half-visible at edge).
+
+**INV-B.CLIP5 — Clipping does not prevent hit-test**
+
+Even if content is clipped, pointer events within widget bounds
+MUST still produce valid hit-test results in S_content.
+
+---
+
+### B.8 The "Red Line" Phenomenon (Explicit)
+
+**Observed bug:** When content_height > viewport_height and scroll_y == 0,
+caret or selection drawn beyond viewport appears as a "red line" at viewport edge.
+
+**INV-B.RED1 — Clipping is mandatory for overflow**
+
+When `caret_content_y - scroll_y > viewport_height`:
+* Caret MUST be clipped (not drawn at viewport edge)
+* Selection MUST be clipped (not clamped to viewport)
+
+**INV-B.RED2 — Hit-test remains valid during overflow**
+
+Even when caret is clipped (not visible), clicking within the widget
+MUST correctly map to S_content and place cursor at the correct byte position.
+
+**INV-B.RED3 — Overflow state does not corrupt coordinates**
+
+When content overflows viewport:
+* S_content coordinates remain valid
+* Transforms remain invertible
+* Hit-test mapping remains correct
+* Only VISIBILITY is affected, not POSITION
+
+**INV-B.RED4 — Scroll adjustment is separate concern**
+
+Ensuring caret visibility via scroll adjustment is NOT a Stage B concern.
+Stage B guarantees coordinate consistency; Stage C handles scroll-to-caret.
+
+---
+
+### B.9 Forbidden Behaviors (Stage B)
+
+**FORBID-B.1 — Coordinate space confusion**
+
+Widget MUST NOT:
+* Pass S_world coordinates to substrate expecting S_content
+* Render S_content coordinates without scroll transform
+* Apply scroll offset to hit-test input twice
+* Mix coordinate spaces in a single calculation
+
+**FORBID-B.2 — Implicit transforms**
+
+Widget MUST NOT:
+* Assume scroll_y == 0
+* Assume viewport == content size
+* Assume padding == 0
+* Hard-code coordinate offsets
+
+**FORBID-B.3 — Coordinate-dependent clipping**
+
+Widget MUST NOT:
+* Clamp cursor position based on viewport
+* Reject hit-test based on visual clipping
+* Modify byte positions based on scroll state
+
+**FORBID-B.4 — Transform side effects**
+
+Coordinate transforms MUST NOT:
+* Modify scroll_y
+* Trigger layout
+* Emit events
+* Mutate any state
+
+---
+
+### B.10 Stage B Test Anchors
+
+Tests for Stage B MUST verify:
+
+1. **T-B.1**: Hit-test at viewport origin maps to content (0 + scroll_y)
+2. **T-B.2**: Hit-test at viewport bottom maps to content (viewport_height + scroll_y)
+3. **T-B.3**: Caret at content_y=0 with scroll_y=0 renders at viewport_y=0
+4. **T-B.4**: Caret at content_y=100 with scroll_y=50 renders at viewport_y=50
+5. **T-B.5**: Caret at content_y=100 with scroll_y=0, viewport_height=50 is clipped
+6. **T-B.6**: Round-trip transform (content→world→content) preserves position
+
+---
+
+### B.11 Stage B Summary
+
+Stage B establishes that:
+
+* Five coordinate spaces exist with fixed definitions
+* Transforms between spaces are explicit and invertible
+* Hit-test coordinates map correctly regardless of scroll/clip state
+* Visual output coordinates map correctly with scroll transform
+* Clipping is visual-only and does not affect coordinate semantics
+* The "red line" bug is a clipping enforcement failure, not a coordinate failure
