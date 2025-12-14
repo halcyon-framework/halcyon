@@ -1200,3 +1200,167 @@ Stage D establishes that:
 * No geometry clamping—only GPU clipping truncates visibility
 * No "red line" edge caret artifacts under any circumstances
 * Paint is read-only: no mutation of scroll, cursor, selection, or document
+
+---
+
+## Stage E: Pointer Hit-Test ↔ Caret Placement Consistency
+
+### E.1 Stage Ownership
+
+Stage E owns:
+
+* Pointer hit-test → byte position mapping
+* Coordinate transform from S_local to S_content for hit-testing
+* Caret placement from pointer events
+* Interaction between hit-test and scroll offset
+
+Stage E does NOT own:
+
+* Paint-time transforms (Stage D)
+* Scroll-to-caret logic (Stage C)
+* Coordinate space definitions (Stage B)
+* Keyboard navigation
+
+---
+
+### E.2 Hit-Test Coordinate Transform
+
+**INV-E.XFORM1 — S_local → S_content transform**
+
+For pointer hit-testing, the coordinate transform is:
+
+* `x_content = x_local - padding_left`
+* `y_content = y_local - padding_top + scroll_y_target`
+
+Where `scroll_y_target = target_offset().1` (NOT visual_offset).
+
+**INV-E.XFORM2 — Target scroll authority**
+
+Hit-test coordinate transform MUST use `target_offset()` exclusively.
+
+This ensures logical consistency: the user clicks at a logical position,
+and the caret moves to that logical position, regardless of visual animation state.
+
+**FORBID-E.XFORM1 — Visual offset in hit-test is forbidden**
+
+Using `visual_offset()` for hit-test coordinate transform is forbidden.
+
+If visual_offset differs from target_offset (animation in progress), the
+hit-test must still use target_offset to maintain logical consistency.
+
+---
+
+### E.3 Hit-Test Output
+
+**INV-E.HIT1 — Hit-test returns byte position**
+
+The hit_test function maps S_content coordinates to a byte position.
+
+**INV-E.HIT2 — No viewport clamping**
+
+Hit-test must NOT clamp its output based on viewport bounds.
+
+* y < 0 in S_content → maps to first line (not clamped to viewport top)
+* y > content_height → maps to last line (not clamped to viewport bottom)
+* Returned byte position is always valid within document bounds
+
+**INV-E.HIT3 — Per-line vertical bounds**
+
+Hit-test uses per-line height for y → line mapping, not fixed slot height.
+
+---
+
+### E.4 Caret Placement from Pointer
+
+**INV-E.PLACE1 — Direct byte position assignment**
+
+After hit-test, cursor.pos is set directly to the returned byte position:
+
+* `cursor.pos = hit_pos`
+* No geometry correction
+* No viewport-based adjustment
+
+**INV-E.PLACE2 — Selection update**
+
+Selection anchor/head are updated based on modifier state:
+
+* Plain click: `anchor = head = hit_pos` (collapse)
+* Shift-click: `anchor` preserved, `head = hit_pos` (extend)
+
+**INV-E.PLACE3 — No ensure_caret_visible for pointer events**
+
+Pointer-initiated caret placement does NOT trigger ensure_caret_visible.
+
+Rationale: The user clicked where they can see. If they click at the edge
+and the caret ends up partially clipped, that's acceptable—they clicked there.
+
+---
+
+### E.5 Drag Behavior
+
+**INV-E.DRAG1 — Drag uses same transform**
+
+During drag (PointerEventKind::Move with active drag mode), the same
+S_local → S_content transform applies.
+
+**INV-E.DRAG2 — Drag updates cursor continuously**
+
+Each drag move updates cursor.pos and selection.head to the hit position.
+
+**FORBID-E.DRAG1 — No auto-scroll during drag**
+
+Stage E does not own auto-scroll behavior. If auto-scroll is needed during
+drag-to-select, it must be implemented separately and documented.
+
+---
+
+### E.6 Stage E Forbidden Behaviors
+
+**FORBID-E.1 — Visual offset leakage**
+
+Using visual_offset() anywhere in the hit-test → caret placement path is forbidden.
+
+**FORBID-E.2 — Viewport-based byte clamping**
+
+Clamping the returned byte position based on viewport visibility is forbidden.
+
+**FORBID-E.3 — Geometry correction**
+
+Adjusting cursor.pos after assignment based on any geometric consideration is forbidden.
+
+**FORBID-E.4 — Implicit scroll during click**
+
+A single click must not implicitly trigger scroll adjustment.
+Scroll adjustment is only triggered by keyboard navigation (Stage C).
+
+---
+
+### E.7 Stage E Test Anchors
+
+1. **T-E.1 Click in viewport**
+   Click at (x, y) within viewport → cursor.pos matches hit_test output exactly.
+
+2. **T-E.2 Click with scroll**
+   With scroll_y=100, click at y_local=50 → hit-test receives y_content=50-padding+100.
+
+3. **T-E.3 Visual vs target during click**
+   If visual_offset=50, target_offset=100, click uses target (100) for hit-test.
+
+4. **T-E.4 No scroll after click**
+   After pointer down, scroll_y remains unchanged (no ensure_caret_visible).
+
+5. **T-E.5 Drag maintains transform**
+   During drag, each move event uses the same coordinate transform.
+
+---
+
+### E.8 Stage E Summary
+
+Stage E establishes that:
+
+* Pointer hit-test uses target_offset exclusively (no visual_offset leakage)
+* Coordinate transform S_local → S_content is well-defined and consistent
+* Byte position from hit-test is applied directly to cursor.pos
+* No viewport-based clamping or geometry correction
+* Pointer events do not trigger ensure_caret_visible
+* Click behavior is logically consistent regardless of scroll animation state
