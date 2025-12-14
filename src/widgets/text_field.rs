@@ -651,13 +651,22 @@ impl Widget for TextField {
                         let x_logical = pe.local_pos.0 - PADDING_X + scroll_x;
                         let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
 
-                        // Collapse selection to click position
+                        // RFC-HAL-107 §6.7: Selection reset rules
                         self.state.cursor.pos = hit_pos;
-                        self.state.selection.anchor = hit_pos;
-                        self.state.selection.head = hit_pos;
+                        self.state.cursor.preferred_x = None; // §6.7.3: click clears preferred_x
+                        if pe.modifiers.shift {
+                            // §6.7.2: Shift-click preserves anchor, moves head
+                            self.state.selection.head = hit_pos;
+                        } else {
+                            // §6.7.1: Plain click collapses selection
+                            self.state.selection.anchor = hit_pos;
+                            self.state.selection.head = hit_pos;
+                        }
 
-                        // Start drag mode
-                        self.state.drag_mode = TextFieldDragMode::Character { anchor: hit_pos };
+                        // Start drag mode - use selection anchor for shift-click consistency
+                        self.state.drag_mode = TextFieldDragMode::Character {
+                            anchor: self.state.selection.anchor,
+                        };
 
                         self.reset_caret_blink(cx);
                         true

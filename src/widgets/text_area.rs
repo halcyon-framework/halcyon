@@ -586,10 +586,21 @@ impl Widget for TextArea {
                         let y_logical = pe.local_pos.1 - Self::PADDING + scroll_y;
                         let hit_pos = hit_test(boundaries, lines, x_logical, y_logical);
 
+                        // RFC-HAL-107 §6.7: Selection reset rules
                         self.state.cursor.pos = hit_pos;
-                        self.state.selection.anchor = hit_pos;
-                        self.state.selection.head = hit_pos;
-                        self.state.drag_mode = TextAreaDragMode::Character { anchor: hit_pos };
+                        self.state.cursor.preferred_x = None; // §6.7.3: click clears preferred_x
+                        if pe.modifiers.shift {
+                            // §6.7.2: Shift-click preserves anchor, moves head
+                            self.state.selection.head = hit_pos;
+                        } else {
+                            // §6.7.1: Plain click collapses selection
+                            self.state.selection.anchor = hit_pos;
+                            self.state.selection.head = hit_pos;
+                        }
+                        // Start drag mode - use selection anchor for shift-click consistency
+                        self.state.drag_mode = TextAreaDragMode::Character {
+                            anchor: self.state.selection.anchor,
+                        };
 
                         self.reset_caret_blink(cx);
                         true

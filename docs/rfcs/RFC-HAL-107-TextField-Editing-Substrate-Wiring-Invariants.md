@@ -378,6 +378,7 @@ If *any* of these break, the editor is broken, even if it “looks okay”.
 3. If Y is above first line → first line
 4. If Y is below last line → last line
 5. Caret placement never skips lines
+6. Y→line resolution **must use per-line vertical bounds** from layout. Average-height mapping is forbidden.
 
 ### 6.4 Combined X/Y Resolution
 

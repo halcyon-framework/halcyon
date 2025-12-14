@@ -2572,21 +2572,23 @@ pub fn hit_test(boundaries: &[ClusterBoundary], lines: &[Line], x: f32, y: f32) 
         return boundaries.first().map(|b| b.byte_start).unwrap_or(0);
     }
 
-    // Calculate average line height
-    let total_height: f32 = lines.iter().map(|l| l.height).sum();
-    let avg_height = if lines.is_empty() {
-        18.0
-    } else {
-        total_height / lines.len() as f32
-    };
+    // RFC-HAL-107 §6.3.6: Use per-line vertical bounds, not average-height mapping
+    // Compute cumulative y_offset and find line containing y
+    let mut y_offset = 0.0_f32;
+    let mut target_line = 0;
 
-    // Determine target line index
-    let target_line = if avg_height <= 0.0 {
-        0
-    } else {
-        let raw_line = (y / avg_height).floor() as usize;
-        raw_line.min(lines.len().saturating_sub(1))
-    };
+    for (i, line) in lines.iter().enumerate() {
+        let line_bottom = y_offset + line.height;
+
+        if y < line_bottom {
+            // y is above or within this line's bounds
+            target_line = i;
+            break;
+        }
+
+        y_offset = line_bottom;
+        target_line = i; // Keep updating to last line for y below all lines
+    }
 
     // Collect boundaries on the target line
     let line_boundaries: Vec<(usize, &ClusterBoundary)> = boundaries
