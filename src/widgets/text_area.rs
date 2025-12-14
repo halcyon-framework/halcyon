@@ -322,9 +322,51 @@ impl TextArea {
     }
 
     /// Ensure caret is visible within viewport (vertical scrolling)
+    /// RFC-HAL-109 Stage C: Scroll-to-caret discipline
     fn ensure_caret_visible(&self) {
-        // Auto-height mode: no vertical clipping, no scrolling
-        // Early-return since viewport always encompasses full content
+        let scroll = self.state.scroll.borrow();
+        let viewport_height = scroll.viewport_size.height;
+        let content_height = scroll.content_size.height;
+        let scroll_y = scroll.target_offset().1;
+        drop(scroll);
+
+        // INV-C.BOUND3: No scroll when content fits
+        if content_height <= viewport_height {
+            return;
+        }
+
+        // Get caret position in S_content
+        let (caret_line, _) = self.caret_position(self.state.cursor.pos);
+        let caret_content_y = self.state.layout_cache.line_y(caret_line);
+        let caret_height = self.ascent + self.descent;
+
+        // Stage C visibility check in S_viewport
+        let caret_viewport_top = caret_content_y - scroll_y;
+        let caret_viewport_bottom = caret_viewport_top + caret_height;
+
+        // INV-C.VIS1: Caret fully visible — do nothing
+        if caret_viewport_top >= 0.0 && caret_viewport_bottom <= viewport_height {
+            return;
+        }
+
+        // Compute new scroll position
+        let new_scroll_y = if caret_viewport_top < 0.0 {
+            // INV-C.ADJ3: Caret above viewport — scroll up
+            caret_content_y
+        } else {
+            // INV-C.ADJ4: Caret below viewport — scroll down
+            caret_content_y + caret_height - viewport_height
+        };
+
+        // INV-C.BOUND4: Clamp to valid range
+        let max_scroll = (content_height - viewport_height).max(0.0);
+        let clamped_scroll_y = new_scroll_y.clamp(0.0, max_scroll);
+
+        // Mutate scroll_y (target offset only)
+        self.state
+            .scroll
+            .borrow_mut()
+            .set_scroll_offset((0.0, clamped_scroll_y));
     }
 
     /// Get x_logical for selection start edge
@@ -1068,11 +1110,8 @@ impl Widget for TextArea {
                 }
 
                 if cursor_moved {
-                    // Stage A+B: NO post-move logic - canonical functions handle everything
-                    // - Selection already collapsed/extended by the function
-                    // - preferred_x already set/cleared by the function
-                    // - cursor.pos already at valid boundary
                     self.reset_caret_blink(cx);
+                    self.ensure_caret_visible();
                 }
                 cursor_moved
             }
