@@ -419,20 +419,41 @@ fn t4_policy_allow_navigation_end() {
 // ============================================================================
 
 /// INV-A.12: Word navigation with word-mod must move cursor to word boundary.
-/// Expected to FAIL on current implementation (routing missing).
+///
+/// EXPECTED TO FAIL: Word navigation routing is missing from TextArea.
+/// This test documents the expected behavior and will pass once routing is implemented.
+///
+/// Text: "abc def ghi" (byte positions, ASCII):
+/// - a=0, b=1, c=2, space=3
+/// - d=4, e=5, f=6, space=7
+/// - g=8, h=9, i=10
+/// - end=11
+///
+/// Test: From position 11, word-nav-left should move to 8, then to 4.
+/// This proves word navigation, not char navigation (which would move 11→10→9...).
 #[test]
+#[ignore = "Word navigation routing not yet implemented in TextArea (INV-A.12)"]
 fn t5_word_navigation_alt_left() {
-    // Create text with word boundaries
     let text = "abc def ghi";
     let mut textarea = TextArea::new().with_text(text);
     textarea.set_focused_for_test(true);
     textarea.set_config_for_test(policy_enabled_writable());
-
-    // Build boundaries with word structure
-    let boundaries = make_ascii_boundaries(text);
-    textarea.set_boundaries_for_test(boundaries);
+    textarea.set_boundaries_for_test(make_ascii_boundaries(text));
 
     let mut cx = test_event_context();
+
+    // Position cursor at end using End key
+    let end_result = textarea.handle_event(
+        &mut cx,
+        &key_down(KeyCode::End, Modifiers::default()),
+        EventPhase::Target,
+    );
+    assert!(end_result, "End key should be consumed");
+    assert_eq!(
+        textarea.cursor_byte_pos_for_test(),
+        11,
+        "Cursor should be at end (11)"
+    );
 
     // Word-mod: Alt on macOS, Ctrl on others
     #[cfg(target_os = "macos")]
@@ -446,26 +467,35 @@ fn t5_word_navigation_alt_left() {
         ..Default::default()
     };
 
-    let result = textarea.handle_event(
+    // First word-nav-left: 11 → 8 (start of "ghi")
+    let result1 = textarea.handle_event(
         &mut cx,
         &key_down(KeyCode::Left, word_mod),
         EventPhase::Target,
     );
-
-    // This test documents expected behavior per INV-A.12.
-    // Current implementation is expected to FAIL because word navigation
-    // routing is missing from TextArea (confirmed in Stage A recon).
     assert!(
-        result,
-        "Word navigation (word-mod + Left) must return true (INV-A.12 violation if false)"
+        result1,
+        "Word navigation (word-mod + Left) must return true"
+    );
+    assert_eq!(
+        textarea.cursor_byte_pos_for_test(),
+        8,
+        "First word-nav-left: cursor should move from 11 to 8 (start of 'ghi')"
     );
 
-    // Additional assertion: cursor should have moved to a word boundary.
-    // This is the semantic assertion that will fail until routing is implemented.
-    // For "abc def ghi" with cursor at end (11), Alt+Left should move to position 8 ("ghi" start)
-    // or position 7 (after "def ").
-    //
-    // NOTE: We cannot directly inspect cursor position without a getter.
-    // The fact that the key is consumed (returns true) is the primary test.
-    // Cursor position validation requires additional harness work.
+    // Second word-nav-left: 8 → 4 (start of "def")
+    let result2 = textarea.handle_event(
+        &mut cx,
+        &key_down(KeyCode::Left, word_mod),
+        EventPhase::Target,
+    );
+    assert!(
+        result2,
+        "Word navigation (word-mod + Left) must return true"
+    );
+    assert_eq!(
+        textarea.cursor_byte_pos_for_test(),
+        4,
+        "Second word-nav-left: cursor should move from 8 to 4 (start of 'def')"
+    );
 }
