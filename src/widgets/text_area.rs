@@ -8,6 +8,27 @@
 // - Multi-line selection painting
 // - Up/Down arrow key navigation
 // - Enter inserts newline
+//
+// ============================================================================
+// VIEWPORT & CARET VISIBILITY INVARIANTS (RFC-HAL-109 Stage G)
+// ============================================================================
+//
+// INV-G.VIS1 — Caret Y visibility:
+//   After any cursor movement or edit, caret must be fully visible:
+//   caret_y ∈ [scroll_y, scroll_y + viewport_height - caret_height]
+//
+// INV-G.VIS2 — Scroll idempotence:
+//   Repeated ensure_caret_visible() calls with unchanged caret position
+//   must not change scroll_y (stable equilibrium).
+//
+// INV-G.VIS3 — Scroll monotonicity:
+//   Moving caret down may only increase scroll_y (or keep unchanged).
+//   Moving caret up may only decrease scroll_y (or keep unchanged).
+//
+// INV-G.VIS4 — No overscroll:
+//   scroll_y ∈ [0, max(0, content_height - viewport_height)]
+//
+// ============================================================================
 
 use crate::core::editing::{
     Selection,
@@ -321,13 +342,27 @@ impl TextArea {
             .unwrap_or((0, 0.0))
     }
 
+    /// Compute caret Y position in content coordinates (S_content).
+    /// This is the single source of truth for caret vertical position.
+    /// Used by: ensure_caret_visible, paint, debug assertions.
+    fn caret_content_y(&self) -> f32 {
+        let (caret_line, _) = self.caret_position(self.state.cursor.pos);
+        self.state.layout_cache.line_y(caret_line)
+    }
+
+    /// Caret height (ascent + descent).
+    fn caret_height(&self) -> f32 {
+        self.ascent + self.descent
+    }
+
     /// Ensure caret is visible within viewport (vertical scrolling)
     /// RFC-HAL-109 Stage C: Scroll-to-caret discipline
+    /// RFC-HAL-109 Stage G: Viewport & caret visibility invariants
     fn ensure_caret_visible(&self) {
         let scroll = self.state.scroll.borrow();
         let viewport_height = scroll.viewport_size.height;
         let content_height = scroll.content_size.height;
-        let scroll_y = scroll.target_offset().1;
+        let scroll_y_before = scroll.target_offset().1;
         drop(scroll);
 
         // INV-C.BOUND3: No scroll when content fits
@@ -335,14 +370,13 @@ impl TextArea {
             return;
         }
 
-        // Get caret position in S_content
-        let (caret_line, _) = self.caret_position(self.state.cursor.pos);
-        let caret_content_y = self.state.layout_cache.line_y(caret_line);
-        let caret_height = self.ascent + self.descent;
+        // Get caret position in S_content (centralized computation)
+        let caret_y = self.caret_content_y();
+        let caret_h = self.caret_height();
 
         // Stage C visibility check in S_viewport
-        let caret_viewport_top = caret_content_y - scroll_y;
-        let caret_viewport_bottom = caret_viewport_top + caret_height;
+        let caret_viewport_top = caret_y - scroll_y_before;
+        let caret_viewport_bottom = caret_viewport_top + caret_h;
 
         // INV-C.VIS1: Caret fully visible — do nothing
         if caret_viewport_top >= 0.0 && caret_viewport_bottom <= viewport_height {
@@ -352,13 +386,13 @@ impl TextArea {
         // Compute new scroll position
         let new_scroll_y = if caret_viewport_top < 0.0 {
             // INV-C.ADJ3: Caret above viewport — scroll up
-            caret_content_y
+            caret_y
         } else {
             // INV-C.ADJ4: Caret below viewport — scroll down
-            caret_content_y + caret_height - viewport_height
+            caret_y + caret_h - viewport_height
         };
 
-        // INV-C.BOUND4: Clamp to valid range
+        // INV-C.BOUND4 / INV-G.VIS4: Clamp to valid range
         let max_scroll = (content_height - viewport_height).max(0.0);
         let clamped_scroll_y = new_scroll_y.clamp(0.0, max_scroll);
 
@@ -367,6 +401,32 @@ impl TextArea {
             .scroll
             .borrow_mut()
             .set_target_offset((0.0, clamped_scroll_y));
+
+        // Debug assertions for Stage G invariants
+        #[cfg(debug_assertions)]
+        {
+            let scroll_y_after = clamped_scroll_y;
+
+            // INV-G.VIS1: Caret must now be visible
+            let caret_viewport_top_after = caret_y - scroll_y_after;
+            let caret_viewport_bottom_after = caret_viewport_top_after + caret_h;
+            debug_assert!(
+                caret_viewport_top_after >= -0.01
+                    && caret_viewport_bottom_after <= viewport_height + 0.01,
+                "INV-G.VIS1 violated: caret not visible after ensure_caret_visible (top={}, bottom={}, vh={})",
+                caret_viewport_top_after,
+                caret_viewport_bottom_after,
+                viewport_height
+            );
+
+            // INV-G.VIS4: No overscroll
+            debug_assert!(
+                scroll_y_after >= -0.01 && scroll_y_after <= max_scroll + 0.01,
+                "INV-G.VIS4 violated: scroll_y={} outside [0, {}]",
+                scroll_y_after,
+                max_scroll
+            );
+        }
     }
 
     /// Get x_logical for selection start edge
@@ -588,17 +648,17 @@ impl Widget for TextArea {
         // Auto-height mode: no vertical clipping, no scrolling
         // Draw caret unconditionally if focused
         if self.focused && self.caret_visible.get() {
-            let (caret_line, caret_x) = self.caret_position(self.state.cursor.pos);
-            let line_y = self.state.layout_cache.line_y(caret_line);
-            let caret_top = text_viewport.y + line_y - scroll_y;
-            let caret_height = self.ascent + self.descent;
+            let (_, caret_x) = self.caret_position(self.state.cursor.pos);
+            let caret_y = self.caret_content_y();
+            let caret_top = text_viewport.y + caret_y - scroll_y;
+            let caret_h = self.caret_height();
 
             cx.scene.push_rect(
                 RectF::new(
                     text_viewport.x + caret_x,
                     caret_top,
                     t.typography.caret_thickness,
-                    caret_height,
+                    caret_h,
                 ),
                 t.colors.caret,
                 3,
