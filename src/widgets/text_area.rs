@@ -1870,4 +1870,18 @@ impl TextArea {
     pub fn is_auto_height_mode_for_test(&self) -> bool {
         self.is_auto_height_mode()
     }
+
+    // ========================================================================
+    // Stage K.5 Test Harness: Document Content Manipulation
+    // ========================================================================
+
+    /// K5.INV1: Set document content without resetting cursor or origin.
+    /// This allows tests to simulate mutations that would occur via handle_event.
+    /// Unlike set_text(), this preserves cursor position and content_origin_y.
+    #[cfg(feature = "test-harness")]
+    pub fn set_document_content_for_test(&mut self, text: impl Into<String>) {
+        self.state.document.set_text(text);
+        // Deliberately do NOT reset cursor or content_origin_y
+        // Tests are responsible for managing these after mutation
+    }
 }
