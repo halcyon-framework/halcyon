@@ -1772,6 +1772,8 @@ pub fn move_to_paragraph_end_select(
 ///
 /// If selection exists, collapses to selection.start() with affinity = Left.
 /// Otherwise, moves one cluster left with affinity = Left.
+///
+/// K2.INV3: Left arrow at line start moves to previous line's newline.
 pub fn move_left_collapse(
     cursor: &mut TextCursor,
     selection: &mut Selection,
@@ -1788,15 +1790,24 @@ pub fn move_left_collapse(
     }
 
     // Normal left movement
-    // RFC-HAL-107 §7.1: Constrain by line_index - do not cross lines
+    // K2.INV3: Allow crossing lines when moving to a newline boundary.
+    // This replaces the old constraint that blocked all line crossings.
     let i = find_cluster_index(boundaries, cursor.pos);
     if i > 0 {
-        let current_line = boundaries[i].line_index;
-        let target_line = boundaries[i - 1].line_index;
-        if current_line == target_line {
-            cursor.pos = boundaries[i - 1].byte_start;
+        let target = &boundaries[i - 1];
+        let current = &boundaries[i];
+
+        // K2.INV3: Allow movement if:
+        // - Same line (normal horizontal movement), OR
+        // - Target is a single-byte boundary on previous line (newline)
+        let same_line = current.line_index == target.line_index;
+        let is_newline_target =
+            target.byte_end == target.byte_start + 1 && target.line_index < current.line_index;
+
+        if same_line || is_newline_target {
+            cursor.pos = target.byte_start;
         }
-        // else: at line start, noop
+        // else: at non-newline line boundary (soft wrap), noop
     }
     selection.clear(cursor.pos);
 }
@@ -1805,6 +1816,8 @@ pub fn move_left_collapse(
 ///
 /// If selection exists, collapses to selection.end() with affinity = Right.
 /// Otherwise, moves one cluster right with affinity = Right.
+///
+/// K2.INV3: Right arrow at newline boundary moves to next line start.
 pub fn move_right_collapse(
     cursor: &mut TextCursor,
     selection: &mut Selection,
@@ -1821,15 +1834,25 @@ pub fn move_right_collapse(
     }
 
     // Normal right movement
-    // RFC-HAL-107 §7.1: Constrain by line_index - do not cross lines
+    // K2.INV3: Allow crossing lines when on a newline boundary (byte_end = byte_start + 1
+    // and next boundary is on a different line). This replaces the old constraint that
+    // blocked all line crossings (RFC-HAL-107 §7.1 was for single-line TextField).
     let i = find_cluster_index(boundaries, cursor.pos);
     if i + 1 < boundaries.len() {
-        let current_line = boundaries[i].line_index;
-        let target_line = boundaries[i + 1].line_index;
-        if current_line == target_line {
-            cursor.pos = boundaries[i + 1].byte_start;
+        let current = &boundaries[i];
+        let target = &boundaries[i + 1];
+
+        // K2.INV3: Allow movement if:
+        // - Same line (normal horizontal movement), OR
+        // - On a single-byte boundary crossing to next line (newline traversal)
+        let same_line = current.line_index == target.line_index;
+        let is_newline_crossing =
+            current.byte_end == current.byte_start + 1 && target.line_index > current.line_index;
+
+        if same_line || is_newline_crossing {
+            cursor.pos = target.byte_start;
         }
-        // else: at line end, noop
+        // else: at non-newline line boundary (soft wrap), noop
     }
     selection.clear(cursor.pos);
 }
@@ -2411,6 +2434,14 @@ impl ClusterBoundary {
         // Insert 0 always
         byte_starts.push(0);
 
+        // K2.INV1: Include all newline positions as boundaries
+        // Newlines are not in any glyph run but must be explicit boundaries
+        for (i, ch) in text.char_indices() {
+            if ch == '\n' {
+                byte_starts.push(i);
+            }
+        }
+
         // Deduplicate and sort ascending
         byte_starts.sort_unstable();
         byte_starts.dedup();
@@ -2439,12 +2470,18 @@ impl ClusterBoundary {
 
         let last_line_index = if lines.is_empty() { 0 } else { lines.len() - 1 };
         let mut last_line_width: f32 = 0.0;
+        // K2.INV1: Track text offset to handle empty lines correctly
+        let mut current_text_offset: usize = 0;
 
         for (line_index, line) in lines.iter().enumerate() {
             let mut x_offset: f32 = 0.0;
+            let mut line_max_byte_end: usize = current_text_offset;
 
             for run in &line.runs {
                 let mut glyph_idx = 0;
+
+                // Track max byte covered by this line's runs
+                line_max_byte_end = line_max_byte_end.max(run.range.end);
 
                 while glyph_idx < run.glyphs.len() {
                     let glyph = &run.glyphs[glyph_idx];
@@ -2483,6 +2520,25 @@ impl ClusterBoundary {
                 }
             }
 
+            // K2.INV1: Add explicit newline boundary if present at end of this line
+            // Newlines are NOT part of any glyph run but must be addressable boundaries
+            if let Some(&ch) = text.as_bytes().get(line_max_byte_end) {
+                if ch == b'\n' && !seen_byte_starts.contains(&line_max_byte_end) {
+                    seen_byte_starts.insert(line_max_byte_end);
+                    boundaries.push(ClusterBoundary {
+                        byte_start: line_max_byte_end,
+                        byte_end: line_max_byte_end + 1,
+                        line_index,
+                        x_logical: x_offset, // At end of line content
+                    });
+                }
+                // Advance past the newline for the next line
+                current_text_offset = line_max_byte_end + 1;
+            } else {
+                // No newline at end (last line), advance to end of content
+                current_text_offset = line_max_byte_end;
+            }
+
             last_line_width = x_offset;
         }
 
@@ -2506,6 +2562,10 @@ impl ClusterBoundary {
             line_index: last_line_index,
             x_logical: last_line_width,
         });
+
+        // K2.INV2: Sort boundaries by byte_start for correct caret progression
+        // move_left/move_right assume boundaries[i-1] and boundaries[i+1] are adjacent positions
+        boundaries.sort_by_key(|b| b.byte_start);
 
         boundaries
     }

@@ -774,42 +774,41 @@ fn cursor_right_moves_to_next_boundary_rfc_107_7_1() {
 }
 
 #[test]
-fn cursor_left_at_line_start_is_noop_rfc_107_7_1() {
-    // RFC-HAL-107 §7.1: At start of line, left does nothing (no implicit line crossing).
+fn cursor_left_at_line_start_crosses_to_prev_line_newline_k2_inv3() {
+    // K2.INV3: At start of line, left moves to previous line's newline.
+    // This overrides RFC-HAL-107 §7.1 for newline traversal.
     // Text: "AB\nCD\nEF"
     let boundaries = make_multiline_boundaries();
 
-    // Cursor at position 3 (C, start of line 1), move left should be noop
+    // Cursor at position 3 (C, start of line 1), move left should go to newline at 2
     let mut cursor = TextCursor::at(3);
     let mut selection = Selection::at(3);
 
     move_left_collapse(&mut cursor, &mut selection, &boundaries);
 
     assert_eq!(
-        cursor.pos, 3,
-        "RFC-HAL-107 §7.1: Left at line start must be noop. Expected 3, got {} (would be {} if crossed line)",
-        cursor.pos, 2
+        cursor.pos, 2,
+        "K2.INV3: Left at line start must move to previous line's newline. Expected 2, got {}",
+        cursor.pos
     );
 }
 
 #[test]
-fn cursor_right_at_line_end_is_noop_rfc_107_7_1() {
-    // RFC-HAL-107 §7.1: At end of line, right does nothing (no implicit line crossing).
+fn cursor_right_at_newline_crosses_to_next_line_k2_inv3() {
+    // K2.INV3: At newline boundary, right moves to next line start.
+    // This overrides RFC-HAL-107 §7.1 for newline traversal.
     // Text: "AB\nCD\nEF"
     let boundaries = make_multiline_boundaries();
 
-    // Cursor at position 5 (\n sentinel, end of line 1), move right should be noop
-    // Actually, cursor should be at the last content position before newline
-    // Position 4 is 'D', position 5 is the newline boundary
-    // At position 5 (line 1 end sentinel), right should NOT cross to position 6 (line 2)
+    // Cursor at position 5 (newline at end of line 1), move right should cross to 6 (E on line 2)
     let mut cursor = TextCursor::at(5);
     let mut selection = Selection::at(5);
 
     move_right_collapse(&mut cursor, &mut selection, &boundaries);
 
     assert_eq!(
-        cursor.pos, 5,
-        "RFC-HAL-107 §7.1: Right at line end must be noop. Expected 5, got {} (would be {} if crossed line)",
-        cursor.pos, 6
+        cursor.pos, 6,
+        "K2.INV3: Right at newline must move to next line start. Expected 6, got {}",
+        cursor.pos
     );
 }
