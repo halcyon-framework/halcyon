@@ -337,8 +337,10 @@ pub struct LayoutParams {
     pub max_width: f32,
     /// Device scale factor (logical to physical)
     pub scale: f32,
-    /// Default font metrics (used for empty lines)
-    pub default_metrics: TextMetrics,
+    /// L2.INV1: Canonical font metrics for ALL line boxes (empty and non-empty).
+    /// This is the single source of truth for vertical metrics.
+    /// Line height = canonical_metrics.ascent + canonical_metrics.descent.
+    pub canonical_metrics: TextMetrics,
 }
 
 impl Default for LayoutParams {
@@ -346,7 +348,7 @@ impl Default for LayoutParams {
         Self {
             max_width: f32::INFINITY,
             scale: 1.0,
-            default_metrics: TextMetrics {
+            canonical_metrics: TextMetrics {
                 ascent: 14.0,
                 descent: 4.0,
                 line_gap: 0.0,
@@ -387,7 +389,7 @@ impl ParagraphLayoutEngine {
         params: &LayoutParams,
     ) -> Vec<Line> {
         if paragraph.text.is_empty() {
-            return vec![Line::empty(params.default_metrics)];
+            return vec![Line::empty(params.canonical_metrics)];
         }
 
         // Stage 1: Merge adjacent spans with identical style
@@ -411,7 +413,7 @@ impl ParagraphLayoutEngine {
     /// Vector of laid-out lines ready for rendering.
     pub fn layout(paragraph: &Paragraph, shaper: &TextShaper, params: &LayoutParams) -> Vec<Line> {
         if paragraph.text.is_empty() {
-            return vec![Line::empty(params.default_metrics)];
+            return vec![Line::empty(params.canonical_metrics)];
         }
 
         // Stage 1: Merge adjacent spans with identical style
@@ -773,7 +775,7 @@ impl ParagraphLayoutEngine {
     /// Stage 3 & 4: Break runs into lines (cluster-aware) and assemble.
     fn break_and_assemble(text: &str, runs: Vec<Run>, params: &LayoutParams) -> Vec<Line> {
         if runs.is_empty() {
-            return vec![Line::empty(params.default_metrics)];
+            return vec![Line::empty(params.canonical_metrics)];
         }
 
         let mut lines: Vec<Line> = Vec::new();
@@ -800,7 +802,10 @@ impl ParagraphLayoutEngine {
                         current_line_runs.push(before);
                     }
                     if !current_line_runs.is_empty() {
-                        lines.push(Self::assemble_line(current_line_runs));
+                        lines.push(Self::assemble_line(
+                            current_line_runs,
+                            params.canonical_metrics,
+                        ));
                         current_line_runs = Vec::new();
                         current_line_width = 0.0;
                         last_break_opportunity = None;
@@ -825,15 +830,10 @@ impl ParagraphLayoutEngine {
                     if let Some(before) = before_break {
                         current_line_runs.push(before);
                     }
-                    // L1.INV1: Empty lines MUST have proper height from default_metrics.
+                    // L2.INV1: All lines use canonical_metrics for height/baseline.
                     // Zero glyphs ≠ zero line. Every logical line needs a visual line box.
                     let taken_runs = std::mem::take(&mut current_line_runs);
-                    let line = if taken_runs.is_empty() {
-                        Line::empty(params.default_metrics)
-                    } else {
-                        Self::assemble_line(taken_runs)
-                    };
-                    lines.push(line);
+                    lines.push(Self::assemble_line(taken_runs, params.canonical_metrics));
                     current_line_width = 0.0;
                     last_break_opportunity = None;
 
@@ -850,7 +850,7 @@ impl ParagraphLayoutEngine {
                         // L1.INV1: Newline at end of text MUST produce a trailing empty line.
                         // The newline character itself creates a line break, so there's a
                         // (possibly empty) line after it.
-                        lines.push(Line::empty(params.default_metrics));
+                        lines.push(Line::empty(params.canonical_metrics));
                     }
                 }
             }
@@ -858,12 +858,15 @@ impl ParagraphLayoutEngine {
 
         // Emit final line
         if !current_line_runs.is_empty() {
-            lines.push(Self::assemble_line(current_line_runs));
+            lines.push(Self::assemble_line(
+                current_line_runs,
+                params.canonical_metrics,
+            ));
         }
 
         // Ensure at least one line
         if lines.is_empty() {
-            lines.push(Line::empty(params.default_metrics));
+            lines.push(Line::empty(params.canonical_metrics));
         }
 
         lines
@@ -1060,38 +1063,26 @@ impl ParagraphLayoutEngine {
     }
 
     /// Stage 4: Assemble a line from runs.
-    fn assemble_line(runs: Vec<Run>) -> Line {
+    ///
+    /// L2.INV1-3: Uses canonical metrics for height/baseline, not glyph-derived.
+    /// This ensures empty and non-empty lines have identical vertical metrics.
+    fn assemble_line(runs: Vec<Run>, canonical: TextMetrics) -> Line {
         if runs.is_empty() {
-            return Line {
-                runs: Vec::new(),
-                width: 0.0,
-                ascent: 0.0,
-                descent: 0.0,
-                height: 0.0,
-                baseline: 0.0,
-            };
+            return Line::empty(canonical);
         }
 
-        // Compute line metrics from runs
-        let ascent = runs
-            .iter()
-            .map(|r| r.metrics.ascent)
-            .fold(0.0_f32, f32::max);
-        let descent = runs
-            .iter()
-            .map(|r| r.metrics.descent)
-            .fold(0.0_f32, f32::max);
+        // L2.INV2: Line height = canonical.ascent + canonical.descent
+        // L2.INV3: Baseline = canonical.ascent
+        // Glyph-derived metrics are stored but do NOT affect line box height.
         let width = runs.iter().map(|r| r.width).sum();
-        let height = ascent + descent;
-        let baseline = ascent;
 
         Line {
             runs,
             width,
-            ascent,
-            descent,
-            height,
-            baseline,
+            ascent: canonical.ascent,
+            descent: canonical.descent,
+            height: canonical.ascent + canonical.descent,
+            baseline: canonical.ascent,
         }
     }
 }
@@ -1490,13 +1481,12 @@ mod tests {
         );
     }
 
-    /// L1.INV2: Empty line height should be reasonable (within 25% of content line height).
+    /// L2.INV2: Empty line height MUST equal non-empty line height (exact).
     ///
-    /// Note: Exact height matching isn't guaranteed because content lines use
-    /// font-derived metrics while empty lines use LayoutParams::default_metrics.
-    /// The critical invariant is that empty lines have positive, reasonable height.
+    /// Both empty and non-empty lines use canonical_metrics for height/baseline.
+    /// This eliminates vertical twitch when transitioning empty ↔ non-empty.
     #[test]
-    fn test_l1_empty_line_height_reasonable() {
+    fn test_l2_empty_line_height_exact() {
         let Some(shaper) = make_test_shaper() else {
             return;
         };
@@ -1512,24 +1502,22 @@ mod tests {
         let content_line_height = lines[0].height;
         let empty_line_height = lines[1].height;
 
-        // Both must have positive height
+        // L2.INV2: Heights MUST be exactly equal
         assert!(
-            content_line_height > 0.0,
-            "L1.INV2: Content line must have positive height"
-        );
-        assert!(
-            empty_line_height > 0.0,
-            "L1.INV2: Empty line must have positive height"
+            (content_line_height - empty_line_height).abs() < 0.001,
+            "L2.INV2: Empty line height ({}) MUST equal content line height ({})",
+            empty_line_height,
+            content_line_height
         );
 
-        // Heights should be within 25% of each other (reasonable tolerance for metrics variance)
-        let ratio = empty_line_height / content_line_height;
+        // L2.INV3: Baselines MUST be exactly equal
+        let content_baseline = lines[0].baseline;
+        let empty_baseline = lines[1].baseline;
         assert!(
-            (0.75..=1.25).contains(&ratio),
-            "L1.INV2: Empty line height ({}) should be within 25% of content line height ({}), ratio={}",
-            empty_line_height,
-            content_line_height,
-            ratio
+            (content_baseline - empty_baseline).abs() < 0.001,
+            "L2.INV3: Empty line baseline ({}) MUST equal content line baseline ({})",
+            empty_baseline,
+            content_baseline
         );
     }
 
@@ -1570,5 +1558,83 @@ mod tests {
         // Middle lines are empty but have height
         assert!(lines[1].runs.is_empty(), "Line 1 should be empty");
         assert!(lines[2].runs.is_empty(), "Line 2 should be empty");
+    }
+
+    // ========================================================================
+    // RFC-HAL-109 Stage L.2 Tests: Canonical Line Metrics Unification
+    // ========================================================================
+
+    /// L2.INV1-3: All lines (empty and non-empty) MUST have identical height/baseline.
+    #[test]
+    fn test_l2_all_lines_same_height() {
+        let Some(shaper) = make_test_shaper() else {
+            return;
+        };
+
+        // Mixed document: "a\n\n\nb" has content, empty, empty, content lines
+        let para = Paragraph::new("a\n\n\nb", TextStyle::default());
+        let params = LayoutParams::default();
+
+        let lines = ParagraphLayoutEngine::layout(&para, &shaper, &params);
+
+        assert_eq!(lines.len(), 4, "Should have 4 lines");
+
+        // Verify all lines have identical height and baseline
+        let canonical_height = params.canonical_metrics.ascent + params.canonical_metrics.descent;
+        let canonical_baseline = params.canonical_metrics.ascent;
+
+        for (i, line) in lines.iter().enumerate() {
+            assert!(
+                (line.height - canonical_height).abs() < 0.001,
+                "L2.INV2: Line {} height ({}) MUST equal canonical height ({})",
+                i,
+                line.height,
+                canonical_height
+            );
+            assert!(
+                (line.baseline - canonical_baseline).abs() < 0.001,
+                "L2.INV3: Line {} baseline ({}) MUST equal canonical baseline ({})",
+                i,
+                line.baseline,
+                canonical_baseline
+            );
+        }
+    }
+
+    /// L2.INV4: Content height must be stable across empty/non-empty transitions.
+    /// Simulates: typing first glyph into empty line should not change content height.
+    #[test]
+    fn test_l2_no_vertical_reflow_on_content_change() {
+        let Some(shaper) = make_test_shaper() else {
+            return;
+        };
+
+        let params = LayoutParams::default();
+
+        // Document with only empty line
+        let para_empty = Paragraph::new("\n", TextStyle::default());
+        let lines_empty = ParagraphLayoutEngine::layout(&para_empty, &shaper, &params);
+
+        // Document with content on that line
+        let para_content = Paragraph::new("a\n", TextStyle::default());
+        let lines_content = ParagraphLayoutEngine::layout(&para_content, &shaper, &params);
+
+        // Both should have same number of lines
+        assert_eq!(
+            lines_empty.len(),
+            lines_content.len(),
+            "Line count must match"
+        );
+
+        // Total content height must be identical
+        let height_empty: f32 = lines_empty.iter().map(|l| l.height).sum();
+        let height_content: f32 = lines_content.iter().map(|l| l.height).sum();
+
+        assert!(
+            (height_empty - height_content).abs() < 0.001,
+            "L2.INV4: Content height after typing ({}) MUST equal empty height ({})",
+            height_content,
+            height_empty
+        );
     }
 }

@@ -101,7 +101,7 @@ impl TextLayoutCache {
                 f32::INFINITY
             },
             scale: 1.0,
-            default_metrics: metrics,
+            canonical_metrics: metrics,
         };
 
         // Use ParagraphLayoutEngine with the TextEngine's shaper

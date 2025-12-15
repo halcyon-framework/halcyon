@@ -160,14 +160,14 @@ impl Widget for TextBlock {
                 f32::INFINITY
             };
 
-            // Get default metrics from text engine for empty lines
-            let default_metrics = cx.text_engine.metrics("", self.font_size);
+            // L2.INV1: Get canonical metrics from text engine for ALL lines
+            let canonical_metrics = cx.text_engine.metrics("", self.font_size);
 
             // Build layout parameters
             let params = LayoutParams {
                 max_width: effective_width,
                 scale: 1.0, // UI thread operates in logical space
-                default_metrics,
+                canonical_metrics,
             };
 
             // Build paragraph with uniform styling
@@ -180,7 +180,7 @@ impl Widget for TextBlock {
             } else {
                 // TODO: TextEngine without shaper - fallback to empty line
                 // This should not happen with FontManagerTextEngine
-                vec![Line::empty(default_metrics)]
+                vec![Line::empty(canonical_metrics)]
             };
 
             // Compute total height from paragraph line metrics
