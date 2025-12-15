@@ -1884,4 +1884,24 @@ impl TextArea {
         // Deliberately do NOT reset cursor or content_origin_y
         // Tests are responsible for managing these after mutation
     }
+
+    // ========================================================================
+    // Stage K.6 Test Harness: Scenario Runner Support
+    // ========================================================================
+
+    /// K6: Check if layout is dirty (cache stale).
+    pub fn layout_dirty_for_test(&self) -> bool {
+        self.layout_dirty.get()
+    }
+
+    /// K6: Clear layout_dirty flag after manual cache rebuild.
+    /// This simulates what layout() does after cache.rebuild().
+    pub fn clear_layout_dirty_for_test(&self) {
+        self.layout_dirty.set(false);
+    }
+
+    /// K6: Check if deferred focus visibility update is pending.
+    pub fn needs_focus_visibility_update_for_test(&self) -> bool {
+        self.needs_focus_visibility_update.get()
+    }
 }
