@@ -1,8 +1,23 @@
 // RFC-HAL-109 Stage F: Shared editing logic for TextField and TextArea
 //
-// This module contains delegate functions that implement common editing
-// behavior. INV-F.D1 requires all state to be passed explicitly.
-// INV-F.D2 requires delegates to consume policy values, not decide behavior.
+// ============================================================================
+// DELEGATE CONTRACT (non-negotiable)
+// ============================================================================
+//
+// Delegate functions:
+//   - NEVER touch policy (TextEditingPolicy decisions belong to widgets)
+//   - NEVER resume/suspend undo history (except handle_ime_preedit/cancel which
+//     are the canonical IME state machine transitions)
+//   - NEVER capture snapshots (widget captures before, delegate mutates)
+//   - NEVER invalidate layout (widget calls cx.invalidate_layout())
+//   - ONLY mutate what is explicitly passed in
+//
+// INV-F.D1: All state passed explicitly (no hidden state, no &mut self)
+// INV-F.D2: Delegates consume policy values, never decide behavior
+// INV-F.D3: Call graph must remain structurally identical in both widgets
+//
+// Violation of this contract = immediate revert.
+// ============================================================================
 
 use std::cell::Cell;
 
@@ -14,6 +29,68 @@ use crate::core::editing::{
 };
 use crate::core::editing_history::{EditKind, EditSnapshot, UndoHistory};
 use crate::core::event::Modifiers;
+
+// ============================================================================
+// Debug Assertions (zero cost in release)
+// ============================================================================
+
+/// Assert cursor position is valid for document length.
+#[inline]
+fn debug_assert_cursor_in_bounds(cursor: &TextCursor, doc_len: usize) {
+    debug_assert!(
+        cursor.pos <= doc_len,
+        "cursor.pos ({}) must be <= doc_len ({})",
+        cursor.pos,
+        doc_len
+    );
+}
+
+/// Assert selection bounds are valid for document length.
+#[inline]
+fn debug_assert_selection_in_bounds(selection: &Selection, doc_len: usize) {
+    debug_assert!(
+        selection.anchor <= doc_len,
+        "selection.anchor ({}) must be <= doc_len ({})",
+        selection.anchor,
+        doc_len
+    );
+    debug_assert!(
+        selection.head <= doc_len,
+        "selection.head ({}) must be <= doc_len ({})",
+        selection.head,
+        doc_len
+    );
+}
+
+/// Assert cursor position lies on a cluster boundary.
+#[inline]
+fn debug_assert_cursor_on_boundary(cursor: &TextCursor, boundaries: &[ClusterBoundary]) {
+    if boundaries.is_empty() {
+        // Empty document: cursor must be at 0
+        debug_assert!(cursor.pos == 0, "cursor.pos must be 0 for empty boundaries");
+        return;
+    }
+    // Cursor can be at byte_start of any boundary, or at byte_end of the last boundary (end of doc)
+    let on_boundary = boundaries.iter().any(|b| b.byte_start == cursor.pos)
+        || cursor.pos == boundaries.last().map(|b| b.byte_end).unwrap_or(0);
+    debug_assert!(
+        on_boundary,
+        "cursor.pos ({}) must be on a cluster boundary",
+        cursor.pos
+    );
+}
+
+/// Assert cursor and selection are coherent after mutation.
+/// After editing operations, cursor.pos should equal selection.head.
+#[inline]
+fn debug_assert_cursor_selection_coherent(cursor: &TextCursor, selection: &Selection) {
+    debug_assert!(
+        cursor.pos == selection.head,
+        "cursor.pos ({}) must equal selection.head ({}) after mutation",
+        cursor.pos,
+        selection.head
+    );
+}
 
 // ============================================================================
 // Caret Blink
@@ -143,6 +220,11 @@ pub fn handle_left_key(
     } else {
         move_left_collapse(cursor, selection, boundaries);
     }
+
+    debug_assert_cursor_in_bounds(cursor, text.len());
+    debug_assert_selection_in_bounds(selection, text.len());
+    debug_assert_cursor_on_boundary(cursor, boundaries);
+    debug_assert_cursor_selection_coherent(cursor, selection);
 }
 
 /// Handle Right arrow key with all modifier combinations.
@@ -167,6 +249,11 @@ pub fn handle_right_key(
     } else {
         move_right_collapse(cursor, selection, boundaries);
     }
+
+    debug_assert_cursor_in_bounds(cursor, text.len());
+    debug_assert_selection_in_bounds(selection, text.len());
+    debug_assert_cursor_on_boundary(cursor, boundaries);
+    debug_assert_cursor_selection_coherent(cursor, selection);
 }
 
 /// Handle Home key with shift modifier.
@@ -181,6 +268,9 @@ pub fn handle_home_key(
     } else {
         move_home(cursor, selection, boundaries);
     }
+
+    debug_assert_cursor_on_boundary(cursor, boundaries);
+    debug_assert_cursor_selection_coherent(cursor, selection);
 }
 
 /// Handle End key with shift modifier.
@@ -195,6 +285,9 @@ pub fn handle_end_key(
     } else {
         move_end(cursor, selection, boundaries);
     }
+
+    debug_assert_cursor_on_boundary(cursor, boundaries);
+    debug_assert_cursor_selection_coherent(cursor, selection);
 }
 
 // ============================================================================
@@ -228,6 +321,10 @@ pub fn perform_cut(
         boundaries,
         TextEditOp::Delete,
     );
+
+    debug_assert_cursor_in_bounds(cursor, document_content.len());
+    debug_assert_selection_in_bounds(selection, document_content.len());
+    debug_assert_cursor_selection_coherent(cursor, selection);
 }
 
 /// Normalize clipboard text for single-line paste.
@@ -248,6 +345,10 @@ pub fn perform_paste(
     text: &str,
 ) {
     apply_insert_op(document_content, selection, cursor, boundaries, text);
+
+    debug_assert_cursor_in_bounds(cursor, document_content.len());
+    debug_assert_selection_in_bounds(selection, document_content.len());
+    debug_assert_cursor_selection_coherent(cursor, selection);
 }
 
 // ============================================================================
@@ -264,6 +365,10 @@ pub fn perform_text_insert(
     text: &str,
 ) {
     apply_insert_op(document_content, selection, cursor, boundaries, text);
+
+    debug_assert_cursor_in_bounds(cursor, document_content.len());
+    debug_assert_selection_in_bounds(selection, document_content.len());
+    debug_assert_cursor_selection_coherent(cursor, selection);
 }
 
 /// Determine edit kind for text insertion based on selection state.
@@ -308,6 +413,10 @@ pub fn perform_backspace(
         boundaries,
         TextEditOp::Backspace,
     );
+
+    debug_assert_cursor_in_bounds(cursor, document_content.len());
+    debug_assert_selection_in_bounds(selection, document_content.len());
+    debug_assert_cursor_selection_coherent(cursor, selection);
 }
 
 /// Perform delete operation.
@@ -325,6 +434,10 @@ pub fn perform_delete(
         boundaries,
         TextEditOp::Delete,
     );
+
+    debug_assert_cursor_in_bounds(cursor, document_content.len());
+    debug_assert_selection_in_bounds(selection, document_content.len());
+    debug_assert_cursor_selection_coherent(cursor, selection);
 }
 
 // ============================================================================
@@ -350,8 +463,13 @@ pub fn handle_ime_preedit(
 }
 
 /// Perform IME commit insertion.
-/// Widget must have already computed `before` snapshot and called `undo_history.resume()`.
-/// Caller must record edit with EditKind::ImeCommit.
+///
+/// # Preconditions (hard requirements)
+/// - Widget MUST have called `undo_history.resume()` before this function
+/// - Widget MUST have computed `before` snapshot before any mutable borrow
+/// - Widget MUST record edit with EditKind::ImeCommit after this returns
+///
+/// This delegate only performs the insert - it does NOT touch undo history.
 pub fn perform_ime_commit_insert(
     document_content: &mut String,
     selection: &mut Selection,
@@ -360,6 +478,10 @@ pub fn perform_ime_commit_insert(
     commit_text: &str,
 ) {
     apply_insert_op(document_content, selection, cursor, boundaries, commit_text);
+
+    debug_assert_cursor_in_bounds(cursor, document_content.len());
+    debug_assert_selection_in_bounds(selection, document_content.len());
+    debug_assert_cursor_selection_coherent(cursor, selection);
 }
 
 /// Handle IME Cancel event.
@@ -377,4 +499,8 @@ pub fn select_all(cursor: &mut TextCursor, selection: &mut Selection, text_len: 
     selection.anchor = 0;
     selection.head = text_len;
     cursor.pos = text_len;
+
+    debug_assert_cursor_in_bounds(cursor, text_len);
+    debug_assert_selection_in_bounds(selection, text_len);
+    debug_assert_cursor_selection_coherent(cursor, selection);
 }
