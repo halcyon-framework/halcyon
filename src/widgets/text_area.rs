@@ -199,6 +199,8 @@ pub struct TextArea {
     layout_dirty: Cell<bool>,
     // K.INV1: Deferred focus visibility update (set after mutation, cleared after layout)
     needs_focus_visibility_update: Cell<bool>,
+    // K3.INV1: Auto-height vertical origin (shifts when content grows above first visible line)
+    content_origin_y: Cell<f32>,
     // Cached metrics for paint (computed in layout)
     ascent: f32,
     descent: f32,
@@ -235,6 +237,8 @@ impl TextArea {
             editing_policy: TextEditingPolicy::multi_line(),
             layout_dirty: Cell::new(true),
             needs_focus_visibility_update: Cell::new(false),
+            // K3.INV1: Initialize auto-height origin at 0
+            content_origin_y: Cell::new(0.0),
             ascent: 0.0,
             descent: 0.0,
             widget_rect: Cell::new(RectF::zero()),
@@ -281,6 +285,8 @@ impl TextArea {
         if self.state.cursor.pos > len {
             self.state.cursor.pos = len;
         }
+        // K3.INV1: Reset auto-height origin when text is replaced wholesale
+        self.content_origin_y.set(0.0);
     }
 
     // =========================================================================
@@ -474,6 +480,7 @@ impl TextArea {
     /// RFC-HAL-109 Stage G: Viewport & caret visibility invariants
     /// RFC-HAL-109 Stage G.2: Selection visibility invariants
     /// RFC-HAL-109 Stage G.3: Unified focus target (INV-G.FOCUS1)
+    /// RFC-HAL-109 Stage K.3: Auto-height vertical origin (K3.INV1)
     fn ensure_focus_visible(&self) {
         let scroll = self.state.scroll.borrow();
         let viewport_height = scroll.viewport_size.height;
@@ -481,9 +488,28 @@ impl TextArea {
         let scroll_y_before = scroll.target_offset().1;
         drop(scroll);
 
-        // INV-C.BOUND3: No scroll when content fits
+        // K3.INV1: Auto-height mode - adjust content_origin_y instead of scroll_y
         if content_height <= viewport_height {
+            let target_y = self.focus_target_content_y();
+            let target_h = self.caret_height();
+            let current_origin = self.content_origin_y.get();
+
+            // Check if focus target is above current origin
+            if target_y < current_origin {
+                self.content_origin_y.set(target_y);
+            }
+            // Check if focus target is below visible area
+            else if target_y + target_h > current_origin + viewport_height {
+                let new_origin = target_y + target_h - viewport_height;
+                self.content_origin_y.set(new_origin.max(0.0));
+            }
             return;
+        }
+
+        // K3.INV1: Reset content_origin_y when transitioning to scroll mode
+        // (content_height > viewport_height means we're now in scroll mode)
+        if self.content_origin_y.get() != 0.0 {
+            self.content_origin_y.set(0.0);
         }
 
         // INV-G.FOCUS1: Single focus target (selection.head or caret)
@@ -776,23 +802,14 @@ impl Widget for TextArea {
         let text_viewport = self.text_viewport();
         let raw_scroll_y = self.state.scroll.borrow().visual_offset().1;
 
-        // K.INV0: In auto-height mode, use 0.0 for scroll transforms
+        // K3.INV1: Unified vertical offset
+        // Auto-height mode uses content_origin_y (shifts when content grows above first visible line)
+        // Scroll mode uses scroll_y from ScrollContainer
         let scroll_y = if self.is_auto_height_mode() {
-            0.0
+            self.content_origin_y.get()
         } else {
             raw_scroll_y
         };
-
-        // K.INV0: Debug assertion for auto-height scroll
-        #[cfg(debug_assertions)]
-        {
-            if self.is_auto_height_mode() && raw_scroll_y.abs() > 0.01 {
-                eprintln!(
-                    "[TextArea Paint] K.INV0 warning: scroll_y={} in auto-height mode, using 0.0",
-                    raw_scroll_y
-                );
-            }
-        }
 
         // Begin clip
         cx.scene.begin_clip(text_viewport, None);
@@ -1713,11 +1730,11 @@ impl TextArea {
     /// K.INV1: Flush deferred focus visibility update.
     /// This simulates what layout() does after rebuilding the cache.
     /// Call this after handle_event in tests that expect scrolling to occur.
+    /// K3.INV1: Also call ensure_focus_visible unconditionally for tests that
+    /// directly manipulate cursor position (bypassing event handling).
     pub fn flush_focus_visibility_for_test(&self) {
-        if self.needs_focus_visibility_update.get() {
-            self.needs_focus_visibility_update.set(false);
-            self.ensure_focus_visible();
-        }
+        self.needs_focus_visibility_update.set(false);
+        self.ensure_focus_visible();
     }
 
     // ========================================================================
@@ -1822,5 +1839,35 @@ impl TextArea {
     /// Set widget rect for geometry tests.
     pub fn set_widget_rect_for_test(&mut self, rect: crate::core::math::RectF) {
         self.widget_rect.set(rect);
+    }
+
+    // ========================================================================
+    // Stage K.3 Test Harness: Auto-Height Origin
+    // ========================================================================
+
+    /// K3.INV1: Get content_origin_y for test assertions.
+    pub fn content_origin_y_for_test(&self) -> f32 {
+        self.content_origin_y.get()
+    }
+
+    /// K3.INV1: Set content_origin_y for test setup.
+    pub fn set_content_origin_y_for_test(&mut self, origin: f32) {
+        self.content_origin_y.set(origin);
+    }
+
+    /// K3.INV1: Compute effective vertical offset (what paint uses).
+    /// In auto-height mode: content_origin_y
+    /// In scroll mode: scroll_y (visual)
+    pub fn effective_vertical_offset_for_test(&self) -> f32 {
+        if self.is_auto_height_mode() {
+            self.content_origin_y.get()
+        } else {
+            self.state.scroll.borrow().visual_offset().1
+        }
+    }
+
+    /// K3.INV1: Check if in auto-height mode for test assertions.
+    pub fn is_auto_height_mode_for_test(&self) -> bool {
+        self.is_auto_height_mode()
     }
 }
