@@ -447,6 +447,17 @@ impl TextArea {
         }
     }
 
+    /// S1.INV5: Unified focus target X position in content coordinates.
+    fn focus_target_content_x(&self) -> f32 {
+        // Use selection.head position for X (same as caret when collapsed)
+        let byte_pos = if self.has_active_selection() {
+            self.state.selection.head
+        } else {
+            self.state.cursor.pos
+        };
+        self.x_for_byte(byte_pos)
+    }
+
     /// K.INV1: Request deferred focus visibility update.
     /// Called after mutations to schedule ensure_focus_visible() for after layout rebuild.
     fn request_focus_visibility_update(&self) {
@@ -475,20 +486,28 @@ impl TextArea {
         content_h <= viewport_h
     }
 
-    /// Ensure focus target is visible within viewport (vertical scrolling)
+    /// Ensure focus target is visible within viewport (vertical + horizontal scrolling)
     /// RFC-HAL-109 Stage C: Scroll-to-caret discipline
     /// RFC-HAL-109 Stage G: Viewport & caret visibility invariants
     /// RFC-HAL-109 Stage G.2: Selection visibility invariants
     /// RFC-HAL-109 Stage G.3: Unified focus target (INV-G.FOCUS1)
     /// RFC-HAL-109 Stage K.3: Auto-height vertical origin (K3.INV1)
+    /// S1.INV5: Horizontal scroll support
     fn ensure_focus_visible(&self) {
         let scroll = self.state.scroll.borrow();
         let viewport_height = scroll.viewport_size.height;
+        let viewport_width = scroll.viewport_size.width;
         let content_height = scroll.content_size.height;
-        let scroll_y_before = scroll.target_offset().1;
+        let content_width = scroll.content_size.width;
+        let (scroll_x_before, scroll_y_before) = scroll.target_offset();
         drop(scroll);
 
+        // ================================================================
+        // Vertical scroll handling
+        // ================================================================
+
         // K3.INV1: Auto-height mode - adjust content_origin_y instead of scroll_y
+        let mut final_scroll_y = scroll_y_before;
         if content_height <= viewport_height {
             let target_y = self.focus_target_content_y();
             let target_h = self.caret_height();
@@ -503,71 +522,88 @@ impl TextArea {
                 let new_origin = target_y + target_h - viewport_height;
                 self.content_origin_y.set(new_origin.max(0.0));
             }
-            return;
-        }
-
-        // K3.INV1: Reset content_origin_y when transitioning to scroll mode
-        // (content_height > viewport_height means we're now in scroll mode)
-        if self.content_origin_y.get() != 0.0 {
-            self.content_origin_y.set(0.0);
-        }
-
-        // INV-G.FOCUS1: Single focus target (selection.head or caret)
-        let target_y = self.focus_target_content_y();
-        let target_h = self.caret_height();
-
-        // Visibility check in S_viewport
-        let target_viewport_top = target_y - scroll_y_before;
-        let target_viewport_bottom = target_viewport_top + target_h;
-
-        // Already visible — do nothing (INV-G.SEL3 / INV-G.VIS2)
-        if target_viewport_top >= 0.0 && target_viewport_bottom <= viewport_height {
-            return;
-        }
-
-        // Compute new scroll position
-        let new_scroll_y = if target_viewport_top < 0.0 {
-            // Target above viewport — scroll up
-            target_y
         } else {
-            // Target below viewport — scroll down
-            target_y + target_h - viewport_height
-        };
+            // K3.INV1: Reset content_origin_y when transitioning to scroll mode
+            if self.content_origin_y.get() != 0.0 {
+                self.content_origin_y.set(0.0);
+            }
 
-        // INV-C.BOUND4 / INV-G.VIS4: Clamp to valid range
-        let max_scroll = (content_height - viewport_height).max(0.0);
-        let clamped_scroll_y = new_scroll_y.clamp(0.0, max_scroll);
+            // INV-G.FOCUS1: Single focus target (selection.head or caret)
+            let target_y = self.focus_target_content_y();
+            let target_h = self.caret_height();
 
-        // Mutate scroll_y (target offset only)
-        self.state
-            .scroll
-            .borrow_mut()
-            .set_target_offset((0.0, clamped_scroll_y));
+            // Visibility check in S_viewport
+            let target_viewport_top = target_y - scroll_y_before;
+            let target_viewport_bottom = target_viewport_top + target_h;
 
-        // Debug assertions for Stage G invariants
-        #[cfg(debug_assertions)]
+            // Compute new scroll position if not visible
+            if !(target_viewport_top >= 0.0 && target_viewport_bottom <= viewport_height) {
+                let new_scroll_y = if target_viewport_top < 0.0 {
+                    target_y
+                } else {
+                    target_y + target_h - viewport_height
+                };
+                let max_scroll_y = (content_height - viewport_height).max(0.0);
+                final_scroll_y = new_scroll_y.clamp(0.0, max_scroll_y);
+            }
+
+            // Debug assertions for Stage G invariants
+            #[cfg(debug_assertions)]
+            {
+                let target_viewport_top_after = target_y - final_scroll_y;
+                let target_viewport_bottom_after = target_viewport_top_after + target_h;
+                let max_scroll_y = (content_height - viewport_height).max(0.0);
+                debug_assert!(
+                    target_viewport_top_after >= -0.01
+                        && target_viewport_bottom_after <= viewport_height + 0.01,
+                    "INV-G.VIS1/SEL1 violated: focus target not visible (top={}, bottom={}, vh={})",
+                    target_viewport_top_after,
+                    target_viewport_bottom_after,
+                    viewport_height
+                );
+                debug_assert!(
+                    final_scroll_y >= -0.01 && final_scroll_y <= max_scroll_y + 0.01,
+                    "INV-G.VIS4 violated: scroll_y={} outside [0, {}]",
+                    final_scroll_y,
+                    max_scroll_y
+                );
+            }
+        }
+
+        // ================================================================
+        // S1.INV5: Horizontal scroll handling
+        // ================================================================
+
+        let mut final_scroll_x = scroll_x_before;
+        if content_width > viewport_width {
+            let target_x = self.focus_target_content_x();
+            let target_w = 2.0; // Caret thickness for visibility check
+
+            // Visibility bounds with margin
+            let visible_left = scroll_x_before + Self::CARET_MARGIN;
+            let visible_right = scroll_x_before + viewport_width - Self::CARET_MARGIN - target_w;
+
+            // Compute new scroll position if not visible
+            if !(target_x >= visible_left && target_x <= visible_right) {
+                let new_scroll_x = if target_x < visible_left {
+                    (target_x - Self::CARET_MARGIN).max(0.0)
+                } else {
+                    target_x + target_w + Self::CARET_MARGIN - viewport_width
+                };
+                let max_scroll_x =
+                    (content_width - viewport_width + Self::CARET_MARGIN * 2.0).max(0.0);
+                final_scroll_x = new_scroll_x.clamp(0.0, max_scroll_x);
+            }
+        }
+
+        // Apply scroll changes if any
+        if (final_scroll_x - scroll_x_before).abs() > 0.01
+            || (final_scroll_y - scroll_y_before).abs() > 0.01
         {
-            let scroll_y_after = clamped_scroll_y;
-
-            // INV-G.VIS1 / INV-G.SEL1: Focus target must now be visible
-            let target_viewport_top_after = target_y - scroll_y_after;
-            let target_viewport_bottom_after = target_viewport_top_after + target_h;
-            debug_assert!(
-                target_viewport_top_after >= -0.01
-                    && target_viewport_bottom_after <= viewport_height + 0.01,
-                "INV-G.VIS1/SEL1 violated: focus target not visible (top={}, bottom={}, vh={})",
-                target_viewport_top_after,
-                target_viewport_bottom_after,
-                viewport_height
-            );
-
-            // INV-G.VIS4: No overscroll
-            debug_assert!(
-                scroll_y_after >= -0.01 && scroll_y_after <= max_scroll + 0.01,
-                "INV-G.VIS4 violated: scroll_y={} outside [0, {}]",
-                scroll_y_after,
-                max_scroll
-            );
+            self.state
+                .scroll
+                .borrow_mut()
+                .set_target_offset((final_scroll_x, final_scroll_y));
         }
     }
 
@@ -749,9 +785,11 @@ impl Widget for TextArea {
         };
 
         // Update scroll container sizes
+        // S1.INV5: Use actual content width for horizontal scroll support
         {
             let mut scroll = self.state.scroll.borrow_mut();
-            scroll.set_content_size(Size::new(text_width, cache.content_height()));
+            let content_width = cache.content_width();
+            scroll.set_content_size(Size::new(content_width, cache.content_height()));
             scroll.set_viewport_size(Size::new(text_width, height - Self::PADDING * 2.0));
             scroll.clamp_target();
         }
@@ -800,7 +838,7 @@ impl Widget for TextArea {
 
         let font_size = t.typography.font_size;
         let text_viewport = self.text_viewport();
-        let raw_scroll_y = self.state.scroll.borrow().visual_offset().1;
+        let (raw_scroll_x, raw_scroll_y) = self.state.scroll.borrow().visual_offset();
 
         // K3.INV1: Unified vertical offset
         // Auto-height mode uses content_origin_y (shifts when content grows above first visible line)
@@ -811,12 +849,16 @@ impl Widget for TextArea {
             raw_scroll_y
         };
 
+        // S1.INV5: Horizontal scroll offset
+        let scroll_x = raw_scroll_x;
+
         // Begin clip
         cx.scene.begin_clip(text_viewport, None);
 
         // Draw selection (before text, z-order 2)
+        // S1.INV5: Pass scroll_x for horizontal scroll support
         if self.focused && self.state.selection.anchor != self.state.selection.head {
-            self.paint_selection(cx, text_viewport, scroll_y);
+            self.paint_selection(cx, text_viewport, scroll_x, scroll_y);
         }
 
         // Auto-height mode: no vertical clipping, no scrolling
@@ -834,6 +876,7 @@ impl Widget for TextArea {
                 let baseline_y = text_viewport.y + line_top;
 
                 // Draw each run in this line
+                // S1.INV5: Apply horizontal scroll offset
                 let mut run_x = 0.0_f32;
                 for run in &line.runs {
                     // Shape the run text
@@ -842,7 +885,7 @@ impl Widget for TextArea {
                         let glyph_run = cx.text_engine.shape(run_text, font_size);
                         cx.text_engine.draw(
                             &glyph_run,
-                            text_viewport.x + run_x,
+                            text_viewport.x + run_x - scroll_x,
                             baseline_y,
                             run.style.color,
                             cx.scene,
@@ -856,17 +899,23 @@ impl Widget for TextArea {
         } else if let Some(ref placeholder) = self.config.placeholder {
             if !placeholder.is_empty() {
                 // Stage 3.1: Same Y formula as text - no ascent offset
+                // S1.INV5: Apply horizontal scroll offset
                 let baseline_y = text_viewport.y;
                 let run = cx.text_engine.shape(placeholder, font_size);
                 let mut color = t.colors.placeholder;
                 color.a = t.typography.placeholder_opacity;
-                cx.text_engine
-                    .draw(&run, text_viewport.x, baseline_y, color, cx.scene);
+                cx.text_engine.draw(
+                    &run,
+                    text_viewport.x - scroll_x,
+                    baseline_y,
+                    color,
+                    cx.scene,
+                );
             }
         }
 
-        // Auto-height mode: no vertical clipping, no scrolling
-        // Draw caret unconditionally if focused
+        // Draw caret if focused
+        // S1.INV5: Apply horizontal scroll offset to caret
         if self.focused && self.caret_visible.get() {
             let (_, caret_x) = self.caret_position(self.state.cursor.pos);
             let caret_y = self.caret_content_y();
@@ -875,7 +924,7 @@ impl Widget for TextArea {
 
             cx.scene.push_rect(
                 RectF::new(
-                    text_viewport.x + caret_x,
+                    text_viewport.x + caret_x - scroll_x,
                     caret_top,
                     t.typography.caret_thickness,
                     caret_h,
@@ -1576,7 +1625,14 @@ impl TextArea {
     ///
     /// K.INV4: Selection rendering consistency.
     /// K.INV0: scroll_y is already normalized by paint() - 0.0 in auto-height mode.
-    fn paint_selection(&self, cx: &mut PaintContext, text_viewport: RectF, scroll_y: f32) {
+    /// S1.INV5: scroll_x for horizontal scroll support.
+    fn paint_selection(
+        &self,
+        cx: &mut PaintContext,
+        text_viewport: RectF,
+        scroll_x: f32,
+        scroll_y: f32,
+    ) {
         // K.INV4: Use fresh layout_cache (already enforced by line_for_byte/x_for_byte guards)
         let sel_start = self.state.selection.anchor.min(self.state.selection.head);
         let sel_end = self.state.selection.anchor.max(self.state.selection.head);
@@ -1608,24 +1664,60 @@ impl TextArea {
             }
 
             // Compute X range for this line's selection
+            // S1.INV2: Empty lines must have minimum selection width for visibility
+            let line_width = self.line_end_x(line_idx);
+            let is_empty_line = line_width < 0.01;
+            const EMPTY_LINE_SELECTION_WIDTH: f32 = 4.0;
+
             let (rect_left, rect_right) = if line_idx == start_line && line_idx == end_line {
                 // Single line selection
-                (self.x_for_byte(sel_start), self.x_for_byte(sel_end))
+                let start_x = self.x_for_byte(sel_start);
+                let end_x = self.x_for_byte(sel_end);
+                // S1.INV2: Even single-line empty selection needs minimum width
+                if is_empty_line && (end_x - start_x).abs() < 0.01 {
+                    (start_x, start_x + EMPTY_LINE_SELECTION_WIDTH)
+                } else {
+                    (start_x, end_x)
+                }
             } else if line_idx == start_line {
                 // First line: from sel_start to end of line
-                (self.x_for_byte(sel_start), self.line_end_x(line_idx))
+                let start_x = self.x_for_byte(sel_start);
+                // S1.INV2: Empty first line needs minimum width
+                if is_empty_line {
+                    (start_x, start_x + EMPTY_LINE_SELECTION_WIDTH)
+                } else {
+                    (start_x, line_width)
+                }
             } else if line_idx == end_line {
                 // Last line: from start of line to sel_end
-                (0.0, self.x_for_byte(sel_end))
+                let end_x = self.x_for_byte(sel_end);
+                // S1.INV2: Empty last line needs minimum width
+                if is_empty_line && end_x < 0.01 {
+                    (0.0, EMPTY_LINE_SELECTION_WIDTH)
+                } else {
+                    (0.0, end_x)
+                }
             } else {
                 // Middle line: full line
-                (0.0, self.line_end_x(line_idx))
+                // S1.INV2: Empty middle lines must show selection indicator
+                if is_empty_line {
+                    (0.0, EMPTY_LINE_SELECTION_WIDTH)
+                } else {
+                    (0.0, line_width)
+                }
             };
 
             let width = (rect_right - rect_left).max(0.0);
-            if width > 0.0 {
+            // S1.INV2: Always draw selection rect (minimum width guaranteed above)
+            // S1.INV5: Apply horizontal scroll offset
+            if width > 0.01 {
                 cx.scene.push_rect(
-                    RectF::new(text_viewport.x + rect_left, rect_top, width, line.height),
+                    RectF::new(
+                        text_viewport.x + rect_left - scroll_x,
+                        rect_top,
+                        width,
+                        line.height,
+                    ),
                     cx.theme.colors.selection,
                     2,
                 );
@@ -1793,18 +1885,43 @@ impl TextArea {
             let line_y = self.state.layout_cache.line_y(line_idx);
             let rect_top = text_viewport.y + line_y - scroll_y_visual;
 
+            // S1.INV2: Empty lines must have minimum selection width for visibility
+            let line_width = self.line_end_x(line_idx);
+            let is_empty_line = line_width < 0.01;
+            const EMPTY_LINE_SELECTION_WIDTH: f32 = 4.0;
+
             let (rect_left, rect_right) = if line_idx == start_line && line_idx == end_line {
-                (self.x_for_byte(sel_start), self.x_for_byte(sel_end))
+                let start_x = self.x_for_byte(sel_start);
+                let end_x = self.x_for_byte(sel_end);
+                if is_empty_line && (end_x - start_x).abs() < 0.01 {
+                    (start_x, start_x + EMPTY_LINE_SELECTION_WIDTH)
+                } else {
+                    (start_x, end_x)
+                }
             } else if line_idx == start_line {
-                (self.x_for_byte(sel_start), self.line_end_x(line_idx))
+                let start_x = self.x_for_byte(sel_start);
+                if is_empty_line {
+                    (start_x, start_x + EMPTY_LINE_SELECTION_WIDTH)
+                } else {
+                    (start_x, line_width)
+                }
             } else if line_idx == end_line {
-                (0.0, self.x_for_byte(sel_end))
+                let end_x = self.x_for_byte(sel_end);
+                if is_empty_line && end_x < 0.01 {
+                    (0.0, EMPTY_LINE_SELECTION_WIDTH)
+                } else {
+                    (0.0, end_x)
+                }
             } else {
-                (0.0, self.line_end_x(line_idx))
+                if is_empty_line {
+                    (0.0, EMPTY_LINE_SELECTION_WIDTH)
+                } else {
+                    (0.0, line_width)
+                }
             };
 
             let width = (rect_right - rect_left).max(0.0);
-            if width > 0.0 {
+            if width > 0.01 {
                 rects.push(crate::core::math::RectF::new(
                     text_viewport.x + rect_left,
                     rect_top,

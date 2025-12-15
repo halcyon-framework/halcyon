@@ -34,6 +34,8 @@ pub struct TextLayoutCache {
     color: Color,
     /// Total content height
     content_height: f32,
+    /// S1.INV5: Max line width for horizontal scroll
+    content_width: f32,
     /// Line height for cursor positioning
     line_height: f32,
     /// K.INV1: Document length when cache was built (for stale detection)
@@ -51,6 +53,7 @@ impl TextLayoutCache {
             font_size,
             color,
             content_height: 0.0,
+            content_width: 0.0,
             line_height: font_size * 1.2, // Default line height
             cached_doc_len: 0,
         }
@@ -118,6 +121,13 @@ impl TextLayoutCache {
         // Compute total height
         self.content_height = self.lines.iter().map(|l| l.height).sum();
 
+        // S1.INV5: Compute max line width for horizontal scroll
+        self.content_width = self
+            .lines
+            .iter()
+            .map(|l| l.width)
+            .fold(0.0_f32, |a, b| a.max(b));
+
         // Update cache keys
         self.cached_version = document_version;
         self.cached_width = layout_width;
@@ -137,6 +147,11 @@ impl TextLayoutCache {
     /// Get total content height.
     pub fn content_height(&self) -> f32 {
         self.content_height
+    }
+
+    /// S1.INV5: Get max line width for horizontal scroll.
+    pub fn content_width(&self) -> f32 {
+        self.content_width
     }
 
     /// Get line height for cursor calculations.
