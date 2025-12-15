@@ -328,7 +328,7 @@ fn tc7_cursor_invariant() {
 
     let cursor_after_move = textarea.cursor_byte_pos_for_test();
 
-    // Call ensure_caret_visible again (simulated by another move that doesn't change cursor)
+    // Call ensure_focus_visible again (simulated by another move that doesn't change cursor)
     // Actually, just verify cursor wasn't corrupted by scroll adjustment
     // The cursor should be at line 7, byte position 7*7=49
     assert!(

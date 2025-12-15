@@ -1,5 +1,30 @@
 // RFC-HAL-101: TextField Widget
 // RFC-HAL-105: Stage 1 — State Unification (Cleanup)
+//
+// ============================================================================
+// HORIZONTAL FOCUS VISIBILITY INVARIANTS (RFC-HAL-109 Stage H.1)
+// ============================================================================
+//
+// INV-H.VIS1 — Focus X visibility:
+//   After any cursor/selection change, focus target must be fully visible:
+//   focus_x ∈ [scroll_x + margin, scroll_x + viewport_width - margin - target_w]
+//
+// INV-H.VIS2 — Idempotence:
+//   Calling ensure repeatedly with unchanged focus target must not change scroll_x.
+//
+// INV-H.VIS3 — Monotonicity:
+//   Focus moves right → scroll_x may only increase or stay.
+//   Focus moves left → scroll_x may only decrease or stay.
+//
+// INV-H.VIS4 — No overscroll:
+//   scroll_x ∈ [0, max(0, content_width - viewport_width)]
+//
+// INV-H.FOCUS1 — Single focus target:
+//   selection active → selection.head
+//   else → caret (cursor.pos)
+//   All logic uses focus_target_content_x() exclusively.
+//
+// ============================================================================
 
 use crate::core::editing::{Selection, TextCursor, WordBoundary, find_word_at, hit_test_x_y};
 use crate::core::editing_history::{EditKind, EditSnapshot, UndoHistory};
@@ -355,34 +380,102 @@ impl TextField {
         boundaries.last().map(|b| b.x_logical).unwrap_or(0.0)
     }
 
-    /// Ensure caret is visible within text viewport.
+    // =========================================================================
+    // Focus target helpers (RFC-HAL-109 Stage H.1)
+    // =========================================================================
+
+    /// Caret X position in content coordinates (INV-H.FOCUS1).
+    fn caret_content_x(&self) -> f32 {
+        self.caret_x_from_boundaries(self.state.cursor.pos)
+    }
+
+    /// Selection head X position in content coordinates (INV-H.FOCUS1).
+    fn selection_head_content_x(&self) -> f32 {
+        self.caret_x_from_boundaries(self.state.selection.head)
+    }
+
+    /// Determine if selection is active (anchor != head).
+    fn has_active_selection(&self) -> bool {
+        self.state.selection.anchor != self.state.selection.head
+    }
+
+    /// Unified focus target X position in content coordinates.
+    /// INV-H.FOCUS1: Single source of horizontal focus tracking.
+    fn focus_target_content_x(&self) -> f32 {
+        if self.has_active_selection() {
+            self.selection_head_content_x()
+        } else {
+            self.caret_content_x()
+        }
+    }
+
+    // =========================================================================
+    // Horizontal scroll visibility (RFC-HAL-109 Stage H.1)
+    // =========================================================================
+
+    /// Ensure focus target is visible within text viewport.
     /// RFC-HAL-107: Uses boundary lookup instead of prefix-shaping.
-    fn ensure_caret_visible(&self, caret_idx: usize, text_viewport: RectF) {
-        let text_start_x = text_viewport.x;
-        let caret_x_raw = text_start_x + self.caret_x_from_boundaries(caret_idx);
-        let full_width = self.text_width_from_boundaries();
+    /// RFC-HAL-109 Stage H.1: Uses unified focus target (INV-H.FOCUS1).
+    fn ensure_focus_visible(&self, text_viewport: RectF) {
+        let viewport_width = text_viewport.width;
+        let content_width = self.text_width_from_boundaries();
+        let scroll_x_before = self.state.scroll_x.get();
 
-        let vis_min = text_viewport.x + Self::CARET_MARGIN;
-        let vis_max = text_viewport.x + text_viewport.width - Self::CARET_MARGIN;
-
-        let offset = self.state.scroll_x.get();
-        let caret_x_scrolled = caret_x_raw - offset;
-
-        let mut new_offset = offset;
-        if caret_x_scrolled < vis_min {
-            let delta = vis_min - caret_x_scrolled;
-            new_offset = (offset - delta).max(0.0);
-        } else if caret_x_scrolled > vis_max {
-            let delta = caret_x_scrolled - vis_max;
-            new_offset = offset + delta;
+        // INV-H.VIS4: No scroll when content fits viewport
+        if content_width <= viewport_width {
+            self.state.scroll_x.set(0.0);
+            return;
         }
 
-        let max_offset = (full_width - text_viewport.width + Self::CARET_MARGIN * 2.0).max(0.0);
-        if new_offset > max_offset {
-            new_offset = max_offset;
+        // INV-H.FOCUS1: Single focus target (selection.head or caret)
+        let target_x = self.focus_target_content_x();
+        let target_w = 2.0; // Caret thickness for visibility check
+
+        // Visibility bounds with margin
+        let visible_left = scroll_x_before + Self::CARET_MARGIN;
+        let visible_right = scroll_x_before + viewport_width - Self::CARET_MARGIN - target_w;
+
+        // INV-H.VIS2: Target fully visible → return (idempotence)
+        if target_x >= visible_left && target_x <= visible_right {
+            return;
         }
 
-        self.state.scroll_x.set(new_offset);
+        // Compute new scroll position
+        let new_scroll_x = if target_x < visible_left {
+            // Target left of viewport → align left edge
+            (target_x - Self::CARET_MARGIN).max(0.0)
+        } else {
+            // Target right of viewport → align right edge
+            target_x + target_w + Self::CARET_MARGIN - viewport_width
+        };
+
+        // INV-H.VIS4: Clamp to valid range (no overscroll)
+        let max_scroll = (content_width - viewport_width + Self::CARET_MARGIN * 2.0).max(0.0);
+        let clamped_scroll_x = new_scroll_x.clamp(0.0, max_scroll);
+
+        self.state.scroll_x.set(clamped_scroll_x);
+
+        // Debug assertions for post-conditions
+        #[cfg(debug_assertions)]
+        {
+            let final_scroll = self.state.scroll_x.get();
+            // INV-H.VIS4: No overscroll
+            debug_assert!(
+                final_scroll >= 0.0 && final_scroll <= max_scroll + 0.001,
+                "INV-H.VIS4 violated: scroll_x {} not in [0, {}]",
+                final_scroll,
+                max_scroll
+            );
+            // INV-H.VIS1: Target should be visible (with epsilon tolerance)
+            let target_viewport_x = target_x - final_scroll;
+            debug_assert!(
+                target_viewport_x >= Self::CARET_MARGIN - 0.001
+                    && target_viewport_x + target_w <= viewport_width - Self::CARET_MARGIN + 0.001,
+                "INV-H.VIS1 violated: target at {} not visible in viewport width {}",
+                target_viewport_x,
+                viewport_width
+            );
+        }
     }
 
     /// Compute caret X position with scroll offset applied
@@ -548,11 +641,11 @@ impl Widget for TextField {
         let text_viewport = self.text_viewport(rect, padding_x, padding_y);
         let baseline_y = text_viewport.y + baseline_offset;
 
-        // Get current caret position
+        // Get current caret position (for rendering)
         let caret_idx = self.state.cursor.pos;
 
-        // RFC-HAL-107: Ensure caret is visible (uses boundaries, not shaping)
-        self.ensure_caret_visible(caret_idx, text_viewport);
+        // RFC-HAL-109 Stage H.1: Ensure focus target visible (uses INV-H.FOCUS1)
+        self.ensure_focus_visible(text_viewport);
 
         // Text X with scroll offset applied
         let text_x = text_viewport.x - self.state.scroll_x.get();
@@ -1093,5 +1186,65 @@ impl Widget for TextField {
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {
         tracing::info!("TextField: on_hover_leave");
         self.hover = false;
+    }
+}
+
+// ============================================================================
+// Test Harness (RFC-HAL-109 Stage H.1)
+// ============================================================================
+
+use crate::core::editing::ClusterBoundary;
+
+#[cfg(any(test, feature = "test-harness"))]
+impl TextField {
+    /// Set focused state directly for testing.
+    pub fn set_focused_for_test(&mut self, focused: bool) {
+        self.focused = focused;
+    }
+
+    /// Replace config for testing policy behavior.
+    pub fn set_config_for_test(&mut self, config: TextFieldConfig) {
+        self.config = config;
+    }
+
+    /// Inject pre-built cluster boundaries for testing.
+    pub fn set_boundaries_for_test(&mut self, boundaries: Vec<ClusterBoundary>) {
+        self.state.layout_cache.set_boundaries_for_test(boundaries);
+    }
+
+    /// Get current scroll_x for test assertions.
+    pub fn scroll_x_for_test(&self) -> f32 {
+        self.state.scroll_x.get()
+    }
+
+    /// Set scroll_x directly for testing.
+    pub fn set_scroll_x_for_test(&mut self, scroll_x: f32) {
+        self.state.scroll_x.set(scroll_x);
+    }
+
+    /// Set cursor position for testing.
+    pub fn set_cursor_pos_for_test(&mut self, pos: usize) {
+        self.state.cursor.pos = pos;
+        self.state.selection.anchor = pos;
+        self.state.selection.head = pos;
+    }
+
+    /// Set selection for testing.
+    pub fn set_selection_for_test(&mut self, anchor: usize, head: usize) {
+        self.state.selection.anchor = anchor;
+        self.state.selection.head = head;
+        self.state.cursor.pos = head;
+    }
+
+    /// Create text viewport for testing with given width.
+    pub fn text_viewport_for_test(&self, viewport_width: f32) -> RectF {
+        // Match layout padding (8.0, 4.0)
+        RectF::new(8.0, 4.0, viewport_width, 20.0)
+    }
+
+    /// Call ensure_focus_visible with test viewport.
+    pub fn ensure_visible_for_test(&self, viewport_width: f32) {
+        let viewport = self.text_viewport_for_test(viewport_width);
+        self.ensure_focus_visible(viewport);
     }
 }

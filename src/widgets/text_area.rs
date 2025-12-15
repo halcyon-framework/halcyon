@@ -18,7 +18,7 @@
 //   caret_y ∈ [scroll_y, scroll_y + viewport_height - caret_height]
 //
 // INV-G.VIS2 — Scroll idempotence:
-//   Repeated ensure_caret_visible() calls with unchanged caret position
+//   Repeated ensure_focus_visible() calls with unchanged focus target
 //   must not change scroll_y (stable equilibrium).
 //
 // INV-G.VIS3 — Scroll monotonicity:
@@ -370,7 +370,7 @@ impl TextArea {
 
     /// Compute caret Y position in content coordinates (S_content).
     /// This is the single source of truth for caret vertical position.
-    /// Used by: ensure_caret_visible, paint, debug assertions.
+    /// Used by: ensure_focus_visible, paint, debug assertions.
     fn caret_content_y(&self) -> f32 {
         let (caret_line, _) = self.caret_position(self.state.cursor.pos);
         self.state.layout_cache.line_y(caret_line)
@@ -408,7 +408,7 @@ impl TextArea {
     /// RFC-HAL-109 Stage G: Viewport & caret visibility invariants
     /// RFC-HAL-109 Stage G.2: Selection visibility invariants
     /// RFC-HAL-109 Stage G.3: Unified focus target (INV-G.FOCUS1)
-    fn ensure_caret_visible(&self) {
+    fn ensure_focus_visible(&self) {
         let scroll = self.state.scroll.borrow();
         let viewport_height = scroll.viewport_size.height;
         let content_height = scroll.content_size.height;
@@ -1148,7 +1148,7 @@ impl Widget for TextArea {
 
                 if cursor_moved {
                     self.reset_caret_blink(cx);
-                    self.ensure_caret_visible();
+                    self.ensure_focus_visible();
                 }
                 cursor_moved
             }
@@ -1175,7 +1175,7 @@ impl Widget for TextArea {
                     && (text_event.text == "z" || text_event.text == "Z")
                 {
                     self.perform_undo(cx);
-                    self.ensure_caret_visible();
+                    self.ensure_focus_visible();
                     return true;
                 }
 
@@ -1187,7 +1187,7 @@ impl Widget for TextArea {
                         && (text_event.text == "z" || text_event.text == "Z")
                     {
                         self.perform_redo(cx);
-                        self.ensure_caret_visible();
+                        self.ensure_focus_visible();
                         return true;
                     }
                 }
@@ -1197,7 +1197,7 @@ impl Widget for TextArea {
                         && (text_event.text == "y" || text_event.text == "Y")
                     {
                         self.perform_redo(cx);
-                        self.ensure_caret_visible();
+                        self.ensure_focus_visible();
                         return true;
                     }
                     if text_event.modifiers.ctrl
@@ -1205,7 +1205,7 @@ impl Widget for TextArea {
                         && (text_event.text == "z" || text_event.text == "Z")
                     {
                         self.perform_redo(cx);
-                        self.ensure_caret_visible();
+                        self.ensure_focus_visible();
                         return true;
                     }
                 }
@@ -1242,7 +1242,7 @@ impl Widget for TextArea {
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
                         cx.invalidate_layout();
-                        self.ensure_caret_visible();
+                        self.ensure_focus_visible();
                         self.reset_caret_blink(cx);
                     }
                     return true;
@@ -1273,7 +1273,7 @@ impl Widget for TextArea {
                             self.state.document.mark_modified();
                             self.layout_dirty.set(true);
                             cx.invalidate_layout();
-                            self.ensure_caret_visible();
+                            self.ensure_focus_visible();
                             self.reset_caret_blink(cx);
                         }
                     }
@@ -1301,7 +1301,7 @@ impl Widget for TextArea {
                 self.state.document.mark_modified();
                 self.layout_dirty.set(true);
                 cx.invalidate_layout();
-                self.ensure_caret_visible();
+                self.ensure_focus_visible();
                 self.reset_caret_blink(cx);
                 true
             }
@@ -1344,7 +1344,7 @@ impl Widget for TextArea {
                     self.state.document.mark_modified();
                     self.layout_dirty.set(true);
                     cx.invalidate_layout();
-                    self.ensure_caret_visible();
+                    self.ensure_focus_visible();
                     self.reset_caret_blink(cx);
                     true
                 }
