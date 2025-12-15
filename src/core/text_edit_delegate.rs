@@ -349,25 +349,17 @@ pub fn handle_ime_preedit(
     }
 }
 
-/// Handle IME Commit event.
-/// Returns the before snapshot for edit recording.
+/// Perform IME commit insertion.
+/// Widget must have already computed `before` snapshot and called `undo_history.resume()`.
 /// Caller must record edit with EditKind::ImeCommit.
-pub fn handle_ime_commit(
-    ime_snapshot: &mut Option<EditSnapshot>,
-    undo_history: &mut UndoHistory,
+pub fn perform_ime_commit_insert(
     document_content: &mut String,
     selection: &mut Selection,
     cursor: &mut TextCursor,
     boundaries: &[ClusterBoundary],
-    current_text: &str,
     commit_text: &str,
-) -> EditSnapshot {
-    undo_history.resume();
-    let before = ime_snapshot
-        .take()
-        .unwrap_or_else(|| EditSnapshot::capture(current_text, cursor, selection));
+) {
     apply_insert_op(document_content, selection, cursor, boundaries, commit_text);
-    before
 }
 
 /// Handle IME Cancel event.

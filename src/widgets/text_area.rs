@@ -1209,16 +1209,24 @@ impl Widget for TextArea {
                     true
                 }
                 ImeEvent::Commit { text } => {
+                    self.state.undo_history.resume();
+                    let before = self
+                        .state
+                        .ime_pre_composition_snapshot
+                        .take()
+                        .unwrap_or_else(|| {
+                            delegate::capture_snapshot(
+                                self.state.document.text(),
+                                &self.state.cursor,
+                                &self.state.selection,
+                            )
+                        });
                     let boundaries = self.state.layout_cache.boundaries();
-                    let current_text = self.state.document.text().to_string();
-                    let before = delegate::handle_ime_commit(
-                        &mut self.state.ime_pre_composition_snapshot,
-                        &mut self.state.undo_history,
+                    delegate::perform_ime_commit_insert(
                         self.state.document.content_mut(),
                         &mut self.state.selection,
                         &mut self.state.cursor,
                         boundaries,
-                        &current_text,
                         text,
                     );
                     let timestamp = cx.frame_time_ms();
