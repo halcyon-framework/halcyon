@@ -23,6 +23,7 @@ pub mod text_document;
 pub mod text_edit;
 pub mod text_field;
 pub mod text_layout_cache;
+pub mod text_widget_test_harness;
 
 // RFC-HAL-020 Stage 6: Action Palette Widget
 pub use action_palette::ActionPalette;

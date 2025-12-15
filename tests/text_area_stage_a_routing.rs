@@ -10,6 +10,7 @@ use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor};
 use halcyon::core::event::{Event, EventPhase, KeyCode, KeyEvent, Modifiers, TextInputEvent};
 use halcyon::core::widget::{EventContext, Widget};
 use halcyon::widgets::text_area::{TextArea, TextAreaConfig};
+use halcyon::widgets::text_widget_test_harness::TextWidgetTestHarness;
 
 // ============================================================================
 // Test Helpers

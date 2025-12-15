@@ -14,6 +14,7 @@ use halcyon::core::event::{
 use halcyon::core::math::RectF;
 use halcyon::core::widget::{EventContext, Widget};
 use halcyon::widgets::text_area::{TextArea, TextAreaConfig};
+use halcyon::widgets::text_widget_test_harness::TextWidgetTestHarness;
 
 // ============================================================================
 // Test Helpers

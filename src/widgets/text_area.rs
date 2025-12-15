@@ -1458,56 +1458,60 @@ impl TextArea {
 }
 
 // ============================================================================
-// Test Harness Primitives (RFC-HAL-109 Stage A)
+// Test Harness (RFC-HAL-109 Stage J: Consolidated)
 // ============================================================================
 
 #[cfg(any(test, feature = "test-harness"))]
-use crate::core::editing::ClusterBoundary;
+use crate::widgets::text_widget_test_harness::{TextWidgetTestHarness, TextWidgetTestHarnessRead};
 
 #[cfg(any(test, feature = "test-harness"))]
-impl TextArea {
-    /// Set focused state directly for testing.
-    /// Does NOT call focus handlers or trigger side effects.
-    pub fn set_focused_for_test(&mut self, focused: bool) {
-        self.focused = focused;
+impl TextWidgetTestHarness for TextArea {
+    fn focused_mut(&mut self) -> &mut bool {
+        &mut self.focused
     }
 
+    fn cursor_mut(&mut self) -> &mut TextCursor {
+        &mut self.state.cursor
+    }
+
+    fn selection_mut(&mut self) -> &mut Selection {
+        &mut self.state.selection
+    }
+
+    fn layout_cache_mut(&mut self) -> &mut TextLayoutCache {
+        &mut self.state.layout_cache
+    }
+}
+
+#[cfg(any(test, feature = "test-harness"))]
+impl TextWidgetTestHarnessRead for TextArea {
+    fn cursor_ref(&self) -> &TextCursor {
+        &self.state.cursor
+    }
+
+    fn selection_ref(&self) -> &Selection {
+        &self.state.selection
+    }
+}
+
+/// TextArea-specific test helpers (not shared with TextField).
+#[cfg(any(test, feature = "test-harness"))]
+impl TextArea {
     /// Replace config for testing policy behavior.
     /// No validation, no derived state recomputation.
     pub fn set_config_for_test(&mut self, config: TextAreaConfig) {
         self.config = config;
     }
 
-    /// Inject pre-built cluster boundaries for testing.
-    /// Bypasses layout() entirely - writes directly to layout_cache.
-    pub fn set_boundaries_for_test(&mut self, boundaries: Vec<ClusterBoundary>) {
-        self.state.layout_cache.set_boundaries_for_test(boundaries);
-    }
-
-    /// Get cursor byte position for test assertions.
-    /// Pure read-only access, no side effects (INV-H3).
+    /// Get cursor byte position for test assertions (legacy alias).
     pub fn cursor_byte_pos_for_test(&self) -> usize {
         self.state.cursor.pos
     }
 
-    /// Get selection range for test assertions.
-    /// Returns (anchor, head) — anchor is where selection started, head is where cursor is.
-    /// Pure read-only access, no side effects (INV-H3).
+    /// Get selection range for test assertions (legacy alias).
+    /// Returns (anchor, head).
     pub fn selection_range_for_test(&self) -> (usize, usize) {
         (self.state.selection.anchor, self.state.selection.head)
-    }
-
-    /// Set cursor position directly for testing.
-    pub fn set_cursor_for_test(&mut self, pos: usize) {
-        self.state.cursor.pos = pos;
-    }
-
-    /// Set selection range directly for testing.
-    /// Sets anchor and head, and moves cursor to head.
-    pub fn set_selection_for_test(&mut self, anchor: usize, head: usize) {
-        self.state.selection.anchor = anchor;
-        self.state.selection.head = head;
-        self.state.cursor.pos = head;
     }
 
     // ========================================================================

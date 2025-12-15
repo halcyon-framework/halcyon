@@ -9,6 +9,7 @@
 
 use halcyon::core::editing::ClusterBoundary;
 use halcyon::widgets::text_field::{TextField, TextFieldConfig};
+use halcyon::widgets::text_widget_test_harness::TextWidgetTestHarness;
 
 // ============================================================================
 // Test Helpers

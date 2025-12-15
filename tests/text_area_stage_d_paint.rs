@@ -11,6 +11,7 @@
 use halcyon::core::editing::ClusterBoundary;
 use halcyon::core::math::RectF;
 use halcyon::widgets::text_area::{TextArea, TextAreaConfig};
+use halcyon::widgets::text_widget_test_harness::TextWidgetTestHarness;
 
 // ============================================================================
 // Test Helpers

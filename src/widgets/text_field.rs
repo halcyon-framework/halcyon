@@ -1190,26 +1190,48 @@ impl Widget for TextField {
 }
 
 // ============================================================================
-// Test Harness (RFC-HAL-109 Stage H.1)
+// Test Harness (RFC-HAL-109 Stage J: Consolidated)
 // ============================================================================
 
-use crate::core::editing::ClusterBoundary;
+#[cfg(any(test, feature = "test-harness"))]
+use crate::widgets::text_widget_test_harness::{TextWidgetTestHarness, TextWidgetTestHarnessRead};
 
 #[cfg(any(test, feature = "test-harness"))]
-impl TextField {
-    /// Set focused state directly for testing.
-    pub fn set_focused_for_test(&mut self, focused: bool) {
-        self.focused = focused;
+impl TextWidgetTestHarness for TextField {
+    fn focused_mut(&mut self) -> &mut bool {
+        &mut self.focused
     }
 
+    fn cursor_mut(&mut self) -> &mut TextCursor {
+        &mut self.state.cursor
+    }
+
+    fn selection_mut(&mut self) -> &mut Selection {
+        &mut self.state.selection
+    }
+
+    fn layout_cache_mut(&mut self) -> &mut TextLayoutCache {
+        &mut self.state.layout_cache
+    }
+}
+
+#[cfg(any(test, feature = "test-harness"))]
+impl TextWidgetTestHarnessRead for TextField {
+    fn cursor_ref(&self) -> &TextCursor {
+        &self.state.cursor
+    }
+
+    fn selection_ref(&self) -> &Selection {
+        &self.state.selection
+    }
+}
+
+/// TextField-specific test helpers (not shared with TextArea).
+#[cfg(any(test, feature = "test-harness"))]
+impl TextField {
     /// Replace config for testing policy behavior.
     pub fn set_config_for_test(&mut self, config: TextFieldConfig) {
         self.config = config;
-    }
-
-    /// Inject pre-built cluster boundaries for testing.
-    pub fn set_boundaries_for_test(&mut self, boundaries: Vec<ClusterBoundary>) {
-        self.state.layout_cache.set_boundaries_for_test(boundaries);
     }
 
     /// Get current scroll_x for test assertions.
@@ -1222,18 +1244,11 @@ impl TextField {
         self.state.scroll_x.set(scroll_x);
     }
 
-    /// Set cursor position for testing.
+    /// Set cursor position for testing (also clears selection).
     pub fn set_cursor_pos_for_test(&mut self, pos: usize) {
         self.state.cursor.pos = pos;
         self.state.selection.anchor = pos;
         self.state.selection.head = pos;
-    }
-
-    /// Set selection for testing.
-    pub fn set_selection_for_test(&mut self, anchor: usize, head: usize) {
-        self.state.selection.anchor = anchor;
-        self.state.selection.head = head;
-        self.state.cursor.pos = head;
     }
 
     /// Create text viewport for testing with given width.
