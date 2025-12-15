@@ -46,6 +46,15 @@
 //   Dragging selection across viewport boundary must not cause scroll jitter.
 //
 // ============================================================================
+// UNIFIED FOCUS TARGET (RFC-HAL-109 Stage G.3)
+// ============================================================================
+//
+// INV-G.FOCUS1 — Single focus target:
+//   At any time, exactly one vertical focus target exists.
+//   It is selection.head if selection active, otherwise caret (cursor.pos).
+//   All visibility logic consults focus_target_content_y() exclusively.
+//
+// ============================================================================
 
 use crate::core::editing::{
     Selection,
@@ -384,14 +393,21 @@ impl TextArea {
         self.state.selection.anchor != self.state.selection.head
     }
 
+    /// Unified focus target Y position in content coordinates (S_content).
+    /// INV-G.FOCUS1: Single source of vertical focus tracking.
+    fn focus_target_content_y(&self) -> f32 {
+        if self.has_active_selection() {
+            self.selection_head_content_y()
+        } else {
+            self.caret_content_y()
+        }
+    }
+
     /// Ensure focus target is visible within viewport (vertical scrolling)
     /// RFC-HAL-109 Stage C: Scroll-to-caret discipline
     /// RFC-HAL-109 Stage G: Viewport & caret visibility invariants
     /// RFC-HAL-109 Stage G.2: Selection visibility invariants
-    ///
-    /// Focus target is:
-    /// - selection.head when selection is active (INV-G.SEL1)
-    /// - cursor.pos (caret) otherwise (INV-G.VIS1)
+    /// RFC-HAL-109 Stage G.3: Unified focus target (INV-G.FOCUS1)
     fn ensure_caret_visible(&self) {
         let scroll = self.state.scroll.borrow();
         let viewport_height = scroll.viewport_size.height;
@@ -404,14 +420,8 @@ impl TextArea {
             return;
         }
 
-        // Determine visibility target (INV-G.SEL1 / INV-G.SEL2)
-        // When selection active: track head (the moving edge)
-        // Otherwise: track caret
-        let target_y = if self.has_active_selection() {
-            self.selection_head_content_y()
-        } else {
-            self.caret_content_y()
-        };
+        // INV-G.FOCUS1: Single focus target (selection.head or caret)
+        let target_y = self.focus_target_content_y();
         let target_h = self.caret_height();
 
         // Visibility check in S_viewport
