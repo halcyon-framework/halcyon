@@ -498,3 +498,122 @@ fn scenario_basic_sanity() {
         panic!("{}", failure);
     }
 }
+
+// ============================================================================
+// RFC-HAL-109 Stage L.1: Empty Line Box Generation Tests
+// ============================================================================
+
+/// L1.INV1/L1.INV3: Empty document must have caret visible at position 0.
+/// Bug: Empty document might have zero line boxes, causing caret to have no anchor.
+#[test]
+fn scenario_l1_empty_document() {
+    let mut runner = ScenarioRunner::new();
+
+    let result = runner.run(&[
+        setup("", 0, 100.0),
+        assert_cursor(0),
+        assert_caret_visible(),
+    ]);
+
+    if let Err(failure) = result {
+        panic!("{}", failure);
+    }
+}
+
+/// L1.INV1/L1.INV3: Leading empty lines must have caret visible on each.
+/// Bug: Empty lines might not produce line boxes, making caret invisible.
+#[test]
+fn scenario_l1_leading_empty_lines() {
+    let mut runner = ScenarioRunner::new();
+
+    // Text = "\n\nabc" (two leading empty lines)
+    // Navigate through all positions to verify caret visibility
+    let result = runner.run(&[
+        setup("\n\nabc", 0, 100.0), // Start at beginning (first empty line)
+        assert_cursor(0),
+        assert_caret_visible(),
+        key(KeyCode::Down), // Move to second empty line
+        assert_cursor(1),
+        assert_caret_visible(),
+        key(KeyCode::Down), // Move to "abc" line
+        assert_cursor(2),
+        assert_caret_visible(),
+    ]);
+
+    if let Err(failure) = result {
+        panic!("{}", failure);
+    }
+}
+
+/// L1.INV1/L1.INV3: Document with only empty lines must have caret visible on each.
+/// Bug: All-empty document might not produce any line boxes.
+#[test]
+fn scenario_l1_only_empty_lines() {
+    let mut runner = ScenarioRunner::new();
+
+    // Text = "\n\n\n" (4 logical lines: empty, empty, empty, empty)
+    let result = runner.run(&[
+        setup("\n\n\n", 0, 100.0), // Start at line 0
+        assert_cursor(0),
+        assert_caret_visible(),
+        key(KeyCode::Down), // Line 1
+        assert_cursor(1),
+        assert_caret_visible(),
+        key(KeyCode::Down), // Line 2
+        assert_cursor(2),
+        assert_caret_visible(),
+        key(KeyCode::Down), // Line 3 (final empty line after last \n)
+        assert_cursor(3),
+        assert_caret_visible(),
+        // Navigate back up
+        key(KeyCode::Up), // Line 2
+        assert_cursor(2),
+        assert_caret_visible(),
+        key(KeyCode::Up), // Line 1
+        assert_cursor(1),
+        assert_caret_visible(),
+        key(KeyCode::Up), // Line 0
+        assert_cursor(0),
+        assert_caret_visible(),
+    ]);
+
+    if let Err(failure) = result {
+        panic!("{}", failure);
+    }
+}
+
+/// L1.INV1/L1.INV3: ENTER at BOL repeatedly must keep caret visible on each empty line.
+/// This is the primary symptom bug - caret disappears after creating empty lines.
+/// Note: This is similar to scenario_enter_at_bol_repeatedly but focuses on L1 invariants.
+#[test]
+fn scenario_l1_enter_at_bol_creates_visible_empty_lines() {
+    let mut runner = ScenarioRunner::new();
+
+    // Small viewport (40px = 2 lines) to stress auto-height origin adjustment
+    let result = runner.run(&[
+        setup("abc", 0, 40.0),
+        assert_cursor(0),
+        assert_caret_visible(),
+        key(KeyCode::Enter), // Creates empty line 0, cursor at line 1 byte 1
+        assert_cursor(1),
+        assert_caret_visible(),
+        key(KeyCode::Enter), // Creates another empty line, cursor at line 2 byte 2
+        assert_cursor(2),
+        assert_caret_visible(),
+        key(KeyCode::Enter), // Creates another empty line, cursor at line 3 byte 3
+        assert_cursor(3),
+        assert_caret_visible(),
+        // Navigate UP through the empty lines - caret must remain visible
+        key(KeyCode::Up),
+        assert_caret_visible(),
+        key(KeyCode::Up),
+        assert_caret_visible(),
+        key(KeyCode::Up),
+        assert_cursor(0), // Back at the first empty line
+        assert_caret_visible(),
+    ]);
+
+    if let Err(failure) = result {
+        panic!("{}", failure);
+    }
+}

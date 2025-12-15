@@ -311,13 +311,16 @@ pub struct Line {
 
 impl Line {
     /// Create an empty line with given metrics.
+    ///
+    /// L1.INV2: Height is computed as ascent + descent, consistent with
+    /// assemble_line() which uses the same formula for lines with content.
     pub fn empty(metrics: TextMetrics) -> Self {
         Self {
             runs: Vec::new(),
             width: 0.0,
             ascent: metrics.ascent,
             descent: metrics.descent,
-            height: metrics.line_height,
+            height: metrics.ascent + metrics.descent,
             baseline: metrics.ascent,
         }
     }
@@ -822,7 +825,15 @@ impl ParagraphLayoutEngine {
                     if let Some(before) = before_break {
                         current_line_runs.push(before);
                     }
-                    lines.push(Self::assemble_line(std::mem::take(&mut current_line_runs)));
+                    // L1.INV1: Empty lines MUST have proper height from default_metrics.
+                    // Zero glyphs ≠ zero line. Every logical line needs a visual line box.
+                    let taken_runs = std::mem::take(&mut current_line_runs);
+                    let line = if taken_runs.is_empty() {
+                        Line::empty(params.default_metrics)
+                    } else {
+                        Self::assemble_line(taken_runs)
+                    };
+                    lines.push(line);
                     current_line_width = 0.0;
                     last_break_opportunity = None;
 
@@ -835,6 +846,11 @@ impl ParagraphLayoutEngine {
                         let remaining_lines =
                             Self::break_and_assemble(text, remaining_runs, params);
                         lines.extend(remaining_lines);
+                    } else {
+                        // L1.INV1: Newline at end of text MUST produce a trailing empty line.
+                        // The newline character itself creates a line break, so there's a
+                        // (possibly empty) line after it.
+                        lines.push(Line::empty(params.default_metrics));
                     }
                 }
             }
@@ -1368,5 +1384,191 @@ mod tests {
         assert_eq!(align.offset(100.0, 200.0), 100.0);
         assert_eq!(align.offset(50.0, 100.0), 50.0);
         assert_eq!(align.offset(80.0, 100.0), 20.0);
+    }
+
+    // ========================================================================
+    // RFC-HAL-109 Stage L.1 Tests: Empty Line Box Generation
+    // ========================================================================
+
+    /// L1.INV1: Leading empty lines must produce line boxes with proper height.
+    #[test]
+    fn test_l1_leading_empty_lines() {
+        let Some(shaper) = make_test_shaper() else {
+            return;
+        };
+
+        // Text = "\n\nabc" (two leading empty lines)
+        let para = Paragraph::new("\n\nabc", TextStyle::default());
+        let params = LayoutParams::default();
+
+        let lines = ParagraphLayoutEngine::layout(&para, &shaper, &params);
+
+        // Must have 3 lines
+        assert_eq!(
+            lines.len(),
+            3,
+            "L1.INV1: Should have 3 lines for '\\n\\nabc'"
+        );
+
+        // First two lines are empty but MUST have positive height
+        assert!(
+            lines[0].height > 0.0,
+            "L1.INV1: Empty line 0 must have positive height, got {}",
+            lines[0].height
+        );
+        assert!(
+            lines[1].height > 0.0,
+            "L1.INV1: Empty line 1 must have positive height, got {}",
+            lines[1].height
+        );
+
+        // Third line has content
+        assert!(
+            !lines[2].runs.is_empty(),
+            "L1.INV1: Line 2 should have runs for 'abc'"
+        );
+    }
+
+    /// L1.INV1: Only empty lines must produce line boxes with proper height.
+    #[test]
+    fn test_l1_only_empty_lines() {
+        let Some(shaper) = make_test_shaper() else {
+            return;
+        };
+
+        // Text = "\n\n\n" (three empty lines = 4 lines total)
+        let para = Paragraph::new("\n\n\n", TextStyle::default());
+        let params = LayoutParams::default();
+
+        let lines = ParagraphLayoutEngine::layout(&para, &shaper, &params);
+
+        // Must have 4 lines (each \n produces a line, plus trailing empty line)
+        assert_eq!(
+            lines.len(),
+            4,
+            "L1.INV1: Should have 4 lines for '\\n\\n\\n'"
+        );
+
+        // ALL lines must have positive height
+        for (i, line) in lines.iter().enumerate() {
+            assert!(
+                line.height > 0.0,
+                "L1.INV1: Line {} must have positive height, got {}",
+                i,
+                line.height
+            );
+        }
+    }
+
+    /// L1.INV1: Trailing empty line (text ending with \n) must have proper height.
+    #[test]
+    fn test_l1_trailing_empty_line() {
+        let Some(shaper) = make_test_shaper() else {
+            return;
+        };
+
+        // Text = "abc\n" (one line + trailing empty line)
+        let para = Paragraph::new("abc\n", TextStyle::default());
+        let params = LayoutParams::default();
+
+        let lines = ParagraphLayoutEngine::layout(&para, &shaper, &params);
+
+        // Must have 2 lines
+        assert_eq!(lines.len(), 2, "L1.INV1: Should have 2 lines for 'abc\\n'");
+
+        // First line has content
+        assert!(
+            !lines[0].runs.is_empty(),
+            "L1.INV1: Line 0 should have runs for 'abc'"
+        );
+
+        // Second line is empty but MUST have positive height
+        assert!(
+            lines[1].height > 0.0,
+            "L1.INV1: Trailing empty line must have positive height, got {}",
+            lines[1].height
+        );
+    }
+
+    /// L1.INV2: Empty line height should be reasonable (within 25% of content line height).
+    ///
+    /// Note: Exact height matching isn't guaranteed because content lines use
+    /// font-derived metrics while empty lines use LayoutParams::default_metrics.
+    /// The critical invariant is that empty lines have positive, reasonable height.
+    #[test]
+    fn test_l1_empty_line_height_reasonable() {
+        let Some(shaper) = make_test_shaper() else {
+            return;
+        };
+
+        // Text with content line and empty line
+        let para = Paragraph::new("abc\n", TextStyle::default());
+        let params = LayoutParams::default();
+
+        let lines = ParagraphLayoutEngine::layout(&para, &shaper, &params);
+
+        assert_eq!(lines.len(), 2);
+
+        let content_line_height = lines[0].height;
+        let empty_line_height = lines[1].height;
+
+        // Both must have positive height
+        assert!(
+            content_line_height > 0.0,
+            "L1.INV2: Content line must have positive height"
+        );
+        assert!(
+            empty_line_height > 0.0,
+            "L1.INV2: Empty line must have positive height"
+        );
+
+        // Heights should be within 25% of each other (reasonable tolerance for metrics variance)
+        let ratio = empty_line_height / content_line_height;
+        assert!(
+            (0.75..=1.25).contains(&ratio),
+            "L1.INV2: Empty line height ({}) should be within 25% of content line height ({}), ratio={}",
+            empty_line_height,
+            content_line_height,
+            ratio
+        );
+    }
+
+    /// L1.INV1: Consecutive newlines in middle of text.
+    #[test]
+    fn test_l1_consecutive_newlines_in_middle() {
+        let Some(shaper) = make_test_shaper() else {
+            return;
+        };
+
+        // Text = "a\n\n\nb" (two empty lines in middle)
+        let para = Paragraph::new("a\n\n\nb", TextStyle::default());
+        let params = LayoutParams::default();
+
+        let lines = ParagraphLayoutEngine::layout(&para, &shaper, &params);
+
+        // Must have 4 lines: "a", "", "", "b"
+        assert_eq!(
+            lines.len(),
+            4,
+            "L1.INV1: Should have 4 lines for 'a\\n\\n\\nb'"
+        );
+
+        // All lines must have positive height
+        for (i, line) in lines.iter().enumerate() {
+            assert!(
+                line.height > 0.0,
+                "L1.INV1: Line {} must have positive height, got {}",
+                i,
+                line.height
+            );
+        }
+
+        // First and last lines have runs
+        assert!(!lines[0].runs.is_empty(), "Line 0 should have runs");
+        assert!(!lines[3].runs.is_empty(), "Line 3 should have runs");
+
+        // Middle lines are empty but have height
+        assert!(lines[1].runs.is_empty(), "Line 1 should be empty");
+        assert!(lines[2].runs.is_empty(), "Line 2 should be empty");
     }
 }
