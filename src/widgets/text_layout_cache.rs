@@ -16,6 +16,8 @@ use crate::core::text_engine::TextEngine;
 /// - Metrics for line height calculations
 ///
 /// Cache is invalidated when document version or layout width changes.
+///
+/// K.INV1: After document mutation, cache must be rebuilt before querying.
 #[derive(Debug)]
 pub struct TextLayoutCache {
     /// Cached shaped lines
@@ -34,6 +36,8 @@ pub struct TextLayoutCache {
     content_height: f32,
     /// Line height for cursor positioning
     line_height: f32,
+    /// K.INV1: Document length when cache was built (for stale detection)
+    cached_doc_len: usize,
 }
 
 impl TextLayoutCache {
@@ -48,12 +52,27 @@ impl TextLayoutCache {
             color,
             content_height: 0.0,
             line_height: font_size * 1.2, // Default line height
+            cached_doc_len: 0,
         }
     }
 
     /// Check if cache needs rebuild.
     pub fn needs_rebuild(&self, document_version: u64, layout_width: f32) -> bool {
         self.cached_version != document_version || (self.cached_width - layout_width).abs() > 0.1
+    }
+
+    /// K.INV1: Check if cache is fresh for given document state.
+    /// Returns true if boundaries are valid for the given doc_len.
+    /// MUST be called before any boundary lookup after mutation.
+    #[inline]
+    pub fn is_fresh_for_doc_len(&self, doc_len: usize) -> bool {
+        self.cached_doc_len == doc_len
+    }
+
+    /// K.INV1: Get cached document length for debug assertions.
+    #[inline]
+    pub fn cached_doc_len(&self) -> usize {
+        self.cached_doc_len
     }
 
     /// Rebuild cache from document text.
@@ -102,6 +121,7 @@ impl TextLayoutCache {
         // Update cache keys
         self.cached_version = document_version;
         self.cached_width = layout_width;
+        self.cached_doc_len = text.len();
     }
 
     /// Get the shaped lines.
@@ -179,6 +199,12 @@ impl TextLayoutCache {
     /// Bypasses layout() entirely - no text shaping, no engine access.
     pub fn set_boundaries_for_test(&mut self, boundaries: Vec<ClusterBoundary>) {
         self.boundaries = boundaries;
+    }
+
+    /// K.INV1: Set cached document length for testing.
+    /// Must be called after set_boundaries_for_test to satisfy K.INV1 guards.
+    pub fn set_cached_doc_len_for_test(&mut self, doc_len: usize) {
+        self.cached_doc_len = doc_len;
     }
 
     /// Set uniform line heights for testing.

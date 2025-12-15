@@ -66,6 +66,7 @@ fn setup_textarea_for_paint(
     textarea.set_focused_for_test(true);
     textarea.set_config_for_test(policy_enabled());
     textarea.set_boundaries_for_test(make_multiline_boundaries(lines));
+    textarea.set_cached_doc_len_for_test(text.len()); // K.INV1: satisfy freshness guard
     textarea.set_lines_for_test(lines.len(), 20.0);
     textarea.set_widget_rect_for_test(widget_rect);
     textarea.set_scroll_state_for_test(viewport_height, content_height, 0.0);

@@ -88,6 +88,7 @@ fn tc1_no_scroll_when_caret_visible() {
     textarea.set_focused_for_test(true);
     textarea.set_config_for_test(policy_enabled());
     textarea.set_boundaries_for_test(make_multiline_boundaries(&lines));
+    textarea.set_cached_doc_len_for_test(text.len()); // K.INV1: satisfy freshness guard
     textarea.set_lines_for_test(10, 20.0); // 10 lines, 20px each
 
     // viewport_height=100 (5 lines), content_height=200 (10 lines), scroll_y=0
@@ -101,6 +102,7 @@ fn tc1_no_scroll_when_caret_visible() {
 
     // Move right (stays on same line, caret still visible)
     textarea.handle_event(&mut cx, &key_down(KeyCode::Right), EventPhase::Target);
+    textarea.flush_focus_visibility_for_test(); // K.INV1: trigger deferred scroll
 
     assert_eq!(
         textarea.scroll_y_for_test(),
@@ -122,6 +124,7 @@ fn tc2_scroll_down_caret_below_viewport() {
     textarea.set_focused_for_test(true);
     textarea.set_config_for_test(policy_enabled());
     textarea.set_boundaries_for_test(make_multiline_boundaries(&lines));
+    textarea.set_cached_doc_len_for_test(text.len()); // K.INV1: satisfy freshness guard
     textarea.set_lines_for_test(10, 20.0);
 
     // viewport_height=100, content_height=200, scroll_y=0
@@ -135,6 +138,7 @@ fn tc2_scroll_down_caret_below_viewport() {
     for _ in 0..7 {
         textarea.handle_event(&mut cx, &key_down(KeyCode::Down), EventPhase::Target);
     }
+    textarea.flush_focus_visibility_for_test(); // K.INV1: trigger deferred scroll
 
     let caret_content_y = 7.0 * 20.0; // Line 7 at y=140 (using boundary line height)
     let viewport_height = 100.0;
@@ -165,6 +169,7 @@ fn tc3_scroll_up_caret_above_viewport() {
     textarea.set_focused_for_test(true);
     textarea.set_config_for_test(policy_enabled());
     textarea.set_boundaries_for_test(make_multiline_boundaries(&lines));
+    textarea.set_cached_doc_len_for_test(text.len()); // K.INV1: satisfy freshness guard
     textarea.set_lines_for_test(10, 20.0);
 
     let mut cx = test_event_context();
@@ -183,6 +188,7 @@ fn tc3_scroll_up_caret_above_viewport() {
     for _ in 0..7 {
         textarea.handle_event(&mut cx, &key_down(KeyCode::Up), EventPhase::Target);
     }
+    textarea.flush_focus_visibility_for_test(); // K.INV1: trigger deferred scroll
 
     let caret_content_y = 2.0 * 20.0; // Line 2 at y=40
 
@@ -211,6 +217,7 @@ fn tc4_monotonicity_down() {
     textarea.set_focused_for_test(true);
     textarea.set_config_for_test(policy_enabled());
     textarea.set_boundaries_for_test(make_multiline_boundaries(&lines));
+    textarea.set_cached_doc_len_for_test(text.len()); // K.INV1: satisfy freshness guard
     textarea.set_lines_for_test(20, 20.0);
 
     // viewport_height=100, content_height=400
@@ -222,6 +229,7 @@ fn tc4_monotonicity_down() {
     // Move down 15 times, scroll_y should never decrease
     for i in 0..15 {
         textarea.handle_event(&mut cx, &key_down(KeyCode::Down), EventPhase::Target);
+        textarea.flush_focus_visibility_for_test(); // K.INV1: trigger deferred scroll
         let current_scroll = textarea.scroll_y_for_test();
         assert!(
             current_scroll >= prev_scroll,
@@ -246,6 +254,7 @@ fn tc5_monotonicity_up() {
     textarea.set_focused_for_test(true);
     textarea.set_config_for_test(policy_enabled());
     textarea.set_boundaries_for_test(make_multiline_boundaries(&lines));
+    textarea.set_cached_doc_len_for_test(text.len()); // K.INV1: satisfy freshness guard
     textarea.set_lines_for_test(20, 20.0);
 
     // Start scrolled to bottom
@@ -255,12 +264,14 @@ fn tc5_monotonicity_up() {
 
     // Move to end first
     textarea.handle_event(&mut cx, &key_down(KeyCode::End), EventPhase::Target);
+    textarea.flush_focus_visibility_for_test(); // K.INV1: trigger deferred scroll
 
     let mut prev_scroll = textarea.scroll_y_for_test();
 
     // Move up 15 times, scroll_y should never increase
     for i in 0..15 {
         textarea.handle_event(&mut cx, &key_down(KeyCode::Up), EventPhase::Target);
+        textarea.flush_focus_visibility_for_test(); // K.INV1: trigger deferred scroll
         let current_scroll = textarea.scroll_y_for_test();
         assert!(
             current_scroll <= prev_scroll,
@@ -285,6 +296,7 @@ fn tc6_content_fits_no_scroll() {
     textarea.set_focused_for_test(true);
     textarea.set_config_for_test(policy_enabled());
     textarea.set_boundaries_for_test(make_multiline_boundaries(&lines));
+    textarea.set_cached_doc_len_for_test(text.len()); // K.INV1: satisfy freshness guard
     textarea.set_lines_for_test(3, 20.0);
 
     // content_height (60) <= viewport_height (100)
@@ -296,6 +308,7 @@ fn tc6_content_fits_no_scroll() {
     textarea.handle_event(&mut cx, &key_down(KeyCode::Down), EventPhase::Target);
     textarea.handle_event(&mut cx, &key_down(KeyCode::Down), EventPhase::Target);
     textarea.handle_event(&mut cx, &key_down(KeyCode::End), EventPhase::Target);
+    textarea.flush_focus_visibility_for_test(); // K.INV1: trigger deferred scroll
 
     assert_eq!(
         textarea.scroll_y_for_test(),
@@ -316,6 +329,7 @@ fn tc7_cursor_invariant() {
     textarea.set_focused_for_test(true);
     textarea.set_config_for_test(policy_enabled());
     textarea.set_boundaries_for_test(make_multiline_boundaries(&lines));
+    textarea.set_cached_doc_len_for_test(text.len()); // K.INV1: satisfy freshness guard
     textarea.set_lines_for_test(10, 20.0);
 
     textarea.set_scroll_state_for_test(100.0, 200.0, 0.0);
@@ -326,6 +340,7 @@ fn tc7_cursor_invariant() {
     for _ in 0..7 {
         textarea.handle_event(&mut cx, &key_down(KeyCode::Down), EventPhase::Target);
     }
+    textarea.flush_focus_visibility_for_test(); // K.INV1: trigger deferred scroll
 
     let cursor_after_move = textarea.cursor_byte_pos_for_test();
 
@@ -350,11 +365,12 @@ fn tc8_selection_invariant() {
     textarea.set_focused_for_test(true);
     textarea.set_config_for_test(policy_enabled());
     textarea.set_boundaries_for_test(make_multiline_boundaries(&lines));
+    textarea.set_cached_doc_len_for_test(text.len()); // K.INV1: satisfy freshness guard
     textarea.set_lines_for_test(10, 20.0);
 
     textarea.set_scroll_state_for_test(100.0, 200.0, 0.0);
 
-    let selection_before = textarea.selection_range_for_test();
+    let _selection_before = textarea.selection_range_for_test();
 
     let mut cx = test_event_context();
 
@@ -362,6 +378,7 @@ fn tc8_selection_invariant() {
     for _ in 0..7 {
         textarea.handle_event(&mut cx, &key_down(KeyCode::Down), EventPhase::Target);
     }
+    textarea.flush_focus_visibility_for_test(); // K.INV1: trigger deferred scroll
 
     // Selection anchor should move with cursor (collapsed selection)
     let selection_after = textarea.selection_range_for_test();
@@ -385,6 +402,7 @@ fn tc9_idempotence() {
     textarea.set_focused_for_test(true);
     textarea.set_config_for_test(policy_enabled());
     textarea.set_boundaries_for_test(make_multiline_boundaries(&lines));
+    textarea.set_cached_doc_len_for_test(text.len()); // K.INV1: satisfy freshness guard
     textarea.set_lines_for_test(10, 20.0);
 
     textarea.set_scroll_state_for_test(100.0, 200.0, 0.0);
@@ -395,11 +413,13 @@ fn tc9_idempotence() {
     for _ in 0..7 {
         textarea.handle_event(&mut cx, &key_down(KeyCode::Down), EventPhase::Target);
     }
+    textarea.flush_focus_visibility_for_test(); // K.INV1: trigger deferred scroll
 
     let scroll_after_first = textarea.scroll_y_for_test();
 
     // Move right (same line, shouldn't change scroll)
     textarea.handle_event(&mut cx, &key_down(KeyCode::Right), EventPhase::Target);
+    textarea.flush_focus_visibility_for_test(); // K.INV1: trigger deferred scroll
 
     let scroll_after_second = textarea.scroll_y_for_test();
 
@@ -435,6 +455,7 @@ fn tg_sel1_selection_drag_down_scrolls() {
     textarea.set_focused_for_test(true);
     textarea.set_config_for_test(policy_enabled());
     textarea.set_boundaries_for_test(make_multiline_boundaries(&lines));
+    textarea.set_cached_doc_len_for_test(text.len()); // K.INV1: satisfy freshness guard
     textarea.set_lines_for_test(10, 20.0);
 
     // viewport_height=100, content_height=200, scroll_y=0
@@ -447,6 +468,7 @@ fn tg_sel1_selection_drag_down_scrolls() {
     for _ in 0..7 {
         textarea.handle_event(&mut cx, &key_shift_down(KeyCode::Down), EventPhase::Target);
     }
+    textarea.flush_focus_visibility_for_test(); // K.INV1: trigger deferred scroll
 
     let scroll_y_after = textarea.scroll_y_for_test();
     let selection = textarea.selection_range_for_test();
@@ -479,6 +501,7 @@ fn tg_sel2_selection_drag_up_scrolls() {
     textarea.set_focused_for_test(true);
     textarea.set_config_for_test(policy_enabled());
     textarea.set_boundaries_for_test(make_multiline_boundaries(&lines));
+    textarea.set_cached_doc_len_for_test(text.len()); // K.INV1: satisfy freshness guard
     textarea.set_lines_for_test(10, 20.0);
 
     let mut cx = test_event_context();
@@ -498,6 +521,7 @@ fn tg_sel2_selection_drag_up_scrolls() {
     for _ in 0..7 {
         textarea.handle_event(&mut cx, &key_shift_down(KeyCode::Up), EventPhase::Target);
     }
+    textarea.flush_focus_visibility_for_test(); // K.INV1: trigger deferred scroll
 
     let scroll_y_after = textarea.scroll_y_for_test();
     let selection = textarea.selection_range_for_test();

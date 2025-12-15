@@ -49,6 +49,12 @@ pub trait TextWidgetTestHarness {
         self.layout_cache_mut().set_boundaries_for_test(boundaries);
     }
 
+    /// K.INV1: Set cached document length to satisfy freshness guards.
+    /// Call this after set_boundaries_for_test with the actual document length.
+    fn set_cached_doc_len_for_test(&mut self, doc_len: usize) {
+        self.layout_cache_mut().set_cached_doc_len_for_test(doc_len);
+    }
+
     /// Set cursor position directly for testing.
     fn set_cursor_for_test(&mut self, pos: usize) {
         self.cursor_mut().pos = pos;

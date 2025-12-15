@@ -197,6 +197,8 @@ pub struct TextArea {
     // RFC-HAL-109 Stage F: Single-line vs multi-line editing policy
     editing_policy: TextEditingPolicy,
     layout_dirty: Cell<bool>,
+    // K.INV1: Deferred focus visibility update (set after mutation, cleared after layout)
+    needs_focus_visibility_update: Cell<bool>,
     // Cached metrics for paint (computed in layout)
     ascent: f32,
     descent: f32,
@@ -232,6 +234,7 @@ impl TextArea {
             config: TextAreaConfig::default(),
             editing_policy: TextEditingPolicy::multi_line(),
             layout_dirty: Cell::new(true),
+            needs_focus_visibility_update: Cell::new(false),
             ascent: 0.0,
             descent: 0.0,
             widget_rect: Cell::new(RectF::zero()),
@@ -354,18 +357,53 @@ impl TextArea {
     }
 
     /// Find the line index and x_logical for a given byte position
+    ///
+    /// K.INV1: Cache must be fresh. K.INV3: No fallback-to-end.
     fn caret_position(&self, byte_pos: usize) -> (usize, f32) {
+        // K.INV1: Assert cache freshness in debug builds
+        #[cfg(debug_assertions)]
+        {
+            let doc_len = self.state.document.len();
+            let cached_len = self.state.layout_cache.cached_doc_len();
+            debug_assert!(
+                self.state.layout_cache.is_fresh_for_doc_len(doc_len),
+                "K.INV1 violated: caret_position called with stale cache! \
+                 doc_len={}, cached_doc_len={}, byte_pos={}",
+                doc_len,
+                cached_len,
+                byte_pos
+            );
+        }
+
         let boundaries = self.state.layout_cache.boundaries();
+
+        // K.INV3: No fallback-to-end. Must find exact boundary.
         for b in boundaries {
             if b.byte_start == byte_pos {
                 return (b.line_index, b.x_logical);
             }
         }
-        // Fallback to last boundary
-        boundaries
-            .last()
-            .map(|b| (b.line_index, b.x_logical))
-            .unwrap_or((0, 0.0))
+
+        // K.INV3: Panic in debug if boundary not found
+        #[cfg(debug_assertions)]
+        {
+            panic!(
+                "K.INV3 violated: byte_pos={} not found in boundaries! \
+                 valid_positions={:?}, doc_len={}",
+                byte_pos,
+                boundaries.iter().map(|b| b.byte_start).collect::<Vec<_>>(),
+                self.state.document.len()
+            );
+        }
+
+        // In release, return last boundary (but this should never happen if code is correct)
+        #[cfg(not(debug_assertions))]
+        {
+            boundaries
+                .last()
+                .map(|b| (b.line_index, b.x_logical))
+                .unwrap_or((0, 0.0))
+        }
     }
 
     /// Compute caret Y position in content coordinates (S_content).
@@ -401,6 +439,34 @@ impl TextArea {
         } else {
             self.caret_content_y()
         }
+    }
+
+    /// K.INV1: Request deferred focus visibility update.
+    /// Called after mutations to schedule ensure_focus_visible() for after layout rebuild.
+    fn request_focus_visibility_update(&self) {
+        self.needs_focus_visibility_update.set(true);
+    }
+
+    /// K.INV1: Smart focus visibility handler.
+    /// If layout is dirty (after mutation), defers update to after layout rebuild.
+    /// If layout is fresh (after navigation), updates immediately.
+    fn update_focus_visibility(&self) {
+        if self.layout_dirty.get() {
+            // K.INV1: Cache is stale, defer until layout rebuild
+            self.request_focus_visibility_update();
+        } else {
+            // Cache is fresh, safe to update immediately
+            self.ensure_focus_visible();
+        }
+    }
+
+    /// K.INV0: Check if in auto-height mode (no scrolling).
+    /// True when content fits within viewport.
+    fn is_auto_height_mode(&self) -> bool {
+        let scroll = self.state.scroll.borrow();
+        let content_h = scroll.content_size.height;
+        let viewport_h = scroll.viewport_size.height;
+        content_h <= viewport_h
     }
 
     /// Ensure focus target is visible within viewport (vertical scrolling)
@@ -480,25 +546,87 @@ impl TextArea {
     }
 
     /// Get x_logical for selection start edge
+    ///
+    /// K.INV1: Cache must be fresh. K.INV3: No fallback-to-end.
     fn x_for_byte(&self, byte_idx: usize) -> f32 {
+        // K.INV1: Assert cache freshness in debug builds
+        #[cfg(debug_assertions)]
+        {
+            let doc_len = self.state.document.len();
+            debug_assert!(
+                self.state.layout_cache.is_fresh_for_doc_len(doc_len),
+                "K.INV1 violated: x_for_byte called with stale cache! \
+                 doc_len={}, cached_doc_len={}, byte_idx={}",
+                doc_len,
+                self.state.layout_cache.cached_doc_len(),
+                byte_idx
+            );
+        }
+
         let boundaries = self.state.layout_cache.boundaries();
         for b in boundaries {
             if b.byte_start == byte_idx {
                 return b.x_logical;
             }
         }
-        boundaries.last().map(|b| b.x_logical).unwrap_or(0.0)
+
+        // K.INV3: Panic in debug if boundary not found
+        #[cfg(debug_assertions)]
+        {
+            panic!(
+                "K.INV3 violated: byte_idx={} not found in x_for_byte! \
+                 valid_positions={:?}",
+                byte_idx,
+                boundaries.iter().map(|b| b.byte_start).collect::<Vec<_>>()
+            );
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            boundaries.last().map(|b| b.x_logical).unwrap_or(0.0)
+        }
     }
 
     /// Get line_index for a byte position
+    ///
+    /// K.INV1: Cache must be fresh. K.INV3: No fallback-to-end.
     fn line_for_byte(&self, byte_idx: usize) -> usize {
+        // K.INV1: Assert cache freshness in debug builds
+        #[cfg(debug_assertions)]
+        {
+            let doc_len = self.state.document.len();
+            debug_assert!(
+                self.state.layout_cache.is_fresh_for_doc_len(doc_len),
+                "K.INV1 violated: line_for_byte called with stale cache! \
+                 doc_len={}, cached_doc_len={}, byte_idx={}",
+                doc_len,
+                self.state.layout_cache.cached_doc_len(),
+                byte_idx
+            );
+        }
+
         let boundaries = self.state.layout_cache.boundaries();
         for b in boundaries {
             if b.byte_start == byte_idx {
                 return b.line_index;
             }
         }
-        boundaries.last().map(|b| b.line_index).unwrap_or(0)
+
+        // K.INV3: Panic in debug if boundary not found
+        #[cfg(debug_assertions)]
+        {
+            panic!(
+                "K.INV3 violated: byte_idx={} not found in line_for_byte! \
+                 valid_positions={:?}",
+                byte_idx,
+                boundaries.iter().map(|b| b.byte_start).collect::<Vec<_>>()
+            );
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            boundaries.last().map(|b| b.line_index).unwrap_or(0)
+        }
     }
 
     /// Get the x_logical of the end of a line (last cluster + advance)
@@ -602,6 +730,13 @@ impl Widget for TextArea {
             scroll.clamp_target();
         }
 
+        // K.INV1: Deferred focus visibility update (after layout rebuild)
+        // Now that cache is fresh, safe to compute focus target position.
+        if self.needs_focus_visibility_update.get() {
+            self.needs_focus_visibility_update.set(false);
+            self.ensure_focus_visible();
+        }
+
         LayoutResult::fit(Size::new(width, height))
     }
 
@@ -639,7 +774,25 @@ impl Widget for TextArea {
 
         let font_size = t.typography.font_size;
         let text_viewport = self.text_viewport();
-        let scroll_y = self.state.scroll.borrow().visual_offset().1;
+        let raw_scroll_y = self.state.scroll.borrow().visual_offset().1;
+
+        // K.INV0: In auto-height mode, use 0.0 for scroll transforms
+        let scroll_y = if self.is_auto_height_mode() {
+            0.0
+        } else {
+            raw_scroll_y
+        };
+
+        // K.INV0: Debug assertion for auto-height scroll
+        #[cfg(debug_assertions)]
+        {
+            if self.is_auto_height_mode() && raw_scroll_y.abs() > 0.01 {
+                eprintln!(
+                    "[TextArea Paint] K.INV0 warning: scroll_y={} in auto-height mode, using 0.0",
+                    raw_scroll_y
+                );
+            }
+        }
 
         // Begin clip
         cx.scene.begin_clip(text_viewport, None);
@@ -1148,7 +1301,7 @@ impl Widget for TextArea {
 
                 if cursor_moved {
                     self.reset_caret_blink(cx);
-                    self.ensure_focus_visible();
+                    self.update_focus_visibility();
                 }
                 cursor_moved
             }
@@ -1175,7 +1328,7 @@ impl Widget for TextArea {
                     && (text_event.text == "z" || text_event.text == "Z")
                 {
                     self.perform_undo(cx);
-                    self.ensure_focus_visible();
+                    self.update_focus_visibility();
                     return true;
                 }
 
@@ -1187,7 +1340,7 @@ impl Widget for TextArea {
                         && (text_event.text == "z" || text_event.text == "Z")
                     {
                         self.perform_redo(cx);
-                        self.ensure_focus_visible();
+                        self.update_focus_visibility();
                         return true;
                     }
                 }
@@ -1197,7 +1350,7 @@ impl Widget for TextArea {
                         && (text_event.text == "y" || text_event.text == "Y")
                     {
                         self.perform_redo(cx);
-                        self.ensure_focus_visible();
+                        self.update_focus_visibility();
                         return true;
                     }
                     if text_event.modifiers.ctrl
@@ -1205,7 +1358,7 @@ impl Widget for TextArea {
                         && (text_event.text == "z" || text_event.text == "Z")
                     {
                         self.perform_redo(cx);
-                        self.ensure_focus_visible();
+                        self.update_focus_visibility();
                         return true;
                     }
                 }
@@ -1242,7 +1395,7 @@ impl Widget for TextArea {
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
                         cx.invalidate_layout();
-                        self.ensure_focus_visible();
+                        self.update_focus_visibility();
                         self.reset_caret_blink(cx);
                     }
                     return true;
@@ -1273,7 +1426,7 @@ impl Widget for TextArea {
                             self.state.document.mark_modified();
                             self.layout_dirty.set(true);
                             cx.invalidate_layout();
-                            self.ensure_focus_visible();
+                            self.update_focus_visibility();
                             self.reset_caret_blink(cx);
                         }
                     }
@@ -1301,7 +1454,7 @@ impl Widget for TextArea {
                 self.state.document.mark_modified();
                 self.layout_dirty.set(true);
                 cx.invalidate_layout();
-                self.ensure_focus_visible();
+                self.update_focus_visibility();
                 self.reset_caret_blink(cx);
                 true
             }
@@ -1344,7 +1497,7 @@ impl Widget for TextArea {
                     self.state.document.mark_modified();
                     self.layout_dirty.set(true);
                     cx.invalidate_layout();
-                    self.ensure_focus_visible();
+                    self.update_focus_visibility();
                     self.reset_caret_blink(cx);
                     true
                 }
@@ -1403,7 +1556,11 @@ impl Widget for TextArea {
 
 impl TextArea {
     /// Paint multi-line selection rects
+    ///
+    /// K.INV4: Selection rendering consistency.
+    /// K.INV0: scroll_y is already normalized by paint() - 0.0 in auto-height mode.
     fn paint_selection(&self, cx: &mut PaintContext, text_viewport: RectF, scroll_y: f32) {
+        // K.INV4: Use fresh layout_cache (already enforced by line_for_byte/x_for_byte guards)
         let sel_start = self.state.selection.anchor.min(self.state.selection.head);
         let sel_end = self.state.selection.anchor.max(self.state.selection.head);
 
@@ -1425,8 +1582,11 @@ impl TextArea {
             let line_y = self.state.layout_cache.line_y(line_idx);
             let rect_top = text_viewport.y + line_y - scroll_y;
 
-            // Skip lines outside viewport
-            if rect_top + line.height < 0.0 || rect_top > text_viewport.height {
+            // K.INV0/K.INV4: Skip viewport clipping in auto-height mode
+            // In scroll mode, skip lines outside viewport for efficiency
+            if !self.is_auto_height_mode()
+                && (rect_top + line.height < 0.0 || rect_top > text_viewport.height)
+            {
                 continue;
             }
 
@@ -1548,6 +1708,16 @@ impl TextArea {
         self.state
             .layout_cache
             .set_lines_for_test(line_count, line_height);
+    }
+
+    /// K.INV1: Flush deferred focus visibility update.
+    /// This simulates what layout() does after rebuilding the cache.
+    /// Call this after handle_event in tests that expect scrolling to occur.
+    pub fn flush_focus_visibility_for_test(&self) {
+        if self.needs_focus_visibility_update.get() {
+            self.needs_focus_visibility_update.set(false);
+            self.ensure_focus_visible();
+        }
     }
 
     // ========================================================================
