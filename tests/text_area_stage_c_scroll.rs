@@ -407,3 +407,111 @@ fn tc9_idempotence() {
         "T-C.9: scroll_y must be idempotent when caret stays visible"
     );
 }
+
+// ============================================================================
+// T-G.SEL1 — Selection drag downward scrolls viewport (Stage G.2)
+// ============================================================================
+
+fn key_shift_down(key_code: KeyCode) -> Event {
+    Event::Key(KeyEvent {
+        key_code,
+        is_down: true,
+        is_repeat: false,
+        modifiers: Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+        text: None,
+    })
+}
+
+#[test]
+fn tg_sel1_selection_drag_down_scrolls() {
+    // Setup: 10 lines, viewport=100px (5 lines), cursor at line 0
+    let lines: Vec<&str> = (0..10).map(|_| "abcdef").collect();
+    let text = lines.join("\n");
+    let mut textarea = TextArea::new().with_text(&text);
+    textarea.set_focused_for_test(true);
+    textarea.set_config_for_test(policy_enabled());
+    textarea.set_boundaries_for_test(make_multiline_boundaries(&lines));
+    textarea.set_lines_for_test(10, 20.0);
+
+    // viewport_height=100, content_height=200, scroll_y=0
+    textarea.set_scroll_state_for_test(100.0, 200.0, 0.0);
+
+    let scroll_y_initial = textarea.scroll_y_for_test();
+    let mut cx = test_event_context();
+
+    // Extend selection downward with Shift+Down 7 times
+    for _ in 0..7 {
+        textarea.handle_event(&mut cx, &key_shift_down(KeyCode::Down), EventPhase::Target);
+    }
+
+    let scroll_y_after = textarea.scroll_y_for_test();
+    let selection = textarea.selection_range_for_test();
+
+    // Selection should be active (anchor at 0, head moved)
+    assert_ne!(
+        selection.0, selection.1,
+        "T-G.SEL1: selection should be active"
+    );
+
+    // Scroll should have increased (moved down to follow selection.head)
+    assert!(
+        scroll_y_after > scroll_y_initial,
+        "T-G.SEL1: scroll_y should increase when dragging selection down (was {}, now {})",
+        scroll_y_initial,
+        scroll_y_after
+    );
+}
+
+// ============================================================================
+// T-G.SEL2 — Selection drag upward scrolls viewport (Stage G.2)
+// ============================================================================
+
+#[test]
+fn tg_sel2_selection_drag_up_scrolls() {
+    // Setup: 10 lines, viewport=100px, start with cursor at line 9
+    let lines: Vec<&str> = (0..10).map(|_| "abcdef").collect();
+    let text = lines.join("\n");
+    let mut textarea = TextArea::new().with_text(&text);
+    textarea.set_focused_for_test(true);
+    textarea.set_config_for_test(policy_enabled());
+    textarea.set_boundaries_for_test(make_multiline_boundaries(&lines));
+    textarea.set_lines_for_test(10, 20.0);
+
+    let mut cx = test_event_context();
+
+    // Move cursor to line 9
+    for _ in 0..9 {
+        textarea.handle_event(&mut cx, &key_down(KeyCode::Down), EventPhase::Target);
+    }
+
+    // Set scroll to show bottom of document (lines 5-9)
+    // viewport_height=100, content_height=200, scroll_y=100
+    textarea.set_scroll_state_for_test(100.0, 200.0, 100.0);
+
+    let scroll_y_initial = textarea.scroll_y_for_test();
+
+    // Extend selection upward with Shift+Up 7 times
+    for _ in 0..7 {
+        textarea.handle_event(&mut cx, &key_shift_down(KeyCode::Up), EventPhase::Target);
+    }
+
+    let scroll_y_after = textarea.scroll_y_for_test();
+    let selection = textarea.selection_range_for_test();
+
+    // Selection should be active
+    assert_ne!(
+        selection.0, selection.1,
+        "T-G.SEL2: selection should be active"
+    );
+
+    // Scroll should have decreased (moved up to follow selection.head)
+    assert!(
+        scroll_y_after < scroll_y_initial,
+        "T-G.SEL2: scroll_y should decrease when dragging selection up (was {}, now {})",
+        scroll_y_initial,
+        scroll_y_after
+    );
+}

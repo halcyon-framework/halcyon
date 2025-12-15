@@ -29,6 +29,23 @@
 //   scroll_y ∈ [0, max(0, content_height - viewport_height)]
 //
 // ============================================================================
+// SELECTION VISIBILITY INVARIANTS (RFC-HAL-109 Stage G.2)
+// ============================================================================
+//
+// INV-G.SEL1 — Active edge visibility:
+//   After any selection-changing action, selection.head must be visible.
+//   (The "active edge" is always the head, never the anchor.)
+//
+// INV-G.SEL2 — Anchor neutrality:
+//   selection.anchor does NOT affect scrolling. Only head matters.
+//
+// INV-G.SEL3 — Stability:
+//   Repeated ensure with unchanged selection.head must not change scroll.
+//
+// INV-G.SEL4 — No oscillation:
+//   Dragging selection across viewport boundary must not cause scroll jitter.
+//
+// ============================================================================
 
 use crate::core::editing::{
     Selection,
@@ -355,9 +372,26 @@ impl TextArea {
         self.ascent + self.descent
     }
 
-    /// Ensure caret is visible within viewport (vertical scrolling)
+    /// Compute selection head Y position in content coordinates (S_content).
+    /// INV-G.SEL2: Only head matters for scrolling, anchor is neutral.
+    fn selection_head_content_y(&self) -> f32 {
+        let (head_line, _) = self.caret_position(self.state.selection.head);
+        self.state.layout_cache.line_y(head_line)
+    }
+
+    /// Determine if selection is active (anchor != head).
+    fn has_active_selection(&self) -> bool {
+        self.state.selection.anchor != self.state.selection.head
+    }
+
+    /// Ensure focus target is visible within viewport (vertical scrolling)
     /// RFC-HAL-109 Stage C: Scroll-to-caret discipline
     /// RFC-HAL-109 Stage G: Viewport & caret visibility invariants
+    /// RFC-HAL-109 Stage G.2: Selection visibility invariants
+    ///
+    /// Focus target is:
+    /// - selection.head when selection is active (INV-G.SEL1)
+    /// - cursor.pos (caret) otherwise (INV-G.VIS1)
     fn ensure_caret_visible(&self) {
         let scroll = self.state.scroll.borrow();
         let viewport_height = scroll.viewport_size.height;
@@ -370,26 +404,32 @@ impl TextArea {
             return;
         }
 
-        // Get caret position in S_content (centralized computation)
-        let caret_y = self.caret_content_y();
-        let caret_h = self.caret_height();
+        // Determine visibility target (INV-G.SEL1 / INV-G.SEL2)
+        // When selection active: track head (the moving edge)
+        // Otherwise: track caret
+        let target_y = if self.has_active_selection() {
+            self.selection_head_content_y()
+        } else {
+            self.caret_content_y()
+        };
+        let target_h = self.caret_height();
 
-        // Stage C visibility check in S_viewport
-        let caret_viewport_top = caret_y - scroll_y_before;
-        let caret_viewport_bottom = caret_viewport_top + caret_h;
+        // Visibility check in S_viewport
+        let target_viewport_top = target_y - scroll_y_before;
+        let target_viewport_bottom = target_viewport_top + target_h;
 
-        // INV-C.VIS1: Caret fully visible — do nothing
-        if caret_viewport_top >= 0.0 && caret_viewport_bottom <= viewport_height {
+        // Already visible — do nothing (INV-G.SEL3 / INV-G.VIS2)
+        if target_viewport_top >= 0.0 && target_viewport_bottom <= viewport_height {
             return;
         }
 
         // Compute new scroll position
-        let new_scroll_y = if caret_viewport_top < 0.0 {
-            // INV-C.ADJ3: Caret above viewport — scroll up
-            caret_y
+        let new_scroll_y = if target_viewport_top < 0.0 {
+            // Target above viewport — scroll up
+            target_y
         } else {
-            // INV-C.ADJ4: Caret below viewport — scroll down
-            caret_y + caret_h - viewport_height
+            // Target below viewport — scroll down
+            target_y + target_h - viewport_height
         };
 
         // INV-C.BOUND4 / INV-G.VIS4: Clamp to valid range
@@ -407,15 +447,15 @@ impl TextArea {
         {
             let scroll_y_after = clamped_scroll_y;
 
-            // INV-G.VIS1: Caret must now be visible
-            let caret_viewport_top_after = caret_y - scroll_y_after;
-            let caret_viewport_bottom_after = caret_viewport_top_after + caret_h;
+            // INV-G.VIS1 / INV-G.SEL1: Focus target must now be visible
+            let target_viewport_top_after = target_y - scroll_y_after;
+            let target_viewport_bottom_after = target_viewport_top_after + target_h;
             debug_assert!(
-                caret_viewport_top_after >= -0.01
-                    && caret_viewport_bottom_after <= viewport_height + 0.01,
-                "INV-G.VIS1 violated: caret not visible after ensure_caret_visible (top={}, bottom={}, vh={})",
-                caret_viewport_top_after,
-                caret_viewport_bottom_after,
+                target_viewport_top_after >= -0.01
+                    && target_viewport_bottom_after <= viewport_height + 0.01,
+                "INV-G.VIS1/SEL1 violated: focus target not visible (top={}, bottom={}, vh={})",
+                target_viewport_top_after,
+                target_viewport_bottom_after,
                 viewport_height
             );
 
