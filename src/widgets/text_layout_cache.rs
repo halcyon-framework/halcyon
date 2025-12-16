@@ -8,6 +8,10 @@ use crate::core::paragraph::{LayoutParams, Line, Paragraph, ParagraphLayoutEngin
 use crate::core::scene::Color;
 use crate::core::text_engine::TextEngine;
 
+/// Caret thickness constant for content width calculation.
+/// This ensures content_width includes space for the trailing caret.
+const CARET_THICKNESS: f32 = 2.0;
+
 /// Cached text layout data for efficient rendering and hit-testing.
 ///
 /// Stores:
@@ -122,11 +126,14 @@ impl TextLayoutCache {
         self.content_height = self.lines.iter().map(|l| l.height).sum();
 
         // S1.INV5: Compute max line width for horizontal scroll
-        self.content_width = self
+        // S1.INV6: Content width must include space for trailing caret
+        // This ensures horizontal scroll can reach a position where caret at EOL is visible.
+        let max_line_width = self
             .lines
             .iter()
             .map(|l| l.width)
             .fold(0.0_f32, |a, b| a.max(b));
+        self.content_width = max_line_width + CARET_THICKNESS;
 
         // Update cache keys
         self.cached_version = document_version;
@@ -195,6 +202,22 @@ impl TextLayoutCache {
     /// Get line count.
     pub fn line_count(&self) -> usize {
         self.lines.len().max(1)
+    }
+
+    /// Get caret x position for a given byte position.
+    ///
+    /// S1.INV6: This is the authoritative function for caret positioning.
+    /// For byte_pos == line_end_byte (sentinel), returns x after the last glyph.
+    ///
+    /// Returns 0.0 if byte_pos is not found in boundaries.
+    pub fn caret_x_for_byte(&self, byte_pos: usize) -> f32 {
+        for b in &self.boundaries {
+            if b.byte_start == byte_pos {
+                return b.x_logical;
+            }
+        }
+        // Fallback: not found (should not happen with valid boundaries)
+        0.0
     }
 }
 

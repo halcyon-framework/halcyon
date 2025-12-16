@@ -448,6 +448,7 @@ impl TextArea {
     }
 
     /// S1.INV5: Unified focus target X position in content coordinates.
+    /// S1.INV6: Uses caret_x_for_byte for correct EOL positioning.
     fn focus_target_content_x(&self) -> f32 {
         // Use selection.head position for X (same as caret when collapsed)
         let byte_pos = if self.has_active_selection() {
@@ -455,7 +456,8 @@ impl TextArea {
         } else {
             self.state.cursor.pos
         };
-        self.x_for_byte(byte_pos)
+        // S1.INV6: Use layout cache's authoritative caret_x_for_byte
+        self.state.layout_cache.caret_x_for_byte(byte_pos)
     }
 
     /// K.INV1: Request deferred focus visibility update.

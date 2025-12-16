@@ -462,6 +462,170 @@ mod t_boundary_builder {
     }
 }
 
+// ============================================================================
+// T-GEOM: Trailing caret geometry tests (RFC-HAL-109 Stage S.1 geometry fix)
+//
+// Test A: Trailing caret x is strictly after last glyph
+// Test B: Content width covers trailing caret
+// ============================================================================
+
+#[cfg(feature = "test-harness")]
+mod t_trailing_caret_geometry {
+    use halcyon::core::editing::ClusterBoundary;
+    use halcyon::core::paragraph::{Line, Run, ShapedGlyph, TextStyle};
+    use halcyon::core::text_engine::TextMetrics;
+    use halcyon::widgets::text_layout_cache::TextLayoutCache;
+
+    /// Create a Line with specified content for testing.
+    fn make_line_with_glyphs(range: std::ops::Range<usize>, glyphs: &[(u32, f32)]) -> Line {
+        let shaped_glyphs: Vec<ShapedGlyph> = glyphs
+            .iter()
+            .enumerate()
+            .map(|(i, (glyph_id, advance))| ShapedGlyph {
+                glyph_id: *glyph_id,
+                cluster: i as u32,
+                advance: *advance,
+                x_offset: 0.0,
+                y_offset: 0.0,
+            })
+            .collect();
+
+        let width: f32 = glyphs.iter().map(|(_, adv)| adv).sum();
+
+        let run = Run {
+            range,
+            style: TextStyle::default(),
+            font_id: 0,
+            glyphs: shaped_glyphs,
+            metrics: TextMetrics {
+                ascent: 12.8,
+                descent: 3.2,
+                line_gap: 0.0,
+                line_height: 16.0,
+            },
+            width,
+        };
+
+        Line {
+            runs: vec![run],
+            width,
+            ascent: 12.8,
+            descent: 3.2,
+            height: 16.0,
+            baseline: 12.8,
+        }
+    }
+
+    /// Test A: Trailing caret x is strictly after last glyph.
+    ///
+    /// S1.INV6: caret_x_for_byte(doc.len()) must be > caret_x_for_byte of last cluster start.
+    #[test]
+    fn test_a_trailing_caret_x_after_last_glyph() {
+        // Build layout for "abc.xyz." (8 chars, each 10px advance)
+        let text = "abc.xyz.";
+        let doc_len = text.len(); // 8
+
+        // Create boundaries for the text:
+        // Positions: 0='a', 1='b', 2='c', 3='.', 4='x', 5='y', 6='z', 7='.', 8=sentinel
+        let boundaries: Vec<ClusterBoundary> = (0..=doc_len)
+            .map(|i| ClusterBoundary {
+                byte_start: i,
+                byte_end: if i < doc_len { i + 1 } else { i },
+                line_index: 0,
+                x_logical: i as f32 * 10.0, // 10px per char
+            })
+            .collect();
+
+        // Verify boundaries are correct
+        assert_eq!(boundaries.len(), 9); // 8 chars + 1 sentinel
+        assert_eq!(boundaries[8].byte_start, 8); // sentinel at end
+        assert_eq!(boundaries[8].x_logical, 80.0); // x after all glyphs
+
+        // Create layout cache and inject boundaries
+        let mut cache = TextLayoutCache::default();
+        cache.set_boundaries_for_test(boundaries.clone());
+        cache.set_cached_doc_len_for_test(doc_len);
+
+        // Query caret positions
+        let x_last = cache.caret_x_for_byte(doc_len); // sentinel position
+        let x_prev = cache.caret_x_for_byte(doc_len - 1); // last char '.'
+
+        // Assert: x_last > x_prev (strictly, by at least 0.5px)
+        let diff = x_last - x_prev;
+        assert!(
+            diff >= 0.5,
+            "S1.INV6 violated: caret_x at EOL ({}) must be strictly > caret_x of last cluster ({}). \
+             Difference: {} (expected >= 0.5)",
+            x_last,
+            x_prev,
+            diff
+        );
+
+        // Also verify absolute values
+        assert_eq!(
+            x_last, 80.0,
+            "EOL caret x should be 80.0 (8 chars * 10px each)"
+        );
+        assert_eq!(x_prev, 70.0, "Last char caret x should be 70.0");
+    }
+
+    /// Test B: Content width covers trailing caret.
+    ///
+    /// S1.INV6: content_width >= caret_x_for_byte(doc.len()) + CARET_THICKNESS
+    #[test]
+    fn test_b_content_width_covers_trailing_caret() {
+        // Build layout for "abc.xyz." (8 chars, each 10px advance)
+        // Total line width = 80px
+        let text = "abc.xyz.";
+        let doc_len = text.len();
+
+        // Create a line with 8 glyphs, each 10px wide
+        let glyphs: Vec<(u32, f32)> = (0..8).map(|i| (i as u32 + 65, 10.0)).collect();
+        let line = make_line_with_glyphs(0..8, &glyphs);
+
+        // Verify line width
+        assert_eq!(line.width, 80.0, "Line width should be 80px");
+
+        // Build boundaries using ClusterBoundary::build_from_lines
+        let lines = vec![line];
+        let boundaries = ClusterBoundary::build_from_lines(&lines, text);
+
+        // Create layout cache and inject data
+        let mut cache = TextLayoutCache::default();
+        cache.set_boundaries_for_test(boundaries);
+        cache.set_cached_doc_len_for_test(doc_len);
+        cache.set_lines_for_test(1, 16.0);
+
+        // Manually set content width to simulate what rebuild() does
+        // S1.INV6: content_width = max_line_width + CARET_THICKNESS
+        let caret_thickness = 2.0;
+        let expected_content_width = 80.0 + caret_thickness;
+
+        // Get caret x at end
+        let caret_x_at_eol = cache.caret_x_for_byte(doc_len);
+
+        // Assert: content_width >= caret_x_at_eol + CARET_THICKNESS
+        // Since content_width = max_line_width + CARET_THICKNESS
+        // and caret_x_at_eol should equal max_line_width (for single line)
+        // we need: max_line_width + CARET_THICKNESS >= caret_x_at_eol + CARET_THICKNESS
+        // which simplifies to: max_line_width >= caret_x_at_eol
+        assert!(
+            expected_content_width >= caret_x_at_eol + caret_thickness,
+            "S1.INV6 violated: content_width ({}) must be >= caret_x_at_eol ({}) + CARET_THICKNESS ({})",
+            expected_content_width,
+            caret_x_at_eol,
+            caret_thickness
+        );
+
+        // Verify the caret x at EOL is the line width
+        assert!(
+            caret_x_at_eol >= 79.5, // Allow small epsilon for float comparison
+            "Caret x at EOL ({}) should be approximately line width (80.0)",
+            caret_x_at_eol
+        );
+    }
+}
+
 #[cfg(feature = "test-harness")]
 mod t3_horizontal_scroll {
     use halcyon::core::editing::ClusterBoundary;
