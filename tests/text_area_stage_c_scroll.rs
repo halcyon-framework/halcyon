@@ -540,3 +540,67 @@ fn tg_sel2_selection_drag_up_scrolls() {
         scroll_y_after
     );
 }
+
+// ============================================================================
+// T-S2.1 — Caret-follow horizontal scroll applies to visual offset immediately
+// ============================================================================
+
+#[test]
+fn ts2_caret_follow_hscroll_visual_immediate() {
+    // Setup: single long line, viewport narrower than content
+    let long_line = "abcdefghijklmnopqrstuvwxyz0123456789"; // 36 chars
+    let mut textarea = TextArea::new().with_text(long_line);
+    textarea.set_focused_for_test(true);
+    textarea.set_config_for_test(policy_enabled());
+
+    // Create boundaries: 10px per char, line width = 360px
+    let char_width = 10.0;
+    let boundaries: Vec<ClusterBoundary> = long_line
+        .char_indices()
+        .map(|(i, c)| ClusterBoundary {
+            byte_start: i,
+            byte_end: i + c.len_utf8(),
+            line_index: 0,
+            x_logical: i as f32 * char_width,
+        })
+        .chain(std::iter::once(ClusterBoundary {
+            byte_start: long_line.len(),
+            byte_end: long_line.len(),
+            line_index: 0,
+            x_logical: long_line.len() as f32 * char_width, // sentinel at 360px
+        }))
+        .collect();
+
+    textarea.set_boundaries_for_test(boundaries);
+    textarea.set_cached_doc_len_for_test(long_line.len());
+    textarea.set_lines_for_test(1, 20.0);
+
+    // viewport_width=100, content_width=362 (360 + caret), scroll_x=0
+    textarea.set_hscroll_state_for_test(100.0, 362.0, 0.0);
+
+    // Position cursor at end of line (byte 36, x=360)
+    textarea.set_cursor_for_test(long_line.len());
+    textarea.set_selection_for_test(long_line.len(), long_line.len());
+
+    // Trigger caret-follow
+    textarea.flush_focus_visibility_for_test();
+
+    let target_x = textarea.scroll_x_for_test();
+    let visual_x = textarea.visual_scroll_x_for_test();
+
+    // S2.INV1: After caret-follow, visual_offset must equal target_offset
+    // (no animation delay for caret-follow)
+    assert!(
+        (target_x - visual_x).abs() < 0.01,
+        "T-S2.1: visual_scroll_x ({}) must equal target_scroll_x ({}) after caret-follow",
+        visual_x,
+        target_x
+    );
+
+    // Additionally verify scroll actually moved (caret at x=360 should require scroll)
+    assert!(
+        target_x > 200.0,
+        "T-S2.1: scroll_x ({}) should be >200 to show caret at x=360 in 100px viewport",
+        target_x
+    );
+}

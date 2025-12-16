@@ -500,12 +500,26 @@ impl TextArea {
         let scroll = self.state.scroll.borrow();
         let viewport_height = scroll.viewport_size.height;
         let content_height = scroll.content_size.height;
+        let scroll_vp_w = scroll.viewport_size.width;
+        let scroll_ct_w = scroll.content_size.width;
         let (scroll_x_before, scroll_y_before) = scroll.target_offset();
         drop(scroll);
 
-        // S2.FIX: Use fresh layout values for horizontal scroll, not stale scroll container
-        let viewport_width = self.text_viewport().width;
-        let content_width = self.state.layout_cache.content_width();
+        // S2.FIX: Use fresh layout values for horizontal scroll, not stale scroll container.
+        // Fall back to scroll container values if layout values are not yet initialized
+        // (happens in tests and before first paint).
+        let layout_vp_w = self.text_viewport().width;
+        let layout_ct_w = self.state.layout_cache.content_width();
+        let viewport_width = if layout_vp_w > 0.0 {
+            layout_vp_w
+        } else {
+            scroll_vp_w
+        };
+        let content_width = if layout_ct_w > 0.0 {
+            layout_ct_w
+        } else {
+            scroll_ct_w
+        };
 
         // ================================================================
         // Vertical scroll handling
@@ -602,13 +616,16 @@ impl TextArea {
         }
 
         // Apply scroll changes if any
+        // S2.FIX: Use jump_to_offset for immediate visual update during caret-follow.
+        // This ensures visual_offset == target_offset immediately after typing,
+        // preventing the caret from appearing outside the viewport for one frame.
         if (final_scroll_x - scroll_x_before).abs() > 0.01
             || (final_scroll_y - scroll_y_before).abs() > 0.01
         {
             self.state
                 .scroll
                 .borrow_mut()
-                .set_target_offset((final_scroll_x, final_scroll_y));
+                .jump_to_offset((final_scroll_x, final_scroll_y));
         }
     }
 
@@ -794,30 +811,22 @@ impl Widget for TextArea {
         // Capture cache values before releasing borrow
         let cache_content_width = cache.content_width();
         let cache_content_height = cache.content_height();
-        let cache_doc_len = cache.cached_doc_len();
+        let _cache_doc_len = cache.cached_doc_len();
+
+        // S2.FIX: Use stable viewport width to avoid scrollbar-induced oscillation.
+        // text_viewport() derives from widget_rect (set in paint), which is stable.
+        // On first frame, widget_rect is zero, so fall back to constraints-derived text_width.
+        let stable_vp_width = {
+            let vp_w = self.text_viewport().width;
+            if vp_w > 0.0 { vp_w } else { text_width }
+        };
+
         {
             let mut scroll = self.state.scroll.borrow_mut();
             scroll.set_content_size(Size::new(cache_content_width, cache_content_height));
-            scroll.set_viewport_size(Size::new(text_width, height - Self::PADDING * 2.0));
-            scroll.clamp_target();
-        }
-
-        // DEBUG: Integrity probe for scroll geometry (Step 1)
-        #[cfg(debug_assertions)]
-        {
-            let scroll = self.state.scroll.borrow();
-            let text_vp = self.text_viewport();
-            eprintln!(
-                "[SCROLL-DEBUG] doc_ver={} cursor={} cache_len={} | cache_cw={:.1} scroll_cw={:.1} | text_vp_w={:.1} scroll_vp_w={:.1} | scroll_x={:.1}",
-                self.state.document.version(),
-                self.state.cursor.pos,
-                cache_doc_len,
-                cache_content_width,
-                scroll.content_size.width,
-                text_vp.width,
-                scroll.viewport_size.width,
-                scroll.target_offset().0,
-            );
+            scroll.set_viewport_size(Size::new(stable_vp_width, height - Self::PADDING * 2.0));
+            // NOTE: clamp_target() moved after ensure_focus_visible() to avoid
+            // clamping before caret-follow scroll adjustment is applied.
         }
 
         // K.INV1: Deferred focus visibility update (after layout rebuild)
@@ -826,6 +835,9 @@ impl Widget for TextArea {
             self.needs_focus_visibility_update.set(false);
             self.ensure_focus_visible();
         }
+
+        // Clamp scroll target after ensure_focus_visible has had a chance to adjust it
+        self.state.scroll.borrow_mut().clamp_target();
 
         LayoutResult::fit(Size::new(width, height))
     }
@@ -987,8 +999,11 @@ impl Widget for TextArea {
         match event {
             Event::Pointer(pe) => {
                 let _text_viewport = self.text_viewport();
-                // INV-D.S2: Hit-test uses target_offset, not visual_offset
-                let scroll_y = self.state.scroll.borrow().target_offset().1;
+                // Hit-test uses target_offset for pointer → content mapping.
+                // Target (logical) position is used because clicking should select
+                // content at the position it will end up, not where it's currently
+                // animating from.
+                let (scroll_x, scroll_y) = self.state.scroll.borrow().target_offset();
 
                 match pe.kind {
                     PointerEventKind::Down => {
@@ -1002,7 +1017,7 @@ impl Widget for TextArea {
                         // Hit test with proper multi-line support
                         let boundaries = self.state.layout_cache.boundaries();
                         let lines = self.state.layout_cache.lines();
-                        let x_logical = pe.local_pos.0 - Self::PADDING;
+                        let x_logical = pe.local_pos.0 - Self::PADDING + scroll_x;
                         let y_logical = pe.local_pos.1 - Self::PADDING + scroll_y;
                         let hit_pos = hit_test(boundaries, lines, x_logical, y_logical);
 
@@ -1029,7 +1044,7 @@ impl Widget for TextArea {
                         if let TextAreaDragMode::Character { anchor } = self.state.drag_mode {
                             let boundaries = self.state.layout_cache.boundaries();
                             let lines = self.state.layout_cache.lines();
-                            let x_logical = pe.local_pos.0 - Self::PADDING;
+                            let x_logical = pe.local_pos.0 - Self::PADDING + scroll_x;
                             let y_logical = pe.local_pos.1 - Self::PADDING + scroll_y;
                             let hit_pos = hit_test(boundaries, lines, x_logical, y_logical);
 
@@ -1058,7 +1073,7 @@ impl Widget for TextArea {
                         let boundaries = self.state.layout_cache.boundaries();
                         let lines = self.state.layout_cache.lines();
                         let text = self.state.document.text();
-                        let x_logical = pe.local_pos.0 - Self::PADDING;
+                        let x_logical = pe.local_pos.0 - Self::PADDING + scroll_x;
                         let y_logical = pe.local_pos.1 - Self::PADDING + scroll_y;
                         let hit_pos = hit_test(boundaries, lines, x_logical, y_logical);
                         let word = find_word_at(boundaries, text, hit_pos);
@@ -1078,7 +1093,7 @@ impl Widget for TextArea {
                         // Triple-click: select entire line
                         let boundaries = self.state.layout_cache.boundaries();
                         let lines = self.state.layout_cache.lines();
-                        let x_logical = pe.local_pos.0 - Self::PADDING;
+                        let x_logical = pe.local_pos.0 - Self::PADDING + scroll_x;
                         let y_logical = pe.local_pos.1 - Self::PADDING + scroll_y;
                         let hit_pos = hit_test(boundaries, lines, x_logical, y_logical);
 
@@ -1858,6 +1873,41 @@ impl TextArea {
     pub fn flush_focus_visibility_for_test(&self) {
         self.needs_focus_visibility_update.set(false);
         self.ensure_focus_visible();
+    }
+
+    // ========================================================================
+    // Stage S2: Horizontal Scroll Test Harness
+    // ========================================================================
+
+    /// Get current scroll_x (target offset) for test assertions.
+    pub fn scroll_x_for_test(&self) -> f32 {
+        self.state.scroll.borrow().target_offset().0
+    }
+
+    /// Get current visual scroll_x for test assertions.
+    /// S2.FIX: After jump_to_offset, visual_offset == target_offset.
+    pub fn visual_scroll_x_for_test(&self) -> f32 {
+        self.state.scroll.borrow().visual_offset().0
+    }
+
+    /// Set horizontal scroll container state for testing.
+    /// Sets viewport_width, content_width, and scroll_x directly.
+    pub fn set_hscroll_state_for_test(
+        &mut self,
+        viewport_width: f32,
+        content_width: f32,
+        scroll_x: f32,
+    ) {
+        use crate::core::math::Size;
+        let mut scroll = self.state.scroll.borrow_mut();
+        // Preserve existing vertical dimensions
+        let existing_vp_h = scroll.viewport_size.height;
+        let existing_ct_h = scroll.content_size.height;
+        let existing_y = scroll.target_offset().1;
+        scroll.set_viewport_size(Size::new(viewport_width, existing_vp_h.max(100.0)));
+        scroll.set_content_size(Size::new(content_width, existing_ct_h.max(100.0)));
+        // Use jump_to_offset so visual_offset == target_offset immediately
+        scroll.jump_to_offset((scroll_x, existing_y));
     }
 
     // ========================================================================
