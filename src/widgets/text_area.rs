@@ -495,14 +495,17 @@ impl TextArea {
     /// RFC-HAL-109 Stage G.3: Unified focus target (INV-G.FOCUS1)
     /// RFC-HAL-109 Stage K.3: Auto-height vertical origin (K3.INV1)
     /// S1.INV5: Horizontal scroll support
+    /// S2.FIX: Use fresh layout widths, not stale scroll container values
     fn ensure_focus_visible(&self) {
         let scroll = self.state.scroll.borrow();
         let viewport_height = scroll.viewport_size.height;
-        let viewport_width = scroll.viewport_size.width;
         let content_height = scroll.content_size.height;
-        let content_width = scroll.content_size.width;
         let (scroll_x_before, scroll_y_before) = scroll.target_offset();
         drop(scroll);
+
+        // S2.FIX: Use fresh layout values for horizontal scroll, not stale scroll container
+        let viewport_width = self.text_viewport().width;
+        let content_width = self.state.layout_cache.content_width();
 
         // ================================================================
         // Vertical scroll handling
@@ -788,12 +791,33 @@ impl Widget for TextArea {
 
         // Update scroll container sizes
         // S1.INV5: Use actual content width for horizontal scroll support
+        // Capture cache values before releasing borrow
+        let cache_content_width = cache.content_width();
+        let cache_content_height = cache.content_height();
+        let cache_doc_len = cache.cached_doc_len();
         {
             let mut scroll = self.state.scroll.borrow_mut();
-            let content_width = cache.content_width();
-            scroll.set_content_size(Size::new(content_width, cache.content_height()));
+            scroll.set_content_size(Size::new(cache_content_width, cache_content_height));
             scroll.set_viewport_size(Size::new(text_width, height - Self::PADDING * 2.0));
             scroll.clamp_target();
+        }
+
+        // DEBUG: Integrity probe for scroll geometry (Step 1)
+        #[cfg(debug_assertions)]
+        {
+            let scroll = self.state.scroll.borrow();
+            let text_vp = self.text_viewport();
+            eprintln!(
+                "[SCROLL-DEBUG] doc_ver={} cursor={} cache_len={} | cache_cw={:.1} scroll_cw={:.1} | text_vp_w={:.1} scroll_vp_w={:.1} | scroll_x={:.1}",
+                self.state.document.version(),
+                self.state.cursor.pos,
+                cache_doc_len,
+                cache_content_width,
+                scroll.content_size.width,
+                text_vp.width,
+                scroll.viewport_size.width,
+                scroll.target_offset().0,
+            );
         }
 
         // K.INV1: Deferred focus visibility update (after layout rebuild)
@@ -1311,6 +1335,8 @@ impl Widget for TextArea {
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
                         cx.invalidate_layout();
+                        // Typing MUST trigger focus visibility (caret follow)
+                        self.needs_focus_visibility_update.set(true);
 
                         #[cfg(debug_assertions)]
                         {
@@ -1494,7 +1520,8 @@ impl Widget for TextArea {
                             self.state.document.mark_modified();
                             self.layout_dirty.set(true);
                             cx.invalidate_layout();
-                            self.update_focus_visibility();
+                            // Typing MUST trigger focus visibility (caret follow)
+                            self.needs_focus_visibility_update.set(true);
                             self.reset_caret_blink(cx);
                         }
                     }
@@ -1522,7 +1549,8 @@ impl Widget for TextArea {
                 self.state.document.mark_modified();
                 self.layout_dirty.set(true);
                 cx.invalidate_layout();
-                self.update_focus_visibility();
+                // Typing MUST trigger focus visibility (caret follow)
+                self.needs_focus_visibility_update.set(true);
                 self.reset_caret_blink(cx);
                 true
             }
@@ -1565,7 +1593,8 @@ impl Widget for TextArea {
                     self.state.document.mark_modified();
                     self.layout_dirty.set(true);
                     cx.invalidate_layout();
-                    self.update_focus_visibility();
+                    // Typing MUST trigger focus visibility (caret follow)
+                    self.needs_focus_visibility_update.set(true);
                     self.reset_caret_blink(cx);
                     true
                 }
