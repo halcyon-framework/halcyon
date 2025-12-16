@@ -86,7 +86,8 @@ use crate::core::text_edit_policy::{
 };
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
+use crate::utils::id::{TreeWidgetId, WidgetInternalId};
+use crate::widgets::scrollbar::ScrollbarV;
 use crate::widgets::text_document::TextDocument;
 use crate::widgets::text_layout_cache::TextLayoutCache;
 use std::cell::{Cell, RefCell};
@@ -206,6 +207,8 @@ pub struct TextArea {
     descent: f32,
     // Widget rect (cached for event handling via Cell for interior mutability)
     widget_rect: Cell<RectF>,
+    // Vertical scrollbar state for rendering
+    scrollbar_v: ScrollbarV,
 }
 
 impl TextArea {
@@ -242,6 +245,7 @@ impl TextArea {
             ascent: 0.0,
             descent: 0.0,
             widget_rect: Cell::new(RectF::zero()),
+            scrollbar_v: ScrollbarV::new(),
         }
     }
 
@@ -796,13 +800,17 @@ impl Widget for TextArea {
         // Compute content height
         let content_height = cache.content_height() + Self::PADDING * 2.0;
 
-        // Widget size: constrained width, height based on content or constraint
+        // Widget size: constrained width, height based on constraint (NOT content)
+        //
+        // FIX 1 — Layout invariant:
+        // If max_height is finite, TextArea MUST use that as its height.
+        // Content scrolls internally; the widget does NOT grow vertically.
+        // This stops Flex from expanding the widget with content.
         let width = constraints.max_width;
         let height = if constraints.max_height.is_finite() {
-            constraints
-                .max_height
-                .min(content_height.max(constraints.min_height))
+            constraints.max_height.max(constraints.min_height)
         } else {
+            // Auto-height mode: grow with content (no internal scrolling)
             content_height.max(constraints.min_height)
         };
 
@@ -813,18 +821,26 @@ impl Widget for TextArea {
         let cache_content_height = cache.content_height();
         let _cache_doc_len = cache.cached_doc_len();
 
-        // S2.FIX: Use stable viewport width to avoid scrollbar-induced oscillation.
-        // text_viewport() derives from widget_rect (set in paint), which is stable.
-        // On first frame, widget_rect is zero, so fall back to constraints-derived text_width.
-        let stable_vp_width = {
-            let vp_w = self.text_viewport().width;
-            if vp_w > 0.0 { vp_w } else { text_width }
+        // S2.FIX: Use stable viewport dimensions from widget_rect (set in paint).
+        // The parent Flex positions us with bounded rects, but re-layouts with infinite constraints.
+        // Using the painted rect dimensions ensures viewport matches actual visible area.
+        // On first frame, widget_rect is zero, so fall back to layout-computed values.
+        let text_vp = self.text_viewport();
+        let stable_vp_width = if text_vp.width > 0.0 {
+            text_vp.width
+        } else {
+            text_width
+        };
+        let stable_vp_height = if text_vp.height > 0.0 {
+            text_vp.height
+        } else {
+            (height - Self::PADDING * 2.0).max(0.0)
         };
 
         {
             let mut scroll = self.state.scroll.borrow_mut();
             scroll.set_content_size(Size::new(cache_content_width, cache_content_height));
-            scroll.set_viewport_size(Size::new(stable_vp_width, height - Self::PADDING * 2.0));
+            scroll.set_viewport_size(Size::new(stable_vp_width, stable_vp_height));
             // NOTE: clamp_target() moved after ensure_focus_visible() to avoid
             // clamping before caret-follow scroll adjustment is applied.
         }
@@ -1659,6 +1675,42 @@ impl Widget for TextArea {
 
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {
         self.hover = false;
+    }
+
+    fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, _tree_widget_id: TreeWidgetId) {
+        // Paint vertical scrollbar if content exceeds viewport
+        let scroll = self.state.scroll.borrow();
+        let content_h = scroll.content_size.height;
+        let viewport_h = scroll.viewport_size.height;
+
+        if self.scrollbar_v.is_visible(content_h, viewport_h) {
+            let scroll_y = scroll.target_offset().1;
+            let max_scroll_y = scroll.max_scroll().1;
+            drop(scroll);
+
+            // Compute scrollbar geometry
+            let geom = self.scrollbar_v.geometry(
+                0.0,
+                0.0,
+                rect.width,
+                rect.height,
+                content_h,
+                scroll_y,
+                max_scroll_y,
+            );
+
+            // Convert thumb to absolute coords for rendering
+            let abs_thumb = RectF::new(
+                rect.x + geom.thumb.x,
+                rect.y + geom.thumb.y,
+                geom.thumb.width,
+                geom.thumb.height,
+            );
+            let thumb_color = self.scrollbar_v.thumb_color();
+            let corner_radius = self.scrollbar_v.config.corner_radius;
+            cx.scene
+                .push_rounded_rect(abs_thumb, thumb_color, corner_radius, 3);
+        }
     }
 }
 
