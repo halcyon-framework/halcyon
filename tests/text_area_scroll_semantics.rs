@@ -500,3 +500,169 @@ fn h_scrollbar_not_visible_when_content_fits() {
         "H-scrollbar should not be visible when content fits"
     );
 }
+
+// ============================================================================
+// 8. Corner Collision Tests
+// ============================================================================
+
+#[test]
+fn corner_no_hit_when_both_scrollbars_visible() {
+    // When both scrollbars are visible, clicking in the bottom-right corner
+    // should not start either drag.
+    let mut textarea = TextArea::new().with_fixed_height(100.0);
+
+    // Widget: 200x100, content much larger than viewport to show both scrollbars
+    textarea.set_widget_rect_for_test(RectF::new(0.0, 0.0, 200.0, 100.0));
+    // Vertical: content_h > viewport_h
+    textarea.set_scroll_state_for_test(80.0, 200.0, 0.0);
+    // Horizontal: content_w > viewport_w
+    textarea.set_hscroll_state_for_test(180.0, 400.0, 0.0);
+
+    // Both scrollbars should be visible
+    assert!(textarea.debug_v_scrollbar_visible_for_test());
+    assert!(textarea.debug_h_scrollbar_visible_for_test());
+
+    // Click in the corner (bottom-right area where scrollbars would overlap)
+    // scrollbar thickness = 10, so corner is x >= 190, y >= 90
+    let corner_x = 195.0;
+    let corner_y = 95.0;
+
+    // Neither scrollbar should claim this hit
+    let v_hit = textarea.test_scrollbar_v_hit(corner_x, corner_y);
+    let h_hit = textarea.test_scrollbar_h_hit(corner_x, corner_y);
+
+    assert!(!v_hit, "Vertical scrollbar should not hit corner area");
+    assert!(!h_hit, "Horizontal scrollbar should not hit corner area");
+}
+
+// ============================================================================
+// 9. Horizontal Scrollbar Hover Tests
+// ============================================================================
+
+#[test]
+fn horizontal_scrollbar_hover_toggles() {
+    let mut textarea = TextArea::new().with_fixed_height(100.0);
+
+    // Widget: 200x100, wide content for horizontal scrollbar
+    textarea.set_widget_rect_for_test(RectF::new(0.0, 0.0, 200.0, 100.0));
+    textarea.set_hscroll_state_for_test(180.0, 400.0, 0.0);
+
+    assert!(
+        textarea.debug_h_scrollbar_visible_for_test(),
+        "H-scrollbar should be visible"
+    );
+
+    // Initial state: not hovered
+    let (_, h_hovered_initial) = textarea.debug_scrollbar_hover_for_test();
+    assert!(
+        !h_hovered_initial,
+        "H-scrollbar should not be hovered initially"
+    );
+
+    // Move to horizontal scrollbar thumb area (bottom edge, middle of track)
+    // scrollbar thickness = 10, so h-scrollbar y starts at 100 - 10 = 90
+    textarea.test_scrollbar_hover_update(100.0, 95.0);
+    let (_, h_hovered_over) = textarea.debug_scrollbar_hover_for_test();
+    assert!(
+        h_hovered_over,
+        "H-scrollbar should be hovered when pointer over thumb"
+    );
+
+    // Move away from scrollbar
+    textarea.test_scrollbar_hover_update(100.0, 50.0);
+    let (_, h_hovered_away) = textarea.debug_scrollbar_hover_for_test();
+    assert!(
+        !h_hovered_away,
+        "H-scrollbar should not be hovered when pointer moves away"
+    );
+}
+
+#[test]
+fn vertical_scrollbar_hover_toggles() {
+    let mut textarea = TextArea::new().with_fixed_height(100.0);
+
+    // Widget: 200x100, tall content for vertical scrollbar
+    textarea.set_widget_rect_for_test(RectF::new(0.0, 0.0, 200.0, 100.0));
+    textarea.set_scroll_state_for_test(80.0, 200.0, 0.0);
+
+    assert!(
+        textarea.debug_v_scrollbar_visible_for_test(),
+        "V-scrollbar should be visible"
+    );
+
+    // Initial state: not hovered
+    let (v_hovered_initial, _) = textarea.debug_scrollbar_hover_for_test();
+    assert!(
+        !v_hovered_initial,
+        "V-scrollbar should not be hovered initially"
+    );
+
+    // Move to vertical scrollbar thumb area (right edge, near top)
+    // scrollbar thickness = 10, so v-scrollbar x starts at 200 - 10 = 190
+    textarea.test_scrollbar_hover_update(195.0, 20.0);
+    let (v_hovered_over, _) = textarea.debug_scrollbar_hover_for_test();
+    assert!(
+        v_hovered_over,
+        "V-scrollbar should be hovered when pointer over thumb"
+    );
+
+    // Move away from scrollbar
+    textarea.test_scrollbar_hover_update(100.0, 50.0);
+    let (v_hovered_away, _) = textarea.debug_scrollbar_hover_for_test();
+    assert!(
+        !v_hovered_away,
+        "V-scrollbar should not be hovered when pointer moves away"
+    );
+}
+
+// ============================================================================
+// 10. Drag Exclusivity Tests (state-based)
+// ============================================================================
+
+#[test]
+fn drag_exclusivity_v_active_blocks_h_start() {
+    // When vertical scrollbar drag is active, horizontal drag cannot start
+    let mut textarea = TextArea::new().with_fixed_height(100.0);
+
+    textarea.set_widget_rect_for_test(RectF::new(0.0, 0.0, 200.0, 100.0));
+    textarea.set_scroll_state_for_test(80.0, 200.0, 0.0);
+    textarea.set_hscroll_state_for_test(180.0, 400.0, 0.0);
+
+    // Simulate starting v-drag
+    let v_hit = textarea.test_scrollbar_v_hit(195.0, 20.0);
+    assert!(v_hit, "V-scrollbar should hit");
+
+    let (v_dragging, _) = textarea.debug_scrollbar_dragging_for_test();
+    assert!(v_dragging, "V-scrollbar should be dragging");
+
+    // Now try to start h-drag - should fail due to exclusivity
+    let h_hit = textarea.test_scrollbar_h_hit(100.0, 95.0);
+    assert!(
+        !h_hit,
+        "H-scrollbar should not start drag while V is dragging"
+    );
+}
+
+#[test]
+fn drag_exclusivity_h_active_blocks_v_start() {
+    // When horizontal scrollbar drag is active, vertical drag cannot start
+    let mut textarea = TextArea::new().with_fixed_height(100.0);
+
+    textarea.set_widget_rect_for_test(RectF::new(0.0, 0.0, 200.0, 100.0));
+    textarea.set_scroll_state_for_test(80.0, 200.0, 0.0);
+    textarea.set_hscroll_state_for_test(180.0, 400.0, 0.0);
+
+    // Simulate starting h-drag
+    let h_hit = textarea.test_scrollbar_h_hit(100.0, 95.0);
+    assert!(h_hit, "H-scrollbar should hit");
+
+    let (_, h_dragging) = textarea.debug_scrollbar_dragging_for_test();
+    assert!(h_dragging, "H-scrollbar should be dragging");
+
+    // Now try to start v-drag - should fail due to exclusivity
+    let v_hit = textarea.test_scrollbar_v_hit(195.0, 20.0);
+    assert!(
+        !v_hit,
+        "V-scrollbar should not start drag while H is dragging"
+    );
+}

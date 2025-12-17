@@ -807,9 +807,16 @@ impl TextArea {
         cx: &mut EventContext,
         pe: &crate::core::event::PointerEvent,
     ) -> bool {
+        // Drag exclusivity: if horizontal drag is active, don't start vertical
+        if self.scrollbar_h_dragging {
+            return false;
+        }
+
         let scroll = self.state.scroll.borrow();
         let content_h = scroll.content_size.height;
+        let content_w = scroll.content_size.width;
         let viewport_h = scroll.viewport_size.height;
+        let viewport_w = scroll.viewport_size.width;
 
         if !self.scrollbar_v.is_visible(content_h, viewport_h) {
             return false;
@@ -823,17 +830,36 @@ impl TextArea {
         let (local_x, local_y) = pe.local_pos;
         let (_, global_y) = pe.global_pos;
 
+        // Check for corner collision: if both scrollbars visible, exclude bottom-right corner
+        let h_visible = self.scrollbar_h.is_visible(content_w, viewport_w);
+        let v_thickness = self.scrollbar_v.config.thickness;
+        let h_thickness = self.scrollbar_h.config.thickness;
+        if h_visible {
+            let corner_x = rect.width - v_thickness;
+            let corner_y = rect.height - h_thickness;
+            if local_x >= corner_x && local_y >= corner_y {
+                return false; // Click in corner - no hit
+            }
+        }
+
+        // Use same track height as paint_overlay: reduce when h_scrollbar visible
+        let track_height = if h_visible {
+            rect.height - h_thickness
+        } else {
+            rect.height
+        };
+
         // Compute scrollbar geometry (viewport-local coordinates)
         let geom = self.scrollbar_v.geometry(
             0.0,
             0.0,
             rect.width,
-            rect.height,
+            track_height,
             content_h,
             scroll_y,
             max_y,
         );
-        let hit_rect = self.scrollbar_v.hit_rect(rect.width, rect.height);
+        let hit_rect = self.scrollbar_v.hit_rect(rect.width, track_height);
 
         // Check if click is in scrollbar area
         let thumb_hit = geom
@@ -922,9 +948,16 @@ impl TextArea {
         cx: &mut EventContext,
         pe: &crate::core::event::PointerEvent,
     ) -> bool {
+        // Drag exclusivity: if vertical drag is active, don't start horizontal
+        if self.scrollbar_v_dragging {
+            return false;
+        }
+
         let scroll = self.state.scroll.borrow();
         let content_w = scroll.content_size.width;
+        let content_h = scroll.content_size.height;
         let viewport_w = scroll.viewport_size.width;
+        let viewport_h = scroll.viewport_size.height;
 
         if !self.scrollbar_h.is_visible(content_w, viewport_w) {
             return false;
@@ -939,17 +972,36 @@ impl TextArea {
         let (local_x, local_y) = pe.local_pos;
         let (global_x, _) = pe.global_pos;
 
+        // Check for corner collision: if both scrollbars visible, exclude bottom-right corner
+        let v_visible = self.scrollbar_v.is_visible(content_h, viewport_h);
+        let v_thickness = self.scrollbar_v.config.thickness;
+        let h_thickness = self.scrollbar_h.config.thickness;
+        if v_visible {
+            let corner_x = rect.width - v_thickness;
+            let corner_y = rect.height - h_thickness;
+            if local_x >= corner_x && local_y >= corner_y {
+                return false; // Click in corner - no hit
+            }
+        }
+
+        // Use same track width as paint_overlay: reduce when v_scrollbar visible
+        let track_width = if v_visible {
+            rect.width - v_thickness
+        } else {
+            rect.width
+        };
+
         // Compute scrollbar geometry (viewport-local coordinates)
         let geom = self.scrollbar_h.geometry(
             0.0,
             0.0,
-            rect.width,
+            track_width,
             rect.height,
             content_w,
             scroll_x,
             max_x,
         );
-        let hit_rect = self.scrollbar_h.hit_rect(rect.width, rect.height);
+        let hit_rect = self.scrollbar_h.hit_rect(track_width, rect.height);
 
         // Check if click is in scrollbar area
         let thumb_hit = geom
@@ -1028,43 +1080,83 @@ impl TextArea {
         }
     }
 
-    /// Update scrollbar hover state
+    /// Update scrollbar hover state for both vertical and horizontal scrollbars
     fn update_scrollbar_hover(&mut self, pe: &crate::core::event::PointerEvent) {
         let scroll = self.state.scroll.borrow();
         let content_h = scroll.content_size.height;
+        let content_w = scroll.content_size.width;
         let viewport_h = scroll.viewport_size.height;
-
-        if !self.scrollbar_v.is_visible(content_h, viewport_h) {
-            return;
-        }
-
+        let viewport_w = scroll.viewport_size.width;
         let scroll_y = scroll.target_offset().1;
+        let scroll_x = scroll.target_offset().0;
         let max_y = scroll.max_scroll().1;
+        let max_x = scroll.max_scroll().0;
         drop(scroll);
 
         let rect = self.widget_rect.get();
         let (local_x, local_y) = pe.local_pos;
+        let point = crate::core::math::Point::new(local_x, local_y);
 
-        let geom = self.scrollbar_v.geometry(
-            0.0,
-            0.0,
-            rect.width,
-            rect.height,
-            content_h,
-            scroll_y,
-            max_y,
-        );
-
-        let hovered = geom
-            .thumb
-            .contains(crate::core::math::Point::new(local_x, local_y));
+        let v_visible = self.scrollbar_v.is_visible(content_h, viewport_h);
+        let h_visible = self.scrollbar_h.is_visible(content_w, viewport_w);
+        let v_thickness = self.scrollbar_v.config.thickness;
+        let h_thickness = self.scrollbar_h.config.thickness;
 
         use crate::widgets::scrollbar::ScrollbarState;
-        self.scrollbar_v.state = if hovered {
-            ScrollbarState::Hovered
-        } else {
-            ScrollbarState::Normal
-        };
+
+        // Update vertical scrollbar hover (if not currently dragging it)
+        if v_visible && !self.scrollbar_v_dragging {
+            // Use same track height as paint_overlay
+            let track_height = if h_visible {
+                rect.height - h_thickness
+            } else {
+                rect.height
+            };
+            let geom = self.scrollbar_v.geometry(
+                0.0,
+                0.0,
+                rect.width,
+                track_height,
+                content_h,
+                scroll_y,
+                max_y,
+            );
+            let hovered = geom.thumb.contains(point);
+            self.scrollbar_v.state = if hovered {
+                ScrollbarState::Hovered
+            } else {
+                ScrollbarState::Normal
+            };
+        } else if !self.scrollbar_v_dragging {
+            self.scrollbar_v.state = ScrollbarState::Normal;
+        }
+
+        // Update horizontal scrollbar hover (if not currently dragging it)
+        if h_visible && !self.scrollbar_h_dragging {
+            // Use same track width as paint_overlay
+            let track_width = if v_visible {
+                rect.width - v_thickness
+            } else {
+                rect.width
+            };
+            let geom = self.scrollbar_h.geometry(
+                0.0,
+                0.0,
+                track_width,
+                rect.height,
+                content_w,
+                scroll_x,
+                max_x,
+            );
+            let hovered = geom.thumb.contains(point);
+            self.scrollbar_h.state = if hovered {
+                ScrollbarState::Hovered
+            } else {
+                ScrollbarState::Normal
+            };
+        } else if !self.scrollbar_h_dragging {
+            self.scrollbar_h.state = ScrollbarState::Normal;
+        }
     }
 }
 
@@ -1538,19 +1630,35 @@ impl Widget for TextArea {
                         // Scroll direction mapping:
                         // - Shift+wheel OR delta_x: horizontal scroll
                         // - Otherwise: vertical scroll
+                        //
+                        // Only consume (return true) if scrollbar is visible and can scroll.
+                        let scroll = self.state.scroll.borrow();
+                        let content_w = scroll.content_size.width;
+                        let content_h = scroll.content_size.height;
+                        let viewport_w = scroll.viewport_size.width;
+                        let viewport_h = scroll.viewport_size.height;
+                        drop(scroll);
+
+                        let h_visible = self.scrollbar_h.is_visible(content_w, viewport_w);
+                        let v_visible = self.scrollbar_v.is_visible(content_h, viewport_h);
+
                         let shift_held = pe.modifiers.shift;
 
                         if shift_held || delta_x.abs() > delta_y.abs() {
-                            // Horizontal scroll: use delta_x if available, else map delta_y
-                            let dx = if delta_x.abs() > 0.1 {
-                                delta_x
+                            // Horizontal scroll: only consume if h_scrollbar is visible
+                            if h_visible {
+                                let dx = if delta_x.abs() > 0.1 {
+                                    delta_x
+                                } else {
+                                    delta_y
+                                };
+                                self.state.scroll.borrow_mut().scroll_by(-dx, 0.0);
+                                true
                             } else {
-                                delta_y
-                            };
-                            self.state.scroll.borrow_mut().scroll_by(-dx, 0.0);
-                            true
-                        } else if self.editing_policy.allow_vertical_scroll {
-                            // Vertical scroll
+                                false // Let parent handle scroll
+                            }
+                        } else if self.editing_policy.allow_vertical_scroll && v_visible {
+                            // Vertical scroll: only consume if v_scrollbar is visible
                             self.state.scroll.borrow_mut().scroll_by(0.0, -delta_y);
                             true
                         } else {
@@ -2710,5 +2818,63 @@ impl TextArea {
         let mut scroll = self.state.scroll.borrow_mut();
         scroll.set_content_size(content);
         scroll.set_viewport_size(viewport);
+    }
+
+    /// Get scrollbar hover states for testing.
+    /// Returns (v_hovered, h_hovered).
+    pub fn debug_scrollbar_hover_for_test(&self) -> (bool, bool) {
+        use crate::widgets::scrollbar::ScrollbarState;
+        let v_hovered = self.scrollbar_v.state == ScrollbarState::Hovered;
+        let h_hovered = self.scrollbar_h.state == ScrollbarState::Hovered;
+        (v_hovered, h_hovered)
+    }
+
+    /// Test helper to simulate pointer down on scrollbar and return whether it hit.
+    /// Returns true if the scrollbar consumed the event.
+    pub fn test_scrollbar_v_hit(&mut self, local_x: f32, local_y: f32) -> bool {
+        let pe = crate::core::event::PointerEvent {
+            kind: crate::core::event::PointerEventKind::Down,
+            button: Some(crate::core::event::PointerButton::Primary),
+            global_pos: (local_x, local_y),
+            local_pos: (local_x, local_y),
+            modifiers: crate::core::event::Modifiers::default(),
+        };
+        let mut cx = crate::core::widget::EventContext::new(
+            crate::utils::id::TreeWidgetId(0),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+        );
+        self.handle_scrollbar_down(&mut cx, &pe)
+    }
+
+    /// Test helper to simulate pointer down on horizontal scrollbar and return whether it hit.
+    pub fn test_scrollbar_h_hit(&mut self, local_x: f32, local_y: f32) -> bool {
+        let pe = crate::core::event::PointerEvent {
+            kind: crate::core::event::PointerEventKind::Down,
+            button: Some(crate::core::event::PointerButton::Primary),
+            global_pos: (local_x, local_y),
+            local_pos: (local_x, local_y),
+            modifiers: crate::core::event::Modifiers::default(),
+        };
+        let mut cx = crate::core::widget::EventContext::new(
+            crate::utils::id::TreeWidgetId(0),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+        );
+        self.handle_scrollbar_h_down(&mut cx, &pe)
+    }
+
+    /// Test helper to simulate pointer move for hover testing.
+    pub fn test_scrollbar_hover_update(&mut self, local_x: f32, local_y: f32) {
+        let pe = crate::core::event::PointerEvent {
+            kind: crate::core::event::PointerEventKind::Move,
+            button: None,
+            global_pos: (local_x, local_y),
+            local_pos: (local_x, local_y),
+            modifiers: crate::core::event::Modifiers::default(),
+        };
+        self.update_scrollbar_hover(&pe);
     }
 }
