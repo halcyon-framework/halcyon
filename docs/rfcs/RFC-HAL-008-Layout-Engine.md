@@ -545,3 +545,7 @@ Everything else (events, renderer, docking, etc.) will sit on top of this.
 **Flex::column correction note:**
 Flex::column must NEVER use measured child widths to infer container width if the child is ScrollArea.
 ScrollArea is always treated as "stretch to full width" regardless of alignment.
+
+---
+
+See also: RFC-HAL-110

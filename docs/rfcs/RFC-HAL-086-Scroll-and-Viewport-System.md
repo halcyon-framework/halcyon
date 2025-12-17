@@ -551,3 +551,7 @@ ScrollArea MUST NOT have two competing width sources.
 
 Allowed source: assigned rect from parent.
 Forbidden sources: viewport-size-only models, child-content-sized models.
+
+---
+
+See also: RFC-HAL-110

@@ -583,6 +583,10 @@ When you (or CC) start implementing RFC-HAL-009, the concrete tasks are:
 
 Once this is in place, Halcyon can host **serious trading widgets** with reliable interaction semantics, and the charting/selection logic you already have conceptually can be ported into a Halcyon widget cleanly.
 
+---
+
+See also: RFC-HAL-110
+
 ```
 ::contentReference[oaicite:0]{index=0}
 ```

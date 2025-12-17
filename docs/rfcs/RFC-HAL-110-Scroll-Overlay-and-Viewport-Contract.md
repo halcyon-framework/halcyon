@@ -2,7 +2,7 @@
 
 **Unified Scroll Overlay & Viewport Contract**
 
-**Status:** Draft → Binding
+**Status:** Binding
 **Scope:** Scrollable widgets using overlay scrollbars
 **Applies to:** TextArea (now), ListView, CodeEditor, CanvasViewport (future)
 **Non-Goals:** No rendering style, no animation policy, no theming
@@ -207,10 +207,8 @@ TextArea is the reference implementation.
 
 ## 13. Reference Implementation
 
-* `TextArea` (current master)
-* `tests/text_area_scroll_semantics.rs`
-
-These tests are **normative**, not illustrative.
+Reference implementation: TextArea (master)
+Normative tests: tests/text_area_scroll_semantics.rs
 
 ---
 

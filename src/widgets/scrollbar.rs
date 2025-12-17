@@ -166,6 +166,25 @@ pub struct ScrollbarGeometry {
     pub available_track: f32,
 }
 
+// =============================================================================
+// RFC-HAL-110: Unified Scrollbar Layout (single source of truth)
+// =============================================================================
+
+/// Unified scrollbar layout - single source of truth for paint, hit-test, hover, drag.
+///
+/// RFC-HAL-110 INV-G2: Paint = Hit-Test Geometry.
+/// This struct is computed once and used for ALL scrollbar operations.
+/// No independent geometry calculations allowed anywhere else.
+#[derive(Debug, Clone, Copy)]
+pub struct ScrollbarLayout {
+    /// Track rectangle (full scrollbar area, already accounts for corner exclusion)
+    pub track: RectF,
+    /// Thumb rectangle (draggable portion)
+    pub thumb: RectF,
+    /// Hit rect for pointer detection (may be expanded for easier clicking)
+    pub hit_rect: RectF,
+}
+
 /// Vertical scrollbar state
 #[derive(Debug, Clone, Copy)]
 pub struct ScrollbarV {
@@ -281,6 +300,73 @@ impl ScrollbarV {
             thickness + expansion, // Total width includes expansion
             viewport_height,
         )
+    }
+
+    /// RFC-HAL-110: Unified layout computation.
+    ///
+    /// Single source of truth for paint, hit-test, hover, and drag initiation.
+    /// `track_limit` already accounts for gutter reservation and corner exclusion.
+    ///
+    /// # Arguments
+    /// - `widget_rect`: Full widget rectangle
+    /// - `track_limit`: Track height limit (widget_rect.height minus h_scrollbar if both visible)
+    /// - `content`: Total content height
+    /// - `viewport`: Visible viewport height (used for max_scroll calculation)
+    /// - `scroll`: Current scroll offset
+    pub fn layout(
+        &self,
+        widget_rect: RectF,
+        track_limit: f32,
+        content: f32,
+        viewport: f32,
+        scroll: f32,
+    ) -> ScrollbarLayout {
+        let thickness = self.config.thickness;
+        let max_scroll = (content - viewport).max(0.0);
+
+        // Track positioned at right edge of widget, height limited by track_limit
+        let track = RectF::new(
+            widget_rect.x + widget_rect.width - thickness,
+            widget_rect.y,
+            thickness,
+            track_limit,
+        );
+
+        // Thumb height proportional to track/content ratio (like the old geometry() method)
+        let ratio = if content > 0.0 {
+            (track_limit / content).min(1.0)
+        } else {
+            1.0
+        };
+        let thumb_height = (track_limit * ratio)
+            .max(self.config.min_thumb_size)
+            .min(track_limit);
+
+        // Thumb Y position based on scroll position
+        let available_track = track_limit - thumb_height;
+        let scroll_ratio = if max_scroll > 0.0 {
+            scroll / max_scroll
+        } else {
+            0.0
+        };
+        let thumb_y = widget_rect.y + available_track * scroll_ratio;
+
+        let thumb = RectF::new(track.x, thumb_y, thickness, thumb_height);
+
+        // Hit rect extends to the left for easier clicking
+        let expansion = self.config.hit_expansion;
+        let hit_rect = RectF::new(
+            widget_rect.x + widget_rect.width - thickness - expansion,
+            widget_rect.y,
+            thickness + expansion,
+            track_limit,
+        );
+
+        ScrollbarLayout {
+            track,
+            thumb,
+            hit_rect,
+        }
     }
 
     /// Begin drag operation
@@ -484,6 +570,73 @@ impl ScrollbarH {
         )
     }
 
+    /// RFC-HAL-110: Unified layout computation.
+    ///
+    /// Single source of truth for paint, hit-test, hover, and drag initiation.
+    /// `track_limit` already accounts for gutter reservation and corner exclusion.
+    ///
+    /// # Arguments
+    /// - `widget_rect`: Full widget rectangle
+    /// - `track_limit`: Track width limit (widget_rect.width minus v_scrollbar if both visible)
+    /// - `content`: Total content width
+    /// - `viewport`: Visible viewport width (used for max_scroll calculation)
+    /// - `scroll`: Current scroll offset
+    pub fn layout(
+        &self,
+        widget_rect: RectF,
+        track_limit: f32,
+        content: f32,
+        viewport: f32,
+        scroll: f32,
+    ) -> ScrollbarLayout {
+        let thickness = self.config.thickness;
+        let max_scroll = (content - viewport).max(0.0);
+
+        // Track positioned at bottom edge of widget, width limited by track_limit
+        let track = RectF::new(
+            widget_rect.x,
+            widget_rect.y + widget_rect.height - thickness,
+            track_limit,
+            thickness,
+        );
+
+        // Thumb width proportional to track/content ratio (like the old geometry() method)
+        let ratio = if content > 0.0 {
+            (track_limit / content).min(1.0)
+        } else {
+            1.0
+        };
+        let thumb_width = (track_limit * ratio)
+            .max(self.config.min_thumb_size)
+            .min(track_limit);
+
+        // Thumb X position based on scroll position
+        let available_track = track_limit - thumb_width;
+        let scroll_ratio = if max_scroll > 0.0 {
+            scroll / max_scroll
+        } else {
+            0.0
+        };
+        let thumb_x = widget_rect.x + available_track * scroll_ratio;
+
+        let thumb = RectF::new(thumb_x, track.y, thumb_width, thickness);
+
+        // Hit rect extends upward for easier clicking
+        let expansion = self.config.hit_expansion;
+        let hit_rect = RectF::new(
+            widget_rect.x,
+            widget_rect.y + widget_rect.height - thickness - expansion,
+            track_limit,
+            thickness + expansion,
+        );
+
+        ScrollbarLayout {
+            track,
+            thumb,
+            hit_rect,
+        }
+    }
+
     /// Begin drag operation
     ///
     /// RFC-HAL-086 Stage 10: Captures full track geometry at drag start
@@ -558,5 +711,133 @@ impl ScrollbarH {
     /// Check if scrollbar should be visible (content overflows viewport)
     pub fn is_visible(&self, content_width: f32, viewport_width: f32) -> bool {
         content_width > viewport_width
+    }
+}
+
+// =============================================================================
+// RFC-HAL-110 Tests: Unified Scrollbar Layout
+// =============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RFC-HAL-110 INV-G2: layout() produces identical geometry for paint/hit-test.
+    /// Calling layout() multiple times with same params returns identical results.
+    #[test]
+    fn layout_v_is_deterministic() {
+        let scrollbar = ScrollbarV::new();
+        let widget_rect = RectF::new(0.0, 0.0, 200.0, 100.0);
+        let track_limit = 100.0;
+        let content = 300.0;
+        let viewport = 100.0;
+        let scroll = 50.0;
+
+        let layout1 = scrollbar.layout(widget_rect, track_limit, content, viewport, scroll);
+        let layout2 = scrollbar.layout(widget_rect, track_limit, content, viewport, scroll);
+
+        assert_eq!(layout1.track.x, layout2.track.x);
+        assert_eq!(layout1.track.y, layout2.track.y);
+        assert_eq!(layout1.track.width, layout2.track.width);
+        assert_eq!(layout1.track.height, layout2.track.height);
+        assert_eq!(layout1.thumb.x, layout2.thumb.x);
+        assert_eq!(layout1.thumb.y, layout2.thumb.y);
+        assert_eq!(layout1.thumb.width, layout2.thumb.width);
+        assert_eq!(layout1.thumb.height, layout2.thumb.height);
+        assert_eq!(layout1.hit_rect.x, layout2.hit_rect.x);
+        assert_eq!(layout1.hit_rect.y, layout2.hit_rect.y);
+    }
+
+    #[test]
+    fn layout_h_is_deterministic() {
+        let scrollbar = ScrollbarH::new();
+        let widget_rect = RectF::new(0.0, 0.0, 200.0, 100.0);
+        let track_limit = 200.0;
+        let content = 400.0;
+        let viewport = 200.0;
+        let scroll = 50.0;
+
+        let layout1 = scrollbar.layout(widget_rect, track_limit, content, viewport, scroll);
+        let layout2 = scrollbar.layout(widget_rect, track_limit, content, viewport, scroll);
+
+        assert_eq!(layout1.track.x, layout2.track.x);
+        assert_eq!(layout1.track.y, layout2.track.y);
+        assert_eq!(layout1.track.width, layout2.track.width);
+        assert_eq!(layout1.track.height, layout2.track.height);
+        assert_eq!(layout1.thumb.x, layout2.thumb.x);
+        assert_eq!(layout1.thumb.y, layout2.thumb.y);
+    }
+
+    /// Track limit reduces track height/width (corner exclusion).
+    #[test]
+    fn layout_v_respects_track_limit() {
+        let scrollbar = ScrollbarV::new();
+        let widget_rect = RectF::new(0.0, 0.0, 200.0, 100.0);
+
+        // Without corner exclusion
+        let layout_full = scrollbar.layout(widget_rect, 100.0, 300.0, 100.0, 0.0);
+        // With corner exclusion (track_limit = 90, simulating h_scrollbar taking 10px)
+        let layout_reduced = scrollbar.layout(widget_rect, 90.0, 300.0, 100.0, 0.0);
+
+        assert_eq!(layout_full.track.height, 100.0);
+        assert_eq!(layout_reduced.track.height, 90.0);
+        // Hit rect should also respect track limit
+        assert_eq!(layout_full.hit_rect.height, 100.0);
+        assert_eq!(layout_reduced.hit_rect.height, 90.0);
+    }
+
+    #[test]
+    fn layout_h_respects_track_limit() {
+        let scrollbar = ScrollbarH::new();
+        let widget_rect = RectF::new(0.0, 0.0, 200.0, 100.0);
+
+        // Without corner exclusion
+        let layout_full = scrollbar.layout(widget_rect, 200.0, 400.0, 200.0, 0.0);
+        // With corner exclusion (track_limit = 190, simulating v_scrollbar taking 10px)
+        let layout_reduced = scrollbar.layout(widget_rect, 190.0, 400.0, 200.0, 0.0);
+
+        assert_eq!(layout_full.track.width, 200.0);
+        assert_eq!(layout_reduced.track.width, 190.0);
+        // Hit rect should also respect track limit
+        assert_eq!(layout_full.hit_rect.width, 200.0);
+        assert_eq!(layout_reduced.hit_rect.width, 190.0);
+    }
+
+    /// Thumb is contained within track bounds.
+    #[test]
+    fn layout_v_thumb_within_track() {
+        let scrollbar = ScrollbarV::new();
+        let widget_rect = RectF::new(0.0, 0.0, 200.0, 100.0);
+
+        // Test at various scroll positions
+        for scroll in [0.0, 50.0, 100.0, 200.0] {
+            let layout = scrollbar.layout(widget_rect, 100.0, 300.0, 100.0, scroll);
+            assert!(
+                layout.thumb.y >= layout.track.y,
+                "Thumb top should be >= track top at scroll={scroll}"
+            );
+            assert!(
+                layout.thumb.y + layout.thumb.height <= layout.track.y + layout.track.height,
+                "Thumb bottom should be <= track bottom at scroll={scroll}"
+            );
+        }
+    }
+
+    #[test]
+    fn layout_h_thumb_within_track() {
+        let scrollbar = ScrollbarH::new();
+        let widget_rect = RectF::new(0.0, 0.0, 200.0, 100.0);
+
+        for scroll in [0.0, 50.0, 100.0, 200.0] {
+            let layout = scrollbar.layout(widget_rect, 200.0, 400.0, 200.0, scroll);
+            assert!(
+                layout.thumb.x >= layout.track.x,
+                "Thumb left should be >= track left at scroll={scroll}"
+            );
+            assert!(
+                layout.thumb.x + layout.thumb.width <= layout.track.x + layout.track.width,
+                "Thumb right should be <= track right at scroll={scroll}"
+            );
+        }
     }
 }

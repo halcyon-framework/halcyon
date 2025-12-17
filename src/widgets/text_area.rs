@@ -87,7 +87,7 @@ use crate::core::text_edit_policy::{
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use crate::widgets::scrollbar::{ScrollbarH, ScrollbarV};
+use crate::widgets::scrollbar::{ScrollbarH, ScrollbarLayout, ScrollbarV};
 use crate::widgets::text_document::TextDocument;
 use crate::widgets::text_layout_cache::TextLayoutCache;
 use std::cell::{Cell, RefCell};
@@ -830,47 +830,30 @@ impl TextArea {
         let (local_x, local_y) = pe.local_pos;
         let (_, global_y) = pe.global_pos;
 
-        // Check for corner collision: if both scrollbars visible, exclude bottom-right corner
+        // RFC-HAL-110: Use unified layout for all scrollbar geometry
         let h_visible = self.scrollbar_h.is_visible(content_w, viewport_w);
-        let v_thickness = self.scrollbar_v.config.thickness;
         let h_thickness = self.scrollbar_h.config.thickness;
-        if h_visible {
-            let corner_x = rect.width - v_thickness;
-            let corner_y = rect.height - h_thickness;
-            if local_x >= corner_x && local_y >= corner_y {
-                return false; // Click in corner - no hit
-            }
-        }
 
-        // Use same track height as paint_overlay: reduce when h_scrollbar visible
-        let track_height = if h_visible {
+        // Track limit accounts for corner exclusion when both scrollbars visible
+        let track_limit = if h_visible {
             rect.height - h_thickness
         } else {
             rect.height
         };
+        let local_rect = RectF::new(0.0, 0.0, rect.width, rect.height);
+        let layout =
+            self.scrollbar_v
+                .layout(local_rect, track_limit, content_h, viewport_h, scroll_y);
 
-        // Compute scrollbar geometry (viewport-local coordinates)
-        let geom = self.scrollbar_v.geometry(
-            0.0,
-            0.0,
-            rect.width,
-            track_height,
-            content_h,
-            scroll_y,
-            max_y,
-        );
-        let hit_rect = self.scrollbar_v.hit_rect(rect.width, track_height);
-
-        // Check if click is in scrollbar area
-        let thumb_hit = geom
-            .thumb
-            .contains(crate::core::math::Point::new(local_x, local_y));
-        let hit_area_contains = hit_rect.contains(crate::core::math::Point::new(local_x, local_y));
+        // Check if click is in scrollbar area (using unified layout)
+        let point = crate::core::math::Point::new(local_x, local_y);
+        let thumb_hit = layout.thumb.contains(point);
+        let hit_area_contains = layout.hit_rect.contains(point);
 
         // Compute track geometry in global coords for drag session
-        let track_top = rect.y + geom.track.y;
-        let track_bottom = track_top + geom.track.height;
-        let thumb_len = geom.thumb.height;
+        let track_top = rect.y + layout.track.y;
+        let track_bottom = track_top + layout.track.height;
+        let thumb_len = layout.thumb.height;
 
         if thumb_hit {
             // Start drag on thumb
@@ -890,7 +873,7 @@ impl TextArea {
             return true;
         } else if hit_area_contains {
             // Click in track area (not on thumb) - jump to position AND start drag
-            let click_ratio = (local_y - geom.track.y) / geom.track.height;
+            let click_ratio = (local_y - layout.track.y) / layout.track.height;
             let new_scroll = click_ratio * max_y;
             self.state
                 .scroll
@@ -972,47 +955,30 @@ impl TextArea {
         let (local_x, local_y) = pe.local_pos;
         let (global_x, _) = pe.global_pos;
 
-        // Check for corner collision: if both scrollbars visible, exclude bottom-right corner
+        // RFC-HAL-110: Use unified layout for all scrollbar geometry
         let v_visible = self.scrollbar_v.is_visible(content_h, viewport_h);
         let v_thickness = self.scrollbar_v.config.thickness;
-        let h_thickness = self.scrollbar_h.config.thickness;
-        if v_visible {
-            let corner_x = rect.width - v_thickness;
-            let corner_y = rect.height - h_thickness;
-            if local_x >= corner_x && local_y >= corner_y {
-                return false; // Click in corner - no hit
-            }
-        }
 
-        // Use same track width as paint_overlay: reduce when v_scrollbar visible
-        let track_width = if v_visible {
+        // Track limit accounts for corner exclusion when both scrollbars visible
+        let track_limit = if v_visible {
             rect.width - v_thickness
         } else {
             rect.width
         };
+        let local_rect = RectF::new(0.0, 0.0, rect.width, rect.height);
+        let layout =
+            self.scrollbar_h
+                .layout(local_rect, track_limit, content_w, viewport_w, scroll_x);
 
-        // Compute scrollbar geometry (viewport-local coordinates)
-        let geom = self.scrollbar_h.geometry(
-            0.0,
-            0.0,
-            track_width,
-            rect.height,
-            content_w,
-            scroll_x,
-            max_x,
-        );
-        let hit_rect = self.scrollbar_h.hit_rect(track_width, rect.height);
-
-        // Check if click is in scrollbar area
-        let thumb_hit = geom
-            .thumb
-            .contains(crate::core::math::Point::new(local_x, local_y));
-        let hit_area_contains = hit_rect.contains(crate::core::math::Point::new(local_x, local_y));
+        // Check if click is in scrollbar area (using unified layout)
+        let point = crate::core::math::Point::new(local_x, local_y);
+        let thumb_hit = layout.thumb.contains(point);
+        let hit_area_contains = layout.hit_rect.contains(point);
 
         // Compute track geometry in global coords for drag session
-        let track_left = rect.x + geom.track.x;
-        let track_right = track_left + geom.track.width;
-        let thumb_len = geom.thumb.width;
+        let track_left = rect.x + layout.track.x;
+        let track_right = track_left + layout.track.width;
+        let thumb_len = layout.thumb.width;
 
         if thumb_hit {
             // Start drag on thumb
@@ -1032,7 +998,7 @@ impl TextArea {
             return true;
         } else if hit_area_contains {
             // Click in track area (not on thumb) - jump to position AND start drag
-            let click_ratio = (local_x - geom.track.x) / geom.track.width;
+            let click_ratio = (local_x - layout.track.x) / layout.track.width;
             let new_scroll = click_ratio * max_x;
             self.state
                 .scroll
@@ -1104,24 +1070,19 @@ impl TextArea {
 
         use crate::widgets::scrollbar::ScrollbarState;
 
-        // Update vertical scrollbar hover (if not currently dragging it)
+        let local_rect = RectF::new(0.0, 0.0, rect.width, rect.height);
+
+        // RFC-HAL-110: Update vertical scrollbar hover using unified layout
         if v_visible && !self.scrollbar_v_dragging {
-            // Use same track height as paint_overlay
-            let track_height = if h_visible {
+            let track_limit = if h_visible {
                 rect.height - h_thickness
             } else {
                 rect.height
             };
-            let geom = self.scrollbar_v.geometry(
-                0.0,
-                0.0,
-                rect.width,
-                track_height,
-                content_h,
-                scroll_y,
-                max_y,
-            );
-            let hovered = geom.thumb.contains(point);
+            let layout =
+                self.scrollbar_v
+                    .layout(local_rect, track_limit, content_h, viewport_h, scroll_y);
+            let hovered = layout.thumb.contains(point);
             self.scrollbar_v.state = if hovered {
                 ScrollbarState::Hovered
             } else {
@@ -1131,24 +1092,17 @@ impl TextArea {
             self.scrollbar_v.state = ScrollbarState::Normal;
         }
 
-        // Update horizontal scrollbar hover (if not currently dragging it)
+        // RFC-HAL-110: Update horizontal scrollbar hover using unified layout
         if h_visible && !self.scrollbar_h_dragging {
-            // Use same track width as paint_overlay
-            let track_width = if v_visible {
+            let track_limit = if v_visible {
                 rect.width - v_thickness
             } else {
                 rect.width
             };
-            let geom = self.scrollbar_h.geometry(
-                0.0,
-                0.0,
-                track_width,
-                rect.height,
-                content_w,
-                scroll_x,
-                max_x,
-            );
-            let hovered = geom.thumb.contains(point);
+            let layout =
+                self.scrollbar_h
+                    .layout(local_rect, track_limit, content_w, viewport_w, scroll_x);
+            let hovered = layout.thumb.contains(point);
             self.scrollbar_h.state = if hovered {
                 ScrollbarState::Hovered
             } else {
@@ -2220,31 +2174,24 @@ impl Widget for TextArea {
 
         let v_visible = self.scrollbar_v.is_visible(content_h, viewport_h);
         let h_visible = self.scrollbar_h.is_visible(content_w, viewport_w);
+        let local_rect = RectF::new(0.0, 0.0, rect.width, rect.height);
 
-        // Paint vertical scrollbar if content exceeds viewport
+        // RFC-HAL-110: Paint vertical scrollbar using unified layout
         if v_visible {
-            // When horizontal scrollbar is visible, reduce track height so they don't overlap
-            let track_height = if h_visible {
+            let track_limit = if h_visible {
                 rect.height - self.scrollbar_h.config.thickness
             } else {
                 rect.height
             };
-
-            let geom = self.scrollbar_v.geometry(
-                0.0,
-                0.0,
-                rect.width,
-                track_height,
-                content_h,
-                scroll_y,
-                max_scroll_y,
-            );
+            let layout =
+                self.scrollbar_v
+                    .layout(local_rect, track_limit, content_h, viewport_h, scroll_y);
 
             let abs_thumb = RectF::new(
-                rect.x + geom.thumb.x,
-                rect.y + geom.thumb.y,
-                geom.thumb.width,
-                geom.thumb.height,
+                rect.x + layout.thumb.x,
+                rect.y + layout.thumb.y,
+                layout.thumb.width,
+                layout.thumb.height,
             );
             let thumb_color = self.scrollbar_v.thumb_color();
             let corner_radius = self.scrollbar_v.config.corner_radius;
@@ -2252,30 +2199,22 @@ impl Widget for TextArea {
                 .push_rounded_rect(abs_thumb, thumb_color, corner_radius, 3);
         }
 
-        // Paint horizontal scrollbar if content exceeds viewport
+        // RFC-HAL-110: Paint horizontal scrollbar using unified layout
         if h_visible {
-            // When vertical scrollbar is visible, reduce track width so they don't overlap
-            let track_width = if v_visible {
+            let track_limit = if v_visible {
                 rect.width - self.scrollbar_v.config.thickness
             } else {
                 rect.width
             };
-
-            let geom = self.scrollbar_h.geometry(
-                0.0,
-                0.0,
-                track_width,
-                rect.height,
-                content_w,
-                scroll_x,
-                max_scroll_x,
-            );
+            let layout =
+                self.scrollbar_h
+                    .layout(local_rect, track_limit, content_w, viewport_w, scroll_x);
 
             let abs_thumb = RectF::new(
-                rect.x + geom.thumb.x,
-                rect.y + geom.thumb.y,
-                geom.thumb.width,
-                geom.thumb.height,
+                rect.x + layout.thumb.x,
+                rect.y + layout.thumb.y,
+                layout.thumb.width,
+                layout.thumb.height,
             );
             let thumb_color = self.scrollbar_h.thumb_color();
             let corner_radius = self.scrollbar_h.config.corner_radius;
