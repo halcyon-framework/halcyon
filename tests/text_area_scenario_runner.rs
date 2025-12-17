@@ -100,6 +100,7 @@ impl ScenarioRunner {
             placeholder: None,
             is_read_only: false,
             is_enabled: true,
+            ..Default::default()
         });
         ta.set_caret_visible_for_test(true);
 
@@ -137,7 +138,7 @@ impl ScenarioRunner {
         }
     }
 
-    fn do_setup(&mut self, text: &str, cursor: usize, viewport_height: f32, widget_rect: RectF) {
+    fn do_setup(&mut self, text: &str, cursor: usize, _viewport_height: f32, widget_rect: RectF) {
         // Set document content
         self.ta = TextArea::new().with_text(text);
         self.ta.set_focused_for_test(true);
@@ -145,6 +146,7 @@ impl ScenarioRunner {
             placeholder: None,
             is_read_only: false,
             is_enabled: true,
+            ..Default::default()
         });
         self.ta.set_caret_visible_for_test(true);
 
@@ -158,9 +160,23 @@ impl ScenarioRunner {
 
         // Compute content height
         let content_height = line_count as f32 * self.line_height;
-        self.ta
-            .set_scroll_state_for_test(viewport_height, content_height, 0.0);
+
+        // Set widget_rect and initial scroll state (with rough viewport estimate)
+        // This is needed because text_viewport() reads content_size from scroll state
+        // to determine scrollbar visibility for gutter reservation.
         self.ta.set_widget_rect_for_test(widget_rect);
+        let base_h = (widget_rect.height - 16.0).max(0.0); // widget_rect - 2*PADDING
+        self.ta
+            .set_scroll_state_for_test(base_h, content_height, 0.0);
+
+        // Now get effective viewport after gutter reservation
+        // (text_viewport accounts for scrollbar gutter when content > viewport)
+        let effective_viewport = self.ta.debug_text_viewport_for_test();
+        let effective_height = effective_viewport.height;
+
+        // Update scroll state with the correct effective viewport
+        self.ta
+            .set_scroll_state_for_test(effective_height, content_height, 0.0);
 
         // Set cursor and selection
         self.ta.set_cursor_for_test(cursor);
@@ -388,15 +404,16 @@ fn assert_cursor(pos: usize) -> ScenarioStep {
 
 /// Script 1: ENTER at BOL repeatedly
 /// Bug: Pressing ENTER at beginning of line should keep caret visible
-/// Use small viewport (40px = 2 lines) to force auto-height origin adjustment
+/// Use small viewport to force auto-height origin adjustment.
+/// Note: viewport_height=56.0 gives ~44px effective after scrollbar gutter (10px + 2px gap).
 #[test]
 fn scenario_enter_at_bol_repeatedly() {
     let mut runner = ScenarioRunner::new();
 
-    // Viewport = 40px = 2 lines at 20px each
+    // Viewport ~2 lines after gutter reservation
     // After 3+ ENTERs, content will exceed viewport
     let result = runner.run(&[
-        setup("Welcome", 0, 40.0),
+        setup("Welcome", 0, 56.0),
         assert_caret_visible(),
         key(KeyCode::Enter), // Line 0: empty, Line 1: "Welcome", cursor at line 1 start
         assert_caret_visible(),
@@ -417,15 +434,16 @@ fn scenario_enter_at_bol_repeatedly() {
 
 /// Script 2: UP/DOWN disappearance
 /// Bug: Moving caret UP causes it to disappear, DOWN brings it back
-/// Use small viewport (40px = 2 lines) to force scroll/origin adjustment
+/// Use small viewport to force scroll/origin adjustment.
+/// Note: viewport_height=56.0 gives ~44px effective after scrollbar gutter (10px + 2px gap).
 #[test]
 fn scenario_up_down_disappearance() {
     let mut runner = ScenarioRunner::new();
 
-    // 5 lines, viewport shows 2
+    // 5 lines (100px content), viewport shows ~2 lines after gutter reservation
     // Start at bottom, navigate up past visible area
     let result = runner.run(&[
-        setup("a\nb\nc\nd\ne", 8, 40.0), // cursor at 'e' (last line)
+        setup("a\nb\nc\nd\ne", 8, 56.0), // cursor at 'e' (last line)
         assert_caret_visible(),
         key(KeyCode::Up), // Move to 'd'
         assert_caret_visible(),
@@ -589,9 +607,9 @@ fn scenario_l1_only_empty_lines() {
 fn scenario_l1_enter_at_bol_creates_visible_empty_lines() {
     let mut runner = ScenarioRunner::new();
 
-    // Small viewport (40px = 2 lines) to stress auto-height origin adjustment
+    // Small viewport (~2 lines after gutter) to stress auto-height origin adjustment
     let result = runner.run(&[
-        setup("abc", 0, 40.0),
+        setup("abc", 0, 56.0),
         assert_cursor(0),
         assert_caret_visible(),
         key(KeyCode::Enter), // Creates empty line 0, cursor at line 1 byte 1

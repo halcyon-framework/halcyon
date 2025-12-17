@@ -64,6 +64,7 @@ fn policy_enabled() -> TextAreaConfig {
         placeholder: None,
         is_read_only: false,
         is_enabled: true,
+        ..Default::default()
     }
 }
 

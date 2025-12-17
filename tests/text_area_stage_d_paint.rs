@@ -51,6 +51,7 @@ fn policy_enabled() -> TextAreaConfig {
         placeholder: None,
         is_read_only: false,
         is_enabled: true,
+        ..Default::default()
     }
 }
 
@@ -80,6 +81,7 @@ fn setup_textarea_for_paint(
 
 /// INV-D.CLIP1: Clip rect is defined in S_layout and equals viewport.
 /// The clip rect should be (padding_left, padding_top, viewport_w, viewport_h).
+/// Note: When scrollbars are visible, viewport dimensions are reduced by gutter reservation.
 #[test]
 fn td1_clip_present() {
     let lines: Vec<&str> = (0..10).map(|_| "abcdef").collect();
@@ -93,7 +95,11 @@ fn td1_clip_present() {
     let padding = 8.0;
     let expected_x = padding;
     let expected_y = padding;
-    let expected_width = widget_rect.width - padding * 2.0;
+
+    // With content_height=200 > viewport_height=180, vertical scrollbar is visible
+    // This reserves gutter (scrollbar_thickness=10 + gap=2 = 12px) from width
+    let scrollbar_gutter = 12.0; // 10px scrollbar + 2px gap
+    let expected_width = widget_rect.width - padding * 2.0 - scrollbar_gutter;
     let expected_height = widget_rect.height - padding * 2.0;
 
     assert!(
@@ -110,7 +116,7 @@ fn td1_clip_present() {
     );
     assert!(
         (clip_rect.width - expected_width).abs() < 0.1,
-        "T-D.1: clip_rect.width should be {}, got {}",
+        "T-D.1: clip_rect.width should be {} (with v-scrollbar gutter), got {}",
         expected_width,
         clip_rect.width
     );

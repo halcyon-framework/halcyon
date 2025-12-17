@@ -78,6 +78,7 @@ fn policy_enabled_writable() -> TextAreaConfig {
         placeholder: None,
         is_read_only: false,
         is_enabled: true,
+        ..Default::default()
     }
 }
 
@@ -87,6 +88,7 @@ fn policy_disabled() -> TextAreaConfig {
         placeholder: None,
         is_read_only: false,
         is_enabled: false,
+        ..Default::default()
     }
 }
 
@@ -96,6 +98,7 @@ fn policy_read_only() -> TextAreaConfig {
         placeholder: None,
         is_read_only: true,
         is_enabled: true,
+        ..Default::default()
     }
 }
 

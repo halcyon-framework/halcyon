@@ -2619,4 +2619,96 @@ impl TextArea {
     pub fn needs_focus_visibility_update_for_test(&self) -> bool {
         self.needs_focus_visibility_update.get()
     }
+
+    // ========================================================================
+    // Scroll Semantics Test Harness
+    // ========================================================================
+
+    /// Get full scroll state for test assertions.
+    /// Returns (content_size, viewport_size, target_offset, max_scroll).
+    pub fn debug_scroll_state_for_test(
+        &self,
+    ) -> (
+        crate::core::math::Size,
+        crate::core::math::Size,
+        (f32, f32),
+        (f32, f32),
+    ) {
+        let scroll = self.state.scroll.borrow();
+        (
+            scroll.content_size,
+            scroll.viewport_size,
+            scroll.target_offset(),
+            scroll.max_scroll(),
+        )
+    }
+
+    /// Get height policy config for test assertions.
+    /// Returns (min_height, max_height, fixed_height).
+    pub fn debug_height_policy_for_test(&self) -> (f32, Option<f32>, Option<f32>) {
+        (
+            self.config.min_height,
+            self.config.max_height,
+            self.config.fixed_height,
+        )
+    }
+
+    /// Get the cached bounded_height value for test assertions.
+    /// This is the height preserved across Flex second pass.
+    pub fn debug_bounded_height_for_test(&self) -> Option<f32> {
+        self.bounded_height.get()
+    }
+
+    /// Get scrollbar drag states for test assertions.
+    /// Returns (v_dragging, h_dragging).
+    pub fn debug_scrollbar_dragging_for_test(&self) -> (bool, bool) {
+        (self.scrollbar_v_dragging, self.scrollbar_h_dragging)
+    }
+
+    /// Get text viewport rect (content area excluding scrollbar gutters).
+    pub fn debug_text_viewport_for_test(&self) -> crate::core::math::RectF {
+        self.text_viewport()
+    }
+
+    /// Check if vertical scrollbar is visible.
+    pub fn debug_v_scrollbar_visible_for_test(&self) -> bool {
+        let scroll = self.state.scroll.borrow();
+        let content_h = scroll.content_size.height;
+        let viewport_h = scroll.viewport_size.height;
+        self.scrollbar_v.is_visible(content_h, viewport_h)
+    }
+
+    /// Check if horizontal scrollbar is visible.
+    pub fn debug_h_scrollbar_visible_for_test(&self) -> bool {
+        let scroll = self.state.scroll.borrow();
+        let content_w = scroll.content_size.width;
+        let viewport_w = scroll.viewport_size.width;
+        self.scrollbar_h.is_visible(content_w, viewport_w)
+    }
+
+    /// Set bounded_height directly for testing Flex second pass immunity.
+    pub fn set_bounded_height_for_test(&mut self, height: Option<f32>) {
+        self.bounded_height.set(height);
+    }
+
+    /// Call scroll_by on the scroll container (for testing wheel behavior).
+    pub fn scroll_by_for_test(&mut self, dx: f32, dy: f32) {
+        self.state.scroll.borrow_mut().scroll_by(dx, dy);
+    }
+
+    /// Call clamp_target on the scroll container.
+    pub fn clamp_scroll_for_test(&mut self) {
+        self.state.scroll.borrow_mut().clamp_target();
+    }
+
+    /// Set scroll content and viewport size directly.
+    pub fn set_scroll_sizes_for_test(
+        &mut self,
+        content: crate::core::math::Size,
+        viewport: crate::core::math::Size,
+    ) {
+        let mut scroll = self.state.scroll.borrow_mut();
+        scroll.set_content_size(content);
+        scroll.set_viewport_size(viewport);
+    }
 }
