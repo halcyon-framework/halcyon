@@ -221,7 +221,9 @@ pub struct TextArea {
     // Horizontal scrollbar state for rendering
     scrollbar_h: ScrollbarH,
     // Whether scrollbar thumb is being dragged (vertical)
-    scrollbar_dragging: bool,
+    scrollbar_v_dragging: bool,
+    // Whether scrollbar thumb is being dragged (horizontal)
+    scrollbar_h_dragging: bool,
     // Vertical height stabilization: once laid out with finite height, preserve it.
     // This prevents Flex second-pass (max_height=INFINITY) from triggering auto-grow.
     bounded_height: Cell<Option<f32>>,
@@ -263,7 +265,8 @@ impl TextArea {
             widget_rect: Cell::new(RectF::zero()),
             scrollbar_v: ScrollbarV::new(),
             scrollbar_h: ScrollbarH::new(),
-            scrollbar_dragging: false,
+            scrollbar_v_dragging: false,
+            scrollbar_h_dragging: false,
             bounded_height: Cell::new(None),
         }
     }
@@ -854,7 +857,7 @@ impl TextArea {
                 max_y,
             );
             self.state.scroll.borrow_mut().begin_drag();
-            self.scrollbar_dragging = true;
+            self.scrollbar_v_dragging = true;
             if let Some(button) = pe.button {
                 cx.capture_pointer(button);
             }
@@ -878,7 +881,7 @@ impl TextArea {
                 max_y,
             );
             self.state.scroll.borrow_mut().begin_drag();
-            self.scrollbar_dragging = true;
+            self.scrollbar_v_dragging = true;
             if let Some(button) = pe.button {
                 cx.capture_pointer(button);
             }
@@ -890,7 +893,7 @@ impl TextArea {
 
     /// Handle scrollbar drag (PointerMove while dragging)
     fn handle_scrollbar_drag(&mut self, pe: &crate::core::event::PointerEvent) -> bool {
-        if !self.scrollbar_dragging {
+        if !self.scrollbar_v_dragging {
             return false;
         }
 
@@ -900,12 +903,128 @@ impl TextArea {
         true
     }
 
-    /// End scrollbar drag
-    fn end_scrollbar_drag(&mut self) {
-        if self.scrollbar_dragging {
+    /// End vertical scrollbar drag
+    fn end_scrollbar_v_drag(&mut self) {
+        if self.scrollbar_v_dragging {
             self.scrollbar_v.end_drag();
             self.state.scroll.borrow_mut().end_drag();
-            self.scrollbar_dragging = false;
+            self.scrollbar_v_dragging = false;
+        }
+    }
+
+    // =========================================================================
+    // Horizontal Scrollbar Drag Handling
+    // =========================================================================
+
+    /// Handle horizontal scrollbar click (PointerDown) - check for thumb hit
+    fn handle_scrollbar_h_down(
+        &mut self,
+        cx: &mut EventContext,
+        pe: &crate::core::event::PointerEvent,
+    ) -> bool {
+        let scroll = self.state.scroll.borrow();
+        let content_w = scroll.content_size.width;
+        let viewport_w = scroll.viewport_size.width;
+
+        if !self.scrollbar_h.is_visible(content_w, viewport_w) {
+            return false;
+        }
+
+        let scroll_x = scroll.target_offset().0;
+        let scroll_y = scroll.target_offset().1;
+        let max_x = scroll.max_scroll().0;
+        drop(scroll);
+
+        let rect = self.widget_rect.get();
+        let (local_x, local_y) = pe.local_pos;
+        let (global_x, _) = pe.global_pos;
+
+        // Compute scrollbar geometry (viewport-local coordinates)
+        let geom = self.scrollbar_h.geometry(
+            0.0,
+            0.0,
+            rect.width,
+            rect.height,
+            content_w,
+            scroll_x,
+            max_x,
+        );
+        let hit_rect = self.scrollbar_h.hit_rect(rect.width, rect.height);
+
+        // Check if click is in scrollbar area
+        let thumb_hit = geom
+            .thumb
+            .contains(crate::core::math::Point::new(local_x, local_y));
+        let hit_area_contains = hit_rect.contains(crate::core::math::Point::new(local_x, local_y));
+
+        // Compute track geometry in global coords for drag session
+        let track_left = rect.x + geom.track.x;
+        let track_right = track_left + geom.track.width;
+        let thumb_len = geom.thumb.width;
+
+        if thumb_hit {
+            // Start drag on thumb
+            self.scrollbar_h.begin_drag(
+                global_x,
+                scroll_x,
+                track_left,
+                track_right,
+                thumb_len,
+                max_x,
+            );
+            self.state.scroll.borrow_mut().begin_drag();
+            self.scrollbar_h_dragging = true;
+            if let Some(button) = pe.button {
+                cx.capture_pointer(button);
+            }
+            return true;
+        } else if hit_area_contains {
+            // Click in track area (not on thumb) - jump to position AND start drag
+            let click_ratio = (local_x - geom.track.x) / geom.track.width;
+            let new_scroll = click_ratio * max_x;
+            self.state
+                .scroll
+                .borrow_mut()
+                .set_target_offset((new_scroll, scroll_y));
+
+            // Begin drag session with the NEW scroll position
+            self.scrollbar_h.begin_drag(
+                global_x,
+                new_scroll,
+                track_left,
+                track_right,
+                thumb_len,
+                max_x,
+            );
+            self.state.scroll.borrow_mut().begin_drag();
+            self.scrollbar_h_dragging = true;
+            if let Some(button) = pe.button {
+                cx.capture_pointer(button);
+            }
+            return true;
+        }
+
+        false
+    }
+
+    /// Handle horizontal scrollbar drag (PointerMove while dragging)
+    fn handle_scrollbar_h_drag(&mut self, pe: &crate::core::event::PointerEvent) -> bool {
+        if !self.scrollbar_h_dragging {
+            return false;
+        }
+
+        let (global_x, _) = pe.global_pos;
+        let raw_scroll = self.scrollbar_h.update_drag(global_x);
+        self.state.scroll.borrow_mut().push_drag_raw_x(raw_scroll);
+        true
+    }
+
+    /// End horizontal scrollbar drag
+    fn end_scrollbar_h_drag(&mut self) {
+        if self.scrollbar_h_dragging {
+            self.scrollbar_h.end_drag();
+            self.state.scroll.borrow_mut().end_drag();
+            self.scrollbar_h_dragging = false;
         }
     }
 
@@ -1261,13 +1380,28 @@ impl Widget for TextArea {
         match event {
             Event::Pointer(pe) => {
                 // Handle scrollbar drag continuation first (we have pointer capture)
-                if self.scrollbar_dragging {
+                if self.scrollbar_v_dragging {
                     match pe.kind {
                         PointerEventKind::Move => {
                             return self.handle_scrollbar_drag(pe);
                         }
                         PointerEventKind::Up => {
-                            self.end_scrollbar_drag();
+                            self.end_scrollbar_v_drag();
+                            cx.release_pointer();
+                            return true;
+                        }
+                        _ => {}
+                    }
+                }
+
+                // Handle horizontal scrollbar drag continuation
+                if self.scrollbar_h_dragging {
+                    match pe.kind {
+                        PointerEventKind::Move => {
+                            return self.handle_scrollbar_h_drag(pe);
+                        }
+                        PointerEventKind::Up => {
+                            self.end_scrollbar_h_drag();
                             cx.release_pointer();
                             return true;
                         }
@@ -1288,7 +1422,11 @@ impl Widget for TextArea {
                             return false;
                         }
 
-                        // Check scrollbar hit first before text selection
+                        // Check scrollbar hits first before text selection
+                        // Check horizontal first (bottom bar), then vertical (right bar)
+                        if self.handle_scrollbar_h_down(cx, pe) {
+                            return true;
+                        }
                         if self.handle_scrollbar_down(cx, pe) {
                             return true;
                         }
@@ -1393,16 +1531,27 @@ impl Widget for TextArea {
                         self.reset_caret_blink(cx);
                         true
                     }
-                    PointerEventKind::Scroll {
-                        delta_x: _,
-                        delta_y,
-                    } => {
-                        // RFC-HAL-109 Stage F: Policy-controlled vertical scroll
-                        if self.editing_policy.allow_vertical_scroll {
-                            self.state
-                                .scroll
-                                .borrow_mut()
-                                .scroll_by(0.0, -delta_y * 20.0);
+                    PointerEventKind::Scroll { delta_x, delta_y } => {
+                        // RFC-HAL-109 Stage F: Policy-controlled scroll
+                        // Delta values are already in logical pixels (no multiplier needed)
+                        //
+                        // Scroll direction mapping:
+                        // - Shift+wheel OR delta_x: horizontal scroll
+                        // - Otherwise: vertical scroll
+                        let shift_held = pe.modifiers.shift;
+
+                        if shift_held || delta_x.abs() > delta_y.abs() {
+                            // Horizontal scroll: use delta_x if available, else map delta_y
+                            let dx = if delta_x.abs() > 0.1 {
+                                delta_x
+                            } else {
+                                delta_y
+                            };
+                            self.state.scroll.borrow_mut().scroll_by(-dx, 0.0);
+                            true
+                        } else if self.editing_policy.allow_vertical_scroll {
+                            // Vertical scroll
+                            self.state.scroll.borrow_mut().scroll_by(0.0, -delta_y);
                             true
                         } else {
                             false
