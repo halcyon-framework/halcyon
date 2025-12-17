@@ -221,7 +221,33 @@ Normative tests: tests/text_area_scroll_semantics.rs
 
 ---
 
-## 15. Final Note
+## 15. Scrollbar Responsibility Boundary
+
+### Scrollbar Module Owns:
+
+* Geometry computation (track, thumb, hit_rect)
+* Hit expansion rules (direction, bounds)
+* Corner exclusion via track_limit parameter
+* Drag state machine
+* Color selection based on state
+
+### Widgets Own:
+
+* Visibility decisions (when to show each scrollbar)
+* track_limit computation (applying corner exclusion)
+* Local-to-global coordinate translation
+* Passing correct viewport/content dimensions to layout()
+
+### Widgets MUST NOT:
+
+* Compute scrollbar geometry independently
+* Bypass layout() for paint or hit-test
+* Apply different geometry for paint vs hit-test
+* Implement custom hit expansion logic
+
+---
+
+## 16. Final Note
 
 This RFC exists because scrolling bugs are **structural**, not accidental.
 From this point forward, any new scrollable widget that violates this contract is **incorrect by definition**.

@@ -1,6 +1,7 @@
 // RFC-HAL-086 Stage 8: Scrollbar widgets
 // RFC-HAL-086 Stage 5: Fix drag jitter (captured geometry at drag start, unclamped output)
 // RFC-HAL-086 Stage 10: Correct thumb→scroll mapping (no teleporting)
+// RFC-HAL-110: Unified scrollbar layout and invariants
 //
 // ScrollbarV and ScrollbarH are scrollbar state containers that:
 // - Track visual state (Normal/Hovered/Pressed)
@@ -8,8 +9,40 @@
 // - Capture full track geometry at drag start for correct mapping
 // - Provide color selection based on state
 //
-// Geometry is computed on-demand using the helper functions.
-// These are not standalone Widget implementations - they are owned by ScrollArea.
+// Geometry is computed on-demand via layout() - the single source of truth.
+// These are not standalone Widget implementations - they are owned by ScrollArea/TextArea.
+//
+// =============================================================================
+// RFC-HAL-110 INVARIANTS
+// =============================================================================
+//
+// INV-L1: Local-Space Coordinates
+//   - layout() receives local-space widget_rect (origin = 0,0)
+//   - Caller is responsible for global translation after layout
+//   - Enforced via debug_assert in layout()
+//
+// INV-C1: Corner Exclusion
+//   If both scrollbars are visible, no hit-test or paint may occur inside
+//   the bottom-right intersection rectangle. Widgets enforce this by:
+//   - V scrollbar: track_limit = height - h_scrollbar_thickness
+//   - H scrollbar: track_limit = width - v_scrollbar_thickness
+//   Both ScrollArea and TextArea MUST implement this identically.
+//
+// INV-G2: Geometry Determinism
+//   layout() produces identical geometry for paint, hit-test, and hover.
+//   Same inputs always yield same ScrollbarLayout.
+//
+// INV-H1: Hit Expansion Direction
+//   - V scrollbar: hit_rect expands LEFT only (orthogonal to scroll)
+//   - H scrollbar: hit_rect expands UPWARD only (orthogonal to scroll)
+//
+// INV-H2: Hit Expansion Bounds
+//   Hit expansion never exceeds track_limit.
+//
+// INV-H3: Hit Expansion Corner Avoidance
+//   Hit expansion never overlaps corner-excluded area.
+//
+// =============================================================================
 
 use crate::core::math::RectF;
 use crate::core::scene::Color;
@@ -226,8 +259,14 @@ impl ScrollbarV {
     /// Single source of truth for paint, hit-test, hover, and drag initiation.
     /// `track_limit` already accounts for gutter reservation and corner exclusion.
     ///
+    /// # Coordinate Invariant (INV-L1)
+    ///
+    /// - `widget_rect` is always local-space (origin = 0,0)
+    /// - `layout()` never receives global coordinates
+    /// - Caller is responsible for global translation after layout
+    ///
     /// # Arguments
-    /// - `widget_rect`: Full widget rectangle
+    /// - `widget_rect`: Full widget rectangle (local-space, origin at 0,0)
     /// - `track_limit`: Track height limit (widget_rect.height minus h_scrollbar if both visible)
     /// - `content`: Total content height
     /// - `viewport`: Visible viewport height (used for max_scroll calculation)
@@ -241,6 +280,14 @@ impl ScrollbarV {
         viewport: f32,
         scroll: f32,
     ) -> ScrollbarLayout {
+        // INV-L1: widget_rect must be local-space (origin at 0,0)
+        debug_assert!(
+            widget_rect.x == 0.0 && widget_rect.y == 0.0,
+            "ScrollbarV::layout() requires local-space widget_rect (origin 0,0), got ({}, {})",
+            widget_rect.x,
+            widget_rect.y
+        );
+
         let thickness = self.config.thickness;
         let max_scroll = (content - viewport).max(0.0);
 
@@ -432,8 +479,14 @@ impl ScrollbarH {
     /// Single source of truth for paint, hit-test, hover, and drag initiation.
     /// `track_limit` already accounts for gutter reservation and corner exclusion.
     ///
+    /// # Coordinate Invariant (INV-L1)
+    ///
+    /// - `widget_rect` is always local-space (origin = 0,0)
+    /// - `layout()` never receives global coordinates
+    /// - Caller is responsible for global translation after layout
+    ///
     /// # Arguments
-    /// - `widget_rect`: Full widget rectangle
+    /// - `widget_rect`: Full widget rectangle (local-space, origin at 0,0)
     /// - `track_limit`: Track width limit (widget_rect.width minus v_scrollbar if both visible)
     /// - `content`: Total content width
     /// - `viewport`: Visible viewport width (used for max_scroll calculation)
@@ -447,6 +500,14 @@ impl ScrollbarH {
         viewport: f32,
         scroll: f32,
     ) -> ScrollbarLayout {
+        // INV-L1: widget_rect must be local-space (origin at 0,0)
+        debug_assert!(
+            widget_rect.x == 0.0 && widget_rect.y == 0.0,
+            "ScrollbarH::layout() requires local-space widget_rect (origin 0,0), got ({}, {})",
+            widget_rect.x,
+            widget_rect.y
+        );
+
         let thickness = self.config.thickness;
         let max_scroll = (content - viewport).max(0.0);
 
