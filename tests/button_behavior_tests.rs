@@ -305,7 +305,91 @@ fn test_left_click_still_works() {
 }
 
 // ============================================================================
-// Test 5: Auxiliary (middle) click does not activate
+// Test 5: Double-click activates button (regression test)
+// ============================================================================
+
+#[test]
+fn test_double_click_activates_button() {
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (mut button, mut tree) = setup_button_test(click_count.clone());
+    let root = tree.root.unwrap();
+
+    // Start in Normal state
+    assert_eq!(button.state, ButtonState::Normal);
+
+    // DoubleClick event (InputFusion emits this when second click is within threshold)
+    let double_click = pointer_event(
+        PointerEventKind::DoubleClick,
+        Some(PointerButton::Primary),
+        (50.0, 20.0),
+    );
+    let mut cx = get_event_context(&mut tree, root);
+    let consumed = button.handle_event(&mut cx, &double_click, EventPhase::Target);
+
+    // Event should be consumed
+    assert!(
+        consumed,
+        "DoubleClick should be consumed by button (treated as Down)"
+    );
+
+    // Button should be Pressed
+    assert_eq!(
+        button.state,
+        ButtonState::Pressed,
+        "DoubleClick should change button to Pressed state"
+    );
+
+    // Capture should have been requested
+    assert!(
+        cx.is_capture_requested().is_some(),
+        "DoubleClick should request pointer capture"
+    );
+}
+
+// ============================================================================
+// Test 6: Triple-click activates button (regression test)
+// ============================================================================
+
+#[test]
+fn test_triple_click_activates_button() {
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (mut button, mut tree) = setup_button_test(click_count.clone());
+    let root = tree.root.unwrap();
+
+    // Start in Normal state
+    assert_eq!(button.state, ButtonState::Normal);
+
+    // TripleClick event
+    let triple_click = pointer_event(
+        PointerEventKind::TripleClick,
+        Some(PointerButton::Primary),
+        (50.0, 20.0),
+    );
+    let mut cx = get_event_context(&mut tree, root);
+    let consumed = button.handle_event(&mut cx, &triple_click, EventPhase::Target);
+
+    // Event should be consumed
+    assert!(
+        consumed,
+        "TripleClick should be consumed by button (treated as Down)"
+    );
+
+    // Button should be Pressed
+    assert_eq!(
+        button.state,
+        ButtonState::Pressed,
+        "TripleClick should change button to Pressed state"
+    );
+
+    // Capture should have been requested
+    assert!(
+        cx.is_capture_requested().is_some(),
+        "TripleClick should request pointer capture"
+    );
+}
+
+// ============================================================================
+// Test 7: Auxiliary (middle) click does not activate
 // ============================================================================
 
 #[test]

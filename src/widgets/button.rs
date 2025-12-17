@@ -176,7 +176,11 @@ impl Widget for Button {
 
         match event {
             Event::Pointer(pe) => match pe.kind {
-                PointerEventKind::Down => {
+                // Treat DoubleClick/TripleClick same as Down for buttons.
+                // Multi-click semantics are only relevant for text selection, not button activation.
+                PointerEventKind::Down
+                | PointerEventKind::DoubleClick
+                | PointerEventKind::TripleClick => {
                     // Only react to primary (left) button
                     if pe.button != Some(PointerButton::Primary) {
                         return false;

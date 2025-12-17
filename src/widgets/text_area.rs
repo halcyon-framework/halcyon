@@ -87,7 +87,7 @@ use crate::core::text_edit_policy::{
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use crate::widgets::scrollbar::{ScrollbarH, ScrollbarLayout, ScrollbarV};
+use crate::widgets::scrollbar::{ScrollbarH, ScrollbarV};
 use crate::widgets::text_document::TextDocument;
 use crate::widgets::text_layout_cache::TextLayoutCache;
 use std::cell::{Cell, RefCell};
