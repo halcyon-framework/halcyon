@@ -2274,55 +2274,37 @@ impl TextArea {
             }
 
             // Compute X range for this line's selection
-            // S1.INV2: Empty lines must have minimum selection width for visibility
+            //
+            // Selection Paint Invariant:
+            // - Newlines are logically selectable but never painted
+            // - Only glyph-bearing clusters may produce selection rects
+            // - Empty lines (bare \n, consecutive \n\n) have no visual highlight
             let line_width = self.line_end_x(line_idx);
-            let is_empty_line = line_width < 0.01;
-            const EMPTY_LINE_SELECTION_WIDTH: f32 = 4.0;
 
             // Visual polish: Offset selection rect down slightly to center behind glyphs.
             // Applies only to selection background painting, not caret/hit-test/scroll.
             const SELECTION_Y_OFFSET: f32 = 1.5;
 
             let (rect_left, rect_right) = if line_idx == start_line && line_idx == end_line {
-                // Single line selection
+                // Single line selection: paint glyph span only
                 let start_x = self.x_for_byte(sel_start);
                 let end_x = self.x_for_byte(sel_end);
-                // S1.INV2: Even single-line empty selection needs minimum width
-                if is_empty_line && (end_x - start_x).abs() < 0.01 {
-                    (start_x, start_x + EMPTY_LINE_SELECTION_WIDTH)
-                } else {
-                    (start_x, end_x)
-                }
+                (start_x, end_x)
             } else if line_idx == start_line {
-                // First line: from sel_start to end of line
+                // First line: from sel_start to end of glyph content
                 let start_x = self.x_for_byte(sel_start);
-                // S1.INV2: Empty first line needs minimum width
-                if is_empty_line {
-                    (start_x, start_x + EMPTY_LINE_SELECTION_WIDTH)
-                } else {
-                    (start_x, line_width)
-                }
+                (start_x, line_width)
             } else if line_idx == end_line {
-                // Last line: from start of line to sel_end
+                // Last line: from start of line to sel_end (glyph extent only)
                 let end_x = self.x_for_byte(sel_end);
-                // S1.INV2: Empty last line needs minimum width
-                if is_empty_line && end_x < 0.01 {
-                    (0.0, EMPTY_LINE_SELECTION_WIDTH)
-                } else {
-                    (0.0, end_x)
-                }
+                (0.0, end_x)
             } else {
-                // Middle line: full line
-                // S1.INV2: Empty middle lines must show selection indicator
-                if is_empty_line {
-                    (0.0, EMPTY_LINE_SELECTION_WIDTH)
-                } else {
-                    (0.0, line_width)
-                }
+                // Middle line: full glyph extent (excludes trailing newline)
+                (0.0, line_width)
             };
 
             let width = (rect_right - rect_left).max(0.0);
-            // S1.INV2: Always draw selection rect (minimum width guaranteed above)
+            // Only draw if there's actual glyph content to highlight
             // S1.INV5: Apply horizontal scroll offset
             if width > 0.01 {
                 cx.scene.push_rect(
