@@ -322,35 +322,44 @@ impl ScrollArea {
             viewport.width
         );
 
+        // RFC-HAL-110: Use unified layout() for all scrollbar geometry
+        let v_visible =
+            self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height);
+        let h_visible =
+            self.enable_scrollbar_h && self.scrollbar_h.is_visible(content.width, viewport.width);
+        let local_rect = RectF::new(0.0, 0.0, rect.width, rect.height);
+
         // Vertical scrollbar
-        if self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height) {
-            // FIX #2: Compute geometry using rect.width/rect.height instead of viewport
-            let geom = self.scrollbar_v.geometry(
-                0.0,
-                0.0,
-                rect.width,  // FIX #2: Use rect.width
-                rect.height, // FIX #2: Use rect.height
+        if v_visible {
+            let h_thickness = self.scrollbar_h.config.thickness;
+            let track_limit = if h_visible {
+                rect.height - h_thickness
+            } else {
+                rect.height
+            };
+            let layout = self.scrollbar_v.layout(
+                local_rect,
+                track_limit,
                 content.height,
+                viewport.height,
                 scroll_y,
-                max_scroll_y,
             );
 
-            // FIX #2: Use rect dimensions for hit_rect
-            let hit_rect = self.scrollbar_v.hit_rect(rect.width, rect.height);
+            // Hit rect for scene overlay
             let abs_hit = RectF::new(
-                rect.x + hit_rect.x,
-                rect.y + hit_rect.y,
-                hit_rect.width,
-                hit_rect.height,
+                rect.x + layout.hit_rect.x,
+                rect.y + layout.hit_rect.y,
+                layout.hit_rect.width,
+                layout.hit_rect.height,
             );
             cx.scene.push_scrollbar_v(abs_hit, rect, tree_widget_id);
 
             // Convert thumb to absolute coords for rendering
             let abs_thumb = RectF::new(
-                rect.x + geom.thumb.x,
-                rect.y + geom.thumb.y,
-                geom.thumb.width,
-                geom.thumb.height,
+                rect.x + layout.thumb.x,
+                rect.y + layout.thumb.y,
+                layout.thumb.width,
+                layout.thumb.height,
             );
             let thumb_color = self.scrollbar_v.thumb_color();
             let corner_radius = self.scrollbar_v.config.corner_radius;
@@ -359,34 +368,36 @@ impl ScrollArea {
         }
 
         // Horizontal scrollbar
-        if self.enable_scrollbar_h && self.scrollbar_h.is_visible(content.width, viewport.width) {
-            // FIX #2: Compute geometry using rect.width/rect.height instead of viewport
-            let geom = self.scrollbar_h.geometry(
-                0.0,
-                0.0,
-                rect.width,  // FIX #2: Use rect.width
-                rect.height, // FIX #2: Use rect.height
+        if h_visible {
+            let v_thickness = self.scrollbar_v.config.thickness;
+            let track_limit = if v_visible {
+                rect.width - v_thickness
+            } else {
+                rect.width
+            };
+            let layout = self.scrollbar_h.layout(
+                local_rect,
+                track_limit,
                 content.width,
+                viewport.width,
                 scroll_x,
-                max_scroll_x,
             );
 
-            // FIX #2: Use rect dimensions for hit_rect
-            let hit_rect = self.scrollbar_h.hit_rect(rect.width, rect.height);
+            // Hit rect for scene overlay
             let abs_hit = RectF::new(
-                rect.x + hit_rect.x,
-                rect.y + hit_rect.y,
-                hit_rect.width,
-                hit_rect.height,
+                rect.x + layout.hit_rect.x,
+                rect.y + layout.hit_rect.y,
+                layout.hit_rect.width,
+                layout.hit_rect.height,
             );
             cx.scene.push_scrollbar_h(abs_hit, rect, tree_widget_id);
 
             // Convert thumb to absolute coords for rendering
             let abs_thumb = RectF::new(
-                rect.x + geom.thumb.x,
-                rect.y + geom.thumb.y,
-                geom.thumb.width,
-                geom.thumb.height,
+                rect.x + layout.thumb.x,
+                rect.y + layout.thumb.y,
+                layout.thumb.width,
+                layout.thumb.height,
             );
             let thumb_color = self.scrollbar_h.thumb_color();
             let corner_radius = self.scrollbar_h.config.corner_radius;
@@ -427,27 +438,37 @@ impl ScrollArea {
             }
         };
 
-        // Check vertical scrollbar (using expanded hit_rect for detection)
-        if self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height) {
-            let geom = self.scrollbar_v.geometry(
-                0.0,
-                0.0,
-                viewport.width,
-                viewport.height,
-                content.height,
-                scroll_y,
-                max_y,
-            );
-            let hit_rect = self.scrollbar_v.hit_rect(viewport.width, viewport.height);
+        // RFC-HAL-110: Use unified layout() for all scrollbar geometry
+        let v_visible =
+            self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height);
+        let h_visible =
+            self.enable_scrollbar_h && self.scrollbar_h.is_visible(content.width, viewport.width);
+        let local_rect = RectF::new(0.0, 0.0, viewport.width, viewport.height);
+        let point = Point::new(viewport_x, viewport_y);
 
-            let thumb_hit = geom.thumb.contains(Point::new(viewport_x, viewport_y));
-            let hit_area_contains = hit_rect.contains(Point::new(viewport_x, viewport_y));
+        // Check vertical scrollbar
+        if v_visible {
+            let h_thickness = self.scrollbar_h.config.thickness;
+            let track_limit = if h_visible {
+                viewport.height - h_thickness
+            } else {
+                viewport.height
+            };
+            let layout = self.scrollbar_v.layout(
+                local_rect,
+                track_limit,
+                content.height,
+                viewport.height,
+                scroll_y,
+            );
+
+            let thumb_hit = layout.thumb.contains(point);
+            let hit_area_contains = layout.hit_rect.contains(point);
 
             // RFC-HAL-086 Stage 10: Capture track geometry in global coords
-            // Use canonical widget rect, NOT pointer-derived origin
-            let track_top = global_rect.y + geom.track.y;
-            let track_bottom = track_top + geom.track.height;
-            let thumb_len = geom.thumb.height;
+            let track_top = global_rect.y + layout.track.y;
+            let track_bottom = track_top + layout.track.height;
+            let thumb_len = layout.thumb.height;
 
             if thumb_hit {
                 self.scrollbar_v.begin_drag(
@@ -465,16 +486,14 @@ impl ScrollArea {
                 return true;
             } else if hit_area_contains {
                 // Click in track area (not on thumb) - jump to position AND start drag
-                // Standard UX: gutter click jumps thumb to click position, then drag begins
-                let click_ratio = (viewport_y - geom.track.y) / geom.track.height;
+                let click_ratio = (viewport_y - layout.track.y) / layout.track.height;
                 let new_scroll = click_ratio * max_y;
                 self.scroll.set_target_offset((scroll_x, new_scroll));
 
                 // Begin drag session with the NEW scroll position
-                // This ensures no jump on first mouse move
                 self.scrollbar_v.begin_drag(
                     global_y,
-                    new_scroll, // Use new scroll position, not old
+                    new_scroll,
                     track_top,
                     track_bottom,
                     thumb_len,
@@ -488,27 +507,29 @@ impl ScrollArea {
             }
         }
 
-        // Check horizontal scrollbar (using expanded hit_rect for detection)
-        if self.enable_scrollbar_h && self.scrollbar_h.is_visible(content.width, viewport.width) {
-            let geom = self.scrollbar_h.geometry(
-                0.0,
-                0.0,
-                viewport.width,
-                viewport.height,
+        // Check horizontal scrollbar
+        if h_visible {
+            let v_thickness = self.scrollbar_v.config.thickness;
+            let track_limit = if v_visible {
+                viewport.width - v_thickness
+            } else {
+                viewport.width
+            };
+            let layout = self.scrollbar_h.layout(
+                local_rect,
+                track_limit,
                 content.width,
+                viewport.width,
                 scroll_x,
-                max_x,
             );
-            let hit_rect = self.scrollbar_h.hit_rect(viewport.width, viewport.height);
 
-            let thumb_hit = geom.thumb.contains(Point::new(viewport_x, viewport_y));
-            let hit_area_contains = hit_rect.contains(Point::new(viewport_x, viewport_y));
+            let thumb_hit = layout.thumb.contains(point);
+            let hit_area_contains = layout.hit_rect.contains(point);
 
             // RFC-HAL-086 Stage 10: Capture track geometry in global coords
-            // Use canonical widget rect, NOT pointer-derived origin
-            let track_left = global_rect.x + geom.track.x;
-            let track_right = track_left + geom.track.width;
-            let thumb_len = geom.thumb.width;
+            let track_left = global_rect.x + layout.track.x;
+            let track_right = track_left + layout.track.width;
+            let thumb_len = layout.thumb.width;
 
             if thumb_hit {
                 self.scrollbar_h.begin_drag(
@@ -526,16 +547,14 @@ impl ScrollArea {
                 return true;
             } else if hit_area_contains {
                 // Click in track area (not on thumb) - jump to position AND start drag
-                // Standard UX: gutter click jumps thumb to click position, then drag begins
-                let click_ratio = (viewport_x - geom.track.x) / geom.track.width;
+                let click_ratio = (viewport_x - layout.track.x) / layout.track.width;
                 let new_scroll = click_ratio * max_x;
                 self.scroll.set_target_offset((new_scroll, scroll_y));
 
                 // Begin drag session with the NEW scroll position
-                // This ensures no jump on first mouse move
                 self.scrollbar_h.begin_drag(
                     global_x,
-                    new_scroll, // Use new scroll position, not old
+                    new_scroll,
                     track_left,
                     track_right,
                     thumb_len,
@@ -597,33 +616,49 @@ impl ScrollArea {
         let viewport_x = local_x;
         let viewport_y = local_y;
 
+        // RFC-HAL-110: Use unified layout() for all scrollbar geometry
+        let v_visible =
+            self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height);
+        let h_visible =
+            self.enable_scrollbar_h && self.scrollbar_h.is_visible(content.width, viewport.width);
+        let local_rect = RectF::new(0.0, 0.0, viewport.width, viewport.height);
+        let point = Point::new(viewport_x, viewport_y);
+
         let mut hovered_v = false;
         let mut hovered_h = false;
 
-        if self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height) {
-            let geom = self.scrollbar_v.geometry(
-                0.0,
-                0.0,
-                viewport.width,
-                viewport.height,
+        if v_visible {
+            let h_thickness = self.scrollbar_h.config.thickness;
+            let track_limit = if h_visible {
+                viewport.height - h_thickness
+            } else {
+                viewport.height
+            };
+            let layout = self.scrollbar_v.layout(
+                local_rect,
+                track_limit,
                 content.height,
+                viewport.height,
                 scroll_y,
-                max_y,
             );
-            hovered_v = geom.thumb.contains(Point::new(viewport_x, viewport_y));
+            hovered_v = layout.thumb.contains(point);
         }
 
-        if self.enable_scrollbar_h && self.scrollbar_h.is_visible(content.width, viewport.width) {
-            let geom = self.scrollbar_h.geometry(
-                0.0,
-                0.0,
-                viewport.width,
-                viewport.height,
+        if h_visible {
+            let v_thickness = self.scrollbar_v.config.thickness;
+            let track_limit = if v_visible {
+                viewport.width - v_thickness
+            } else {
+                viewport.width
+            };
+            let layout = self.scrollbar_h.layout(
+                local_rect,
+                track_limit,
                 content.width,
+                viewport.width,
                 scroll_x,
-                max_x,
             );
-            hovered_h = geom.thumb.contains(Point::new(viewport_x, viewport_y));
+            hovered_h = layout.thumb.contains(point);
         }
 
         use crate::widgets::scrollbar::ScrollbarState;
