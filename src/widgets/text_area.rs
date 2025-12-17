@@ -207,8 +207,10 @@ pub struct TextArea {
     descent: f32,
     // Widget rect (cached for event handling via Cell for interior mutability)
     widget_rect: Cell<RectF>,
-    // Vertical scrollbar state for rendering
+    // Vertical scrollbar state for rendering and drag
     scrollbar_v: ScrollbarV,
+    // Whether scrollbar thumb is being dragged
+    scrollbar_dragging: bool,
 }
 
 impl TextArea {
@@ -246,6 +248,7 @@ impl TextArea {
             descent: 0.0,
             widget_rect: Cell::new(RectF::zero()),
             scrollbar_v: ScrollbarV::new(),
+            scrollbar_dragging: false,
         }
     }
 
@@ -722,6 +725,160 @@ impl TextArea {
         let lines = self.state.layout_cache.lines();
         lines.get(line_index).map(|l| l.width).unwrap_or(0.0)
     }
+
+    // =========================================================================
+    // Scrollbar Drag Handling (mirroring ScrollArea pattern)
+    // =========================================================================
+
+    /// Handle scrollbar click (PointerDown) - check for thumb hit
+    fn handle_scrollbar_down(
+        &mut self,
+        cx: &mut EventContext,
+        pe: &crate::core::event::PointerEvent,
+    ) -> bool {
+        let scroll = self.state.scroll.borrow();
+        let content_h = scroll.content_size.height;
+        let viewport_h = scroll.viewport_size.height;
+
+        if !self.scrollbar_v.is_visible(content_h, viewport_h) {
+            return false;
+        }
+
+        let scroll_y = scroll.target_offset().1;
+        let max_y = scroll.max_scroll().1;
+        drop(scroll);
+
+        let rect = self.widget_rect.get();
+        let (local_x, local_y) = pe.local_pos;
+        let (_, global_y) = pe.global_pos;
+
+        // Compute scrollbar geometry (viewport-local coordinates)
+        let geom = self.scrollbar_v.geometry(
+            0.0,
+            0.0,
+            rect.width,
+            rect.height,
+            content_h,
+            scroll_y,
+            max_y,
+        );
+        let hit_rect = self.scrollbar_v.hit_rect(rect.width, rect.height);
+
+        // Check if click is in scrollbar area
+        let thumb_hit = geom
+            .thumb
+            .contains(crate::core::math::Point::new(local_x, local_y));
+        let hit_area_contains = hit_rect.contains(crate::core::math::Point::new(local_x, local_y));
+
+        // Compute track geometry in global coords for drag session
+        let track_top = rect.y + geom.track.y;
+        let track_bottom = track_top + geom.track.height;
+        let thumb_len = geom.thumb.height;
+
+        if thumb_hit {
+            // Start drag on thumb
+            self.scrollbar_v.begin_drag(
+                global_y,
+                scroll_y,
+                track_top,
+                track_bottom,
+                thumb_len,
+                max_y,
+            );
+            self.state.scroll.borrow_mut().begin_drag();
+            self.scrollbar_dragging = true;
+            if let Some(button) = pe.button {
+                cx.capture_pointer(button);
+            }
+            return true;
+        } else if hit_area_contains {
+            // Click in track area (not on thumb) - jump to position AND start drag
+            let click_ratio = (local_y - geom.track.y) / geom.track.height;
+            let new_scroll = click_ratio * max_y;
+            self.state
+                .scroll
+                .borrow_mut()
+                .set_target_offset((0.0, new_scroll));
+
+            // Begin drag session with the NEW scroll position
+            self.scrollbar_v.begin_drag(
+                global_y,
+                new_scroll,
+                track_top,
+                track_bottom,
+                thumb_len,
+                max_y,
+            );
+            self.state.scroll.borrow_mut().begin_drag();
+            self.scrollbar_dragging = true;
+            if let Some(button) = pe.button {
+                cx.capture_pointer(button);
+            }
+            return true;
+        }
+
+        false
+    }
+
+    /// Handle scrollbar drag (PointerMove while dragging)
+    fn handle_scrollbar_drag(&mut self, pe: &crate::core::event::PointerEvent) -> bool {
+        if !self.scrollbar_dragging {
+            return false;
+        }
+
+        let (_, global_y) = pe.global_pos;
+        let raw_scroll = self.scrollbar_v.update_drag(global_y);
+        self.state.scroll.borrow_mut().push_drag_raw_y(raw_scroll);
+        true
+    }
+
+    /// End scrollbar drag
+    fn end_scrollbar_drag(&mut self) {
+        if self.scrollbar_dragging {
+            self.scrollbar_v.end_drag();
+            self.state.scroll.borrow_mut().end_drag();
+            self.scrollbar_dragging = false;
+        }
+    }
+
+    /// Update scrollbar hover state
+    fn update_scrollbar_hover(&mut self, pe: &crate::core::event::PointerEvent) {
+        let scroll = self.state.scroll.borrow();
+        let content_h = scroll.content_size.height;
+        let viewport_h = scroll.viewport_size.height;
+
+        if !self.scrollbar_v.is_visible(content_h, viewport_h) {
+            return;
+        }
+
+        let scroll_y = scroll.target_offset().1;
+        let max_y = scroll.max_scroll().1;
+        drop(scroll);
+
+        let rect = self.widget_rect.get();
+        let (local_x, local_y) = pe.local_pos;
+
+        let geom = self.scrollbar_v.geometry(
+            0.0,
+            0.0,
+            rect.width,
+            rect.height,
+            content_h,
+            scroll_y,
+            max_y,
+        );
+
+        let hovered = geom
+            .thumb
+            .contains(crate::core::math::Point::new(local_x, local_y));
+
+        use crate::widgets::scrollbar::ScrollbarState;
+        self.scrollbar_v.state = if hovered {
+            ScrollbarState::Hovered
+        } else {
+            ScrollbarState::Normal
+        };
+    }
 }
 
 impl Default for TextArea {
@@ -1014,6 +1171,21 @@ impl Widget for TextArea {
 
         match event {
             Event::Pointer(pe) => {
+                // Handle scrollbar drag continuation first (we have pointer capture)
+                if self.scrollbar_dragging {
+                    match pe.kind {
+                        PointerEventKind::Move => {
+                            return self.handle_scrollbar_drag(pe);
+                        }
+                        PointerEventKind::Up => {
+                            self.end_scrollbar_drag();
+                            cx.release_pointer();
+                            return true;
+                        }
+                        _ => {}
+                    }
+                }
+
                 let _text_viewport = self.text_viewport();
                 // Hit-test uses target_offset for pointer → content mapping.
                 // Target (logical) position is used because clicking should select
@@ -1026,6 +1198,12 @@ impl Widget for TextArea {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
+
+                        // Check scrollbar hit first before text selection
+                        if self.handle_scrollbar_down(cx, pe) {
+                            return true;
+                        }
+
                         cx.request_focus();
                         self.focused = true;
                         cx.capture_pointer(PointerButton::Primary);
@@ -1057,6 +1235,9 @@ impl Widget for TextArea {
                         true
                     }
                     PointerEventKind::Move => {
+                        // Update scrollbar hover state
+                        self.update_scrollbar_hover(pe);
+
                         if let TextAreaDragMode::Character { anchor } = self.state.drag_mode {
                             let boundaries = self.state.layout_cache.boundaries();
                             let lines = self.state.layout_cache.lines();
@@ -1755,8 +1936,10 @@ impl TextArea {
 
             // K.INV0/K.INV4: Skip viewport clipping in auto-height mode
             // In scroll mode, skip lines outside viewport for efficiency
+            // Note: rect_top is in absolute coords, so compare against text_viewport.y + text_viewport.height
             if !self.is_auto_height_mode()
-                && (rect_top + line.height < 0.0 || rect_top > text_viewport.height)
+                && (rect_top + line.height < text_viewport.y
+                    || rect_top > text_viewport.y + text_viewport.height)
             {
                 continue;
             }

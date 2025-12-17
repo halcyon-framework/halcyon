@@ -341,7 +341,7 @@ fn test_move_up_select_at_first_line_extends_to_line_start() {
 }
 
 #[test]
-fn test_move_down_select_at_last_line_no_movement() {
+fn test_move_down_select_at_last_line_extends_to_line_end() {
     let text = "hello world";
     let boundaries = make_ascii_boundaries(text);
 
@@ -350,9 +350,10 @@ fn test_move_down_select_at_last_line_no_movement() {
 
     move_down_select(&mut cursor, &mut selection, &boundaries);
 
-    // Can't go further down, selection head stays at cursor pos
-    assert_eq!(cursor.pos, 5);
-    assert_eq!(selection.head, 5);
+    // At last line: extend selection to end of line (sentinel at position 11)
+    assert_eq!(cursor.pos, 11);
+    assert_eq!(selection.anchor, 5);
+    assert_eq!(selection.head, 11);
 }
 
 // ============================================================================

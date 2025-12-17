@@ -1500,6 +1500,10 @@ pub fn move_up_select(
 /// If selection was empty before the move, anchor is set to old cursor position.
 /// Anchor stays frozen; only head (and cursor.pos) move.
 /// Preserves affinity (Stage-13 requirement).
+///
+/// Special case: If at last visual line, extend selection to the end of the line
+/// (to the last cluster boundary on that line). This ensures Shift+Down at bottom
+/// still does something useful.
 pub fn move_down_select(
     cursor: &mut TextCursor,
     selection: &mut Selection,
@@ -1529,7 +1533,13 @@ pub fn move_down_select(
     let max_line = grid.line_count().saturating_sub(1);
 
     if current_line >= max_line {
-        // At last visual line - clamp (no-op on position)
+        // At last visual line - extend selection to end of line
+        // This makes Shift+Down at bottom useful: it selects to line end
+        if let Some(end_idx) = grid.line_end(current_line) {
+            cursor.pos = boundaries[end_idx].byte_start;
+            // Update preferred_x to line end position
+            cursor.preferred_x = Some(boundaries[end_idx].x_logical);
+        }
         selection.head = cursor.pos;
         return;
     }
