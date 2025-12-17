@@ -2340,6 +2340,10 @@ impl TextArea {
             let is_empty_line = line_width < 0.01;
             const EMPTY_LINE_SELECTION_WIDTH: f32 = 4.0;
 
+            // Visual polish: Offset selection rect down slightly to center behind glyphs.
+            // Applies only to selection background painting, not caret/hit-test/scroll.
+            const SELECTION_Y_OFFSET: f32 = 1.5;
+
             let (rect_left, rect_right) = if line_idx == start_line && line_idx == end_line {
                 // Single line selection
                 let start_x = self.x_for_byte(sel_start);
@@ -2385,7 +2389,7 @@ impl TextArea {
                 cx.scene.push_rect(
                     RectF::new(
                         text_viewport.x + rect_left - scroll_x,
-                        rect_top,
+                        rect_top + SELECTION_Y_OFFSET,
                         width,
                         line.height,
                     ),
