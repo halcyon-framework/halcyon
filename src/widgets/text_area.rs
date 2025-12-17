@@ -211,6 +211,9 @@ pub struct TextArea {
     scrollbar_v: ScrollbarV,
     // Whether scrollbar thumb is being dragged
     scrollbar_dragging: bool,
+    // Vertical height stabilization: once laid out with finite height, preserve it.
+    // This prevents Flex second-pass (max_height=INFINITY) from triggering auto-grow.
+    bounded_height: Cell<Option<f32>>,
 }
 
 impl TextArea {
@@ -249,6 +252,7 @@ impl TextArea {
             widget_rect: Cell::new(RectF::zero()),
             scrollbar_v: ScrollbarV::new(),
             scrollbar_dragging: false,
+            bounded_height: Cell::new(None),
         }
     }
 
@@ -959,15 +963,29 @@ impl Widget for TextArea {
 
         // Widget size: constrained width, height based on constraint (NOT content)
         //
-        // FIX 1 — Layout invariant:
-        // If max_height is finite, TextArea MUST use that as its height.
-        // Content scrolls internally; the widget does NOT grow vertically.
-        // This stops Flex from expanding the widget with content.
+        // VERTICAL HEIGHT STABILIZATION INVARIANT:
+        // Once TextArea has seen a finite max_height, it MUST preserve that height
+        // across all subsequent layout passes. This prevents Flex's second pass
+        // (which gives max_height=INFINITY) from triggering auto-grow mode.
+        //
+        // The cached bounded_height becomes the authoritative viewport height.
         let width = constraints.max_width;
-        let height = if constraints.max_height.is_finite() {
+
+        // Cache finite height on first bounded layout
+        if constraints.max_height.is_finite() && self.bounded_height.get().is_none() {
+            self.bounded_height
+                .set(Some(constraints.max_height.max(constraints.min_height)));
+        }
+
+        // Use cached height if available, otherwise fall back to constraint-based logic
+        let height = if let Some(cached_h) = self.bounded_height.get() {
+            // Bounded mode: use preserved height (ignores INFINITY from Flex second pass)
+            cached_h
+        } else if constraints.max_height.is_finite() {
+            // First finite constraint (will be cached above on next frame)
             constraints.max_height.max(constraints.min_height)
         } else {
-            // Auto-height mode: grow with content (no internal scrolling)
+            // True auto-height mode: grow with content (no bounded height ever seen)
             content_height.max(constraints.min_height)
         };
 
