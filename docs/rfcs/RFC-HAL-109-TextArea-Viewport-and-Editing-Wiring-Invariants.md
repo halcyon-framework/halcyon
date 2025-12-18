@@ -1,6 +1,6 @@
 # RFC-HAL-109: TextArea ↔ Editing Substrate & Viewport Wiring Invariants
 
-**Status:** Design / Binding
+**Status:** Implemented
 **Scope:** TextArea widget only
 **Layer:** Widget wiring (NOT substrate, NOT policy)
 **Depends on:** RFC-HAL-052, RFC-HAL-107, RFC-HAL-108

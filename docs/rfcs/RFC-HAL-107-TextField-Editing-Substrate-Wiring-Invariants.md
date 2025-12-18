@@ -1,6 +1,6 @@
 ### RFC-HAL-107: TextField ↔ Editing Substrate Wiring Invariants
 
-**Status:** Design / Binding
+**Status:** Implemented
 **Scope:** TextField widget only
 **Purpose:** Lock down *how* TextField uses the already-implemented editing substrate. No new algorithms. No new abstractions. No redesign.
 

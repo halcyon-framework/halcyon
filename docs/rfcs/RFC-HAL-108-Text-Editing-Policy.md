@@ -1,6 +1,6 @@
 # RFC-HAL-108: Text Editing Policy Layer
 
-**Status:** Draft
+**Status:** Implemented
 **Author:** Daedalus
 **Scope:** TextField, TextArea
 **Layer:** Widget-level policy (NOT substrate)

@@ -2,7 +2,7 @@
 
 Cursor, Selection, Graphemes, Clusters, Navigation, Editing Semantics
 
-Status: Design – Not Implemented
+Status: Implemented
 Author: Daedalus
 Depends on:
 

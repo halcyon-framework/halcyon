@@ -2,7 +2,7 @@
 
 **Unified Scroll Overlay & Viewport Contract**
 
-**Status:** Binding
+**Status:** Implemented
 **Scope:** Scrollable widgets using overlay scrollbars
 **Applies to:** TextArea (now), ListView, CodeEditor, CanvasViewport (future)
 **Non-Goals:** No rendering style, no animation policy, no theming
