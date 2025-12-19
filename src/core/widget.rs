@@ -251,12 +251,6 @@ pub struct EventContext<'a> {
     /// Current keyboard modifiers
     fused_modifiers: Option<crate::core::event::Modifiers>,
 
-    /// RFC-HAL-128 Stage 2.1: Pending gesture candidate requests (kind, axis) to be flushed to registry
-    pending_gesture_candidates: Vec<(
-        crate::core::event::GestureKind,
-        Option<crate::core::event::GestureAxis>,
-    )>,
-
     /// RFC-HAL-128 Stage 3: Pending gesture commit request.
     /// INV-GA5: Commit only happens when explicitly requested.
     pending_gesture_commit: bool,
@@ -285,8 +279,6 @@ impl<'a> EventContext<'a> {
             fused_click_count: None,
             fused_buttons: None,
             fused_modifiers: None,
-            // RFC-HAL-128 Stage 2: Initialize pending candidates
-            pending_gesture_candidates: Vec::new(),
             // RFC-HAL-128 Stage 3: No commit request initially
             pending_gesture_commit: false,
         }
@@ -321,8 +313,6 @@ impl<'a> EventContext<'a> {
             fused_click_count: click_count,
             fused_buttons: buttons,
             fused_modifiers: modifiers,
-            // RFC-HAL-128 Stage 2: Initialize pending candidates
-            pending_gesture_candidates: Vec::new(),
             // RFC-HAL-128 Stage 3: No commit request initially
             pending_gesture_commit: false,
         }
@@ -359,57 +349,11 @@ impl<'a> EventContext<'a> {
     }
 
     // ========================================================================
-    // RFC-HAL-128 Stage 2: Gesture Candidate Registration
-    // ========================================================================
-
-    /// RFC-HAL-128 Stage 2.1: Register a gesture candidate.
-    ///
-    /// Widgets call this during PointerDown handling to declare intent to
-    /// potentially handle a gesture. Registration is non-exclusive - multiple
-    /// widgets may register candidates for the same pointer.
-    ///
-    /// INV-GA1: Registration happens on pointer-down, no capture occurs.
-    /// INV-GA2: No side-effects until commit (Stage 3).
-    ///
-    /// # Arguments
-    /// * `kind` - The type of gesture this candidate represents
-    pub fn register_gesture_candidate(&mut self, kind: crate::core::event::GestureKind) {
-        self.pending_gesture_candidates.push((kind, None));
-    }
-
-    /// RFC-HAL-128 Stage 2.1: Register a gesture candidate with axis constraint.
-    ///
-    /// Like `register_gesture_candidate`, but specifies an axis constraint
-    /// for gestures that are directionally locked.
-    ///
-    /// # Arguments
-    /// * `kind` - The type of gesture
-    /// * `axis` - The axis constraint for the gesture
-    pub fn register_gesture_candidate_with_axis(
-        &mut self,
-        kind: crate::core::event::GestureKind,
-        axis: crate::core::event::GestureAxis,
-    ) {
-        self.pending_gesture_candidates.push((kind, Some(axis)));
-    }
-
-    /// RFC-HAL-128 Stage 2.1: Take pending gesture candidate requests for flushing to registry.
-    ///
-    /// Called by EventRouter after dispatch to collect candidates.
-    pub(crate) fn take_pending_gesture_candidates(
-        &mut self,
-    ) -> Vec<(
-        crate::core::event::GestureKind,
-        Option<crate::core::event::GestureAxis>,
-    )> {
-        std::mem::take(&mut self.pending_gesture_candidates)
-    }
-
-    // ========================================================================
     // RFC-HAL-128 Stage 3: Gesture Commit Request
+    // RFC-HAL-128 Stage 8: Direct registration removed (INV-GS3)
     // ========================================================================
 
-    /// RFC-HAL-128 Stage 3: Request to commit the gesture registered by this widget.
+    /// RFC-HAL-128 Stage 3/8: Request to commit this widget's gesture.
     ///
     /// Widgets call this during PointerMove handling when movement threshold is
     /// exceeded and they want to commit their gesture.
@@ -418,8 +362,11 @@ impl<'a> EventContext<'a> {
     /// INV-GA6: On successful commit, pointer is captured for this widget.
     /// INV-GA7: Losing candidates are cancelled.
     ///
-    /// Note: Widgets MUST have registered a gesture candidate (via register_gesture_candidate)
-    /// before calling this. The commit will be processed by EventRouter after event dispatch.
+    /// RFC-HAL-128 Stage 8: The system registers candidates based on the widget's
+    /// `gesture_surface()` declaration. Widgets no longer register directly.
+    /// After commit resolution:
+    /// - Winner receives `on_gesture_commit()` callback
+    /// - Losers receive `on_gesture_cancel()` callback
     pub fn request_gesture_commit(&mut self) {
         self.pending_gesture_commit = true;
     }
@@ -731,4 +678,72 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// this widget (pointer capture takes over). It IS called if the pointer
     /// moves to a different widget or leaves the window.
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {}
+
+    // ========================================================================
+    // RFC-HAL-128 Stage 8: Declarative Gesture Surfaces
+    // ========================================================================
+
+    /// RFC-HAL-128 Stage 8 INV-GS1: Static gesture surface declaration.
+    ///
+    /// Returns the gesture kinds this widget supports. This declaration:
+    /// - MUST be static (determinable without runtime input state)
+    /// - MUST NOT vary based on PointerType, focus, capture, or modifiers
+    /// - MUST NOT change between layout passes
+    ///
+    /// The system uses this declaration to:
+    /// 1. Register gesture candidates on pointer-down (INV-GS3)
+    /// 2. Filter via PointerType legality (Stage 7)
+    /// 3. Perform arbitration
+    ///
+    /// Widgets MUST NOT:
+    /// - Inspect PointerType (INV-GS4)
+    /// - Query other candidates (INV-GS3)
+    /// - Override arbitration (INV-GS2)
+    ///
+    /// Default: empty slice (widget does not participate in gestures)
+    fn gesture_surface(&self) -> &'static [crate::core::event::GestureKind] {
+        &[]
+    }
+
+    /// RFC-HAL-128 Stage 8 INV-GS8: Called when a gesture is committed to this widget.
+    ///
+    /// The system calls this after arbitration when this widget wins.
+    /// The widget:
+    /// - MUST accept (cannot refuse or defer)
+    /// - MUST NOT delegate to another widget
+    /// - MAY now mutate state (side effects allowed after commit)
+    ///
+    /// This is the ONLY notification that a gesture was committed.
+    /// Pointer capture is already active when this is called.
+    ///
+    /// # Arguments
+    /// * `kind` - The gesture kind that was committed
+    fn on_gesture_commit(
+        &mut self,
+        _cx: &mut EventContext,
+        _kind: crate::core::event::GestureKind,
+    ) {
+    }
+
+    /// RFC-HAL-128 Stage 8 INV-GS9: Called when a gesture candidate is cancelled.
+    ///
+    /// The system calls this when:
+    /// - Another gesture won arbitration (this widget lost)
+    /// - Escape was pressed during arbitration
+    /// - Session was cancelled for any reason
+    ///
+    /// The widget:
+    /// - MUST accept (cannot refuse or retry)
+    /// - MUST restore all state to pre-registration condition (INV-GS7)
+    /// - MUST NOT emit events
+    /// - MUST release all tentative resources
+    ///
+    /// # Arguments
+    /// * `kind` - The gesture kind that was cancelled
+    fn on_gesture_cancel(
+        &mut self,
+        _cx: &mut EventContext,
+        _kind: crate::core::event::GestureKind,
+    ) {
+    }
 }

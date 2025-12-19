@@ -75,6 +75,21 @@ impl Widget for GestureTestWidget {
         self.internal_id
     }
 
+    /// RFC-HAL-128 Stage 8: Static gesture surface declaration.
+    fn gesture_surface(&self) -> &'static [GestureKind] {
+        match self.register_kind {
+            Some(GestureKind::Drag) => &[GestureKind::Drag],
+            Some(GestureKind::Scroll) => &[GestureKind::Scroll],
+            Some(GestureKind::Resize) => &[GestureKind::Resize],
+            Some(GestureKind::Select) => &[GestureKind::Select],
+            Some(GestureKind::Pinch) => &[GestureKind::Pinch],
+            Some(GestureKind::Swipe) => &[GestureKind::Swipe],
+            Some(GestureKind::Draw) => &[GestureKind::Draw],
+            Some(GestureKind::Custom) => &[GestureKind::Custom],
+            None => &[],
+        }
+    }
+
     fn handle_event(
         &mut self,
         cx: &mut EventContext,
@@ -99,12 +114,8 @@ impl Widget for GestureTestWidget {
                 .borrow_mut()
                 .push((pe.local_pos.0, pe.local_pos.1, kind_str));
 
-            // INV-GA1: Register gesture candidate on pointer down
+            // On PointerDown: optionally request capture (candidates registered by system)
             if matches!(pe.kind, PointerEventKind::Down) {
-                if let Some(kind) = self.register_kind {
-                    cx.register_gesture_candidate(kind);
-                }
-                // Optionally request capture to test separation
                 if self.request_capture {
                     cx.capture_pointer(PointerButton::Primary);
                 }

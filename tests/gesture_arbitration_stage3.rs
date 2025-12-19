@@ -94,6 +94,21 @@ impl Widget for CommitTestWidget {
         self.internal_id
     }
 
+    /// RFC-HAL-128 Stage 8: Static gesture surface declaration.
+    fn gesture_surface(&self) -> &'static [GestureKind] {
+        match self.register_kind {
+            Some(GestureKind::Drag) => &[GestureKind::Drag],
+            Some(GestureKind::Scroll) => &[GestureKind::Scroll],
+            Some(GestureKind::Resize) => &[GestureKind::Resize],
+            Some(GestureKind::Select) => &[GestureKind::Select],
+            Some(GestureKind::Pinch) => &[GestureKind::Pinch],
+            Some(GestureKind::Swipe) => &[GestureKind::Swipe],
+            Some(GestureKind::Draw) => &[GestureKind::Draw],
+            Some(GestureKind::Custom) => &[GestureKind::Custom],
+            None => &[],
+        }
+    }
+
     fn handle_event(
         &mut self,
         cx: &mut EventContext,
@@ -119,11 +134,8 @@ impl Widget for CommitTestWidget {
                 .events
                 .push((kind_str, pe.local_pos.0, pe.local_pos.1));
 
-            // On PointerDown: register candidate and record start position
+            // On PointerDown: record start position (candidates registered by system)
             if matches!(pe.kind, PointerEventKind::Down) {
-                if let Some(kind) = self.register_kind {
-                    cx.register_gesture_candidate(kind);
-                }
                 *self.start_pos.borrow_mut() = Some(pe.local_pos);
             }
 
@@ -766,6 +778,21 @@ impl Widget for PriorityTestWidget {
         self.internal_id
     }
 
+    /// RFC-HAL-128 Stage 8: Static gesture surface declaration.
+    fn gesture_surface(&self) -> &'static [GestureKind] {
+        match self.register_kind {
+            Some(GestureKind::Drag) => &[GestureKind::Drag],
+            Some(GestureKind::Scroll) => &[GestureKind::Scroll],
+            Some(GestureKind::Resize) => &[GestureKind::Resize],
+            Some(GestureKind::Select) => &[GestureKind::Select],
+            Some(GestureKind::Pinch) => &[GestureKind::Pinch],
+            Some(GestureKind::Swipe) => &[GestureKind::Swipe],
+            Some(GestureKind::Draw) => &[GestureKind::Draw],
+            Some(GestureKind::Custom) => &[GestureKind::Custom],
+            None => &[],
+        }
+    }
+
     fn handle_event(
         &mut self,
         cx: &mut EventContext,
@@ -773,7 +800,6 @@ impl Widget for PriorityTestWidget {
         phase: halcyon::core::event::EventPhase,
     ) -> bool {
         // Handle events in Target phase (for inner widget) and Bubble phase (for outer widgets)
-        // This allows both nested widgets to register candidates
         if phase != EventPhase::Target && phase != EventPhase::Bubble {
             return false;
         }
@@ -793,9 +819,6 @@ impl Widget for PriorityTestWidget {
                 .push((kind_str, pe.local_pos.0, pe.local_pos.1));
 
             if matches!(pe.kind, PointerEventKind::Down) {
-                if let Some(kind) = self.register_kind {
-                    cx.register_gesture_candidate(kind);
-                }
                 *self.start_pos.borrow_mut() = Some(pe.local_pos);
             }
 

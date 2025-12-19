@@ -2,7 +2,7 @@
 
 **Pointer Capture & Gesture Arbitration Contract**
 
-**Status:** Design — Approved
+**Status:** Implemented
 **Scope:** Pointer capture, multi-gesture arbitration, drag/resize/scroll conflict resolution
 **Applies to:** All interactive widgets using pointer input (Scrollbars, Sliders, ResizeHandles, Tree drag, Column resize, Canvas tools)
 **Layer:** Input routing / Gesture state machine

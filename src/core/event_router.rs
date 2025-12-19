@@ -163,6 +163,18 @@ impl EventRouter {
 
                         // Build event path and dispatch through phases
                         let event_path = self.build_event_path(tree, target_id);
+
+                        // RFC-HAL-128 Stage 8: Register candidates from widget declarations
+                        // INV-GS2: Widgets declare, system decides
+                        // INV-GS3: Registration is the only widget action
+                        if matches!(event.kind, PointerEventKind::Down) {
+                            self.register_candidates_from_declarations(
+                                tree,
+                                &event_path,
+                                PointerId::MOUSE,
+                            );
+                        }
+
                         self.dispatch_pointer_event(tree, &event_path, event);
                     }
                 }
@@ -247,7 +259,8 @@ impl EventRouter {
 
         // RFC-HAL-128 Stage 3.H: Single resolution point - resolve all pending gesture commits
         // after full dispatch (all phases, all widgets). This is the ONLY place resolution occurs.
-        self.resolve_gesture_commits_for_pointer(PointerId::MOUSE);
+        // RFC-HAL-128 Stage 8: Pass tree for commit/cancel callbacks
+        self.resolve_gesture_commits_for_pointer(tree, PointerId::MOUSE);
 
         // RFC-HAL-128 Stage 3.H: Session teardown on PointerUp - AFTER resolution
         // RFC-HAL-128 Stage 5 INV-LIFE-ORDER: Teardown order is:
@@ -510,19 +523,6 @@ impl EventRouter {
                     self.focus_manager.set_focus(Some(widget_id));
                 }
 
-                // RFC-HAL-128 Stage 2.1: Flush pending gesture candidate requests to registry
-                // INV-GA1: Candidates are registered on pointer-down (handled in widget)
-                // INV-GA2: No capture occurs from registration
-                let pending = cx.take_pending_gesture_candidates();
-                for (kind, axis) in pending {
-                    self.gesture_registry.register_candidate_request(
-                        PointerId::MOUSE,
-                        widget_id,
-                        kind,
-                        axis,
-                    );
-                }
-
                 // RFC-HAL-128 Stage 3 Fix: Queue commit requests for later resolution
                 // Commit requests are collected during dispatch and resolved once per pointer
                 // after all widgets have processed the event (priority-based arbitration).
@@ -555,6 +555,7 @@ impl EventRouter {
 
     /// RFC-HAL-128 Stage 3 Fix: Resolve all pending gesture commit requests for a pointer.
     /// RFC-HAL-128 Stage 7: Now uses PointerType for deterministic arbitration.
+    /// RFC-HAL-128 Stage 8: Calls on_gesture_commit/on_gesture_cancel callbacks.
     ///
     /// Called once per pointer after event dispatch to enforce priority-based arbitration.
     /// INV-S7-P4: Primary gesture for pointer type wins, then secondary by stable order.
@@ -564,8 +565,14 @@ impl EventRouter {
     /// INV-GA5: Commit only happens when explicitly requested.
     /// INV-GA6: On commit, pointer is captured for the winning widget.
     /// INV-GA7: Losers are structurally removed from the registry.
+    /// INV-GS8: Winner receives on_gesture_commit callback.
+    /// INV-GS9: Losers receive on_gesture_cancel callback.
     /// INV-S7-P7: No semantic fallbacks - if no legal commit, session resolves to none.
-    fn resolve_gesture_commits_for_pointer(&mut self, pointer_id: PointerId) {
+    fn resolve_gesture_commits_for_pointer(
+        &mut self,
+        tree: &mut WidgetTree,
+        pointer_id: PointerId,
+    ) {
         // If no active session, nothing to resolve
         if self.gesture_registry.session_id(pointer_id).is_none() {
             return;
@@ -591,21 +598,38 @@ impl EventRouter {
 
         // INV-GA4 / INV-S7-P4: Use GestureArbiter::resolve_priority with pointer_type
         // for single-authority priority resolution.
-        // Scope the borrow of gesture_registry to extract winner info before mutation.
-        let winner_info: Option<(
-            crate::core::event::GestureCandidateId,
-            crate::utils::id::TreeWidgetId,
-            crate::core::event::GestureKind,
-        )> = {
+        // Scope the borrow of gesture_registry to extract winner + loser info before mutation.
+        let (winner_info, losers_info): (
+            Option<(
+                crate::core::event::GestureCandidateId,
+                crate::utils::id::TreeWidgetId,
+                crate::core::event::GestureKind,
+            )>,
+            Vec<(
+                crate::utils::id::TreeWidgetId,
+                crate::core::event::GestureKind,
+            )>,
+        ) = {
             let pending_candidates: Vec<_> = pending
                 .iter()
                 .filter_map(|id| self.gesture_registry.get_candidate(pointer_id, *id))
                 .collect();
 
             // RFC-HAL-128 Stage 7: Pass pointer_type for deterministic arbitration
-            self.gesture_arbiter
-                .resolve_priority(&pending_candidates, pointer_type)
-                .map(|c| (c.candidate_id, c.widget_id, c.kind))
+            let winner = self
+                .gesture_arbiter
+                .resolve_priority(&pending_candidates, pointer_type);
+
+            let winner_info = winner.map(|c| (c.candidate_id, c.widget_id, c.kind));
+
+            // RFC-HAL-128 Stage 8: Collect losers for on_gesture_cancel callbacks
+            let losers: Vec<_> = pending_candidates
+                .iter()
+                .filter(|c| winner.map(|w| w.candidate_id) != Some(c.candidate_id))
+                .map(|c| (c.widget_id, c.kind))
+                .collect();
+
+            (winner_info, losers)
         }; // borrow of gesture_registry ends here
 
         let (winner_id, winner_widget, winner_kind) = match winner_info {
@@ -644,6 +668,46 @@ impl EventRouter {
                     );
                 }
 
+                // RFC-HAL-128 Stage 8 INV-GS9: Call on_gesture_cancel for losers
+                let tree_ptr = tree as *mut WidgetTree;
+                let clipboard_ptr = self.clipboard_ptr();
+                for (loser_widget, loser_kind) in &losers_info {
+                    if let Some(node_id) = tree.find_node_by_widget_id(*loser_widget) {
+                        if let Some(node) = tree.node_mut(node_id) {
+                            let mut cx = crate::core::widget::EventContext::new(
+                                *loser_widget,
+                                tree_ptr,
+                                self.frame_time_ms,
+                                clipboard_ptr,
+                            );
+                            node.widget.on_gesture_cancel(&mut cx, *loser_kind);
+                            tracing::debug!(
+                                "RFC-HAL-128 Stage 8: on_gesture_cancel called for loser {:?} (kind {:?})",
+                                loser_widget.0,
+                                loser_kind
+                            );
+                        }
+                    }
+                }
+
+                // RFC-HAL-128 Stage 8 INV-GS8: Call on_gesture_commit for winner
+                if let Some(node_id) = tree.find_node_by_widget_id(winner_widget) {
+                    if let Some(node) = tree.node_mut(node_id) {
+                        let mut cx = crate::core::widget::EventContext::new(
+                            winner_widget,
+                            tree_ptr,
+                            self.frame_time_ms,
+                            clipboard_ptr,
+                        );
+                        node.widget.on_gesture_commit(&mut cx, winner_kind);
+                        tracing::debug!(
+                            "RFC-HAL-128 Stage 8: on_gesture_commit called for winner {:?} (kind {:?})",
+                            winner_widget.0,
+                            winner_kind
+                        );
+                    }
+                }
+
                 tracing::debug!(
                     "RFC-HAL-128 Stage 3: Gesture commit resolved - winner {:?} (kind {:?}), {} candidates considered",
                     winner_id,
@@ -660,7 +724,43 @@ impl EventRouter {
         }
     }
 
+    /// RFC-HAL-128 Stage 8: Register gesture candidates based on widget declarations.
+    ///
+    /// Called on PointerDown after session is created. For each widget in the event path:
+    /// 1. Query widget's gesture_surface() (INV-GS1: static declaration)
+    /// 2. Filter by PointerType legality (Stage 7 INV-PT2)
+    /// 3. Register legal candidates in the registry
+    ///
+    /// INV-GS2: Widgets declare, system decides
+    /// INV-GS3: Registration is the only widget action (via declaration)
+    /// INV-GS4: No PointerType branching in widgets
+    fn register_candidates_from_declarations(
+        &mut self,
+        tree: &WidgetTree,
+        event_path: &[TreeWidgetId],
+        pointer_id: PointerId,
+    ) {
+        for &widget_id in event_path {
+            if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
+                if let Some(node) = tree.node(node_id) {
+                    // INV-GS1: Query static declaration
+                    let surface = node.widget.gesture_surface();
+
+                    // Register each declared gesture kind
+                    // INV-PT2/PT3: Legality filtering happens in register_candidate_request
+                    for &kind in surface {
+                        self.gesture_registry.register_candidate_request(
+                            pointer_id, widget_id, kind,
+                            None, // No axis constraint in basic declaration
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// RFC-HAL-128 Stage 4: Cancel all pointer session state for a pointer.
+    /// RFC-HAL-128 Stage 8: Calls on_gesture_cancel for all candidates.
     ///
     /// This is the single centralized cancellation path. All cancellation flows
     /// (Escape, overlay takeover, widget destruction, system cancel) MUST use this.
@@ -670,13 +770,19 @@ impl EventRouter {
     /// - INV-PC5: Lossless cancellation (no partial state)
     /// - INV-PC7: Overlay supremacy
     /// - INV-GA-CANCEL: Cancellation beats priority (no commit after cancel)
+    /// - INV-GS9: All candidates receive on_gesture_cancel
     ///
     /// After this call:
     /// - `is_committed(pointer)` == false
     /// - `is_captured(pointer)` == false
     /// - `has_session(pointer)` == false
     /// - No pending commits remain
-    pub fn cancel_pointer_session(&mut self, pointer_id: PointerId, reason: CancellationReason) {
+    pub fn cancel_pointer_session_with_tree(
+        &mut self,
+        tree: &mut WidgetTree,
+        pointer_id: PointerId,
+        reason: CancellationReason,
+    ) {
         tracing::info!(
             "RFC-HAL-128 Stage 4: Cancelling pointer session {:?} for reason {:?}",
             pointer_id.0,
@@ -686,6 +792,37 @@ impl EventRouter {
         // INV-GA-CANCEL: Drain any pending commits first (cancellation beats priority)
         // This prevents any commit from happening after cancel is initiated.
         let _ = self.gesture_registry.take_commit_requests(pointer_id);
+
+        // RFC-HAL-128 Stage 8: Collect candidates for cancel callbacks before clearing
+        let candidates_to_cancel: Vec<(TreeWidgetId, crate::core::event::GestureKind)> = self
+            .gesture_registry
+            .candidates(pointer_id)
+            .iter()
+            .map(|c| (c.widget_id, c.kind))
+            .collect();
+
+        // RFC-HAL-128 Stage 8 INV-GS9: Call on_gesture_cancel for all candidates
+        let tree_ptr = tree as *mut WidgetTree;
+        let clipboard_ptr = self.clipboard_ptr();
+        for (widget_id, kind) in &candidates_to_cancel {
+            if let Some(node_id) = tree.find_node_by_widget_id(*widget_id) {
+                if let Some(node) = tree.node_mut(node_id) {
+                    let mut cx = crate::core::widget::EventContext::new(
+                        *widget_id,
+                        tree_ptr,
+                        self.frame_time_ms,
+                        clipboard_ptr,
+                    );
+                    node.widget.on_gesture_cancel(&mut cx, *kind);
+                    tracing::debug!(
+                        "RFC-HAL-128 Stage 8: on_gesture_cancel called for {:?} (kind {:?}, reason {:?})",
+                        widget_id.0,
+                        kind,
+                        reason
+                    );
+                }
+            }
+        }
 
         // INV-PC5: Clear gesture session (removes candidates, committed state, pending_commits)
         self.gesture_registry.clear_candidates(pointer_id);
@@ -702,24 +839,65 @@ impl EventRouter {
         );
     }
 
+    /// RFC-HAL-128 Stage 4: Cancel session without tree access (no callbacks).
+    ///
+    /// Use this only when tree is not available (e.g., widget destruction cleanup).
+    /// For normal cancellation, prefer `cancel_pointer_session_with_tree`.
+    pub fn cancel_pointer_session(&mut self, pointer_id: PointerId, reason: CancellationReason) {
+        tracing::info!(
+            "RFC-HAL-128 Stage 4: Cancelling pointer session {:?} for reason {:?} (no callbacks)",
+            pointer_id.0,
+            reason
+        );
+
+        let _ = self.gesture_registry.take_commit_requests(pointer_id);
+        self.gesture_registry.clear_candidates(pointer_id);
+        self.pointer_capture_manager.cancel_capture(pointer_id);
+        self.pointer_capture.release();
+    }
+
     /// RFC-HAL-128 Stage 4 INV-PC7: Cancel all pointer sessions (overlay supremacy).
     /// RFC-HAL-128 Stage 6: Now iterates ALL active pointers, not just MOUSE.
+    /// RFC-HAL-128 Stage 8: Calls on_gesture_cancel callbacks for all candidates.
     ///
-    /// Called when an overlay takes over input. Cancels ALL active pointer sessions.
+    /// Called when an overlay takes over input or Escape is pressed.
+    /// Cancels ALL active pointer sessions and calls on_gesture_cancel for each candidate.
     /// After this call, no gesture or capture state exists for any pointer.
-    pub fn cancel_all_pointer_sessions(&mut self, reason: CancellationReason) {
+    pub fn cancel_all_pointer_sessions_with_tree(
+        &mut self,
+        tree: &mut WidgetTree,
+        reason: CancellationReason,
+    ) {
         tracing::info!(
-            "RFC-HAL-128 Stage 6: Cancelling ALL pointer sessions for reason {:?}",
+            "RFC-HAL-128 Stage 6/8: Cancelling ALL pointer sessions for reason {:?} (with callbacks)",
             reason
         );
 
         // RFC-HAL-128 Stage 6: Collect all active pointers from both subsystems
-        // Use a HashSet to deduplicate (a pointer might be in both)
         let mut all_pointers = std::collections::HashSet::new();
         all_pointers.extend(self.gesture_registry.active_pointers());
         all_pointers.extend(self.pointer_capture_manager.active_pointers());
 
-        // Cancel each pointer session
+        // Cancel each pointer session with callbacks
+        for pointer_id in all_pointers {
+            self.cancel_pointer_session_with_tree(tree, pointer_id, reason);
+        }
+    }
+
+    /// RFC-HAL-128 Stage 4 INV-PC7: Cancel all sessions without tree (no callbacks).
+    ///
+    /// Use this only when tree is not available. For normal cancellation with
+    /// callbacks, prefer `cancel_all_pointer_sessions_with_tree`.
+    pub fn cancel_all_pointer_sessions(&mut self, reason: CancellationReason) {
+        tracing::info!(
+            "RFC-HAL-128 Stage 6: Cancelling ALL pointer sessions for reason {:?} (no callbacks)",
+            reason
+        );
+
+        let mut all_pointers = std::collections::HashSet::new();
+        all_pointers.extend(self.gesture_registry.active_pointers());
+        all_pointers.extend(self.pointer_capture_manager.active_pointers());
+
         for pointer_id in all_pointers {
             self.cancel_pointer_session(pointer_id, reason);
         }
@@ -1139,8 +1317,8 @@ impl EventRouter {
         let has_any_capture = !self.pointer_capture_manager.active_pointers().is_empty();
 
         if has_any_session || has_any_capture {
-            // RFC-HAL-128 Stage 6: Cancel ALL pointer sessions (intentional global override)
-            self.cancel_all_pointer_sessions(CancellationReason::Escape);
+            // RFC-HAL-128 Stage 6/8: Cancel ALL pointer sessions with callbacks
+            self.cancel_all_pointer_sessions_with_tree(tree, CancellationReason::Escape);
             tracing::debug!(
                 "RFC-HAL-128 Stage 6: ESC cancelled ALL pointer sessions (had_sessions={}, had_captures={})",
                 has_any_session,
