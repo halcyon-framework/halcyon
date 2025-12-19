@@ -507,6 +507,174 @@ impl Default for PointerCapture {
 }
 
 // ============================================================================
+// RFC-HAL-128: Pointer Capture Manager
+// ============================================================================
+
+/// RFC-HAL-128: Unique identifier for a pointer stream.
+///
+/// Mouse = single pointer (id 0).
+/// Touch/stylus may produce multiple pointers (future extension).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct PointerId(pub u64);
+
+impl PointerId {
+    /// The primary mouse pointer (always id 0).
+    pub const MOUSE: PointerId = PointerId(0);
+}
+
+/// RFC-HAL-128: Error returned when capture request fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureError {
+    /// Another widget already holds capture for this pointer (INV-PC2).
+    AlreadyCaptured { by: TreeWidgetId },
+}
+
+/// RFC-HAL-128: Pointer Capture Manager
+///
+/// Provides global, per-pointer capture tracking with the following invariants:
+///
+/// INV-PC1 — Explicit Capture Only
+///   Pointer capture occurs ONLY via explicit request.
+///   PointerDown alone MUST NOT capture.
+///
+/// INV-PC2 — Per-Pointer Exclusivity
+///   At most one widget may capture a PointerId.
+///
+/// INV-PC3 — Capture Lifetime
+///   Capture ends ONLY on:
+///     - pointer up
+///     - explicit cancel
+///     - widget destruction
+///
+/// INV-PC6 — Guaranteed Pointer-Up Delivery
+///   If a widget captures a pointer, it MUST receive pointer-up,
+///   even if pointer leaves window bounds.
+///
+pub struct PointerCaptureManager {
+    /// Per-pointer capture state: PointerId -> capturing widget
+    captures: std::collections::HashMap<PointerId, TreeWidgetId>,
+}
+
+impl PointerCaptureManager {
+    pub fn new() -> Self {
+        Self {
+            captures: std::collections::HashMap::new(),
+        }
+    }
+
+    /// Request capture for a pointer by a widget.
+    ///
+    /// INV-PC1: Capture is explicit only - this is the sole entry point.
+    /// INV-PC2: Returns error if another widget already has capture.
+    ///
+    /// Returns `Ok(())` on success, `Err(CaptureError::AlreadyCaptured)` if
+    /// another widget holds capture for this pointer.
+    pub fn request_capture(
+        &mut self,
+        pointer_id: PointerId,
+        widget_id: TreeWidgetId,
+    ) -> Result<(), CaptureError> {
+        // INV-PC2: Check if already captured by another widget
+        if let Some(&existing) = self.captures.get(&pointer_id) {
+            if existing != widget_id {
+                return Err(CaptureError::AlreadyCaptured { by: existing });
+            }
+            // Already captured by same widget - no-op success
+            return Ok(());
+        }
+
+        // INV-PC1: Explicit capture granted
+        self.captures.insert(pointer_id, widget_id);
+        tracing::debug!(
+            "RFC-HAL-128: Widget {:?} captured pointer {:?}",
+            widget_id.0,
+            pointer_id.0
+        );
+        Ok(())
+    }
+
+    /// Release capture for a pointer by the owning widget.
+    ///
+    /// INV-PC3: Explicit release is one way capture ends.
+    ///
+    /// Only succeeds if the widget currently holds the capture.
+    /// If another widget holds capture, or no capture exists, this is a no-op.
+    pub fn release_capture(&mut self, pointer_id: PointerId, widget_id: TreeWidgetId) {
+        if let Some(&existing) = self.captures.get(&pointer_id) {
+            if existing == widget_id {
+                self.captures.remove(&pointer_id);
+                tracing::debug!(
+                    "RFC-HAL-128: Widget {:?} released pointer {:?}",
+                    widget_id.0,
+                    pointer_id.0
+                );
+            }
+        }
+    }
+
+    /// Cancel capture for a pointer unconditionally.
+    ///
+    /// INV-PC3: Explicit cancel is one way capture ends.
+    ///
+    /// Used for:
+    /// - Pointer up events (automatic release)
+    /// - ESC cancellation
+    /// - Widget destruction
+    pub fn cancel_capture(&mut self, pointer_id: PointerId) {
+        if let Some(widget_id) = self.captures.remove(&pointer_id) {
+            tracing::debug!(
+                "RFC-HAL-128: Cancelled capture for pointer {:?} (was {:?})",
+                pointer_id.0,
+                widget_id.0
+            );
+        }
+    }
+
+    /// Query which widget currently captures a pointer.
+    ///
+    /// Returns `None` if the pointer is not captured.
+    pub fn current_capture(&self, pointer_id: PointerId) -> Option<TreeWidgetId> {
+        self.captures.get(&pointer_id).copied()
+    }
+
+    /// Check if a pointer is currently captured.
+    pub fn is_captured(&self, pointer_id: PointerId) -> bool {
+        self.captures.contains_key(&pointer_id)
+    }
+
+    /// Check if a specific widget holds capture for a pointer.
+    pub fn is_captured_by(&self, pointer_id: PointerId, widget_id: TreeWidgetId) -> bool {
+        self.captures.get(&pointer_id) == Some(&widget_id)
+    }
+
+    /// Release all captures held by a specific widget.
+    ///
+    /// INV-PC3: Widget destruction releases captures.
+    ///
+    /// Called when a widget is removed from the tree.
+    pub fn release_all_for_widget(&mut self, widget_id: TreeWidgetId) {
+        self.captures.retain(|pointer_id, &mut wid| {
+            if wid == widget_id {
+                tracing::debug!(
+                    "RFC-HAL-128: Widget {:?} destruction released pointer {:?}",
+                    widget_id.0,
+                    pointer_id.0
+                );
+                false
+            } else {
+                true
+            }
+        });
+    }
+}
+
+impl Default for PointerCaptureManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ============================================================================
 // RFC-HAL-009: Double-Click Detection
 // ============================================================================
 

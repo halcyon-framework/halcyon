@@ -3,8 +3,9 @@
 // RFC-HAL-033: Input Fusion integration
 
 use crate::core::event::{
-    Event, EventPhase, FocusManager, FusedInputEvent, KeyCode, KeyEvent, Modifiers, PointerButton,
-    PointerCapture, PointerEvent, PointerEventKind,
+    CaptureError, Event, EventPhase, FocusManager, FusedInputEvent, KeyCode, KeyEvent, Modifiers,
+    PointerButton, PointerCapture, PointerCaptureManager, PointerEvent, PointerEventKind,
+    PointerId,
 };
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
@@ -24,9 +25,12 @@ enum Direction {
 
 /// Event router - coordinates event dispatch through the widget tree
 /// RFC-HAL-033 Phase 2: Click tracking removed - handled by InputFusion
+/// RFC-HAL-128: Added PointerCaptureManager for per-pointer capture tracking
 pub struct EventRouter {
     pub focus_manager: FocusManager,
     pub pointer_capture: PointerCapture,
+    /// RFC-HAL-128: Per-pointer capture manager (replaces legacy PointerCapture for routing)
+    pub pointer_capture_manager: PointerCaptureManager,
     hovered_widget: Option<TreeWidgetId>,
     /// RFC-HAL-101 Stage-4: Current frame time in ms for caret blinking
     frame_time_ms: u64,
@@ -39,6 +43,7 @@ impl EventRouter {
         Self {
             focus_manager: FocusManager::new(),
             pointer_capture: PointerCapture::new(),
+            pointer_capture_manager: PointerCaptureManager::new(),
             hovered_widget: None,
             frame_time_ms: 0,
             clipboard: crate::platform::clipboard::Clipboard::new(),
@@ -80,10 +85,14 @@ impl EventRouter {
 
             // Down event: hit-test to find target, capture will be set by widget
             // RFC-HAL-038 Stage 8: If capture is active, route Down to captured widget
+            // RFC-HAL-128: Use PointerCaptureManager for capture state
             PointerEventKind::Down
             | PointerEventKind::DoubleClick
             | PointerEventKind::TripleClick => {
-                if let Some(captured_id) = self.pointer_capture.captured_widget {
+                if let Some(captured_id) = self
+                    .pointer_capture_manager
+                    .current_capture(PointerId::MOUSE)
+                {
                     // RFC-HAL-038 Stage 8: During capture, route Down to captured widget
                     // This prevents other widgets from stealing capture or receiving input
                     tracing::info!(
@@ -134,8 +143,12 @@ impl EventRouter {
             }
 
             // Move/Up events: if captured, route ONLY to captured widget
+            // RFC-HAL-128: Use PointerCaptureManager for capture state
             PointerEventKind::Move | PointerEventKind::Up => {
-                if let Some(captured_id) = self.pointer_capture.captured_widget {
+                if let Some(captured_id) = self
+                    .pointer_capture_manager
+                    .current_capture(PointerId::MOUSE)
+                {
                     // Exclusive capture: route directly to captured widget, no hit-testing
                     tracing::info!(
                         "Pointer captured by TreeWidgetId({:?}), routing {:?} event",
@@ -164,11 +177,15 @@ impl EventRouter {
                     }
 
                     // Dispatch to captured widget
+                    // INV-PC6: Guaranteed delivery to captured widget (even outside window)
                     self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
 
                     // Auto-release capture on Up
+                    // INV-PC3: Capture ends on pointer up
                     if matches!(event.kind, PointerEventKind::Up) {
-                        tracing::info!("Auto-releasing capture after PointerUp");
+                        tracing::info!("RFC-HAL-128: Auto-releasing capture after PointerUp");
+                        self.pointer_capture_manager
+                            .cancel_capture(PointerId::MOUSE);
                         self.pointer_capture.release();
                     }
                 } else {
@@ -407,10 +424,28 @@ impl EventRouter {
                 let handled = node.widget.handle_event(&mut cx, event, phase);
 
                 // Process capture/focus requests from widget
+                // RFC-HAL-128: Use new PointerCaptureManager alongside legacy PointerCapture
                 if let Some(button) = cx.is_capture_requested() {
-                    self.pointer_capture.capture(widget_id, button);
+                    // INV-PC1: Explicit capture request from widget
+                    // Use PointerId::MOUSE for now (single pointer)
+                    if let Err(e) = self
+                        .pointer_capture_manager
+                        .request_capture(PointerId::MOUSE, widget_id)
+                    {
+                        tracing::warn!(
+                            "RFC-HAL-128: Capture request denied for {:?}: {:?}",
+                            widget_id.0,
+                            e
+                        );
+                    } else {
+                        // Keep legacy pointer_capture in sync
+                        self.pointer_capture.capture(widget_id, button);
+                    }
                 }
                 if cx.is_release_requested() {
+                    // INV-PC3: Explicit release from widget
+                    self.pointer_capture_manager
+                        .release_capture(PointerId::MOUSE, widget_id);
                     self.pointer_capture.release();
                 }
                 if cx.is_focus_requested() {
@@ -1076,7 +1111,10 @@ impl EventRouter {
                 // RFC-HAL-038 Stage 8: Guard focus assignment during pointer capture
                 // If capture is active, do NOT allow any pointer-driven focus changes.
                 // This prevents focus-steal while dragging or holding a button pressed.
-                if button == PointerButton::Primary && !self.pointer_capture.is_captured() {
+                // RFC-HAL-128: Use PointerCaptureManager for capture state
+                if button == PointerButton::Primary
+                    && !self.pointer_capture_manager.is_captured(PointerId::MOUSE)
+                {
                     if let Some(hit_result) = tree.hit_test(pos.x, pos.y) {
                         let target_id = hit_result.widget_id;
                         if self.is_widget_focusable(tree, target_id) {
@@ -1151,6 +1189,9 @@ impl EventRouter {
                     self.route_pointer_event(tree, pointer_event);
                 } else {
                     // On cancelled drag, release capture without generating up event
+                    // INV-PC3: Capture ends on explicit cancel
+                    self.pointer_capture_manager
+                        .cancel_capture(PointerId::MOUSE);
                     self.pointer_capture.release();
                 }
             }
