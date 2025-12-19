@@ -1,10 +1,12 @@
 // RFC-HAL-130/131 Stage 2 + Stage 3 + Stage 4: RadioGroup Widget Shell + Member Wiring + Input Mapping + Action Emission
 // Owns RadioGroupState, wires RadioButton members to the reducer.
 
-use crate::core::event::{Event, KeyCode, KeyEvent, PointerEvent, PointerEventKind};
+use crate::core::event::{
+    Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind,
+};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::radio_button::RadioButton;
@@ -33,6 +35,8 @@ pub struct RadioGroup {
     buttons: Vec<RadioButton>,
     /// Cached member height from layout (for hit testing)
     member_height: f32,
+    /// Cached bounds from layout (for hit-testing in handle_event)
+    bounds: Size,
     /// Stage 4: Callback invoked when selection changes.
     /// Called only when reducer returns Some(new_selected).
     on_selection_changed: Option<Box<dyn FnMut(RadioGroupId, Option<RadioId>)>>,
@@ -54,6 +58,7 @@ impl RadioGroup {
             members: members.to_vec(),
             buttons,
             member_height: 0.0,
+            bounds: Size::zero(),
             on_selection_changed: None,
         }
     }
@@ -290,7 +295,9 @@ impl Widget for RadioGroup {
         let total_height = member_height * (self.members.len() as f32);
         let height = total_height.clamp(constraints.min_height, constraints.max_height);
         let width = constraints.max_width;
-        LayoutResult::fit(Size::new(width, height))
+        // Cache bounds for hit-testing
+        self.bounds = Size::new(width, height);
+        LayoutResult::fit(self.bounds)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
@@ -310,5 +317,140 @@ impl Widget for RadioGroup {
 
     fn hit_testable(&self) -> bool {
         true
+    }
+
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        // Only handle events in Target phase
+        if phase != EventPhase::Target {
+            return false;
+        }
+
+        if self.state.disabled {
+            return false;
+        }
+
+        match event {
+            Event::Pointer(pe) => {
+                // Hit test using local coordinates and cached bounds/member_height
+                let (local_x, local_y) = pe.local_pos;
+                let inside = local_x >= 0.0
+                    && local_x <= self.bounds.width
+                    && local_y >= 0.0
+                    && local_y <= self.bounds.height;
+
+                if !inside {
+                    return false;
+                }
+
+                // Determine which member was hit
+                let member_id = if self.member_height > 0.0 {
+                    let index = (local_y / self.member_height) as usize;
+                    self.members.get(index).copied()
+                } else {
+                    None
+                };
+
+                let id = match member_id {
+                    Some(id) => id,
+                    None => return false,
+                };
+
+                match pe.kind {
+                    PointerEventKind::Down
+                    | PointerEventKind::DoubleClick
+                    | PointerEventKind::TripleClick => {
+                        // Only react to primary (left) button
+                        if pe.button != Some(PointerButton::Primary) {
+                            return false;
+                        }
+                        self.on_semantic_event(RadioGroupEvent::FocusGain(id));
+                        self.on_semantic_event(RadioGroupEvent::Press(id));
+                        cx.capture_pointer(PointerButton::Primary);
+                        true
+                    }
+                    PointerEventKind::Up => {
+                        // Only react to primary (left) button
+                        if pe.button != Some(PointerButton::Primary) {
+                            return false;
+                        }
+                        // Only activate if this was the active member
+                        if self.state.active == Some(id) {
+                            self.on_semantic_event(RadioGroupEvent::Activate(id));
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            Event::Key(ke) if ke.is_down => match ke.key_code {
+                KeyCode::Up => {
+                    if let Some(next) = self.prev_member() {
+                        self.on_semantic_event(RadioGroupEvent::FocusGain(next));
+                        true
+                    } else {
+                        false
+                    }
+                }
+                KeyCode::Down => {
+                    if let Some(next) = self.next_member() {
+                        self.on_semantic_event(RadioGroupEvent::FocusGain(next));
+                        true
+                    } else {
+                        false
+                    }
+                }
+                KeyCode::Space | KeyCode::Enter => {
+                    if let Some(focused) = self.state.focused {
+                        self.on_semantic_event(RadioGroupEvent::Activate(focused));
+                        true
+                    } else {
+                        false
+                    }
+                }
+                KeyCode::Escape => {
+                    if let Some(focused) = self.state.focused {
+                        self.on_semantic_event(RadioGroupEvent::Cancel(focused));
+                        true
+                    } else {
+                        false
+                    }
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn focusable(&self) -> bool {
+        !self.state.disabled && !self.members.is_empty()
+    }
+
+    fn on_focus(&mut self, _cx: &mut EventContext) {
+        // When group gains focus, focus first member (or selected member if any)
+        let target = self
+            .state
+            .selected
+            .or_else(|| self.members.first().copied());
+        if let Some(id) = target {
+            self.on_semantic_event(RadioGroupEvent::FocusGain(id));
+        }
+    }
+
+    fn on_blur(&mut self, _cx: &mut EventContext) {
+        // When group loses focus, clear internal focus
+        if let Some(focused) = self.state.focused {
+            self.on_semantic_event(RadioGroupEvent::FocusLoss(focused));
+        }
+    }
+
+    fn accepts_keyboard_activation(&self) -> bool {
+        !self.state.disabled && !self.members.is_empty()
+    }
+
+    fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
+        // Activate the focused member
+        if let Some(focused) = self.state.focused {
+            self.on_semantic_event(RadioGroupEvent::Activate(focused));
+        }
     }
 }
