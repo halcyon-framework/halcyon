@@ -2,7 +2,7 @@
 
 **Overlay Stack & Input Capture Contract**
 
-**Status:** Design — Approved
+**Status:** Implemented
 **Scope:** Z-ordered overlays, modal layers, and exclusive input capture
 **Applies to:** Dropdown popup, Menu, Tooltip, Popover, Dialog, ContextMenu, OverlayRoot
 **Layer:** Input routing / Focus / Event arbitration
