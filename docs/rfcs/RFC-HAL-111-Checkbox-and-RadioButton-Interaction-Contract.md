@@ -79,6 +79,64 @@ This stage defines **only** state existence and invariants.
 
 ---
 
+## Stage 2: Semantic Event Contract
+
+### Semantic Event Surface (Complete, Closed)
+
+| Event       | Semantics                                      |
+|-------------|------------------------------------------------|
+| `Activate`  | Request to toggle `checked` state              |
+| `Cancel`    | Abort transient `active` state                 |
+| `FocusGain` | Widget receives focus ownership                |
+| `FocusLoss` | Widget loses focus ownership                   |
+
+### Binding Invariants
+
+**INV-E1 — Semantic Events Only**
+
+Widget processes **only** semantic events.
+Raw input (pointer coordinates, key codes, timing) MUST NOT be visible to the widget.
+
+**INV-E2 — Engine Maps Input to Semantics**
+
+Pointer and keyboard inputs MUST be mapped to these four semantic events by the engine.
+The widget never inspects input source.
+
+**INV-E3 — Synchronous and Deterministic**
+
+Semantic events are delivered synchronously.
+Given identical state and event, output is identical.
+
+**INV-E4 — No Direct Visual or Layout Mutation**
+
+No semantic event may directly mutate layout or visuals.
+Events affect state; state drives visuals through the paint cycle.
+
+### Forbidden (Explicitly Illegal)
+
+* **Inspecting Pointer Data** — Coordinates, button identity, pressure, device type
+* **Inspecting Key Codes** — Scan codes, virtual keys, modifiers beyond what engine provides
+* **Inspecting Gestures** — Drag distance, velocity, multi-touch
+* **Inspecting Timing** — Duration, repeat rate, double-click intervals
+* **Widget-Defined Semantic Events** — No events beyond the four listed
+* **Implicit Semantic Inference** — No deriving events from state or context
+* **Time-Based Semantics** — No hold-to-activate, long-press, or delay-triggered behavior
+* **Gesture-Based Semantics** — No swipe, drag, or compound gesture recognition
+
+### Scope Boundary
+
+This stage defines **only** the semantic event surface.
+
+**Explicitly not addressed:**
+* State transitions triggered by events
+* How pointer/keyboard maps to these events
+* Focus acquisition rules
+* Action emission
+* Layout, styling, animation
+* Grouping or radio semantics
+
+---
+
 ## 2. Core Definitions
 
 ### 2.1 Logical State
