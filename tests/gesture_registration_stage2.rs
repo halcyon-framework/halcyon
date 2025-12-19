@@ -241,30 +241,33 @@ fn candidates_registered_on_pointer_down() {
 // ============================================================================
 
 /// INV-GA1: Multiple widgets can register candidates (non-exclusive).
+/// RFC-HAL-128 Stage 2.1: Updated for session-based API.
 #[test]
 fn multiple_widgets_can_register_candidates() {
-    // Use unit tests for GestureRegistry directly since routing goes to one widget at a time
     let mut registry = GestureRegistry::new();
+    registry.begin_session(PointerId::MOUSE);
 
     let widget_a = TreeWidgetId(1);
     let widget_b = TreeWidgetId(2);
 
-    // Both widgets register candidates for the same pointer
-    let candidate_a = halcyon::core::event::GestureCandidate::new(widget_a, GestureKind::Drag);
-    let candidate_b = halcyon::core::event::GestureCandidate::new(widget_b, GestureKind::Scroll);
+    registry.register_candidate_request(PointerId::MOUSE, widget_a, GestureKind::Drag, None);
+    registry.register_candidate_request(PointerId::MOUSE, widget_b, GestureKind::Scroll, None);
 
-    registry.register_candidate(PointerId::MOUSE, candidate_a);
-    registry.register_candidate(PointerId::MOUSE, candidate_b);
-
-    // Verify both candidates are registered
     let candidates = registry.candidates(PointerId::MOUSE);
-    assert_eq!(candidates.len(), 2, "Should have 2 candidates");
+    assert_eq!(candidates.len(), 2);
 
-    // Verify candidate details
     assert_eq!(candidates[0].widget_id, widget_a);
     assert_eq!(candidates[0].kind, GestureKind::Drag);
+
     assert_eq!(candidates[1].widget_id, widget_b);
     assert_eq!(candidates[1].kind, GestureKind::Scroll);
+
+    // Session-scoped IDs must match the active session
+    let sid = registry.session_id(PointerId::MOUSE).unwrap();
+    assert_eq!(candidates[0].candidate_id.session, sid);
+    assert_eq!(candidates[1].candidate_id.session, sid);
+    assert_eq!(candidates[0].candidate_id.local, 0);
+    assert_eq!(candidates[1].candidate_id.local, 1);
 }
 
 // ============================================================================
@@ -329,32 +332,22 @@ fn candidates_cleared_on_pointer_up() {
 // ============================================================================
 
 /// Candidates are cleared when gesture is cancelled.
+/// RFC-HAL-128 Stage 2.1: Updated for session-based API.
 #[test]
 fn candidates_cleared_on_cancel() {
-    // Use unit tests for GestureRegistry directly
     let mut registry = GestureRegistry::new();
+    registry.begin_session(PointerId::MOUSE);
 
     let widget_a = TreeWidgetId(1);
-    let candidate = halcyon::core::event::GestureCandidate::new(widget_a, GestureKind::Resize);
+    registry.register_candidate_request(PointerId::MOUSE, widget_a, GestureKind::Resize, None);
 
-    registry.register_candidate(PointerId::MOUSE, candidate);
-    assert!(
-        registry.has_candidates(PointerId::MOUSE),
-        "Should have candidates after registration"
-    );
+    assert!(registry.has_candidates(PointerId::MOUSE));
 
-    // Cancel/clear candidates
     registry.clear_candidates(PointerId::MOUSE);
 
-    assert!(
-        !registry.has_candidates(PointerId::MOUSE),
-        "Candidates should be cleared after cancel"
-    );
-    assert_eq!(
-        registry.candidates(PointerId::MOUSE).len(),
-        0,
-        "Should have no candidates after clear"
-    );
+    assert!(!registry.has_candidates(PointerId::MOUSE));
+    assert_eq!(registry.candidates(PointerId::MOUSE).len(), 0);
+    assert!(registry.session_id(PointerId::MOUSE).is_none());
 }
 
 // ============================================================================
@@ -431,4 +424,33 @@ fn registration_does_not_capture_pointer() {
         a_events.is_empty(),
         "Widget A should NOT receive move event (no capture)"
     );
+}
+
+// ============================================================================
+// Test: candidate_ids_are_session_scoped (RFC-HAL-128 Stage 2.1)
+// ============================================================================
+
+/// RFC-HAL-128 Stage 2.1: Candidate IDs are scoped to sessions.
+/// New sessions get new session IDs, local counters reset.
+#[test]
+fn candidate_ids_are_session_scoped() {
+    let mut registry = GestureRegistry::new();
+
+    let widget = TreeWidgetId(1);
+
+    let sid1 = registry.begin_session(PointerId::MOUSE);
+    registry.register_candidate_request(PointerId::MOUSE, widget, GestureKind::Drag, None);
+    let c1 = registry.candidates(PointerId::MOUSE)[0].candidate_id;
+    assert_eq!(c1.session, sid1);
+    assert_eq!(c1.local, 0);
+
+    registry.clear_candidates(PointerId::MOUSE);
+
+    let sid2 = registry.begin_session(PointerId::MOUSE);
+    registry.register_candidate_request(PointerId::MOUSE, widget, GestureKind::Drag, None);
+    let c2 = registry.candidates(PointerId::MOUSE)[0].candidate_id;
+
+    assert_eq!(c2.session, sid2);
+    assert_eq!(c2.local, 0);
+    assert_ne!(c1.session, c2.session);
 }

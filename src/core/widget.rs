@@ -251,8 +251,11 @@ pub struct EventContext<'a> {
     /// Current keyboard modifiers
     fused_modifiers: Option<crate::core::event::Modifiers>,
 
-    /// RFC-HAL-128 Stage 2: Pending gesture candidates to be flushed to registry
-    pending_gesture_candidates: Vec<crate::core::event::GestureCandidate>,
+    /// RFC-HAL-128 Stage 2.1: Pending gesture candidate requests (kind, axis) to be flushed to registry
+    pending_gesture_candidates: Vec<(
+        crate::core::event::GestureKind,
+        Option<crate::core::event::GestureAxis>,
+    )>,
 }
 
 impl<'a> EventContext<'a> {
@@ -351,7 +354,7 @@ impl<'a> EventContext<'a> {
     // RFC-HAL-128 Stage 2: Gesture Candidate Registration
     // ========================================================================
 
-    /// RFC-HAL-128 Stage 2: Register a gesture candidate.
+    /// RFC-HAL-128 Stage 2.1: Register a gesture candidate.
     ///
     /// Widgets call this during PointerDown handling to declare intent to
     /// potentially handle a gesture. Registration is non-exclusive - multiple
@@ -363,11 +366,10 @@ impl<'a> EventContext<'a> {
     /// # Arguments
     /// * `kind` - The type of gesture this candidate represents
     pub fn register_gesture_candidate(&mut self, kind: crate::core::event::GestureKind) {
-        let candidate = crate::core::event::GestureCandidate::new(self.widget_id, kind);
-        self.pending_gesture_candidates.push(candidate);
+        self.pending_gesture_candidates.push((kind, None));
     }
 
-    /// RFC-HAL-128 Stage 2: Register a gesture candidate with axis constraint.
+    /// RFC-HAL-128 Stage 2.1: Register a gesture candidate with axis constraint.
     ///
     /// Like `register_gesture_candidate`, but specifies an axis constraint
     /// for gestures that are directionally locked.
@@ -380,16 +382,18 @@ impl<'a> EventContext<'a> {
         kind: crate::core::event::GestureKind,
         axis: crate::core::event::GestureAxis,
     ) {
-        let candidate = crate::core::event::GestureCandidate::with_axis(self.widget_id, kind, axis);
-        self.pending_gesture_candidates.push(candidate);
+        self.pending_gesture_candidates.push((kind, Some(axis)));
     }
 
-    /// RFC-HAL-128 Stage 2: Take pending gesture candidates for flushing to registry.
+    /// RFC-HAL-128 Stage 2.1: Take pending gesture candidate requests for flushing to registry.
     ///
     /// Called by EventRouter after dispatch to collect candidates.
     pub(crate) fn take_pending_gesture_candidates(
         &mut self,
-    ) -> Vec<crate::core::event::GestureCandidate> {
+    ) -> Vec<(
+        crate::core::event::GestureKind,
+        Option<crate::core::event::GestureAxis>,
+    )> {
         std::mem::take(&mut self.pending_gesture_candidates)
     }
 

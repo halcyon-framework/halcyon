@@ -90,9 +90,13 @@ impl EventRouter {
             // Down event: hit-test to find target, capture will be set by widget
             // RFC-HAL-038 Stage 8: If capture is active, route Down to captured widget
             // RFC-HAL-128: Use PointerCaptureManager for capture state
+            // RFC-HAL-128 Stage 2.1: Begin gesture session before widget handles Down
             PointerEventKind::Down
             | PointerEventKind::DoubleClick
             | PointerEventKind::TripleClick => {
+                // RFC-HAL-128 Stage 2.1: Begin session on PointerDown before any registrations
+                self.gesture_registry.begin_session(PointerId::MOUSE);
+
                 if let Some(captured_id) = self
                     .pointer_capture_manager
                     .current_capture(PointerId::MOUSE)
@@ -466,13 +470,17 @@ impl EventRouter {
                     self.focus_manager.set_focus(Some(widget_id));
                 }
 
-                // RFC-HAL-128 Stage 2: Flush pending gesture candidates to registry
+                // RFC-HAL-128 Stage 2.1: Flush pending gesture candidate requests to registry
                 // INV-GA1: Candidates are registered on pointer-down (handled in widget)
                 // INV-GA2: No capture occurs from registration
-                let pending_candidates = cx.take_pending_gesture_candidates();
-                for candidate in pending_candidates {
-                    self.gesture_registry
-                        .register_candidate(PointerId::MOUSE, candidate);
+                let pending = cx.take_pending_gesture_candidates();
+                for (kind, axis) in pending {
+                    self.gesture_registry.register_candidate_request(
+                        PointerId::MOUSE,
+                        widget_id,
+                        kind,
+                        axis,
+                    );
                 }
 
                 return handled;
