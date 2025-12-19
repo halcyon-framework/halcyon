@@ -1,5 +1,15 @@
-// RFC-HAL-111 Checkbox Core Reducer
-// Pure semantic core. No UI. No input mapping. No visuals.
+// RFC-HAL-111 Checkbox Widget
+// Core reducer + widget shell. No input mapping.
+
+use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::math::{RectF, Size};
+use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget_tree::NodeId;
+use crate::utils::id::WidgetInternalId;
+
+// ============================================================================
+// Core Reducer (RFC-HAL-111 Stage 7 + Stage 8)
+// ============================================================================
 
 /// Checkbox state vector (RFC-HAL-111 Stage 1)
 #[derive(Clone, Debug, PartialEq)]
@@ -54,5 +64,205 @@ pub fn reduce_checkbox(state: &mut CheckboxState, event: CheckboxEvent) -> Optio
             state.active = false;
             None
         }
+    }
+}
+
+// ============================================================================
+// Widget Shell (RFC-HAL-111)
+// ============================================================================
+
+impl Default for CheckboxState {
+    fn default() -> Self {
+        Self {
+            checked: false,
+            disabled: false,
+            focused: false,
+            active: false,
+        }
+    }
+}
+
+/// Checkbox widget wrapping the pure reducer.
+/// No pointer/keyboard mapping — semantic events only.
+pub struct Checkbox {
+    id: WidgetInternalId,
+    state: CheckboxState,
+}
+
+impl Checkbox {
+    /// Create a new unchecked, enabled checkbox.
+    pub fn new() -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            state: CheckboxState::default(),
+        }
+    }
+
+    /// Create a checkbox with initial checked state.
+    pub fn checked(checked: bool) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            state: CheckboxState {
+                checked,
+                ..Default::default()
+            },
+        }
+    }
+
+    /// Set disabled state.
+    pub fn set_disabled(&mut self, disabled: bool) {
+        self.state.disabled = disabled;
+    }
+
+    /// Get current checked state.
+    pub fn is_checked(&self) -> bool {
+        self.state.checked
+    }
+
+    /// Get current disabled state.
+    pub fn is_disabled(&self) -> bool {
+        self.state.disabled
+    }
+
+    /// Get current focused state.
+    pub fn is_focused(&self) -> bool {
+        self.state.focused
+    }
+
+    /// Process a semantic event through the reducer.
+    /// Returns `Some(new_checked)` only when `Activate` toggles `checked`.
+    /// Caller is responsible for dispatching `ToggleChanged`.
+    pub fn on_semantic_event(&mut self, event: CheckboxEvent) -> Option<bool> {
+        reduce_checkbox(&mut self.state, event)
+    }
+
+    /// Get immutable reference to state (for testing).
+    pub fn state(&self) -> &CheckboxState {
+        &self.state
+    }
+}
+
+impl Default for Checkbox {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WidgetDowncast for Checkbox {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for Checkbox {
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        // Height = theme checkbox size, Width = max_width (fills available space)
+        let size = cx.theme.geometry.checkbox.size;
+        let width = constraints.max_width;
+        let height = size.clamp(constraints.min_height, constraints.max_height);
+        LayoutResult::fit(Size::new(width, height))
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        let theme = cx.theme;
+        let geom = &theme.geometry.checkbox;
+
+        // Checkbox box is square, centered vertically in rect
+        let box_size = geom.size;
+        let box_y = rect.y + (rect.height - box_size) * geom.checkmark_leg_ratio;
+        let box_rect = RectF::new(rect.x, box_y, box_size, box_size);
+
+        // Colors based on state
+        let (bg_color, border_color) = if self.state.disabled {
+            (theme.colors.surface, theme.colors.border)
+        } else if self.state.active {
+            (theme.colors.surface_active, theme.colors.border_focused)
+        } else {
+            (theme.colors.surface, theme.colors.border)
+        };
+
+        // Draw focus ring if focused (and not disabled)
+        if self.state.focused && !self.state.disabled {
+            let padding = geom.focus_ring_padding;
+            let focus_rect = RectF::new(
+                box_rect.x - padding,
+                box_rect.y - padding,
+                box_rect.width + padding + padding,
+                box_rect.height + padding + padding,
+            );
+            cx.scene.push_rounded_rect(
+                focus_rect,
+                theme.colors.border_focused,
+                geom.radius + geom.focus_ring_thickness,
+                1,
+            );
+        }
+
+        // Draw border as outer rounded rect
+        cx.scene
+            .push_rounded_rect(box_rect, border_color, geom.radius, 2);
+
+        // Draw checkbox background (inset by border_thickness)
+        let bt = geom.border_thickness;
+        let inner_rect = RectF::new(
+            box_rect.x + bt,
+            box_rect.y + bt,
+            box_rect.width - bt - bt,
+            box_rect.height - bt - bt,
+        );
+        let inner_radius = if geom.radius > bt {
+            geom.radius - bt
+        } else {
+            geom.radius - geom.radius
+        };
+        cx.scene
+            .push_rounded_rect(inner_rect, bg_color, inner_radius, 3);
+
+        // Draw checkmark if checked
+        if self.state.checked {
+            let check_color = if self.state.disabled {
+                theme.colors.text_muted
+            } else {
+                theme.colors.primary
+            };
+
+            let inset = geom.checkmark_inset;
+            let thickness = geom.checkmark_thickness;
+            let leg_ratio = geom.checkmark_leg_ratio;
+            let check_width = box_size - inset - inset;
+            let check_height = check_width;
+
+            // Vertical part of check (left side, shorter)
+            let v_rect = RectF::new(
+                box_rect.x + inset,
+                box_rect.y + inset + check_height * leg_ratio,
+                thickness,
+                check_height * leg_ratio,
+            );
+            cx.scene.push_rect(v_rect, check_color, 4);
+
+            // Horizontal part (longer, bottom)
+            let h_rect = RectF::new(
+                box_rect.x + inset,
+                box_rect.y + inset + check_height - thickness,
+                check_width,
+                thickness,
+            );
+            cx.scene.push_rect(h_rect, check_color, 4);
+        }
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn hit_testable(&self) -> bool {
+        // Checkbox is hit-testable for future input mapping
+        true
     }
 }
