@@ -137,6 +137,68 @@ This stage defines **only** the semantic event surface.
 
 ---
 
+## Stage 3: Pointer Interaction Semantics
+
+### Pointer Lifecycle → Semantic Event Mapping
+
+| Pointer Event                                      | Condition                | Effect                                      |
+|----------------------------------------------------|--------------------------|---------------------------------------------|
+| `PointerDown` inside hit target                    | `disabled = false`       | Set `active = true`                         |
+| `PointerDown` inside hit target                    | `disabled = true`        | No effect                                   |
+| `PointerUp` inside hit target                      | `active = true`          | Emit `Activate`, set `active = false`       |
+| `PointerUp` inside hit target                      | `active = false`         | No effect                                   |
+| `PointerUp` outside hit target                     | `active = true`          | Emit `Cancel`, set `active = false`         |
+| `PointerCancel`                                    | `active = true`          | Emit `Cancel`, set `active = false`         |
+| Pointer leaves hit target while pressed            | `active = true`          | Emit `Cancel`, set `active = false`         |
+
+### Binding Invariants
+
+**INV-P1 — No Toggle on PointerDown**
+
+`PointerDown` MUST NOT toggle `checked`.
+`PointerDown` only arms the widget by setting `active = true`.
+
+**INV-P2 — Active Resets on All Cancellation Paths**
+
+`active` MUST reset to `false` on:
+* `PointerUp` outside hit target
+* `PointerCancel`
+* Pointer leaving hit target while pressed
+
+No path may leave `active = true` after pointer release or cancellation.
+
+**INV-P3 — Pointer Interaction Through Semantic Events**
+
+Pointer interaction MUST NOT bypass semantic events.
+The widget receives only `Activate` or `Cancel`, never raw pointer data.
+
+**INV-P4 — Device-Agnostic Behavior**
+
+Pointer behavior MUST be identical regardless of device type.
+Mouse, touch, pen, and stylus follow the same rules.
+
+### Forbidden (Explicitly Illegal)
+
+* **Drag-Based Toggling** — Moving pointer while pressed MUST NOT toggle
+* **Long-Press Activation** — Duration has no effect on activation
+* **Delayed Activation** — No time-based triggering
+* **Partial Activation** — PointerDown alone or hover alone MUST NOT activate
+* **Pointer Identity Inspection** — Widget MUST NOT see pointer ID, button, or device
+* **Pointer Position Tracking** — Widget MUST NOT see coordinates inside bounds
+
+### Scope Boundary
+
+This stage defines **only** pointer lifecycle to semantic event mapping.
+
+**Explicitly not addressed:**
+* Keyboard behavior
+* Focus acquisition rules (focus granted by separate mechanism)
+* Action emission
+* Layout, styling, animation
+* Grouping or radio semantics
+
+---
+
 ## 2. Core Definitions
 
 ### 2.1 Logical State
