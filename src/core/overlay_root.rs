@@ -205,6 +205,44 @@
 //     - no bulk clearing of OverlayRoot or WidgetTree
 //
 // ============================================================================
+//
+// ============================================================================
+// RFC-HAL-127 STAGE 4.3 INVARIANTS — Immediate Parity & Deferred Widget Cleanup
+// ============================================================================
+//
+// **S4.3.INV1 — Immediate Parity**
+//
+//   After any close operation, `overlay_root.len() == modals.len()` must hold
+//   immediately. Both stacks are updated atomically within the close call.
+//
+//
+// **S4.3.INV2 — OverlayRoot Represents Logical Modal State**
+//
+//   OverlayRoot entry is removed immediately on close; it does NOT wait for
+//   widget unmount. OverlayRoot reflects intent, not widget tree state.
+//
+//
+// **S4.3.INV3 — Deferred WidgetTree Cleanup Only**
+//
+//   Only `WidgetTree::remove_node(NodeId)` is deferred to `rebuild_active_view()`
+//   via `pending_widget_removals`. This prevents tree mutation during event
+//   handling while ensuring cleanup before the next frame.
+//
+//
+// **S4.3.INV4 — Routing Uses OverlayRoot State**
+//
+//   After close, routing/shielding must observe "no modal" via OverlayRoot,
+//   even if the widget node still exists until cleanup. OverlayRoot is the
+//   routing authority (S3.INV2), not the widget tree.
+//
+//
+// **S4.3.INV5 — No Stale Overlay References**
+//
+//   OverlayRoot must not retain any entries/ids after close. Any leftover
+//   mounted widget nodes are cleaned by `pending_widget_removals` in
+//   `rebuild_active_view()`.
+//
+// ============================================================================
 
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::TreeWidgetId;
