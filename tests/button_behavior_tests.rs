@@ -426,3 +426,232 @@ fn test_auxiliary_click_does_not_activate() {
         "Auxiliary click should not trigger callback"
     );
 }
+
+// ============================================================================
+// Test 8: Keyboard activation via on_keyboard_activate
+// ============================================================================
+
+#[test]
+fn test_keyboard_activation_fires_callback() {
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (mut button, mut tree) = setup_button_test(click_count.clone());
+    let root = tree.root.unwrap();
+    let mut cx = get_event_context(&mut tree, root);
+
+    // Initial state
+    assert_eq!(*click_count.borrow(), 0);
+    assert_eq!(button.state, ButtonState::Normal);
+
+    // Simulate keyboard activation (called by event router for Space/Enter)
+    button.on_keyboard_activate(&mut cx);
+
+    // Callback should have fired exactly once
+    assert_eq!(
+        *click_count.borrow(),
+        1,
+        "Keyboard activation should fire callback exactly once"
+    );
+
+    // State should be Pressed (visual feedback)
+    assert_eq!(
+        button.state,
+        ButtonState::Pressed,
+        "Keyboard activation should set Pressed state"
+    );
+}
+
+#[test]
+fn test_keyboard_activation_multiple_times() {
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (mut button, mut tree) = setup_button_test(click_count.clone());
+    let root = tree.root.unwrap();
+    let mut cx = get_event_context(&mut tree, root);
+
+    // Multiple keyboard activations
+    button.on_keyboard_activate(&mut cx);
+    button.on_keyboard_activate(&mut cx);
+    button.on_keyboard_activate(&mut cx);
+
+    // Each should emit exactly once
+    assert_eq!(
+        *click_count.borrow(),
+        3,
+        "Each keyboard activation should emit once"
+    );
+}
+
+// ============================================================================
+// Test 9: Focus lifecycle
+// ============================================================================
+
+#[test]
+fn test_focus_lifecycle() {
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (mut button, mut tree) = setup_button_test(click_count.clone());
+    let root = tree.root.unwrap();
+    let mut cx = get_event_context(&mut tree, root);
+
+    // Verify focusable
+    assert!(button.focusable(), "Button should be focusable");
+
+    // Gain focus (no panic = success)
+    button.on_focus(&mut cx);
+
+    // Lose focus (no panic = success)
+    button.on_blur(&mut cx);
+
+    // No callbacks fired just from focus changes
+    assert_eq!(
+        *click_count.borrow(),
+        0,
+        "Focus changes should not fire callback"
+    );
+}
+
+#[test]
+fn test_accepts_keyboard_activation() {
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (button, _tree) = setup_button_test(click_count);
+
+    assert!(
+        button.accepts_keyboard_activation(),
+        "Button should accept keyboard activation"
+    );
+}
+
+// ============================================================================
+// REGRESSION TEST: Space and Enter parity for keyboard activation
+// ============================================================================
+// Context: Space was previously routed as TextInput instead of KeyCode::Space.
+// After fix (commit 9bc5434), both Space and Enter route through
+// on_keyboard_activate via the event router fallback.
+//
+// This test verifies that on_keyboard_activate (the common activation path
+// for both Space and Enter) works correctly.
+
+#[test]
+fn regression_keyboard_activation_emits_exactly_once() {
+    // This test ensures on_keyboard_activate emits exactly once per call.
+    // Both Space and Enter ultimately call this method via event router.
+
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (mut button, mut tree) = setup_button_test(click_count.clone());
+    let root = tree.root.unwrap();
+    let mut cx = get_event_context(&mut tree, root);
+
+    assert_eq!(*click_count.borrow(), 0);
+
+    button.on_keyboard_activate(&mut cx);
+
+    assert_eq!(
+        *click_count.borrow(),
+        1,
+        "on_keyboard_activate must emit exactly once"
+    );
+}
+
+// ============================================================================
+// Test 10: Paint does not emit callback
+// ============================================================================
+
+#[test]
+fn test_paint_does_not_emit_callback() {
+    use halcyon::core::scene::SceneBuilder;
+    use halcyon::core::theme::Theme;
+    use halcyon::core::widget::PaintContext;
+    use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (button, tree) = setup_button_test(click_count.clone());
+
+    // Paint the button
+    let theme = Theme::dark();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut scene = SceneBuilder::new();
+    let mut cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0);
+    let rect = RectF::new(0.0, 0.0, 100.0, 40.0);
+
+    button.paint(&mut cx, rect, &[]);
+
+    // Callback should NOT have been called
+    assert_eq!(*click_count.borrow(), 0, "Paint should never emit callback");
+}
+
+// ============================================================================
+// Test 11: Pointer cancel semantics (release outside)
+// ============================================================================
+// Note: These tests use the default bounds (Size::zero) from setup.
+// The hit-test logic uses local_pos <= bounds, so (0,0) is on the edge
+// and positions > 0 are outside.
+
+#[test]
+fn test_pointer_release_outside_cancels() {
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (mut button, mut tree) = setup_button_test(click_count.clone());
+    let root = tree.root.unwrap();
+
+    // Press at (0,0) - on the edge of zero-size bounds
+    let down = pointer_event(
+        PointerEventKind::Down,
+        Some(PointerButton::Primary),
+        (0.0, 0.0),
+    );
+    let mut cx = get_event_context(&mut tree, root);
+    button.handle_event(&mut cx, &down, EventPhase::Target);
+    assert_eq!(button.state, ButtonState::Pressed);
+
+    // Release outside (any position > 0 is outside zero-size bounds)
+    let up_outside = pointer_event(
+        PointerEventKind::Up,
+        Some(PointerButton::Primary),
+        (1.0, 1.0),
+    );
+    let mut cx = get_event_context(&mut tree, root);
+    button.handle_event(&mut cx, &up_outside, EventPhase::Target);
+
+    // Callback should NOT have fired (released outside)
+    assert_eq!(
+        *click_count.borrow(),
+        0,
+        "Release outside should cancel (not fire callback)"
+    );
+
+    // State should reset to Normal
+    assert_eq!(
+        button.state,
+        ButtonState::Normal,
+        "State should reset to Normal after cancel"
+    );
+}
+
+#[test]
+fn test_pointer_release_inside_fires() {
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (mut button, mut tree) = setup_button_test(click_count.clone());
+    let root = tree.root.unwrap();
+
+    // Press at (0,0) - on the edge of zero-size bounds
+    let down = pointer_event(
+        PointerEventKind::Down,
+        Some(PointerButton::Primary),
+        (0.0, 0.0),
+    );
+    let mut cx = get_event_context(&mut tree, root);
+    button.handle_event(&mut cx, &down, EventPhase::Target);
+
+    // Release at (0,0) - still inside (on edge)
+    let up_inside = pointer_event(
+        PointerEventKind::Up,
+        Some(PointerButton::Primary),
+        (0.0, 0.0),
+    );
+    let mut cx = get_event_context(&mut tree, root);
+    button.handle_event(&mut cx, &up_inside, EventPhase::Target);
+
+    // Callback SHOULD have fired
+    assert_eq!(
+        *click_count.borrow(),
+        1,
+        "Release inside should fire callback"
+    );
+}
