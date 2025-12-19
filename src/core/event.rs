@@ -1197,6 +1197,95 @@ impl GestureRegistry {
     pub fn has_session(&self, pointer_id: PointerId) -> bool {
         self.sessions.contains_key(&pointer_id)
     }
+
+    // ========================================================================
+    // RFC-HAL-128 Stage 5: Widget Lifecycle Safety
+    // ========================================================================
+
+    /// RFC-HAL-128 Stage 5 INV-WL1: Remove all candidates for a specific widget.
+    ///
+    /// Called when a widget is destroyed while holding gesture candidates.
+    /// Returns true if any candidates were removed.
+    ///
+    /// ORDERING: We must clear committed and pending_commits BEFORE removing
+    /// candidates, because those lookups need the candidate list intact.
+    pub fn remove_candidates_for_widget(&mut self, widget_id: TreeWidgetId) -> bool {
+        let mut any_removed = false;
+        for session in self.sessions.values_mut() {
+            // Step 1: Collect candidate IDs for this widget BEFORE removal
+            let widget_candidate_ids: Vec<GestureCandidateId> = session
+                .candidates
+                .iter()
+                .filter(|c| c.widget_id == widget_id)
+                .map(|c| c.candidate_id)
+                .collect();
+
+            if widget_candidate_ids.is_empty() {
+                continue;
+            }
+
+            any_removed = true;
+
+            // Step 2: Clear committed if it belonged to this widget
+            if let Some(committed_id) = session.committed {
+                if widget_candidate_ids.contains(&committed_id) {
+                    session.committed = None;
+                    tracing::debug!(
+                        "RFC-HAL-128 Stage 5: Cleared committed gesture for destroyed widget {:?}",
+                        widget_id.0
+                    );
+                }
+            }
+
+            // Step 3: Clear pending commits for this widget
+            let pending_before = session.pending_commits.len();
+            session
+                .pending_commits
+                .retain(|id| !widget_candidate_ids.contains(id));
+            if session.pending_commits.len() < pending_before {
+                tracing::debug!(
+                    "RFC-HAL-128 Stage 5: Cleared {} pending commits for destroyed widget {:?}",
+                    pending_before - session.pending_commits.len(),
+                    widget_id.0
+                );
+            }
+
+            // Step 4: NOW remove the candidates
+            let before = session.candidates.len();
+            session.candidates.retain(|c| c.widget_id != widget_id);
+            tracing::debug!(
+                "RFC-HAL-128 Stage 5: Removed {} candidates for destroyed widget {:?}",
+                before - session.candidates.len(),
+                widget_id.0
+            );
+        }
+        any_removed
+    }
+
+    /// RFC-HAL-128 Stage 5 INV-WL2: Check if any session has candidates for a widget.
+    ///
+    /// Used to verify no dangling widget IDs after destruction.
+    pub fn has_candidate_for_widget(&self, widget_id: TreeWidgetId) -> bool {
+        self.sessions
+            .values()
+            .any(|s| s.candidates.iter().any(|c| c.widget_id == widget_id))
+    }
+
+    /// RFC-HAL-128 Stage 5: Get all pointers with sessions for a specific widget.
+    ///
+    /// Returns PointerIds that have gesture candidates or committed gestures for the widget.
+    pub fn pointers_for_widget(&self, widget_id: TreeWidgetId) -> Vec<PointerId> {
+        self.sessions
+            .iter()
+            .filter_map(|(pid, session)| {
+                if session.candidates.iter().any(|c| c.widget_id == widget_id) {
+                    Some(*pid)
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
 }
 
 // ============================================================================

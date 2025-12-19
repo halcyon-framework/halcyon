@@ -188,6 +188,9 @@ pub struct WidgetTree {
     /// RFC-HAL-018 Stage 16: Track root creation count for debugging.
     /// Calling create_root() multiple times indicates improper tree setup.
     root_creation_count: usize,
+    /// RFC-HAL-128 Stage 5 INV-WL1: Pending widget removals for EventRouter notification.
+    /// Widgets removed via remove_node are collected here for later cleanup.
+    pending_widget_removals: Vec<TreeWidgetId>,
 }
 
 impl WidgetTree {
@@ -203,6 +206,7 @@ impl WidgetTree {
             hit_test_nodes: Vec::new(),
             overlay_hit_regions: Vec::new(),
             root_creation_count: 0,
+            pending_widget_removals: Vec::new(),
         }
     }
 
@@ -319,6 +323,10 @@ impl WidgetTree {
     }
 
     /// Remove a node and all its children
+    ///
+    /// RFC-HAL-128 Stage 5 INV-WL1: Collects removed widget IDs in pending_widget_removals
+    /// for EventRouter to clean up gesture/capture state. Call drain_pending_removals()
+    /// after tree modifications to get the list and notify EventRouter.
     pub fn remove_node(&mut self, node_id: NodeId) {
         // First, unlink the top-level node from its parent's child list
         if let Some(node) = &self.nodes[node_id.0] {
@@ -354,6 +362,9 @@ impl WidgetTree {
             if let Some(mut node) = self.nodes[current_id.0].take() {
                 node.widget.on_unmount();
                 self.id_to_node.remove(&node.id);
+
+                // RFC-HAL-128 Stage 5 INV-WL1: Track removed widget for EventRouter cleanup
+                self.pending_widget_removals.push(node.id);
 
                 let mut child_id = node.first_child;
                 while let Some(cid) = child_id {
@@ -421,6 +432,15 @@ impl WidgetTree {
         if let Some(parent) = self.node_mut(parent_id) {
             parent.first_child = None;
         }
+    }
+
+    /// RFC-HAL-128 Stage 5 INV-WL1: Drain pending widget removals.
+    ///
+    /// Returns all widget IDs that were removed since the last drain.
+    /// Call this after tree modifications and pass to EventRouter::on_widgets_destroyed()
+    /// to clean up gesture/capture state for destroyed widgets.
+    pub fn drain_pending_removals(&mut self) -> Vec<TreeWidgetId> {
+        std::mem::take(&mut self.pending_widget_removals)
     }
 
     /// Get parent of a node

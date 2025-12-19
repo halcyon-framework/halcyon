@@ -823,6 +823,14 @@ pub fn run_ui_loop<F>(
         //    populating the ScreenHost's children before layout/paint.
         app_root.rebuild_active_view(&mut widget_tree);
 
+        // 8.1 RFC-HAL-128 Stage 5: Lifecycle cleanup for destroyed widgets
+        //     After rebuild, widgets may have been removed. Drain pending removals
+        //     and notify EventRouter to clean up gesture/capture state.
+        let removed_widget_ids = widget_tree.drain_pending_removals();
+        if !removed_widget_ids.is_empty() {
+            event_router.on_widgets_destroyed(&removed_widget_ids);
+        }
+
         // 8.5 RFC-HAL-038 Stage 3: Sync focus scopes with modal state
         //     After rebuild, modals have their mounted_nodes set.
         //     Sync the scope stack to match current modal stack.
@@ -2557,6 +2565,12 @@ impl App {
 
                                 // Rebuild active view
                                 app_root.rebuild_active_view(&mut widget_tree);
+
+                                // RFC-HAL-128 Stage 5: Lifecycle cleanup for destroyed widgets
+                                let removed_widget_ids = widget_tree.drain_pending_removals();
+                                if !removed_widget_ids.is_empty() {
+                                    event_router.on_widgets_destroyed(&removed_widget_ids);
+                                }
 
                                 // Sync focus scopes with modal state
                                 let modal_nodes = app_root.modal_mounted_nodes();

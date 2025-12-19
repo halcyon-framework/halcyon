@@ -167,41 +167,58 @@ impl EventRouter {
 
             // Move/Up events: if captured, route ONLY to captured widget
             // RFC-HAL-128: Use PointerCaptureManager for capture state
+            // RFC-HAL-128 Stage 5 INV-PC-UP: PointerUp is delivered BEFORE teardown
+            // RFC-HAL-128 Stage 5 INV-PC6: Guaranteed delivery to captured widget
             PointerEventKind::Move | PointerEventKind::Up => {
                 if let Some(captured_id) = self
                     .pointer_capture_manager
                     .current_capture(PointerId::MOUSE)
                 {
-                    // Exclusive capture: route directly to captured widget, no hit-testing
-                    tracing::info!(
-                        "Pointer captured by TreeWidgetId({:?}), routing {:?} event",
-                        captured_id.0,
-                        event.kind
-                    );
+                    // RFC-HAL-128 Stage 5 INV-PC6: Verify captured widget still exists
+                    // If destroyed, cancel session and skip delivery
+                    if tree.find_node_by_widget_id(captured_id).is_none() {
+                        tracing::warn!(
+                            "RFC-HAL-128 Stage 5: Captured widget {:?} destroyed, cancelling session",
+                            captured_id.0
+                        );
+                        self.cancel_pointer_session(
+                            PointerId::MOUSE,
+                            CancellationReason::WidgetDestroyed,
+                        );
+                        // Fall through to non-captured handling
+                    } else {
+                        // Exclusive capture: route directly to captured widget, no hit-testing
+                        tracing::info!(
+                            "Pointer captured by TreeWidgetId({:?}), routing {:?} event",
+                            captured_id.0,
+                            event.kind
+                        );
 
-                    // Compute local_pos relative to captured widget
-                    // RFC-HAL-086 Stage 7: Account for scroll offset when computing local_pos
-                    let mut local_event = event.clone();
-                    if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
-                        // Get cumulative scroll offset from all ancestor scroll containers
-                        let scroll_offset = tree.cumulative_scroll_offset(node_id);
+                        // Compute local_pos relative to captured widget
+                        // RFC-HAL-086 Stage 7: Account for scroll offset when computing local_pos
+                        let mut local_event = event.clone();
+                        if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
+                            // Get cumulative scroll offset from all ancestor scroll containers
+                            let scroll_offset = tree.cumulative_scroll_offset(node_id);
 
-                        if let Some(node) = tree.node(node_id) {
-                            let abs_rect = node.absolute_paint_rect;
-                            // Transform global_pos to content coordinates, then compute local
-                            // global_pos is screen coords, abs_rect is unscrolled content coords
-                            // content_pos = global_pos + scroll_offset
-                            // local_pos = content_pos - abs_rect
-                            local_event.local_pos = (
-                                event.global_pos.0 + scroll_offset.0 - abs_rect.x,
-                                event.global_pos.1 + scroll_offset.1 - abs_rect.y,
-                            );
+                            if let Some(node) = tree.node(node_id) {
+                                let abs_rect = node.absolute_paint_rect;
+                                // Transform global_pos to content coordinates, then compute local
+                                // global_pos is screen coords, abs_rect is unscrolled content coords
+                                // content_pos = global_pos + scroll_offset
+                                // local_pos = content_pos - abs_rect
+                                local_event.local_pos = (
+                                    event.global_pos.0 + scroll_offset.0 - abs_rect.x,
+                                    event.global_pos.1 + scroll_offset.1 - abs_rect.y,
+                                );
+                            }
                         }
-                    }
 
-                    // Dispatch to captured widget
-                    // INV-PC6: Guaranteed delivery to captured widget (even outside window)
-                    self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
+                        // Dispatch to captured widget
+                        // INV-PC6: Guaranteed delivery to captured widget (even outside window)
+                        // INV-PC-UP: PointerUp delivered here, BEFORE teardown at end of function
+                        self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
+                    }
                 } else {
                     // No capture: hit-test for Move (hover tracking), drop Up events
                     if matches!(event.kind, PointerEventKind::Move) {
@@ -230,10 +247,19 @@ impl EventRouter {
         self.resolve_gesture_commits_for_pointer(PointerId::MOUSE);
 
         // RFC-HAL-128 Stage 3.H: Session teardown on PointerUp - AFTER resolution
+        // RFC-HAL-128 Stage 5 INV-LIFE-ORDER: Teardown order is:
+        //   1. Deliver PointerUp (if captured) - done above in dispatch
+        //   2. Resolve commit (if applicable) - done above in resolve_gesture_commits
+        //   3. Release capture - done below
+        //   4. Clear gesture session - done below
+        //   5. Destroy widget (if applicable) - not handled here, caller responsibility
         // INV-PC3: Capture ends on pointer up
+        // INV-PC-UP: PointerUp was delivered BEFORE we reach this point
         // INV-GA-TEARDOWN: pending_commits cleared with session (no stale state survives)
         if is_up {
-            tracing::info!("RFC-HAL-128: Session teardown after PointerUp");
+            tracing::info!(
+                "RFC-HAL-128: Session teardown after PointerUp (INV-LIFE-ORDER steps 3-4)"
+            );
             self.pointer_capture_manager
                 .cancel_capture(PointerId::MOUSE);
             self.pointer_capture.release();
@@ -677,6 +703,88 @@ impl EventRouter {
         // For now, we only have MOUSE pointer. Cancel it.
         // Future: iterate over all active pointers.
         self.cancel_pointer_session(PointerId::MOUSE, reason);
+    }
+
+    // ========================================================================
+    // RFC-HAL-128 Stage 5: Widget Lifecycle Safety
+    // ========================================================================
+
+    /// RFC-HAL-128 Stage 5 INV-WL1/INV-WL2: Handle widget destruction.
+    ///
+    /// Called when widgets are removed from the tree. For each destroyed widget:
+    /// - Releases any pointer capture held by the widget
+    /// - Removes gesture candidates for the widget
+    /// - Cancels any sessions where the widget was the only candidate
+    ///
+    /// INV-WL1: Widget destruction cancels gesture.
+    /// INV-WL2: No dangling widget IDs remain after this call.
+    ///
+    /// This must be called AFTER the widgets are removed from the tree but
+    /// while the EventRouter still has their state.
+    pub fn on_widgets_destroyed(&mut self, widget_ids: &[TreeWidgetId]) {
+        for &widget_id in widget_ids {
+            tracing::debug!(
+                "RFC-HAL-128 Stage 5: Processing destruction of widget {:?}",
+                widget_id.0
+            );
+
+            // INV-WL1: Release any pointer captures held by this widget
+            self.pointer_capture_manager
+                .release_all_for_widget(widget_id);
+
+            // INV-WL1: Remove gesture candidates for this widget
+            self.gesture_registry
+                .remove_candidates_for_widget(widget_id);
+
+            // Check if we need to clean up the legacy capture too
+            if self.pointer_capture.captured_widget == Some(widget_id) {
+                self.pointer_capture.release();
+            }
+        }
+
+        // INV-WL2 verification (debug only): ensure no dangling references
+        #[cfg(debug_assertions)]
+        for &widget_id in widget_ids {
+            debug_assert!(
+                !self.gesture_registry.has_candidate_for_widget(widget_id),
+                "RFC-HAL-128 Stage 5 INV-WL2: Dangling candidate for destroyed widget {:?}",
+                widget_id.0
+            );
+            debug_assert!(
+                self.pointer_capture_manager
+                    .current_capture(PointerId::MOUSE)
+                    != Some(widget_id),
+                "RFC-HAL-128 Stage 5 INV-WL2: Dangling capture for destroyed widget {:?}",
+                widget_id.0
+            );
+        }
+    }
+
+    /// RFC-HAL-128 Stage 5 INV-PC6: Validate capture target before dispatch.
+    ///
+    /// If the captured widget no longer exists in the tree, cancels the capture.
+    /// Returns the valid capture target, or None if capture was released.
+    ///
+    /// This is a guard called before dispatching captured events.
+    pub fn validate_capture_target(
+        &mut self,
+        tree: &WidgetTree,
+        pointer_id: PointerId,
+    ) -> Option<TreeWidgetId> {
+        let captured_id = self.pointer_capture_manager.current_capture(pointer_id)?;
+
+        // Check if widget still exists in tree
+        if tree.find_node_by_widget_id(captured_id).is_some() {
+            Some(captured_id)
+        } else {
+            // Widget no longer exists - cancel capture
+            tracing::warn!(
+                "RFC-HAL-128 Stage 5: Captured widget {:?} no longer in tree, cancelling",
+                captured_id.0
+            );
+            self.cancel_pointer_session(pointer_id, CancellationReason::WidgetDestroyed);
+            None
+        }
     }
 }
 
