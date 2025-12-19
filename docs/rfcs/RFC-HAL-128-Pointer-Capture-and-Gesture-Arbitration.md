@@ -367,7 +367,157 @@ Legend:
 
 ---
 
-## 14. Final Note
+## 14. Stage 8 — Declarative Gesture Surfaces (Widget Contract Layer)
+
+### INV-GS1 — Widget Declaration is Static
+
+A widget's gesture surface declaration MUST be determinable without runtime input state.
+
+Declaration MUST NOT vary based on:
+
+* current pointer position
+* active modifiers
+* focus state
+* capture state
+* PointerType
+
+---
+
+### INV-GS2 — Widget Declares, System Decides
+
+Widgets declare which gesture kinds they support.
+
+Widgets MUST NOT:
+
+* inspect PointerType
+* resolve conflicts between candidates
+* override arbitration outcomes
+* conditionally register based on other widgets' state
+
+---
+
+### INV-GS3 — Registration is the Only Widget Action
+
+Widget participation in gesture arbitration is limited to:
+
+* registering candidates on pointer-down
+* declaring commit intent when threshold met
+* receiving commit/cancel notifications
+
+Widgets MUST NOT:
+
+* query session state
+* enumerate other candidates
+* inspect arbiter internals
+* modify registration after pointer-down
+
+---
+
+### INV-GS4 — No Pointer-Type Branching
+
+Widget gesture behavior MUST NOT branch on PointerType.
+
+Forbidden:
+
+* "if Mouse then Drag else Scroll"
+* "if Touch then enable Pinch"
+* "if Pen then enable Draw"
+
+Legality filtering is the system's responsibility (Stage 7).
+
+---
+
+### INV-GS5 — Gesture Surface is Immutable Per Layout
+
+A widget's gesture surface MUST NOT change between layout passes.
+
+Changes require:
+
+* explicit widget reconfiguration
+* full re-registration on next pointer-down
+
+Mid-gesture surface changes are FORBIDDEN.
+
+---
+
+### INV-GS6 — No Side Effects Before Commit
+
+Widget MUST NOT mutate application state during:
+
+* candidate registration
+* threshold detection
+* arbitration
+
+Side effects are permitted only after commit notification.
+
+---
+
+### INV-GS7 — Cancel Restores Exactly
+
+On cancel notification, widget MUST:
+
+* restore all state to pre-registration condition
+* release all tentative resources
+* emit no events
+
+Partial rollback is FORBIDDEN.
+
+---
+
+### INV-GS8 — Widget Cannot Refuse Commit
+
+If the system commits a gesture to a widget:
+
+* widget MUST accept
+* widget MUST NOT reject or defer
+* widget MUST NOT delegate to another widget
+
+Commit is final and non-negotiable.
+
+---
+
+### INV-GS9 — Widget Cannot Refuse Cancel
+
+If the system cancels a widget's candidate:
+
+* widget MUST accept
+* widget MUST NOT retry
+* widget MUST NOT escalate
+
+Cancel is final and non-negotiable.
+
+---
+
+### INV-GS10 — No Cross-Widget Coordination
+
+Widgets MUST NOT:
+
+* communicate with other widgets about gestures
+* share gesture state
+* coordinate registration timing
+* implement distributed arbitration
+
+All coordination flows through the system.
+
+---
+
+### Stage 8 Forbidden Behavior Summary
+
+Widgets MUST NOT:
+
+* inspect PointerType
+* branch on pointer device
+* query other candidates
+* override arbitration
+* mutate state before commit
+* refuse commit or cancel
+* coordinate with other widgets
+* change gesture surface mid-gesture
+* register after pointer-down
+
+---
+
+## 15. Final Note
 
 Pointer input is **not a stream of pixels**.
 It is a **stateful negotiation**.
