@@ -803,6 +803,11 @@ impl GestureRegistry {
     ///
     /// Must be called on PointerDown before any registrations.
     pub fn begin_session(&mut self, pointer_id: PointerId) -> GestureSessionId {
+        debug_assert!(
+            !self.sessions.contains_key(&pointer_id),
+            "GestureRegistry: begin_session called while a session is already active"
+        );
+
         let sid = GestureSessionId(self.next_session_id);
         self.next_session_id += 1;
 

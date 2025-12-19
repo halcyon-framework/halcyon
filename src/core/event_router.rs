@@ -94,8 +94,11 @@ impl EventRouter {
             PointerEventKind::Down
             | PointerEventKind::DoubleClick
             | PointerEventKind::TripleClick => {
-                // RFC-HAL-128 Stage 2.1: Begin session on PointerDown before any registrations
-                self.gesture_registry.begin_session(PointerId::MOUSE);
+                // RFC-HAL-128 Stage 2.1: Begin session ONLY on physical PointerDown
+                // DoubleClick/TripleClick are semantic derivatives, not lifecycle boundaries
+                if matches!(event.kind, PointerEventKind::Down) {
+                    self.gesture_registry.begin_session(PointerId::MOUSE);
+                }
 
                 if let Some(captured_id) = self
                     .pointer_capture_manager
