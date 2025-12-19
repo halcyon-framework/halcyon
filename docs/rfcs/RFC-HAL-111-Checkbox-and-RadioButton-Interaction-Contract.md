@@ -199,6 +199,68 @@ This stage defines **only** pointer lifecycle to semantic event mapping.
 
 ---
 
+## Stage 4: Keyboard Interaction Semantics
+
+### Keyboard → Semantic Event Mapping
+
+| Key       | Condition          | Effect           |
+|-----------|--------------------|------------------|
+| `Space`   | `disabled = false` | Emit `Activate`  |
+| `Space`   | `disabled = true`  | No effect        |
+| `Enter`   | `disabled = false` | Emit `Activate`  |
+| `Enter`   | `disabled = true`  | No effect        |
+| `Escape`  | `active = true`    | Emit `Cancel`    |
+| `Escape`  | `active = false`   | No effect        |
+
+### Binding Invariants
+
+**INV-K1 — Single Activation Per Keypress**
+
+Keyboard activation toggles state **exactly once** per keypress.
+Key-down triggers activation; key-up has no effect on state.
+
+**INV-K2 — Disabled Respected**
+
+Keyboard activation MUST respect `disabled`.
+When `disabled = true`, no keyboard input produces any effect.
+
+**INV-K3 — Space and Enter Are Semantically Identical**
+
+`Space` and `Enter` produce identical `Activate` events.
+No behavioral difference exists between them.
+
+**INV-K4 — Key Repeat Suppressed**
+
+Key repeat MUST NOT cause repeated activation.
+Held key produces exactly one activation, regardless of OS repeat settings.
+
+**INV-K5 — Semantic Equivalence with Pointer**
+
+Keyboard activation path MUST NOT differ from pointer path at the semantic level.
+Both paths emit `Activate`; widget cannot distinguish source.
+
+### Forbidden (Explicitly Illegal)
+
+* **Key-Repeat Toggling** — Holding key MUST NOT toggle multiple times
+* **Modifier-Dependent Behavior** — Shift, Ctrl, Alt MUST NOT alter activation semantics
+* **Alternate Keyboard-Only Paths** — No keyboard shortcuts that bypass `Activate`
+* **Time-Based Activation** — Press duration has no effect
+* **Press-Duration Activation** — No hold-to-toggle or long-press semantics
+* **Keyboard Inspection Inside Widget** — Widget MUST NOT see scan codes, virtual keys, or modifiers
+
+### Scope Boundary
+
+This stage defines **only** keyboard to semantic event mapping.
+
+**Explicitly not addressed:**
+* Pointer behavior
+* Focus acquisition rules
+* Action emission
+* Layout, styling, animation
+* Grouping or radio semantics
+
+---
+
 ## 2. Core Definitions
 
 ### 2.1 Logical State
