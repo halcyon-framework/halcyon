@@ -261,6 +261,86 @@ This stage defines **only** keyboard to semantic event mapping.
 
 ---
 
+## Stage 5: Focus Rules
+
+### Focus State Definition
+
+Focus is a boolean state (`focused`) owned by the widget.
+Focus represents keyboard routing ownership, not visual emphasis.
+
+### Focus Acquisition Rules
+
+| Trigger                          | Condition          | Effect                  |
+|----------------------------------|--------------------|-------------------------|
+| Pointer activation completes     | `disabled = false` | `focused = true`        |
+| Pointer activation completes     | `disabled = true`  | No effect               |
+| Keyboard navigation (Tab)        | `disabled = false` | `focused = true`        |
+| Keyboard navigation (Tab)        | `disabled = true`  | Skip widget             |
+| Programmatic focus request       | `disabled = false` | `focused = true`        |
+| Programmatic focus request       | `disabled = true`  | Request rejected        |
+
+### Focus Loss Rules
+
+| Trigger                          | Effect                                    |
+|----------------------------------|-------------------------------------------|
+| Focus moves to another widget    | `focused = false`, `active = false`       |
+| Widget becomes disabled          | `focused = false`, `active = false`       |
+| Programmatic blur                | `focused = false`, `active = false`       |
+
+### Binding Invariants
+
+**INV-F1 — Focus Never Inferred from Hover**
+
+Hover state has no causal relationship to focus.
+Pointer entering bounds MUST NOT grant focus.
+
+**INV-F2 — Focus Never Implicit on Repaint**
+
+Focus is not a visual property.
+Repaint cycles MUST NOT alter focus state.
+
+**INV-F3 — Focus Cannot Exist When Disabled**
+
+When `disabled = true`, `focused` MUST be `false`.
+Disabling a focused widget MUST clear focus.
+
+**INV-F4 — Focus Changes Do Not Toggle Checked**
+
+Gaining or losing focus MUST NOT alter `checked`.
+Focus and selection are orthogonal.
+
+**INV-F5 — Losing Focus Clears Active**
+
+When `focused` transitions to `false`, `active` MUST be set to `false`.
+No armed state survives focus loss.
+
+**INV-F6 — Focus Persists Across Checked Changes**
+
+Toggling `checked` MUST NOT alter `focused`.
+Activation does not blur.
+
+### Forbidden (Explicitly Illegal)
+
+* **Focus-on-Hover** — Pointer enter MUST NOT grant focus
+* **Implicit Blur on Activation** — Activating MUST NOT lose focus
+* **Focus Persistence While Disabled** — `disabled = true` AND `focused = true` is illegal state
+* **Visual-Only Focus** — Focus ring without `focused = true` is forbidden
+* **Focus Changes Driven by Layout** — Layout pass MUST NOT alter focus
+* **Focus Changes Driven by Animation** — Animation MUST NOT alter focus
+
+### Scope Boundary
+
+This stage defines **only** focus acquisition, persistence, and loss rules.
+
+**Explicitly not addressed:**
+* Pointer semantics (how pointer grants focus is input layer concern)
+* Keyboard semantics (how Tab grants focus is input layer concern)
+* Action emission
+* Layout, styling, animation
+* Grouping or radio semantics
+
+---
+
 ## 2. Core Definitions
 
 ### 2.1 Logical State
