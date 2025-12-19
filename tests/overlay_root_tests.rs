@@ -15,7 +15,7 @@
 // - S2.INV2: Identity stability (stable IDs, mounted_node updates)
 // ============================================================================
 
-use halcyon::core::overlay_root::{OverlayId, OverlayKind, OverlayRoot};
+use halcyon::core::overlay_root::{DismissPolicy, OverlayId, OverlayKind, OverlayRoot};
 use halcyon::core::widget_tree::NodeId;
 
 /// S1.INV4: Push and pop follow LIFO semantics.
@@ -24,9 +24,9 @@ fn push_pop_is_lifo() {
     let mut root = OverlayRoot::new();
 
     // Push three modals
-    let id1 = root.push_modal(None);
-    let id2 = root.push_modal(None);
-    let id3 = root.push_modal(None);
+    let id1 = root.push_modal(None, DismissPolicy::modal_default());
+    let id2 = root.push_modal(None, DismissPolicy::modal_default());
+    let id3 = root.push_modal(None, DismissPolicy::modal_default());
 
     assert_eq!(root.len(), 3);
     assert!(!root.is_empty());
@@ -57,15 +57,15 @@ fn top_modal_id_is_last() {
     assert!(root.top().is_none());
 
     // Push first modal
-    let id1 = root.push_modal(None);
+    let id1 = root.push_modal(None, DismissPolicy::modal_default());
     assert_eq!(root.top_id(), Some(id1));
 
     // Push second modal - now top
-    let id2 = root.push_modal(None);
+    let id2 = root.push_modal(None, DismissPolicy::modal_default());
     assert_eq!(root.top_id(), Some(id2));
 
     // Push third modal - now top
-    let id3 = root.push_modal(None);
+    let id3 = root.push_modal(None, DismissPolicy::modal_default());
     assert_eq!(root.top_id(), Some(id3));
 
     // Pop - id2 is now top
@@ -86,9 +86,9 @@ fn top_modal_id_is_last() {
 fn all_entries_are_modal_kind() {
     let mut root = OverlayRoot::new();
 
-    root.push_modal(None);
-    root.push_modal(None);
-    root.push_modal(None);
+    root.push_modal(None, DismissPolicy::modal_default());
+    root.push_modal(None, DismissPolicy::modal_default());
+    root.push_modal(None, DismissPolicy::modal_default());
 
     // All entries should be Modal kind
     for entry in root.iter() {
@@ -103,7 +103,7 @@ fn all_entries_are_modal_kind() {
 #[test]
 fn reserved_fields_exist_with_defaults() {
     let mut root = OverlayRoot::new();
-    root.push_modal(None);
+    root.push_modal(None, DismissPolicy::modal_default());
 
     let entry = root.top().expect("should have entry");
 
@@ -123,9 +123,9 @@ fn reserved_fields_exist_with_defaults() {
 fn overlay_ids_are_unique_and_monotonic() {
     let mut root = OverlayRoot::new();
 
-    let id1 = root.push_modal(None);
-    let id2 = root.push_modal(None);
-    let id3 = root.push_modal(None);
+    let id1 = root.push_modal(None, DismissPolicy::modal_default());
+    let id2 = root.push_modal(None, DismissPolicy::modal_default());
+    let id3 = root.push_modal(None, DismissPolicy::modal_default());
 
     // IDs are unique
     assert_ne!(id1, id2);
@@ -142,8 +142,8 @@ fn overlay_ids_are_unique_and_monotonic() {
 fn get_by_id() {
     let mut root = OverlayRoot::new();
 
-    let id1 = root.push_modal(Some(NodeId(100)));
-    let id2 = root.push_modal(Some(NodeId(200)));
+    let id1 = root.push_modal(Some(NodeId(100)), DismissPolicy::modal_default());
+    let id2 = root.push_modal(Some(NodeId(200)), DismissPolicy::modal_default());
 
     // Can find both entries
     let entry1 = root.get(id1).expect("should find id1");
@@ -162,7 +162,7 @@ fn get_by_id() {
 fn get_mut_by_id() {
     let mut root = OverlayRoot::new();
 
-    let id = root.push_modal(None);
+    let id = root.push_modal(None, DismissPolicy::modal_default());
 
     // Mutate the entry
     {
@@ -181,13 +181,13 @@ fn mounted_node_association() {
     let mut root = OverlayRoot::new();
 
     let node = NodeId(42);
-    let id = root.push_modal(Some(node));
+    let id = root.push_modal(Some(node), DismissPolicy::modal_default());
 
     let entry = root.get(id).expect("should find entry");
     assert_eq!(entry.mounted_node, Some(node));
 
     // Can push without mounted_node
-    let id2 = root.push_modal(None);
+    let id2 = root.push_modal(None, DismissPolicy::modal_default());
     let entry2 = root.get(id2).expect("should find entry");
     assert!(entry2.mounted_node.is_none());
 }
@@ -197,9 +197,9 @@ fn mounted_node_association() {
 fn iteration_order_is_bottom_to_top() {
     let mut root = OverlayRoot::new();
 
-    let id1 = root.push_modal(Some(NodeId(1)));
-    let id2 = root.push_modal(Some(NodeId(2)));
-    let id3 = root.push_modal(Some(NodeId(3)));
+    let id1 = root.push_modal(Some(NodeId(1)), DismissPolicy::modal_default());
+    let id2 = root.push_modal(Some(NodeId(2)), DismissPolicy::modal_default());
+    let id3 = root.push_modal(Some(NodeId(3)), DismissPolicy::modal_default());
 
     let ids: Vec<OverlayId> = root.iter().map(|e| e.id).collect();
 
@@ -216,9 +216,9 @@ fn s2_open_three_modals_len_is_three() {
     let mut root = OverlayRoot::new();
 
     // Simulate opening 3 modals
-    root.push_modal(None);
-    root.push_modal(None);
-    root.push_modal(None);
+    root.push_modal(None, DismissPolicy::modal_default());
+    root.push_modal(None, DismissPolicy::modal_default());
+    root.push_modal(None, DismissPolicy::modal_default());
 
     assert_eq!(root.len(), 3);
 
@@ -232,9 +232,9 @@ fn s2_close_top_twice_decrements_correctly() {
     let mut root = OverlayRoot::new();
 
     // Open 3 modals
-    root.push_modal(None);
-    root.push_modal(None);
-    root.push_modal(None);
+    root.push_modal(None, DismissPolicy::modal_default());
+    root.push_modal(None, DismissPolicy::modal_default());
+    root.push_modal(None, DismissPolicy::modal_default());
     assert_eq!(root.len(), 3);
 
     // Close top once
@@ -254,10 +254,10 @@ fn s2_teardown_lockstep_pop_per_entry() {
     let mut root = OverlayRoot::new();
 
     // Open several modals
-    root.push_modal(None);
-    root.push_modal(None);
-    root.push_modal(None);
-    root.push_modal(None);
+    root.push_modal(None, DismissPolicy::modal_default());
+    root.push_modal(None, DismissPolicy::modal_default());
+    root.push_modal(None, DismissPolicy::modal_default());
+    root.push_modal(None, DismissPolicy::modal_default());
 
     let mut simulated_modal_stack_len = 4;
     root.assert_in_sync(simulated_modal_stack_len);
@@ -280,7 +280,7 @@ fn s2_no_double_pop_on_empty() {
     let mut root = OverlayRoot::new();
 
     // Open and close one modal
-    root.push_modal(None);
+    root.push_modal(None, DismissPolicy::modal_default());
     root.pop_top_modal();
 
     // Try to pop again - should return None, not panic
@@ -297,19 +297,19 @@ fn s2_interleaved_push_pop_maintains_count() {
     let mut root = OverlayRoot::new();
 
     // Simulate realistic modal usage pattern
-    root.push_modal(None); // Open modal 1
+    root.push_modal(None, DismissPolicy::modal_default()); // Open modal 1
     assert_eq!(root.len(), 1);
 
-    root.push_modal(None); // Open modal 2
+    root.push_modal(None, DismissPolicy::modal_default()); // Open modal 2
     assert_eq!(root.len(), 2);
 
     root.pop_top_modal(); // Close modal 2
     assert_eq!(root.len(), 1);
 
-    root.push_modal(None); // Open modal 3
+    root.push_modal(None, DismissPolicy::modal_default()); // Open modal 3
     assert_eq!(root.len(), 2);
 
-    root.push_modal(None); // Open modal 4
+    root.push_modal(None, DismissPolicy::modal_default()); // Open modal 4
     assert_eq!(root.len(), 3);
 
     root.pop_top_modal(); // Close modal 4
@@ -325,8 +325,8 @@ fn s2_update_top_mounted_node() {
     let mut root = OverlayRoot::new();
 
     // Push modals without mounted_node
-    let id1 = root.push_modal(None);
-    let id2 = root.push_modal(None);
+    let id1 = root.push_modal(None, DismissPolicy::modal_default());
+    let id2 = root.push_modal(None, DismissPolicy::modal_default());
 
     // Update top (id2) mounted_node
     root.update_top_mounted_node(Some(NodeId(200)));
@@ -343,9 +343,9 @@ fn s2_update_top_mounted_node() {
 fn s2_ids_remain_stable() {
     let mut root = OverlayRoot::new();
 
-    let id1 = root.push_modal(None);
-    let id2 = root.push_modal(None);
-    let id3 = root.push_modal(None);
+    let id1 = root.push_modal(None, DismissPolicy::modal_default());
+    let id2 = root.push_modal(None, DismissPolicy::modal_default());
+    let id3 = root.push_modal(None, DismissPolicy::modal_default());
 
     // Pop and verify IDs match
     let popped3 = root.pop_top_modal().unwrap();
@@ -374,7 +374,7 @@ fn s3_overlay_root_is_authority_for_presence() {
     assert!(root.is_empty());
 
     // After push, not empty
-    root.push_modal(None);
+    root.push_modal(None, DismissPolicy::modal_default());
     assert!(!root.is_empty());
 
     // After pop, empty again
@@ -394,10 +394,10 @@ fn s3_overlay_root_provides_top_identity() {
     assert!(root.top_id().is_none());
 
     // Push and verify top changes
-    let id1 = root.push_modal(None);
+    let id1 = root.push_modal(None, DismissPolicy::modal_default());
     assert_eq!(root.top_id(), Some(id1));
 
-    let id2 = root.push_modal(None);
+    let id2 = root.push_modal(None, DismissPolicy::modal_default());
     assert_eq!(root.top_id(), Some(id2));
 
     // Pop and verify top updates
@@ -420,9 +420,9 @@ fn s3_shielding_check_is_readonly() {
     let mut root = OverlayRoot::new();
 
     // Setup: push some modals
-    let id1 = root.push_modal(Some(NodeId(100)));
-    let id2 = root.push_modal(Some(NodeId(200)));
-    let id3 = root.push_modal(Some(NodeId(300)));
+    let id1 = root.push_modal(Some(NodeId(100)), DismissPolicy::modal_default());
+    let id2 = root.push_modal(Some(NodeId(200)), DismissPolicy::modal_default());
+    let id3 = root.push_modal(Some(NodeId(300)), DismissPolicy::modal_default());
 
     // Capture state before "shielding check"
     let len_before = root.len();
@@ -470,11 +470,85 @@ fn s3_scroll_and_pointer_use_same_authority() {
     assert!(root.is_empty());
 
     // With modal: shielding applies for both event types
-    root.push_modal(None);
+    root.push_modal(None, DismissPolicy::modal_default());
     assert!(!root.is_empty());
 
     // The covers_point check is done via ModalStack.top_entry() in the
     // actual implementation, but OverlayRoot.is_empty() is the gate.
+}
+
+// ============================================================================
+// Stage 4: Dismissal Policy Tests
+// ============================================================================
+
+/// S4.INV1: DismissPolicy is set at push time and persists.
+#[test]
+fn s4_dismiss_policy_set_at_push() {
+    let mut root = OverlayRoot::new();
+
+    // Modal with default policy (on_escape: true, on_outside_click: false)
+    root.push_modal(None, DismissPolicy::modal_default());
+    let entry = root.top().expect("should have entry");
+    assert!(entry.dismiss_policy.on_escape);
+    assert!(!entry.dismiss_policy.on_outside_click);
+}
+
+/// S4.INV1: Popup policy enables outside-click dismissal.
+#[test]
+fn s4_popup_policy_enables_outside_click() {
+    let mut root = OverlayRoot::new();
+
+    // Push with popup policy
+    root.push_modal(None, DismissPolicy::popup_default());
+    let entry = root.top().expect("should have entry");
+    assert!(entry.dismiss_policy.on_outside_click);
+    assert!(entry.dismiss_policy.on_escape);
+}
+
+/// S4.INV1: Routing can query dismiss policy from top overlay.
+#[test]
+fn s4_routing_can_query_policy() {
+    let mut root = OverlayRoot::new();
+
+    // Initially no policy to query
+    assert!(root.top().is_none());
+
+    // After push, policy is queryable
+    root.push_modal(None, DismissPolicy::popup_default());
+    let on_outside = root
+        .top()
+        .map(|e| e.dismiss_policy.on_outside_click)
+        .unwrap_or(false);
+    let on_escape = root
+        .top()
+        .map(|e| e.dismiss_policy.on_escape)
+        .unwrap_or(false);
+    assert!(on_outside);
+    assert!(on_escape);
+
+    // After pop, no policy
+    root.pop_top_modal();
+    assert!(root.top().is_none());
+}
+
+/// S4.INV3: Parity preserved after dismissal-related operations.
+#[test]
+fn s4_parity_after_dismiss_operations() {
+    let mut root = OverlayRoot::new();
+
+    // Open modals with different policies
+    root.push_modal(None, DismissPolicy::modal_default());
+    root.push_modal(None, DismissPolicy::popup_default());
+    root.push_modal(None, DismissPolicy::modal_default());
+    root.assert_in_sync(3);
+
+    // Simulate dismissal (close one modal)
+    root.pop_top_modal();
+    root.assert_in_sync(2);
+
+    // Remaining modals have correct policies
+    let top = root.top().unwrap();
+    assert!(top.dismiss_policy.on_outside_click); // popup_default was second
 }
 
 // ============================================================================

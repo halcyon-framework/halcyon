@@ -3,7 +3,7 @@ use crate::core::event_router::EventRouter;
 use crate::core::input_fusion::InputFusion;
 use crate::core::layout::Constraints;
 use crate::core::math::{Point, RectF, Size};
-use crate::core::overlay_root::OverlayRoot;
+use crate::core::overlay_root::{DismissPolicy, OverlayRoot};
 use crate::core::scene::{SceneBuilder, SceneFrame, SceneGraph, SceneSwapchain};
 use crate::core::scheduler::HighFreqScheduler;
 use crate::core::text_engine::TextEngine;
@@ -1202,6 +1202,17 @@ pub trait Screen {
         true
     }
 
+    /// RFC-HAL-127 Stage 4: Return the dismiss policy for this modal.
+    ///
+    /// S4.INV1: OverlayRoot uses this to decide when to dismiss the modal.
+    /// Modal code must not decide dismissal itself.
+    ///
+    /// Default: modal_default() - dismiss on Escape only, not outside click.
+    /// Override for palettes/popups that should dismiss on outside click.
+    fn dismiss_policy(&self) -> DismissPolicy {
+        DismissPolicy::modal_default()
+    }
+
     /// RFC-HAL-018 Stage 12: Mark this screen for rebuild.
     ///
     /// Called when screen state changes require a rebuild. Override to track
@@ -1729,7 +1740,11 @@ impl AppRoot {
     /// Open a new modal on top of the stack.
     ///
     /// Stage 6: Calls on_enter on the new modal.
+    /// S4.INV1: Captures dismiss_policy from modal before adding to OverlayRoot.
     pub fn open_modal(&mut self, mut modal: Box<dyn Screen>) {
+        // S4.INV1: Capture dismiss_policy before giving up ownership
+        let dismiss_policy = modal.dismiss_policy();
+
         // 1. Call on_enter before adding to stack
         {
             let mut cx = ScreenContext {
@@ -1744,7 +1759,8 @@ impl AppRoot {
         self.modals.open(modal);
 
         // 3. S2.INV1: Mirror to OverlayRoot (mounted_node is None until rebuild)
-        self.overlay_root.push_modal(None);
+        // S4.INV1: Pass dismiss_policy captured from the modal
+        self.overlay_root.push_modal(None, dismiss_policy);
 
         // S2.INV1: Assert parity after lifecycle operation
         self.overlay_root.assert_in_sync(self.modals.len());
@@ -1996,6 +2012,34 @@ impl AppRoot {
         self.shortcuts.bind(shortcut, handler);
     }
 
+    // ========================================================================
+    // RFC-HAL-127 STAGE 4.1 INVARIANTS — AppRoot Dismissal Semantics
+    // ========================================================================
+    //
+    // **S4.1.INV1 — One Event → At Most One Modal Close**
+    //   A single input event must trigger zero or one close_modal() call.
+    //   Never more than one per event.
+    //
+    // **S4.1.INV2 — ESC Dismissal Is Centralized**
+    //   If overlay_root.top().dismiss_policy.on_escape == true:
+    //     - ESC closes exactly one modal
+    //     - ESC is consumed (returns true)
+    //   If false:
+    //     - No modal closes
+    //     - ESC propagation behavior is explicitly tested
+    //
+    // **S4.1.INV3 — Outside Click Dismissal Is Centralized**
+    //   On PointerDown outside top modal:
+    //     - If on_outside_click == true: modal closes once
+    //     - If false: modal does not close
+    //     - Event is consumed in both cases (shielding)
+    //
+    // **S4.1.INV4 — No Double Dismissal Paths**
+    //   No modal may be closed both by:
+    //     - shielding path AND key handling path for the same event.
+    //   Only one path fires per event.
+    // ========================================================================
+
     /// RFC-HAL-018 Stage 2+5: High-level input routing (shortcuts + ESC).
     ///
     /// Returns true if the event was fully handled at the app layer and
@@ -2028,10 +2072,20 @@ impl AppRoot {
                 return true;
             }
 
-            // 2. Stage 5: ESC closes top modal (if any)
-            if *key_code == KeyCode::Escape && !self.modals.is_empty() {
-                self.close_modal();
-                return true;
+            // 2. RFC-HAL-127 Stage 4: ESC closes top modal (if policy allows)
+            // S4.INV1: OverlayRoot owns dismissal policy
+            // S4.INV2: Modal code must not decide dismissal
+            if *key_code == KeyCode::Escape && !self.overlay_root.is_empty() {
+                // S4.INV1: Check dismiss policy from OverlayRoot
+                let should_dismiss = self
+                    .overlay_root
+                    .top()
+                    .map(|entry| entry.dismiss_policy.on_escape)
+                    .unwrap_or(false);
+                if should_dismiss {
+                    self.close_modal();
+                    return true;
+                }
             }
         }
 
@@ -2129,22 +2183,23 @@ impl AppRoot {
             }
         }
 
-        // 5. RFC-HAL-127 Stage 3: Modal pointer/scroll shielding
+        // 5. RFC-HAL-127 Stage 4: Modal pointer/scroll shielding + outside-click dismissal
         //    S3.INV2: OverlayRoot is the authority for modal presence
         //    S3.INV3: No ModalStack mutation during shielding checks
         //    S3.INV4: Same path for pointer and scroll events
+        //    S4.INV1: OverlayRoot owns dismissal policy (outside click)
         if !self.overlay_root.is_empty() {
-            // Extract pointer position from event (if applicable)
-            let pointer_pos: Option<Point> = match event {
-                FusedInputEvent::PointerMove { pos, .. } => Some(*pos),
-                FusedInputEvent::PointerDown { pos, .. } => Some(*pos),
-                FusedInputEvent::PointerUp { pos, .. } => Some(*pos),
-                FusedInputEvent::DragStart { origin, .. } => Some(*origin),
-                FusedInputEvent::DragUpdate { current, .. } => Some(*current),
-                FusedInputEvent::DragEnd { current, .. } => Some(*current),
-                FusedInputEvent::Scroll { pos, .. } => Some(*pos),
+            // Extract pointer position and check if this is a dismissal-triggering event
+            let (pointer_pos, is_pointer_down): (Option<Point>, bool) = match event {
+                FusedInputEvent::PointerMove { pos, .. } => (Some(*pos), false),
+                FusedInputEvent::PointerDown { pos, .. } => (Some(*pos), true),
+                FusedInputEvent::PointerUp { pos, .. } => (Some(*pos), false),
+                FusedInputEvent::DragStart { origin, .. } => (Some(*origin), false),
+                FusedInputEvent::DragUpdate { current, .. } => (Some(*current), false),
+                FusedInputEvent::DragEnd { current, .. } => (Some(*current), false),
+                FusedInputEvent::Scroll { pos, .. } => (Some(*pos), false),
                 // Non-pointer events: no shielding needed
-                _ => None,
+                _ => (None, false),
             };
 
             if let Some(pos) = pointer_pos {
@@ -2152,6 +2207,18 @@ impl AppRoot {
                 // S3.INV3: Read-only access via top_entry()
                 if let Some(entry) = self.modals.top_entry() {
                     if !entry.covers_point(pos) {
+                        // S4.INV1: Check dismiss policy from OverlayRoot
+                        // S4.INV4: One dismissal decision per event
+                        if is_pointer_down {
+                            let should_dismiss = self
+                                .overlay_root
+                                .top()
+                                .map(|e| e.dismiss_policy.on_outside_click)
+                                .unwrap_or(false);
+                            if should_dismiss {
+                                self.close_modal();
+                            }
+                        }
                         // Modal doesn't cover this point → consume event
                         // This prevents clicks outside the modal from reaching base screen widgets
                         return true;

@@ -6,6 +6,7 @@ use crate::core::app::{Screen, ScreenContext, ScreenFrameContext};
 use crate::core::event::{FusedInputEvent, KeyCode};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
+use crate::core::overlay_root::DismissPolicy;
 use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -147,6 +148,8 @@ impl Screen for ActionPaletteModal {
     fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
         match event {
             // Stage 8: Mouse click handling
+            // S4.INV2: Modal observes pointer but does NOT decide dismissal.
+            //          Outside-click dismissal is handled by OverlayRoot shielding path.
             FusedInputEvent::PointerDown { pos, .. } => {
                 let point = Point::new(pos.x, pos.y);
                 // Check if click is inside palette
@@ -156,10 +159,8 @@ impl Screen for ActionPaletteModal {
                         self.palette.set_selected(row_idx);
                         self.needs_rebuild = true;
                     }
-                } else {
-                    // Click outside palette - close modal
-                    cx.nav_close_modal();
                 }
+                // S4.INV2: Do NOT close modal here. OverlayRoot handles outside-click dismissal.
                 return true;
             }
             // Stage 8: Scroll wheel handling
@@ -177,13 +178,16 @@ impl Screen for ActionPaletteModal {
             }
             FusedInputEvent::KeyDown { key_code, .. } => {
                 match key_code {
+                    // S4.INV2: Escape dismissal is handled by OverlayRoot, not here.
+                    //          Modal must not call nav_close_modal() for Escape.
                     KeyCode::Escape => {
-                        // Close modal
-                        cx.nav_close_modal();
-                        return true;
+                        // Do NOT handle Escape here - OverlayRoot owns Escape dismissal.
+                        // Return false to let the event propagate to centralized handling.
+                        return false;
                     }
                     KeyCode::Enter => {
                         // Execute selected action and close
+                        // Note: This is an intentional action result, not policy-based dismissal.
                         if let Some(action_id) = self.palette.selected_action_id() {
                             // Get handler (immutable borrow ends in this block)
                             let handler_opt = {
@@ -243,6 +247,13 @@ impl Screen for ActionPaletteModal {
             _ => {}
         }
         false
+    }
+
+    /// RFC-HAL-127 Stage 4: ActionPalette dismisses on outside click and Escape.
+    ///
+    /// S4.INV1: OverlayRoot uses this to decide when to dismiss.
+    fn dismiss_policy(&self) -> DismissPolicy {
+        DismissPolicy::popup_default()
     }
 
     fn mark_rebuild(&mut self) {
