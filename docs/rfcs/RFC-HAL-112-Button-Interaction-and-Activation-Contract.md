@@ -1,0 +1,309 @@
+# RFC-HAL-112
+
+**Button Interaction & Activation Contract**
+
+**Status:** Design — Approved
+**Scope:** Discrete activation controls
+**Applies to:** Button, IconButton, ToolbarButton (future)
+**Non-Goals:** Visual styling, animation curves, theming, accessibility metadata
+
+---
+
+## 1. Problem Statement
+
+Buttons are deceptively simple but frequently broken due to:
+
+* ambiguous press vs activation timing
+* duplicated mouse / keyboard logic
+* double-activation bugs
+* inconsistent disabled behavior
+* focus and capture edge cases
+
+This RFC defines a **strict, invariant interaction contract** for all button-like widgets to ensure **single, deterministic activation** across input modalities.
+
+---
+
+## 2. Core Definitions
+
+### 2.1 Button
+
+A **discrete action control** that:
+
+* represents a single atomic command
+* does not maintain internal on/off state
+* emits at most one activation per interaction cycle
+
+### 2.2 Activation
+
+A **logical action event** emitted by the button, e.g.:
+
+* `on_click`
+* `on_activate`
+
+Activation is **not** equivalent to press, hover, or focus.
+
+---
+
+## 3. Input Modalities
+
+Buttons MUST support:
+
+* Pointer (mouse / pen)
+* Keyboard
+* Programmatic activation (future automation)
+
+Touch semantics are explicitly out of scope.
+
+---
+
+## 4. Activation Invariant
+
+### INV-A1 — Single Activation per Interaction
+
+A button MUST emit **at most one activation** for a single user interaction, regardless of:
+
+* pointer jitter
+* key repeat
+* focus changes mid-press
+
+Double activation is **forbidden**.
+
+---
+
+## 5. Pointer Interaction Contract
+
+### INV-P1 — Press–Release Activation
+
+Activation via pointer occurs **only** when:
+
+1. Pointer press occurs **inside** button hit rect
+2. Pointer release occurs **inside** button hit rect
+3. Button was not disabled at either moment
+
+Press alone MUST NOT activate.
+
+---
+
+### INV-P2 — Capture Stability
+
+Once pointer press begins inside the button:
+
+* the button **captures** the pointer
+* hover state MAY update
+* activation decision is deferred until release
+
+Pointer capture is released on pointer-up or cancel.
+
+---
+
+### INV-P3 — Exit Cancels Activation
+
+If the pointer leaves the hit rect **before release**:
+
+* activation MUST be canceled
+* no action is emitted on release
+
+Re-entering does not re-arm activation.
+
+---
+
+## 6. Keyboard Interaction Contract
+
+### INV-K1 — Focus Required
+
+Keyboard activation requires:
+
+* button has keyboard focus
+* button is enabled
+
+No focus → no activation.
+
+---
+
+### INV-K2 — Activation Keys
+
+Activation MUST occur on **key release** of:
+
+* `Enter`
+* `Space`
+
+Key press alone MUST NOT activate.
+
+---
+
+### INV-K3 — Repeat Suppression
+
+Key repeat MUST NOT cause repeated activations.
+
+* Holding Space or Enter → at most one activation
+* Activation occurs on first key release only
+
+---
+
+## 7. Disabled State Invariants
+
+### INV-D1 — Disabled Means Inert
+
+When disabled, a button:
+
+* MUST NOT activate
+* MUST NOT capture pointer
+* MUST NOT respond to keyboard activation
+* MAY still receive layout and paint
+
+Disabled state overrides all other interaction rules.
+
+---
+
+## 8. Hover and Press States
+
+### INV-H1 — Hover Is Informational Only
+
+Hover state:
+
+* affects visuals only
+* MUST NOT influence activation logic
+
+---
+
+### INV-H2 — Press State Is Transient
+
+Press state:
+
+* exists only between press and release
+* MUST be cleared on:
+    * pointer cancel
+    * focus loss
+    * widget disable
+    * window focus loss
+
+---
+
+## 9. Focus Interaction
+
+### INV-F1 — Focus Does Not Activate
+
+Gaining or losing focus MUST NOT trigger activation.
+
+---
+
+### INV-F2 — Pointer Press Does Not Imply Focus (Optional)
+
+Buttons MAY request focus on pointer press, but:
+
+* focus acquisition MUST NOT activate
+* activation still requires valid release
+
+---
+
+## 10. Programmatic Activation
+
+### INV-PROG1 — Logical Equivalence
+
+Programmatic activation (e.g. `button.activate()`) MUST:
+
+* emit exactly one activation
+* bypass hover / press state
+* respect disabled state
+
+---
+
+## 11. Responsibility Boundaries
+
+**Button** owns:
+
+* activation logic
+* press/release state tracking
+* keyboard activation handling
+* disabled state enforcement
+
+**Button** MUST NOT own:
+
+* visual rendering (delegated to painter)
+* layout calculations (delegated to layout system)
+* action execution (delegated to event handlers)
+* focus ring rendering (delegated to focus system)
+
+**Delegated responsibilities:**
+
+* Layout system: determines widget rect
+* Input system: delivers normalized input events
+* Event system: routes activation events to handlers
+
+---
+
+## 12. Event Ordering Invariant
+
+### INV-E1 — Activation After Release
+
+For both pointer and keyboard:
+
+press → (optional hover changes) → release → activate
+
+
+Activation MUST be the **final** event in the sequence.
+
+---
+
+## 13. Forbidden Behavior
+
+Buttons MUST NOT:
+
+* activate on press
+* activate on hover
+* activate twice per interaction
+* activate when disabled
+* activate due to focus change
+* activate due to key repeat
+
+Any of the above is a correctness bug.
+
+---
+
+## 14. Test Requirements
+
+Any Button implementation MUST have tests covering:
+
+* pointer press + release inside → activation
+* press inside, release outside → no activation
+* press outside → no activation
+* keyboard Enter / Space activation
+* key repeat suppression
+* disabled state behavior
+* focus loss mid-press
+* window focus loss mid-press
+
+---
+
+## 15. Reference Implementation
+
+Reference widget: `Button` (Tier 1)
+Related RFCs:
+
+* RFC-HAL-010 (Widget System)
+* RFC-HAL-011 (Tier 1 Widgets)
+* RFC-HAL-086 (Input Fusion)
+
+---
+
+## 16. Final Note
+
+Buttons are **not** simple.
+They are **state machines under input stress**.
+
+Any deviation from this contract results in:
+* accidental double actions
+* broken keyboard UX
+* nondeterministic behavior
+
+From this point forward, any button-like widget violating this RFC is **incorrect by definition**.
+
+---
+
+## Validation Checklist
+
+- [ ] Scope is non-overlapping with other RFCs
+- [ ] Ownership boundaries are explicit
+- [ ] All cross-RFC references are valid
+- [ ] Forbidden behaviors are explicitly listed
+- [ ] Behavior is mechanically testable
