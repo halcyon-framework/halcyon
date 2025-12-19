@@ -3,9 +3,8 @@
 // RFC-HAL-033: Input Fusion integration
 
 use crate::core::event::{
-    CaptureError, Event, EventPhase, FocusManager, FusedInputEvent, KeyCode, KeyEvent, Modifiers,
-    PointerButton, PointerCapture, PointerCaptureManager, PointerEvent, PointerEventKind,
-    PointerId,
+    Event, EventPhase, FocusManager, FusedInputEvent, KeyCode, KeyEvent, Modifiers, PointerButton,
+    PointerCapture, PointerCaptureManager, PointerEvent, PointerEventKind, PointerId,
 };
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;

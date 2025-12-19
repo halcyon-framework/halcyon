@@ -28,6 +28,7 @@ use std::rc::Rc;
 /// A test widget that records received events and can request capture
 struct CaptureTestWidget {
     internal_id: WidgetInternalId,
+    #[allow(dead_code)]
     name: &'static str,
     /// Records (local_x, local_y) of received pointer events
     received_events: Rc<RefCell<Vec<(f32, f32, &'static str)>>>,
@@ -226,7 +227,7 @@ fn capture_blocks_other_widgets() {
     let events_a = Rc::new(RefCell::new(Vec::new()));
     let events_b = Rc::new(RefCell::new(Vec::new()));
 
-    let (mut tree, root, _id_a, _id_b) = setup_two_widgets(
+    let (mut tree, _root, _id_a, _id_b) = setup_two_widgets(
         events_a.clone(),
         events_b.clone(),
         true,  // A captures
@@ -286,7 +287,7 @@ fn capture_blocks_other_widgets() {
     // The local_pos for A should be relative to A's position
     // A is at (0,0) with size 100x100
     // Global pos is (150, 50), so local_pos = (150-0, 50-0) = (150, 50)
-    let (x, y, kind) = a_events[0];
+    let (x, _y, kind) = a_events[0];
     assert_eq!(kind, "move");
     // Note: local_pos may be outside widget bounds when captured
     assert!((x - 150.0).abs() < 1.0, "local_x should be ~150, got {}", x);
