@@ -23,6 +23,62 @@ This RFC defines a **strict, invariant-driven interaction contract** for Checkbo
 
 ---
 
+## Stage 1: Checkbox State Definition
+
+### State Vector (Complete, Minimal)
+
+| Field      | Type   | Semantics                                      |
+|------------|--------|------------------------------------------------|
+| `checked`  | `bool` | Persistent semantic value                      |
+| `disabled` | `bool` | Hard override — blocks all interaction         |
+| `focused`  | `bool` | Focus ownership                                |
+| `active`   | `bool` | Transient pressed/armed state                  |
+
+### State Invariants (Binding)
+
+**INV-S1 — Checked is Sole Persistent Value**
+
+`checked` is the only state field that represents persistent semantic meaning.
+All other fields are transient or modifier states.
+
+**INV-S2 — Active is Transient**
+
+`active` is transient and MUST NOT survive cancellation.
+When pointer exits bounds during press, or activation is otherwise cancelled, `active` resets to `false`.
+
+**INV-S3 — Focused is Orthogonal to Checked**
+
+Focus state has no causal relationship to checked state.
+Gaining or losing focus MUST NOT alter `checked`.
+
+**INV-S4 — Disabled Overrides All**
+
+When `disabled = true`:
+* `focused` MUST be `false`
+* `active` MUST be `false`
+* No state transitions permitted except `disabled` itself
+
+### Forbidden (Explicitly Illegal)
+
+* **Tri-state / Indeterminate** — Checkbox is strictly binary
+* **Derived or Implicit State** — No state may be computed from other state or external sources
+* **Visual-Driven State** — State MUST NOT be inferred from rendering output
+* **External Mutation of Checked Without Semantic Event** — Direct assignment to `checked` without going through the activation path is illegal for user-initiated changes
+
+### Scope Boundary
+
+This stage defines **only** state existence and invariants.
+
+**Explicitly not addressed:**
+* Input handling
+* Pointer or keyboard logic
+* Focus acquisition rules
+* Action emission
+* Layout, styling, animation
+* Grouping or radio semantics
+
+---
+
 ## 2. Core Definitions
 
 ### 2.1 Logical State
