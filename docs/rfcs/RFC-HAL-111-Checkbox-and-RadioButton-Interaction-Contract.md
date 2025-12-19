@@ -550,6 +550,84 @@ This stage defines **only** the state transition matrix.
 
 ---
 
+## Stage 8: Action Emission Contract + Hard Ban Closure
+
+### Emitted Signal
+
+| Signal                         | Payload              |
+|--------------------------------|----------------------|
+| `ToggleChanged`                | `new_checked: bool`  |
+
+This is the **sole external output** of the Checkbox widget.
+
+### Emission Rules
+
+| Condition                                      | Emission                        |
+|------------------------------------------------|---------------------------------|
+| `Activate` applied AND `checked` changed       | Emit `ToggleChanged(new_checked)` |
+| `Activate` applied AND `disabled = true`       | No emission                     |
+| `Cancel` applied                               | No emission                     |
+| `FocusGain` applied                            | No emission                     |
+| `FocusLoss` applied                            | No emission                     |
+
+### Emission Timing
+
+* **When:** Synchronous, immediately after applying the `Activate` transition (Stage 7)
+* **Count:** Exactly once per successful `Activate`
+* **Guard:** Emitted only if `checked` actually changed (always true for Checkbox since `Activate` toggles)
+
+### Binding Invariants
+
+**INV-A1 — Emission Is Pure Consequence**
+
+Emission is a pure consequence of the `Activate` transition.
+Emission does not depend on whether the trigger was pointer or keyboard.
+
+**INV-A2 — Emission Does Not Trigger Events**
+
+Emission MUST NOT trigger additional semantic events.
+No cascading activations, no re-entrant event dispatch.
+
+**INV-A3 — Emission Does Not Mutate State**
+
+Emission MUST NOT mutate `focused`, `active`, or any other state.
+State changes are fully determined by Stage 7; emission is output-only.
+
+### Hard Ban Closure (Final)
+
+The following are **permanently and explicitly illegal** for Checkbox. This list is closed.
+
+| Banned Behavior                              | Reason                                           |
+|----------------------------------------------|--------------------------------------------------|
+| Tri-state / Indeterminate                    | Checkbox is strictly binary                      |
+| Grouping Awareness                           | Checkbox is standalone; groups are RadioButton   |
+| Long-Press / Press-Duration Behavior         | Time has no effect on activation                 |
+| Drag-to-Toggle / Swipe / Gesture Semantics   | Pointer lifecycle is closed (Stage 3)            |
+| Hover-Triggered Toggle                       | Hover MUST NOT alter `checked`                   |
+| Key-Repeat Multi-Toggle                      | Single activation per keypress (Stage 4)         |
+| Layout-Driven State                          | Layout MUST NOT alter state                      |
+| Animation-Driven State                       | Animation MUST NOT alter state                   |
+| Raw Input Inspection (pointer, keys, timing) | Widget sees only semantic events (Stage 2)       |
+| Extra Semantic Events Beyond Stage 2         | Event surface is closed: Activate, Cancel, FocusGain, FocusLoss |
+| Output Other Than `ToggleChanged(bool)`      | Emission surface is closed                       |
+
+### Scope Boundary
+
+This stage defines **only** the emission contract and finalizes the hard ban list.
+
+**Explicitly not modified:**
+* State vector (Stage 1)
+* Semantic event set (Stage 2)
+* Pointer mapping (Stage 3)
+* Keyboard mapping (Stage 4)
+* Focus rules (Stage 5)
+* Disabled rules (Stage 6)
+* State transition matrix (Stage 7)
+
+**RFC-HAL-111 Checkbox contract is now closed.**
+
+---
+
 ## 2. Core Definitions
 
 ### 2.1 Logical State
