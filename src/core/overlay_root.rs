@@ -1,11 +1,11 @@
 // ============================================================================
 // RFC-HAL-127: Overlay Stack & Input Capture Contract
-// Stage 1: OverlayRoot Skeleton (Modal-Only) — Invariants + Scaffolding
+// Stage 2: OverlayRoot State Wiring (Modal lifecycle mirrored)
 // ============================================================================
 //
 // This module defines the **single authoritative overlay stack** for the
-// Halcyon application framework. Stage 1 provides structure and reserved
-// fields only; no behavior is wired yet.
+// Halcyon application framework. Stage 2 wires OverlayRoot to the modal
+// open/close lifecycle, but routing authority remains unchanged.
 //
 // **Reference RFCs:**
 // - RFC-HAL-127: Overlay Stack & Input Capture Contract (primary)
@@ -54,6 +54,43 @@
 //   - `blocks_scroll: bool` — for scroll isolation
 //
 //   These fields exist for Stage 2+; logic is not implemented yet.
+//
+// ============================================================================
+// STAGE 2 INVARIANTS — Modal Lifecycle Wiring
+// ============================================================================
+//
+// **S2.INV1 — OverlayRoot Mirrors ModalStack Exactly**
+//
+//   For every modal open, an OverlayRoot entry is pushed **exactly once**.
+//   For every modal close (top), the corresponding OverlayRoot entry is
+//   popped **exactly once**.
+//   OverlayRoot modal count equals ModalStack modal count at all times
+//   after lifecycle operations.
+//
+// **S2.INV1.a — Teardown Lockstep**
+//
+//   During `close_all_modals()`, OverlayRoot must be popped **once per
+//   drained modal**, maintaining parity throughout the teardown loop.
+//   No bulk pre-clear. Each pop happens in the same iteration as the
+//   corresponding ModalStack entry teardown.
+//
+// **S2.INV2 — Identity Stability**
+//
+//   Each modal entry has a stable OverlayId for its lifetime.
+//   OverlayRoot entry stores a stable handle to the mounted node
+//   (or a stable representation) sufficient for later routing.
+//
+// **S2.INV3 — No Routing Authority Yet**
+//
+//   EventRouter and App routing do not query OverlayRoot.
+//   OverlayRoot performs no hit-testing, no input consumption,
+//   no focus mutation.
+//
+// **S2.INV4 — No "Look-Aside" Modal Order**
+//
+//   No other new stack/order cache is introduced.
+//   If a "mounted_nodes()" list is used anywhere, it must remain derived
+//   from ModalStack (until Stage 3), not duplicated.
 //
 // ============================================================================
 
@@ -272,8 +309,40 @@ impl OverlayRoot {
     /// Returns the removed `OverlayEntry`, or `None` if stack is empty.
     ///
     /// **S1.INV4:** Removes from the end (LIFO).
+    /// **S2.INV1.a:** Used by close_all_modals in a loop to maintain teardown lockstep.
     pub fn pop_top_modal(&mut self) -> Option<OverlayEntry> {
         self.stack.pop()
+    }
+
+    /// Update the mounted_node for the topmost overlay.
+    ///
+    /// Called during rebuild when the modal widget is mounted to the tree.
+    ///
+    /// **S2.INV2:** Maintains identity stability between OverlayRoot and tree.
+    pub fn update_top_mounted_node(&mut self, node: Option<NodeId>) {
+        if let Some(entry) = self.stack.last_mut() {
+            entry.mounted_node = node;
+        }
+    }
+
+    // ========================================================================
+    // Debug Assertions (S2.INV1)
+    // ========================================================================
+
+    /// Assert that OverlayRoot is in sync with ModalStack.
+    ///
+    /// **S2.INV1:** OverlayRoot modal count must equal ModalStack modal count.
+    ///
+    /// This is a debug-only assertion; no effect in release builds.
+    #[inline]
+    pub fn assert_in_sync(&self, modal_stack_len: usize) {
+        debug_assert_eq!(
+            self.stack.len(),
+            modal_stack_len,
+            "S2.INV1 violation: OverlayRoot len ({}) != ModalStack len ({})",
+            self.stack.len(),
+            modal_stack_len
+        );
     }
 
     // ========================================================================
@@ -417,5 +486,86 @@ mod tests {
 
         let entry = root.get(id).unwrap();
         assert_eq!(entry.mounted_node, Some(node));
+    }
+
+    // ========================================================================
+    // Stage 2: Lifecycle Parity Tests
+    // ========================================================================
+
+    /// S2.INV1.a: Teardown lockstep - pop once per entry maintains parity.
+    #[test]
+    fn teardown_lockstep_pop_per_entry() {
+        let mut root = OverlayRoot::new();
+
+        // Simulate opening 4 modals
+        root.push_modal(None);
+        root.push_modal(None);
+        root.push_modal(None);
+        root.push_modal(None);
+
+        let mut simulated_modal_stack_len = 4;
+        root.assert_in_sync(simulated_modal_stack_len);
+
+        // Simulate close_all_modals teardown loop
+        while !root.is_empty() {
+            // Pop OverlayRoot in lockstep
+            root.pop_top_modal();
+            simulated_modal_stack_len -= 1;
+
+            // After each pop, parity must hold
+            root.assert_in_sync(simulated_modal_stack_len);
+        }
+
+        // Both must be empty
+        assert!(root.is_empty());
+        assert_eq!(simulated_modal_stack_len, 0);
+    }
+
+    /// S2.INV2: update_top_mounted_node works correctly.
+    #[test]
+    fn update_top_mounted_node_works() {
+        let mut root = OverlayRoot::new();
+
+        // Push without mounted_node
+        let id = root.push_modal(None);
+        assert!(root.get(id).unwrap().mounted_node.is_none());
+
+        // Update mounted_node
+        root.update_top_mounted_node(Some(NodeId(100)));
+        assert_eq!(root.get(id).unwrap().mounted_node, Some(NodeId(100)));
+
+        // Update to None
+        root.update_top_mounted_node(None);
+        assert!(root.get(id).unwrap().mounted_node.is_none());
+    }
+
+    /// S2.INV1: assert_in_sync passes when in sync.
+    #[test]
+    fn assert_in_sync_passes_when_synchronized() {
+        let mut root = OverlayRoot::new();
+
+        root.assert_in_sync(0); // Both empty
+
+        root.push_modal(None);
+        root.assert_in_sync(1);
+
+        root.push_modal(None);
+        root.push_modal(None);
+        root.assert_in_sync(3);
+
+        root.pop_top_modal();
+        root.assert_in_sync(2);
+    }
+
+    /// S2.INV1: assert_in_sync would fail when out of sync (debug only).
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "S2.INV1 violation")]
+    fn assert_in_sync_fails_when_out_of_sync() {
+        let mut root = OverlayRoot::new();
+        root.push_modal(None);
+        root.push_modal(None);
+        // OverlayRoot has 2, but we claim ModalStack has 3
+        root.assert_in_sync(3);
     }
 }

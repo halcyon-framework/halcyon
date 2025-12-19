@@ -1,14 +1,18 @@
 // ============================================================================
-// RFC-HAL-127 Stage 1: OverlayRoot Integration Tests
+// RFC-HAL-127 Stage 1 & 2: OverlayRoot Integration Tests
 // ============================================================================
 //
 // These tests verify that the OverlayRoot structure is properly exported
 // and behaves correctly from an integration perspective.
 //
-// Invariants tested:
+// Stage 1 Invariants tested:
 // - S1.INV4: Deterministic stack semantics (LIFO)
 // - S1.INV2: Modal-only surface (all entries are Modal kind)
 // - S1.INV5: Reserved fields exist
+//
+// Stage 2 Invariants tested:
+// - S2.INV1: OverlayRoot mirrors ModalStack exactly (count parity)
+// - S2.INV2: Identity stability (stable IDs, mounted_node updates)
 // ============================================================================
 
 use halcyon::core::overlay_root::{OverlayId, OverlayKind, OverlayRoot};
@@ -200,6 +204,158 @@ fn iteration_order_is_bottom_to_top() {
     let ids: Vec<OverlayId> = root.iter().map(|e| e.id).collect();
 
     assert_eq!(ids, vec![id1, id2, id3]);
+}
+
+// ============================================================================
+// Stage 2: Lifecycle Parity Tests
+// ============================================================================
+
+/// S2.INV1: Opening 3 modals results in OverlayRoot len == 3.
+#[test]
+fn s2_open_three_modals_len_is_three() {
+    let mut root = OverlayRoot::new();
+
+    // Simulate opening 3 modals
+    root.push_modal(None);
+    root.push_modal(None);
+    root.push_modal(None);
+
+    assert_eq!(root.len(), 3);
+
+    // Assert parity with hypothetical ModalStack of len 3
+    root.assert_in_sync(3);
+}
+
+/// S2.INV1: Closing top twice decrements len correctly.
+#[test]
+fn s2_close_top_twice_decrements_correctly() {
+    let mut root = OverlayRoot::new();
+
+    // Open 3 modals
+    root.push_modal(None);
+    root.push_modal(None);
+    root.push_modal(None);
+    assert_eq!(root.len(), 3);
+
+    // Close top once
+    root.pop_top_modal();
+    assert_eq!(root.len(), 2);
+    root.assert_in_sync(2);
+
+    // Close top again
+    root.pop_top_modal();
+    assert_eq!(root.len(), 1);
+    root.assert_in_sync(1);
+}
+
+/// S2.INV1.a: Teardown lockstep - pop once per entry maintains parity throughout.
+#[test]
+fn s2_teardown_lockstep_pop_per_entry() {
+    let mut root = OverlayRoot::new();
+
+    // Open several modals
+    root.push_modal(None);
+    root.push_modal(None);
+    root.push_modal(None);
+    root.push_modal(None);
+
+    let mut simulated_modal_stack_len = 4;
+    root.assert_in_sync(simulated_modal_stack_len);
+
+    // Simulate close_all_modals teardown loop: pop once per entry
+    while !root.is_empty() {
+        root.pop_top_modal();
+        simulated_modal_stack_len -= 1;
+        // Parity must hold after each iteration
+        root.assert_in_sync(simulated_modal_stack_len);
+    }
+
+    assert!(root.is_empty());
+    assert_eq!(simulated_modal_stack_len, 0);
+}
+
+/// S2.INV1: No double-pop when stack is empty.
+#[test]
+fn s2_no_double_pop_on_empty() {
+    let mut root = OverlayRoot::new();
+
+    // Open and close one modal
+    root.push_modal(None);
+    root.pop_top_modal();
+
+    // Try to pop again - should return None, not panic
+    assert!(root.pop_top_modal().is_none());
+    assert_eq!(root.len(), 0);
+
+    // Pop on empty is safe (no panic)
+    assert!(root.pop_top_modal().is_none());
+}
+
+/// S2.INV1: Interleaved push/pop maintains correct count.
+#[test]
+fn s2_interleaved_push_pop_maintains_count() {
+    let mut root = OverlayRoot::new();
+
+    // Simulate realistic modal usage pattern
+    root.push_modal(None); // Open modal 1
+    assert_eq!(root.len(), 1);
+
+    root.push_modal(None); // Open modal 2
+    assert_eq!(root.len(), 2);
+
+    root.pop_top_modal(); // Close modal 2
+    assert_eq!(root.len(), 1);
+
+    root.push_modal(None); // Open modal 3
+    assert_eq!(root.len(), 2);
+
+    root.push_modal(None); // Open modal 4
+    assert_eq!(root.len(), 3);
+
+    root.pop_top_modal(); // Close modal 4
+    root.pop_top_modal(); // Close modal 3
+    root.pop_top_modal(); // Close modal 1
+    assert_eq!(root.len(), 0);
+    assert!(root.is_empty());
+}
+
+/// S2.INV2: update_top_mounted_node updates the correct entry.
+#[test]
+fn s2_update_top_mounted_node() {
+    let mut root = OverlayRoot::new();
+
+    // Push modals without mounted_node
+    let id1 = root.push_modal(None);
+    let id2 = root.push_modal(None);
+
+    // Update top (id2) mounted_node
+    root.update_top_mounted_node(Some(NodeId(200)));
+
+    // Verify id2 was updated
+    assert_eq!(root.get(id2).unwrap().mounted_node, Some(NodeId(200)));
+
+    // Verify id1 was NOT updated
+    assert!(root.get(id1).unwrap().mounted_node.is_none());
+}
+
+/// S2.INV2: IDs remain stable across operations.
+#[test]
+fn s2_ids_remain_stable() {
+    let mut root = OverlayRoot::new();
+
+    let id1 = root.push_modal(None);
+    let id2 = root.push_modal(None);
+    let id3 = root.push_modal(None);
+
+    // Pop and verify IDs match
+    let popped3 = root.pop_top_modal().unwrap();
+    assert_eq!(popped3.id, id3);
+
+    let popped2 = root.pop_top_modal().unwrap();
+    assert_eq!(popped2.id, id2);
+
+    let popped1 = root.pop_top_modal().unwrap();
+    assert_eq!(popped1.id, id1);
 }
 
 // ============================================================================

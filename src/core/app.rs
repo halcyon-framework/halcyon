@@ -1728,6 +1728,12 @@ impl AppRoot {
 
         // 2. Add to stack
         self.modals.open(modal);
+
+        // 3. S2.INV1: Mirror to OverlayRoot (mounted_node is None until rebuild)
+        self.overlay_root.push_modal(None);
+
+        // S2.INV1: Assert parity after lifecycle operation
+        self.overlay_root.assert_in_sync(self.modals.len());
     }
 
     /// Close the top modal.
@@ -1737,6 +1743,9 @@ impl AppRoot {
     pub fn close_modal(&mut self) -> bool {
         // Stage 12: Use pop_entry to get mounted_node for cleanup
         if let Some(mut entry) = self.modals.pop_entry() {
+            // S2.INV1: Mirror to OverlayRoot
+            self.overlay_root.pop_top_modal();
+
             // Queue mounted widget for removal
             if let Some(node) = entry.mounted_node {
                 self.pending_removals.push(node);
@@ -1748,6 +1757,10 @@ impl AppRoot {
                 modals: &mut self.modals,
             };
             entry.screen.on_leave(&mut cx);
+
+            // S2.INV1: Assert parity after lifecycle operation
+            self.overlay_root.assert_in_sync(self.modals.len());
+
             true
         } else {
             false
@@ -1758,9 +1771,17 @@ impl AppRoot {
     ///
     /// Stage 6: Calls on_leave on each modal in reverse order (top-to-bottom).
     /// Stage 12: Queues all modal mounted widgets for removal.
+    /// S2.INV1.a: OverlayRoot is popped once per drained modal (teardown lockstep).
     pub fn close_all_modals(&mut self) {
+        // S2.INV1.a: Assert parity before teardown loop
+        self.overlay_root.assert_in_sync(self.modals.len());
+
         // Stage 12: Use drain_entries_reverse to get mounted_nodes
+        // S2.INV1.a: Pop OverlayRoot once per entry to maintain lockstep
         for mut entry in self.modals.drain_entries_reverse() {
+            // S2.INV1.a: Pop OverlayRoot in lockstep with ModalStack drain
+            self.overlay_root.pop_top_modal();
+
             // Queue mounted widget for removal
             if let Some(node) = entry.mounted_node {
                 self.pending_removals.push(node);
@@ -1772,7 +1793,20 @@ impl AppRoot {
                 modals: &mut self.modals,
             };
             entry.screen.on_leave(&mut cx);
+
+            // S2.INV1.a: Assert parity after each teardown iteration
+            // Note: modals.len() returns 0 during drain, so we check overlay_root emptiness at end
         }
+
+        // S2.INV1.a: Assert both are empty after teardown
+        debug_assert!(
+            self.overlay_root.is_empty(),
+            "S2.INV1.a violation: OverlayRoot not empty after close_all_modals"
+        );
+        debug_assert!(
+            self.modals.is_empty(),
+            "S2.INV1.a violation: ModalStack not empty after close_all_modals"
+        );
     }
 
     /// RFC-HAL-020 Stage 7: Open the action palette modal.
