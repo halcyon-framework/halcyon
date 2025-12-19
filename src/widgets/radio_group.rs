@@ -44,7 +44,7 @@ impl Default for RadioGroupState {
 // Semantic Events (RFC-HAL-130 Stage 2) — CLOSED
 // ============================================================================
 
-/// Semantic events for RadioGroup (RFC-HAL-130 Stage 2)
+/// Semantic events for RadioGroup (RFC-HAL-130 Stage 2 + Stage 3)
 ///
 /// This is the complete, closed set of events the group processes.
 /// No other event type is legal input (INV-E1).
@@ -60,6 +60,8 @@ pub enum RadioGroupEvent {
     FocusGain(RadioId),
     /// Member loses focus within group
     FocusLoss(RadioId),
+    /// Stage 3: Arm a member (pointer down visual feedback)
+    Press(RadioId),
 }
 
 // ============================================================================
@@ -139,6 +141,14 @@ pub fn reduce_radio_group(
                     state.active = None;
                 }
             }
+            // Never emits (selected unchanged)
+            None
+        }
+
+        RadioGroupEvent::Press(member) => {
+            // Stage 3: Press arms a member (visual feedback on pointer down)
+            // Sets active = Some(member), does not commit selection
+            state.active = Some(member);
             // Never emits (selected unchanged)
             None
         }

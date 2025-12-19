@@ -1,0 +1,438 @@
+// RFC-HAL-130/131 Stage 3: RadioGroup Input Mapping Tests
+// Tests for pointer and keyboard event handling.
+
+use halcyon::core::event::{
+    Event, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerType,
+};
+use halcyon::core::layout::Constraints;
+use halcyon::core::math::RectF;
+use halcyon::core::scene::SceneBuilder;
+use halcyon::core::theme::Theme;
+use halcyon::core::widget::{LayoutContext, PaintContext, Widget};
+use halcyon::core::widget_tree::WidgetTree;
+use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+use halcyon::widgets::radio_group::{RadioGroupEvent, RadioId};
+use halcyon::widgets::radio_group_widget::RadioGroup;
+
+// ============================================================================
+// Test Helpers
+// ============================================================================
+
+fn make_pointer_down(local_y: f32) -> Event {
+    Event::Pointer(PointerEvent {
+        global_pos: (0.0, local_y),
+        local_pos: (0.0, local_y),
+        kind: PointerEventKind::Down,
+        button: Some(PointerButton::Primary),
+        modifiers: Modifiers::default(),
+        pointer_type: PointerType::Mouse,
+    })
+}
+
+fn make_pointer_up(local_y: f32) -> Event {
+    Event::Pointer(PointerEvent {
+        global_pos: (0.0, local_y),
+        local_pos: (0.0, local_y),
+        kind: PointerEventKind::Up,
+        button: Some(PointerButton::Primary),
+        modifiers: Modifiers::default(),
+        pointer_type: PointerType::Mouse,
+    })
+}
+
+fn make_key_down(key_code: KeyCode) -> Event {
+    Event::Key(KeyEvent {
+        key_code,
+        is_down: true,
+        is_repeat: false,
+        modifiers: Modifiers::default(),
+        text: None,
+    })
+}
+
+/// Run layout on a group to initialize member_height for hit testing.
+/// Returns (member_height, rect).
+fn run_layout(group: &mut RadioGroup) -> (f32, RectF) {
+    let mut tree = WidgetTree::new();
+    let theme = Theme::dark();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    let constraints = Constraints {
+        min_width: 0.0,
+        max_width: 100.0,
+        min_height: 0.0,
+        max_height: 200.0,
+    };
+    let mut layout_cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
+    group.layout(&mut layout_cx, constraints, &[]);
+
+    let member_height = theme.geometry.checkbox.size;
+    let rect = RectF::new(0.0, 0.0, 100.0, member_height * 3.0);
+    (member_height, rect)
+}
+
+// ============================================================================
+// Test 1: Pointer click selects correct member
+// ============================================================================
+
+#[test]
+fn pointer_click_selects_correct_member() {
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
+    let (member_height, rect) = run_layout(&mut group);
+
+    // Click on second member (y in range [member_height, 2*member_height))
+    let click_y = member_height + member_height / 2.0;
+
+    group.handle_event(&make_pointer_down(click_y), rect);
+    group.handle_event(&make_pointer_up(click_y), rect);
+
+    assert_eq!(
+        group.selected(),
+        Some(RadioId(2)),
+        "Click should select second member"
+    );
+}
+
+#[test]
+fn pointer_click_first_member() {
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
+    let (member_height, rect) = run_layout(&mut group);
+
+    let click_y = member_height / 2.0;
+
+    group.handle_event(&make_pointer_down(click_y), rect);
+    group.handle_event(&make_pointer_up(click_y), rect);
+
+    assert_eq!(
+        group.selected(),
+        Some(RadioId(1)),
+        "Click should select first member"
+    );
+}
+
+#[test]
+fn pointer_click_third_member() {
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
+    let (member_height, rect) = run_layout(&mut group);
+
+    let click_y = member_height * 2.0 + member_height / 2.0;
+
+    group.handle_event(&make_pointer_down(click_y), rect);
+    group.handle_event(&make_pointer_up(click_y), rect);
+
+    assert_eq!(
+        group.selected(),
+        Some(RadioId(3)),
+        "Click should select third member"
+    );
+}
+
+// ============================================================================
+// Test 2: Pointer cancel clears active, not selection
+// ============================================================================
+
+#[test]
+fn pointer_cancel_clears_active_not_selection() {
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2)]);
+    let (member_height, rect) = run_layout(&mut group);
+
+    // First, select member 1 via click
+    let click_y = member_height / 2.0;
+    group.handle_event(&make_pointer_down(click_y), rect);
+    group.handle_event(&make_pointer_up(click_y), rect);
+    assert_eq!(group.selected(), Some(RadioId(1)));
+
+    // Now press down on member 2 (sets active)
+    let click_y2 = member_height + member_height / 2.0;
+    group.handle_event(&make_pointer_down(click_y2), rect);
+
+    // Active should be set
+    assert_eq!(
+        group.state().active,
+        Some(RadioId(2)),
+        "Active should be set on pointer down"
+    );
+
+    // Selection unchanged
+    assert_eq!(
+        group.selected(),
+        Some(RadioId(1)),
+        "Selection should not change on pointer down"
+    );
+
+    // Cancel via reducer
+    group.on_semantic_event(RadioGroupEvent::Cancel(RadioId(2)));
+
+    // Active cleared
+    assert_eq!(group.state().active, None, "Cancel should clear active");
+
+    // Selection preserved
+    assert_eq!(
+        group.selected(),
+        Some(RadioId(1)),
+        "Cancel should not change selection"
+    );
+}
+
+// ============================================================================
+// Test 3: Arrow navigation changes focus only
+// ============================================================================
+
+#[test]
+fn arrow_navigation_changes_focus_only() {
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
+    let (_, rect) = run_layout(&mut group);
+
+    // Initial: no focus, no selection
+    assert_eq!(group.state().focused, None);
+    assert_eq!(group.selected(), None);
+
+    // Arrow down should set focus
+    group.handle_event(&make_key_down(KeyCode::Down), rect);
+
+    // Focus should be on first member
+    assert_eq!(
+        group.state().focused,
+        Some(RadioId(1)),
+        "Down arrow should set focus"
+    );
+
+    // Selection unchanged
+    assert_eq!(group.selected(), None, "Arrow should not change selection");
+
+    // Arrow down again
+    group.handle_event(&make_key_down(KeyCode::Down), rect);
+    assert_eq!(
+        group.state().focused,
+        Some(RadioId(2)),
+        "Down arrow should move focus"
+    );
+    assert_eq!(group.selected(), None, "Arrow should not change selection");
+}
+
+#[test]
+fn arrow_up_moves_focus() {
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
+    let (_, rect) = run_layout(&mut group);
+
+    // Set initial focus to member 2
+    group.on_semantic_event(RadioGroupEvent::FocusGain(RadioId(2)));
+
+    // Arrow up
+    group.handle_event(&make_key_down(KeyCode::Up), rect);
+
+    assert_eq!(
+        group.state().focused,
+        Some(RadioId(1)),
+        "Up arrow should move focus up"
+    );
+}
+
+// ============================================================================
+// Test 4: Enter/Space activates focused member
+// ============================================================================
+
+#[test]
+fn enter_activates_focused_member() {
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
+    let (_, rect) = run_layout(&mut group);
+
+    // Set focus to member 2
+    group.on_semantic_event(RadioGroupEvent::FocusGain(RadioId(2)));
+
+    // Press Enter
+    group.handle_event(&make_key_down(KeyCode::Enter), rect);
+
+    assert_eq!(
+        group.selected(),
+        Some(RadioId(2)),
+        "Enter should activate focused member"
+    );
+}
+
+#[test]
+fn space_activates_focused_member() {
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
+    let (_, rect) = run_layout(&mut group);
+
+    // Set focus to member 3
+    group.on_semantic_event(RadioGroupEvent::FocusGain(RadioId(3)));
+
+    // Press Space
+    group.handle_event(&make_key_down(KeyCode::Space), rect);
+
+    assert_eq!(
+        group.selected(),
+        Some(RadioId(3)),
+        "Space should activate focused member"
+    );
+}
+
+#[test]
+fn enter_without_focus_does_nothing() {
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
+    let (_, rect) = run_layout(&mut group);
+
+    // No focus set
+    assert_eq!(group.state().focused, None);
+
+    // Press Enter
+    let handled = group.handle_event(&make_key_down(KeyCode::Enter), rect);
+
+    assert!(!handled, "Enter without focus should not be handled");
+    assert_eq!(group.selected(), None, "Selection should remain None");
+}
+
+// ============================================================================
+// Test 5: Disabled group ignores all input
+// ============================================================================
+
+#[test]
+fn disabled_group_ignores_pointer() {
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2)]);
+    let (member_height, rect) = run_layout(&mut group);
+
+    group.set_disabled(true);
+
+    let click_y = member_height / 2.0;
+    let handled = group.handle_event(&make_pointer_down(click_y), rect);
+
+    assert!(!handled, "Disabled group should not handle pointer events");
+    assert_eq!(
+        group.state().active,
+        None,
+        "Active should not be set when disabled"
+    );
+    assert_eq!(
+        group.selected(),
+        None,
+        "Selection should not change when disabled"
+    );
+}
+
+#[test]
+fn disabled_group_ignores_keyboard() {
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2)]);
+    let (_, rect) = run_layout(&mut group);
+
+    group.set_disabled(true);
+
+    let handled = group.handle_event(&make_key_down(KeyCode::Down), rect);
+
+    assert!(!handled, "Disabled group should not handle keyboard events");
+    assert_eq!(
+        group.state().focused,
+        None,
+        "Focus should not change when disabled"
+    );
+}
+
+// ============================================================================
+// Test 6: Focus wraps correctly at ends
+// ============================================================================
+
+#[test]
+fn focus_wraps_at_end_down() {
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
+    let (_, rect) = run_layout(&mut group);
+
+    // Set focus to last member
+    group.on_semantic_event(RadioGroupEvent::FocusGain(RadioId(3)));
+
+    // Arrow down should wrap to first
+    group.handle_event(&make_key_down(KeyCode::Down), rect);
+
+    assert_eq!(
+        group.state().focused,
+        Some(RadioId(1)),
+        "Focus should wrap to first member"
+    );
+}
+
+#[test]
+fn focus_wraps_at_beginning_up() {
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
+    let (_, rect) = run_layout(&mut group);
+
+    // Set focus to first member
+    group.on_semantic_event(RadioGroupEvent::FocusGain(RadioId(1)));
+
+    // Arrow up should wrap to last
+    group.handle_event(&make_key_down(KeyCode::Up), rect);
+
+    assert_eq!(
+        group.state().focused,
+        Some(RadioId(3)),
+        "Focus should wrap to last member"
+    );
+}
+
+// ============================================================================
+// Test 7: Paint unaffected by input
+// ============================================================================
+
+#[test]
+fn paint_unaffected_by_input() {
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
+    let (member_height, rect) = run_layout(&mut group);
+
+    // Perform some input operations
+    let click_y = member_height + member_height / 2.0;
+    group.handle_event(&make_pointer_down(click_y), rect);
+    group.handle_event(&make_pointer_up(click_y), rect);
+
+    // Record state after input
+    let state_after_input = group.state().clone();
+
+    // Paint
+    let tree = WidgetTree::new();
+    let theme = Theme::dark();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut scene = SceneBuilder::new();
+    let mut paint_cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0);
+    group.paint(&mut paint_cx, rect, &[]);
+
+    // State should be unchanged after paint
+    assert_eq!(
+        group.state(),
+        &state_after_input,
+        "Paint should not mutate state"
+    );
+}
+
+// ============================================================================
+// Additional: Hit test boundary conditions
+// ============================================================================
+
+#[test]
+fn hit_test_outside_bounds_ignored() {
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2)]);
+    let (_, rect) = run_layout(&mut group);
+
+    // Click outside bounds (negative y)
+    let handled_neg = group.handle_event(&make_pointer_down(-10.0), rect);
+    assert!(!handled_neg, "Click outside bounds should not be handled");
+
+    // Click outside bounds (beyond rect)
+    let handled_beyond = group.handle_event(&make_pointer_down(rect.height + 10.0), rect);
+    assert!(!handled_beyond, "Click beyond bounds should not be handled");
+}
+
+#[test]
+fn escape_clears_active() {
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2)]);
+    let (member_height, rect) = run_layout(&mut group);
+
+    // Set focus and active via pointer down
+    let click_y = member_height / 2.0;
+    group.handle_event(&make_pointer_down(click_y), rect);
+
+    assert_eq!(group.state().focused, Some(RadioId(1)));
+    assert_eq!(group.state().active, Some(RadioId(1)));
+
+    // Press Escape
+    group.handle_event(&make_key_down(KeyCode::Escape), rect);
+
+    // Active cleared via Cancel
+    assert_eq!(group.state().active, None, "Escape should clear active");
+}

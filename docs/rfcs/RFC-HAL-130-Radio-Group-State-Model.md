@@ -109,6 +109,7 @@ This stage defines **only** the group-owned state model.
 | `Cancel(member: RadioId)`   | Abort transient active state for member        |
 | `FocusGain(member: RadioId)`| Member gains focus within group                |
 | `FocusLoss(member: RadioId)`| Member loses focus within group                |
+| `Press(member: RadioId)`    | Arm a member (visual feedback on pointer down) |
 
 ### Event Semantics
 
@@ -132,11 +133,17 @@ Previous focus holder implicitly loses focus.
 Removes focus from the specified member.
 Clears `active` if the losing member was armed.
 
+**`Press(member)`**
+Arms the member for visual feedback on pointer down.
+Sets `active = Some(member)` without committing selection.
+Selection is committed later via `Activate` on pointer up.
+Maps from pointer down events.
+
 ### Binding Invariants
 
 **INV-E1 — Group Processes Only These Events**
 
-The group processes **only** the five semantic events listed above.
+The group processes **only** the six semantic events listed above.
 No other event type is legal input to the group state reducer.
 
 **INV-E2 — Members Never Mutate Group State Directly**
@@ -289,6 +296,30 @@ Note: If the losing member was armed, `active` is cleared.
 
 ---
 
+### Event: `Press(member)`
+
+**Preconditions:**
+* `disabled = false`
+* `member` is a valid group member
+
+**Transition:**
+
+| Field      | Before              | After               |
+|------------|---------------------|---------------------|
+| `selected` | `S`                 | `S`                 |
+| `disabled` | `false`             | `false`             |
+| `focused`  | `F`                 | `F`                 |
+| `active`   | `A`                 | `Some(member)`      |
+
+**When `disabled = true`:** No effect. State unchanged.
+**When `member` invalid:** No effect. State unchanged.
+
+Note: `Press` arms the member for visual feedback without committing selection.
+Selection is committed via subsequent `Activate` event.
+`active` is transient state, cleared by `Cancel`, `Activate`, or `FocusLoss`.
+
+---
+
 ### Disabled Transition Summary
 
 | Event                 | Behavior When `disabled = true` |
@@ -298,6 +329,7 @@ Note: If the losing member was armed, `active` is cleared.
 | `Cancel(member)`      | No effect                       |
 | `FocusGain(member)`   | No effect (request rejected)    |
 | `FocusLoss(member)`   | No effect (already unfocused)   |
+| `Press(member)`       | No effect                       |
 
 ---
 
@@ -370,6 +402,7 @@ This is the **sole external output** of the RadioGroup.
 | `Cancel(member)` applied                            | No emission                           |
 | `FocusGain(member)` applied                         | No emission                           |
 | `FocusLoss(member)` applied                         | No emission                           |
+| `Press(member)` applied                             | No emission                           |
 | Any event when `disabled = true`                    | No emission                           |
 
 ### Emission Timing
@@ -410,7 +443,7 @@ The following are **permanently and explicitly illegal** for RadioGroup. This li
 | Time-Based Selection                               | Duration has no effect on selection                 |
 | Raw Input Inspection (pointer, keys, timing)       | Group sees only semantic events (Stage 2)           |
 | Device Inspection (mouse, touch, pen)              | Group is device-agnostic                            |
-| Extra Semantic Events Beyond Stage 2               | Event surface is closed: Select, Activate, Cancel, FocusGain, FocusLoss |
+| Extra Semantic Events Beyond Stage 2               | Event surface is closed: Select, Activate, Cancel, FocusGain, FocusLoss, Press |
 | Output Other Than `SelectionChanged(Option<RadioId>)` | Emission surface is closed                       |
 
 ### Scope Boundary

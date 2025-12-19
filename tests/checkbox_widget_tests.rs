@@ -7,7 +7,7 @@ use halcyon::core::scene::SceneBuilder;
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::{LayoutContext, PaintContext, Widget};
 use halcyon::core::widget_tree::WidgetTree;
-use halcyon::platform::GlyphonTextEngine;
+use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::widgets::checkbox::{Checkbox, CheckboxEvent, CheckboxState};
 
 // ============================================================================
@@ -49,7 +49,7 @@ fn widget_construction_checked() {
 fn layout_height_equals_theme_checkbox_size() {
     let mut checkbox = Checkbox::new();
     let mut tree = WidgetTree::new();
-    let mut text_engine = GlyphonTextEngine::new();
+    let mut text_engine = FontManagerTextEngine::new();
     let theme = Theme::dark();
 
     let expected_height = theme.geometry.checkbox.size;
@@ -79,7 +79,7 @@ fn layout_height_equals_theme_checkbox_size() {
 fn layout_height_respects_constraints() {
     let mut checkbox = Checkbox::new();
     let mut tree = WidgetTree::new();
-    let mut text_engine = GlyphonTextEngine::new();
+    let mut text_engine = FontManagerTextEngine::new();
     let theme = Theme::dark();
 
     // Constrain height to less than checkbox size
@@ -190,7 +190,7 @@ fn paint_does_not_mutate_state() {
     let tree = WidgetTree::new();
     let mut scene = SceneBuilder::new();
     let theme = Theme::dark();
-    let mut text_engine = GlyphonTextEngine::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     let mut cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0);
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
@@ -212,7 +212,7 @@ fn paint_does_not_mutate_state_with_focus() {
     let tree = WidgetTree::new();
     let mut scene = SceneBuilder::new();
     let theme = Theme::dark();
-    let mut text_engine = GlyphonTextEngine::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     let mut cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0);
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);

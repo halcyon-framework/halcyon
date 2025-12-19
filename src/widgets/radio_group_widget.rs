@@ -1,6 +1,7 @@
-// RFC-HAL-130/131 Stage 2: RadioGroup Widget Shell + Member Wiring
+// RFC-HAL-130/131 Stage 2 + Stage 3 + Stage 4: RadioGroup Widget Shell + Member Wiring + Input Mapping + Action Emission
 // Owns RadioGroupState, wires RadioButton members to the reducer.
 
+use crate::core::event::{Event, KeyCode, KeyEvent, PointerEvent, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
@@ -8,6 +9,10 @@ use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::radio_button::RadioButton;
 use crate::widgets::radio_group::{RadioGroupEvent, RadioGroupState, RadioId, reduce_radio_group};
+
+/// Group identifier for action emission.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct RadioGroupId(pub u32);
 
 // ============================================================================
 // RadioGroup Widget (RFC-HAL-130/131 Stage 2)
@@ -18,23 +23,64 @@ use crate::widgets::radio_group::{RadioGroupEvent, RadioGroupState, RadioId, red
 /// Owns the RadioGroupState and a list of member IDs.
 /// RadioButtons are pure projections — they never own state.
 /// All semantic events are dispatched to `reduce_radio_group`.
+///
+/// Stage 4: Emits action via callback on selection delta only.
 pub struct RadioGroup {
     internal_id: WidgetInternalId,
+    group_id: RadioGroupId,
     state: RadioGroupState,
     members: Vec<RadioId>,
     buttons: Vec<RadioButton>,
+    /// Cached member height from layout (for hit testing)
+    member_height: f32,
+    /// Stage 4: Callback invoked when selection changes.
+    /// Called only when reducer returns Some(new_selected).
+    on_selection_changed: Option<Box<dyn FnMut(RadioGroupId, Option<RadioId>)>>,
 }
 
 impl RadioGroup {
     /// Create a new RadioGroup with the given member IDs.
     pub fn new(members: &[RadioId]) -> Self {
+        Self::with_id(RadioGroupId(0), members)
+    }
+
+    /// Create a new RadioGroup with explicit group ID.
+    pub fn with_id(group_id: RadioGroupId, members: &[RadioId]) -> Self {
         let buttons = members.iter().map(|&id| RadioButton::new(id)).collect();
         Self {
             internal_id: WidgetInternalId::new(),
+            group_id,
             state: RadioGroupState::default(),
             members: members.to_vec(),
             buttons,
+            member_height: 0.0,
+            on_selection_changed: None,
         }
+    }
+
+    /// Get the group ID.
+    pub fn group_id(&self) -> RadioGroupId {
+        self.group_id
+    }
+
+    /// Stage 4: Set the selection changed callback.
+    ///
+    /// Called only when selection actually changes (reducer returns Some).
+    /// Payload: (group_id, new_selected).
+    pub fn on_selection_changed<F>(mut self, callback: F) -> Self
+    where
+        F: FnMut(RadioGroupId, Option<RadioId>) + 'static,
+    {
+        self.on_selection_changed = Some(Box::new(callback));
+        self
+    }
+
+    /// Stage 4: Set callback via mutable reference (for testing).
+    pub fn set_on_selection_changed<F>(&mut self, callback: F)
+    where
+        F: FnMut(RadioGroupId, Option<RadioId>) + 'static,
+    {
+        self.on_selection_changed = Some(Box::new(callback));
     }
 
     /// Get immutable reference to the group state.
@@ -51,8 +97,19 @@ impl RadioGroup {
     ///
     /// Returns `Some(new_selected)` only when `selected` actually changes.
     /// Returns `None` otherwise.
+    ///
+    /// Stage 4: Invokes `on_selection_changed` callback when selection changes.
     pub fn on_semantic_event(&mut self, event: RadioGroupEvent) -> Option<Option<RadioId>> {
-        reduce_radio_group(&mut self.state, event)
+        let result = reduce_radio_group(&mut self.state, event);
+
+        // Stage 4: Emit action only when selection actually changed
+        if let Some(new_selected) = result {
+            if let Some(callback) = &mut self.on_selection_changed {
+                callback(self.group_id, new_selected);
+            }
+        }
+
+        result
     }
 
     /// Set the disabled state for the entire group.
@@ -74,11 +131,142 @@ impl RadioGroup {
     pub fn set_selected(&mut self, selected: Option<RadioId>) {
         self.state.selected = selected;
     }
+
+    // ========================================================================
+    // Stage 3: Input Mapping
+    // ========================================================================
+
+    /// Handle an input event and translate to semantic events.
+    ///
+    /// Returns true if the event was handled.
+    pub fn handle_event(&mut self, event: &Event, rect: RectF) -> bool {
+        if self.state.disabled {
+            return false;
+        }
+
+        match event {
+            Event::Pointer(ptr) => self.handle_pointer(ptr, rect),
+            Event::Key(key) => self.handle_keyboard(key),
+            _ => false,
+        }
+    }
+
+    /// Hit test pointer Y position to member index.
+    fn hit_test_member(&self, y: f32, rect: RectF) -> Option<RadioId> {
+        if self.member_height <= 0.0 || y < rect.y || y >= rect.y + rect.height {
+            return None;
+        }
+        let index = ((y - rect.y) / self.member_height) as usize;
+        self.members.get(index).copied()
+    }
+
+    /// Handle pointer events.
+    fn handle_pointer(&mut self, event: &PointerEvent, rect: RectF) -> bool {
+        let id = match self.hit_test_member(event.local_pos.1, rect) {
+            Some(id) => id,
+            None => return false,
+        };
+
+        match event.kind {
+            PointerEventKind::Down => {
+                self.on_semantic_event(RadioGroupEvent::FocusGain(id));
+                self.on_semantic_event(RadioGroupEvent::Press(id));
+                true
+            }
+            PointerEventKind::Up => {
+                // Only activate if this was the active member
+                if self.state.active == Some(id) {
+                    self.on_semantic_event(RadioGroupEvent::Activate(id));
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Handle keyboard events.
+    fn handle_keyboard(&mut self, event: &KeyEvent) -> bool {
+        if !event.is_down {
+            return false;
+        }
+
+        match event.key_code {
+            KeyCode::Up => {
+                if let Some(next) = self.prev_member() {
+                    self.on_semantic_event(RadioGroupEvent::FocusGain(next));
+                    true
+                } else {
+                    false
+                }
+            }
+            KeyCode::Down => {
+                if let Some(next) = self.next_member() {
+                    self.on_semantic_event(RadioGroupEvent::FocusGain(next));
+                    true
+                } else {
+                    false
+                }
+            }
+            KeyCode::Space | KeyCode::Enter => {
+                if let Some(focused) = self.state.focused {
+                    self.on_semantic_event(RadioGroupEvent::Activate(focused));
+                    true
+                } else {
+                    false
+                }
+            }
+            KeyCode::Escape => {
+                if let Some(focused) = self.state.focused {
+                    self.on_semantic_event(RadioGroupEvent::Cancel(focused));
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Get the previous member in the list (with wrap).
+    fn prev_member(&self) -> Option<RadioId> {
+        if self.members.is_empty() {
+            return None;
+        }
+        let current_index = self
+            .state
+            .focused
+            .and_then(|f| self.members.iter().position(|&m| m == f))
+            .unwrap_or(0);
+
+        // Wrap to end if at beginning
+        let prev_index = if current_index == 0 {
+            self.members.len() - 1
+        } else {
+            current_index - 1
+        };
+        Some(self.members[prev_index])
+    }
+
+    /// Get the next member in the list (with wrap).
+    fn next_member(&self) -> Option<RadioId> {
+        if self.members.is_empty() {
+            return None;
+        }
+        let current_index = self
+            .state
+            .focused
+            .and_then(|f| self.members.iter().position(|&m| m == f))
+            .unwrap_or(self.members.len() - 1);
+
+        // Wrap to beginning if at end
+        let next_index = (current_index + 1) % self.members.len();
+        Some(self.members[next_index])
+    }
 }
 
 impl Default for RadioGroup {
     fn default() -> Self {
-        Self::new(&[])
+        Self::with_id(RadioGroupId(0), &[])
     }
 }
 
@@ -97,6 +285,8 @@ impl Widget for RadioGroup {
     ) -> LayoutResult {
         // Vertical stack: height = sum of member heights
         let member_height = cx.theme.geometry.checkbox.size;
+        // Cache for hit testing in handle_event
+        self.member_height = member_height;
         let total_height = member_height * (self.members.len() as f32);
         let height = total_height.clamp(constraints.min_height, constraints.max_height);
         let width = constraints.max_width;
