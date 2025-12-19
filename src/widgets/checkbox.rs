@@ -1,6 +1,7 @@
 // RFC-HAL-111 Checkbox Widget
-// Core reducer + widget shell. No input mapping.
+// Core reducer + widget shell + input mapping + action emission.
 
+use crate::core::event::{Event, KeyCode, KeyEvent, PointerEvent, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
@@ -83,10 +84,13 @@ impl Default for CheckboxState {
 }
 
 /// Checkbox widget wrapping the pure reducer.
-/// No pointer/keyboard mapping — semantic events only.
+/// Includes input mapping (pointer/keyboard) and action emission.
 pub struct Checkbox {
     id: WidgetInternalId,
     state: CheckboxState,
+    /// Callback invoked when checked state changes.
+    /// Called only when reducer returns Some(new_checked).
+    on_toggle_changed: Option<Box<dyn FnMut(bool)>>,
 }
 
 impl Checkbox {
@@ -95,6 +99,7 @@ impl Checkbox {
         Self {
             id: WidgetInternalId::new(),
             state: CheckboxState::default(),
+            on_toggle_changed: None,
         }
     }
 
@@ -106,6 +111,7 @@ impl Checkbox {
                 checked,
                 ..Default::default()
             },
+            on_toggle_changed: None,
         }
     }
 
@@ -129,16 +135,123 @@ impl Checkbox {
         self.state.focused
     }
 
+    /// Set the toggle changed callback (builder pattern).
+    pub fn on_toggle_changed<F>(mut self, callback: F) -> Self
+    where
+        F: FnMut(bool) + 'static,
+    {
+        self.on_toggle_changed = Some(Box::new(callback));
+        self
+    }
+
+    /// Set callback via mutable reference (for testing).
+    pub fn set_on_toggle_changed<F>(&mut self, callback: F)
+    where
+        F: FnMut(bool) + 'static,
+    {
+        self.on_toggle_changed = Some(Box::new(callback));
+    }
+
     /// Process a semantic event through the reducer.
+    ///
     /// Returns `Some(new_checked)` only when `Activate` toggles `checked`.
-    /// Caller is responsible for dispatching `ToggleChanged`.
+    /// Invokes `on_toggle_changed` callback when checked changes.
     pub fn on_semantic_event(&mut self, event: CheckboxEvent) -> Option<bool> {
-        reduce_checkbox(&mut self.state, event)
+        let result = reduce_checkbox(&mut self.state, event);
+
+        // Emit action only when checked actually changed
+        if let Some(new_checked) = result {
+            if let Some(callback) = &mut self.on_toggle_changed {
+                callback(new_checked);
+            }
+        }
+
+        result
     }
 
     /// Get immutable reference to state (for testing).
     pub fn state(&self) -> &CheckboxState {
         &self.state
+    }
+
+    // ========================================================================
+    // Input Mapping
+    // ========================================================================
+
+    /// Handle an input event and translate to semantic events.
+    ///
+    /// Returns true if the event was handled.
+    pub fn handle_event(&mut self, event: &Event, rect: RectF) -> bool {
+        if self.state.disabled {
+            return false;
+        }
+
+        match event {
+            Event::Pointer(ptr) => self.handle_pointer(ptr, rect),
+            Event::Key(key) => self.handle_keyboard(key),
+            _ => false,
+        }
+    }
+
+    /// Handle pointer events.
+    fn handle_pointer(&mut self, event: &PointerEvent, rect: RectF) -> bool {
+        // Hit test: check if pointer is within bounds
+        let x = event.local_pos.0;
+        let y = event.local_pos.1;
+        let in_bounds =
+            x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
+
+        match event.kind {
+            PointerEventKind::Down => {
+                if in_bounds {
+                    self.on_semantic_event(CheckboxEvent::FocusGain);
+                    self.state.active = true; // Set active for visual feedback
+                    true
+                } else {
+                    false
+                }
+            }
+            PointerEventKind::Up => {
+                if self.state.active && in_bounds {
+                    self.on_semantic_event(CheckboxEvent::Activate);
+                    true
+                } else if self.state.active {
+                    // Pointer up outside bounds = cancel
+                    self.on_semantic_event(CheckboxEvent::Cancel);
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Handle keyboard events.
+    fn handle_keyboard(&mut self, event: &KeyEvent) -> bool {
+        if !event.is_down {
+            return false;
+        }
+
+        match event.key_code {
+            KeyCode::Space | KeyCode::Enter => {
+                if self.state.focused {
+                    self.on_semantic_event(CheckboxEvent::Activate);
+                    true
+                } else {
+                    false
+                }
+            }
+            KeyCode::Escape => {
+                if self.state.active {
+                    self.on_semantic_event(CheckboxEvent::Cancel);
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
     }
 }
 

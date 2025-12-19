@@ -1,14 +1,20 @@
 // RFC-HAL-111 Checkbox Widget Tests
-// Tests for the widget shell (not the reducer — see checkbox_reducer_tests.rs).
+// Tests for the widget shell + input mapping + action emission.
 
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{RectF, Size};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use halcyon::core::event::{
+    Event, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerType,
+};
+use halcyon::core::layout::Constraints;
+use halcyon::core::math::RectF;
 use halcyon::core::scene::SceneBuilder;
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::{LayoutContext, PaintContext, Widget};
 use halcyon::core::widget_tree::WidgetTree;
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::widgets::checkbox::{Checkbox, CheckboxEvent, CheckboxState};
+use halcyon::widgets::checkbox::{Checkbox, CheckboxEvent};
 
 // ============================================================================
 // Test 1: Widget construction defaults
@@ -247,4 +253,401 @@ fn emission_path_only_on_toggle() {
     // Only Activate emits
     let r4 = checkbox.on_semantic_event(CheckboxEvent::Activate);
     assert!(r4.is_some(), "Activate should emit");
+}
+
+// ============================================================================
+// Input Mapping Test Helpers
+// ============================================================================
+
+fn make_pointer_down(x: f32, y: f32) -> Event {
+    Event::Pointer(PointerEvent {
+        global_pos: (x, y),
+        local_pos: (x, y),
+        kind: PointerEventKind::Down,
+        button: Some(PointerButton::Primary),
+        modifiers: Modifiers::default(),
+        pointer_type: PointerType::Mouse,
+    })
+}
+
+fn make_pointer_up(x: f32, y: f32) -> Event {
+    Event::Pointer(PointerEvent {
+        global_pos: (x, y),
+        local_pos: (x, y),
+        kind: PointerEventKind::Up,
+        button: Some(PointerButton::Primary),
+        modifiers: Modifiers::default(),
+        pointer_type: PointerType::Mouse,
+    })
+}
+
+fn make_key_down(key_code: KeyCode) -> Event {
+    Event::Key(KeyEvent {
+        key_code,
+        is_down: true,
+        is_repeat: false,
+        modifiers: Modifiers::default(),
+        text: None,
+    })
+}
+
+/// Captures emissions for testing.
+struct EmissionCapture {
+    emissions: Rc<RefCell<Vec<bool>>>,
+}
+
+impl EmissionCapture {
+    fn new() -> Self {
+        Self {
+            emissions: Rc::new(RefCell::new(Vec::new())),
+        }
+    }
+
+    fn callback(&self) -> impl FnMut(bool) + 'static {
+        let emissions = self.emissions.clone();
+        move |checked| {
+            emissions.borrow_mut().push(checked);
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.emissions.borrow().len()
+    }
+
+    fn last(&self) -> Option<bool> {
+        self.emissions.borrow().last().copied()
+    }
+}
+
+// ============================================================================
+// Test: Pointer click toggles checked
+// ============================================================================
+
+#[test]
+fn pointer_click_toggles_checked() {
+    let mut checkbox = Checkbox::new();
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+
+    assert!(!checkbox.is_checked());
+
+    // Click inside bounds
+    checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
+    checkbox.handle_event(&make_pointer_up(10.0, 10.0), rect);
+
+    assert!(checkbox.is_checked(), "Pointer click should toggle checked");
+}
+
+#[test]
+fn pointer_click_toggles_twice() {
+    let mut checkbox = Checkbox::new();
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+
+    // First click: unchecked -> checked
+    checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
+    checkbox.handle_event(&make_pointer_up(10.0, 10.0), rect);
+    assert!(checkbox.is_checked());
+
+    // Second click: checked -> unchecked
+    checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
+    checkbox.handle_event(&make_pointer_up(10.0, 10.0), rect);
+    assert!(!checkbox.is_checked(), "Second click should toggle back");
+}
+
+#[test]
+fn pointer_click_outside_bounds_ignored() {
+    let mut checkbox = Checkbox::new();
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+
+    // Click outside bounds
+    let handled = checkbox.handle_event(&make_pointer_down(200.0, 200.0), rect);
+
+    assert!(!handled, "Click outside bounds should not be handled");
+    assert!(!checkbox.is_checked(), "Checked should not change");
+}
+
+// ============================================================================
+// Test: Space/Enter toggles checked
+// ============================================================================
+
+#[test]
+fn space_toggles_checked_when_focused() {
+    let mut checkbox = Checkbox::new();
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+
+    // Set focus first
+    checkbox.on_semantic_event(CheckboxEvent::FocusGain);
+    assert!(checkbox.is_focused());
+
+    // Press Space
+    checkbox.handle_event(&make_key_down(KeyCode::Space), rect);
+
+    assert!(
+        checkbox.is_checked(),
+        "Space should toggle checked when focused"
+    );
+}
+
+#[test]
+fn enter_toggles_checked_when_focused() {
+    let mut checkbox = Checkbox::new();
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+
+    // Set focus first
+    checkbox.on_semantic_event(CheckboxEvent::FocusGain);
+
+    // Press Enter
+    checkbox.handle_event(&make_key_down(KeyCode::Enter), rect);
+
+    assert!(
+        checkbox.is_checked(),
+        "Enter should toggle checked when focused"
+    );
+}
+
+#[test]
+fn space_without_focus_does_nothing() {
+    let mut checkbox = Checkbox::new();
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+
+    // No focus
+    assert!(!checkbox.is_focused());
+
+    let handled = checkbox.handle_event(&make_key_down(KeyCode::Space), rect);
+
+    assert!(!handled, "Space without focus should not be handled");
+    assert!(!checkbox.is_checked(), "Checked should not change");
+}
+
+// ============================================================================
+// Test: Escape clears active, not checked
+// ============================================================================
+
+#[test]
+fn escape_clears_active_not_checked() {
+    let mut checkbox = Checkbox::new();
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+
+    // First, check the checkbox
+    checkbox.on_semantic_event(CheckboxEvent::FocusGain);
+    checkbox.on_semantic_event(CheckboxEvent::Activate);
+    assert!(checkbox.is_checked());
+
+    // Now press down (sets active)
+    checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
+    assert!(
+        checkbox.state().active,
+        "Active should be set on pointer down"
+    );
+
+    // Press Escape
+    checkbox.handle_event(&make_key_down(KeyCode::Escape), rect);
+
+    assert!(!checkbox.state().active, "Escape should clear active");
+    assert!(checkbox.is_checked(), "Escape should NOT change checked");
+}
+
+// ============================================================================
+// Test: Disabled checkbox ignores all input
+// ============================================================================
+
+#[test]
+fn disabled_checkbox_ignores_pointer() {
+    let mut checkbox = Checkbox::new();
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+
+    checkbox.set_disabled(true);
+
+    let handled = checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
+
+    assert!(
+        !handled,
+        "Disabled checkbox should not handle pointer events"
+    );
+    assert!(
+        !checkbox.is_checked(),
+        "Checked should not change when disabled"
+    );
+}
+
+#[test]
+fn disabled_checkbox_ignores_keyboard() {
+    let mut checkbox = Checkbox::new();
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+
+    checkbox.set_disabled(true);
+
+    let handled = checkbox.handle_event(&make_key_down(KeyCode::Space), rect);
+
+    assert!(
+        !handled,
+        "Disabled checkbox should not handle keyboard events"
+    );
+}
+
+// ============================================================================
+// Test: Emission happens only on toggle (callback)
+// ============================================================================
+
+#[test]
+fn callback_emits_on_toggle() {
+    let capture = EmissionCapture::new();
+    let mut checkbox = Checkbox::new();
+    checkbox.set_on_toggle_changed(capture.callback());
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+
+    assert_eq!(capture.count(), 0);
+
+    // Click to toggle
+    checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
+    checkbox.handle_event(&make_pointer_up(10.0, 10.0), rect);
+
+    assert_eq!(capture.count(), 1, "Should emit once on toggle");
+    assert_eq!(capture.last(), Some(true), "Should emit true (checked)");
+}
+
+#[test]
+fn callback_emits_correct_value_on_each_toggle() {
+    let capture = EmissionCapture::new();
+    let mut checkbox = Checkbox::new();
+    checkbox.set_on_toggle_changed(capture.callback());
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+
+    // First toggle: false -> true
+    checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
+    checkbox.handle_event(&make_pointer_up(10.0, 10.0), rect);
+    assert_eq!(capture.last(), Some(true));
+
+    // Second toggle: true -> false
+    checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
+    checkbox.handle_event(&make_pointer_up(10.0, 10.0), rect);
+    assert_eq!(capture.last(), Some(false));
+
+    assert_eq!(capture.count(), 2, "Should emit twice for two toggles");
+}
+
+#[test]
+fn callback_not_called_on_focus() {
+    let capture = EmissionCapture::new();
+    let mut checkbox = Checkbox::new();
+    checkbox.set_on_toggle_changed(capture.callback());
+
+    checkbox.on_semantic_event(CheckboxEvent::FocusGain);
+    checkbox.on_semantic_event(CheckboxEvent::FocusLoss);
+
+    assert_eq!(capture.count(), 0, "Focus events should not emit");
+}
+
+#[test]
+fn callback_not_called_on_cancel() {
+    let capture = EmissionCapture::new();
+    let mut checkbox = Checkbox::new();
+    checkbox.set_on_toggle_changed(capture.callback());
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+
+    // Press down (sets active)
+    checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
+    // Release outside (triggers cancel)
+    checkbox.handle_event(&make_pointer_up(200.0, 200.0), rect);
+
+    assert_eq!(capture.count(), 0, "Cancel should not emit");
+}
+
+#[test]
+fn callback_not_called_when_disabled() {
+    let capture = EmissionCapture::new();
+    let mut checkbox = Checkbox::new();
+    checkbox.set_on_toggle_changed(capture.callback());
+    checkbox.set_disabled(true);
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+
+    checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
+    checkbox.handle_event(&make_pointer_up(10.0, 10.0), rect);
+
+    assert_eq!(capture.count(), 0, "Disabled should not emit");
+}
+
+// ============================================================================
+// Test: Focus change never toggles
+// ============================================================================
+
+#[test]
+fn focus_change_never_toggles() {
+    let mut checkbox = Checkbox::new();
+
+    checkbox.on_semantic_event(CheckboxEvent::FocusGain);
+    assert!(!checkbox.is_checked(), "FocusGain should not toggle");
+
+    checkbox.on_semantic_event(CheckboxEvent::FocusLoss);
+    assert!(!checkbox.is_checked(), "FocusLoss should not toggle");
+}
+
+#[test]
+fn focus_change_with_checked_preserves_checked() {
+    let mut checkbox = Checkbox::checked(true);
+
+    checkbox.on_semantic_event(CheckboxEvent::FocusGain);
+    assert!(checkbox.is_checked(), "FocusGain should preserve checked");
+
+    checkbox.on_semantic_event(CheckboxEvent::FocusLoss);
+    assert!(checkbox.is_checked(), "FocusLoss should preserve checked");
+}
+
+// ============================================================================
+// Test: No double-emit on same interaction
+// ============================================================================
+
+#[test]
+fn no_double_emit_on_single_click() {
+    let capture = EmissionCapture::new();
+    let mut checkbox = Checkbox::new();
+    checkbox.set_on_toggle_changed(capture.callback());
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+
+    checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
+    checkbox.handle_event(&make_pointer_up(10.0, 10.0), rect);
+
+    assert_eq!(capture.count(), 1, "Single click should emit exactly once");
+}
+
+#[test]
+fn no_emit_on_repeated_pointer_down() {
+    let capture = EmissionCapture::new();
+    let mut checkbox = Checkbox::new();
+    checkbox.set_on_toggle_changed(capture.callback());
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+
+    // Multiple pointer downs without ups
+    checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
+    checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
+    checkbox.handle_event(&make_pointer_down(10.0, 10.0), rect);
+
+    assert_eq!(capture.count(), 0, "Pointer down alone should not emit");
+}
+
+// ============================================================================
+// Test: Paint does not emit
+// ============================================================================
+
+#[test]
+fn paint_does_not_emit() {
+    let capture = EmissionCapture::new();
+    let mut checkbox = Checkbox::new();
+    checkbox.set_on_toggle_changed(capture.callback());
+
+    // Toggle once
+    checkbox.on_semantic_event(CheckboxEvent::FocusGain);
+    checkbox.on_semantic_event(CheckboxEvent::Activate);
+    let count_before_paint = capture.count();
+
+    // Paint
+    let tree = WidgetTree::new();
+    let mut scene = SceneBuilder::new();
+    let theme = Theme::dark();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    let mut cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0);
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+    checkbox.paint(&mut cx, rect, &[]);
+
+    assert_eq!(capture.count(), count_before_paint, "Paint should not emit");
 }
