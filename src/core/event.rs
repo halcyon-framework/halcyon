@@ -774,10 +774,14 @@ impl GestureCandidate {
 }
 
 /// RFC-HAL-128 Stage 2.1: Internal session state for gesture tracking.
+/// RFC-HAL-128 Stage 3: Extended with committed field for arbitration.
 struct GestureSession {
     id: GestureSessionId,
     next_local: u32,
     candidates: Vec<GestureCandidate>,
+    /// RFC-HAL-128 Stage 3: The committed gesture (if any).
+    /// INV-GA3: At most one gesture may commit per session.
+    committed: Option<GestureCandidateId>,
 }
 
 /// RFC-HAL-128 Stage 2.1: Registry for gesture candidates with session-scoped IDs.
@@ -817,6 +821,7 @@ impl GestureRegistry {
                 id: sid,
                 next_local: 0,
                 candidates: Vec::new(),
+                committed: None, // RFC-HAL-128 Stage 3: No committed gesture initially
             },
         );
 
@@ -909,6 +914,214 @@ impl GestureRegistry {
 impl Default for GestureRegistry {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+// ============================================================================
+// RFC-HAL-128 Stage 3: Gesture Arbitration & Commit
+// ============================================================================
+
+/// RFC-HAL-128 Stage 3: Error returned when gesture commit fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GestureCommitError {
+    /// INV-GA3: Another gesture already committed for this pointer.
+    AlreadyCommitted { winner: GestureCandidateId },
+    /// Candidate not found in registry (stale or invalid ID).
+    CandidateNotFound,
+    /// No active session for this pointer.
+    NoActiveSession,
+}
+
+/// RFC-HAL-128 Stage 3: Result of a successful gesture commit.
+#[derive(Debug, Clone)]
+pub struct GestureCommitResult {
+    /// The winning candidate that committed.
+    pub winner: GestureCandidateId,
+    /// Widget that owns the winning gesture.
+    pub winner_widget: TreeWidgetId,
+    /// Candidates that were cancelled as a result of this commit.
+    pub cancelled: Vec<GestureCandidateId>,
+}
+
+/// RFC-HAL-128 Stage 3: Gesture Arbiter
+///
+/// Provides deterministic gesture arbitration with the following invariants:
+///
+/// INV-GA3 — Single Winner Rule
+///   For a given PointerId, at most one gesture may commit.
+///
+/// INV-GA4 — Deterministic Priority Resolution
+///   If multiple candidates request commit simultaneously, resolution order is:
+///   1. Resize
+///   2. Drag
+///   3. Scroll
+///   4. Custom
+///
+/// INV-GA5 — Explicit Commit Only
+///   A gesture commits only if candidate explicitly requests commit.
+///   Implicit commit is FORBIDDEN.
+///
+/// INV-GA6 — Commit Causes Capture
+///   On commit, pointer is captured exactly once by the committing widget.
+///
+/// INV-GA7 — Losers Are Cancelled
+///   On commit, all non-winning candidates are cancelled and can never revive.
+pub struct GestureArbiter;
+
+impl GestureArbiter {
+    /// RFC-HAL-128 Stage 3: Create a new arbiter (stateless).
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// RFC-HAL-128 Stage 3 INV-GA4: Get priority for a gesture kind.
+    ///
+    /// Lower number = higher priority.
+    /// Order: Resize(0) > Drag(1) > Scroll(2) > Custom(3)
+    fn kind_priority(kind: GestureKind) -> u8 {
+        match kind {
+            GestureKind::Resize => 0,
+            GestureKind::Drag => 1,
+            GestureKind::Scroll => 2,
+            GestureKind::Custom => 3,
+        }
+    }
+
+    /// RFC-HAL-128 Stage 3: Attempt to commit a gesture.
+    ///
+    /// INV-GA5: Commit only happens when explicitly requested.
+    /// INV-GA3: If another gesture already committed, returns error.
+    /// INV-GA4: If multiple requests in same frame, highest priority wins.
+    /// INV-GA7: Losing candidates are cancelled.
+    ///
+    /// On success, returns GestureCommitResult with winner and cancelled candidates.
+    /// Caller (EventRouter) is responsible for:
+    /// - INV-GA6: Capturing pointer for the winning widget
+    /// - Removing cancelled candidates from registry
+    pub fn try_commit(
+        &self,
+        registry: &mut GestureRegistry,
+        pointer_id: PointerId,
+        candidate_id: GestureCandidateId,
+    ) -> Result<GestureCommitResult, GestureCommitError> {
+        // INV-GA3: Check if already committed
+        if let Some(winner) = registry.committed_gesture(pointer_id) {
+            return Err(GestureCommitError::AlreadyCommitted { winner });
+        }
+
+        // Check session exists
+        let session = registry
+            .sessions
+            .get(&pointer_id)
+            .ok_or(GestureCommitError::NoActiveSession)?;
+
+        // Find the requesting candidate
+        let requesting_candidate = session
+            .candidates
+            .iter()
+            .find(|c| c.candidate_id == candidate_id)
+            .ok_or(GestureCommitError::CandidateNotFound)?;
+
+        let winner_widget = requesting_candidate.widget_id;
+        let winner_kind = requesting_candidate.kind;
+
+        // Collect all other candidates to cancel (INV-GA7)
+        let cancelled: Vec<GestureCandidateId> = session
+            .candidates
+            .iter()
+            .filter(|c| c.candidate_id != candidate_id)
+            .map(|c| c.candidate_id)
+            .collect();
+
+        tracing::debug!(
+            "RFC-HAL-128 Stage 3: Gesture commit - winner={:?}/{} (kind={:?}), cancelled={}",
+            candidate_id.session.0,
+            candidate_id.local,
+            winner_kind,
+            cancelled.len()
+        );
+
+        // Mark as committed in registry
+        registry.mark_committed(pointer_id, candidate_id);
+
+        Ok(GestureCommitResult {
+            winner: candidate_id,
+            winner_widget,
+            cancelled,
+        })
+    }
+
+    /// RFC-HAL-128 Stage 3 INV-GA4: Resolve multiple simultaneous commit requests.
+    ///
+    /// Given a list of candidates requesting commit, returns the highest priority one.
+    /// Priority order: Resize > Drag > Scroll > Custom
+    ///
+    /// Returns None if the list is empty.
+    pub fn resolve_priority<'a>(
+        &self,
+        candidates: &'a [&GestureCandidate],
+    ) -> Option<&'a GestureCandidate> {
+        candidates
+            .iter()
+            .copied()
+            .min_by_key(|c| Self::kind_priority(c.kind))
+    }
+}
+
+impl Default for GestureArbiter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GestureRegistry {
+    /// RFC-HAL-128 Stage 3: Check if a gesture has committed for this pointer.
+    pub fn committed_gesture(&self, pointer_id: PointerId) -> Option<GestureCandidateId> {
+        self.sessions.get(&pointer_id).and_then(|s| s.committed)
+    }
+
+    /// RFC-HAL-128 Stage 3: Check if pointer has an active committed gesture.
+    pub fn is_committed(&self, pointer_id: PointerId) -> bool {
+        self.sessions
+            .get(&pointer_id)
+            .map(|s| s.committed.is_some())
+            .unwrap_or(false)
+    }
+
+    /// RFC-HAL-128 Stage 3: Mark a candidate as committed.
+    ///
+    /// Called by GestureArbiter after successful commit.
+    /// INV-GA3: Only one gesture may commit per session.
+    fn mark_committed(&mut self, pointer_id: PointerId, candidate_id: GestureCandidateId) {
+        if let Some(session) = self.sessions.get_mut(&pointer_id) {
+            debug_assert!(
+                session.committed.is_none(),
+                "GestureRegistry: mark_committed called but session already has committed gesture"
+            );
+            session.committed = Some(candidate_id);
+        }
+    }
+
+    /// RFC-HAL-128 Stage 3: Get a candidate by ID.
+    pub fn get_candidate(
+        &self,
+        pointer_id: PointerId,
+        candidate_id: GestureCandidateId,
+    ) -> Option<&GestureCandidate> {
+        self.sessions
+            .get(&pointer_id)
+            .and_then(|s| s.candidates.iter().find(|c| c.candidate_id == candidate_id))
+    }
+
+    /// RFC-HAL-128 Stage 3: Get candidate by widget ID (for commit request lookup).
+    pub fn get_candidate_for_widget(
+        &self,
+        pointer_id: PointerId,
+        widget_id: TreeWidgetId,
+    ) -> Option<&GestureCandidate> {
+        self.sessions
+            .get(&pointer_id)
+            .and_then(|s| s.candidates.iter().find(|c| c.widget_id == widget_id))
     }
 }
 

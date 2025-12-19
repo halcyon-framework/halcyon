@@ -1,0 +1,696 @@
+// RFC-HAL-128 Stage 3: Gesture Arbitration & Commit Tests
+//
+// These tests verify the gesture arbitration invariants:
+//   INV-GA3 - Single Winner Rule
+//   INV-GA4 - Deterministic Priority Resolution
+//   INV-GA5 - Explicit Commit Only
+//   INV-GA6 - Commit Causes Capture
+//   INV-GA7 - Losers Are Cancelled
+//
+// Stage 3 scope: arbitration and commit, no axis locking or gesture mechanics.
+
+use halcyon::core::event::{
+    EventPhase, GestureArbiter, GestureCommitError, GestureKind, GestureRegistry, PointerButton,
+    PointerEvent, PointerEventKind, PointerId,
+};
+use halcyon::core::event_router::EventRouter;
+use halcyon::core::layout::{Constraints, LayoutResult};
+use halcyon::core::math::{Point, RectF, Size};
+use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::utils::id::{TreeWidgetId, WidgetInternalId};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+// ============================================================================
+// Test Widget: Registers candidates and requests commit
+// ============================================================================
+
+/// Test widget state for tracking behavior
+#[derive(Clone, Default)]
+struct CommitTestState {
+    /// Record of events received (kind_str, local_x, local_y)
+    events: Vec<(&'static str, f32, f32)>,
+    /// Whether commit was requested
+    commit_requested: bool,
+}
+
+/// A test widget that registers gesture candidates and can request commit
+struct CommitTestWidget {
+    internal_id: WidgetInternalId,
+    #[allow(dead_code)]
+    name: &'static str,
+    /// Shared state for verification
+    state: Rc<RefCell<CommitTestState>>,
+    /// Kind of gesture to register (if any)
+    register_kind: Option<GestureKind>,
+    /// If true, requests commit on PointerMove
+    request_commit_on_move: bool,
+    /// Movement threshold before requesting commit
+    commit_threshold: f32,
+    /// Start position for threshold calculation
+    start_pos: RefCell<Option<(f32, f32)>>,
+}
+
+impl CommitTestWidget {
+    fn new(
+        name: &'static str,
+        state: Rc<RefCell<CommitTestState>>,
+        register_kind: Option<GestureKind>,
+        request_commit_on_move: bool,
+        commit_threshold: f32,
+    ) -> Self {
+        Self {
+            internal_id: WidgetInternalId::new(),
+            name,
+            state,
+            register_kind,
+            request_commit_on_move,
+            commit_threshold,
+            start_pos: RefCell::new(None),
+        }
+    }
+}
+
+impl WidgetDowncast for CommitTestWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for CommitTestWidget {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        _constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        LayoutResult::fit(Size::new(100.0, 100.0))
+    }
+
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+    fn id(&self) -> WidgetInternalId {
+        self.internal_id
+    }
+
+    fn handle_event(
+        &mut self,
+        cx: &mut EventContext,
+        event: &halcyon::core::event::Event,
+        phase: halcyon::core::event::EventPhase,
+    ) -> bool {
+        // Only handle events in Target phase
+        if phase != EventPhase::Target {
+            return false;
+        }
+
+        if let halcyon::core::event::Event::Pointer(pe) = event {
+            let kind_str = match pe.kind {
+                PointerEventKind::Down => "down",
+                PointerEventKind::Up => "up",
+                PointerEventKind::Move => "move",
+                PointerEventKind::Scroll { .. } => "scroll",
+                PointerEventKind::DoubleClick => "double",
+                PointerEventKind::TripleClick => "triple",
+            };
+            self.state
+                .borrow_mut()
+                .events
+                .push((kind_str, pe.local_pos.0, pe.local_pos.1));
+
+            // On PointerDown: register candidate and record start position
+            if matches!(pe.kind, PointerEventKind::Down) {
+                if let Some(kind) = self.register_kind {
+                    cx.register_gesture_candidate(kind);
+                }
+                *self.start_pos.borrow_mut() = Some(pe.local_pos);
+            }
+
+            // On PointerMove: check threshold and request commit if exceeded
+            if matches!(pe.kind, PointerEventKind::Move) && self.request_commit_on_move {
+                if let Some((start_x, start_y)) = *self.start_pos.borrow() {
+                    let dx = pe.local_pos.0 - start_x;
+                    let dy = pe.local_pos.1 - start_y;
+                    let distance = (dx * dx + dy * dy).sqrt();
+
+                    if distance >= self.commit_threshold {
+                        cx.request_gesture_commit();
+                        self.state.borrow_mut().commit_requested = true;
+                    }
+                }
+            }
+
+            true // Handled
+        } else {
+            false
+        }
+    }
+}
+
+// ============================================================================
+// Test Helpers
+// ============================================================================
+
+fn setup_single_widget(
+    state: Rc<RefCell<CommitTestState>>,
+    register_kind: Option<GestureKind>,
+    request_commit_on_move: bool,
+    commit_threshold: f32,
+) -> (WidgetTree, NodeId, TreeWidgetId) {
+    let mut tree = WidgetTree::new();
+
+    let root = tree.create_root(
+        Box::new(CommitTestWidget::new(
+            "root",
+            state,
+            register_kind,
+            request_commit_on_move,
+            commit_threshold,
+        )),
+        None,
+        0,
+    );
+    tree.set_rect(root, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+    halcyon::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+    halcyon::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    tree.compute_viewports(root);
+
+    let id = tree.node(root).unwrap().id;
+
+    (tree, root, id)
+}
+
+fn setup_two_widgets(
+    state_a: Rc<RefCell<CommitTestState>>,
+    state_b: Rc<RefCell<CommitTestState>>,
+    kind_a: Option<GestureKind>,
+    kind_b: Option<GestureKind>,
+    commit_on_move_a: bool,
+    commit_on_move_b: bool,
+) -> (WidgetTree, NodeId, TreeWidgetId, TreeWidgetId) {
+    let mut tree = WidgetTree::new();
+
+    // Root container
+    let root = tree.create_root(
+        Box::new(CommitTestWidget::new(
+            "root",
+            Rc::new(RefCell::new(CommitTestState::default())),
+            None,
+            false,
+            0.0,
+        )),
+        None,
+        0,
+    );
+    tree.set_rect(root, RectF::new(0.0, 0.0, 200.0, 100.0));
+
+    // Widget A: left side (0-100)
+    let widget_a = tree.add_child(
+        root,
+        Box::new(CommitTestWidget::new(
+            "A",
+            state_a,
+            kind_a,
+            commit_on_move_a,
+            5.0, // 5px threshold
+        )),
+        None,
+        0,
+    );
+    tree.set_rect(widget_a, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+    // Widget B: right side (100-200)
+    let widget_b = tree.add_child(
+        root,
+        Box::new(CommitTestWidget::new(
+            "B",
+            state_b,
+            kind_b,
+            commit_on_move_b,
+            5.0,
+        )),
+        None,
+        0,
+    );
+    tree.set_rect(widget_b, RectF::new(100.0, 0.0, 100.0, 100.0));
+
+    halcyon::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+    halcyon::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    tree.compute_viewports(root);
+
+    let id_a = tree.node(widget_a).unwrap().id;
+    let id_b = tree.node(widget_b).unwrap().id;
+
+    (tree, root, id_a, id_b)
+}
+
+// ============================================================================
+// Test: single_winner_rule (INV-GA3)
+// ============================================================================
+
+/// INV-GA3: At most one gesture may commit per PointerId.
+#[test]
+fn single_winner_rule() {
+    let mut registry = GestureRegistry::new();
+    let arbiter = GestureArbiter::new();
+
+    registry.begin_session(PointerId::MOUSE);
+
+    let widget_a = TreeWidgetId(1);
+    let widget_b = TreeWidgetId(2);
+
+    // Register two candidates
+    registry.register_candidate_request(PointerId::MOUSE, widget_a, GestureKind::Drag, None);
+    registry.register_candidate_request(PointerId::MOUSE, widget_b, GestureKind::Scroll, None);
+
+    let candidates = registry.candidates(PointerId::MOUSE);
+    assert_eq!(candidates.len(), 2);
+
+    let id_a = candidates[0].candidate_id;
+    let id_b = candidates[1].candidate_id;
+
+    // First commit succeeds
+    let result = arbiter.try_commit(&mut registry, PointerId::MOUSE, id_a);
+    assert!(result.is_ok(), "First commit should succeed");
+
+    // Second commit fails with AlreadyCommitted
+    let result = arbiter.try_commit(&mut registry, PointerId::MOUSE, id_b);
+    assert!(
+        matches!(result, Err(GestureCommitError::AlreadyCommitted { winner }) if winner == id_a),
+        "Second commit must fail with AlreadyCommitted"
+    );
+
+    // Verify committed state
+    assert!(registry.is_committed(PointerId::MOUSE));
+    assert_eq!(registry.committed_gesture(PointerId::MOUSE), Some(id_a));
+}
+
+// ============================================================================
+// Test: priority_resolution_is_deterministic (INV-GA4)
+// ============================================================================
+
+/// INV-GA4: Priority resolution order is Resize > Drag > Scroll > Custom.
+#[test]
+fn priority_resolution_is_deterministic() {
+    let arbiter = GestureArbiter::new();
+
+    // Create mock candidates with different kinds
+    let resize_id = halcyon::core::event::GestureCandidateId {
+        session: halcyon::core::event::GestureSessionId(1),
+        local: 0,
+    };
+    let drag_id = halcyon::core::event::GestureCandidateId {
+        session: halcyon::core::event::GestureSessionId(1),
+        local: 1,
+    };
+    let scroll_id = halcyon::core::event::GestureCandidateId {
+        session: halcyon::core::event::GestureSessionId(1),
+        local: 2,
+    };
+    let custom_id = halcyon::core::event::GestureCandidateId {
+        session: halcyon::core::event::GestureSessionId(1),
+        local: 3,
+    };
+
+    let resize = halcyon::core::event::GestureCandidate::new_with_id(
+        resize_id,
+        TreeWidgetId(1),
+        GestureKind::Resize,
+    );
+    let drag = halcyon::core::event::GestureCandidate::new_with_id(
+        drag_id,
+        TreeWidgetId(2),
+        GestureKind::Drag,
+    );
+    let scroll = halcyon::core::event::GestureCandidate::new_with_id(
+        scroll_id,
+        TreeWidgetId(3),
+        GestureKind::Scroll,
+    );
+    let custom = halcyon::core::event::GestureCandidate::new_with_id(
+        custom_id,
+        TreeWidgetId(4),
+        GestureKind::Custom,
+    );
+
+    // Test: Resize wins against all others
+    let candidates: Vec<&halcyon::core::event::GestureCandidate> =
+        vec![&drag, &scroll, &resize, &custom];
+    let winner = arbiter.resolve_priority(&candidates);
+    assert!(winner.is_some());
+    assert_eq!(winner.unwrap().kind, GestureKind::Resize);
+
+    // Test: Drag wins against Scroll and Custom
+    let candidates: Vec<&halcyon::core::event::GestureCandidate> = vec![&scroll, &drag, &custom];
+    let winner = arbiter.resolve_priority(&candidates);
+    assert!(winner.is_some());
+    assert_eq!(winner.unwrap().kind, GestureKind::Drag);
+
+    // Test: Scroll wins against Custom
+    let candidates: Vec<&halcyon::core::event::GestureCandidate> = vec![&custom, &scroll];
+    let winner = arbiter.resolve_priority(&candidates);
+    assert!(winner.is_some());
+    assert_eq!(winner.unwrap().kind, GestureKind::Scroll);
+
+    // Test: Custom alone
+    let candidates: Vec<&halcyon::core::event::GestureCandidate> = vec![&custom];
+    let winner = arbiter.resolve_priority(&candidates);
+    assert!(winner.is_some());
+    assert_eq!(winner.unwrap().kind, GestureKind::Custom);
+
+    // Test: Empty list
+    let candidates: Vec<&halcyon::core::event::GestureCandidate> = vec![];
+    let winner = arbiter.resolve_priority(&candidates);
+    assert!(winner.is_none());
+}
+
+// ============================================================================
+// Test: commit_requires_explicit_request (INV-GA5)
+// ============================================================================
+
+/// INV-GA5: Commit only happens when explicitly requested.
+/// No commit request = no commit, even if candidates exist.
+#[test]
+fn commit_requires_explicit_request() {
+    let state = Rc::new(RefCell::new(CommitTestState::default()));
+
+    let (mut tree, _root, _id) = setup_single_widget(
+        state.clone(),
+        Some(GestureKind::Drag), // Registers candidate
+        false,                   // Does NOT request commit on move
+        5.0,
+    );
+
+    let mut router = EventRouter::new();
+
+    // Pointer down - registers candidate
+    #[allow(deprecated)]
+    router.route_pointer_event(
+        &mut tree,
+        PointerEvent {
+            global_pos: (50.0, 50.0),
+            local_pos: (50.0, 50.0),
+            kind: PointerEventKind::Down,
+            button: Some(PointerButton::Primary),
+            modifiers: Default::default(),
+        },
+    );
+
+    // Verify candidate registered
+    assert!(
+        router.gesture_registry.has_candidates(PointerId::MOUSE),
+        "Candidate should be registered"
+    );
+
+    // Move beyond threshold - but widget does NOT request commit
+    #[allow(deprecated)]
+    router.route_pointer_event(
+        &mut tree,
+        PointerEvent {
+            global_pos: (60.0, 60.0),
+            local_pos: (60.0, 60.0),
+            kind: PointerEventKind::Move,
+            button: None,
+            modifiers: Default::default(),
+        },
+    );
+
+    // No commit should have happened
+    assert!(
+        !router.gesture_registry.is_committed(PointerId::MOUSE),
+        "No commit without explicit request"
+    );
+    assert!(
+        !router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        "No capture without commit"
+    );
+    assert!(
+        !state.borrow().commit_requested,
+        "Widget should not have requested commit"
+    );
+}
+
+// ============================================================================
+// Test: commit_triggers_capture (INV-GA6)
+// ============================================================================
+
+/// INV-GA6: On commit, pointer is captured for the winning widget.
+#[test]
+fn commit_triggers_capture() {
+    let state = Rc::new(RefCell::new(CommitTestState::default()));
+
+    let (mut tree, _root, widget_id) = setup_single_widget(
+        state.clone(),
+        Some(GestureKind::Drag), // Registers candidate
+        true,                    // Requests commit on move
+        5.0,                     // 5px threshold
+    );
+
+    let mut router = EventRouter::new();
+
+    // Verify no capture initially
+    assert!(
+        !router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        "No capture before commit"
+    );
+
+    // Pointer down - registers candidate
+    #[allow(deprecated)]
+    router.route_pointer_event(
+        &mut tree,
+        PointerEvent {
+            global_pos: (50.0, 50.0),
+            local_pos: (50.0, 50.0),
+            kind: PointerEventKind::Down,
+            button: Some(PointerButton::Primary),
+            modifiers: Default::default(),
+        },
+    );
+
+    // Still no capture (registration doesn't capture)
+    assert!(
+        !router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        "No capture from registration"
+    );
+
+    // Move beyond threshold - widget requests commit
+    #[allow(deprecated)]
+    router.route_pointer_event(
+        &mut tree,
+        PointerEvent {
+            global_pos: (60.0, 60.0),
+            local_pos: (60.0, 60.0),
+            kind: PointerEventKind::Move,
+            button: None,
+            modifiers: Default::default(),
+        },
+    );
+
+    // INV-GA6: Capture should now be active
+    assert!(
+        router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        "Pointer should be captured after commit"
+    );
+    assert!(
+        router
+            .pointer_capture_manager
+            .is_captured_by(PointerId::MOUSE, widget_id),
+        "Capture should be held by the committing widget"
+    );
+    assert!(
+        state.borrow().commit_requested,
+        "Widget should have requested commit"
+    );
+}
+
+// ============================================================================
+// Test: losers_are_cancelled (INV-GA7)
+// ============================================================================
+
+/// INV-GA7: On commit, all non-winning candidates are cancelled.
+#[test]
+fn losers_are_cancelled() {
+    let mut registry = GestureRegistry::new();
+    let arbiter = GestureArbiter::new();
+
+    registry.begin_session(PointerId::MOUSE);
+
+    let widget_a = TreeWidgetId(1);
+    let widget_b = TreeWidgetId(2);
+    let widget_c = TreeWidgetId(3);
+
+    // Register three candidates
+    registry.register_candidate_request(PointerId::MOUSE, widget_a, GestureKind::Drag, None);
+    registry.register_candidate_request(PointerId::MOUSE, widget_b, GestureKind::Scroll, None);
+    registry.register_candidate_request(PointerId::MOUSE, widget_c, GestureKind::Custom, None);
+
+    let candidates = registry.candidates(PointerId::MOUSE);
+    assert_eq!(candidates.len(), 3);
+
+    let id_a = candidates[0].candidate_id;
+    let id_b = candidates[1].candidate_id;
+    let id_c = candidates[2].candidate_id;
+
+    // Commit candidate A
+    let result = arbiter.try_commit(&mut registry, PointerId::MOUSE, id_a);
+    assert!(result.is_ok());
+
+    let commit_result = result.unwrap();
+
+    // Winner should be A
+    assert_eq!(commit_result.winner, id_a);
+    assert_eq!(commit_result.winner_widget, widget_a);
+
+    // INV-GA7: B and C should be in the cancelled list
+    assert_eq!(commit_result.cancelled.len(), 2);
+    assert!(commit_result.cancelled.contains(&id_b));
+    assert!(commit_result.cancelled.contains(&id_c));
+}
+
+// ============================================================================
+// Test: no_commit_no_capture
+// ============================================================================
+
+/// No commit means no capture - candidates alone don't trigger capture.
+#[test]
+fn no_commit_no_capture() {
+    let state_a = Rc::new(RefCell::new(CommitTestState::default()));
+    let state_b = Rc::new(RefCell::new(CommitTestState::default()));
+
+    let (mut tree, _root, _id_a, _id_b) = setup_two_widgets(
+        state_a.clone(),
+        state_b.clone(),
+        Some(GestureKind::Drag),   // A registers Drag
+        Some(GestureKind::Scroll), // B registers Scroll
+        false,                     // A does NOT request commit
+        false,                     // B does NOT request commit
+    );
+
+    let mut router = EventRouter::new();
+
+    // Pointer down on A
+    #[allow(deprecated)]
+    router.route_pointer_event(
+        &mut tree,
+        PointerEvent {
+            global_pos: (50.0, 50.0),
+            local_pos: (50.0, 50.0),
+            kind: PointerEventKind::Down,
+            button: Some(PointerButton::Primary),
+            modifiers: Default::default(),
+        },
+    );
+
+    // Candidates registered, but no capture
+    assert!(
+        router.gesture_registry.has_candidates(PointerId::MOUSE),
+        "Candidates should exist"
+    );
+    assert!(
+        !router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        "No capture without commit"
+    );
+
+    // Move around (no commit request)
+    #[allow(deprecated)]
+    router.route_pointer_event(
+        &mut tree,
+        PointerEvent {
+            global_pos: (100.0, 50.0),
+            local_pos: (100.0, 50.0),
+            kind: PointerEventKind::Move,
+            button: None,
+            modifiers: Default::default(),
+        },
+    );
+
+    // Still no capture
+    assert!(
+        !router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        "No capture without explicit commit request"
+    );
+    assert!(
+        !router.gesture_registry.is_committed(PointerId::MOUSE),
+        "No commit without explicit request"
+    );
+}
+
+// ============================================================================
+// Test: commit_fails_without_session
+// ============================================================================
+
+/// Commit fails if there's no active session.
+#[test]
+fn commit_fails_without_session() {
+    let mut registry = GestureRegistry::new();
+    let arbiter = GestureArbiter::new();
+
+    // No session started
+    let fake_id = halcyon::core::event::GestureCandidateId {
+        session: halcyon::core::event::GestureSessionId(999),
+        local: 0,
+    };
+
+    let result = arbiter.try_commit(&mut registry, PointerId::MOUSE, fake_id);
+    assert!(
+        matches!(result, Err(GestureCommitError::NoActiveSession)),
+        "Commit should fail without session"
+    );
+}
+
+// ============================================================================
+// Test: commit_fails_for_unknown_candidate
+// ============================================================================
+
+/// Commit fails if the candidate ID is not found.
+#[test]
+fn commit_fails_for_unknown_candidate() {
+    let mut registry = GestureRegistry::new();
+    let arbiter = GestureArbiter::new();
+
+    registry.begin_session(PointerId::MOUSE);
+    registry.register_candidate_request(PointerId::MOUSE, TreeWidgetId(1), GestureKind::Drag, None);
+
+    // Try to commit with wrong candidate ID
+    let fake_id = halcyon::core::event::GestureCandidateId {
+        session: halcyon::core::event::GestureSessionId(1),
+        local: 999, // Non-existent local ID
+    };
+
+    let result = arbiter.try_commit(&mut registry, PointerId::MOUSE, fake_id);
+    assert!(
+        matches!(result, Err(GestureCommitError::CandidateNotFound)),
+        "Commit should fail for unknown candidate"
+    );
+}
+
+// ============================================================================
+// Test: session_cleared_on_pointer_up_clears_commit
+// ============================================================================
+
+/// When session is cleared on pointer up, commit state is also cleared.
+#[test]
+fn session_cleared_on_pointer_up_clears_commit() {
+    let mut registry = GestureRegistry::new();
+    let arbiter = GestureArbiter::new();
+
+    registry.begin_session(PointerId::MOUSE);
+    registry.register_candidate_request(PointerId::MOUSE, TreeWidgetId(1), GestureKind::Drag, None);
+
+    let candidate_id = registry.candidates(PointerId::MOUSE)[0].candidate_id;
+
+    // Commit
+    let result = arbiter.try_commit(&mut registry, PointerId::MOUSE, candidate_id);
+    assert!(result.is_ok());
+    assert!(registry.is_committed(PointerId::MOUSE));
+
+    // Clear session (simulates pointer up)
+    registry.clear_candidates(PointerId::MOUSE);
+
+    // Verify everything is cleared
+    assert!(!registry.has_candidates(PointerId::MOUSE));
+    assert!(!registry.is_committed(PointerId::MOUSE));
+    assert!(registry.committed_gesture(PointerId::MOUSE).is_none());
+}

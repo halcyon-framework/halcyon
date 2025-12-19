@@ -256,6 +256,10 @@ pub struct EventContext<'a> {
         crate::core::event::GestureKind,
         Option<crate::core::event::GestureAxis>,
     )>,
+
+    /// RFC-HAL-128 Stage 3: Pending gesture commit request.
+    /// INV-GA5: Commit only happens when explicitly requested.
+    pending_gesture_commit: bool,
 }
 
 impl<'a> EventContext<'a> {
@@ -283,6 +287,8 @@ impl<'a> EventContext<'a> {
             fused_modifiers: None,
             // RFC-HAL-128 Stage 2: Initialize pending candidates
             pending_gesture_candidates: Vec::new(),
+            // RFC-HAL-128 Stage 3: No commit request initially
+            pending_gesture_commit: false,
         }
     }
 
@@ -317,6 +323,8 @@ impl<'a> EventContext<'a> {
             fused_modifiers: modifiers,
             // RFC-HAL-128 Stage 2: Initialize pending candidates
             pending_gesture_candidates: Vec::new(),
+            // RFC-HAL-128 Stage 3: No commit request initially
+            pending_gesture_commit: false,
         }
     }
 
@@ -395,6 +403,33 @@ impl<'a> EventContext<'a> {
         Option<crate::core::event::GestureAxis>,
     )> {
         std::mem::take(&mut self.pending_gesture_candidates)
+    }
+
+    // ========================================================================
+    // RFC-HAL-128 Stage 3: Gesture Commit Request
+    // ========================================================================
+
+    /// RFC-HAL-128 Stage 3: Request to commit the gesture registered by this widget.
+    ///
+    /// Widgets call this during PointerMove handling when movement threshold is
+    /// exceeded and they want to commit their gesture.
+    ///
+    /// INV-GA5: Commit only happens when explicitly requested.
+    /// INV-GA6: On successful commit, pointer is captured for this widget.
+    /// INV-GA7: Losing candidates are cancelled.
+    ///
+    /// Note: Widgets MUST have registered a gesture candidate (via register_gesture_candidate)
+    /// before calling this. The commit will be processed by EventRouter after event dispatch.
+    pub fn request_gesture_commit(&mut self) {
+        self.pending_gesture_commit = true;
+    }
+
+    /// RFC-HAL-128 Stage 3: Take pending gesture commit request.
+    ///
+    /// Called by EventRouter after dispatch to check for commit requests.
+    /// Returns true if commit was requested, false otherwise.
+    pub(crate) fn take_pending_gesture_commit(&mut self) -> bool {
+        std::mem::take(&mut self.pending_gesture_commit)
     }
 
     /// Get click count from FusedInputEvent (1=single, 2=double, 3=triple, etc.)

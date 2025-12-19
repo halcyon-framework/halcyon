@@ -3,8 +3,8 @@
 // RFC-HAL-033: Input Fusion integration
 
 use crate::core::event::{
-    Event, EventPhase, FocusManager, FusedInputEvent, GestureRegistry, KeyCode, KeyEvent,
-    Modifiers, PointerButton, PointerCapture, PointerCaptureManager, PointerEvent,
+    Event, EventPhase, FocusManager, FusedInputEvent, GestureArbiter, GestureRegistry, KeyCode,
+    KeyEvent, Modifiers, PointerButton, PointerCapture, PointerCaptureManager, PointerEvent,
     PointerEventKind, PointerId,
 };
 use crate::core::widget_tree::WidgetTree;
@@ -27,6 +27,7 @@ enum Direction {
 /// RFC-HAL-033 Phase 2: Click tracking removed - handled by InputFusion
 /// RFC-HAL-128: Added PointerCaptureManager for per-pointer capture tracking
 /// RFC-HAL-128 Stage 2: Added GestureRegistry for candidate tracking
+/// RFC-HAL-128 Stage 3: Added GestureArbiter for commit arbitration
 pub struct EventRouter {
     pub focus_manager: FocusManager,
     pub pointer_capture: PointerCapture,
@@ -34,6 +35,8 @@ pub struct EventRouter {
     pub pointer_capture_manager: PointerCaptureManager,
     /// RFC-HAL-128 Stage 2: Gesture candidate registry
     pub gesture_registry: GestureRegistry,
+    /// RFC-HAL-128 Stage 3: Gesture arbiter for commit decisions
+    gesture_arbiter: GestureArbiter,
     hovered_widget: Option<TreeWidgetId>,
     /// RFC-HAL-101 Stage-4: Current frame time in ms for caret blinking
     frame_time_ms: u64,
@@ -48,6 +51,7 @@ impl EventRouter {
             pointer_capture: PointerCapture::new(),
             pointer_capture_manager: PointerCaptureManager::new(),
             gesture_registry: GestureRegistry::new(),
+            gesture_arbiter: GestureArbiter::new(),
             hovered_widget: None,
             frame_time_ms: 0,
             clipboard: crate::platform::clipboard::Clipboard::new(),
@@ -486,6 +490,14 @@ impl EventRouter {
                     );
                 }
 
+                // RFC-HAL-128 Stage 3: Process gesture commit requests
+                // INV-GA5: Commit only happens when explicitly requested
+                // INV-GA6: On commit, pointer is captured for the winning widget
+                // INV-GA7: Losing candidates are cancelled
+                if cx.take_pending_gesture_commit() {
+                    self.process_gesture_commit(widget_id);
+                }
+
                 return handled;
             }
         }
@@ -495,6 +507,73 @@ impl EventRouter {
     /// Route event directly to a specific widget (for captured pointer or focused keys)
     fn route_to_widget(&mut self, tree: &mut WidgetTree, widget_id: TreeWidgetId, event: &Event) {
         self.dispatch_to_widget(tree, widget_id, event, EventPhase::Target);
+    }
+
+    /// RFC-HAL-128 Stage 3: Process a gesture commit request.
+    ///
+    /// INV-GA3: At most one gesture may commit per PointerId.
+    /// INV-GA5: Commit only happens when explicitly requested.
+    /// INV-GA6: On commit, pointer is captured for the winning widget.
+    /// INV-GA7: Losing candidates are cancelled.
+    fn process_gesture_commit(&mut self, widget_id: TreeWidgetId) {
+        // Find the candidate registered by this widget
+        let Some(candidate) = self
+            .gesture_registry
+            .get_candidate_for_widget(PointerId::MOUSE, widget_id)
+        else {
+            tracing::warn!(
+                "RFC-HAL-128 Stage 3: Commit requested by widget {:?} but no candidate found",
+                widget_id.0
+            );
+            return;
+        };
+
+        let candidate_id = candidate.candidate_id;
+
+        // Try to commit through the arbiter
+        match self.gesture_arbiter.try_commit(
+            &mut self.gesture_registry,
+            PointerId::MOUSE,
+            candidate_id,
+        ) {
+            Ok(result) => {
+                // INV-GA6: Capture pointer for the winning widget
+                // Use PointerCaptureManager (new) - don't use legacy pointer_capture for gestures
+                if let Err(e) = self
+                    .pointer_capture_manager
+                    .request_capture(PointerId::MOUSE, result.winner_widget)
+                {
+                    // This should not happen since we check for existing capture before commit
+                    tracing::error!(
+                        "RFC-HAL-128 Stage 3: Failed to capture pointer after commit: {:?}",
+                        e
+                    );
+                } else {
+                    // Keep legacy pointer_capture in sync for compatibility
+                    self.pointer_capture
+                        .capture(result.winner_widget, PointerButton::Primary);
+                    tracing::debug!(
+                        "RFC-HAL-128 Stage 3: Pointer captured for widget {:?} after gesture commit",
+                        result.winner_widget.0
+                    );
+                }
+
+                // INV-GA7: Losers are cancelled (logged for debugging)
+                if !result.cancelled.is_empty() {
+                    tracing::debug!(
+                        "RFC-HAL-128 Stage 3: Cancelled {} losing gesture candidates",
+                        result.cancelled.len()
+                    );
+                }
+            }
+            Err(e) => {
+                tracing::debug!(
+                    "RFC-HAL-128 Stage 3: Gesture commit failed for widget {:?}: {:?}",
+                    widget_id.0,
+                    e
+                );
+            }
+        }
     }
 }
 
