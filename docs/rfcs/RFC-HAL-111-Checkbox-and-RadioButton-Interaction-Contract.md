@@ -423,6 +423,133 @@ This stage defines **only** disabled state behavior and transitions.
 
 ---
 
+## Stage 7: State Transition Rules
+
+### State Transition Matrix
+
+Given state vector `(checked, disabled, focused, active)` and semantic event, the following transitions are **exhaustive and deterministic**.
+
+---
+
+### Event: `Activate`
+
+**Preconditions:**
+* `disabled = false`
+
+**Transition:**
+
+| Field     | Before | After       |
+|-----------|--------|-------------|
+| `checked` | `C`    | `!C`        |
+| `disabled`| `false`| `false`     |
+| `focused` | `F`    | `F`         |
+| `active`  | `A`    | `false`     |
+
+**When `disabled = true`:** No effect. State unchanged.
+
+---
+
+### Event: `Cancel`
+
+**Preconditions:**
+* `disabled = false`
+* `active = true`
+
+**Transition:**
+
+| Field     | Before | After       |
+|-----------|--------|-------------|
+| `checked` | `C`    | `C`         |
+| `disabled`| `false`| `false`     |
+| `focused` | `F`    | `F`         |
+| `active`  | `true` | `false`     |
+
+**When `disabled = true`:** No effect. State unchanged.
+**When `active = false`:** No effect. State unchanged.
+
+---
+
+### Event: `FocusGain`
+
+**Preconditions:**
+* `disabled = false`
+* `focused = false`
+
+**Transition:**
+
+| Field     | Before  | After       |
+|-----------|---------|-------------|
+| `checked` | `C`     | `C`         |
+| `disabled`| `false` | `false`     |
+| `focused` | `false` | `true`      |
+| `active`  | `A`     | `A`         |
+
+**When `disabled = true`:** No effect. Request rejected.
+**When `focused = true`:** No effect. Already focused.
+
+---
+
+### Event: `FocusLoss`
+
+**Preconditions:**
+* `focused = true`
+
+**Transition:**
+
+| Field     | Before | After       |
+|-----------|--------|-------------|
+| `checked` | `C`    | `C`         |
+| `disabled`| `D`    | `D`         |
+| `focused` | `true` | `false`     |
+| `active`  | `A`    | `false`     |
+
+**When `focused = false`:** No effect. Already unfocused.
+
+---
+
+### Binding Invariants
+
+**INV-T1 — Single Legal Outcome**
+
+Each `(state_before, event)` pair produces **exactly one** `state_after`.
+No ambiguity, no implementation choice.
+
+**INV-T2 — Atomic Application**
+
+Events apply atomically. No partial state updates visible.
+Either all fields update or none do.
+
+**INV-T3 — No Implicit Secondary Transitions**
+
+An event MUST NOT trigger another event.
+`Activate` does not implicitly emit `FocusGain`.
+`FocusLoss` does not implicitly emit `Cancel` (it directly clears `active`).
+
+**INV-T4 — Synchronous Transitions**
+
+All transitions complete within the same synchronous call.
+No deferred or async state changes.
+
+### Forbidden (Explicitly Illegal)
+
+* **Conditional Toggling Beyond Preconditions** — No hidden conditions affect transitions
+* **Multi-Step Transitions** — No event may require multiple frames or passes
+* **Hidden Side Effects** — No state change beyond what is specified in the table
+* **Event-Order–Dependent Outcomes** — `Activate` after `FocusGain` produces same result as `FocusGain` after `Activate` (given same starting state)
+
+### Scope Boundary
+
+This stage defines **only** the state transition matrix.
+
+**Explicitly not addressed:**
+* Pointer mapping (how pointer produces events)
+* Keyboard mapping (how keyboard produces events)
+* Action emission
+* Layout, styling, animation
+* Grouping or radio semantics
+
+---
+
 ## 2. Core Definitions
 
 ### 2.1 Logical State
