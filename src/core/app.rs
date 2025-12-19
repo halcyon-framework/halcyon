@@ -1563,10 +1563,19 @@ pub struct AppRoot {
     /// Only ONE base screen widget should be in the tree at a time.
     /// When the screen stack changes (push/pop/replace), this is updated.
     base_screen_node: Option<NodeId>,
-    /// RFC-HAL-018 Stage 12: Nodes pending removal from tree.
-    /// When modals are closed, their mounted_nodes are queued here.
-    /// rebuild_active_view processes these before building.
-    pending_removals: Vec<NodeId>,
+    /// RFC-HAL-018 Stage 12 / RFC-HAL-127 Stage 4.2: Pending widget teardowns.
+    ///
+    /// When modals are closed, their mounted NodeIds are queued here for
+    /// deferred removal from the widget tree.
+    ///
+    /// On close_modal/close_all_modals:
+    ///   - Screen is removed from ModalStack immediately
+    ///   - OverlayRoot entry is popped immediately (for correct top_id behavior)
+    ///   - If mounted_node exists, it's pushed here for deferred widget removal
+    ///
+    /// On rebuild_active_view:
+    ///   - For each pending teardown: remove widget from tree (unmount)
+    pending_widget_teardowns: Vec<NodeId>,
 }
 
 impl AppRoot {
@@ -1585,7 +1594,7 @@ impl AppRoot {
             overlay_root: OverlayRoot::new(),
             root_node,
             base_screen_node: None,
-            pending_removals: Vec::new(),
+            pending_widget_teardowns: Vec::new(),
         }
     }
 
@@ -1773,13 +1782,13 @@ impl AppRoot {
     pub fn close_modal(&mut self) -> bool {
         // Stage 12: Use pop_entry to get mounted_node for cleanup
         if let Some(mut entry) = self.modals.pop_entry() {
-            // S2.INV1: Mirror to OverlayRoot
-            self.overlay_root.pop_top_modal();
-
-            // Queue mounted widget for removal
+            // Queue widget for deferred teardown (if mounted)
             if let Some(node) = entry.mounted_node {
-                self.pending_removals.push(node);
+                self.pending_widget_teardowns.push(node);
             }
+
+            // Pop from overlay_root immediately (for correct top_id behavior)
+            self.overlay_root.pop_top_modal();
 
             let mut cx = ScreenContext {
                 app: &mut self.context,
@@ -1801,21 +1810,18 @@ impl AppRoot {
     ///
     /// Stage 6: Calls on_leave on each modal in reverse order (top-to-bottom).
     /// Stage 12: Queues all modal mounted widgets for removal.
-    /// S2.INV1.a: OverlayRoot is popped once per drained modal (teardown lockstep).
+    /// S4.2.INV5: Each modal completes full lifecycle before next begins.
     pub fn close_all_modals(&mut self) {
-        // S2.INV1.a: Assert parity before teardown loop
-        self.overlay_root.assert_in_sync(self.modals.len());
-
-        // Stage 12: Use drain_entries_reverse to get mounted_nodes
-        // S2.INV1.a: Pop OverlayRoot once per entry to maintain lockstep
+        // Stage 12: Use drain_entries_reverse to get mounted_nodes (top-to-bottom)
+        // S4.2.INV5: Each modal's lifecycle (on_leave) completes before next
         for mut entry in self.modals.drain_entries_reverse() {
-            // S2.INV1.a: Pop OverlayRoot in lockstep with ModalStack drain
-            self.overlay_root.pop_top_modal();
-
-            // Queue mounted widget for removal
+            // Queue widget for deferred teardown (if mounted)
             if let Some(node) = entry.mounted_node {
-                self.pending_removals.push(node);
+                self.pending_widget_teardowns.push(node);
             }
+
+            // Pop from overlay_root immediately (for correct top_id behavior)
+            self.overlay_root.pop_top_modal();
 
             let mut cx = ScreenContext {
                 app: &mut self.context,
@@ -1823,20 +1829,14 @@ impl AppRoot {
                 modals: &mut self.modals,
             };
             entry.screen.on_leave(&mut cx);
-
-            // S2.INV1.a: Assert parity after each teardown iteration
-            // Note: modals.len() returns 0 during drain, so we check overlay_root emptiness at end
         }
 
-        // S2.INV1.a: Assert both are empty after teardown
-        debug_assert!(
-            self.overlay_root.is_empty(),
-            "S2.INV1.a violation: OverlayRoot not empty after close_all_modals"
-        );
+        // S2.INV1: Both stacks should now be empty
         debug_assert!(
             self.modals.is_empty(),
             "S2.INV1.a violation: ModalStack not empty after close_all_modals"
         );
+        self.overlay_root.assert_in_sync(self.modals.len());
     }
 
     /// RFC-HAL-020 Stage 7: Open the action palette modal.
@@ -1890,9 +1890,8 @@ impl AppRoot {
     /// - Skips build entirely for screens that don't need rebuild
     /// - Order: base screen first, then modals in stack order (bottom-to-top)
     pub fn rebuild_active_view(&mut self, tree: &mut WidgetTree) {
-        // Stage 12: Process pending widget removals first.
-        // These are from modals that were closed since the last frame.
-        for node in self.pending_removals.drain(..) {
+        // Process pending widget teardowns (deferred from close_modal/close_all_modals)
+        for node in self.pending_widget_teardowns.drain(..) {
             tree.remove_node(node);
         }
 

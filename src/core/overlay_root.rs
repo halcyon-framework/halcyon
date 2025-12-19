@@ -154,6 +154,57 @@
 //   No duplicate close calls. No reentrancy.
 //
 // ============================================================================
+// STAGE 4.2 INVARIANTS — Overlay ↔ Widget Lifecycle Coupling
+// ============================================================================
+//
+// **S4.2.INV1 — Modal Close → Widget Unmount Ordering**
+//
+//   When a modal is closed (by any path):
+//     1. close_modal() is called exactly once
+//     2. the modal widget is scheduled for removal
+//     3. WidgetTree unmount occurs
+//     4. ONLY AFTER unmount does OverlayRoot.pop_top_modal() take effect
+//
+//   OverlayRoot must never observe a modal as removed
+//   while its widget is still mounted.
+//
+//
+// **S4.2.INV2 — on_unmount Is Single-Shot**
+//
+//   For each modal widget:
+//     - on_mount fires exactly once
+//     - on_unmount fires exactly once
+//     - never duplicated
+//
+//   No dismissal path may cause double unmount.
+//
+//
+// **S4.2.INV3 — Focus Restore Happens After Unmount**
+//
+//   Any focus restoration triggered by modal close must occur
+//   strictly AFTER the modal widget has been unmounted.
+//
+//   Focus must never be restored to a widget that is still mounted
+//   under an active overlay.
+//
+//
+// **S4.2.INV4 — OverlayRoot Never Holds Dead NodeIds**
+//
+//   OverlayRoot.mounted_node:
+//     - MUST be Some(NodeId) only while widget is mounted
+//     - MUST be cleared during teardown before next frame
+//
+//   OverlayRoot must never reference a NodeId that no longer exists.
+//
+//
+// **S4.2.INV5 — close_all_modals Preserves Per-Modal Ordering**
+//
+//   During close_all_modals():
+//     - teardown proceeds top → bottom
+//     - each modal completes full lifecycle before next begins
+//     - no bulk clearing of OverlayRoot or WidgetTree
+//
+// ============================================================================
 
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::TreeWidgetId;
