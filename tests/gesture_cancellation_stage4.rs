@@ -10,7 +10,7 @@
 
 use halcyon::core::event::{
     CancellationReason, Event, EventPhase, FusedInputEvent, GestureKind, GestureRegistry, KeyCode,
-    Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId,
+    Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId, PointerType,
 };
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
@@ -173,6 +173,7 @@ fn send_pointer_down(router: &mut EventRouter, tree: &mut WidgetTree, x: f32, y:
             kind: PointerEventKind::Down,
             button: Some(PointerButton::Primary),
             modifiers: Modifiers::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 }
@@ -187,6 +188,7 @@ fn send_pointer_move(router: &mut EventRouter, tree: &mut WidgetTree, x: f32, y:
             kind: PointerEventKind::Move,
             button: None,
             modifiers: Modifiers::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 }
@@ -359,7 +361,7 @@ fn cancel_clears_pending_commits() {
     let mut registry = GestureRegistry::new();
 
     // Begin session
-    registry.begin_session(PointerId::MOUSE);
+    registry.begin_session(PointerId::MOUSE, PointerType::Mouse);
 
     // Register a candidate
     let widget_id = TreeWidgetId(1);

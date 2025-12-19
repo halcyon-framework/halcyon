@@ -2763,6 +2763,7 @@ impl TextArea {
             global_pos: (local_x, local_y),
             local_pos: (local_x, local_y),
             modifiers: crate::core::event::Modifiers::default(),
+            pointer_type: crate::core::event::PointerType::Mouse,
         };
         let mut cx = crate::core::widget::EventContext::new(
             crate::utils::id::TreeWidgetId(0),
@@ -2781,6 +2782,7 @@ impl TextArea {
             global_pos: (local_x, local_y),
             local_pos: (local_x, local_y),
             modifiers: crate::core::event::Modifiers::default(),
+            pointer_type: crate::core::event::PointerType::Mouse,
         };
         let mut cx = crate::core::widget::EventContext::new(
             crate::utils::id::TreeWidgetId(0),
@@ -2799,6 +2801,7 @@ impl TextArea {
             global_pos: (local_x, local_y),
             local_pos: (local_x, local_y),
             modifiers: crate::core::event::Modifiers::default(),
+            pointer_type: crate::core::event::PointerType::Mouse,
         };
         self.update_scrollbar_hover(&pe);
     }

@@ -10,7 +10,7 @@
 
 use halcyon::core::event::{
     CaptureError, EventPhase, PointerButton, PointerCaptureManager, PointerEvent, PointerEventKind,
-    PointerId,
+    PointerId, PointerType,
 };
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
@@ -246,6 +246,7 @@ fn capture_blocks_other_widgets() {
             kind: PointerEventKind::Down,
             button: Some(PointerButton::Primary),
             modifiers: Default::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 
@@ -268,6 +269,7 @@ fn capture_blocks_other_widgets() {
             kind: PointerEventKind::Move,
             button: None,
             modifiers: Default::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 
@@ -323,6 +325,7 @@ fn pointer_up_delivered_after_leave() {
             kind: PointerEventKind::Down,
             button: Some(PointerButton::Primary),
             modifiers: Default::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 
@@ -341,6 +344,7 @@ fn pointer_up_delivered_after_leave() {
             kind: PointerEventKind::Up,
             button: Some(PointerButton::Primary),
             modifiers: Default::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 
@@ -381,6 +385,7 @@ fn capture_released_on_up() {
             kind: PointerEventKind::Down,
             button: Some(PointerButton::Primary),
             modifiers: Default::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 
@@ -399,6 +404,7 @@ fn capture_released_on_up() {
             kind: PointerEventKind::Up,
             button: Some(PointerButton::Primary),
             modifiers: Default::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 

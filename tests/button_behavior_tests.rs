@@ -4,7 +4,7 @@
 // ignoring Secondary (right) and other buttons.
 
 use halcyon::core::event::{
-    Event, EventPhase, Modifiers, PointerButton, PointerEvent, PointerEventKind,
+    Event, EventPhase, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerType,
 };
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{RectF, Size};
@@ -103,6 +103,7 @@ fn pointer_event(
         kind,
         button,
         modifiers: Modifiers::default(),
+        pointer_type: PointerType::Mouse,
     })
 }
 

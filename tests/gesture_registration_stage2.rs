@@ -8,7 +8,7 @@
 
 use halcyon::core::event::{
     EventPhase, GestureKind, GestureRegistry, PointerButton, PointerEvent, PointerEventKind,
-    PointerId,
+    PointerId, PointerType,
 };
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
@@ -213,6 +213,7 @@ fn candidates_registered_on_pointer_down() {
             kind: PointerEventKind::Down,
             button: Some(PointerButton::Primary),
             modifiers: Default::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 
@@ -245,7 +246,7 @@ fn candidates_registered_on_pointer_down() {
 #[test]
 fn multiple_widgets_can_register_candidates() {
     let mut registry = GestureRegistry::new();
-    registry.begin_session(PointerId::MOUSE);
+    registry.begin_session(PointerId::MOUSE, PointerType::Mouse);
 
     let widget_a = TreeWidgetId(1);
     let widget_b = TreeWidgetId(2);
@@ -300,6 +301,7 @@ fn candidates_cleared_on_pointer_up() {
             kind: PointerEventKind::Down,
             button: Some(PointerButton::Primary),
             modifiers: Default::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 
@@ -318,6 +320,7 @@ fn candidates_cleared_on_pointer_up() {
             kind: PointerEventKind::Up,
             button: Some(PointerButton::Primary),
             modifiers: Default::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 
@@ -336,7 +339,7 @@ fn candidates_cleared_on_pointer_up() {
 #[test]
 fn candidates_cleared_on_cancel() {
     let mut registry = GestureRegistry::new();
-    registry.begin_session(PointerId::MOUSE);
+    registry.begin_session(PointerId::MOUSE, PointerType::Mouse);
 
     let widget_a = TreeWidgetId(1);
     registry.register_candidate_request(PointerId::MOUSE, widget_a, GestureKind::Resize, None);
@@ -381,6 +384,7 @@ fn registration_does_not_capture_pointer() {
             kind: PointerEventKind::Down,
             button: Some(PointerButton::Primary),
             modifiers: Default::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 
@@ -410,6 +414,7 @@ fn registration_does_not_capture_pointer() {
             kind: PointerEventKind::Move,
             button: None,
             modifiers: Default::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 
@@ -438,7 +443,7 @@ fn candidate_ids_are_session_scoped() {
 
     let widget = TreeWidgetId(1);
 
-    let sid1 = registry.begin_session(PointerId::MOUSE);
+    let sid1 = registry.begin_session(PointerId::MOUSE, PointerType::Mouse);
     registry.register_candidate_request(PointerId::MOUSE, widget, GestureKind::Drag, None);
     let c1 = registry.candidates(PointerId::MOUSE)[0].candidate_id;
     assert_eq!(c1.session, sid1);
@@ -446,7 +451,7 @@ fn candidate_ids_are_session_scoped() {
 
     registry.clear_candidates(PointerId::MOUSE);
 
-    let sid2 = registry.begin_session(PointerId::MOUSE);
+    let sid2 = registry.begin_session(PointerId::MOUSE, PointerType::Mouse);
     registry.register_candidate_request(PointerId::MOUSE, widget, GestureKind::Drag, None);
     let c2 = registry.candidates(PointerId::MOUSE)[0].candidate_id;
 

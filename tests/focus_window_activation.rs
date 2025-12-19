@@ -297,6 +297,27 @@ fn setup_focus_test() -> (
     (tree, router, root, widget_a, events)
 }
 
+/// Helper: Send a complete click (PointerDown + PointerUp) to properly end gesture session.
+/// RFC-HAL-128 requires PointerUp to end gesture sessions before ESC can clear focus.
+fn send_click(router: &mut EventRouter, tree: &mut WidgetTree, pos: Point, root: Option<NodeId>) {
+    let down = FusedInputEvent::PointerDown {
+        time: Instant::now(),
+        pos,
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    router.route_input_event(tree, down, root);
+
+    let up = FusedInputEvent::PointerUp {
+        time: Instant::now(),
+        pos,
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+    };
+    router.route_input_event(tree, up, root);
+}
+
 // ============================================================================
 // Test 1: Window deactivation blurs focused widget
 // ============================================================================
@@ -408,15 +429,8 @@ fn test_esc_blurs_focused_widget() {
     let (mut tree, mut router, root, widget_a, events) = setup_focus_test();
     let id_a = tree.node(widget_a).unwrap().id;
 
-    // Focus widget A
-    let click_a = FusedInputEvent::PointerDown {
-        time: Instant::now(),
-        pos: Point::new(50.0, 30.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
-        click_count: 1,
-    };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    // Focus widget A - RFC-HAL-128: Use complete click (Down+Up) to end gesture session
+    send_click(&mut router, &mut tree, Point::new(50.0, 30.0), Some(root));
     assert_eq!(router.focus_manager.focused(), Some(id_a));
     events.borrow_mut().clear();
 
@@ -521,15 +535,8 @@ fn test_esc_pops_scope_preserves_outside_focus() {
     let mut router = EventRouter::new();
     let id_a = tree.node(widget_a).unwrap().id;
 
-    // Focus widget A (outside scope)
-    let click_a = FusedInputEvent::PointerDown {
-        time: Instant::now(),
-        pos: Point::new(50.0, 30.0),
-        device: PointerDevice::Mouse,
-        button: PointerButton::Primary,
-        click_count: 1,
-    };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    // Focus widget A (outside scope) - RFC-HAL-128: Use complete click (Down+Up) to end gesture session
+    send_click(&mut router, &mut tree, Point::new(50.0, 30.0), Some(root));
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Push the scope (simulating modal open)

@@ -185,6 +185,7 @@ fn test_pointer_capture() {
         kind: PointerEventKind::Down,
         button: Some(PointerButton::Primary),
         modifiers: Modifiers::default(),
+        pointer_type: PointerType::Mouse,
     };
     router.route_pointer_event(&mut tree, down_event);
 
@@ -199,6 +200,7 @@ fn test_pointer_capture() {
         kind: PointerEventKind::Move,
         button: None,
         modifiers: Modifiers::default(),
+        pointer_type: PointerType::Mouse,
     };
     router.route_pointer_event(&mut tree, move_event);
 
@@ -212,6 +214,7 @@ fn test_pointer_capture() {
         kind: PointerEventKind::Up,
         button: Some(PointerButton::Primary),
         modifiers: Modifiers::default(),
+        pointer_type: PointerType::Mouse,
     };
     router.route_pointer_event(&mut tree, up_event);
 
@@ -315,6 +318,7 @@ fn test_event_phases() {
         kind: PointerEventKind::Down,
         button: Some(PointerButton::Primary),
         modifiers: Modifiers::default(),
+        pointer_type: PointerType::Mouse,
     };
     router.route_pointer_event(&mut tree, event);
 

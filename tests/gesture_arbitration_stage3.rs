@@ -11,7 +11,7 @@
 
 use halcyon::core::event::{
     EventPhase, GestureArbiter, GestureCommitError, GestureKind, GestureRegistry, PointerButton,
-    PointerEvent, PointerEventKind, PointerId,
+    PointerEvent, PointerEventKind, PointerId, PointerType,
 };
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
@@ -256,7 +256,7 @@ fn single_winner_rule() {
     let mut registry = GestureRegistry::new();
     let arbiter = GestureArbiter::new();
 
-    registry.begin_session(PointerId::MOUSE);
+    registry.begin_session(PointerId::MOUSE, PointerType::Mouse);
 
     let widget_a = TreeWidgetId(1);
     let widget_b = TreeWidgetId(2);
@@ -329,40 +329,50 @@ fn priority_resolution_is_deterministic() {
         TreeWidgetId(3),
         GestureKind::Scroll,
     );
-    let custom = halcyon::core::event::GestureCandidate::new_with_id(
+    // RFC-HAL-128 Stage 7: Use Select instead of Custom (Custom is not legal for Mouse)
+    let select = halcyon::core::event::GestureCandidate::new_with_id(
         custom_id,
         TreeWidgetId(4),
-        GestureKind::Custom,
+        GestureKind::Select,
     );
 
-    // Test: Resize wins against all others
+    // RFC-HAL-128 Stage 7: Drag is the PRIMARY gesture for Mouse, so it wins over all others
+    // Priority order for Mouse: Drag (primary=0), Resize(1), Scroll(3), Select(4)
     let candidates: Vec<&halcyon::core::event::GestureCandidate> =
-        vec![&drag, &scroll, &resize, &custom];
-    let winner = arbiter.resolve_priority(&candidates);
+        vec![&drag, &scroll, &resize, &select];
+    let winner = arbiter.resolve_priority(&candidates, PointerType::Mouse);
     assert!(winner.is_some());
-    assert_eq!(winner.unwrap().kind, GestureKind::Resize);
+    assert_eq!(
+        winner.unwrap().kind,
+        GestureKind::Drag,
+        "Drag is Mouse primary and wins over all others"
+    );
 
-    // Test: Drag wins against Scroll and Custom
-    let candidates: Vec<&halcyon::core::event::GestureCandidate> = vec![&scroll, &drag, &custom];
-    let winner = arbiter.resolve_priority(&candidates);
+    // Test: Resize wins against Scroll and Select (Drag not present)
+    let candidates: Vec<&halcyon::core::event::GestureCandidate> = vec![&scroll, &resize, &select];
+    let winner = arbiter.resolve_priority(&candidates, PointerType::Mouse);
     assert!(winner.is_some());
-    assert_eq!(winner.unwrap().kind, GestureKind::Drag);
+    assert_eq!(
+        winner.unwrap().kind,
+        GestureKind::Resize,
+        "Resize wins when Drag is not present"
+    );
 
-    // Test: Scroll wins against Custom
-    let candidates: Vec<&halcyon::core::event::GestureCandidate> = vec![&custom, &scroll];
-    let winner = arbiter.resolve_priority(&candidates);
+    // Test: Scroll wins against Select
+    let candidates: Vec<&halcyon::core::event::GestureCandidate> = vec![&select, &scroll];
+    let winner = arbiter.resolve_priority(&candidates, PointerType::Mouse);
     assert!(winner.is_some());
     assert_eq!(winner.unwrap().kind, GestureKind::Scroll);
 
-    // Test: Custom alone
-    let candidates: Vec<&halcyon::core::event::GestureCandidate> = vec![&custom];
-    let winner = arbiter.resolve_priority(&candidates);
+    // Test: Select alone
+    let candidates: Vec<&halcyon::core::event::GestureCandidate> = vec![&select];
+    let winner = arbiter.resolve_priority(&candidates, PointerType::Mouse);
     assert!(winner.is_some());
-    assert_eq!(winner.unwrap().kind, GestureKind::Custom);
+    assert_eq!(winner.unwrap().kind, GestureKind::Select);
 
     // Test: Empty list
     let candidates: Vec<&halcyon::core::event::GestureCandidate> = vec![];
-    let winner = arbiter.resolve_priority(&candidates);
+    let winner = arbiter.resolve_priority(&candidates, PointerType::Mouse);
     assert!(winner.is_none());
 }
 
@@ -395,6 +405,7 @@ fn commit_requires_explicit_request() {
             kind: PointerEventKind::Down,
             button: Some(PointerButton::Primary),
             modifiers: Default::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 
@@ -414,6 +425,7 @@ fn commit_requires_explicit_request() {
             kind: PointerEventKind::Move,
             button: None,
             modifiers: Default::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 
@@ -466,6 +478,7 @@ fn commit_triggers_capture() {
             kind: PointerEventKind::Down,
             button: Some(PointerButton::Primary),
             modifiers: Default::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 
@@ -485,6 +498,7 @@ fn commit_triggers_capture() {
             kind: PointerEventKind::Move,
             button: None,
             modifiers: Default::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 
@@ -515,16 +529,16 @@ fn losers_are_cancelled() {
     let mut registry = GestureRegistry::new();
     let arbiter = GestureArbiter::new();
 
-    registry.begin_session(PointerId::MOUSE);
+    registry.begin_session(PointerId::MOUSE, PointerType::Mouse);
 
     let widget_a = TreeWidgetId(1);
     let widget_b = TreeWidgetId(2);
     let widget_c = TreeWidgetId(3);
 
-    // Register three candidates
+    // Register three candidates (all legal for Mouse per Stage 7)
     registry.register_candidate_request(PointerId::MOUSE, widget_a, GestureKind::Drag, None);
     registry.register_candidate_request(PointerId::MOUSE, widget_b, GestureKind::Scroll, None);
-    registry.register_candidate_request(PointerId::MOUSE, widget_c, GestureKind::Custom, None);
+    registry.register_candidate_request(PointerId::MOUSE, widget_c, GestureKind::Select, None);
 
     let candidates = registry.candidates(PointerId::MOUSE);
     assert_eq!(candidates.len(), 3);
@@ -580,6 +594,7 @@ fn no_commit_no_capture() {
             kind: PointerEventKind::Down,
             button: Some(PointerButton::Primary),
             modifiers: Default::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 
@@ -603,6 +618,7 @@ fn no_commit_no_capture() {
             kind: PointerEventKind::Move,
             button: None,
             modifiers: Default::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 
@@ -650,7 +666,7 @@ fn commit_fails_for_unknown_candidate() {
     let mut registry = GestureRegistry::new();
     let arbiter = GestureArbiter::new();
 
-    registry.begin_session(PointerId::MOUSE);
+    registry.begin_session(PointerId::MOUSE, PointerType::Mouse);
     registry.register_candidate_request(PointerId::MOUSE, TreeWidgetId(1), GestureKind::Drag, None);
 
     // Try to commit with wrong candidate ID
@@ -676,7 +692,7 @@ fn session_cleared_on_pointer_up_clears_commit() {
     let mut registry = GestureRegistry::new();
     let arbiter = GestureArbiter::new();
 
-    registry.begin_session(PointerId::MOUSE);
+    registry.begin_session(PointerId::MOUSE, PointerType::Mouse);
     registry.register_candidate_request(PointerId::MOUSE, TreeWidgetId(1), GestureKind::Drag, None);
 
     let candidate_id = registry.candidates(PointerId::MOUSE)[0].candidate_id;
@@ -884,6 +900,7 @@ fn commit_priority_wins_even_if_lower_priority_requests_first() {
             kind: PointerEventKind::Down,
             button: Some(PointerButton::Primary),
             modifiers: Default::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 
@@ -913,6 +930,7 @@ fn commit_priority_wins_even_if_lower_priority_requests_first() {
             kind: PointerEventKind::Move,
             button: None,
             modifiers: Default::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 

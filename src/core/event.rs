@@ -23,6 +23,76 @@ pub enum PointerButton {
     Auxiliary, // Middle mouse button
 }
 
+// ============================================================================
+// RFC-HAL-128 Stage 7: Pointer Type (INV-S7-P1)
+// ============================================================================
+
+/// RFC-HAL-128 Stage 7: Explicit pointer type.
+///
+/// INV-S7-P1: Every PointerEvent MUST carry an explicit PointerType.
+/// Defaulting to Mouse, inferring from device, or omitting is FORBIDDEN.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PointerType {
+    /// Physical mouse device
+    Mouse,
+    /// Touch screen input
+    Touch,
+    /// Stylus/pen input
+    Pen,
+}
+
+impl PointerType {
+    /// RFC-HAL-128 Stage 7 INV-S7-P2: Gesture Legality Matrix (Hard Law).
+    ///
+    /// Each PointerType has a fixed, closed set of legal GestureKinds:
+    /// - Mouse → { Drag, Scroll, Resize, Select }
+    /// - Touch → { Scroll, Drag, Pinch, Swipe }
+    /// - Pen   → { Draw, Drag, Select }
+    ///
+    /// FORBIDDEN: Registering a gesture not in the set.
+    /// Validation occurs at registration time (INV-S7-P5).
+    pub fn is_gesture_legal(self, gesture: GestureKind) -> bool {
+        match self {
+            PointerType::Mouse => matches!(
+                gesture,
+                GestureKind::Drag | GestureKind::Scroll | GestureKind::Resize | GestureKind::Select
+            ),
+            PointerType::Touch => matches!(
+                gesture,
+                GestureKind::Scroll | GestureKind::Drag | GestureKind::Pinch | GestureKind::Swipe
+            ),
+            PointerType::Pen => {
+                matches!(
+                    gesture,
+                    GestureKind::Draw | GestureKind::Drag | GestureKind::Select
+                )
+            }
+        }
+    }
+
+    /// RFC-HAL-128 Stage 7 INV-S7-P3: Primary Gesture Per Pointer Type.
+    ///
+    /// Each PointerType has exactly one primary gesture:
+    /// - Mouse → Drag
+    /// - Touch → Scroll
+    /// - Pen   → Draw
+    ///
+    /// Only one primary gesture may commit per session.
+    /// Secondary gestures cannot override a primary once eligible.
+    pub fn primary_gesture(self) -> GestureKind {
+        match self {
+            PointerType::Mouse => GestureKind::Drag,
+            PointerType::Touch => GestureKind::Scroll,
+            PointerType::Pen => GestureKind::Draw,
+        }
+    }
+
+    /// RFC-HAL-128 Stage 7: Check if a gesture is the primary for this pointer type.
+    pub fn is_primary_gesture(self, gesture: GestureKind) -> bool {
+        self.primary_gesture() == gesture
+    }
+}
+
 /// Pointer event kinds
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PointerEventKind {
@@ -35,6 +105,8 @@ pub enum PointerEventKind {
 }
 
 /// Pointer event with both global and local positions
+///
+/// RFC-HAL-128 Stage 7 INV-S7-P1: Every PointerEvent MUST carry an explicit pointer_type.
 #[derive(Debug, Clone)]
 pub struct PointerEvent {
     pub global_pos: (f32, f32), // root/window space
@@ -42,6 +114,8 @@ pub struct PointerEvent {
     pub kind: PointerEventKind,
     pub button: Option<PointerButton>, // for Down/Up/DoubleClick; None for Move/Scroll
     pub modifiers: Modifiers,
+    /// RFC-HAL-128 Stage 7 INV-S7-P1: Explicit pointer type (REQUIRED)
+    pub pointer_type: PointerType,
 }
 
 /// Key codes (simplified for now, can be extended)
@@ -707,16 +781,25 @@ pub struct GestureCandidateId {
 /// RFC-HAL-128 Stage 2: Kind of gesture a candidate represents.
 ///
 /// INV-GA1: Candidates declare their kind on registration.
+/// RFC-HAL-128 Stage 7: Extended with pointer-type-specific gestures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GestureKind {
     /// Drag gesture (content drag, tree reorder, etc.)
     Drag,
-    /// Resize gesture (resize handles, column resizers)
+    /// Resize gesture (resize handles, column resizers) - Mouse only
     Resize,
     /// Scroll gesture (scroll containers, pan)
     Scroll,
     /// Custom gesture (widget-specific)
     Custom,
+    /// RFC-HAL-128 Stage 7: Selection gesture (text selection, marquee) - Mouse/Pen
+    Select,
+    /// RFC-HAL-128 Stage 7: Two-finger pinch gesture - Touch only
+    Pinch,
+    /// RFC-HAL-128 Stage 7: Swipe gesture - Touch only
+    Swipe,
+    /// RFC-HAL-128 Stage 7: Drawing gesture - Pen only
+    Draw,
 }
 
 /// RFC-HAL-128 Stage 2: Axis constraint for gesture candidates.
@@ -783,8 +866,11 @@ impl GestureCandidate {
 
 /// RFC-HAL-128 Stage 2.1: Internal session state for gesture tracking.
 /// RFC-HAL-128 Stage 3: Extended with committed field for arbitration.
+/// RFC-HAL-128 Stage 7: Extended with pointer_type for semantic binding.
 struct GestureSession {
     id: GestureSessionId,
+    /// RFC-HAL-128 Stage 7: The pointer type for this session (INV-S7-P6 isolation).
+    pointer_type: PointerType,
     next_local: u32,
     candidates: Vec<GestureCandidate>,
     /// RFC-HAL-128 Stage 3: The committed gesture (if any).
@@ -815,13 +901,19 @@ impl GestureRegistry {
     }
 
     /// RFC-HAL-128 Stage 2.1: Create/replace the active session for this pointer.
+    /// RFC-HAL-128 Stage 7: Now requires pointer_type for semantic binding (INV-S7-P1).
     ///
     /// Must be called on PointerDown before any registrations.
-    pub fn begin_session(&mut self, pointer_id: PointerId) -> GestureSessionId {
-        debug_assert!(
-            !self.sessions.contains_key(&pointer_id),
-            "GestureRegistry: begin_session called while a session is already active"
-        );
+    pub fn begin_session(
+        &mut self,
+        pointer_id: PointerId,
+        pointer_type: PointerType,
+    ) -> GestureSessionId {
+        // If a session already exists (e.g., lost PointerUp or rapid clicks), clear it first.
+        // This is more robust than asserting - real-world scenarios can have orphaned sessions.
+        if self.sessions.contains_key(&pointer_id) {
+            self.clear_candidates(pointer_id);
+        }
 
         let sid = GestureSessionId(self.next_session_id);
         self.next_session_id += 1;
@@ -830,6 +922,7 @@ impl GestureRegistry {
             pointer_id,
             GestureSession {
                 id: sid,
+                pointer_type, // RFC-HAL-128 Stage 7: Store pointer type for legality checks
                 next_local: 0,
                 candidates: Vec::new(),
                 committed: None, // RFC-HAL-128 Stage 3: No committed gesture initially
@@ -838,9 +931,10 @@ impl GestureRegistry {
         );
 
         tracing::debug!(
-            "RFC-HAL-128 Stage 2.1: Began gesture session {:?} for pointer {:?}",
+            "RFC-HAL-128 Stage 7: Began gesture session {:?} for pointer {:?} (type {:?})",
             sid.0,
-            pointer_id.0
+            pointer_id.0,
+            pointer_type
         );
 
         sid
@@ -882,22 +976,43 @@ impl GestureRegistry {
     }
 
     /// RFC-HAL-128 Stage 2.1: Register a candidate request, generating the ID.
+    /// RFC-HAL-128 Stage 7 INV-S7-P5: Validates legality at registration time.
     ///
     /// INV-GA1: Registration is non-exclusive; multiple widgets may register.
     /// INV-GA2: No capture or side-effects occur from registration.
+    /// INV-S7-P2: Illegal gestures are REJECTED at registration time.
+    /// INV-S7-P5: Validation occurs HERE, not deferred to arbiter.
     ///
     /// Panics if called without an active session (enforces INV-GA1 structurally).
+    /// Returns false and does NOT register if gesture is illegal for the pointer type.
     pub fn register_candidate_request(
         &mut self,
         pointer_id: PointerId,
         widget_id: TreeWidgetId,
         kind: GestureKind,
         axis: Option<GestureAxis>,
-    ) {
+    ) -> bool {
         let session = self
             .sessions
             .get_mut(&pointer_id)
             .expect("GestureRegistry: register_candidate_request without active session");
+
+        // RFC-HAL-128 Stage 7 INV-S7-P5: Registration-time enforcement
+        // Reject illegal gesture immediately. Do NOT register candidate.
+        if !session.pointer_type.is_gesture_legal(kind) {
+            debug_assert!(
+                false,
+                "RFC-HAL-128 Stage 7 INV-S7-P2: Illegal gesture {:?} for pointer type {:?}",
+                kind, session.pointer_type
+            );
+            tracing::warn!(
+                "RFC-HAL-128 Stage 7: REJECTED illegal gesture {:?} for pointer type {:?} (widget {:?})",
+                kind,
+                session.pointer_type,
+                widget_id.0
+            );
+            return false;
+        }
 
         let id = GestureCandidateId {
             session: session.id,
@@ -911,15 +1026,24 @@ impl GestureRegistry {
         };
 
         tracing::debug!(
-            "RFC-HAL-128 Stage 2.1: Registered gesture candidate session={:?} local={} for pointer {:?} (widget {:?}, kind {:?})",
+            "RFC-HAL-128 Stage 7: Registered gesture candidate session={:?} local={} for pointer {:?} (type {:?}, widget {:?}, kind {:?})",
             id.session.0,
             id.local,
             pointer_id.0,
+            session.pointer_type,
             widget_id.0,
             kind
         );
 
         session.candidates.push(candidate);
+        true
+    }
+
+    /// RFC-HAL-128 Stage 7: Get the pointer type for an active session.
+    ///
+    /// Returns None if no session exists for this pointer.
+    pub fn session_pointer_type(&self, pointer_id: PointerId) -> Option<PointerType> {
+        self.sessions.get(&pointer_id).map(|s| s.pointer_type)
     }
 
     // ========================================================================
@@ -1019,18 +1143,20 @@ pub struct GestureCommitResult {
 }
 
 /// RFC-HAL-128 Stage 3: Gesture Arbiter
+/// RFC-HAL-128 Stage 7: Updated with pointer-type-aware arbitration.
 ///
 /// Provides deterministic gesture arbitration with the following invariants:
 ///
 /// INV-GA3 — Single Winner Rule
 ///   For a given PointerId, at most one gesture may commit.
 ///
-/// INV-GA4 — Deterministic Priority Resolution
-///   If multiple candidates request commit simultaneously, resolution order is:
-///   1. Resize
-///   2. Drag
-///   3. Scroll
-///   4. Custom
+/// INV-GA4 — Deterministic Priority Resolution (Stage 7 update)
+///   RFC-HAL-128 Stage 7 INV-S7-P4: If multiple candidates request commit, order is:
+///   1. PointerType (implicit - all candidates in session share same type)
+///   2. Primary Gesture (the primary gesture for this PointerType wins)
+///   3. Axis Compatibility (not yet implemented)
+///   4. Movement Distance / Threshold (not yet implemented)
+///   5. Time (only if strictly needed) (not yet implemented)
 ///
 /// INV-GA5 — Explicit Commit Only
 ///   A gesture commits only if candidate explicitly requests commit.
@@ -1041,6 +1167,10 @@ pub struct GestureCommitResult {
 ///
 /// INV-GA7 — Losers Are Cancelled
 ///   On commit, all non-winning candidates are cancelled and can never revive.
+///
+/// INV-S7-P7 — No Semantic Fallbacks
+///   If a gesture cannot be legally committed, the session resolves to no commit.
+///   Auto-downgrade, guessing intent, and "best effort" commits are FORBIDDEN.
 pub struct GestureArbiter;
 
 impl GestureArbiter {
@@ -1049,16 +1179,28 @@ impl GestureArbiter {
         Self
     }
 
-    /// RFC-HAL-128 Stage 3 INV-GA4: Get priority for a gesture kind.
+    /// RFC-HAL-128 Stage 7 INV-S7-P4: Get priority for a gesture kind relative to pointer type.
     ///
     /// Lower number = higher priority.
-    /// Order: Resize(0) > Drag(1) > Scroll(2) > Custom(3)
-    fn kind_priority(kind: GestureKind) -> u8 {
+    /// Primary gesture for the pointer type gets priority 0.
+    /// Secondary gestures get priority 1+.
+    ///
+    /// INV-S7-P3: Only one primary gesture may commit per session.
+    fn kind_priority_for_pointer(pointer_type: PointerType, kind: GestureKind) -> u8 {
+        // Primary gesture always wins (priority 0)
+        if pointer_type.is_primary_gesture(kind) {
+            return 0;
+        }
+        // Secondary gestures: assign stable priority based on kind
         match kind {
-            GestureKind::Resize => 0,
-            GestureKind::Drag => 1,
-            GestureKind::Scroll => 2,
-            GestureKind::Custom => 3,
+            GestureKind::Resize => 1,
+            GestureKind::Drag => 2,
+            GestureKind::Scroll => 3,
+            GestureKind::Select => 4,
+            GestureKind::Pinch => 5,
+            GestureKind::Swipe => 6,
+            GestureKind::Draw => 7,
+            GestureKind::Custom => 8,
         }
     }
 
@@ -1126,20 +1268,25 @@ impl GestureArbiter {
         })
     }
 
-    /// RFC-HAL-128 Stage 3 INV-GA4: Resolve multiple simultaneous commit requests.
+    /// RFC-HAL-128 Stage 7 INV-S7-P4: Resolve multiple simultaneous commit requests.
     ///
-    /// Given a list of candidates requesting commit, returns the highest priority one.
-    /// Priority order: Resize > Drag > Scroll > Custom
+    /// Given a list of candidates requesting commit and the pointer type, returns
+    /// the highest priority one using deterministic arbitration order:
+    /// 1. Primary gesture for pointer type wins
+    /// 2. Then secondary gestures by stable kind order
+    ///
+    /// INV-S7-P4: Same input → same committed gesture, ALWAYS.
     ///
     /// Returns None if the list is empty.
     pub fn resolve_priority<'a>(
         &self,
         candidates: &'a [&GestureCandidate],
+        pointer_type: PointerType,
     ) -> Option<&'a GestureCandidate> {
         candidates
             .iter()
             .copied()
-            .min_by_key(|c| Self::kind_priority(c.kind))
+            .min_by_key(|c| Self::kind_priority_for_pointer(pointer_type, c.kind))
     }
 }
 

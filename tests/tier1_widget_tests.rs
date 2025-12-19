@@ -2,7 +2,7 @@
 
 use halcyon::core::app::layout_tree;
 use halcyon::core::event::{
-    Event, EventPhase, Modifiers, PointerButton, PointerEvent, PointerEventKind,
+    Event, EventPhase, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerType,
 };
 use halcyon::core::layout::{Alignment, Constraints, FlexParams};
 use halcyon::core::math::Size;
@@ -236,6 +236,7 @@ fn test_button_state_machine() {
         kind: PointerEventKind::Down,
         button: Some(PointerButton::Primary),
         modifiers: Modifiers::default(),
+        pointer_type: PointerType::Mouse,
     });
 
     button.handle_event(&mut cx, &down_event, EventPhase::Target);
@@ -250,6 +251,7 @@ fn test_button_state_machine() {
         kind: PointerEventKind::Up,
         button: Some(PointerButton::Primary),
         modifiers: Modifiers::default(),
+        pointer_type: PointerType::Mouse,
     });
 
     button.handle_event(&mut cx, &up_event, EventPhase::Target);
@@ -303,6 +305,7 @@ fn test_scroll_area_bounds() {
         },
         button: None,
         modifiers: Modifiers::default(),
+        pointer_type: PointerType::Mouse,
     });
 
     scroll_area.handle_event(&mut event_cx, &scroll_event, EventPhase::Target);

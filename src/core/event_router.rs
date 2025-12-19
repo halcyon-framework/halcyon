@@ -5,7 +5,7 @@
 use crate::core::event::{
     CancellationReason, Event, EventPhase, FocusManager, FusedInputEvent, GestureArbiter,
     GestureRegistry, KeyCode, KeyEvent, Modifiers, PointerButton, PointerCapture,
-    PointerCaptureManager, PointerEvent, PointerEventKind, PointerId,
+    PointerCaptureManager, PointerEvent, PointerEventKind, PointerId, PointerType,
 };
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
@@ -103,13 +103,16 @@ impl EventRouter {
             // RFC-HAL-038 Stage 8: If capture is active, route Down to captured widget
             // RFC-HAL-128: Use PointerCaptureManager for capture state
             // RFC-HAL-128 Stage 2.1: Begin gesture session before widget handles Down
+            // RFC-HAL-128 Stage 7: Pass pointer_type for semantic binding
             PointerEventKind::Down
             | PointerEventKind::DoubleClick
             | PointerEventKind::TripleClick => {
                 // RFC-HAL-128 Stage 2.1: Begin session ONLY on physical PointerDown
                 // DoubleClick/TripleClick are semantic derivatives, not lifecycle boundaries
+                // RFC-HAL-128 Stage 7 INV-S7-P1: pointer_type is explicit and required
                 if matches!(event.kind, PointerEventKind::Down) {
-                    self.gesture_registry.begin_session(PointerId::MOUSE);
+                    self.gesture_registry
+                        .begin_session(PointerId::MOUSE, event.pointer_type);
                 }
 
                 if let Some(captured_id) = self
@@ -551,21 +554,28 @@ impl EventRouter {
     }
 
     /// RFC-HAL-128 Stage 3 Fix: Resolve all pending gesture commit requests for a pointer.
+    /// RFC-HAL-128 Stage 7: Now uses PointerType for deterministic arbitration.
     ///
     /// Called once per pointer after event dispatch to enforce priority-based arbitration.
-    /// This ensures the winner is determined by gesture kind priority (Resize > Drag > Scroll > Custom),
-    /// not by widget dispatch order.
+    /// INV-S7-P4: Primary gesture for pointer type wins, then secondary by stable order.
     ///
     /// INV-GA3: At most one gesture may commit per PointerId.
     /// INV-GA4: Priority-based resolution independent of dispatch order.
     /// INV-GA5: Commit only happens when explicitly requested.
     /// INV-GA6: On commit, pointer is captured for the winning widget.
     /// INV-GA7: Losers are structurally removed from the registry.
+    /// INV-S7-P7: No semantic fallbacks - if no legal commit, session resolves to none.
     fn resolve_gesture_commits_for_pointer(&mut self, pointer_id: PointerId) {
         // If no active session, nothing to resolve
         if self.gesture_registry.session_id(pointer_id).is_none() {
             return;
         }
+
+        // RFC-HAL-128 Stage 7: Get pointer type for priority resolution
+        let pointer_type = match self.gesture_registry.session_pointer_type(pointer_id) {
+            Some(pt) => pt,
+            None => return, // No session, nothing to resolve
+        };
 
         // If already committed, drain pending requests and return
         if self.gesture_registry.is_committed(pointer_id) {
@@ -579,7 +589,8 @@ impl EventRouter {
             return;
         }
 
-        // INV-GA4: Use GestureArbiter::resolve_priority for single-authority priority resolution.
+        // INV-GA4 / INV-S7-P4: Use GestureArbiter::resolve_priority with pointer_type
+        // for single-authority priority resolution.
         // Scope the borrow of gesture_registry to extract winner info before mutation.
         let winner_info: Option<(
             crate::core::event::GestureCandidateId,
@@ -591,8 +602,9 @@ impl EventRouter {
                 .filter_map(|id| self.gesture_registry.get_candidate(pointer_id, *id))
                 .collect();
 
+            // RFC-HAL-128 Stage 7: Pass pointer_type for deterministic arbitration
             self.gesture_arbiter
-                .resolve_priority(&pending_candidates)
+                .resolve_priority(&pending_candidates, pointer_type)
                 .map(|c| (c.candidate_id, c.widget_id, c.kind))
         }; // borrow of gesture_registry ends here
 
@@ -1449,6 +1461,7 @@ impl EventRouter {
                     kind: PointerEventKind::Move,
                     button: None,
                     modifiers: Modifiers::default(),
+                    pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
                 };
                 self.route_pointer_event(tree, pointer_event);
             }
@@ -1492,6 +1505,7 @@ impl EventRouter {
                     kind,
                     button: Some(button),
                     modifiers: Modifiers::default(),
+                    pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
                 };
                 self.route_pointer_event(tree, pointer_event);
             }
@@ -1503,6 +1517,7 @@ impl EventRouter {
                     kind: PointerEventKind::Up,
                     button: Some(button),
                     modifiers: Modifiers::default(),
+                    pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
                 };
                 self.route_pointer_event(tree, pointer_event);
             }
@@ -1520,6 +1535,7 @@ impl EventRouter {
                     kind: PointerEventKind::Move,
                     button: None,
                     modifiers: Modifiers::default(),
+                    pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
                 };
                 self.route_pointer_event(tree, pointer_event);
             }
@@ -1539,6 +1555,7 @@ impl EventRouter {
                         kind: PointerEventKind::Up,
                         button: Some(button),
                         modifiers: Modifiers::default(),
+                        pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
                     };
                     self.route_pointer_event(tree, pointer_event);
                 } else {
@@ -1562,6 +1579,7 @@ impl EventRouter {
                     },
                     button: None,
                     modifiers: Modifiers::default(),
+                    pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
                 };
                 self.route_pointer_event(tree, pointer_event);
             }
@@ -1827,6 +1845,7 @@ mod tests {
                 kind: PointerEventKind::Move,
                 button: None,
                 modifiers: Modifiers::default(),
+                pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
             };
             router.route_pointer_event(&mut tree, pointer_event);
         }

@@ -11,7 +11,7 @@
 
 use halcyon::core::event::{
     CancellationReason, Event, EventPhase, FusedInputEvent, GestureKind, GestureRegistry, KeyCode,
-    Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId,
+    Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId, PointerType,
 };
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
@@ -148,6 +148,7 @@ fn send_pointer_down(router: &mut EventRouter, tree: &mut WidgetTree, x: f32, y:
             kind: PointerEventKind::Down,
             button: Some(PointerButton::Primary),
             modifiers: Modifiers::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 }
@@ -162,6 +163,7 @@ fn send_pointer_up(router: &mut EventRouter, tree: &mut WidgetTree, x: f32, y: f
             kind: PointerEventKind::Up,
             button: Some(PointerButton::Primary),
             modifiers: Modifiers::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 }
@@ -176,6 +178,7 @@ fn send_pointer_move(router: &mut EventRouter, tree: &mut WidgetTree, x: f32, y:
             kind: PointerEventKind::Move,
             button: None,
             modifiers: Modifiers::default(),
+            pointer_type: PointerType::Mouse,
         },
     );
 }

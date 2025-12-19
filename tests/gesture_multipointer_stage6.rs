@@ -9,7 +9,8 @@
 // Stage 6 scope: Multi-pointer independence, isolation, and explicit cancellation.
 
 use halcyon::core::event::{
-    CancellationReason, GestureAxis, GestureKind, GestureRegistry, PointerCaptureManager, PointerId,
+    CancellationReason, GestureAxis, GestureKind, GestureRegistry, PointerCaptureManager,
+    PointerId, PointerType,
 };
 use halcyon::utils::id::TreeWidgetId;
 
@@ -30,8 +31,8 @@ fn independent_sessions_no_cross_pollution() {
     let widget_y = TreeWidgetId(200);
 
     // Begin sessions for both pointers
-    let session_a = registry.begin_session(pointer_a);
-    let session_b = registry.begin_session(pointer_b);
+    let session_a = registry.begin_session(pointer_a, PointerType::Mouse);
+    let session_b = registry.begin_session(pointer_b, PointerType::Mouse);
 
     // Sessions must be distinct
     assert_ne!(session_a.0, session_b.0, "Session IDs must be unique");
@@ -171,8 +172,8 @@ fn independent_commit_per_pointer() {
     let widget_y = TreeWidgetId(200);
 
     // Begin sessions
-    registry.begin_session(pointer_a);
-    registry.begin_session(pointer_b);
+    registry.begin_session(pointer_a, PointerType::Mouse);
+    registry.begin_session(pointer_b, PointerType::Mouse);
 
     // Register candidates
     registry.register_candidate_request(pointer_a, widget_x, GestureKind::Drag, None);
@@ -239,8 +240,8 @@ fn selective_cancellation_widget_destruction() {
     let widget_y = TreeWidgetId(200); // Will survive
 
     // Begin sessions
-    registry.begin_session(pointer_a);
-    registry.begin_session(pointer_b);
+    registry.begin_session(pointer_a, PointerType::Mouse);
+    registry.begin_session(pointer_b, PointerType::Mouse);
 
     // Pointer A interacts with widget X (will be destroyed)
     registry.register_candidate_request(pointer_a, widget_x, GestureKind::Drag, None);
@@ -304,9 +305,9 @@ fn global_cancellation_cancels_all_pointers() {
     let widget_z = TreeWidgetId(300);
 
     // Begin sessions for all pointers
-    registry.begin_session(pointer_a);
-    registry.begin_session(pointer_b);
-    registry.begin_session(pointer_c);
+    registry.begin_session(pointer_a, PointerType::Mouse);
+    registry.begin_session(pointer_b, PointerType::Mouse);
+    registry.begin_session(pointer_c, PointerType::Mouse);
 
     // Register candidates and captures
     registry.register_candidate_request(pointer_a, widget_x, GestureKind::Drag, None);
@@ -404,7 +405,7 @@ fn active_pointers_returns_correct_set() {
     assert!(capture_mgr.active_pointers().is_empty());
 
     // Add pointer A
-    registry.begin_session(pointer_a);
+    registry.begin_session(pointer_a, PointerType::Mouse);
     capture_mgr
         .request_capture(pointer_a, TreeWidgetId(100))
         .unwrap();
@@ -418,7 +419,7 @@ fn active_pointers_returns_correct_set() {
     assert!(active_captures.contains(&pointer_a));
 
     // Add pointer B
-    registry.begin_session(pointer_b);
+    registry.begin_session(pointer_b, PointerType::Mouse);
     capture_mgr
         .request_capture(pointer_b, TreeWidgetId(200))
         .unwrap();
@@ -461,7 +462,7 @@ fn multiple_candidates_per_pointer() {
     let widget_y = TreeWidgetId(200);
     let widget_z = TreeWidgetId(300);
 
-    registry.begin_session(pointer_a);
+    registry.begin_session(pointer_a, PointerType::Mouse);
 
     // Register multiple candidates from different widgets for same pointer
     registry.register_candidate_request(pointer_a, widget_x, GestureKind::Drag, None);
@@ -520,9 +521,9 @@ fn pointers_for_widget_correctness() {
     let widget_b_only = TreeWidgetId(300);
 
     // Begin sessions
-    registry.begin_session(pointer_a);
-    registry.begin_session(pointer_b);
-    registry.begin_session(pointer_c);
+    registry.begin_session(pointer_a, PointerType::Mouse);
+    registry.begin_session(pointer_b, PointerType::Mouse);
+    registry.begin_session(pointer_c, PointerType::Mouse);
 
     // Pointer A and B both have candidates for widget_shared
     registry.register_candidate_request(pointer_a, widget_shared, GestureKind::Drag, None);
@@ -531,8 +532,8 @@ fn pointers_for_widget_correctness() {
     // Only pointer A has candidate for widget_a_only
     registry.register_candidate_request(pointer_a, widget_a_only, GestureKind::Resize, None);
 
-    // Only pointer B has candidate for widget_b_only
-    registry.register_candidate_request(pointer_b, widget_b_only, GestureKind::Custom, None);
+    // Only pointer B has candidate for widget_b_only (Select is legal for Mouse per Stage 7)
+    registry.register_candidate_request(pointer_b, widget_b_only, GestureKind::Select, None);
 
     // Pointer C has no candidates (just an active session)
 
