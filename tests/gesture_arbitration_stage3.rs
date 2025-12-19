@@ -694,3 +694,256 @@ fn session_cleared_on_pointer_up_clears_commit() {
     assert!(!registry.is_committed(PointerId::MOUSE));
     assert!(registry.committed_gesture(PointerId::MOUSE).is_none());
 }
+
+// ============================================================================
+// Test: commit_priority_wins_even_if_lower_priority_requests_first
+// ============================================================================
+
+/// A test widget that registers on ALL phases (to test priority across tree structure)
+struct PriorityTestWidget {
+    internal_id: WidgetInternalId,
+    #[allow(dead_code)]
+    name: &'static str,
+    state: Rc<RefCell<CommitTestState>>,
+    register_kind: Option<GestureKind>,
+    commit_threshold: f32,
+    start_pos: RefCell<Option<(f32, f32)>>,
+}
+
+impl PriorityTestWidget {
+    fn new(
+        name: &'static str,
+        state: Rc<RefCell<CommitTestState>>,
+        register_kind: Option<GestureKind>,
+        commit_threshold: f32,
+    ) -> Self {
+        Self {
+            internal_id: WidgetInternalId::new(),
+            name,
+            state,
+            register_kind,
+            commit_threshold,
+            start_pos: RefCell::new(None),
+        }
+    }
+}
+
+impl WidgetDowncast for PriorityTestWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for PriorityTestWidget {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        _constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        LayoutResult::fit(Size::new(100.0, 100.0))
+    }
+
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+    fn id(&self) -> WidgetInternalId {
+        self.internal_id
+    }
+
+    fn handle_event(
+        &mut self,
+        cx: &mut EventContext,
+        event: &halcyon::core::event::Event,
+        phase: halcyon::core::event::EventPhase,
+    ) -> bool {
+        // Handle events in Target phase (for inner widget) and Bubble phase (for outer widgets)
+        // This allows both nested widgets to register candidates
+        if phase != EventPhase::Target && phase != EventPhase::Bubble {
+            return false;
+        }
+
+        if let halcyon::core::event::Event::Pointer(pe) = event {
+            let kind_str = match pe.kind {
+                PointerEventKind::Down => "down",
+                PointerEventKind::Up => "up",
+                PointerEventKind::Move => "move",
+                PointerEventKind::Scroll { .. } => "scroll",
+                PointerEventKind::DoubleClick => "double",
+                PointerEventKind::TripleClick => "triple",
+            };
+            self.state
+                .borrow_mut()
+                .events
+                .push((kind_str, pe.local_pos.0, pe.local_pos.1));
+
+            if matches!(pe.kind, PointerEventKind::Down) {
+                if let Some(kind) = self.register_kind {
+                    cx.register_gesture_candidate(kind);
+                }
+                *self.start_pos.borrow_mut() = Some(pe.local_pos);
+            }
+
+            if matches!(pe.kind, PointerEventKind::Move) {
+                if let Some((start_x, start_y)) = *self.start_pos.borrow() {
+                    let dx = pe.local_pos.0 - start_x;
+                    let dy = pe.local_pos.1 - start_y;
+                    let distance = (dx * dx + dy * dy).sqrt();
+
+                    if distance >= self.commit_threshold && self.register_kind.is_some() {
+                        cx.request_gesture_commit();
+                        self.state.borrow_mut().commit_requested = true;
+                    }
+                }
+            }
+
+            // Don't stop propagation to allow both widgets to handle
+            false
+        } else {
+            false
+        }
+    }
+}
+
+/// RFC-HAL-128 Stage 3 Fix: Priority resolution works regardless of dispatch order.
+///
+/// This test creates a nested tree structure:
+///   Root
+///    └─ Outer (Scroll - lower priority)
+///        └─ Inner (Resize - higher priority)
+///
+/// Both widgets register candidates on Down and request commit on Move.
+/// The Outer widget (Scroll) is processed FIRST (in Capture phase).
+/// The Inner widget (Resize) is processed SECOND (in Target phase).
+///
+/// Despite Scroll requesting commit before Resize in dispatch order,
+/// the priority-based arbitration must select Resize as the winner.
+#[test]
+fn commit_priority_wins_even_if_lower_priority_requests_first() {
+    let state_outer = Rc::new(RefCell::new(CommitTestState::default()));
+    let state_inner = Rc::new(RefCell::new(CommitTestState::default()));
+
+    let mut tree = WidgetTree::new();
+
+    // Create tree: Root -> Outer (Scroll) -> Inner (Resize)
+    // Dispatch order for Down: Outer sees Capture first, then Inner sees Target
+    let root = tree.create_root(
+        Box::new(PriorityTestWidget::new(
+            "root",
+            Rc::new(RefCell::new(CommitTestState::default())),
+            None,
+            5.0,
+        )),
+        None,
+        0,
+    );
+    tree.set_rect(root, RectF::new(0.0, 0.0, 200.0, 200.0));
+
+    // Outer: registers Scroll (priority 2) - will be processed first in capture phase
+    let outer = tree.add_child(
+        root,
+        Box::new(PriorityTestWidget::new(
+            "outer",
+            state_outer.clone(),
+            Some(GestureKind::Scroll),
+            5.0,
+        )),
+        None,
+        0,
+    );
+    tree.set_rect(outer, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+    // Inner: registers Resize (priority 0) - will be processed second in target phase
+    let inner = tree.add_child(
+        outer,
+        Box::new(PriorityTestWidget::new(
+            "inner",
+            state_inner.clone(),
+            Some(GestureKind::Resize),
+            5.0,
+        )),
+        None,
+        0,
+    );
+    tree.set_rect(inner, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+    halcyon::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+    halcyon::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    tree.compute_viewports(root);
+
+    let inner_widget_id = tree.node(inner).unwrap().id;
+
+    let mut router = EventRouter::new();
+
+    // Pointer down at (50, 50) - hits Inner, but Outer sees it in Capture/Bubble
+    #[allow(deprecated)]
+    router.route_pointer_event(
+        &mut tree,
+        PointerEvent {
+            global_pos: (50.0, 50.0),
+            local_pos: (50.0, 50.0),
+            kind: PointerEventKind::Down,
+            button: Some(PointerButton::Primary),
+            modifiers: Default::default(),
+        },
+    );
+
+    // Both widgets should have registered candidates
+    let candidates = router.gesture_registry.candidates(PointerId::MOUSE);
+    assert_eq!(
+        candidates.len(),
+        2,
+        "Both widgets should have registered candidates"
+    );
+
+    // Verify we have one Scroll and one Resize candidate
+    let has_scroll = candidates.iter().any(|c| c.kind == GestureKind::Scroll);
+    let has_resize = candidates.iter().any(|c| c.kind == GestureKind::Resize);
+    assert!(
+        has_scroll && has_resize,
+        "Should have both Scroll and Resize candidates"
+    );
+
+    // Move pointer beyond threshold - both widgets request commit
+    #[allow(deprecated)]
+    router.route_pointer_event(
+        &mut tree,
+        PointerEvent {
+            global_pos: (60.0, 60.0),
+            local_pos: (60.0, 60.0),
+            kind: PointerEventKind::Move,
+            button: None,
+            modifiers: Default::default(),
+        },
+    );
+
+    // INV-GA4: Resize (priority 0) must win over Scroll (priority 2)
+    assert!(
+        router.gesture_registry.is_committed(PointerId::MOUSE),
+        "A gesture should have committed"
+    );
+
+    // INV-GA7: Losers are structurally removed - only winner remains
+    let remaining = router.gesture_registry.candidates(PointerId::MOUSE);
+    assert_eq!(
+        remaining.len(),
+        1,
+        "Only the winner should remain in the registry after commit"
+    );
+    assert_eq!(
+        remaining[0].kind,
+        GestureKind::Resize,
+        "The winner should be Resize (higher priority)"
+    );
+
+    // INV-GA6: Pointer capture should be held by the Resize widget (inner)
+    assert!(
+        router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        "Pointer should be captured after commit"
+    );
+    assert!(
+        router
+            .pointer_capture_manager
+            .is_captured_by(PointerId::MOUSE, inner_widget_id),
+        "Capture should be held by the Resize widget (inner)"
+    );
+}

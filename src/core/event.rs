@@ -782,6 +782,9 @@ struct GestureSession {
     /// RFC-HAL-128 Stage 3: The committed gesture (if any).
     /// INV-GA3: At most one gesture may commit per session.
     committed: Option<GestureCandidateId>,
+    /// RFC-HAL-128 Stage 3 Fix: Frame-scoped commit queue.
+    /// Commit requests are collected during dispatch and resolved once per pointer.
+    pending_commits: Vec<GestureCandidateId>,
 }
 
 /// RFC-HAL-128 Stage 2.1: Registry for gesture candidates with session-scoped IDs.
@@ -822,6 +825,7 @@ impl GestureRegistry {
                 next_local: 0,
                 candidates: Vec::new(),
                 committed: None, // RFC-HAL-128 Stage 3: No committed gesture initially
+                pending_commits: Vec::new(), // RFC-HAL-128 Stage 3 Fix: Empty commit queue
             },
         );
 
@@ -909,12 +913,75 @@ impl GestureRegistry {
 
         session.candidates.push(candidate);
     }
+
+    // ========================================================================
+    // RFC-HAL-128 Stage 3 Fix: Frame-scoped commit queue methods
+    // ========================================================================
+
+    /// RFC-HAL-128 Stage 3 Fix: Queue a commit request for later resolution.
+    ///
+    /// Commit requests are collected during event dispatch and resolved once
+    /// per pointer after all widgets have processed the event.
+    pub fn push_commit_request(&mut self, pointer_id: PointerId, candidate_id: GestureCandidateId) {
+        let session = self.sessions.get_mut(&pointer_id);
+        debug_assert!(
+            session.is_some(),
+            "push_commit_request: no active session for pointer"
+        );
+        if let Some(session) = session {
+            session.pending_commits.push(candidate_id);
+        }
+    }
+
+    /// RFC-HAL-128 Stage 3 Fix: Take and clear all pending commit requests.
+    ///
+    /// Called once per pointer after event dispatch to resolve commits.
+    pub fn take_commit_requests(&mut self, pointer_id: PointerId) -> Vec<GestureCandidateId> {
+        self.sessions
+            .get_mut(&pointer_id)
+            .map(|s| std::mem::take(&mut s.pending_commits))
+            .unwrap_or_default()
+    }
+
+    /// RFC-HAL-128 Stage 3 Fix: Retain only the winning candidate.
+    ///
+    /// INV-GA7: Losers are structurally removed from the registry.
+    /// After this call, candidates(pointer_id) returns exactly one candidate.
+    pub fn retain_only_winner(&mut self, pointer_id: PointerId, winner: GestureCandidateId) {
+        if let Some(session) = self.sessions.get_mut(&pointer_id) {
+            debug_assert!(
+                session.candidates.iter().any(|c| c.candidate_id == winner),
+                "retain_only_winner: winner not found in candidates"
+            );
+            session.candidates.retain(|c| c.candidate_id == winner);
+        }
+    }
 }
 
 impl Default for GestureRegistry {
     fn default() -> Self {
         Self::new()
     }
+}
+
+// ============================================================================
+// RFC-HAL-128 Stage 4: Cancellation Reasons
+// ============================================================================
+
+/// RFC-HAL-128 Stage 4: Reason for gesture/capture cancellation.
+///
+/// Used by `cancel_pointer_session` to track why a session was cancelled.
+/// INV-PC4, INV-PC5, INV-PC7, INV-GA-CANCEL apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CancellationReason {
+    /// User pressed Escape key (INV-PC4)
+    Escape,
+    /// Overlay took over input (INV-PC7 - RFC-HAL-127)
+    OverlayTakeover,
+    /// Widget was destroyed while holding capture/gesture
+    WidgetDestroyed,
+    /// System-initiated cancel (e.g., window lost focus)
+    SystemCancel,
 }
 
 // ============================================================================
@@ -1122,6 +1189,13 @@ impl GestureRegistry {
         self.sessions
             .get(&pointer_id)
             .and_then(|s| s.candidates.iter().find(|c| c.widget_id == widget_id))
+    }
+
+    /// RFC-HAL-128 Stage 4: Check if a session exists for this pointer.
+    ///
+    /// Used to verify INV-PC4 (Escape cancels everything) post-conditions.
+    pub fn has_session(&self, pointer_id: PointerId) -> bool {
+        self.sessions.contains_key(&pointer_id)
     }
 }
 

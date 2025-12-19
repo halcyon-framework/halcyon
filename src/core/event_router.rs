@@ -3,9 +3,9 @@
 // RFC-HAL-033: Input Fusion integration
 
 use crate::core::event::{
-    Event, EventPhase, FocusManager, FusedInputEvent, GestureArbiter, GestureRegistry, KeyCode,
-    KeyEvent, Modifiers, PointerButton, PointerCapture, PointerCaptureManager, PointerEvent,
-    PointerEventKind, PointerId,
+    CancellationReason, Event, EventPhase, FocusManager, FusedInputEvent, GestureArbiter,
+    GestureRegistry, KeyCode, KeyEvent, Modifiers, PointerButton, PointerCapture,
+    PointerCaptureManager, PointerEvent, PointerEventKind, PointerId,
 };
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
@@ -80,15 +80,23 @@ impl EventRouter {
     /// - On Move/Up while captured: route ONLY to captured widget (no hit-test)
     /// - On PointerUp: auto-release capture after delivery
     /// - Scroll/Wheel: never capture, always hit-test
+    ///
+    /// RFC-HAL-128 Stage 3.H: Single resolution point - gesture commit resolution happens
+    /// exactly once at the end of this function, after all dispatch phases complete.
     #[deprecated(
         since = "0.1.3",
         note = "Use route_input_event with FusedInputEvent instead"
     )]
     pub fn route_pointer_event(&mut self, tree: &mut WidgetTree, event: PointerEvent) {
+        // RFC-HAL-128 Stage 3.H: Track if this is an Up event for session teardown
+        let is_up = matches!(event.kind, PointerEventKind::Up);
+
         match event.kind {
             // Scroll events: never capture, always hit-test
+            // Scroll doesn't participate in gesture system - return early
             PointerEventKind::Scroll { .. } => {
                 self.route_scroll_event(tree, event);
+                return;
             }
 
             // Down event: hit-test to find target, capture will be set by widget
@@ -194,24 +202,9 @@ impl EventRouter {
                     // Dispatch to captured widget
                     // INV-PC6: Guaranteed delivery to captured widget (even outside window)
                     self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
-
-                    // Auto-release capture on Up
-                    // INV-PC3: Capture ends on pointer up
-                    if matches!(event.kind, PointerEventKind::Up) {
-                        tracing::info!("RFC-HAL-128: Auto-releasing capture after PointerUp");
-                        self.pointer_capture_manager
-                            .cancel_capture(PointerId::MOUSE);
-                        self.pointer_capture.release();
-                        // RFC-HAL-128 Stage 2: Clear gesture candidates on pointer up
-                        self.gesture_registry.clear_candidates(PointerId::MOUSE);
-                    }
                 } else {
                     // No capture: hit-test for Move (hover tracking), drop Up events
-                    // RFC-HAL-128 Stage 2: Cache event kind before potential move
-                    let is_move = matches!(event.kind, PointerEventKind::Move);
-                    let is_up = matches!(event.kind, PointerEventKind::Up);
-
-                    if is_move {
+                    if matches!(event.kind, PointerEventKind::Move) {
                         let (global_x, global_y) = event.global_pos;
                         if let Some(hit_result) = tree.hit_test(global_x, global_y) {
                             let target_id = hit_result.widget_id;
@@ -228,12 +221,23 @@ impl EventRouter {
                         }
                     }
                     // PointerUp without capture: drop (no widget to receive it)
-                    // RFC-HAL-128 Stage 2: Clear gesture candidates on pointer up (even without capture)
-                    if is_up {
-                        self.gesture_registry.clear_candidates(PointerId::MOUSE);
-                    }
                 }
             }
+        }
+
+        // RFC-HAL-128 Stage 3.H: Single resolution point - resolve all pending gesture commits
+        // after full dispatch (all phases, all widgets). This is the ONLY place resolution occurs.
+        self.resolve_gesture_commits_for_pointer(PointerId::MOUSE);
+
+        // RFC-HAL-128 Stage 3.H: Session teardown on PointerUp - AFTER resolution
+        // INV-PC3: Capture ends on pointer up
+        // INV-GA-TEARDOWN: pending_commits cleared with session (no stale state survives)
+        if is_up {
+            tracing::info!("RFC-HAL-128: Session teardown after PointerUp");
+            self.pointer_capture_manager
+                .cancel_capture(PointerId::MOUSE);
+            self.pointer_capture.release();
+            self.gesture_registry.clear_candidates(PointerId::MOUSE);
         }
     }
 
@@ -490,12 +494,23 @@ impl EventRouter {
                     );
                 }
 
-                // RFC-HAL-128 Stage 3: Process gesture commit requests
-                // INV-GA5: Commit only happens when explicitly requested
-                // INV-GA6: On commit, pointer is captured for the winning widget
-                // INV-GA7: Losing candidates are cancelled
+                // RFC-HAL-128 Stage 3 Fix: Queue commit requests for later resolution
+                // Commit requests are collected during dispatch and resolved once per pointer
+                // after all widgets have processed the event (priority-based arbitration).
                 if cx.take_pending_gesture_commit() {
-                    self.process_gesture_commit(widget_id);
+                    if let Some(candidate) = self
+                        .gesture_registry
+                        .get_candidate_for_widget(PointerId::MOUSE, widget_id)
+                    {
+                        let candidate_id = candidate.candidate_id;
+                        self.gesture_registry
+                            .push_commit_request(PointerId::MOUSE, candidate_id);
+                    } else {
+                        tracing::warn!(
+                            "RFC-HAL-128 Stage 3: Commit requested by widget {:?} but no candidate found",
+                            widget_id.0
+                        );
+                    }
                 }
 
                 return handled;
@@ -509,41 +524,74 @@ impl EventRouter {
         self.dispatch_to_widget(tree, widget_id, event, EventPhase::Target);
     }
 
-    /// RFC-HAL-128 Stage 3: Process a gesture commit request.
+    /// RFC-HAL-128 Stage 3 Fix: Resolve all pending gesture commit requests for a pointer.
+    ///
+    /// Called once per pointer after event dispatch to enforce priority-based arbitration.
+    /// This ensures the winner is determined by gesture kind priority (Resize > Drag > Scroll > Custom),
+    /// not by widget dispatch order.
     ///
     /// INV-GA3: At most one gesture may commit per PointerId.
+    /// INV-GA4: Priority-based resolution independent of dispatch order.
     /// INV-GA5: Commit only happens when explicitly requested.
     /// INV-GA6: On commit, pointer is captured for the winning widget.
-    /// INV-GA7: Losing candidates are cancelled.
-    fn process_gesture_commit(&mut self, widget_id: TreeWidgetId) {
-        // Find the candidate registered by this widget
-        let Some(candidate) = self
-            .gesture_registry
-            .get_candidate_for_widget(PointerId::MOUSE, widget_id)
-        else {
-            tracing::warn!(
-                "RFC-HAL-128 Stage 3: Commit requested by widget {:?} but no candidate found",
-                widget_id.0
-            );
+    /// INV-GA7: Losers are structurally removed from the registry.
+    fn resolve_gesture_commits_for_pointer(&mut self, pointer_id: PointerId) {
+        // If no active session, nothing to resolve
+        if self.gesture_registry.session_id(pointer_id).is_none() {
             return;
+        }
+
+        // If already committed, drain pending requests and return
+        if self.gesture_registry.is_committed(pointer_id) {
+            let _ = self.gesture_registry.take_commit_requests(pointer_id);
+            return;
+        }
+
+        // Take all pending commit requests
+        let pending = self.gesture_registry.take_commit_requests(pointer_id);
+        if pending.is_empty() {
+            return;
+        }
+
+        // INV-GA4: Use GestureArbiter::resolve_priority for single-authority priority resolution.
+        // Scope the borrow of gesture_registry to extract winner info before mutation.
+        let winner_info: Option<(
+            crate::core::event::GestureCandidateId,
+            crate::utils::id::TreeWidgetId,
+            crate::core::event::GestureKind,
+        )> = {
+            let pending_candidates: Vec<_> = pending
+                .iter()
+                .filter_map(|id| self.gesture_registry.get_candidate(pointer_id, *id))
+                .collect();
+
+            self.gesture_arbiter
+                .resolve_priority(&pending_candidates)
+                .map(|c| (c.candidate_id, c.widget_id, c.kind))
+        }; // borrow of gesture_registry ends here
+
+        let (winner_id, winner_widget, winner_kind) = match winner_info {
+            Some(info) => info,
+            None => return,
         };
 
-        let candidate_id = candidate.candidate_id;
+        let candidate_count = pending.len();
 
-        // Try to commit through the arbiter
-        match self.gesture_arbiter.try_commit(
-            &mut self.gesture_registry,
-            PointerId::MOUSE,
-            candidate_id,
-        ) {
-            Ok(result) => {
+        // Commit the winner through the arbiter
+        match self
+            .gesture_arbiter
+            .try_commit(&mut self.gesture_registry, pointer_id, winner_id)
+        {
+            Ok(_result) => {
+                // INV-GA7: Structurally remove losers from registry
+                self.gesture_registry
+                    .retain_only_winner(pointer_id, winner_id);
+
                 // INV-GA6: Capture pointer for the winning widget
-                // Use PointerCaptureManager (new) - don't use legacy pointer_capture for gestures
                 if let Err(e) = self
                     .pointer_capture_manager
-                    .request_capture(PointerId::MOUSE, result.winner_widget)
+                    .request_capture(pointer_id, winner_widget)
                 {
-                    // This should not happen since we check for existing capture before commit
                     tracing::error!(
                         "RFC-HAL-128 Stage 3: Failed to capture pointer after commit: {:?}",
                         e
@@ -551,29 +599,84 @@ impl EventRouter {
                 } else {
                     // Keep legacy pointer_capture in sync for compatibility
                     self.pointer_capture
-                        .capture(result.winner_widget, PointerButton::Primary);
+                        .capture(winner_widget, PointerButton::Primary);
                     tracing::debug!(
-                        "RFC-HAL-128 Stage 3: Pointer captured for widget {:?} after gesture commit",
-                        result.winner_widget.0
+                        "RFC-HAL-128 Stage 3: Pointer captured for widget {:?} after gesture commit (priority-based)",
+                        winner_widget.0
                     );
                 }
 
-                // INV-GA7: Losers are cancelled (logged for debugging)
-                if !result.cancelled.is_empty() {
-                    tracing::debug!(
-                        "RFC-HAL-128 Stage 3: Cancelled {} losing gesture candidates",
-                        result.cancelled.len()
-                    );
-                }
+                tracing::debug!(
+                    "RFC-HAL-128 Stage 3: Gesture commit resolved - winner {:?} (kind {:?}), {} candidates considered",
+                    winner_id,
+                    winner_kind,
+                    candidate_count
+                );
             }
             Err(e) => {
                 tracing::debug!(
-                    "RFC-HAL-128 Stage 3: Gesture commit failed for widget {:?}: {:?}",
-                    widget_id.0,
+                    "RFC-HAL-128 Stage 3: Gesture commit resolution failed: {:?}",
                     e
                 );
             }
         }
+    }
+
+    /// RFC-HAL-128 Stage 4: Cancel all pointer session state for a pointer.
+    ///
+    /// This is the single centralized cancellation path. All cancellation flows
+    /// (Escape, overlay takeover, widget destruction, system cancel) MUST use this.
+    ///
+    /// Invariants enforced:
+    /// - INV-PC4: Escape cancels everything
+    /// - INV-PC5: Lossless cancellation (no partial state)
+    /// - INV-PC7: Overlay supremacy
+    /// - INV-GA-CANCEL: Cancellation beats priority (no commit after cancel)
+    ///
+    /// After this call:
+    /// - `is_committed(pointer)` == false
+    /// - `is_captured(pointer)` == false
+    /// - `has_session(pointer)` == false
+    /// - No pending commits remain
+    pub fn cancel_pointer_session(&mut self, pointer_id: PointerId, reason: CancellationReason) {
+        tracing::info!(
+            "RFC-HAL-128 Stage 4: Cancelling pointer session {:?} for reason {:?}",
+            pointer_id.0,
+            reason
+        );
+
+        // INV-GA-CANCEL: Drain any pending commits first (cancellation beats priority)
+        // This prevents any commit from happening after cancel is initiated.
+        let _ = self.gesture_registry.take_commit_requests(pointer_id);
+
+        // INV-PC5: Clear gesture session (removes candidates, committed state, pending_commits)
+        self.gesture_registry.clear_candidates(pointer_id);
+
+        // INV-PC4/PC5: Release pointer capture
+        self.pointer_capture_manager.cancel_capture(pointer_id);
+        self.pointer_capture.release();
+
+        tracing::debug!(
+            "RFC-HAL-128 Stage 4: Session cancelled - committed={}, captured={}, has_session={}",
+            self.gesture_registry.is_committed(pointer_id),
+            self.pointer_capture_manager.is_captured(pointer_id),
+            self.gesture_registry.has_session(pointer_id)
+        );
+    }
+
+    /// RFC-HAL-128 Stage 4 INV-PC7: Cancel all pointer sessions (overlay supremacy).
+    ///
+    /// Called when an overlay takes over input. Cancels ALL active pointer sessions.
+    /// After this call, no gesture or capture state exists for any pointer.
+    pub fn cancel_all_pointer_sessions(&mut self, reason: CancellationReason) {
+        tracing::info!(
+            "RFC-HAL-128 Stage 4: Cancelling ALL pointer sessions for reason {:?}",
+            reason
+        );
+
+        // For now, we only have MOUSE pointer. Cancel it.
+        // Future: iterate over all active pointers.
+        self.cancel_pointer_session(PointerId::MOUSE, reason);
     }
 }
 
@@ -885,17 +988,34 @@ impl EventRouter {
 
     // ========================================================================
     // RFC-HAL-038 Stage 5: ESC Focus Reset
+    // RFC-HAL-128 Stage 4: ESC Cancellation (INV-PC4)
     // ========================================================================
 
-    /// RFC-HAL-038 Stage 5: Handle ESC key press.
+    /// RFC-HAL-038 Stage 5 / RFC-HAL-128 Stage 4: Handle ESC key press.
     ///
-    /// Behavior:
-    /// 1. If a focus scope is active (modal/dialog): pop the scope
-    /// 2. Else if a widget is focused: clear focus
-    /// 3. Else: return false (ESC unhandled)
+    /// Behavior (in priority order):
+    /// 1. RFC-HAL-128 INV-PC4: If gesture session active OR pointer captured → cancel all
+    /// 2. If a focus scope is active (modal/dialog): pop the scope
+    /// 3. Else if a widget is focused: clear focus
+    /// 4. Else: return false (ESC unhandled)
     ///
     /// Returns true if ESC was handled.
     pub fn handle_escape(&mut self, tree: &mut WidgetTree) -> bool {
+        // RFC-HAL-128 Stage 4 INV-PC4: First, cancel any active gesture session or capture
+        // This takes priority over focus-related escape handling.
+        let has_session = self.gesture_registry.has_session(PointerId::MOUSE);
+        let has_capture = self.pointer_capture_manager.is_captured(PointerId::MOUSE);
+
+        if has_session || has_capture {
+            self.cancel_pointer_session(PointerId::MOUSE, CancellationReason::Escape);
+            tracing::debug!(
+                "RFC-HAL-128 Stage 4: ESC cancelled pointer session (had_session={}, had_capture={})",
+                has_session,
+                has_capture
+            );
+            return true;
+        }
+
         // If a scope is active, pop it
         if self.focus_manager.active_scope().is_some() {
             self.pop_focus_scope(tree);

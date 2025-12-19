@@ -1,0 +1,449 @@
+// RFC-HAL-128 Stage 4: Gesture Cancellation & Teardown Tests
+//
+// These tests verify the cancellation and teardown invariants:
+//   INV-PC4 - Escape Cancels Everything
+//   INV-PC5 - Lossless Cancellation
+//   INV-PC7 - Overlay Supremacy
+//   INV-GA-CANCEL - Cancellation Beats Priority
+//
+// Stage 4 scope: cancellation, teardown, overlay supremacy.
+
+use halcyon::core::event::{
+    CancellationReason, Event, EventPhase, FusedInputEvent, GestureKind, GestureRegistry, KeyCode,
+    Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId,
+};
+use halcyon::core::event_router::EventRouter;
+use halcyon::core::layout::{Constraints, LayoutResult};
+use halcyon::core::math::{Point, RectF, Size};
+use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::utils::id::{TreeWidgetId, WidgetInternalId};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Instant;
+
+// ============================================================================
+// Test Widget: Tracks events and can register/commit gestures
+// ============================================================================
+
+#[derive(Clone, Default)]
+struct CancellationTestState {
+    events: Vec<(&'static str, f32, f32)>,
+    commit_requested: bool,
+}
+
+struct CancellationTestWidget {
+    internal_id: WidgetInternalId,
+    state: Rc<RefCell<CancellationTestState>>,
+    register_kind: Option<GestureKind>,
+    request_commit_on_move: bool,
+    commit_threshold: f32,
+    start_pos: RefCell<Option<(f32, f32)>>,
+}
+
+impl CancellationTestWidget {
+    fn new(
+        state: Rc<RefCell<CancellationTestState>>,
+        register_kind: Option<GestureKind>,
+        request_commit_on_move: bool,
+        commit_threshold: f32,
+    ) -> Self {
+        Self {
+            internal_id: WidgetInternalId::new(),
+            state,
+            register_kind,
+            request_commit_on_move,
+            commit_threshold,
+            start_pos: RefCell::new(None),
+        }
+    }
+}
+
+impl WidgetDowncast for CancellationTestWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for CancellationTestWidget {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        _constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        LayoutResult::fit(Size::new(100.0, 100.0))
+    }
+
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+    fn id(&self) -> WidgetInternalId {
+        self.internal_id
+    }
+
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if phase != EventPhase::Target {
+            return false;
+        }
+
+        if let Event::Pointer(pe) = event {
+            let kind_str = match pe.kind {
+                PointerEventKind::Down => "down",
+                PointerEventKind::Up => "up",
+                PointerEventKind::Move => "move",
+                PointerEventKind::Scroll { .. } => "scroll",
+                PointerEventKind::DoubleClick => "double",
+                PointerEventKind::TripleClick => "triple",
+            };
+            self.state
+                .borrow_mut()
+                .events
+                .push((kind_str, pe.local_pos.0, pe.local_pos.1));
+
+            // On PointerDown: register candidate and capture pointer
+            if matches!(pe.kind, PointerEventKind::Down) {
+                if let Some(kind) = self.register_kind {
+                    cx.register_gesture_candidate(kind);
+                }
+                cx.capture_pointer(PointerButton::Primary);
+                *self.start_pos.borrow_mut() = Some(pe.local_pos);
+            }
+
+            // On PointerMove: check threshold and request commit if exceeded
+            if matches!(pe.kind, PointerEventKind::Move) && self.request_commit_on_move {
+                if let Some((start_x, start_y)) = *self.start_pos.borrow() {
+                    let dx = pe.local_pos.0 - start_x;
+                    let dy = pe.local_pos.1 - start_y;
+                    let distance = (dx * dx + dy * dy).sqrt();
+
+                    if distance >= self.commit_threshold {
+                        cx.request_gesture_commit();
+                        self.state.borrow_mut().commit_requested = true;
+                    }
+                }
+            }
+
+            true
+        } else {
+            false
+        }
+    }
+}
+
+// ============================================================================
+// Test Helpers
+// ============================================================================
+
+fn setup_widget_for_cancellation(
+    state: Rc<RefCell<CancellationTestState>>,
+    register_kind: Option<GestureKind>,
+    request_commit_on_move: bool,
+    commit_threshold: f32,
+) -> (WidgetTree, NodeId, TreeWidgetId) {
+    let mut tree = WidgetTree::new();
+
+    let root = tree.create_root(
+        Box::new(CancellationTestWidget::new(
+            state,
+            register_kind,
+            request_commit_on_move,
+            commit_threshold,
+        )),
+        None,
+        0,
+    );
+    tree.set_rect(root, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+    halcyon::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+    halcyon::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    tree.compute_viewports(root);
+
+    let id = tree.node(root).unwrap().id;
+
+    (tree, root, id)
+}
+
+fn send_pointer_down(router: &mut EventRouter, tree: &mut WidgetTree, x: f32, y: f32) {
+    #[allow(deprecated)]
+    router.route_pointer_event(
+        tree,
+        PointerEvent {
+            global_pos: (x, y),
+            local_pos: (x, y),
+            kind: PointerEventKind::Down,
+            button: Some(PointerButton::Primary),
+            modifiers: Modifiers::default(),
+        },
+    );
+}
+
+fn send_pointer_move(router: &mut EventRouter, tree: &mut WidgetTree, x: f32, y: f32) {
+    #[allow(deprecated)]
+    router.route_pointer_event(
+        tree,
+        PointerEvent {
+            global_pos: (x, y),
+            local_pos: (x, y),
+            kind: PointerEventKind::Move,
+            button: None,
+            modifiers: Modifiers::default(),
+        },
+    );
+}
+
+fn send_escape(router: &mut EventRouter, tree: &mut WidgetTree, root: NodeId) {
+    router.route_input_event(
+        tree,
+        FusedInputEvent::KeyDown {
+            time: Instant::now(),
+            key_code: KeyCode::Escape,
+            modifiers: Modifiers::default(),
+            repeat: false,
+        },
+        Some(root),
+    );
+}
+
+// ============================================================================
+// Test: escape_cancels_active_gesture (INV-PC4)
+// ============================================================================
+
+/// INV-PC4: Pressing Escape while a gesture session is active or pointer captured
+/// MUST cancel all session state.
+#[test]
+fn escape_cancels_active_gesture() {
+    let state = Rc::new(RefCell::new(CancellationTestState::default()));
+    let (mut tree, root, _widget_id) =
+        setup_widget_for_cancellation(state.clone(), Some(GestureKind::Drag), true, 5.0);
+
+    let mut router = EventRouter::new();
+
+    // PointerDown at (50, 50) - begins session, registers candidate, captures pointer
+    send_pointer_down(&mut router, &mut tree, 50.0, 50.0);
+
+    // Verify session and capture are active
+    assert!(
+        router.gesture_registry.has_session(PointerId::MOUSE),
+        "Session should be active after PointerDown"
+    );
+    assert!(
+        router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        "Capture should be active after PointerDown"
+    );
+
+    // Move to trigger commit (beyond threshold)
+    send_pointer_move(&mut router, &mut tree, 60.0, 60.0);
+
+    // Verify committed
+    assert!(
+        router.gesture_registry.is_committed(PointerId::MOUSE),
+        "Gesture should be committed after move"
+    );
+
+    // NOW press Escape - this should cancel everything
+    send_escape(&mut router, &mut tree, root);
+
+    // INV-PC4 post-conditions: everything cancelled
+    assert!(
+        !router.gesture_registry.is_committed(PointerId::MOUSE),
+        "is_committed must be false after Escape"
+    );
+    assert!(
+        !router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        "is_captured must be false after Escape"
+    );
+    assert!(
+        !router.gesture_registry.has_session(PointerId::MOUSE),
+        "has_session must be false after Escape"
+    );
+}
+
+// ============================================================================
+// Test: escape_prevents_commit_same_frame (INV-GA-CANCEL)
+// ============================================================================
+
+/// INV-GA-CANCEL: If a commit request and cancellation occur in the same frame,
+/// cancellation wins. No commit after cancel.
+#[test]
+fn escape_prevents_commit_same_frame() {
+    let state = Rc::new(RefCell::new(CancellationTestState::default()));
+    let (mut tree, _root, _widget_id) =
+        setup_widget_for_cancellation(state.clone(), Some(GestureKind::Drag), true, 5.0);
+
+    let mut router = EventRouter::new();
+
+    // PointerDown
+    send_pointer_down(&mut router, &mut tree, 50.0, 50.0);
+
+    // Verify session active
+    assert!(router.gesture_registry.has_session(PointerId::MOUSE));
+
+    // Queue a commit request by moving past threshold
+    // Widget will call request_gesture_commit which pushes to pending_commits
+    // But before resolution, we cancel
+    {
+        // Simulate the widget pushing a commit request
+        let candidates = router.gesture_registry.candidates(PointerId::MOUSE);
+        assert!(!candidates.is_empty(), "Should have candidates");
+        let candidate_id = candidates[0].candidate_id;
+        router
+            .gesture_registry
+            .push_commit_request(PointerId::MOUSE, candidate_id);
+    }
+
+    // NOW cancel - this should drain pending commits and prevent any commit
+    router.cancel_pointer_session(PointerId::MOUSE, CancellationReason::Escape);
+
+    // Verify no commit occurred
+    assert!(
+        !router.gesture_registry.is_committed(PointerId::MOUSE),
+        "No commit should occur after cancellation"
+    );
+    assert!(
+        !router.gesture_registry.has_session(PointerId::MOUSE),
+        "Session should be cleared"
+    );
+}
+
+// ============================================================================
+// Test: overlay_cancels_existing_capture (INV-PC7)
+// ============================================================================
+
+/// INV-PC7: When an overlay becomes active, all existing gesture sessions and
+/// pointer captures MUST be cancelled.
+#[test]
+fn overlay_cancels_existing_capture() {
+    let state = Rc::new(RefCell::new(CancellationTestState::default()));
+    let (mut tree, _root, _widget_id) =
+        setup_widget_for_cancellation(state.clone(), Some(GestureKind::Drag), true, 5.0);
+
+    let mut router = EventRouter::new();
+
+    // PointerDown - establishes session and capture
+    send_pointer_down(&mut router, &mut tree, 50.0, 50.0);
+
+    // Move to commit
+    send_pointer_move(&mut router, &mut tree, 60.0, 60.0);
+
+    // Verify active state
+    assert!(router.gesture_registry.has_session(PointerId::MOUSE));
+    assert!(router.pointer_capture_manager.is_captured(PointerId::MOUSE));
+    assert!(router.gesture_registry.is_committed(PointerId::MOUSE));
+
+    // Simulate overlay takeover using cancel_all_pointer_sessions
+    router.cancel_all_pointer_sessions(CancellationReason::OverlayTakeover);
+
+    // INV-PC7: All session state must be cleared
+    assert!(
+        !router.gesture_registry.has_session(PointerId::MOUSE),
+        "Session must be cleared after overlay takeover"
+    );
+    assert!(
+        !router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        "Capture must be released after overlay takeover"
+    );
+    assert!(
+        !router.gesture_registry.is_committed(PointerId::MOUSE),
+        "Committed state must be cleared after overlay takeover"
+    );
+}
+
+// ============================================================================
+// Test: cancel_clears_pending_commits (INV-PC5)
+// ============================================================================
+
+/// INV-PC5: On cancellation, no partial state persists.
+/// Specifically: pending commits are drained.
+#[test]
+fn cancel_clears_pending_commits() {
+    let mut registry = GestureRegistry::new();
+
+    // Begin session
+    registry.begin_session(PointerId::MOUSE);
+
+    // Register a candidate
+    let widget_id = TreeWidgetId(1);
+    registry.register_candidate_request(PointerId::MOUSE, widget_id, GestureKind::Drag, None);
+
+    let candidates = registry.candidates(PointerId::MOUSE);
+    let candidate_id = candidates[0].candidate_id;
+
+    // Push a commit request
+    registry.push_commit_request(PointerId::MOUSE, candidate_id);
+
+    // Verify pending exists
+    let pending = registry.take_commit_requests(PointerId::MOUSE);
+    assert_eq!(pending.len(), 1, "Should have 1 pending commit");
+
+    // Re-push for the clear test
+    registry.push_commit_request(PointerId::MOUSE, candidate_id);
+
+    // Now clear session (simulating cancellation)
+    // First drain pending, then clear candidates
+    let drained = registry.take_commit_requests(PointerId::MOUSE);
+    assert_eq!(drained.len(), 1, "Should drain pending commit");
+
+    registry.clear_candidates(PointerId::MOUSE);
+
+    // Verify no session, no pending
+    assert!(
+        !registry.has_session(PointerId::MOUSE),
+        "Session should be cleared"
+    );
+
+    // Any attempt to get pending commits should return empty
+    let after_clear = registry.take_commit_requests(PointerId::MOUSE);
+    assert!(
+        after_clear.is_empty(),
+        "No pending commits should exist after clear"
+    );
+}
+
+// ============================================================================
+// Test: no_events_after_cancellation (INV-PC5)
+// ============================================================================
+
+/// INV-PC5: After cancellation, no further pointer events are delivered to
+/// the cancelled widget (because capture is released).
+#[test]
+fn no_events_after_cancellation() {
+    let state = Rc::new(RefCell::new(CancellationTestState::default()));
+    let (mut tree, root, _widget_id) =
+        setup_widget_for_cancellation(state.clone(), Some(GestureKind::Drag), true, 5.0);
+
+    let mut router = EventRouter::new();
+
+    // PointerDown at (50, 50) - captures pointer
+    send_pointer_down(&mut router, &mut tree, 50.0, 50.0);
+
+    // Clear state to track only post-cancel events
+    state.borrow_mut().events.clear();
+
+    // Move event while captured - widget should receive it
+    send_pointer_move(&mut router, &mut tree, 55.0, 55.0);
+    assert_eq!(
+        state.borrow().events.len(),
+        1,
+        "Should receive move while captured"
+    );
+
+    state.borrow_mut().events.clear();
+
+    // Cancel via Escape
+    send_escape(&mut router, &mut tree, root);
+
+    // Verify capture released
+    assert!(!router.pointer_capture_manager.is_captured(PointerId::MOUSE));
+
+    state.borrow_mut().events.clear();
+
+    // Move event OUTSIDE the widget bounds (e.g., at 200, 200)
+    // With capture released, this should NOT be delivered to our widget
+    send_pointer_move(&mut router, &mut tree, 200.0, 200.0);
+
+    // No events should be delivered since capture is released and pointer is outside widget
+    assert!(
+        state.borrow().events.is_empty(),
+        "No events should be delivered to widget after cancellation when pointer is outside"
+    );
+}
