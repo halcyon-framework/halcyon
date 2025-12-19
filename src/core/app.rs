@@ -1240,6 +1240,13 @@ impl ScreenEntry {
             mounted_node: None,
         }
     }
+
+    /// RFC-HAL-127 Stage 3: Read-only covers_point check for shielding.
+    ///
+    /// S3.INV3: Delegates to Screen::covers_point without mutation.
+    pub(crate) fn covers_point(&self, pos: Point) -> bool {
+        self.screen.covers_point(pos)
+    }
 }
 
 /// RFC-HAL-018: Stack of screens for navigation.
@@ -1350,6 +1357,13 @@ impl ModalStack {
     /// Get mutable reference to the top modal.
     pub fn top_mut(&mut self) -> Option<&mut Box<dyn Screen>> {
         self.stack.last_mut().map(|e| &mut e.screen)
+    }
+
+    /// RFC-HAL-127 Stage 3: Read-only access to top entry for shielding checks.
+    ///
+    /// S3.INV3: This method allows shielding checks without ModalStack mutation.
+    pub(crate) fn top_entry(&self) -> Option<&ScreenEntry> {
+        self.stack.last()
     }
 
     /// Open a new modal on top of the stack (raw, no lifecycle).
@@ -2115,11 +2129,11 @@ impl AppRoot {
             }
         }
 
-        // 5. Stage 8: Modal pointer shielding
-        //    If a modal exists and this is a pointer event, check coverage.
-        //    If the modal does NOT cover the point, consume the event to prevent
-        //    it from reaching widgets underneath.
-        if !self.modals.is_empty() {
+        // 5. RFC-HAL-127 Stage 3: Modal pointer/scroll shielding
+        //    S3.INV2: OverlayRoot is the authority for modal presence
+        //    S3.INV3: No ModalStack mutation during shielding checks
+        //    S3.INV4: Same path for pointer and scroll events
+        if !self.overlay_root.is_empty() {
             // Extract pointer position from event (if applicable)
             let pointer_pos: Option<Point> = match event {
                 FusedInputEvent::PointerMove { pos, .. } => Some(*pos),
@@ -2134,13 +2148,10 @@ impl AppRoot {
             };
 
             if let Some(pos) = pointer_pos {
-                // Pop modal to check covers_point, then put it back
-                // Stage 12: Use pop_entry/open_entry to preserve mounted_node
-                if let Some(entry) = self.modals.pop_entry() {
-                    let covers = entry.screen.covers_point(pos);
-                    self.modals.open_entry(entry);
-
-                    if !covers {
+                // S3.INV1: Single shielding path, no pop/reopen probing
+                // S3.INV3: Read-only access via top_entry()
+                if let Some(entry) = self.modals.top_entry() {
+                    if !entry.covers_point(pos) {
                         // Modal doesn't cover this point → consume event
                         // This prevents clicks outside the modal from reaching base screen widgets
                         return true;

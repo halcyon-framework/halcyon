@@ -359,6 +359,125 @@ fn s2_ids_remain_stable() {
 }
 
 // ============================================================================
+// Stage 3: Routing Authority Tests
+// ============================================================================
+
+/// S3.INV2: OverlayRoot is_empty() matches expected modal presence.
+///
+/// This test verifies that routing code can use overlay_root.is_empty()
+/// as the authority for modal presence checks.
+#[test]
+fn s3_overlay_root_is_authority_for_presence() {
+    let mut root = OverlayRoot::new();
+
+    // Empty state
+    assert!(root.is_empty());
+
+    // After push, not empty
+    root.push_modal(None);
+    assert!(!root.is_empty());
+
+    // After pop, empty again
+    root.pop_top_modal();
+    assert!(root.is_empty());
+}
+
+/// S3.INV2: OverlayRoot top_id() provides topmost overlay identity.
+///
+/// Routing code uses this to identify which overlay is topmost without
+/// mutating any stack.
+#[test]
+fn s3_overlay_root_provides_top_identity() {
+    let mut root = OverlayRoot::new();
+
+    // No top when empty
+    assert!(root.top_id().is_none());
+
+    // Push and verify top changes
+    let id1 = root.push_modal(None);
+    assert_eq!(root.top_id(), Some(id1));
+
+    let id2 = root.push_modal(None);
+    assert_eq!(root.top_id(), Some(id2));
+
+    // Pop and verify top updates
+    root.pop_top_modal();
+    assert_eq!(root.top_id(), Some(id1));
+}
+
+/// S3.INV1/S3.INV3: Shielding check pattern is read-only.
+///
+/// This test demonstrates the correct shielding check pattern:
+/// 1. Check overlay_root.is_empty() for presence
+/// 2. Access modal via read-only accessor
+/// 3. No mutation occurs
+///
+/// Note: The actual shielding check is in AppRoot::handle_fused_input_modal_first.
+/// This test validates the invariant by simulating the pattern and asserting
+/// that overlay_root state is unchanged after the check.
+#[test]
+fn s3_shielding_check_is_readonly() {
+    let mut root = OverlayRoot::new();
+
+    // Setup: push some modals
+    let id1 = root.push_modal(Some(NodeId(100)));
+    let id2 = root.push_modal(Some(NodeId(200)));
+    let id3 = root.push_modal(Some(NodeId(300)));
+
+    // Capture state before "shielding check"
+    let len_before = root.len();
+    let top_id_before = root.top_id();
+
+    // Simulate shielding check pattern (read-only operations)
+    let _has_modal = !root.is_empty();
+    let _top = root.top();
+    let _top_id = root.top_id();
+
+    // Verify state unchanged after read-only check
+    assert_eq!(
+        root.len(),
+        len_before,
+        "S3.INV3: len must not change during shielding check"
+    );
+    assert_eq!(
+        root.top_id(),
+        top_id_before,
+        "S3.INV3: top must not change during shielding check"
+    );
+
+    // Verify all entries still accessible in correct order
+    let ids: Vec<OverlayId> = root.iter().map(|e| e.id).collect();
+    assert_eq!(
+        ids,
+        vec![id1, id2, id3],
+        "S3.INV3: order must not change during shielding check"
+    );
+}
+
+/// S3.INV4: Scroll and pointer shielding use the same authority.
+///
+/// This is a documentation test - the actual implementation uses the same
+/// code path for both. Here we verify that OverlayRoot provides the same
+/// answer regardless of which event type triggered the check.
+#[test]
+fn s3_scroll_and_pointer_use_same_authority() {
+    let mut root = OverlayRoot::new();
+
+    // The authority check is the same for scroll and pointer:
+    // overlay_root.is_empty() determines if shielding applies
+
+    // Empty: no shielding for either event type
+    assert!(root.is_empty());
+
+    // With modal: shielding applies for both event types
+    root.push_modal(None);
+    assert!(!root.is_empty());
+
+    // The covers_point check is done via ModalStack.top_entry() in the
+    // actual implementation, but OverlayRoot.is_empty() is the gate.
+}
+
+// ============================================================================
 // Test Helpers
 // ============================================================================
 

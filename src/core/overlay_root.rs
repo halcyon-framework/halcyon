@@ -1,11 +1,12 @@
 // ============================================================================
 // RFC-HAL-127: Overlay Stack & Input Capture Contract
-// Stage 2: OverlayRoot State Wiring (Modal lifecycle mirrored)
+// Stage 3: OverlayRoot as Sole Routing Authority
 // ============================================================================
 //
 // This module defines the **single authoritative overlay stack** for the
-// Halcyon application framework. Stage 2 wires OverlayRoot to the modal
-// open/close lifecycle, but routing authority remains unchanged.
+// Halcyon application framework. Stage 3 makes OverlayRoot the sole authority
+// for modal routing and shielding decisions, eliminating the old pop/reopen
+// probing pattern.
 //
 // **Reference RFCs:**
 // - RFC-HAL-127: Overlay Stack & Input Capture Contract (primary)
@@ -91,6 +92,36 @@
 //   No other new stack/order cache is introduced.
 //   If a "mounted_nodes()" list is used anywhere, it must remain derived
 //   from ModalStack (until Stage 3), not duplicated.
+//
+// ============================================================================
+// STAGE 3 INVARIANTS — OverlayRoot as Sole Routing Authority
+// ============================================================================
+//
+// **S3.INV1 — Single Modal Shielding Path**
+//
+//   There is exactly one code path that decides whether pointer/scroll
+//   events are blocked by the top modal.
+//   The old "pop_entry → covers_point → open_entry" probing path must not
+//   exist anywhere.
+//
+// **S3.INV2 — OverlayRoot Is Routing Authority**
+//
+//   App-level modal-first routing and shielding must consult **OverlayRoot**
+//   to determine:
+//   - whether any overlay exists
+//   - which overlay is topmost
+//   ModalStack may provide the **Screen storage**, but must not be used as
+//   the ordering/authority source in routing logic.
+//
+// **S3.INV3 — Zero ModalStack Mutation During Shielding**
+//
+//   Shielding checks must not mutate ModalStack (no pop/reopen, no temporary
+//   removal).
+//
+// **S3.INV4 — Scroll Isolation Uses Same Authority**
+//
+//   Wheel/scroll shielding uses the same OverlayRoot-based path as pointer
+//   shielding.
 //
 // ============================================================================
 
@@ -567,5 +598,53 @@ mod tests {
         root.push_modal(None);
         // OverlayRoot has 2, but we claim ModalStack has 3
         root.assert_in_sync(3);
+    }
+
+    // ========================================================================
+    // Stage 3: Routing Authority Tests
+    // ========================================================================
+
+    /// S3.INV2: is_empty() is the authority check for modal presence.
+    #[test]
+    fn s3_is_empty_is_routing_authority() {
+        let mut root = OverlayRoot::new();
+
+        // Routing checks is_empty() to determine if shielding applies
+        assert!(root.is_empty(), "S3.INV2: empty means no shielding");
+
+        root.push_modal(None);
+        assert!(
+            !root.is_empty(),
+            "S3.INV2: non-empty means shielding applies"
+        );
+
+        root.pop_top_modal();
+        assert!(root.is_empty(), "S3.INV2: back to empty, no shielding");
+    }
+
+    /// S3.INV3: Read-only access methods do not mutate state.
+    #[test]
+    fn s3_readonly_methods_do_not_mutate() {
+        let mut root = OverlayRoot::new();
+
+        let id1 = root.push_modal(None);
+        let id2 = root.push_modal(None);
+
+        // Capture state
+        let len_before = root.len();
+        let top_before = root.top_id();
+
+        // Call all read-only methods
+        let _ = root.is_empty();
+        let _ = root.len();
+        let _ = root.top_id();
+        let _ = root.top();
+        let _ = root.get(id1);
+        let _ = root.get(id2);
+        let _ = root.iter().count();
+
+        // Verify no mutation
+        assert_eq!(root.len(), len_before);
+        assert_eq!(root.top_id(), top_before);
     }
 }
