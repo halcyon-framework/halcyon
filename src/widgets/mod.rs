@@ -17,6 +17,7 @@ pub mod legend;
 pub mod panel;
 pub mod radio_button;
 pub mod radio_group;
+pub mod radio_group_widget;
 pub mod screen_host;
 pub mod scroll_area;
 pub mod scrollbar;
