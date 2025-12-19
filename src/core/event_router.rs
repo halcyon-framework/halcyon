@@ -691,18 +691,26 @@ impl EventRouter {
     }
 
     /// RFC-HAL-128 Stage 4 INV-PC7: Cancel all pointer sessions (overlay supremacy).
+    /// RFC-HAL-128 Stage 6: Now iterates ALL active pointers, not just MOUSE.
     ///
     /// Called when an overlay takes over input. Cancels ALL active pointer sessions.
     /// After this call, no gesture or capture state exists for any pointer.
     pub fn cancel_all_pointer_sessions(&mut self, reason: CancellationReason) {
         tracing::info!(
-            "RFC-HAL-128 Stage 4: Cancelling ALL pointer sessions for reason {:?}",
+            "RFC-HAL-128 Stage 6: Cancelling ALL pointer sessions for reason {:?}",
             reason
         );
 
-        // For now, we only have MOUSE pointer. Cancel it.
-        // Future: iterate over all active pointers.
-        self.cancel_pointer_session(PointerId::MOUSE, reason);
+        // RFC-HAL-128 Stage 6: Collect all active pointers from both subsystems
+        // Use a HashSet to deduplicate (a pointer might be in both)
+        let mut all_pointers = std::collections::HashSet::new();
+        all_pointers.extend(self.gesture_registry.active_pointers());
+        all_pointers.extend(self.pointer_capture_manager.active_pointers());
+
+        // Cancel each pointer session
+        for pointer_id in all_pointers {
+            self.cancel_pointer_session(pointer_id, reason);
+        }
     }
 
     // ========================================================================
@@ -710,10 +718,11 @@ impl EventRouter {
     // ========================================================================
 
     /// RFC-HAL-128 Stage 5 INV-WL1/INV-WL2: Handle widget destruction.
+    /// RFC-HAL-128 Stage 6: Now handles ALL pointers, not just MOUSE.
     ///
     /// Called when widgets are removed from the tree. For each destroyed widget:
-    /// - Releases any pointer capture held by the widget
-    /// - Removes gesture candidates for the widget
+    /// - Releases any pointer capture held by the widget (for ALL pointers)
+    /// - Removes gesture candidates for the widget (for ALL pointers)
     /// - Cancels any sessions where the widget was the only candidate
     ///
     /// INV-WL1: Widget destruction cancels gesture.
@@ -724,15 +733,15 @@ impl EventRouter {
     pub fn on_widgets_destroyed(&mut self, widget_ids: &[TreeWidgetId]) {
         for &widget_id in widget_ids {
             tracing::debug!(
-                "RFC-HAL-128 Stage 5: Processing destruction of widget {:?}",
+                "RFC-HAL-128 Stage 6: Processing destruction of widget {:?}",
                 widget_id.0
             );
 
-            // INV-WL1: Release any pointer captures held by this widget
+            // INV-WL1: Release any pointer captures held by this widget (iterates ALL pointers internally)
             self.pointer_capture_manager
                 .release_all_for_widget(widget_id);
 
-            // INV-WL1: Remove gesture candidates for this widget
+            // INV-WL1: Remove gesture candidates for this widget (iterates ALL sessions internally)
             self.gesture_registry
                 .remove_candidates_for_widget(widget_id);
 
@@ -742,21 +751,23 @@ impl EventRouter {
             }
         }
 
-        // INV-WL2 verification (debug only): ensure no dangling references
+        // INV-WL2 verification (debug only): ensure no dangling references for ANY pointer
         #[cfg(debug_assertions)]
         for &widget_id in widget_ids {
             debug_assert!(
                 !self.gesture_registry.has_candidate_for_widget(widget_id),
-                "RFC-HAL-128 Stage 5 INV-WL2: Dangling candidate for destroyed widget {:?}",
+                "RFC-HAL-128 Stage 6 INV-WL2: Dangling candidate for destroyed widget {:?}",
                 widget_id.0
             );
-            debug_assert!(
-                self.pointer_capture_manager
-                    .current_capture(PointerId::MOUSE)
-                    != Some(widget_id),
-                "RFC-HAL-128 Stage 5 INV-WL2: Dangling capture for destroyed widget {:?}",
-                widget_id.0
-            );
+            // RFC-HAL-128 Stage 6: Check ALL active pointers, not just MOUSE
+            for pointer_id in self.pointer_capture_manager.active_pointers() {
+                debug_assert!(
+                    self.pointer_capture_manager.current_capture(pointer_id) != Some(widget_id),
+                    "RFC-HAL-128 Stage 6 INV-WL2: Dangling capture for pointer {:?} on destroyed widget {:?}",
+                    pointer_id.0,
+                    widget_id.0
+                );
+            }
         }
     }
 
@@ -1100,26 +1111,28 @@ impl EventRouter {
     // ========================================================================
 
     /// RFC-HAL-038 Stage 5 / RFC-HAL-128 Stage 4: Handle ESC key press.
+    /// RFC-HAL-128 Stage 6: ESC cancels ALL pointers (intentional global override).
     ///
     /// Behavior (in priority order):
-    /// 1. RFC-HAL-128 INV-PC4: If gesture session active OR pointer captured → cancel all
+    /// 1. RFC-HAL-128 INV-PC4: If ANY gesture session active OR ANY pointer captured → cancel all
     /// 2. If a focus scope is active (modal/dialog): pop the scope
     /// 3. Else if a widget is focused: clear focus
     /// 4. Else: return false (ESC unhandled)
     ///
     /// Returns true if ESC was handled.
     pub fn handle_escape(&mut self, tree: &mut WidgetTree) -> bool {
-        // RFC-HAL-128 Stage 4 INV-PC4: First, cancel any active gesture session or capture
-        // This takes priority over focus-related escape handling.
-        let has_session = self.gesture_registry.has_session(PointerId::MOUSE);
-        let has_capture = self.pointer_capture_manager.is_captured(PointerId::MOUSE);
+        // RFC-HAL-128 Stage 6 INV-PC4: First, check if ANY active gesture sessions or captures exist
+        // Escape is an intentional global override that cancels ALL pointers.
+        let has_any_session = !self.gesture_registry.active_pointers().is_empty();
+        let has_any_capture = !self.pointer_capture_manager.active_pointers().is_empty();
 
-        if has_session || has_capture {
-            self.cancel_pointer_session(PointerId::MOUSE, CancellationReason::Escape);
+        if has_any_session || has_any_capture {
+            // RFC-HAL-128 Stage 6: Cancel ALL pointer sessions (intentional global override)
+            self.cancel_all_pointer_sessions(CancellationReason::Escape);
             tracing::debug!(
-                "RFC-HAL-128 Stage 4: ESC cancelled pointer session (had_session={}, had_capture={})",
-                has_session,
-                has_capture
+                "RFC-HAL-128 Stage 6: ESC cancelled ALL pointer sessions (had_sessions={}, had_captures={})",
+                has_any_session,
+                has_any_capture
             );
             return true;
         }

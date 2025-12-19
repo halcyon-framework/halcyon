@@ -666,6 +666,14 @@ impl PointerCaptureManager {
             }
         });
     }
+
+    /// RFC-HAL-128 Stage 6: Get all currently active (captured) pointer IDs.
+    ///
+    /// Used by `cancel_all_pointer_sessions` and other multi-pointer operations
+    /// to iterate over all active pointers without hardcoding PointerId::MOUSE.
+    pub fn active_pointers(&self) -> Vec<PointerId> {
+        self.captures.keys().copied().collect()
+    }
 }
 
 impl Default for PointerCaptureManager {
@@ -1285,6 +1293,14 @@ impl GestureRegistry {
                 }
             })
             .collect()
+    }
+
+    /// RFC-HAL-128 Stage 6: Get all currently active pointer IDs with sessions.
+    ///
+    /// Used by `cancel_all_pointer_sessions` and other multi-pointer operations
+    /// to iterate over all active pointers without hardcoding PointerId::MOUSE.
+    pub fn active_pointers(&self) -> Vec<PointerId> {
+        self.sessions.keys().copied().collect()
     }
 }
 
