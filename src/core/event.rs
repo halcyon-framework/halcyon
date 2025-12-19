@@ -42,20 +42,26 @@ pub enum PointerType {
 }
 
 impl PointerType {
-    /// RFC-HAL-128 Stage 7 INV-S7-P2: Gesture Legality Matrix (Hard Law).
+    /// RFC-HAL-128 Stage 7 INV-PT2: Legality is Static.
     ///
-    /// Each PointerType has a fixed, closed set of legal GestureKinds:
-    /// - Mouse → { Drag, Scroll, Resize, Select }
+    /// Gesture legality = (PointerType, GestureKind, optional GestureAxis).
+    /// No widget state, focus, capture, or runtime context involved.
+    ///
+    /// Legality Matrix:
+    /// - Mouse → { Drag, Scroll, Resize, Select, Custom }
     /// - Touch → { Scroll, Drag, Pinch, Swipe }
     /// - Pen   → { Draw, Drag, Select }
     ///
-    /// FORBIDDEN: Registering a gesture not in the set.
-    /// Validation occurs at registration time (INV-S7-P5).
+    /// INV-PT5: Mouse backward compatibility - Custom always allowed for Mouse.
     pub fn is_gesture_legal(self, gesture: GestureKind) -> bool {
         match self {
             PointerType::Mouse => matches!(
                 gesture,
-                GestureKind::Drag | GestureKind::Scroll | GestureKind::Resize | GestureKind::Select
+                GestureKind::Drag
+                    | GestureKind::Scroll
+                    | GestureKind::Resize
+                    | GestureKind::Select
+                    | GestureKind::Custom
             ),
             PointerType::Touch => matches!(
                 gesture,
@@ -976,12 +982,13 @@ impl GestureRegistry {
     }
 
     /// RFC-HAL-128 Stage 2.1: Register a candidate request, generating the ID.
-    /// RFC-HAL-128 Stage 7 INV-S7-P5: Validates legality at registration time.
+    /// RFC-HAL-128 Stage 7 INV-PT3: Reject on Registration.
     ///
     /// INV-GA1: Registration is non-exclusive; multiple widgets may register.
     /// INV-GA2: No capture or side-effects occur from registration.
-    /// INV-S7-P2: Illegal gestures are REJECTED at registration time.
-    /// INV-S7-P5: Validation occurs HERE, not deferred to arbiter.
+    /// INV-PT2: Legality is static (PointerType, GestureKind).
+    /// INV-PT3: Illegal gestures rejected at registration. No panics. No side effects.
+    /// INV-PT4: Arbiter sees only legal candidates.
     ///
     /// Panics if called without an active session (enforces INV-GA1 structurally).
     /// Returns false and does NOT register if gesture is illegal for the pointer type.
@@ -997,16 +1004,11 @@ impl GestureRegistry {
             .get_mut(&pointer_id)
             .expect("GestureRegistry: register_candidate_request without active session");
 
-        // RFC-HAL-128 Stage 7 INV-S7-P5: Registration-time enforcement
-        // Reject illegal gesture immediately. Do NOT register candidate.
+        // RFC-HAL-128 Stage 7 INV-PT3: Reject on Registration
+        // Illegal gestures rejected silently. No panics. Session remains valid.
         if !session.pointer_type.is_gesture_legal(kind) {
-            debug_assert!(
-                false,
-                "RFC-HAL-128 Stage 7 INV-S7-P2: Illegal gesture {:?} for pointer type {:?}",
-                kind, session.pointer_type
-            );
             tracing::warn!(
-                "RFC-HAL-128 Stage 7: REJECTED illegal gesture {:?} for pointer type {:?} (widget {:?})",
+                "RFC-HAL-128 Stage 7 INV-PT3: REJECTED illegal gesture {:?} for pointer type {:?} (widget {:?})",
                 kind,
                 session.pointer_type,
                 widget_id.0

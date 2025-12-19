@@ -295,7 +295,79 @@ Planned components:
 
 ---
 
-## 13. Final Note
+---
+
+## 13. Stage 7 — Pointer Type & Gesture Legality
+
+### INV-PT1 — PointerType is Session-Scoped
+
+Every gesture session has exactly one `PointerType`.
+
+Assigned at `begin_session`.
+
+Immutable for session lifetime.
+
+---
+
+### INV-PT2 — Legality is Static
+
+Gesture legality = (`PointerType`, `GestureKind`, optional `GestureAxis`).
+
+No widget state, focus, capture, or runtime context involved.
+
+---
+
+### INV-PT3 — Reject on Registration
+
+Illegal gesture candidates are rejected at registration time.
+
+No panics.
+
+No side effects.
+
+Session remains valid.
+
+---
+
+### INV-PT4 — Arbiter Sees Only Legal Candidates
+
+Arbiter assumes all candidates are legal.
+
+No legality checks inside arbitration.
+
+---
+
+### INV-PT5 — Mouse Backward Compatibility
+
+`PointerType::Mouse` behavior is unchanged.
+
+`GestureKind::Custom` always allowed.
+
+---
+
+### INV-PT6 — No Defaults
+
+PointerType must be explicitly provided or derived.
+
+Silent defaulting is forbidden.
+
+---
+
+### Stage 7 Legality Matrix
+
+| PointerType | Drag | Scroll | Resize | Select | Pinch | Swipe | Draw | Custom |
+|-------------|------|--------|--------|--------|-------|-------|------|--------|
+| Mouse       | ✓    | ✓      | ✓      | ✓      | ✗     | ✗     | ✗    | ✓      |
+| Touch       | ✓    | ✓      | ✗      | ✗      | ✓     | ✓     | ✗    | ✗      |
+| Pen         | ✓    | ✗      | ✗      | ✓      | ✗     | ✗     | ✓    | ✗      |
+
+Legend:
+- ✓ = Allowed
+- ✗ = Disallowed
+
+---
+
+## 14. Final Note
 
 Pointer input is **not a stream of pixels**.
 It is a **stateful negotiation**.
