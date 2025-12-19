@@ -3,6 +3,7 @@ use crate::core::event_router::EventRouter;
 use crate::core::input_fusion::InputFusion;
 use crate::core::layout::Constraints;
 use crate::core::math::{Point, RectF, Size};
+use crate::core::overlay_root::OverlayRoot;
 use crate::core::scene::{SceneBuilder, SceneFrame, SceneGraph, SceneSwapchain};
 use crate::core::scheduler::HighFreqScheduler;
 use crate::core::text_engine::TextEngine;
@@ -1525,6 +1526,13 @@ pub struct AppRoot {
     pub screens: ScreenStack,
     pub modals: ModalStack,
     pub shortcuts: GlobalShortcuts,
+    /// RFC-HAL-127: The single authoritative overlay stack.
+    ///
+    /// Stage 1: Structure only. Not wired to input routing yet.
+    /// ModalStack remains the storage of modal screens.
+    /// OverlayRoot will eventually become the authority for overlay ordering
+    /// and input capture semantics.
+    pub overlay_root: OverlayRoot,
     root_node: NodeId,
     /// RFC-HAL-018 Stage 12: The currently mounted base screen widget.
     /// Only ONE base screen widget should be in the tree at a time.
@@ -1549,6 +1557,7 @@ impl AppRoot {
             screens: ScreenStack::new(),
             modals: ModalStack::new(),
             shortcuts: GlobalShortcuts::new(),
+            overlay_root: OverlayRoot::new(),
             root_node,
             base_screen_node: None,
             pending_removals: Vec::new(),

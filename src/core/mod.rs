@@ -9,6 +9,7 @@ pub mod hit_test;
 pub mod input_fusion;
 pub mod layout;
 pub mod math;
+pub mod overlay_root;
 pub mod paragraph;
 pub mod scene;
 pub mod scheduler;
