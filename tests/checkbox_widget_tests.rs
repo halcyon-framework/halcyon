@@ -651,3 +651,68 @@ fn paint_does_not_emit() {
 
     assert_eq!(capture.count(), count_before_paint, "Paint should not emit");
 }
+
+// ============================================================================
+// REGRESSION TEST: Space key must be routed as KeyCode::Space, not TextInput
+// ============================================================================
+// Context: Space was previously routed through TextInput path in platform/window.rs
+// (line ~200: "// Space is NOT a control key - let it flow through TextInput path")
+// This caused Checkbox/RadioGroup/Button to never receive Space as KeyCode::Space,
+// making Space activation fail while Enter worked.
+//
+// Fix: Space is now a control key (generates KeyCode::Space), and text widgets
+// (TextField/TextArea) explicitly handle KeyCode::Space to insert " ".
+
+#[test]
+fn regression_space_key_activates_checkbox_via_keycode() {
+    // This test verifies that Space key activation works when the event
+    // arrives as KeyCode::Space (not as TextInput " ").
+    // If this test fails, check platform/window.rs control key mapping.
+
+    let capture = EmissionCapture::new();
+    let mut checkbox = Checkbox::new();
+    checkbox.set_on_toggle_changed(capture.callback());
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+
+    // Set focus (required for keyboard activation)
+    checkbox.on_semantic_event(CheckboxEvent::FocusGain);
+    assert!(checkbox.is_focused());
+    assert!(!checkbox.is_checked());
+
+    // Send Space as KeyCode::Space (the correct routing after the fix)
+    let space_event = make_key_down(KeyCode::Space);
+    let handled = checkbox.handle_event(&space_event, rect);
+
+    assert!(handled, "Space key should be handled by focused checkbox");
+    assert!(
+        checkbox.is_checked(),
+        "Space should toggle checkbox to checked"
+    );
+    assert_eq!(capture.count(), 1, "Should emit exactly once");
+    assert_eq!(capture.last(), Some(true), "Should emit true (checked)");
+}
+
+#[test]
+fn regression_space_and_enter_behave_identically() {
+    // Space and Enter should have identical activation behavior.
+    // This was broken when Space was routed as TextInput instead of KeyCode.
+
+    let mut checkbox_space = Checkbox::new();
+    let mut checkbox_enter = Checkbox::new();
+    let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
+
+    // Both need focus
+    checkbox_space.on_semantic_event(CheckboxEvent::FocusGain);
+    checkbox_enter.on_semantic_event(CheckboxEvent::FocusGain);
+
+    // Activate with respective keys
+    checkbox_space.handle_event(&make_key_down(KeyCode::Space), rect);
+    checkbox_enter.handle_event(&make_key_down(KeyCode::Enter), rect);
+
+    assert_eq!(
+        checkbox_space.is_checked(),
+        checkbox_enter.is_checked(),
+        "Space and Enter should produce identical activation results"
+    );
+    assert!(checkbox_space.is_checked(), "Both should be checked");
+}

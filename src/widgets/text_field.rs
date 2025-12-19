@@ -932,6 +932,24 @@ impl Widget for TextField {
                         cx.invalidate_layout();
                         cursor_moved = true;
                     }
+                    // Space is treated as text input (prevents activation fallback)
+                    KeyCode::Space => {
+                        let edit_kind = delegate::edit_kind_for_insert(&self.state.selection);
+                        let before = self.capture_snapshot();
+                        let timestamp = cx.frame_time_ms();
+                        delegate::perform_text_insert(
+                            self.state.document.content_mut(),
+                            &mut self.state.selection,
+                            &mut self.state.cursor,
+                            boundaries,
+                            " ",
+                        );
+                        self.record_edit(before, edit_kind, timestamp);
+                        self.state.document.mark_modified();
+                        self.layout_dirty.set(true);
+                        cx.invalidate_layout();
+                        return true;
+                    }
                     _ => {}
                 }
 
