@@ -3,8 +3,9 @@
 // RFC-HAL-033: Input Fusion integration
 
 use crate::core::event::{
-    Event, EventPhase, FocusManager, FusedInputEvent, KeyCode, KeyEvent, Modifiers, PointerButton,
-    PointerCapture, PointerCaptureManager, PointerEvent, PointerEventKind, PointerId,
+    Event, EventPhase, FocusManager, FusedInputEvent, GestureRegistry, KeyCode, KeyEvent,
+    Modifiers, PointerButton, PointerCapture, PointerCaptureManager, PointerEvent,
+    PointerEventKind, PointerId,
 };
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
@@ -25,11 +26,14 @@ enum Direction {
 /// Event router - coordinates event dispatch through the widget tree
 /// RFC-HAL-033 Phase 2: Click tracking removed - handled by InputFusion
 /// RFC-HAL-128: Added PointerCaptureManager for per-pointer capture tracking
+/// RFC-HAL-128 Stage 2: Added GestureRegistry for candidate tracking
 pub struct EventRouter {
     pub focus_manager: FocusManager,
     pub pointer_capture: PointerCapture,
     /// RFC-HAL-128: Per-pointer capture manager (replaces legacy PointerCapture for routing)
     pub pointer_capture_manager: PointerCaptureManager,
+    /// RFC-HAL-128 Stage 2: Gesture candidate registry
+    pub gesture_registry: GestureRegistry,
     hovered_widget: Option<TreeWidgetId>,
     /// RFC-HAL-101 Stage-4: Current frame time in ms for caret blinking
     frame_time_ms: u64,
@@ -43,6 +47,7 @@ impl EventRouter {
             focus_manager: FocusManager::new(),
             pointer_capture: PointerCapture::new(),
             pointer_capture_manager: PointerCaptureManager::new(),
+            gesture_registry: GestureRegistry::new(),
             hovered_widget: None,
             frame_time_ms: 0,
             clipboard: crate::platform::clipboard::Clipboard::new(),
@@ -186,10 +191,16 @@ impl EventRouter {
                         self.pointer_capture_manager
                             .cancel_capture(PointerId::MOUSE);
                         self.pointer_capture.release();
+                        // RFC-HAL-128 Stage 2: Clear gesture candidates on pointer up
+                        self.gesture_registry.clear_candidates(PointerId::MOUSE);
                     }
                 } else {
                     // No capture: hit-test for Move (hover tracking), drop Up events
-                    if matches!(event.kind, PointerEventKind::Move) {
+                    // RFC-HAL-128 Stage 2: Cache event kind before potential move
+                    let is_move = matches!(event.kind, PointerEventKind::Move);
+                    let is_up = matches!(event.kind, PointerEventKind::Up);
+
+                    if is_move {
                         let (global_x, global_y) = event.global_pos;
                         if let Some(hit_result) = tree.hit_test(global_x, global_y) {
                             let target_id = hit_result.widget_id;
@@ -206,6 +217,10 @@ impl EventRouter {
                         }
                     }
                     // PointerUp without capture: drop (no widget to receive it)
+                    // RFC-HAL-128 Stage 2: Clear gesture candidates on pointer up (even without capture)
+                    if is_up {
+                        self.gesture_registry.clear_candidates(PointerId::MOUSE);
+                    }
                 }
             }
         }
@@ -449,6 +464,15 @@ impl EventRouter {
                 }
                 if cx.is_focus_requested() {
                     self.focus_manager.set_focus(Some(widget_id));
+                }
+
+                // RFC-HAL-128 Stage 2: Flush pending gesture candidates to registry
+                // INV-GA1: Candidates are registered on pointer-down (handled in widget)
+                // INV-GA2: No capture occurs from registration
+                let pending_candidates = cx.take_pending_gesture_candidates();
+                for candidate in pending_candidates {
+                    self.gesture_registry
+                        .register_candidate(PointerId::MOUSE, candidate);
                 }
 
                 return handled;
@@ -1192,6 +1216,8 @@ impl EventRouter {
                     self.pointer_capture_manager
                         .cancel_capture(PointerId::MOUSE);
                     self.pointer_capture.release();
+                    // RFC-HAL-128 Stage 2: Clear gesture candidates on cancel
+                    self.gesture_registry.clear_candidates(PointerId::MOUSE);
                 }
             }
 

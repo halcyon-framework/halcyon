@@ -250,6 +250,9 @@ pub struct EventContext<'a> {
     fused_buttons: Option<crate::core::event::PointerButtonsState>,
     /// Current keyboard modifiers
     fused_modifiers: Option<crate::core::event::Modifiers>,
+
+    /// RFC-HAL-128 Stage 2: Pending gesture candidates to be flushed to registry
+    pending_gesture_candidates: Vec<crate::core::event::GestureCandidate>,
 }
 
 impl<'a> EventContext<'a> {
@@ -275,6 +278,8 @@ impl<'a> EventContext<'a> {
             fused_click_count: None,
             fused_buttons: None,
             fused_modifiers: None,
+            // RFC-HAL-128 Stage 2: Initialize pending candidates
+            pending_gesture_candidates: Vec::new(),
         }
     }
 
@@ -307,6 +312,8 @@ impl<'a> EventContext<'a> {
             fused_click_count: click_count,
             fused_buttons: buttons,
             fused_modifiers: modifiers,
+            // RFC-HAL-128 Stage 2: Initialize pending candidates
+            pending_gesture_candidates: Vec::new(),
         }
     }
 
@@ -338,6 +345,52 @@ impl<'a> EventContext<'a> {
     /// Check if release was requested
     pub fn is_release_requested(&self) -> bool {
         self.release_capture
+    }
+
+    // ========================================================================
+    // RFC-HAL-128 Stage 2: Gesture Candidate Registration
+    // ========================================================================
+
+    /// RFC-HAL-128 Stage 2: Register a gesture candidate.
+    ///
+    /// Widgets call this during PointerDown handling to declare intent to
+    /// potentially handle a gesture. Registration is non-exclusive - multiple
+    /// widgets may register candidates for the same pointer.
+    ///
+    /// INV-GA1: Registration happens on pointer-down, no capture occurs.
+    /// INV-GA2: No side-effects until commit (Stage 3).
+    ///
+    /// # Arguments
+    /// * `kind` - The type of gesture this candidate represents
+    pub fn register_gesture_candidate(&mut self, kind: crate::core::event::GestureKind) {
+        let candidate = crate::core::event::GestureCandidate::new(self.widget_id, kind);
+        self.pending_gesture_candidates.push(candidate);
+    }
+
+    /// RFC-HAL-128 Stage 2: Register a gesture candidate with axis constraint.
+    ///
+    /// Like `register_gesture_candidate`, but specifies an axis constraint
+    /// for gestures that are directionally locked.
+    ///
+    /// # Arguments
+    /// * `kind` - The type of gesture
+    /// * `axis` - The axis constraint for the gesture
+    pub fn register_gesture_candidate_with_axis(
+        &mut self,
+        kind: crate::core::event::GestureKind,
+        axis: crate::core::event::GestureAxis,
+    ) {
+        let candidate = crate::core::event::GestureCandidate::with_axis(self.widget_id, kind, axis);
+        self.pending_gesture_candidates.push(candidate);
+    }
+
+    /// RFC-HAL-128 Stage 2: Take pending gesture candidates for flushing to registry.
+    ///
+    /// Called by EventRouter after dispatch to collect candidates.
+    pub(crate) fn take_pending_gesture_candidates(
+        &mut self,
+    ) -> Vec<crate::core::event::GestureCandidate> {
+        std::mem::take(&mut self.pending_gesture_candidates)
     }
 
     /// Get click count from FusedInputEvent (1=single, 2=double, 3=triple, etc.)

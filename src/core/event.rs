@@ -675,6 +675,168 @@ impl Default for PointerCaptureManager {
 }
 
 // ============================================================================
+// RFC-HAL-128 Stage 2: Gesture Candidate Registration
+// ============================================================================
+
+/// RFC-HAL-128 Stage 2: Unique identifier for a gesture candidate.
+///
+/// Opaque, non-reused within a single pointer-down session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GestureCandidateId(pub u64);
+
+impl GestureCandidateId {
+    /// Counter for generating unique IDs.
+    fn next() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(1);
+        Self(COUNTER.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// RFC-HAL-128 Stage 2: Kind of gesture a candidate represents.
+///
+/// INV-GA1: Candidates declare their kind on registration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GestureKind {
+    /// Drag gesture (content drag, tree reorder, etc.)
+    Drag,
+    /// Resize gesture (resize handles, column resizers)
+    Resize,
+    /// Scroll gesture (scroll containers, pan)
+    Scroll,
+    /// Custom gesture (widget-specific)
+    Custom,
+}
+
+/// RFC-HAL-128 Stage 2: Axis constraint for gesture candidates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GestureAxis {
+    /// Gesture is constrained to horizontal movement
+    Horizontal,
+    /// Gesture is constrained to vertical movement
+    Vertical,
+    /// Gesture can move in any direction
+    Any,
+}
+
+/// RFC-HAL-128 Stage 2: A registered gesture candidate.
+///
+/// INV-GA1: Candidates are registered on pointer-down.
+/// INV-GA2: No capture or side-effects occur until commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GestureCandidate {
+    /// Unique identifier for this candidate
+    pub candidate_id: GestureCandidateId,
+    /// Widget that registered this candidate
+    pub widget_id: TreeWidgetId,
+    /// Type of gesture
+    pub kind: GestureKind,
+    /// Optional axis constraint
+    pub axis: Option<GestureAxis>,
+    /// Priority hint for arbitration (NOT USED IN STAGE 2)
+    /// Reserved for Stage 3: gesture arbitration
+    pub priority_hint: u8,
+}
+
+impl GestureCandidate {
+    /// Create a new gesture candidate.
+    ///
+    /// INV-GA1: Registration is non-exclusive and local.
+    pub fn new(widget_id: TreeWidgetId, kind: GestureKind) -> Self {
+        Self {
+            candidate_id: GestureCandidateId::next(),
+            widget_id,
+            kind,
+            axis: None,
+            priority_hint: 0,
+        }
+    }
+
+    /// Create a new gesture candidate with axis constraint.
+    pub fn with_axis(widget_id: TreeWidgetId, kind: GestureKind, axis: GestureAxis) -> Self {
+        Self {
+            candidate_id: GestureCandidateId::next(),
+            widget_id,
+            kind,
+            axis: Some(axis),
+            priority_hint: 0,
+        }
+    }
+}
+
+/// RFC-HAL-128 Stage 2: Registry for gesture candidates.
+///
+/// Provides per-pointer storage of registered candidates.
+/// Candidates are registered on pointer-down and cleared on pointer-up or cancel.
+///
+/// INV-GA1: Registration on pointer-down, no capture occurs.
+pub struct GestureRegistry {
+    /// Per-pointer storage of candidates: PointerId → Vec<GestureCandidate>
+    candidates: std::collections::HashMap<PointerId, Vec<GestureCandidate>>,
+}
+
+impl GestureRegistry {
+    pub fn new() -> Self {
+        Self {
+            candidates: std::collections::HashMap::new(),
+        }
+    }
+
+    /// Register a gesture candidate for a pointer.
+    ///
+    /// INV-GA1: Registration is non-exclusive; multiple widgets may register.
+    /// INV-GA2: No capture or side-effects occur from registration.
+    pub fn register_candidate(&mut self, pointer_id: PointerId, candidate: GestureCandidate) {
+        self.candidates
+            .entry(pointer_id)
+            .or_insert_with(Vec::new)
+            .push(candidate);
+        tracing::debug!(
+            "RFC-HAL-128 Stage 2: Registered gesture candidate {:?} for pointer {:?} (widget {:?}, kind {:?})",
+            candidate.candidate_id.0,
+            pointer_id.0,
+            candidate.widget_id.0,
+            candidate.kind
+        );
+    }
+
+    /// Clear all candidates for a pointer.
+    ///
+    /// Called on pointer-up or cancel.
+    pub fn clear_candidates(&mut self, pointer_id: PointerId) {
+        if let Some(removed) = self.candidates.remove(&pointer_id) {
+            tracing::debug!(
+                "RFC-HAL-128 Stage 2: Cleared {} candidates for pointer {:?}",
+                removed.len(),
+                pointer_id.0
+            );
+        }
+    }
+
+    /// Get all candidates for a pointer.
+    pub fn candidates(&self, pointer_id: PointerId) -> &[GestureCandidate] {
+        self.candidates
+            .get(&pointer_id)
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
+    }
+
+    /// Check if any candidates are registered for a pointer.
+    pub fn has_candidates(&self, pointer_id: PointerId) -> bool {
+        self.candidates
+            .get(&pointer_id)
+            .map(|v| !v.is_empty())
+            .unwrap_or(false)
+    }
+}
+
+impl Default for GestureRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ============================================================================
 // RFC-HAL-009: Double-Click Detection
 // ============================================================================
 
