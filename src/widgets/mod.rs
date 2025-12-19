@@ -5,6 +5,7 @@
 
 pub mod action_palette;
 pub mod button;
+pub mod checkbox;
 pub mod container;
 pub mod divider;
 pub mod fixed_spacer;
