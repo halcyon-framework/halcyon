@@ -1,10 +1,12 @@
 // RFC-HAL-111 Checkbox Widget
 // Core reducer + widget shell + input mapping + action emission.
 
-use crate::core::event::{Event, KeyCode, KeyEvent, PointerEvent, PointerEventKind};
+use crate::core::event::{
+    Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind,
+};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 
@@ -91,6 +93,8 @@ pub struct Checkbox {
     /// Callback invoked when checked state changes.
     /// Called only when reducer returns Some(new_checked).
     on_toggle_changed: Option<Box<dyn FnMut(bool)>>,
+    /// Cached bounds from layout (for hit-testing in handle_event).
+    bounds: Size,
 }
 
 impl Checkbox {
@@ -100,6 +104,7 @@ impl Checkbox {
             id: WidgetInternalId::new(),
             state: CheckboxState::default(),
             on_toggle_changed: None,
+            bounds: Size::zero(),
         }
     }
 
@@ -112,6 +117,7 @@ impl Checkbox {
                 ..Default::default()
             },
             on_toggle_changed: None,
+            bounds: Size::zero(),
         }
     }
 
@@ -278,7 +284,9 @@ impl Widget for Checkbox {
         let size = cx.theme.geometry.checkbox.size;
         let width = constraints.max_width;
         let height = size.clamp(constraints.min_height, constraints.max_height);
-        LayoutResult::fit(Size::new(width, height))
+        // Cache bounds for hit-testing in handle_event
+        self.bounds = Size::new(width, height);
+        LayoutResult::fit(self.bounds)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
@@ -375,7 +383,104 @@ impl Widget for Checkbox {
     }
 
     fn hit_testable(&self) -> bool {
-        // Checkbox is hit-testable for future input mapping
+        // Checkbox is hit-testable for input mapping
         true
+    }
+
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        // Only handle events in Target phase
+        if phase != EventPhase::Target {
+            return false;
+        }
+
+        if self.state.disabled {
+            return false;
+        }
+
+        match event {
+            Event::Pointer(pe) => {
+                // Hit test using local coordinates and cached bounds
+                let (local_x, local_y) = pe.local_pos;
+                let inside = local_x >= 0.0
+                    && local_x <= self.bounds.width
+                    && local_y >= 0.0
+                    && local_y <= self.bounds.height;
+
+                match pe.kind {
+                    PointerEventKind::Down
+                    | PointerEventKind::DoubleClick
+                    | PointerEventKind::TripleClick => {
+                        // Only react to primary (left) button
+                        if pe.button != Some(PointerButton::Primary) {
+                            return false;
+                        }
+                        if inside {
+                            self.on_semantic_event(CheckboxEvent::FocusGain);
+                            self.state.active = true;
+                            cx.capture_pointer(PointerButton::Primary);
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    PointerEventKind::Up => {
+                        // Only react to primary (left) button
+                        if pe.button != Some(PointerButton::Primary) {
+                            return false;
+                        }
+                        if self.state.active && inside {
+                            self.on_semantic_event(CheckboxEvent::Activate);
+                            true
+                        } else if self.state.active {
+                            self.on_semantic_event(CheckboxEvent::Cancel);
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    _ => false,
+                }
+            }
+            Event::Key(ke) if ke.is_down => match ke.key_code {
+                KeyCode::Space | KeyCode::Enter => {
+                    if self.state.focused {
+                        self.on_semantic_event(CheckboxEvent::Activate);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                KeyCode::Escape => {
+                    if self.state.active {
+                        self.on_semantic_event(CheckboxEvent::Cancel);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn focusable(&self) -> bool {
+        !self.state.disabled
+    }
+
+    fn on_focus(&mut self, _cx: &mut EventContext) {
+        self.on_semantic_event(CheckboxEvent::FocusGain);
+    }
+
+    fn on_blur(&mut self, _cx: &mut EventContext) {
+        self.on_semantic_event(CheckboxEvent::FocusLoss);
+    }
+
+    fn accepts_keyboard_activation(&self) -> bool {
+        !self.state.disabled
+    }
+
+    fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
+        self.on_semantic_event(CheckboxEvent::Activate);
     }
 }
