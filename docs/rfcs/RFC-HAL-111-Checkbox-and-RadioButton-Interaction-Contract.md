@@ -341,6 +341,88 @@ This stage defines **only** focus acquisition, persistence, and loss rules.
 
 ---
 
+## Stage 6: Disabled Semantics
+
+### Disabled Steady State
+
+When `disabled = true`, the following MUST hold:
+
+| Field     | Required Value | Reason                              |
+|-----------|----------------|-------------------------------------|
+| `focused` | `false`        | Disabled widgets cannot own focus   |
+| `active`  | `false`        | Disabled widgets cannot be armed    |
+| `checked` | unchanged      | Disabled does not alter value       |
+
+### Disabled Transition Rules
+
+**Transition: `disabled` = `false` → `true`**
+
+| Effect                      | Timing      |
+|-----------------------------|-------------|
+| `focused` set to `false`    | Immediate   |
+| `active` set to `false`     | Immediate   |
+| `checked` unchanged         | —           |
+
+**Transition: `disabled` = `true` → `false`**
+
+| Effect                      | Timing      |
+|-----------------------------|-------------|
+| No automatic state changes  | —           |
+| Focus not restored          | —           |
+| Widget becomes receptive    | Immediate   |
+
+### Semantic Event Behavior While Disabled
+
+| Event       | Effect When `disabled = true` |
+|-------------|-------------------------------|
+| `Activate`  | No effect                     |
+| `Cancel`    | No effect                     |
+| `FocusGain` | No effect (request rejected)  |
+| `FocusLoss` | No effect (already unfocused) |
+
+### Binding Invariants
+
+**INV-D1 — Disabled Is Hard Override**
+
+`disabled = true` overrides all other state considerations.
+No condition bypasses disabled.
+
+**INV-D2 — No Partial Disable**
+
+Disabled is binary and total.
+There is no "partially disabled" or "disabled for pointer but not keyboard" state.
+
+**INV-D3 — No Delayed Disable**
+
+Disable effects are synchronous and immediate.
+No deferred state clearing, no animation-gated disable.
+
+**INV-D4 — Disabled Widgets Are Completely Inert**
+
+While disabled, the widget produces no state changes and emits no events.
+It is a black hole for input.
+
+### Forbidden (Explicitly Illegal)
+
+* **Visual-Only Disable** — Grayed appearance without `disabled = true` is forbidden
+* **Disabled-But-Focusable** — `disabled = true` AND `focused = true` is illegal state
+* **Disabled-But-Active** — `disabled = true` AND `active = true` is illegal state
+* **Deferred Disable Effects** — Disable MUST NOT wait for animation or layout
+* **Disabled Responding to Events** — Any semantic event producing effect while disabled is a bug
+
+### Scope Boundary
+
+This stage defines **only** disabled state behavior and transitions.
+
+**Explicitly not addressed:**
+* Pointer semantics
+* Keyboard semantics
+* Action emission
+* Layout, styling, animation
+* Grouping or radio semantics
+
+---
+
 ## 2. Core Definitions
 
 ### 2.1 Logical State
