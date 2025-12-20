@@ -4,6 +4,7 @@
 // Stage 4: Virtualization - logical item_count may exceed instantiated widgets.
 // Stage 5: Scroll-driven visible range (scroll offset → visible_range).
 // Stage 6: Focus auto-reveal (desired scroll offset computation, no side effects).
+// Stage 7: Scroll application wiring (focus → scroll request callback).
 
 use crate::core::event::{
     Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEventKind,
@@ -84,6 +85,10 @@ pub struct List {
     on_selection_changed: Option<Box<dyn FnMut(&HashSet<usize>)>>,
     /// Callback invoked when an item is activated (Enter).
     on_activate: Option<Box<dyn FnMut(usize)>>,
+    /// Stage 7: Callback invoked when focus changes require scrolling.
+    /// The callback receives the desired scroll_y offset.
+    /// Called exactly once per focus change that requires scrolling.
+    on_scroll_request: Option<Box<dyn FnMut(f32)>>,
     /// Cached bounds from layout.
     bounds: Size,
     /// Children (ListItem nodes).
@@ -109,6 +114,7 @@ impl List {
             visible_range: 0..0, // Empty range until item_count is set
             on_selection_changed: None,
             on_activate: None,
+            on_scroll_request: None,
             bounds: Size::zero(),
             children: Vec::new(),
             focused: false,
@@ -410,6 +416,34 @@ impl List {
         self.on_activate = Some(Box::new(callback));
     }
 
+    // ========================================================================
+    // Scroll Request (RFC-HAL-114 Stage 7)
+    // ========================================================================
+
+    /// Set the scroll request callback (builder pattern).
+    ///
+    /// Called when focus changes to an item outside the visible range.
+    /// The callback receives the desired scroll_y offset to reveal the focused item.
+    /// This enables one-way wiring: List computes intent, caller performs scrolling.
+    pub fn on_scroll_request<F>(mut self, callback: F) -> Self
+    where
+        F: FnMut(f32) + 'static,
+    {
+        self.on_scroll_request = Some(Box::new(callback));
+        self
+    }
+
+    /// Set the scroll request callback (mutable).
+    ///
+    /// Called when focus changes to an item outside the visible range.
+    /// The callback receives the desired scroll_y offset to reveal the focused item.
+    pub fn set_on_scroll_request<F>(&mut self, callback: F)
+    where
+        F: FnMut(f32) + 'static,
+    {
+        self.on_scroll_request = Some(Box::new(callback));
+    }
+
     /// Get immutable reference to state (for testing).
     pub fn state(&self) -> &ListState {
         &self.state
@@ -421,6 +455,9 @@ impl List {
 
     /// Dispatch an action through the reducer and fire callbacks.
     fn dispatch(&mut self, action: ListAction) {
+        // Stage 7: Capture focus before mutation for change detection.
+        let focus_before = self.state.focused_index;
+
         let result = reduce_list(&mut self.state, action, self.item_count);
 
         // Sync visual snapshot after state mutation
@@ -438,6 +475,17 @@ impl List {
             if let Some(index) = result.activated_index {
                 if let Some(callback) = &mut self.on_activate {
                     callback(index);
+                }
+            }
+        }
+
+        // Stage 7: Fire scroll request callback ONLY on focus change.
+        // Called exactly once per focus change that requires scrolling.
+        let focus_after = self.state.focused_index;
+        if focus_after != focus_before {
+            if let Some(scroll_y) = self.desired_scroll_for_focus() {
+                if let Some(callback) = &mut self.on_scroll_request {
+                    callback(scroll_y);
                 }
             }
         }
