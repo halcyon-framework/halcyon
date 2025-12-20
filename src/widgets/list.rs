@@ -5,6 +5,7 @@
 // Stage 5: Scroll-driven visible range (scroll offset → visible_range).
 // Stage 6: Focus auto-reveal (desired scroll offset computation, no side effects).
 // Stage 7: Scroll application wiring (focus → scroll request callback).
+// Stage 9: Spatial Layout Realization - vertical positioning at slot_index * item_height.
 
 use crate::core::event::{
     Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEventKind,
@@ -102,6 +103,9 @@ pub struct List {
     item_height: f32,
     /// Stage 5: Viewport height for visible_range computation.
     viewport_height: f32,
+    /// Stage 9: Pending clicks from ListItem callbacks (index, modifiers).
+    /// Processed at start of layout to route clicks back to List.
+    pending_clicks: Rc<RefCell<Vec<(usize, Modifiers)>>>,
 }
 
 impl List {
@@ -121,6 +125,7 @@ impl List {
             visual_snapshot: Rc::new(RefCell::new(ListVisualSnapshot::new())),
             item_height: 0.0,
             viewport_height: 0.0,
+            pending_clicks: Rc::new(RefCell::new(Vec::new())),
         }
     }
 
@@ -585,6 +590,12 @@ impl Widget for List {
         // Store children for later reference (widget pool)
         self.children = children.to_vec();
 
+        // Stage 9: Process pending clicks from ListItem callbacks
+        let clicks: Vec<_> = self.pending_clicks.borrow_mut().drain(..).collect();
+        for (index, modifiers) in clicks {
+            self.handle_item_click(index, modifiers);
+        }
+
         // Stage 4: Virtualization
         // - item_count is the logical count (set separately)
         // - visible_range determines which logical indices are visible
@@ -621,6 +632,12 @@ impl Widget for List {
                     list_item.set_visual_state_provider(move |index| {
                         snapshot.borrow().item_visual_state(index)
                     });
+
+                    // Stage 9: Wire click handler to route back to List via pending_clicks
+                    let pending = Rc::clone(&self.pending_clicks);
+                    list_item.set_on_click(move |index, modifiers| {
+                        pending.borrow_mut().push((index, modifiers));
+                    });
                 }
 
                 let child_constraints = Constraints {
@@ -630,9 +647,24 @@ impl Widget for List {
                     max_height: f32::INFINITY,
                 };
                 let result = child_widget.layout(cx, child_constraints, &child_children);
-                let child_rect = RectF::new(0.0, y, result.size.width, result.size.height);
+
+                // Stage 9: Spatial Layout Realization
+                // When item_height > 0 (virtualized mode), position at slot_index * item_height.
+                // When item_height <= 0, fall back to accumulated height (non-virtualized lists).
+                let child_y = if self.item_height > 0.0 {
+                    widget_idx as f32 * self.item_height
+                } else {
+                    y
+                };
+                let child_rect = RectF::new(0.0, child_y, result.size.width, result.size.height);
                 cx.tree.restore_widget(child, child_widget, child_rect);
-                y += result.size.height;
+
+                // Accumulate height for final size calculation
+                if self.item_height > 0.0 {
+                    y += self.item_height;
+                } else {
+                    y += result.size.height;
+                }
                 max_width = max_width.max(result.size.width);
             }
         }

@@ -451,6 +451,64 @@ Any List implementation where selection logic leaks into ListItems is **incorrec
 
 ---
 
+---
+
+## 17. Virtualization Extension Stages
+
+RFC-HAL-114 extends to support list virtualization through the following stages:
+
+### Stage 2 — ListState Binding
+
+Binds the ListState reducer to the real List widget. Selection and focus state are owned by List.
+
+### Stage 3.1 — Visual State Provider Wiring
+
+ListItem receives visual state (selected, focused, disabled) via provider callback, not storage.
+
+### Stage 4 — Virtualization
+
+Logical `item_count` may exceed instantiated widgets. Only `visible_range` items are laid out.
+Selection and focus operate on logical indices independent of visible widgets.
+
+### Stage 5 — Scroll-Driven Visible Range
+
+`update_visible_range_from_scroll(scroll_y)` maps scroll offset to visible_range.
+Formula: `first = floor(scroll_y / item_height)`, `count = ceil(viewport_height / item_height) + 1`.
+
+### Stage 6 — Focus Auto-Reveal
+
+`desired_scroll_for_focus()` computes scroll intent for off-screen focus.
+Pure function—no side effects, no mutations.
+
+### Stage 7 — Scroll Application Wiring
+
+`on_scroll_request` callback fires exactly once per focus change requiring scroll.
+One-way wiring: List computes intent, caller executes scroll.
+
+### Stage 8 — ScrollArea ↔ List Integration
+
+`ScrollArea::scroll_to_y(y)` allows programmatic scroll.
+Tests verify full integration: focus → scroll → visible_range update.
+
+### Stage 9 — Spatial Layout Realization
+
+**Problem:** Virtualized ListItem widgets all laid out at y=0, causing overlap.
+
+**Invariant:** For each visible child at slot index `i`:
+```
+child.y = i * item_height
+```
+
+Where `logical_index = visible_range.start + i`.
+
+**Implementation:** In `List::layout()`, when `item_height > 0` (virtualized mode):
+- Position each child at `widget_idx * item_height`
+- Non-virtualized lists (`item_height <= 0`) fall back to accumulated height
+
+**Result:** Proper vertical list layout, items recycle while scrolling, no overlap.
+
+---
+
 ## Validation Checklist
 
 - [ ] Scope is non-overlapping with other RFCs

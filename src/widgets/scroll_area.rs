@@ -78,6 +78,15 @@ impl ScrollArea {
         self
     }
 
+    /// Set the content size (total scrollable area).
+    ///
+    /// RFC-HAL-114 Stage 9: For virtualized lists, content_size must be set
+    /// to the full logical size (item_count * item_height), not just visible items.
+    pub fn with_content_size(mut self, width: f32, height: f32) -> Self {
+        self.scroll.set_content_size(Size::new(width, height));
+        self
+    }
+
     // =========================================================================
     // RFC-HAL-114 Stage 8: Programmatic Scroll API
     // =========================================================================

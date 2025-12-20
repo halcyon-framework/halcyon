@@ -11,7 +11,7 @@ use halcyon::widgets::list_state::SelectionMode;
 use halcyon::widgets::scroll_area::ScrollArea;
 
 const ITEM_COUNT: usize = 10_000;
-const ITEM_HEIGHT: f32 = 32.0;
+const ITEM_HEIGHT: f32 = 20.0; // Compact desktop-style row height (not web bloat)
 const VIEWPORT_HEIGHT: f32 = 400.0;
 const VIEWPORT_WIDTH: f32 = 300.0;
 
@@ -106,16 +106,23 @@ impl Screen for VirtualizedListScreen {
 
         let list_node = cx.tree.add_child(content_row, Box::new(list), None, 99);
 
+        // Add ListItems as children of List, Labels as children of ListItems.
+        // Tree structure: List -> ListItem -> Label
         for i in 0..pool {
-            let label = Label::new(&format!("Item {}", i));
-            let item_content = cx.tree.add_child(list_node, Box::new(label), None, 0);
-            let list_item = ListItem::new(i).with_child(item_content);
-            cx.tree
+            let list_item = ListItem::new(i);
+            let list_item_node = cx
+                .tree
                 .add_child(list_node, Box::new(list_item), None, i as i16);
+
+            let label = Label::new(&format!("Item {}", i));
+            cx.tree.add_child(list_item_node, Box::new(label), None, 0);
         }
 
-        let scroll_area =
-            ScrollArea::new(list_node).with_viewport_size(VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
+        // ScrollArea must know full content size for scrolling (item_count * item_height)
+        let content_height = ITEM_COUNT as f32 * ITEM_HEIGHT;
+        let scroll_area = ScrollArea::new(list_node)
+            .with_viewport_size(VIEWPORT_WIDTH, VIEWPORT_HEIGHT)
+            .with_content_size(VIEWPORT_WIDTH, content_height);
         cx.tree
             .add_child(content_row, Box::new(scroll_area), None, 1);
 
