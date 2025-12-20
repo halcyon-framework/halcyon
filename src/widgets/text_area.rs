@@ -78,8 +78,9 @@ use crate::core::event::{
     Event, EventPhase, ImeEvent, KeyCode, KeyEvent, PointerButton, PointerEventKind,
 };
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{Point, RectF, Size};
 use crate::core::scroll_container::ScrollContainer;
+use crate::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor};
 use crate::core::text_edit_delegate as delegate;
 use crate::core::text_edit_policy::{
     PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy,
@@ -2243,6 +2244,77 @@ impl Widget for TextArea {
                 .push_rounded_rect(abs_thumb, thumb_color, corner_radius, 3);
         }
     }
+
+    /// RFC-HAL-131A: Return self as AnchorResolver when layout cache is valid.
+    ///
+    /// Returns Some(self) only when:
+    /// - layout cache is valid (layout_dirty is false)
+    /// - line metrics are available (lines is not empty)
+    ///
+    /// Returns None otherwise, falling back to absolute scrolling.
+    fn as_anchor_resolver(&self) -> Option<&dyn AnchorResolver> {
+        // Cache must be fresh and have valid line metrics
+        if !self.layout_dirty.get() && !self.state.layout_cache.lines().is_empty() {
+            Some(self)
+        } else {
+            None
+        }
+    }
+}
+
+// ============================================================================
+// RFC-HAL-131A: AnchorResolver Implementation
+// ============================================================================
+
+impl AnchorResolver for TextArea {
+    /// Resolve anchor to logical position in content space.
+    ///
+    /// Anchor target_id.0 = logical line index.
+    /// Returns Point(0.0, line_y(index) + target_offset.y).
+    /// Returns None if index >= line_count.
+    fn resolve_anchor(&self, anchor: &ScrollAnchor) -> Option<Point> {
+        let line_index = anchor.target_id.0 as usize;
+        let lines = self.state.layout_cache.lines();
+
+        // Target line no longer exists
+        if line_index >= lines.len() {
+            return None;
+        }
+
+        // Compute Y position: line_y(index) + offset within line
+        let y = self.state.layout_cache.line_y(line_index) + anchor.target_offset.y;
+
+        // X is always 0.0 for vertical text scrolling
+        Some(Point::new(0.0, y))
+    }
+
+    /// Find nearest valid anchor when target line is missing.
+    ///
+    /// Clamps to valid line range, preserving viewport_offset.
+    /// Returns None if no lines exist (empty document).
+    fn find_nearest_anchor(&self, anchor: &ScrollAnchor) -> Option<ScrollAnchor> {
+        let line_count = self.state.layout_cache.lines().len();
+        if line_count == 0 {
+            return None;
+        }
+
+        let line_index = anchor.target_id.0 as usize;
+
+        // Clamp to valid range
+        let clamped_index = line_index.min(line_count - 1);
+
+        // If already valid, return None (caller should use resolve_anchor)
+        if clamped_index == line_index {
+            return None;
+        }
+
+        // Return new anchor with clamped index, preserving viewport_offset
+        Some(ScrollAnchor::new(
+            AnchorId::new(clamped_index as u64),
+            anchor.target_offset,
+            anchor.viewport_offset,
+        ))
+    }
 }
 
 // ============================================================================
@@ -2383,6 +2455,16 @@ impl TextWidgetTestHarnessRead for TextArea {
 /// TextArea-specific test helpers (not shared with TextField).
 #[cfg(any(test, feature = "test-harness"))]
 impl TextArea {
+    /// Get mutable access to internal state for testing.
+    pub fn state_mut(&mut self) -> &mut TextAreaState {
+        &mut self.state
+    }
+
+    /// Mark layout as dirty for testing anchor resolver conditions.
+    pub fn mark_layout_dirty_for_test(&mut self) {
+        self.layout_dirty.set(true);
+    }
+
     /// Replace config for testing policy behavior.
     /// No validation, no derived state recomputation.
     pub fn set_config_for_test(&mut self, config: TextAreaConfig) {
