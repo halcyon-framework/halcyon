@@ -9,7 +9,9 @@ use crate::core::math::{RectF, Size};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-use crate::widgets::list_state::{ListAction, ListState, SelectionMode, reduce_list};
+use crate::widgets::list_state::{
+    ListAction, ListItemVisualState, ListState, SelectionMode, reduce_list,
+};
 use std::collections::HashSet;
 
 // ============================================================================
@@ -96,6 +98,29 @@ impl List {
     /// Get the selection mode.
     pub fn selection_mode(&self) -> SelectionMode {
         self.state.selection_mode
+    }
+
+    // ========================================================================
+    // Visual State Query (RFC-HAL-114 Stage 3)
+    // ========================================================================
+
+    /// Get the visual state for an item at the given index.
+    ///
+    /// Visual state is derived fresh each call (no caching).
+    /// - `selected`: derived from selection
+    /// - `focused`: true iff item is focused AND list has focus
+    /// - `disabled`: list.disabled
+    pub fn item_visual_state(&self, index: usize) -> ListItemVisualState {
+        ListItemVisualState {
+            selected: self.state.selected_indices.contains(&index),
+            focused: self.focused && self.state.focused_index == Some(index),
+            disabled: self.state.disabled,
+        }
+    }
+
+    /// Check if the list widget currently has focus.
+    pub fn has_focus(&self) -> bool {
+        self.focused
     }
 
     /// Set the selection changed callback (builder pattern).

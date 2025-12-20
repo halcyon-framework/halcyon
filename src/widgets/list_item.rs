@@ -1,5 +1,6 @@
 // RFC-HAL-114 Stage 2: ListItem Widget
 // Stateless item within a List. Selection/focus state owned by parent List.
+// Stage 3: Visual State Query.
 
 use crate::core::event::{Event, EventPhase, Modifiers, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
@@ -7,6 +8,7 @@ use crate::core::math::{RectF, Size};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::list_state::ListItemVisualState;
 
 // ============================================================================
 // ListItem Widget (RFC-HAL-114 Stage 2)
@@ -16,6 +18,7 @@ use crate::utils::id::WidgetInternalId;
 ///
 /// Selection and focus state are owned by the parent List (INV-SEL1).
 /// ListItem only stores its index and handles hit-testing.
+/// Visual state is queried via closure (Stage 3), not stored.
 pub struct ListItem {
     id: WidgetInternalId,
     /// Index of this item within the parent List.
@@ -27,6 +30,9 @@ pub struct ListItem {
     /// Callback to notify parent List of click.
     /// This is set by the List during tree construction.
     on_click: Option<Box<dyn FnMut(usize, Modifiers)>>,
+    /// Callback to query visual state from parent List (Stage 3).
+    /// Returns fresh visual state for this item's index.
+    visual_state_provider: Option<Box<dyn Fn(usize) -> ListItemVisualState>>,
 }
 
 impl ListItem {
@@ -38,6 +44,7 @@ impl ListItem {
             bounds: Size::zero(),
             child: None,
             on_click: None,
+            visual_state_provider: None,
         }
     }
 
@@ -67,6 +74,41 @@ impl ListItem {
     {
         self.on_click = Some(Box::new(callback));
         self
+    }
+
+    // ========================================================================
+    // Visual State Query (RFC-HAL-114 Stage 3)
+    // ========================================================================
+
+    /// Set the visual state provider (called by parent List).
+    ///
+    /// The provider returns fresh visual state for a given index.
+    /// ListItem does NOT store the state; it queries on demand.
+    pub fn set_visual_state_provider<F>(&mut self, provider: F)
+    where
+        F: Fn(usize) -> ListItemVisualState + 'static,
+    {
+        self.visual_state_provider = Some(Box::new(provider));
+    }
+
+    /// Set the visual state provider (builder pattern).
+    pub fn with_visual_state_provider<F>(mut self, provider: F) -> Self
+    where
+        F: Fn(usize) -> ListItemVisualState + 'static,
+    {
+        self.visual_state_provider = Some(Box::new(provider));
+        self
+    }
+
+    /// Query the current visual state for this item.
+    ///
+    /// Returns `ListItemVisualState::default()` if no provider is set.
+    /// Visual state is always derived fresh (no caching).
+    pub fn visual_state(&self) -> ListItemVisualState {
+        self.visual_state_provider
+            .as_ref()
+            .map(|provider| provider(self.index))
+            .unwrap_or_default()
     }
 }
 

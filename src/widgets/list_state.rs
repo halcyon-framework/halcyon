@@ -1,7 +1,26 @@
 // RFC-HAL-114 List Selection Model — Stage 1 (Pure Semantic Core)
 // State + Reducer + Invariants. No widget. No paint. No scrolling.
+// Stage 3: Visual State Exposure.
 
 use std::collections::HashSet;
+
+// ============================================================================
+// Visual State (RFC-HAL-114 Stage 3)
+// ============================================================================
+
+/// Derived per-item visual state for rendering.
+///
+/// This is a read-only snapshot. ListItem does NOT own this state.
+/// Always derived fresh from List state (no caching).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub struct ListItemVisualState {
+    /// True if the item is selected.
+    pub selected: bool,
+    /// True if the item is focused AND the List has focus.
+    pub focused: bool,
+    /// True if the parent List is disabled.
+    pub disabled: bool,
+}
 
 // ============================================================================
 // Selection Mode (RFC-HAL-114 INV-SEL2)

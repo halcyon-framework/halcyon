@@ -1,0 +1,416 @@
+// RFC-HAL-114 Stage 3: Visual State Exposure Tests
+// Tests for derived per-item visual state from List to ListItem.
+
+use halcyon::widgets::label::Label;
+use halcyon::widgets::list::List;
+use halcyon::widgets::list_item::ListItem;
+use halcyon::widgets::list_state::{ListItemVisualState, SelectionMode};
+
+// ============================================================================
+// Visual State Default
+// ============================================================================
+
+#[test]
+fn test_visual_state_default_is_all_false() {
+    let vs = ListItemVisualState::default();
+    assert!(!vs.selected);
+    assert!(!vs.focused);
+    assert!(!vs.disabled);
+}
+
+// ============================================================================
+// List.item_visual_state() Tests
+// ============================================================================
+
+#[test]
+fn test_item_visual_state_not_selected_not_focused() {
+    let list = List::new(SelectionMode::Single);
+    let vs = list.item_visual_state(0);
+    assert!(!vs.selected);
+    assert!(!vs.focused);
+    assert!(!vs.disabled);
+}
+
+#[test]
+fn test_item_visual_state_selected_shows_selected() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+
+    // Click item 2 to select it
+    list.handle_item_click(2, Default::default());
+
+    let vs0 = list.item_visual_state(0);
+    let vs2 = list.item_visual_state(2);
+    let vs4 = list.item_visual_state(4);
+
+    assert!(!vs0.selected, "Item 0 should not be selected");
+    assert!(vs2.selected, "Item 2 should be selected");
+    assert!(!vs4.selected, "Item 4 should not be selected");
+}
+
+#[test]
+fn test_item_visual_state_multi_selection() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(5);
+
+    // Click item 1, then Ctrl+Click item 3
+    list.handle_item_click(1, Default::default());
+    list.handle_item_click(
+        3,
+        halcyon::core::event::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+
+    assert!(list.item_visual_state(1).selected);
+    assert!(!list.item_visual_state(2).selected);
+    assert!(list.item_visual_state(3).selected);
+}
+
+#[test]
+fn test_item_visual_state_focused_requires_list_focus() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+
+    // Click item 2 (this sets focused_index but list doesn't have focus)
+    list.handle_item_click(2, Default::default());
+
+    // List doesn't have focus, so visual focused should be false
+    let vs = list.item_visual_state(2);
+    assert!(
+        !vs.focused,
+        "Item should not show focused when list doesn't have focus"
+    );
+}
+
+#[test]
+fn test_item_visual_state_focused_true_when_list_has_focus() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+
+    // Click item 2
+    list.handle_item_click(2, Default::default());
+
+    // Simulate list gaining focus (normally done via on_focus)
+    // We need to use the Widget trait's on_focus method
+    use halcyon::core::widget::Widget;
+    list.on_focus(&mut make_event_context());
+
+    let vs2 = list.item_visual_state(2);
+    assert!(vs2.focused, "Item 2 should be focused when list has focus");
+
+    let vs0 = list.item_visual_state(0);
+    assert!(!vs0.focused, "Item 0 should not be focused");
+}
+
+#[test]
+fn test_item_visual_state_focus_lost_on_blur() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+
+    list.handle_item_click(2, Default::default());
+
+    use halcyon::core::widget::Widget;
+    list.on_focus(&mut make_event_context());
+    assert!(list.item_visual_state(2).focused);
+
+    // Now blur the list
+    list.on_blur(&mut make_event_context());
+    assert!(
+        !list.item_visual_state(2).focused,
+        "Focus should clear on blur"
+    );
+
+    // But the focused_index is still there (focus vs focused_index are different)
+    assert_eq!(list.focused_index(), Some(2));
+}
+
+#[test]
+fn test_item_visual_state_disabled() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+    list.set_disabled(true);
+
+    let vs0 = list.item_visual_state(0);
+    let vs2 = list.item_visual_state(2);
+
+    assert!(vs0.disabled, "All items should be disabled");
+    assert!(vs2.disabled, "All items should be disabled");
+}
+
+#[test]
+fn test_item_visual_state_disabled_list_items_all_disabled() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // Select some items first
+    list.handle_item_click(3, Default::default());
+    list.handle_item_click(
+        7,
+        halcyon::core::event::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+
+    // Now disable the list
+    list.set_disabled(true);
+
+    // All items should report disabled
+    for i in 0..10 {
+        assert!(
+            list.item_visual_state(i).disabled,
+            "Item {} should be disabled",
+            i
+        );
+    }
+}
+
+#[test]
+fn test_item_visual_state_none_mode_never_selected() {
+    let mut list = List::new(SelectionMode::None);
+    list.set_item_count(5);
+
+    // Click doesn't select in None mode
+    list.handle_item_click(2, Default::default());
+
+    for i in 0..5 {
+        assert!(
+            !list.item_visual_state(i).selected,
+            "Item {} should never be selected in None mode",
+            i
+        );
+    }
+}
+
+#[test]
+fn test_item_visual_state_updates_immediately_after_action() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(5);
+
+    // Initial state
+    assert!(!list.item_visual_state(1).selected);
+    assert!(!list.item_visual_state(2).selected);
+
+    // Click item 1
+    list.handle_item_click(1, Default::default());
+    assert!(
+        list.item_visual_state(1).selected,
+        "Selection should update immediately"
+    );
+
+    // Ctrl+Click item 2
+    list.handle_item_click(
+        2,
+        halcyon::core::event::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    assert!(list.item_visual_state(1).selected);
+    assert!(
+        list.item_visual_state(2).selected,
+        "New selection should update immediately"
+    );
+
+    // Click item 3 (clears and selects only 3)
+    list.handle_item_click(3, Default::default());
+    assert!(
+        !list.item_visual_state(1).selected,
+        "Old selection should clear immediately"
+    );
+    assert!(!list.item_visual_state(2).selected);
+    assert!(list.item_visual_state(3).selected);
+}
+
+#[test]
+fn test_item_visual_state_selected_and_focused_combo() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(5);
+
+    use halcyon::core::widget::Widget;
+    list.on_focus(&mut make_event_context());
+
+    // Click item 1
+    list.handle_item_click(1, Default::default());
+
+    // Ctrl+Click item 3 (add to selection, moves focus)
+    list.handle_item_click(
+        3,
+        halcyon::core::event::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+
+    let vs1 = list.item_visual_state(1);
+    let vs3 = list.item_visual_state(3);
+
+    // Item 1: selected but not focused
+    assert!(vs1.selected);
+    assert!(
+        !vs1.focused,
+        "Item 1 should not be focused (focus moved to 3)"
+    );
+
+    // Item 3: selected and focused
+    assert!(vs3.selected);
+    assert!(vs3.focused);
+}
+
+#[test]
+fn test_item_visual_state_not_focused_not_selected() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+
+    use halcyon::core::widget::Widget;
+    list.on_focus(&mut make_event_context());
+
+    // Click item 2 (selects and focuses)
+    list.handle_item_click(2, Default::default());
+
+    // Item 0: neither selected nor focused
+    let vs0 = list.item_visual_state(0);
+    assert!(!vs0.selected);
+    assert!(!vs0.focused);
+
+    // Item 2: both selected and focused
+    let vs2 = list.item_visual_state(2);
+    assert!(vs2.selected);
+    assert!(vs2.focused);
+}
+
+// ============================================================================
+// ListItem Visual State Query Tests
+// ============================================================================
+
+#[test]
+fn test_listitem_visual_state_default_when_no_provider() {
+    let item = ListItem::new(0);
+    let vs = item.visual_state();
+    assert_eq!(vs, ListItemVisualState::default());
+}
+
+#[test]
+fn test_listitem_visual_state_from_provider() {
+    let item = ListItem::new(2).with_visual_state_provider(|index| ListItemVisualState {
+        selected: index == 2,
+        focused: index == 2,
+        disabled: false,
+    });
+
+    let vs = item.visual_state();
+    assert!(vs.selected);
+    assert!(vs.focused);
+    assert!(!vs.disabled);
+}
+
+#[test]
+fn test_listitem_visual_state_provider_uses_correct_index() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let queried_index = Arc::new(AtomicUsize::new(999));
+    let queried_clone = queried_index.clone();
+
+    let item = ListItem::new(7).with_visual_state_provider(move |index| {
+        queried_clone.store(index, Ordering::SeqCst);
+        ListItemVisualState::default()
+    });
+
+    let _ = item.visual_state();
+    assert_eq!(
+        queried_index.load(Ordering::SeqCst),
+        7,
+        "Provider should be called with item's index"
+    );
+}
+
+#[test]
+fn test_listitem_visual_state_always_queries_fresh() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    let call_count = Arc::new(AtomicU32::new(0));
+    let call_count_clone = call_count.clone();
+
+    let item = ListItem::new(0).with_visual_state_provider(move |_| {
+        call_count_clone.fetch_add(1, Ordering::SeqCst);
+        ListItemVisualState::default()
+    });
+
+    // Query multiple times
+    let _ = item.visual_state();
+    let _ = item.visual_state();
+    let _ = item.visual_state();
+
+    assert_eq!(
+        call_count.load(Ordering::SeqCst),
+        3,
+        "Provider should be called each time (no caching)"
+    );
+}
+
+#[test]
+fn test_listitem_set_visual_state_provider() {
+    let mut item = ListItem::new(1);
+
+    // Initially no provider
+    assert_eq!(item.visual_state(), ListItemVisualState::default());
+
+    // Set provider
+    item.set_visual_state_provider(|_| ListItemVisualState {
+        selected: true,
+        focused: false,
+        disabled: true,
+    });
+
+    let vs = item.visual_state();
+    assert!(vs.selected);
+    assert!(!vs.focused);
+    assert!(vs.disabled);
+}
+
+// ============================================================================
+// Integration: List provides visual state to ListItem
+// ============================================================================
+
+#[test]
+fn test_integration_list_provides_visual_state_to_item() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    // Create list
+    let list = Rc::new(RefCell::new(List::new(SelectionMode::Single)));
+    list.borrow_mut().set_item_count(5);
+    list.borrow_mut().handle_item_click(2, Default::default());
+
+    // Give list focus
+    use halcyon::core::widget::Widget;
+    list.borrow_mut().on_focus(&mut make_event_context());
+
+    // Create ListItem with provider that queries the shared list
+    let list_clone = list.clone();
+    let item = ListItem::new(2)
+        .with_visual_state_provider(move |index| list_clone.borrow().item_visual_state(index));
+
+    let vs = item.visual_state();
+    assert!(vs.selected, "Item 2 should be selected");
+    assert!(vs.focused, "Item 2 should be focused (list has focus)");
+    assert!(!vs.disabled);
+}
+
+// ============================================================================
+// Helpers
+// ============================================================================
+
+fn make_event_context() -> halcyon::core::widget::EventContext<'static> {
+    // For tests that only need on_focus/on_blur which don't use the context,
+    // we create a minimal context. We leak the tree to get 'static lifetime.
+    let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
+    // Create a root widget so the tree has valid node IDs
+    let root = tree.create_root(Box::new(Label::new("dummy")), None, 0);
+    let tree_id = tree.node(root).unwrap().id;
+    halcyon::core::widget::EventContext::new(tree_id, std::ptr::null_mut(), 0, std::ptr::null_mut())
+}
