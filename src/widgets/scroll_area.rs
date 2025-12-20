@@ -11,6 +11,7 @@ use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::scroll_container::ScrollContainer;
+use crate::core::scroll_state::{AnchorResolver, GestureState, ScrollAnchor, ScrollState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
@@ -24,8 +25,10 @@ use crate::widgets::scrollbar::{ScrollbarH, ScrollbarV};
 pub struct ScrollArea {
     id: WidgetInternalId,
     pub content: NodeId,
-    /// RFC-HAL-086: Unified scroll container holding content_size, viewport_size, scroll offsets
-    scroll: ScrollContainer,
+    /// RFC-HAL-131A: Canonical scroll state (sole owner)
+    state: ScrollState,
+    /// RFC-HAL-131A: Gesture arbitration state
+    gestures: GestureState,
     pub show_scrollbars: bool,
     /// Enable vertical scrollbar (default: true)
     enable_scrollbar_v: bool,
@@ -44,7 +47,8 @@ impl ScrollArea {
         Self {
             id: WidgetInternalId::new(),
             content,
-            scroll: ScrollContainer::new(),
+            state: ScrollState::new(),
+            gestures: GestureState::new(),
             show_scrollbars: true,
             enable_scrollbar_v: true,
             enable_scrollbar_h: false,
@@ -83,7 +87,7 @@ impl ScrollArea {
     /// RFC-HAL-114 Stage 9: For virtualized lists, content_size must be set
     /// to the full logical size (item_count * item_height), not just visible items.
     pub fn with_content_size(mut self, width: f32, height: f32) -> Self {
-        self.scroll.set_content_size(Size::new(width, height));
+        self.state.set_content_extent(Size::new(width, height));
         self
     }
 
@@ -96,25 +100,24 @@ impl ScrollArea {
     /// RFC-HAL-114 Stage 8: Programmatic scroll for auto-reveal.
     /// - Clamped to [0, max_scroll_y]
     /// - Idempotent (setting same value is no-op)
-    /// - Scroll animation proceeds via normal frame loop
     ///
     /// Use this to reveal focused items in virtualized lists.
     pub fn scroll_to_y(&mut self, y: f32) {
-        self.scroll.set_target_offset_y(y);
+        self.state.set_offset_y(y);
     }
 
     /// Get the current target scroll Y offset.
     ///
     /// RFC-HAL-114 Stage 8: For integration tests.
     pub fn target_scroll_y(&self) -> f32 {
-        self.scroll.target_offset().1
+        self.state.logical_offset.y
     }
 
     /// Get the current visual scroll Y offset.
     ///
-    /// RFC-HAL-114 Stage 8: For integration tests.
+    /// RFC-HAL-131A: No smoothing - visual equals logical.
     pub fn visual_scroll_y(&self) -> f32 {
-        self.scroll.visual_offset().1
+        self.state.logical_offset.y
     }
 }
 
@@ -148,7 +151,7 @@ impl Widget for ScrollArea {
         } else {
             Size::new(constraints.max_width, constraints.max_height)
         };
-        self.scroll.set_viewport_size(viewport_size);
+        self.state.set_viewport_extent(viewport_size);
 
         // Content gets infinite vertical space to determine its natural size
         // RFC-HAL-086 Stage 8: Width constraint depends on horizontal scroll setting
@@ -161,10 +164,26 @@ impl Widget for ScrollArea {
         };
         let content_constraints = Constraints::new(0.0, max_content_width, 0.0, f32::INFINITY);
 
-        // RFC-HAL-086 Stage 2: Get content size from child layout result
+        // RFC-HAL-131A: Get content size from child layout result
         let content_size = if let Some((mut content_widget, content_children, _rect)) =
             cx.tree.take_widget(self.content)
         {
+            // RFC-HAL-131A INV-ANCHOR-RESOLVE-1: Resolve anchor BEFORE child layout.
+            // INV-ANCHOR-CALL-SITE: This is the canonical call site.
+            if self.state.anchor.is_some() {
+                // Stub resolver - content does not implement AnchorResolver yet.
+                struct NoOpResolver;
+                impl AnchorResolver for NoOpResolver {
+                    fn resolve_anchor(&self, _anchor: &ScrollAnchor) -> Option<Point> {
+                        None
+                    }
+                    fn find_nearest_anchor(&self, _anchor: &ScrollAnchor) -> Option<ScrollAnchor> {
+                        None
+                    }
+                }
+                self.state.resolve_anchor(&NoOpResolver);
+            }
+
             let result = content_widget.layout(cx, content_constraints, &content_children);
             let size = result.size;
 
@@ -178,10 +197,7 @@ impl Widget for ScrollArea {
         } else {
             Size::zero()
         };
-        self.scroll.set_content_size(content_size);
-
-        // RFC-HAL-086 Stage 3: Clamp target offset after size changes
-        self.scroll.clamp_target();
+        self.state.set_content_extent(content_size);
 
         // RFC-HAL-086 Stage 10: Cancel active drags when geometry changes.
         // During drag, we capture track geometry at mouse-down. If layout changes
@@ -190,7 +206,6 @@ impl Widget for ScrollArea {
         if self.scrollbar_v.dragging || self.scrollbar_h.dragging {
             self.scrollbar_v.dragging = false;
             self.scrollbar_h.dragging = false;
-            self.scroll.end_drag();
         }
 
         // FIX #1: ScrollArea MUST return its parent-assigned width (rect.width)
@@ -208,13 +223,13 @@ impl Widget for ScrollArea {
             constraints.max_width
         );
 
-        // RFC-HAL-086 Stage 5: Return LayoutResult with scroll info for position computation
-        // Reports assigned size (not viewport_size), content_size, and current visual scroll offset.
-        // The layout engine uses scroll_offset to shift children during absolute position computation.
+        // RFC-HAL-131A: Return LayoutResult with scroll info for position computation.
+        // No smoothing - logical_offset is the visual offset.
+        let offset = self.state.logical_offset;
         LayoutResult::scroll(
             Size::new(assigned_width, assigned_height),
             content_size,
-            self.scroll.visual_offset(),
+            (offset.x, offset.y),
         )
     }
 
@@ -249,15 +264,13 @@ impl Widget for ScrollArea {
                             return self.handle_scrollbar_drag(pe);
                         }
                         PointerEventKind::Up => {
-                            // RFC-HAL-086 Stage 4: End drag mode on ScrollContainer
+                            // RFC-HAL-131A: End drag mode
                             if self.scrollbar_v.dragging {
                                 self.scrollbar_v.end_drag();
-                                self.scroll.end_drag();
                                 return true;
                             }
                             if self.scrollbar_h.dragging {
                                 self.scrollbar_h.end_drag();
-                                self.scroll.end_drag();
                                 return true;
                             }
                         }
@@ -282,8 +295,8 @@ impl Widget for ScrollArea {
 
                 match pe.kind {
                     PointerEventKind::Scroll { delta_x, delta_y } => {
-                        // RFC-HAL-086 Stage 4: Use scroll_by for incremental scroll
-                        self.scroll.scroll_by(-delta_x, -delta_y);
+                        // RFC-HAL-131A: Use scroll_by for incremental scroll
+                        self.state.scroll_by(Point::new(-delta_x, -delta_y));
                         true
                     }
                     PointerEventKind::Move => {
@@ -313,8 +326,8 @@ impl Widget for ScrollArea {
         Some(RectF::new(
             0.0,
             0.0,
-            self.scroll.viewport_size.width,
-            self.scroll.viewport_size.height,
+            self.state.viewport_extent.width,
+            self.state.viewport_extent.height,
         ))
     }
 
@@ -324,20 +337,18 @@ impl Widget for ScrollArea {
     }
 
     fn scroll_offset(&self) -> Option<(f32, f32)> {
-        // RFC-HAL-086 Stage 12: Always return visual_offset().
-        // Smoothing rules are handled inside ScrollContainer::update_visual().
-        // Both wheel and drag go through frame-driven interpolation (different lerp factors).
-        Some(self.scroll.visual_offset())
+        // RFC-HAL-131A: No smoothing - logical_offset is the visual offset.
+        Some((self.state.logical_offset.x, self.state.logical_offset.y))
     }
 
-    /// RFC-HAL-086 Stage 1: Expose scroll container for unified access
+    /// RFC-HAL-131A: ScrollContainer deprecated, returns None.
     fn scroll_container(&self) -> Option<&ScrollContainer> {
-        Some(&self.scroll)
+        None
     }
 
-    /// RFC-HAL-086 Stage 1: Expose mutable scroll container
+    /// RFC-HAL-131A: ScrollContainer deprecated, returns None.
     fn scroll_container_mut(&mut self) -> Option<&mut ScrollContainer> {
-        Some(&mut self.scroll)
+        None
     }
 
     fn wants_scroll(&self) -> bool {
@@ -351,10 +362,10 @@ impl ScrollArea {
         // FIX #2: PAINT MUST USE rect.width, NOT viewport.width, FOR SCROLLBAR GEOMETRY
         // Guaranteed correct behavior: scrollbar.right = rect.x + rect.width - scrollbar_thickness
 
-        let (scroll_x, scroll_y) = self.scroll.target_offset();
-        let (max_scroll_x, max_scroll_y) = self.scroll.max_scroll();
-        let viewport = self.scroll.viewport_size;
-        let content = self.scroll.content_size;
+        let scroll_x = self.state.logical_offset.x;
+        let scroll_y = self.state.logical_offset.y;
+        let viewport = self.state.viewport_extent;
+        let content = self.state.content_extent;
 
         // FIX #6: Runtime assertion - rect.width must equal viewport.width
         debug_assert!(
@@ -460,10 +471,13 @@ impl ScrollArea {
 
         let (local_x, local_y) = pe.local_pos;
         let (global_x, global_y) = pe.global_pos;
-        let viewport = self.scroll.viewport_size;
-        let content = self.scroll.content_size;
-        let (scroll_x, scroll_y) = self.scroll.target_offset();
-        let (max_x, max_y) = self.scroll.max_scroll();
+        let viewport = self.state.viewport_extent;
+        let content = self.state.content_extent;
+        let scroll_x = self.state.logical_offset.x;
+        let scroll_y = self.state.logical_offset.y;
+        let max_scroll = self.state.max_scroll();
+        let max_x = max_scroll.x;
+        let max_y = max_scroll.y;
 
         // With SceneNode overlay hit-test, local_pos is already in ScrollArea
         // viewport space (0,0 = top-left of viewport). No scroll offset here.
@@ -521,7 +535,6 @@ impl ScrollArea {
                     thumb_len,
                     max_y,
                 );
-                self.scroll.begin_drag();
                 if let Some(button) = pe.button {
                     cx.capture_pointer(button);
                 }
@@ -530,7 +543,7 @@ impl ScrollArea {
                 // Click in track area (not on thumb) - jump to position AND start drag
                 let click_ratio = (viewport_y - layout.track.y) / layout.track.height;
                 let new_scroll = click_ratio * max_y;
-                self.scroll.set_target_offset((scroll_x, new_scroll));
+                self.state.set_offset(Point::new(scroll_x, new_scroll));
 
                 // Begin drag session with the NEW scroll position
                 self.scrollbar_v.begin_drag(
@@ -541,7 +554,6 @@ impl ScrollArea {
                     thumb_len,
                     max_y,
                 );
-                self.scroll.begin_drag();
                 if let Some(button) = pe.button {
                     cx.capture_pointer(button);
                 }
@@ -582,7 +594,6 @@ impl ScrollArea {
                     thumb_len,
                     max_x,
                 );
-                self.scroll.begin_drag();
                 if let Some(button) = pe.button {
                     cx.capture_pointer(button);
                 }
@@ -591,7 +602,7 @@ impl ScrollArea {
                 // Click in track area (not on thumb) - jump to position AND start drag
                 let click_ratio = (viewport_x - layout.track.x) / layout.track.width;
                 let new_scroll = click_ratio * max_x;
-                self.scroll.set_target_offset((new_scroll, scroll_y));
+                self.state.set_offset(Point::new(new_scroll, scroll_y));
 
                 // Begin drag session with the NEW scroll position
                 self.scrollbar_h.begin_drag(
@@ -602,7 +613,6 @@ impl ScrollArea {
                     thumb_len,
                     max_x,
                 );
-                self.scroll.begin_drag();
                 if let Some(button) = pe.button {
                     cx.capture_pointer(button);
                 }
@@ -615,27 +625,20 @@ impl ScrollArea {
 
     /// Handle scrollbar drag (PointerMove while dragging)
     ///
-    /// RFC-HAL-086 Stage 5: Simplified - no geometry recomputation needed.
-    /// Scrollbar uses captured values from begin_drag() for stable ratio.
-    ///
-    /// RFC-HAL-086 Stage 12: Converts PointerMove into raw scroll samples.
-    /// Smoothing happens in update_visual() each frame.
+    /// RFC-HAL-131A: Scrollbar uses captured values from begin_drag() for stable ratio.
+    /// No smoothing - direct offset mutation.
     fn handle_scrollbar_drag(&mut self, pe: &crate::core::event::PointerEvent) -> bool {
         let (global_x, global_y) = pe.global_pos;
 
         if self.scrollbar_v.dragging {
-            // RFC-HAL-086 Stage 5: update_drag uses captured geometry, returns unclamped value
             let raw_scroll = self.scrollbar_v.update_drag(global_y);
-            // RFC-HAL-086 Stage 12: Push raw sample, visual smoothed in update_visual()
-            self.scroll.push_drag_raw_y(raw_scroll);
+            self.state.set_offset_y(raw_scroll);
             return true;
         }
 
         if self.scrollbar_h.dragging {
-            // RFC-HAL-086 Stage 5: update_drag uses captured geometry, returns unclamped value
             let raw_scroll = self.scrollbar_h.update_drag(global_x);
-            // RFC-HAL-086 Stage 12: Push raw sample, visual smoothed in update_visual()
-            self.scroll.push_drag_raw_x(raw_scroll);
+            self.state.set_offset_x(raw_scroll);
             return true;
         }
 
@@ -649,10 +652,10 @@ impl ScrollArea {
         }
 
         let (local_x, local_y) = pe.local_pos;
-        let viewport = self.scroll.viewport_size;
-        let content = self.scroll.content_size;
-        let (scroll_x, scroll_y) = self.scroll.target_offset();
-        let (max_x, max_y) = self.scroll.max_scroll();
+        let viewport = self.state.viewport_extent;
+        let content = self.state.content_extent;
+        let scroll_x = self.state.logical_offset.x;
+        let scroll_y = self.state.logical_offset.y;
 
         // Local is viewport-local (no scroll offset subtraction needed)
         let viewport_x = local_x;
