@@ -1,11 +1,5 @@
 // RFC-HAL-011: ScrollArea (Scrolling Container)
-// RFC-HAL-086 Stage 1: Uses unified ScrollContainer model
-// RFC-HAL-086 Stage 3: Dual-offset state machine (target vs visual)
-// RFC-HAL-086 Stage 4: Unified scroll input pipeline (wheel + drag)
-// RFC-HAL-086 Stage 5: Fix scrollbar drag jitter (captured geometry, single clamp)
-// RFC-HAL-086 Stage 10: Correct thumb→scroll mapping (no teleporting)
-// RFC-HAL-086 Stage 12: Frame-driven smoothing for both wheel and drag
-// RFC-HAL-086 Stage 8 (Interactive): Interactive scrollbars with hit-test and drag
+// RFC-HAL-131A: ScrollArea owns canonical ScrollState. No smoothing.
 
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
@@ -16,11 +10,9 @@ use crate::core::widget_tree::NodeId;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::scrollbar::{ScrollbarH, ScrollbarV};
 
-/// Scrolling container for large content
+/// Scrolling container for large content.
 ///
-/// RFC-HAL-086 Stage 1: Internal scroll state is now managed via `ScrollContainer`.
-/// RFC-HAL-086 Stage 3: Smoothing moved to ScrollContainer (target vs visual offsets).
-/// RFC-HAL-086 Stage 8: Interactive scrollbars with visual states and drag support.
+/// RFC-HAL-131A: ScrollArea owns canonical ScrollState. No smoothing; logical_offset is visual.
 pub struct ScrollArea {
     id: WidgetInternalId,
     pub content: NodeId,
