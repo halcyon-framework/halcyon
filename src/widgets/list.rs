@@ -1,5 +1,7 @@
-// RFC-HAL-114 Stage 2: List Widget Wiring
-// Binds ListState reducer to real widget. No visuals. No scrolling. No virtualization.
+// RFC-HAL-114 List Widget
+// Stage 2: Binds ListState reducer to real widget.
+// Stage 3.1: Visual state provider wiring.
+// Stage 4: Virtualization - logical item_count may exceed instantiated widgets.
 
 use crate::core::event::{
     Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEventKind,
@@ -14,6 +16,7 @@ use crate::widgets::list_state::{
 };
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::ops::Range;
 use std::rc::Rc;
 
 use crate::widgets::list_item::ListItem;
@@ -59,12 +62,19 @@ impl ListVisualSnapshot {
 ///
 /// Selection is List-owned, not ListItem-owned (INV-SEL1).
 /// Input is mapped to semantic ListActions and processed through the reducer.
+///
+/// Stage 4: Virtualization - logical item_count may exceed instantiated widgets.
+/// Only items in `visible_range` are laid out. Selection/focus operate on logical indices.
 pub struct List {
     id: WidgetInternalId,
     /// Core selection state (owned by List per INV-SEL1).
     state: ListState,
-    /// Number of items in the list.
+    /// Number of logical items in the list.
     item_count: usize,
+    /// Range of logical indices currently visible/instantiated.
+    /// Default: 0..item_count (all items visible).
+    /// Stage 4: Only items in this range have widgets laid out.
+    visible_range: Range<usize>,
     /// Callback invoked when selection changes.
     on_selection_changed: Option<Box<dyn FnMut(&HashSet<usize>)>>,
     /// Callback invoked when an item is activated (Enter).
@@ -86,6 +96,7 @@ impl List {
             id: WidgetInternalId::new(),
             state: ListState::new(selection_mode),
             item_count: 0,
+            visible_range: 0..0, // Empty range until item_count is set
             on_selection_changed: None,
             on_activate: None,
             bounds: Size::zero(),
@@ -105,14 +116,41 @@ impl List {
         snapshot.disabled = self.state.disabled;
     }
 
-    /// Set the number of items in the list.
+    /// Set the number of logical items in the list.
+    ///
+    /// By default, visible_range is set to 0..count (all items visible).
+    /// Use `set_visible_range()` after this to virtualize.
     pub fn set_item_count(&mut self, count: usize) {
         self.item_count = count;
+        // Default: all items visible
+        self.visible_range = 0..count;
     }
 
-    /// Get the number of items.
+    /// Get the number of logical items.
     pub fn item_count(&self) -> usize {
         self.item_count
+    }
+
+    /// Set the visible range (Stage 4: Virtualization).
+    ///
+    /// Only items in this range will have widgets laid out.
+    /// The range is clamped to 0..item_count.
+    /// Selection and focus operate on logical indices, independent of visible_range.
+    pub fn set_visible_range(&mut self, range: Range<usize>) {
+        // Clamp range to valid bounds
+        let start = range.start.min(self.item_count);
+        let end = range.end.min(self.item_count).max(start);
+        self.visible_range = start..end;
+    }
+
+    /// Get the current visible range.
+    pub fn visible_range(&self) -> Range<usize> {
+        self.visible_range.clone()
+    }
+
+    /// Get the number of currently visible/instantiated items.
+    pub fn visible_count(&self) -> usize {
+        self.visible_range.len()
     }
 
     /// Set disabled state.
@@ -332,9 +370,19 @@ impl Widget for List {
         constraints: Constraints,
         children: &[NodeId],
     ) -> LayoutResult {
-        // Store children for later reference
+        // Store children for later reference (widget pool)
         self.children = children.to_vec();
-        self.item_count = children.len();
+
+        // Stage 4: Virtualization
+        // - item_count is the logical count (set separately)
+        // - visible_range determines which logical indices are visible
+        // - children are the widget pool (may be smaller than visible_range.len())
+        //
+        // If item_count not set explicitly, infer from children for backward compat
+        if self.item_count == 0 && !children.is_empty() {
+            self.item_count = children.len();
+            self.visible_range = 0..children.len();
+        }
 
         // Sync visual snapshot before wiring providers (Stage 3.1)
         self.sync_visual_snapshot();
@@ -343,10 +391,20 @@ impl Widget for List {
         let mut y = 0.0;
         let mut max_width = 0.0_f32;
 
-        for &child in children {
+        // Stage 4: Only layout children up to visible_range.len()
+        // Each child[i] maps to logical index visible_range.start + i
+        let visible_count = self.visible_range.len().min(children.len());
+
+        for (widget_idx, &child) in children.iter().enumerate().take(visible_count) {
             if let Some((mut child_widget, child_children, _)) = cx.tree.take_widget(child) {
-                // Stage 3.1: Wire visual state provider to ListItem children
+                // Stage 4: Assign logical index dynamically
+                let logical_index = self.visible_range.start + widget_idx;
+
                 if let Some(list_item) = child_widget.as_any_mut().downcast_mut::<ListItem>() {
+                    // Set the logical index for this widget
+                    list_item.set_index(logical_index);
+
+                    // Stage 3.1: Wire visual state provider
                     let snapshot = Rc::clone(&self.visual_snapshot);
                     list_item.set_visual_state_provider(move |index| {
                         snapshot.borrow().item_visual_state(index)

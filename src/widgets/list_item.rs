@@ -1,6 +1,7 @@
-// RFC-HAL-114 Stage 2: ListItem Widget
-// Stateless item within a List. Selection/focus state owned by parent List.
+// RFC-HAL-114 ListItem Widget
+// Stage 2: Stateless item within a List. Selection/focus state owned by parent List.
 // Stage 3: Visual State Query.
+// Stage 4: Dynamic index via set_index() for virtualization.
 
 use crate::core::event::{Event, EventPhase, Modifiers, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
@@ -57,6 +58,14 @@ impl ListItem {
     /// Get the item index.
     pub fn index(&self) -> usize {
         self.index
+    }
+
+    /// Set the item index (Stage 4: Virtualization).
+    ///
+    /// Called by parent List during layout to assign logical indices dynamically.
+    /// In virtualized mode, widget indices are reassigned each layout pass.
+    pub fn set_index(&mut self, index: usize) {
+        self.index = index;
     }
 
     /// Set the click callback (called by parent List).
