@@ -1,0 +1,343 @@
+RFC-HAL-131A
+Scroll Substrate & Input Arbitration
+
+Status: Design / Binding
+Scope: Scroll state, input arbitration, scrollbar semantics, resize behavior
+Layer: Core infrastructure (widget-agnostic, virtualization-agnostic)
+Companion: RFC-HAL-131B (Realization & Virtualization)
+Depends on: WidgetTree, Layout, EventRouter
+Explicit goal: Define scroll as pure math + state before any widget concerns
+
+────────────────────────────────────────────────────────────────────────────────
+SECTION A: Problem Statement
+────────────────────────────────────────────────────────────────────────────────
+
+Scroll has historically been conflated with:
+- Widget layout
+- Content realization
+- Virtualization logic
+- Input handling
+
+This RFC separates scroll substrate from all consumers.
+
+ScrollContainer owns scroll. Nothing else does.
+
+────────────────────────────────────────────────────────────────────────────────
+SECTION B: Formal Objects
+────────────────────────────────────────────────────────────────────────────────
+
+B.1 ScrollState
+
+    struct ScrollState {
+        logical_offset: Vec2,        // Current scroll position
+        anchor: Option<ScrollAnchor>, // Exclusive with absolute offset
+        content_extent: Size,        // Total scrollable content size
+        viewport_extent: Size,       // Visible region size
+    }
+
+INV-STATE-1
+    Exactly one of (anchor, absolute offset) is authoritative at any moment.
+    Anchor mode: logical_offset derived from anchor + offset.
+    Absolute mode: anchor is None.
+
+INV-STATE-2
+    logical_offset is always clamped:
+    0 ≤ logical_offset.x ≤ max(0, content_extent.width - viewport_extent.width)
+    0 ≤ logical_offset.y ≤ max(0, content_extent.height - viewport_extent.height)
+
+INV-STATE-3
+    content_extent is reported by content, not computed by ScrollContainer.
+
+INV-STATE-4
+    viewport_extent is determined by ScrollContainer's layout constraints.
+
+────────────────────────────────────────────────────────────────────────────────
+
+B.2 ScrollAnchor
+
+    struct ScrollAnchor {
+        target_id: AnchorId,         // Stable identity (RowId, NodeId, etc.)
+        target_offset: f32,          // Offset within target
+        viewport_offset: f32,        // Target's position in viewport
+    }
+
+INV-ANCHOR-1
+    Anchor survives content mutations that preserve target_id.
+
+INV-ANCHOR-2
+    If anchor target is removed, anchor falls back to nearest valid target or absolute mode.
+
+INV-ANCHOR-RESOLVE-1
+    ScrollAnchor MUST be resolved to logical_offset before layout for the frame.
+
+INV-ANCHOR-RESOLVE-2
+    Paint MUST consume resolved logical_offset only and MUST NOT resolve anchors.
+
+────────────────────────────────────────────────────────────────────────────────
+
+B.3 InputGesture
+
+    struct InputGesture {
+        axis: Axis,                  // Horizontal, Vertical, or Both
+        source: GestureSource,       // Wheel, Trackpad, Thumb, Keyboard, Programmatic
+        lifetime: GestureLifetime,   // Discrete, Continuous, Inertial
+        priority: u8,                // Arbitration priority
+    }
+
+INV-GESTURE-1
+    At most one active gesture per axis at any time.
+
+INV-GESTURE-2
+    Higher priority gesture preempts lower priority on same axis.
+
+INV-GESTURE-3
+    Gesture produces scroll intent, never layout changes.
+
+────────────────────────────────────────────────────────────────────────────────
+SECTION C: Scroll Core Invariants
+────────────────────────────────────────────────────────────────────────────────
+
+INV-SCROLL-CORE-1
+    ScrollContainer is sole owner of: logical_offset, viewport_extent, scroll clipping, coordinate transforms.
+
+INV-SCROLL-CORE-2
+    ScrollContainer exposes to content during layout:
+    - viewport_width, viewport_height
+    - scroll_offset_x, scroll_offset_y
+
+INV-SCROLL-CORE-3
+    ScrollContainer applies scroll translation and clipping exactly once during painting.
+
+INV-SCROLL-CORE-4
+    ScrollContainer routes pointer events in scrolled coordinates before hit-testing content.
+
+INV-SCROLL-CORE-5
+    ScrollContainer never inspects, modifies, or interprets content children layout.
+
+INV-SCROLL-CORE-6
+    Programmatic scroll (scroll_to, scroll_by) mutates logical_offset only, never content.
+
+INV-SCROLL-CORE-7
+    Scroll bounds are hard clamped. Overscroll is visual effect only, never actual state.
+
+INV-SCROLL-BOUNDARY-STRICT
+    ScrollViewportInfo (viewport_extent, logical_offset) is delivered only via LayoutContext
+    to the immediate scroll content.
+    No widget may query parent nodes, widget tree, or global state to infer scroll position.
+
+────────────────────────────────────────────────────────────────────────────────
+SECTION D: Content Extent Contract
+────────────────────────────────────────────────────────────────────────────────
+
+INV-EXTENT-1
+    Content reports content_extent. ScrollContainer accepts it without question.
+
+INV-EXTENT-2
+    content_extent may differ from realized widget bounds.
+
+INV-EXTENT-3
+    content_extent >> realized content size is explicitly supported.
+
+INV-EXTENT-4
+    ScrollContainer does not infer content_extent from children.
+
+────────────────────────────────────────────────────────────────────────────────
+SECTION E: Scrollbar Semantics
+────────────────────────────────────────────────────────────────────────────────
+
+INV-THUMB-1
+    Thumb position is pure function of: logical_offset, content_extent, viewport_extent.
+
+INV-THUMB-2
+    Thumb size = viewport_extent / content_extent (clamped to minimum).
+
+INV-THUMB-3
+    Thumb drag produces scroll intent proportional to track position.
+
+INV-THUMB-4
+    Virtualization is invisible to scrollbar. Scrollbar sees only ScrollState.
+
+INV-THUMB-5
+    Scrollbar MUST NOT reference: realization state, slot counts, realized widget bounds,
+    or any data structure from RFC-HAL-131B.
+
+────────────────────────────────────────────────────────────────────────────────
+SECTION F: Resize Behavior
+────────────────────────────────────────────────────────────────────────────────
+
+Resize behavior is deterministic per configuration.
+
+| Resize Type        | Anchor Mode                  | Absolute Mode              |
+|--------------------|------------------------------|----------------------------|
+| Viewport shrinks   | Anchor preserved             | Offset clamped to max      |
+| Viewport grows     | Anchor preserved             | Offset unchanged           |
+| Content shrinks    | Anchor recalculated          | Offset clamped to max      |
+| Content grows      | Anchor preserved             | Offset unchanged           |
+
+INV-RESIZE-1
+    Resize never causes content jump unless clamping is triggered.
+
+INV-RESIZE-2
+    Anchor mode prioritizes visual stability over offset stability.
+
+INV-RESIZE-3
+    Resize is processed before next layout, not during.
+
+────────────────────────────────────────────────────────────────────────────────
+SECTION G: Input Arbitration
+────────────────────────────────────────────────────────────────────────────────
+
+G.1 Source Priority (highest to lowest)
+
+| Priority | Source                      | Lifetime              | Notes                              |
+|----------|-----------------------------|-----------------------|------------------------------------|
+| 1        | Thumb drag / direct manip   | Continuous            | Scrollbar thumb interaction        |
+| 2        | Touch / Trackpad drag       | Continuous / Inertial | Two-finger scroll with momentum    |
+| 3        | Wheel                       | Discrete              | Mouse wheel steps                  |
+| 4        | Keyboard                    | Discrete              | Page Up/Down, Home/End, Arrows     |
+| 5        | Programmatic                | Discrete (advisory)   | scroll_to, scroll_by, reveal       |
+
+INV-INPUT-PRIORITY-STRICT
+    Programmatic scroll requests MUST NOT preempt any active user gesture.
+    If a higher-priority gesture is active, programmatic requests MUST be deferred or rejected.
+
+────────────────────────────────────────────────────────────────────────────────
+
+G.2 Keyboard Navigation Mapping
+
+| Key         | Action                                              |
+|-------------|-----------------------------------------------------|
+| Up/Down     | Scroll by line height (or item height if known)     |
+| Left/Right  | Scroll by character width (horizontal scroll only)  |
+| Page Up     | Scroll by viewport_height - overlap                 |
+| Page Down   | Scroll by viewport_height - overlap                 |
+| Home        | Scroll to offset 0                                  |
+| End         | Scroll to max offset                                |
+
+INV-INPUT-1
+    Keyboard scroll is consumed by innermost focused scrollable.
+
+INV-INPUT-2
+    Unfocused scroll containers do not consume keyboard input.
+
+────────────────────────────────────────────────────────────────────────────────
+
+G.3 Nested Scroll Chaining
+
+INV-CHAIN-1
+    Scroll event propagates outward only when inner container reaches boundary.
+
+INV-CHAIN-2
+    Boundary = logical_offset at min or max for scroll direction.
+
+INV-CHAIN-3
+    Partial consumption is forbidden. Container either consumes fully or propagates fully.
+
+INV-CHAIN-4
+    Inertial scroll transfers momentum to outer container on boundary hit (configurable).
+
+────────────────────────────────────────────────────────────────────────────────
+
+G.4 Gesture Lifecycle
+
+INV-LIFECYCLE-1
+    Discrete gestures: single intent per event.
+
+INV-LIFECYCLE-2
+    Continuous gestures: start → update* → end.
+
+INV-LIFECYCLE-3
+    Inertial gestures: start → update* → coast → end.
+
+INV-LIFECYCLE-4
+    Cancellation returns to pre-gesture state (for continuous/inertial).
+
+────────────────────────────────────────────────────────────────────────────────
+SECTION H: IME/Text Safety
+────────────────────────────────────────────────────────────────────────────────
+
+INV-IME-1
+    Scroll input MAY occur during IME composition.
+
+INV-IME-2
+    Scroll MUST NOT invalidate IME composition anchor or caret geometry.
+
+INV-IME-3
+    Programmatic reveal-caret scroll is permitted during IME.
+
+INV-IME-4
+    Gestures that would mutate caret/selection are restricted, not scrolling itself.
+
+────────────────────────────────────────────────────────────────────────────────
+SECTION I: Forbidden Patterns
+────────────────────────────────────────────────────────────────────────────────
+
+FORBID-SCROLL-1
+    Widgets reading scroll_offset directly.
+    Correct: Widgets receive position from layout.
+
+FORBID-SCROLL-2
+    Layout mutating scroll state.
+    Correct: Scroll state is input to layout, never output.
+
+FORBID-SCROLL-3
+    ScrollArea inferring content_extent from children bounds.
+    Correct: Content explicitly reports extent.
+
+FORBID-SCROLL-4
+    Frame-time dependent scroll math.
+    Correct: Scroll math is deterministic given inputs.
+
+FORBID-SCROLL-5
+    Scroll callbacks mutating layout mid-pass.
+    Correct: Scroll changes schedule next layout pass.
+
+FORBID-SCROLL-6
+    Coupling scroll logic to specific widget types.
+    Correct: Scroll substrate is widget-agnostic.
+
+FORBID-SCROLL-QUERY
+    Any widget or wrapper querying scroll_offset via tree traversal or parent inspection.
+    Correct: Scroll info is delivered via LayoutContext to immediate content only.
+
+FORBID-SCROLL-REALIZATION
+    Scroll math depending on realization state, slot counts, or realized widget bounds.
+    Correct: Scroll math depends only on logical_offset, content_extent, viewport_extent.
+
+FORBID-SCROLL-LATE-RESOLVE
+    Anchor resolution occurring at paint time or after layout.
+    Correct: Anchor MUST be resolved to logical_offset before layout begins.
+
+────────────────────────────────────────────────────────────────────────────────
+SECTION J: Authoritative Statements (referenced elsewhere by name)
+────────────────────────────────────────────────────────────────────────────────
+
+AUTHORITY-1: "Scroll owns space"
+    ScrollContainer is the sole authority on scroll position and viewport geometry.
+    No widget, layout, or realization logic may override this.
+
+AUTHORITY-2: "Widgets must not read scroll state"
+    Widgets receive their position via layout. They never query scroll offset.
+
+AUTHORITY-3: "Virtualization is transparent to scrollbar"
+    Scrollbar math depends only on ScrollState. Virtualization details are invisible.
+
+────────────────────────────────────────────────────────────────────────────────
+SECTION K: Acceptance Criteria
+────────────────────────────────────────────────────────────────────────────────
+
+RFC-HAL-131A is complete when:
+
+[ ] ScrollState clamping passes: offset = clamp(offset, 0, max(0, content - viewport))
+[ ] Anchor resolution test: anchor → logical_offset computed before layout callback fires
+[ ] Scrollbar thumb position = logical_offset / (content_extent - viewport_extent)
+[ ] Scrollbar thumb size = viewport_extent / content_extent (clamped to min)
+[ ] Gesture priority test: programmatic scroll rejected while thumb drag active
+[ ] Resize table: each row produces expected offset per anchor/absolute mode
+[ ] Nested chaining: inner at boundary → full propagation; inner not at boundary → full consumption
+[ ] IME test: scroll permitted, caret geometry unchanged
+[ ] No ScrollState fields reference realization, slots, or widget bounds
+[ ] LayoutContext is sole delivery mechanism for scroll info to content
+[ ] Paint receives only resolved logical_offset, never anchor
+
+────────────────────────────────────────────────────────────────────────────────
