@@ -1,7 +1,9 @@
 RFC-HAL-131B
 Realization & Virtualization
 
-Status: Design / Binding
+Status: Binding / Locked
+Locked: 2025-12-20
+Note: Any future behavior change requires a new RFC.
 Scope: DatasetView, RealizationWindow, slot reuse, variable height handling
 Layer: Virtualization consumer (depends on scroll substrate)
 Companion: RFC-HAL-131A (Scroll Substrate & Input Arbitration)

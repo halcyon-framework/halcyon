@@ -1,7 +1,9 @@
 RFC-HAL-131A
 Scroll Substrate & Input Arbitration
 
-Status: Design / Binding
+Status: Binding / Locked
+Locked: 2025-12-20
+Note: Any future behavior change requires a new RFC.
 Scope: Scroll state, input arbitration, scrollbar semantics, resize behavior
 Layer: Core infrastructure (widget-agnostic, virtualization-agnostic)
 Companion: RFC-HAL-131B (Realization & Virtualization)
