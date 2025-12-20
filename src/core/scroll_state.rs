@@ -1,0 +1,708 @@
+// RFC-HAL-131A: Scroll Substrate & Input Arbitration
+//
+// This module defines the canonical scroll state model.
+// Scroll is pure math + state - widget-agnostic, virtualization-agnostic.
+//
+// Key invariants from RFC-HAL-131A:
+// - INV-STATE-1: Exactly one of (anchor, absolute offset) is authoritative
+// - INV-STATE-2: logical_offset is always clamped to [0, max(0, content - viewport)]
+// - INV-STATE-3: content_extent is reported by content, not computed by ScrollContainer
+// - INV-STATE-4: viewport_extent is determined by ScrollContainer's layout constraints
+// - INV-ANCHOR-RESOLVE-1: Anchor MUST be resolved to logical_offset before layout
+// - INV-ANCHOR-RESOLVE-2: Paint MUST consume resolved logical_offset only
+// - INV-ANCHOR-CALL-SITE: Anchor resolution MUST be invoked by ScrollContainer before layout.
+//                         It MUST NEVER be triggered from layout or paint code.
+//
+// Forbidden patterns (FORBID-SCROLL-*):
+// - No frame-time dependent scroll math
+// - No inertia, momentum, decay, easing, snapping, timers
+// - No realization -> scroll mutation
+// - No widget querying scroll state via tree traversal
+
+use crate::core::math::{Point, Size};
+
+/// Stable identity for anchor targets.
+///
+/// RFC-HAL-131A B.2: Opaque identifier for anchored scroll targets.
+/// May represent RowId, LineId, NodeId, or any stable identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AnchorId(pub u64);
+
+impl AnchorId {
+    pub const fn new(id: u64) -> Self {
+        Self(id)
+    }
+}
+
+/// Scroll anchor for visual stability.
+///
+/// RFC-HAL-131A B.2: Anchors survive content mutations that preserve target_id.
+/// Anchor resolution converts this to logical_offset before layout.
+///
+/// INV-ANCHOR-1: Anchor survives content mutations that preserve target_id.
+/// INV-ANCHOR-2: If anchor target is removed, fallback to nearest or absolute mode.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollAnchor {
+    /// Stable identity of the anchor target
+    pub target_id: AnchorId,
+    /// Offset within the target (Point for axis-agnostic resolution)
+    pub target_offset: Point,
+    /// Target's desired position in viewport (Point for axis-agnostic resolution)
+    pub viewport_offset: Point,
+}
+
+impl ScrollAnchor {
+    pub const fn new(target_id: AnchorId, target_offset: Point, viewport_offset: Point) -> Self {
+        Self {
+            target_id,
+            target_offset,
+            viewport_offset,
+        }
+    }
+}
+
+/// Anchor resolver trait for content that supports anchor-based scrolling.
+///
+/// RFC-HAL-131A INV-ANCHOR-RESOLVE-1: Anchor resolution runs before layout.
+/// Content widgets implement this to resolve anchor targets to positions.
+///
+/// CALL SITE INVARIANT (INV-ANCHOR-CALL-SITE):
+/// - Anchor resolution MUST be invoked by ScrollContainer before layout begins.
+/// - Anchor resolution MUST NEVER be triggered from layout or paint code.
+/// - This is enforced by design: only ScrollContainer holds the resolver reference.
+pub trait AnchorResolver {
+    /// Resolve an anchor to a logical position in content space.
+    ///
+    /// Returns the target's position as a Point (axis-agnostic).
+    /// Returns None if the anchor target no longer exists.
+    fn resolve_anchor(&self, anchor: &ScrollAnchor) -> Option<Point>;
+
+    /// Find the nearest valid anchor when the current anchor is invalid.
+    ///
+    /// Returns None if no valid anchor can be found (fall back to absolute mode).
+    fn find_nearest_anchor(&self, anchor: &ScrollAnchor) -> Option<ScrollAnchor>;
+}
+
+/// Canonical scroll state.
+///
+/// RFC-HAL-131A B.1: ScrollContainer is sole owner of scroll position and viewport geometry.
+/// No widget, layout, or realization logic may override this.
+///
+/// This is the single source of truth for scroll position. All scroll consumers
+/// (scrollbars, virtualization, paint) read from this state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollState {
+    /// Current scroll position (resolved, clamped).
+    ///
+    /// INV-STATE-2: Always clamped to [0, max(0, content - viewport)] per axis.
+    pub logical_offset: Point,
+
+    /// Optional anchor for visual stability.
+    ///
+    /// INV-STATE-1: If Some, anchor mode is authoritative. logical_offset is derived.
+    /// INV-STATE-1: If None, absolute mode - logical_offset is authoritative.
+    pub anchor: Option<ScrollAnchor>,
+
+    /// Total scrollable content size.
+    ///
+    /// INV-STATE-3: Reported by content, not computed by ScrollContainer.
+    /// INV-EXTENT-2: May differ from realized widget bounds (virtualization).
+    pub content_extent: Size,
+
+    /// Visible viewport size.
+    ///
+    /// INV-STATE-4: Determined by ScrollContainer's layout constraints.
+    pub viewport_extent: Size,
+}
+
+impl Default for ScrollState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ScrollState {
+    /// Create a new scroll state at origin with zero extents.
+    pub const fn new() -> Self {
+        Self {
+            logical_offset: Point { x: 0.0, y: 0.0 },
+            anchor: None,
+            content_extent: Size::zero(),
+            viewport_extent: Size::zero(),
+        }
+    }
+
+    /// Maximum scroll offset per axis.
+    ///
+    /// INV-STATE-2: max = max(0, content - viewport)
+    #[inline]
+    pub fn max_scroll(&self) -> Point {
+        Point::new(
+            (self.content_extent.width - self.viewport_extent.width).max(0.0),
+            (self.content_extent.height - self.viewport_extent.height).max(0.0),
+        )
+    }
+
+    /// Clamp logical_offset to valid range.
+    ///
+    /// INV-STATE-2: Ensures offset stays in [0, max_scroll] per axis.
+    #[inline]
+    fn clamp_offset(&mut self) {
+        let max = self.max_scroll();
+        self.logical_offset.x = self.logical_offset.x.clamp(0.0, max.x);
+        self.logical_offset.y = self.logical_offset.y.clamp(0.0, max.y);
+    }
+
+    /// Set content extent (total scrollable size).
+    ///
+    /// INV-STATE-3: Content reports this, ScrollContainer accepts without question.
+    /// INV-RESIZE-3: Resize is processed before next layout, not during.
+    pub fn set_content_extent(&mut self, extent: Size) {
+        self.content_extent = extent;
+        self.clamp_offset();
+    }
+
+    /// Set viewport extent (visible region size).
+    ///
+    /// INV-STATE-4: Determined by ScrollContainer's layout constraints.
+    pub fn set_viewport_extent(&mut self, extent: Size) {
+        self.viewport_extent = extent;
+        self.clamp_offset();
+    }
+
+    /// Set logical offset directly (absolute mode).
+    ///
+    /// INV-STATE-1: Clears anchor - offset becomes authoritative.
+    /// INV-STATE-2: Value is clamped to valid range.
+    /// INV-SCROLL-CORE-6: Programmatic scroll mutates offset only.
+    pub fn set_offset(&mut self, offset: Point) {
+        self.anchor = None;
+        self.logical_offset = offset;
+        self.clamp_offset();
+    }
+
+    /// Set X offset only (absolute mode).
+    pub fn set_offset_x(&mut self, x: f32) {
+        self.anchor = None;
+        let max = self.max_scroll();
+        self.logical_offset.x = x.clamp(0.0, max.x);
+    }
+
+    /// Set Y offset only (absolute mode).
+    pub fn set_offset_y(&mut self, y: f32) {
+        self.anchor = None;
+        let max = self.max_scroll();
+        self.logical_offset.y = y.clamp(0.0, max.y);
+    }
+
+    /// Scroll by delta (absolute mode).
+    ///
+    /// INV-STATE-1: Clears anchor - offset becomes authoritative.
+    /// INV-STATE-2: Result is clamped to valid range.
+    pub fn scroll_by(&mut self, delta: Point) {
+        self.anchor = None;
+        self.logical_offset.x += delta.x;
+        self.logical_offset.y += delta.y;
+        self.clamp_offset();
+    }
+
+    /// Scroll by delta on X axis only.
+    pub fn scroll_by_x(&mut self, dx: f32) {
+        self.anchor = None;
+        self.logical_offset.x += dx;
+        let max = self.max_scroll();
+        self.logical_offset.x = self.logical_offset.x.clamp(0.0, max.x);
+    }
+
+    /// Scroll by delta on Y axis only.
+    pub fn scroll_by_y(&mut self, dy: f32) {
+        self.anchor = None;
+        self.logical_offset.y += dy;
+        let max = self.max_scroll();
+        self.logical_offset.y = self.logical_offset.y.clamp(0.0, max.y);
+    }
+
+    /// Set anchor (anchor mode).
+    ///
+    /// INV-STATE-1: Anchor becomes authoritative until next absolute operation.
+    /// INV-ANCHOR-RESOLVE-1: Must call resolve_anchor() before layout.
+    pub fn set_anchor(&mut self, anchor: ScrollAnchor) {
+        self.anchor = Some(anchor);
+    }
+
+    /// Clear anchor, keeping current logical_offset.
+    ///
+    /// INV-STATE-1: Switches to absolute mode.
+    pub fn clear_anchor(&mut self) {
+        self.anchor = None;
+    }
+
+    /// Resolve anchor to logical_offset before layout.
+    ///
+    /// RFC-HAL-131A INV-ANCHOR-RESOLVE-1: This MUST be called before layout begins.
+    /// RFC-HAL-131A INV-ANCHOR-RESOLVE-2: After this, paint uses logical_offset only.
+    ///
+    /// INV-ANCHOR-CALL-SITE: This method MUST be called ONLY by ScrollContainer,
+    /// BEFORE layout begins. It MUST NEVER be invoked from layout or paint code.
+    ///
+    /// If anchor resolution fails, falls back to absolute mode with current offset.
+    pub fn resolve_anchor<R: AnchorResolver>(&mut self, resolver: &R) {
+        let Some(anchor) = self.anchor else { return };
+
+        if let Some(target_pos) = resolver.resolve_anchor(&anchor) {
+            // Convert anchor position to scroll offset (axis-agnostic)
+            // target_pos is the content-space position of the anchor
+            // viewport_offset is where we want it in the viewport
+            self.logical_offset.x = target_pos.x - anchor.viewport_offset.x;
+            self.logical_offset.y = target_pos.y - anchor.viewport_offset.y;
+            self.clamp_offset();
+        } else {
+            // Anchor target not found - try nearest
+            if let Some(new_anchor) = resolver.find_nearest_anchor(&anchor) {
+                if let Some(target_pos) = resolver.resolve_anchor(&new_anchor) {
+                    self.logical_offset.x = target_pos.x - new_anchor.viewport_offset.x;
+                    self.logical_offset.y = target_pos.y - new_anchor.viewport_offset.y;
+                    self.anchor = Some(new_anchor);
+                    self.clamp_offset();
+                    return;
+                }
+            }
+            // INV-ANCHOR-2: Fall back to absolute mode
+            self.anchor = None;
+            self.clamp_offset();
+        }
+    }
+
+    /// Check if at start boundary (offset = 0).
+    ///
+    /// INV-CHAIN-2: Boundary for nested scroll chaining.
+    #[inline]
+    pub fn at_start(&self) -> (bool, bool) {
+        (self.logical_offset.x <= 0.0, self.logical_offset.y <= 0.0)
+    }
+
+    /// Check if at end boundary (offset = max).
+    ///
+    /// INV-CHAIN-2: Boundary for nested scroll chaining.
+    #[inline]
+    pub fn at_end(&self) -> (bool, bool) {
+        let max = self.max_scroll();
+        (
+            self.logical_offset.x >= max.x,
+            self.logical_offset.y >= max.y,
+        )
+    }
+
+    /// Check if scrolling is needed (content exceeds viewport).
+    #[inline]
+    pub fn can_scroll(&self) -> (bool, bool) {
+        (
+            self.content_extent.width > self.viewport_extent.width,
+            self.content_extent.height > self.viewport_extent.height,
+        )
+    }
+
+    /// Get scroll fraction for scrollbar positioning.
+    ///
+    /// INV-THUMB-1: Thumb position is pure function of logical_offset, content_extent, viewport_extent.
+    #[inline]
+    pub fn scroll_fraction(&self) -> (f32, f32) {
+        let max = self.max_scroll();
+        let fx = if max.x > 0.0 {
+            self.logical_offset.x / max.x
+        } else {
+            0.0
+        };
+        let fy = if max.y > 0.0 {
+            self.logical_offset.y / max.y
+        } else {
+            0.0
+        };
+        (fx, fy)
+    }
+
+    /// Get thumb size fraction for scrollbar sizing.
+    ///
+    /// INV-THUMB-2: Thumb size = viewport_extent / content_extent (clamped to minimum).
+    #[inline]
+    pub fn thumb_fraction(&self) -> (f32, f32) {
+        let fx = if self.content_extent.width > 0.0 {
+            (self.viewport_extent.width / self.content_extent.width).min(1.0)
+        } else {
+            1.0
+        };
+        let fy = if self.content_extent.height > 0.0 {
+            (self.viewport_extent.height / self.content_extent.height).min(1.0)
+        } else {
+            1.0
+        };
+        (fx, fy)
+    }
+}
+
+/// Viewport information passed to scroll content via LayoutContext.
+///
+/// RFC-HAL-131A INV-SCROLL-BOUNDARY-STRICT:
+/// This is the ONLY mechanism by which scroll info reaches content.
+/// No widget may query parent nodes or global state to infer scroll position.
+///
+/// FORBID-SCROLL-QUERY: Any widget querying scroll via tree traversal is forbidden.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollViewportInfo {
+    /// Viewport width available to content
+    pub viewport_width: f32,
+    /// Viewport height available to content
+    pub viewport_height: f32,
+    /// Current horizontal scroll offset
+    pub scroll_offset_x: f32,
+    /// Current vertical scroll offset
+    pub scroll_offset_y: f32,
+}
+
+impl ScrollViewportInfo {
+    pub const fn new(
+        viewport_width: f32,
+        viewport_height: f32,
+        scroll_offset_x: f32,
+        scroll_offset_y: f32,
+    ) -> Self {
+        Self {
+            viewport_width,
+            viewport_height,
+            scroll_offset_x,
+            scroll_offset_y,
+        }
+    }
+
+    /// Create from ScrollState
+    pub fn from_scroll_state(state: &ScrollState) -> Self {
+        Self {
+            viewport_width: state.viewport_extent.width,
+            viewport_height: state.viewport_extent.height,
+            scroll_offset_x: state.logical_offset.x,
+            scroll_offset_y: state.logical_offset.y,
+        }
+    }
+}
+
+/// Input gesture classification.
+///
+/// RFC-HAL-131A B.3: Gesture metadata for input arbitration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GestureSource {
+    /// Mouse wheel steps
+    Wheel,
+    /// Trackpad two-finger scroll
+    Trackpad,
+    /// Scrollbar thumb drag
+    Thumb,
+    /// Keyboard (Page Up/Down, arrows, Home/End)
+    Keyboard,
+    /// Programmatic (scroll_to, scroll_by, reveal)
+    Programmatic,
+}
+
+/// Gesture lifetime.
+///
+/// RFC-HAL-131A B.3: Discrete vs continuous gestures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GestureLifetime {
+    /// Single intent per event (wheel, keyboard)
+    Discrete,
+    /// start -> update* -> end (drag)
+    Continuous,
+}
+
+/// Input gesture tracking for arbitration.
+///
+/// RFC-HAL-131A G.1: At most one active gesture per axis at any time.
+/// Higher priority gesture preempts lower priority on same axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct InputGesture {
+    pub source: GestureSource,
+    pub lifetime: GestureLifetime,
+}
+
+impl InputGesture {
+    /// Get priority (higher number = higher priority).
+    ///
+    /// RFC-HAL-131A G.1 Priority Table:
+    /// 1. Thumb drag (priority 5)
+    /// 2. Touch/Trackpad (priority 4)
+    /// 3. Wheel (priority 3)
+    /// 4. Keyboard (priority 2)
+    /// 5. Programmatic (priority 1)
+    pub fn priority(&self) -> u8 {
+        match self.source {
+            GestureSource::Thumb => 5,
+            GestureSource::Trackpad => 4,
+            GestureSource::Wheel => 3,
+            GestureSource::Keyboard => 2,
+            GestureSource::Programmatic => 1,
+        }
+    }
+}
+
+/// Active gesture state for input arbitration.
+///
+/// RFC-HAL-131A INV-GESTURE-1: At most one active gesture per axis.
+/// RFC-HAL-131A INV-INPUT-PRIORITY-STRICT: Programmatic scroll MUST NOT preempt user gesture.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct GestureState {
+    /// Active gesture on horizontal axis
+    pub horizontal: Option<InputGesture>,
+    /// Active gesture on vertical axis
+    pub vertical: Option<InputGesture>,
+}
+
+impl GestureState {
+    pub const fn new() -> Self {
+        Self {
+            horizontal: None,
+            vertical: None,
+        }
+    }
+
+    /// Try to start a gesture. Returns per-axis acceptance.
+    ///
+    /// RFC-HAL-131A INV-GESTURE-2: Higher priority preempts lower priority.
+    ///
+    /// Returns (accepted_horizontal, accepted_vertical) for explicit per-axis semantics.
+    /// No silent partial acceptance: caller knows exactly which axes were accepted.
+    pub fn try_start(
+        &mut self,
+        gesture: InputGesture,
+        horizontal: bool,
+        vertical: bool,
+    ) -> (bool, bool) {
+        let mut accepted_h = false;
+        let mut accepted_v = false;
+
+        if horizontal {
+            if let Some(active) = &self.horizontal {
+                if gesture.priority() > active.priority() {
+                    self.horizontal = Some(gesture);
+                    accepted_h = true;
+                }
+            } else {
+                self.horizontal = Some(gesture);
+                accepted_h = true;
+            }
+        }
+
+        if vertical {
+            if let Some(active) = &self.vertical {
+                if gesture.priority() > active.priority() {
+                    self.vertical = Some(gesture);
+                    accepted_v = true;
+                }
+            } else {
+                self.vertical = Some(gesture);
+                accepted_v = true;
+            }
+        }
+
+        (accepted_h, accepted_v)
+    }
+
+    /// End a gesture of the given source.
+    pub fn end(&mut self, source: GestureSource) {
+        if matches!(self.horizontal, Some(g) if g.source == source) {
+            self.horizontal = None;
+        }
+        if matches!(self.vertical, Some(g) if g.source == source) {
+            self.vertical = None;
+        }
+    }
+
+    /// Check if programmatic scroll is allowed per axis.
+    ///
+    /// RFC-HAL-131A INV-INPUT-PRIORITY-STRICT:
+    /// Programmatic requests MUST be deferred or rejected if any non-programmatic
+    /// gesture is active on that axis.
+    ///
+    /// Returns (horizontal_allowed, vertical_allowed).
+    pub fn allows_programmatic(&self) -> (bool, bool) {
+        // Programmatic is allowed if no gesture is active, or if the active gesture is also Programmatic
+        let h = self
+            .horizontal
+            .map_or(true, |g| g.source == GestureSource::Programmatic);
+        let v = self
+            .vertical
+            .map_or(true, |g| g.source == GestureSource::Programmatic);
+        (h, v)
+    }
+
+    /// Check if any user gesture is active.
+    pub fn has_active_gesture(&self) -> bool {
+        self.horizontal.is_some() || self.vertical.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_scroll_state_new() {
+        let state = ScrollState::new();
+        assert_eq!(state.logical_offset, Point::new(0.0, 0.0));
+        assert!(state.anchor.is_none());
+        assert_eq!(state.content_extent, Size::zero());
+        assert_eq!(state.viewport_extent, Size::zero());
+    }
+
+    #[test]
+    fn test_scroll_state_clamping() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(500.0, 1000.0));
+        state.set_viewport_extent(Size::new(200.0, 300.0));
+
+        // max = (300, 700)
+        assert_eq!(state.max_scroll(), Point::new(300.0, 700.0));
+
+        // Set within bounds
+        state.set_offset(Point::new(100.0, 200.0));
+        assert_eq!(state.logical_offset, Point::new(100.0, 200.0));
+
+        // Set beyond max - should clamp
+        state.set_offset(Point::new(1000.0, 2000.0));
+        assert_eq!(state.logical_offset, Point::new(300.0, 700.0));
+
+        // Set below min - should clamp
+        state.set_offset(Point::new(-100.0, -200.0));
+        assert_eq!(state.logical_offset, Point::new(0.0, 0.0));
+    }
+
+    #[test]
+    fn test_scroll_by() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(500.0, 1000.0));
+        state.set_viewport_extent(Size::new(200.0, 300.0));
+
+        state.scroll_by(Point::new(50.0, 100.0));
+        assert_eq!(state.logical_offset, Point::new(50.0, 100.0));
+
+        state.scroll_by(Point::new(-25.0, 50.0));
+        assert_eq!(state.logical_offset, Point::new(25.0, 150.0));
+
+        // Scroll beyond bounds - should clamp
+        state.scroll_by(Point::new(1000.0, 1000.0));
+        assert_eq!(state.logical_offset, Point::new(300.0, 700.0));
+    }
+
+    #[test]
+    fn test_anchor_mode_clears_on_absolute() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(500.0, 1000.0));
+        state.set_viewport_extent(Size::new(200.0, 300.0));
+
+        // Set anchor (using Point for axis-agnostic offsets)
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 0.0),
+        );
+        state.set_anchor(anchor);
+        assert!(state.anchor.is_some());
+
+        // Absolute scroll clears anchor
+        state.set_offset(Point::new(100.0, 200.0));
+        assert!(state.anchor.is_none());
+    }
+
+    #[test]
+    fn test_scroll_fraction() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(500.0, 1000.0));
+        state.set_viewport_extent(Size::new(200.0, 300.0));
+
+        // At origin
+        assert_eq!(state.scroll_fraction(), (0.0, 0.0));
+
+        // At max
+        state.set_offset(Point::new(300.0, 700.0));
+        assert_eq!(state.scroll_fraction(), (1.0, 1.0));
+
+        // At half
+        state.set_offset(Point::new(150.0, 350.0));
+        assert_eq!(state.scroll_fraction(), (0.5, 0.5));
+    }
+
+    #[test]
+    fn test_thumb_fraction() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(500.0, 1000.0));
+        state.set_viewport_extent(Size::new(200.0, 300.0));
+
+        let (fx, fy) = state.thumb_fraction();
+        assert!((fx - 0.4).abs() < 0.001); // 200/500
+        assert!((fy - 0.3).abs() < 0.001); // 300/1000
+    }
+
+    #[test]
+    fn test_boundary_detection() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(500.0, 1000.0));
+        state.set_viewport_extent(Size::new(200.0, 300.0));
+
+        // At start
+        assert_eq!(state.at_start(), (true, true));
+        assert_eq!(state.at_end(), (false, false));
+
+        // At end
+        state.set_offset(Point::new(300.0, 700.0));
+        assert_eq!(state.at_start(), (false, false));
+        assert_eq!(state.at_end(), (true, true));
+
+        // In middle
+        state.set_offset(Point::new(150.0, 350.0));
+        assert_eq!(state.at_start(), (false, false));
+        assert_eq!(state.at_end(), (false, false));
+    }
+
+    #[test]
+    fn test_gesture_state_priority() {
+        let mut gs = GestureState::new();
+
+        // Start wheel gesture (vertical only)
+        let wheel = InputGesture {
+            source: GestureSource::Wheel,
+            lifetime: GestureLifetime::Discrete,
+        };
+        // try_start returns (accepted_h, accepted_v)
+        assert_eq!(gs.try_start(wheel, false, true), (false, true));
+        assert!(gs.vertical.is_some());
+
+        // Programmatic should fail (lower priority)
+        let prog = InputGesture {
+            source: GestureSource::Programmatic,
+            lifetime: GestureLifetime::Discrete,
+        };
+        assert_eq!(gs.try_start(prog, false, true), (false, false));
+        assert_eq!(gs.vertical.unwrap().source, GestureSource::Wheel);
+
+        // Thumb should succeed (higher priority)
+        let thumb = InputGesture {
+            source: GestureSource::Thumb,
+            lifetime: GestureLifetime::Continuous,
+        };
+        assert_eq!(gs.try_start(thumb, false, true), (false, true));
+        assert_eq!(gs.vertical.unwrap().source, GestureSource::Thumb);
+    }
+
+    #[test]
+    fn test_allows_programmatic() {
+        let mut gs = GestureState::new();
+        assert_eq!(gs.allows_programmatic(), (true, true));
+
+        let wheel = InputGesture {
+            source: GestureSource::Wheel,
+            lifetime: GestureLifetime::Discrete,
+        };
+        gs.try_start(wheel, false, true);
+
+        // Programmatic not allowed on Y axis while wheel active
+        assert_eq!(gs.allows_programmatic(), (true, false));
+    }
+}
