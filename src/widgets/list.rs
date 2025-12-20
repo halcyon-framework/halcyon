@@ -11,7 +11,8 @@ use crate::core::event::{
     Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEventKind,
 };
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{Point, RectF, Size};
+use crate::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -737,5 +738,66 @@ impl Widget for List {
 
     fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
         self.dispatch(ListAction::Activate);
+    }
+
+    /// RFC-HAL-131A: Return self as AnchorResolver when virtualization is enabled.
+    fn as_anchor_resolver(&self) -> Option<&dyn AnchorResolver> {
+        if self.item_height > 0.0 && self.item_count > 0 {
+            Some(self)
+        } else {
+            None
+        }
+    }
+}
+
+// ============================================================================
+// RFC-HAL-131A: AnchorResolver Implementation
+// ============================================================================
+
+impl AnchorResolver for List {
+    /// Resolve anchor to logical position in content space.
+    ///
+    /// Anchor target_id.0 = item index.
+    /// Returns Point(0.0, index * item_height + target_offset.y).
+    /// Returns None if index >= item_count.
+    fn resolve_anchor(&self, anchor: &ScrollAnchor) -> Option<Point> {
+        let index = anchor.target_id.0 as usize;
+
+        // Target no longer exists
+        if index >= self.item_count {
+            return None;
+        }
+
+        // Compute Y position: index * item_height + offset within item
+        let y = index as f32 * self.item_height + anchor.target_offset.y;
+
+        // X is always 0.0 for vertical list
+        Some(Point::new(0.0, y))
+    }
+
+    /// Find nearest valid anchor when target is missing.
+    ///
+    /// Clamps to valid index range, preserving viewport_offset.
+    fn find_nearest_anchor(&self, anchor: &ScrollAnchor) -> Option<ScrollAnchor> {
+        if self.item_count == 0 {
+            return None;
+        }
+
+        let index = anchor.target_id.0 as usize;
+
+        // Clamp to valid range
+        let clamped_index = index.min(self.item_count - 1);
+
+        // If already valid, return None (caller should use resolve_anchor)
+        if clamped_index == index {
+            return None;
+        }
+
+        // Return new anchor with clamped index, preserving viewport_offset
+        Some(ScrollAnchor::new(
+            AnchorId::new(clamped_index as u64),
+            anchor.target_offset,
+            anchor.viewport_offset,
+        ))
     }
 }

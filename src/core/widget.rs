@@ -547,6 +547,12 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Optional: called once when widget node is removed from the tree
     fn on_unmount(&mut self) {}
 
+    /// RFC-HAL-131A: Return reference to AnchorResolver if this widget supports anchor resolution.
+    /// Used by ScrollArea to resolve anchors before layout.
+    fn as_anchor_resolver(&self) -> Option<&dyn crate::core::scroll_state::AnchorResolver> {
+        None
+    }
+
     /// Return text info if this widget displays text
     /// Returns (text, font_size, color) for widgets like Label
     /// Used by Button to paint text with proper centering

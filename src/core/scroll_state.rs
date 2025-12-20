@@ -246,7 +246,7 @@ impl ScrollState {
     /// BEFORE layout begins. It MUST NEVER be invoked from layout or paint code.
     ///
     /// If anchor resolution fails, falls back to absolute mode with current offset.
-    pub fn resolve_anchor<R: AnchorResolver>(&mut self, resolver: &R) {
+    pub fn resolve_anchor(&mut self, resolver: &dyn AnchorResolver) {
         let Some(anchor) = self.anchor else { return };
 
         if let Some(target_pos) = resolver.resolve_anchor(&anchor) {

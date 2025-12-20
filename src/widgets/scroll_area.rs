@@ -170,7 +170,11 @@ impl Widget for ScrollArea {
             // RFC-HAL-131A INV-ANCHOR-RESOLVE-1: Resolve anchor BEFORE child layout.
             // INV-ANCHOR-CALL-SITE: This is the canonical call site.
             if self.state.anchor.is_some() {
-                self.state.resolve_anchor(&NoOpResolver);
+                if let Some(resolver) = content_widget.as_anchor_resolver() {
+                    self.state.resolve_anchor(resolver);
+                } else {
+                    self.state.resolve_anchor(&NoOpResolver);
+                }
             }
 
             let result = content_widget.layout(cx, content_constraints, &content_children);
