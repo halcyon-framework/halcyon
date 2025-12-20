@@ -3,6 +3,7 @@
 // Stage 3.1: Visual state provider wiring.
 // Stage 4: Virtualization - logical item_count may exceed instantiated widgets.
 // Stage 5: Scroll-driven visible range (scroll offset → visible_range).
+// Stage 6: Focus auto-reveal (desired scroll offset computation, no side effects).
 
 use crate::core::event::{
     Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEventKind,
@@ -243,6 +244,55 @@ impl List {
             return None;
         }
         Some(index as f32 * self.item_height)
+    }
+
+    // ========================================================================
+    // Focus Auto-Reveal (RFC-HAL-114 Stage 6)
+    // ========================================================================
+
+    /// Compute the desired scroll offset to reveal the focused item.
+    ///
+    /// Returns:
+    /// - `None` if no focused item
+    /// - `None` if focused item is already within visible_range
+    /// - `Some(scroll_y)` if focused item is outside visible_range
+    ///
+    /// When focused < visible_range.start (above viewport):
+    ///   scroll_y = focus * item_height  (top-align)
+    ///
+    /// When focused >= visible_range.end (below viewport):
+    ///   scroll_y = (focus + 1) * item_height - viewport_height
+    ///
+    /// Result is clamped to ≥ 0.
+    ///
+    /// This method is pure computation—no side effects, no mutations.
+    pub fn desired_scroll_for_focus(&self) -> Option<f32> {
+        // No focused item → None
+        let focus = self.state.focused_index?;
+
+        // Invalid configuration → None
+        if self.item_height <= 0.0 || self.viewport_height <= 0.0 {
+            return None;
+        }
+
+        // Focus already visible → None
+        if self.visible_range.contains(&focus) {
+            return None;
+        }
+
+        let ih = self.item_height;
+        let vh = self.viewport_height;
+
+        let scroll_y = if focus < self.visible_range.start {
+            // Focus is above viewport: top-align
+            focus as f32 * ih
+        } else {
+            // Focus is below viewport: bottom-align (focus is last fully visible)
+            (focus as f32 + 1.0) * ih - vh
+        };
+
+        // Clamp to ≥ 0
+        Some(scroll_y.max(0.0))
     }
 
     /// Set disabled state.
