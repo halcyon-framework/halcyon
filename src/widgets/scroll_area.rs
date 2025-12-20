@@ -10,8 +10,7 @@
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
-use crate::core::scroll_container::ScrollContainer;
-use crate::core::scroll_state::{AnchorResolver, GestureState, ScrollAnchor, ScrollState};
+use crate::core::scroll_state::{AnchorResolver, ScrollAnchor, ScrollState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
@@ -27,8 +26,6 @@ pub struct ScrollArea {
     pub content: NodeId,
     /// RFC-HAL-131A: Canonical scroll state (sole owner)
     state: ScrollState,
-    /// RFC-HAL-131A: Gesture arbitration state
-    gestures: GestureState,
     pub show_scrollbars: bool,
     /// Enable vertical scrollbar (default: true)
     enable_scrollbar_v: bool,
@@ -48,7 +45,6 @@ impl ScrollArea {
             id: WidgetInternalId::new(),
             content,
             state: ScrollState::new(),
-            gestures: GestureState::new(),
             show_scrollbars: true,
             enable_scrollbar_v: true,
             enable_scrollbar_h: false,
@@ -164,6 +160,17 @@ impl Widget for ScrollArea {
         };
         let content_constraints = Constraints::new(0.0, max_content_width, 0.0, f32::INFINITY);
 
+        // RFC-HAL-131A: Stub resolver until content implements AnchorResolver.
+        struct NoOpResolver;
+        impl AnchorResolver for NoOpResolver {
+            fn resolve_anchor(&self, _: &ScrollAnchor) -> Option<Point> {
+                None
+            }
+            fn find_nearest_anchor(&self, _: &ScrollAnchor) -> Option<ScrollAnchor> {
+                None
+            }
+        }
+
         // RFC-HAL-131A: Get content size from child layout result
         let content_size = if let Some((mut content_widget, content_children, _rect)) =
             cx.tree.take_widget(self.content)
@@ -171,16 +178,6 @@ impl Widget for ScrollArea {
             // RFC-HAL-131A INV-ANCHOR-RESOLVE-1: Resolve anchor BEFORE child layout.
             // INV-ANCHOR-CALL-SITE: This is the canonical call site.
             if self.state.anchor.is_some() {
-                // Stub resolver - content does not implement AnchorResolver yet.
-                struct NoOpResolver;
-                impl AnchorResolver for NoOpResolver {
-                    fn resolve_anchor(&self, _anchor: &ScrollAnchor) -> Option<Point> {
-                        None
-                    }
-                    fn find_nearest_anchor(&self, _anchor: &ScrollAnchor) -> Option<ScrollAnchor> {
-                        None
-                    }
-                }
                 self.state.resolve_anchor(&NoOpResolver);
             }
 
@@ -339,16 +336,6 @@ impl Widget for ScrollArea {
     fn scroll_offset(&self) -> Option<(f32, f32)> {
         // RFC-HAL-131A: No smoothing - logical_offset is the visual offset.
         Some((self.state.logical_offset.x, self.state.logical_offset.y))
-    }
-
-    /// RFC-HAL-131A: ScrollContainer deprecated, returns None.
-    fn scroll_container(&self) -> Option<&ScrollContainer> {
-        None
-    }
-
-    /// RFC-HAL-131A: ScrollContainer deprecated, returns None.
-    fn scroll_container_mut(&mut self) -> Option<&mut ScrollContainer> {
-        None
     }
 
     fn wants_scroll(&self) -> bool {
