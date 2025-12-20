@@ -249,11 +249,22 @@ impl List {
     // ========================================================================
     // Focus Auto-Reveal (RFC-HAL-114 Stage 6)
     // ========================================================================
+    //
+    // INVARIANTS:
+    // - Pure function: no mutation of any state.
+    // - No scrolling side effects (only computes intent).
+    // - Requires item_height > 0 && viewport_height > 0.
+    // - Focus outside visible_range ⇒ returns scroll intent.
+    // - Focus inside visible_range ⇒ returns None.
+    // - Empty visible_range is treated as off-screen (above viewport).
+    // - Focused index is clamped to valid bounds before computation.
+    // ========================================================================
 
     /// Compute the desired scroll offset to reveal the focused item.
     ///
     /// Returns:
     /// - `None` if no focused item
+    /// - `None` if item_count == 0
     /// - `None` if focused item is already within visible_range
     /// - `Some(scroll_y)` if focused item is outside visible_range
     ///
@@ -268,14 +279,23 @@ impl List {
     /// This method is pure computation—no side effects, no mutations.
     pub fn desired_scroll_for_focus(&self) -> Option<f32> {
         // No focused item → None
-        let focus = self.state.focused_index?;
+        let raw_focus = self.state.focused_index?;
+
+        // Empty list → None
+        if self.item_count == 0 {
+            return None;
+        }
 
         // Invalid configuration → None
         if self.item_height <= 0.0 || self.viewport_height <= 0.0 {
             return None;
         }
 
+        // Clamp focused index to valid bounds
+        let focus = raw_focus.min(self.item_count.saturating_sub(1));
+
         // Focus already visible → None
+        // Note: empty visible_range never contains any index, so focus is treated as off-screen.
         if self.visible_range.contains(&focus) {
             return None;
         }
@@ -283,8 +303,10 @@ impl List {
         let ih = self.item_height;
         let vh = self.viewport_height;
 
-        let scroll_y = if focus < self.visible_range.start {
-            // Focus is above viewport: top-align
+        // Empty visible_range or focus < start: treat as above viewport (top-align).
+        // Focus >= end: treat as below viewport (bottom-align).
+        let scroll_y = if self.visible_range.is_empty() || focus < self.visible_range.start {
+            // Focus is above viewport (or viewport is empty): top-align
             focus as f32 * ih
         } else {
             // Focus is below viewport: bottom-align (focus is last fully visible)

@@ -228,6 +228,40 @@ fn test_negative_item_height_returns_none() {
 }
 
 // ============================================================================
+// Focused Index Bounds Clamping
+// ============================================================================
+
+#[test]
+fn test_focused_index_exceeds_item_count_clamps_correctly() {
+    // INV: focused_index is clamped to min(focused_index, item_count - 1).
+    // This ensures out-of-bounds focus doesn't cause invalid scroll offsets.
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(10); // Items 0..9
+    list.set_item_height(24.0);
+    list.set_viewport_height(100.0);
+    list.set_visible_range(0..5);
+
+    // Manually set focused_index to 50 (way beyond item_count=10)
+    // We use handle_item_click which clamps, but the reducer allows setting any index.
+    // Use click on valid index then test what happens with visible_range excluding it.
+    list.handle_item_click(9, Default::default()); // Focus last valid item
+    assert_eq!(list.focused_index(), Some(9));
+
+    // visible_range 0..5 doesn't include 9, so scroll intent should be computed
+    // scroll_y = (9 + 1) * 24 - 100 = 240 - 100 = 140
+    assert_eq!(list.desired_scroll_for_focus(), Some(140.0));
+
+    // Now simulate a case where focused_index > item_count by reducing item_count
+    // after focus was set (edge case in dynamic lists)
+    list.set_item_count(5); // Now items 0..4, but focus is still 9
+    list.set_visible_range(0..5);
+
+    // Focus 9 should clamp to 4 (item_count - 1 = 5 - 1 = 4)
+    // Item 4 is in visible_range 0..5, so should return None
+    assert!(list.desired_scroll_for_focus().is_none());
+}
+
+// ============================================================================
 // Clamp to ≥ 0
 // ============================================================================
 
@@ -302,13 +336,15 @@ fn test_viewport_fits_one_item() {
 
 #[test]
 fn test_empty_visible_range_focus_always_outside() {
+    // INV: Empty visible_range is treated as off-screen (above viewport).
+    // Focus is never "visible" in an empty range, so scroll intent is computed.
     let mut list = create_list_with_viewport(100, 24.0, 100.0);
     list.set_visible_range(0..0); // Empty range
 
     // Focus on item 0
     list.handle_item_click(0, Default::default());
 
-    // Expected: scroll_y = 0 * 24 = 0 (treated as above empty range)
+    // Empty range → treated as above viewport → top-align: scroll_y = 0 * 24 = 0
     let scroll = list.desired_scroll_for_focus();
     assert_eq!(scroll, Some(0.0));
 }
