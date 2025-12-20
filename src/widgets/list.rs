@@ -2,6 +2,7 @@
 // Stage 2: Binds ListState reducer to real widget.
 // Stage 3.1: Visual state provider wiring.
 // Stage 4: Virtualization - logical item_count may exceed instantiated widgets.
+// Stage 5: Scroll-driven visible range (scroll offset → visible_range).
 
 use crate::core::event::{
     Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEventKind,
@@ -65,6 +66,9 @@ impl ListVisualSnapshot {
 ///
 /// Stage 4: Virtualization - logical item_count may exceed instantiated widgets.
 /// Only items in `visible_range` are laid out. Selection/focus operate on logical indices.
+///
+/// Stage 5: Scroll-driven visible range. When connected to a ScrollArea,
+/// scroll offset updates visible_range via `update_visible_range_from_scroll()`.
 pub struct List {
     id: WidgetInternalId,
     /// Core selection state (owned by List per INV-SEL1).
@@ -87,6 +91,11 @@ pub struct List {
     focused: bool,
     /// Shared visual snapshot for closure capture (Stage 3.1).
     visual_snapshot: Rc<RefCell<ListVisualSnapshot>>,
+    /// Stage 5: Uniform item height for visible_range computation.
+    /// When set, enables scroll-driven virtualization.
+    item_height: f32,
+    /// Stage 5: Viewport height for visible_range computation.
+    viewport_height: f32,
 }
 
 impl List {
@@ -103,6 +112,8 @@ impl List {
             children: Vec::new(),
             focused: false,
             visual_snapshot: Rc::new(RefCell::new(ListVisualSnapshot::new())),
+            item_height: 0.0,
+            viewport_height: 0.0,
         }
     }
 
@@ -151,6 +162,87 @@ impl List {
     /// Get the number of currently visible/instantiated items.
     pub fn visible_count(&self) -> usize {
         self.visible_range.len()
+    }
+
+    // ========================================================================
+    // Scroll-Driven Visible Range (RFC-HAL-114 Stage 5)
+    // ========================================================================
+
+    /// Set the uniform item height for scroll-driven virtualization.
+    ///
+    /// All items are assumed to have this height. Variable heights are not supported.
+    pub fn set_item_height(&mut self, height: f32) {
+        self.item_height = height;
+    }
+
+    /// Get the configured item height.
+    pub fn item_height(&self) -> f32 {
+        self.item_height
+    }
+
+    /// Set the viewport height for visible_range computation.
+    ///
+    /// This is typically the ScrollArea's viewport height.
+    pub fn set_viewport_height(&mut self, height: f32) {
+        self.viewport_height = height;
+    }
+
+    /// Get the configured viewport height.
+    pub fn viewport_height(&self) -> f32 {
+        self.viewport_height
+    }
+
+    /// Update visible_range based on scroll offset.
+    ///
+    /// Formula:
+    /// ```text
+    /// first = floor(scroll_y / item_height)
+    /// count = ceil(viewport_height / item_height) + 1
+    /// visible_range = first .. first + count
+    /// (clamped to 0..item_count)
+    /// ```
+    ///
+    /// The +1 ensures partial items at the bottom are included.
+    ///
+    /// Returns true if visible_range changed (requires relayout).
+    pub fn update_visible_range_from_scroll(&mut self, scroll_y: f32) -> bool {
+        if self.item_height <= 0.0 || self.item_count == 0 {
+            return false;
+        }
+
+        // Compute first visible item index
+        let first = (scroll_y / self.item_height).floor() as usize;
+
+        // Compute number of items that fit in viewport (+1 for partial at bottom)
+        let count = (self.viewport_height / self.item_height).ceil() as usize + 1;
+
+        // Build new range, clamped to valid bounds
+        let start = first.min(self.item_count);
+        let end = (first + count).min(self.item_count);
+        let new_range = start..end;
+
+        if new_range != self.visible_range {
+            self.visible_range = new_range;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Check if a logical index is within the current visible range.
+    pub fn is_in_visible_range(&self, index: usize) -> bool {
+        self.visible_range.contains(&index)
+    }
+
+    /// Compute the scroll offset needed to make a logical index visible.
+    ///
+    /// Returns None if item_height is not set.
+    /// Returns the scroll_y that would place the item at the top of the viewport.
+    pub fn scroll_offset_for_index(&self, index: usize) -> Option<f32> {
+        if self.item_height <= 0.0 {
+            return None;
+        }
+        Some(index as f32 * self.item_height)
     }
 
     /// Set disabled state.
