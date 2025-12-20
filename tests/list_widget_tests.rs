@@ -1,0 +1,672 @@
+// RFC-HAL-114 Stage 2: List Widget Wiring Tests
+// Tests for input mapping, action dispatch, and callback emission.
+
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use halcyon::core::event::{KeyCode, KeyEvent, Modifiers};
+use halcyon::widgets::list::List;
+use halcyon::widgets::list_state::SelectionMode;
+
+// ============================================================================
+// Helper Functions
+// ============================================================================
+
+fn set_of(indices: &[usize]) -> HashSet<usize> {
+    indices.iter().copied().collect()
+}
+
+fn make_key_event(key_code: KeyCode, shift: bool, ctrl: bool) -> KeyEvent {
+    KeyEvent {
+        key_code,
+        is_down: true,
+        is_repeat: false,
+        modifiers: Modifiers {
+            shift,
+            ctrl,
+            alt: false,
+            meta: false,
+        },
+        text: None,
+    }
+}
+
+// ============================================================================
+// Construction Tests
+// ============================================================================
+
+#[test]
+fn construction_defaults() {
+    let list = List::new(SelectionMode::Single);
+
+    assert_eq!(list.item_count(), 0);
+    assert!(!list.is_disabled());
+    assert_eq!(list.focused_index(), None);
+    assert!(list.selection().is_empty());
+    assert_eq!(list.selection_mode(), SelectionMode::Single);
+}
+
+#[test]
+fn construction_with_multi_mode() {
+    let list = List::new(SelectionMode::Multi);
+    assert_eq!(list.selection_mode(), SelectionMode::Multi);
+}
+
+#[test]
+fn construction_with_none_mode() {
+    let list = List::new(SelectionMode::None);
+    assert_eq!(list.selection_mode(), SelectionMode::None);
+}
+
+// ============================================================================
+// Keyboard Navigation Tests
+// ============================================================================
+
+#[test]
+fn keyboard_focus_down_from_none() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+
+    let ke = make_key_event(KeyCode::Down, false, false);
+    list.handle_keyboard(&ke);
+
+    assert_eq!(
+        list.focused_index(),
+        Some(0),
+        "FocusDown from None should go to first"
+    );
+    assert_eq!(
+        list.selection(),
+        &set_of(&[0]),
+        "Should select focused item"
+    );
+}
+
+#[test]
+fn keyboard_focus_up_from_none() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+
+    let ke = make_key_event(KeyCode::Up, false, false);
+    list.handle_keyboard(&ke);
+
+    assert_eq!(
+        list.focused_index(),
+        Some(4),
+        "FocusUp from None should go to last"
+    );
+    assert_eq!(list.selection(), &set_of(&[4]));
+}
+
+#[test]
+fn keyboard_focus_down_increments() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+
+    // Go to first
+    list.handle_keyboard(&make_key_event(KeyCode::Down, false, false));
+    assert_eq!(list.focused_index(), Some(0));
+
+    // Down again
+    list.handle_keyboard(&make_key_event(KeyCode::Down, false, false));
+    assert_eq!(list.focused_index(), Some(1));
+
+    // Down again
+    list.handle_keyboard(&make_key_event(KeyCode::Down, false, false));
+    assert_eq!(list.focused_index(), Some(2));
+}
+
+#[test]
+fn keyboard_focus_up_decrements() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+
+    // Go to last
+    list.handle_keyboard(&make_key_event(KeyCode::Up, false, false));
+    assert_eq!(list.focused_index(), Some(4));
+
+    // Up again
+    list.handle_keyboard(&make_key_event(KeyCode::Up, false, false));
+    assert_eq!(list.focused_index(), Some(3));
+}
+
+#[test]
+fn keyboard_focus_home() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+
+    // Go somewhere
+    list.handle_keyboard(&make_key_event(KeyCode::Up, false, false));
+    list.handle_keyboard(&make_key_event(KeyCode::Up, false, false));
+    assert_eq!(list.focused_index(), Some(3));
+
+    // Home
+    list.handle_keyboard(&make_key_event(KeyCode::Home, false, false));
+    assert_eq!(list.focused_index(), Some(0));
+    assert_eq!(list.selection(), &set_of(&[0]));
+}
+
+#[test]
+fn keyboard_focus_end() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+
+    // Go to first
+    list.handle_keyboard(&make_key_event(KeyCode::Down, false, false));
+    assert_eq!(list.focused_index(), Some(0));
+
+    // End
+    list.handle_keyboard(&make_key_event(KeyCode::End, false, false));
+    assert_eq!(list.focused_index(), Some(4));
+    assert_eq!(list.selection(), &set_of(&[4]));
+}
+
+// ============================================================================
+// Shift+Navigation (Range Extension) Tests
+// ============================================================================
+
+#[test]
+fn shift_down_extends_selection() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(5);
+
+    // Click first
+    list.handle_item_click(0, Modifiers::default());
+    assert_eq!(list.selection(), &set_of(&[0]));
+
+    // Shift+Down
+    list.handle_keyboard(&make_key_event(KeyCode::Down, true, false));
+    assert_eq!(list.focused_index(), Some(1));
+    assert_eq!(list.selection(), &set_of(&[0, 1]));
+
+    // Shift+Down again
+    list.handle_keyboard(&make_key_event(KeyCode::Down, true, false));
+    assert_eq!(list.focused_index(), Some(2));
+    assert_eq!(list.selection(), &set_of(&[0, 1, 2]));
+}
+
+#[test]
+fn shift_up_extends_selection() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(5);
+
+    // Click item 3
+    list.handle_item_click(3, Modifiers::default());
+    assert_eq!(list.selection(), &set_of(&[3]));
+
+    // Shift+Up
+    list.handle_keyboard(&make_key_event(KeyCode::Up, true, false));
+    assert_eq!(list.focused_index(), Some(2));
+    assert_eq!(list.selection(), &set_of(&[2, 3]));
+}
+
+#[test]
+fn shift_home_extends_to_first() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(5);
+
+    // Click item 3
+    list.handle_item_click(3, Modifiers::default());
+
+    // Shift+Home
+    list.handle_keyboard(&make_key_event(KeyCode::Home, true, false));
+    assert_eq!(list.focused_index(), Some(0));
+    assert_eq!(list.selection(), &set_of(&[0, 1, 2, 3]));
+}
+
+#[test]
+fn shift_end_extends_to_last() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(5);
+
+    // Click item 1
+    list.handle_item_click(1, Modifiers::default());
+
+    // Shift+End
+    list.handle_keyboard(&make_key_event(KeyCode::End, true, false));
+    assert_eq!(list.focused_index(), Some(4));
+    assert_eq!(list.selection(), &set_of(&[1, 2, 3, 4]));
+}
+
+// ============================================================================
+// Mouse Click Tests
+// ============================================================================
+
+#[test]
+fn click_selects_item() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+
+    list.handle_item_click(2, Modifiers::default());
+
+    assert_eq!(list.focused_index(), Some(2));
+    assert_eq!(list.selection(), &set_of(&[2]));
+}
+
+#[test]
+fn click_clears_previous_selection() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+
+    list.handle_item_click(1, Modifiers::default());
+    assert_eq!(list.selection(), &set_of(&[1]));
+
+    list.handle_item_click(3, Modifiers::default());
+    assert_eq!(list.selection(), &set_of(&[3]));
+}
+
+#[test]
+fn shift_click_extends_range() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // Click item 2
+    list.handle_item_click(2, Modifiers::default());
+
+    // Shift+Click item 6
+    list.handle_item_click(
+        6,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+
+    assert_eq!(list.selection(), &set_of(&[2, 3, 4, 5, 6]));
+}
+
+#[test]
+fn ctrl_click_toggles_selection() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(5);
+
+    // Click item 1
+    list.handle_item_click(1, Modifiers::default());
+    assert_eq!(list.selection(), &set_of(&[1]));
+
+    // Ctrl+Click item 3: adds
+    list.handle_item_click(
+        3,
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(list.selection(), &set_of(&[1, 3]));
+
+    // Ctrl+Click item 1: removes
+    list.handle_item_click(
+        1,
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(list.selection(), &set_of(&[3]));
+}
+
+#[test]
+fn empty_space_click_clears_selection() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+
+    list.handle_item_click(2, Modifiers::default());
+    assert_eq!(list.selection(), &set_of(&[2]));
+
+    list.handle_empty_space_click();
+    assert!(list.selection().is_empty());
+}
+
+// ============================================================================
+// Toggle Focused (Space) Tests
+// ============================================================================
+
+#[test]
+fn space_toggles_focused_in_multi_mode() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(5);
+
+    // Click to select and focus item 2
+    list.handle_item_click(2, Modifiers::default());
+    assert_eq!(list.selection(), &set_of(&[2]));
+
+    // Space: toggles off
+    list.handle_keyboard(&make_key_event(KeyCode::Space, false, false));
+    assert!(list.selection().is_empty());
+
+    // Space: toggles on
+    list.handle_keyboard(&make_key_event(KeyCode::Space, false, false));
+    assert_eq!(list.selection(), &set_of(&[2]));
+}
+
+// ============================================================================
+// Activate (Enter) Tests
+// ============================================================================
+
+#[test]
+fn enter_activates_without_changing_selection() {
+    let activated = Rc::new(RefCell::new(None));
+    let activated_clone = activated.clone();
+
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+    list.set_on_activate(move |index| {
+        *activated_clone.borrow_mut() = Some(index);
+    });
+
+    // Click to select item 2
+    list.handle_item_click(2, Modifiers::default());
+    let selection_before = list.selection().clone();
+
+    // Enter: activates
+    list.handle_keyboard(&make_key_event(KeyCode::Enter, false, false));
+
+    // Selection unchanged
+    assert_eq!(list.selection(), &selection_before);
+    // Callback fired with correct index
+    assert_eq!(*activated.borrow(), Some(2));
+}
+
+#[test]
+fn enter_does_not_emit_selection_changed() {
+    let selection_changed_count = Rc::new(RefCell::new(0));
+    let count_clone = selection_changed_count.clone();
+
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+    list.set_on_selection_changed(move |_| {
+        *count_clone.borrow_mut() += 1;
+    });
+
+    // Click: should emit once
+    list.handle_item_click(2, Modifiers::default());
+    assert_eq!(*selection_changed_count.borrow(), 1);
+
+    // Enter: should NOT emit
+    list.handle_keyboard(&make_key_event(KeyCode::Enter, false, false));
+    assert_eq!(
+        *selection_changed_count.borrow(),
+        1,
+        "Enter should not emit selection_changed"
+    );
+}
+
+// ============================================================================
+// Disabled State Tests
+// ============================================================================
+
+#[test]
+fn disabled_ignores_keyboard() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+    list.set_disabled(true);
+
+    list.handle_keyboard(&make_key_event(KeyCode::Down, false, false));
+
+    assert_eq!(
+        list.focused_index(),
+        None,
+        "Disabled list should ignore keyboard"
+    );
+    assert!(list.selection().is_empty());
+}
+
+#[test]
+fn disabled_ignores_click() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+    list.set_disabled(true);
+
+    list.handle_item_click(2, Modifiers::default());
+
+    assert_eq!(
+        list.focused_index(),
+        None,
+        "Disabled list should ignore click"
+    );
+    assert!(list.selection().is_empty());
+}
+
+#[test]
+fn disabled_ignores_activate() {
+    let activated = Rc::new(RefCell::new(false));
+    let activated_clone = activated.clone();
+
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+    list.set_on_activate(move |_| {
+        *activated_clone.borrow_mut() = true;
+    });
+
+    // First enable, click to set focus
+    list.handle_item_click(2, Modifiers::default());
+    // Now disable
+    list.set_disabled(true);
+
+    // Enter should be ignored
+    list.handle_keyboard(&make_key_event(KeyCode::Enter, false, false));
+
+    assert!(
+        !*activated.borrow(),
+        "Disabled list should not fire activate"
+    );
+}
+
+// ============================================================================
+// Selection Delta Emission Tests
+// ============================================================================
+
+#[test]
+fn selection_changed_emits_once_per_change() {
+    let emissions = Rc::new(RefCell::new(Vec::new()));
+    let emissions_clone = emissions.clone();
+
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+    list.set_on_selection_changed(move |selection| {
+        emissions_clone.borrow_mut().push(selection.clone());
+    });
+
+    // Click item 0
+    list.handle_item_click(0, Modifiers::default());
+    assert_eq!(emissions.borrow().len(), 1);
+    assert_eq!(emissions.borrow()[0], set_of(&[0]));
+
+    // Click item 2
+    list.handle_item_click(2, Modifiers::default());
+    assert_eq!(emissions.borrow().len(), 2);
+    assert_eq!(emissions.borrow()[1], set_of(&[2]));
+
+    // Click item 2 again (no change)
+    list.handle_item_click(2, Modifiers::default());
+    assert_eq!(
+        emissions.borrow().len(),
+        2,
+        "Should not emit when selection unchanged"
+    );
+}
+
+#[test]
+fn selection_changed_emits_with_correct_value() {
+    let emissions = Rc::new(RefCell::new(Vec::new()));
+    let emissions_clone = emissions.clone();
+
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+    list.set_on_selection_changed(move |selection| {
+        emissions_clone.borrow_mut().push(selection.clone());
+    });
+
+    // Click 2
+    list.handle_item_click(2, Modifiers::default());
+    // Ctrl+Click 5
+    list.handle_item_click(
+        5,
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    // Ctrl+Click 7
+    list.handle_item_click(
+        7,
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+
+    assert_eq!(emissions.borrow().len(), 3);
+    assert_eq!(emissions.borrow()[0], set_of(&[2]));
+    assert_eq!(emissions.borrow()[1], set_of(&[2, 5]));
+    assert_eq!(emissions.borrow()[2], set_of(&[2, 5, 7]));
+}
+
+// ============================================================================
+// is_selected and is_focused Tests
+// ============================================================================
+
+#[test]
+fn is_selected_returns_correct_value() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(5);
+
+    list.handle_item_click(1, Modifiers::default());
+    list.handle_item_click(
+        3,
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+
+    assert!(!list.is_selected(0));
+    assert!(list.is_selected(1));
+    assert!(!list.is_selected(2));
+    assert!(list.is_selected(3));
+    assert!(!list.is_selected(4));
+}
+
+#[test]
+fn is_focused_returns_correct_value() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+
+    // No focus initially
+    for i in 0..5 {
+        assert!(!list.is_focused(i));
+    }
+
+    // Click item 2
+    list.handle_item_click(2, Modifiers::default());
+
+    assert!(!list.is_focused(0));
+    assert!(!list.is_focused(1));
+    assert!(list.is_focused(2));
+    assert!(!list.is_focused(3));
+    assert!(!list.is_focused(4));
+
+    // Navigate down
+    list.handle_keyboard(&make_key_event(KeyCode::Down, false, false));
+
+    assert!(!list.is_focused(2));
+    assert!(list.is_focused(3));
+}
+
+// ============================================================================
+// Selection Mode Behavior Tests
+// ============================================================================
+
+#[test]
+fn none_mode_allows_focus_but_not_selection() {
+    let mut list = List::new(SelectionMode::None);
+    list.set_item_count(5);
+
+    list.handle_item_click(2, Modifiers::default());
+
+    assert_eq!(
+        list.focused_index(),
+        Some(2),
+        "None mode should allow focus"
+    );
+    assert!(
+        list.selection().is_empty(),
+        "None mode should not allow selection"
+    );
+}
+
+#[test]
+fn single_mode_allows_only_one_selected() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+
+    list.handle_item_click(1, Modifiers::default());
+    list.handle_item_click(
+        3,
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+
+    // Ctrl+Click in Single mode should still only have one selected
+    assert_eq!(list.selection().len(), 1);
+}
+
+// ============================================================================
+// ListItem Integration (via handle_item_click)
+// ============================================================================
+
+#[test]
+fn list_item_click_propagates_modifiers() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(5);
+
+    // Plain click
+    list.handle_item_click(0, Modifiers::default());
+    assert_eq!(list.selection(), &set_of(&[0]));
+
+    // Shift click
+    list.handle_item_click(
+        3,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(list.selection(), &set_of(&[0, 1, 2, 3]));
+
+    // Ctrl click to toggle
+    list.handle_item_click(
+        1,
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(list.selection(), &set_of(&[0, 2, 3]));
+}
+
+// ============================================================================
+// Escape clears selection
+// ============================================================================
+
+#[test]
+fn escape_clears_selection() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(5);
+
+    list.handle_item_click(1, Modifiers::default());
+    list.handle_item_click(
+        3,
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(list.selection(), &set_of(&[1, 3]));
+
+    list.handle_keyboard(&make_key_event(KeyCode::Escape, false, false));
+    assert!(list.selection().is_empty());
+}

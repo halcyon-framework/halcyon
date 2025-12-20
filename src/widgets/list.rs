@@ -1,0 +1,344 @@
+// RFC-HAL-114 Stage 2: List Widget Wiring
+// Binds ListState reducer to real widget. No visuals. No scrolling. No virtualization.
+
+use crate::core::event::{
+    Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEventKind,
+};
+use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::math::{RectF, Size};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget_tree::NodeId;
+use crate::utils::id::WidgetInternalId;
+use crate::widgets::list_state::{ListAction, ListState, SelectionMode, reduce_list};
+use std::collections::HashSet;
+
+// ============================================================================
+// List Widget (RFC-HAL-114 Stage 2)
+// ============================================================================
+
+/// List widget owning selection state.
+///
+/// Selection is List-owned, not ListItem-owned (INV-SEL1).
+/// Input is mapped to semantic ListActions and processed through the reducer.
+pub struct List {
+    id: WidgetInternalId,
+    /// Core selection state (owned by List per INV-SEL1).
+    state: ListState,
+    /// Number of items in the list.
+    item_count: usize,
+    /// Callback invoked when selection changes.
+    on_selection_changed: Option<Box<dyn FnMut(&HashSet<usize>)>>,
+    /// Callback invoked when an item is activated (Enter).
+    on_activate: Option<Box<dyn FnMut(usize)>>,
+    /// Cached bounds from layout.
+    bounds: Size,
+    /// Children (ListItem nodes).
+    children: Vec<NodeId>,
+    /// Whether the list widget itself has keyboard focus.
+    focused: bool,
+}
+
+impl List {
+    /// Create a new List with the specified selection mode.
+    pub fn new(selection_mode: SelectionMode) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            state: ListState::new(selection_mode),
+            item_count: 0,
+            on_selection_changed: None,
+            on_activate: None,
+            bounds: Size::zero(),
+            children: Vec::new(),
+            focused: false,
+        }
+    }
+
+    /// Set the number of items in the list.
+    pub fn set_item_count(&mut self, count: usize) {
+        self.item_count = count;
+    }
+
+    /// Get the number of items.
+    pub fn item_count(&self) -> usize {
+        self.item_count
+    }
+
+    /// Set disabled state.
+    pub fn set_disabled(&mut self, disabled: bool) {
+        self.state.disabled = disabled;
+    }
+
+    /// Check if the list is disabled.
+    pub fn is_disabled(&self) -> bool {
+        self.state.disabled
+    }
+
+    /// Check if an item at the given index is selected.
+    pub fn is_selected(&self, index: usize) -> bool {
+        self.state.selected_indices.contains(&index)
+    }
+
+    /// Check if an item at the given index has focus.
+    pub fn is_focused(&self, index: usize) -> bool {
+        self.state.focused_index == Some(index)
+    }
+
+    /// Get the currently focused index.
+    pub fn focused_index(&self) -> Option<usize> {
+        self.state.focused_index
+    }
+
+    /// Get the current selection.
+    pub fn selection(&self) -> &HashSet<usize> {
+        &self.state.selected_indices
+    }
+
+    /// Get the selection mode.
+    pub fn selection_mode(&self) -> SelectionMode {
+        self.state.selection_mode
+    }
+
+    /// Set the selection changed callback (builder pattern).
+    pub fn on_selection_changed<F>(mut self, callback: F) -> Self
+    where
+        F: FnMut(&HashSet<usize>) + 'static,
+    {
+        self.on_selection_changed = Some(Box::new(callback));
+        self
+    }
+
+    /// Set the selection changed callback (mutable).
+    pub fn set_on_selection_changed<F>(&mut self, callback: F)
+    where
+        F: FnMut(&HashSet<usize>) + 'static,
+    {
+        self.on_selection_changed = Some(Box::new(callback));
+    }
+
+    /// Set the activate callback (builder pattern).
+    pub fn on_activate<F>(mut self, callback: F) -> Self
+    where
+        F: FnMut(usize) + 'static,
+    {
+        self.on_activate = Some(Box::new(callback));
+        self
+    }
+
+    /// Set the activate callback (mutable).
+    pub fn set_on_activate<F>(&mut self, callback: F)
+    where
+        F: FnMut(usize) + 'static,
+    {
+        self.on_activate = Some(Box::new(callback));
+    }
+
+    /// Get immutable reference to state (for testing).
+    pub fn state(&self) -> &ListState {
+        &self.state
+    }
+
+    // ========================================================================
+    // Action Dispatch
+    // ========================================================================
+
+    /// Dispatch an action through the reducer and fire callbacks.
+    fn dispatch(&mut self, action: ListAction) {
+        let result = reduce_list(&mut self.state, action, self.item_count);
+
+        // Fire selection changed callback
+        if result.selection_changed {
+            if let Some(callback) = &mut self.on_selection_changed {
+                callback(&self.state.selected_indices);
+            }
+        }
+
+        // Fire activate callback
+        if result.activated {
+            if let Some(index) = result.activated_index {
+                if let Some(callback) = &mut self.on_activate {
+                    callback(index);
+                }
+            }
+        }
+    }
+
+    // ========================================================================
+    // Input Mapping
+    // ========================================================================
+
+    /// Handle keyboard input and map to semantic actions.
+    /// Public for testing.
+    pub fn handle_keyboard(&mut self, event: &KeyEvent) -> bool {
+        if !event.is_down {
+            return false;
+        }
+
+        let shift = event.modifiers.shift;
+        let ctrl_or_cmd = event.modifiers.ctrl || event.modifiers.meta;
+
+        let action = match event.key_code {
+            KeyCode::Up => {
+                if shift {
+                    Some(ListAction::ExtendUp)
+                } else {
+                    Some(ListAction::FocusUp)
+                }
+            }
+            KeyCode::Down => {
+                if shift {
+                    Some(ListAction::ExtendDown)
+                } else {
+                    Some(ListAction::FocusDown)
+                }
+            }
+            KeyCode::Home => {
+                if shift {
+                    Some(ListAction::ExtendHome)
+                } else {
+                    Some(ListAction::FocusHome)
+                }
+            }
+            KeyCode::End => {
+                if shift {
+                    Some(ListAction::ExtendEnd)
+                } else {
+                    Some(ListAction::FocusEnd)
+                }
+            }
+            KeyCode::Space => Some(ListAction::ToggleFocused),
+            KeyCode::Enter => Some(ListAction::Activate),
+            KeyCode::Escape => Some(ListAction::ClearSelection),
+            _ => None,
+        };
+
+        if let Some(action) = action {
+            self.dispatch(action);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Handle a click on an item at the given index.
+    pub fn handle_item_click(&mut self, index: usize, modifiers: Modifiers) {
+        let action = if modifiers.shift {
+            ListAction::ShiftClick { index }
+        } else if modifiers.ctrl || modifiers.meta {
+            ListAction::CtrlClick { index }
+        } else {
+            ListAction::Click { index }
+        };
+        self.dispatch(action);
+    }
+
+    /// Handle a click on empty space (below all items).
+    pub fn handle_empty_space_click(&mut self) {
+        self.dispatch(ListAction::ClickEmptySpace);
+    }
+}
+
+impl WidgetDowncast for List {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for List {
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        children: &[NodeId],
+    ) -> LayoutResult {
+        // Store children for later reference
+        self.children = children.to_vec();
+        self.item_count = children.len();
+
+        // Simple vertical stacking layout (no scrolling)
+        let mut y = 0.0;
+        let mut max_width = 0.0_f32;
+
+        for &child in children {
+            if let Some((mut child_widget, child_children, _)) = cx.tree.take_widget(child) {
+                let child_constraints = Constraints {
+                    min_width: constraints.min_width,
+                    max_width: constraints.max_width,
+                    min_height: 0.0,
+                    max_height: f32::INFINITY,
+                };
+                let result = child_widget.layout(cx, child_constraints, &child_children);
+                let child_rect = RectF::new(0.0, y, result.size.width, result.size.height);
+                cx.tree.restore_widget(child, child_widget, child_rect);
+                y += result.size.height;
+                max_width = max_width.max(result.size.width);
+            }
+        }
+
+        let width = max_width.clamp(constraints.min_width, constraints.max_width);
+        let height = y.clamp(constraints.min_height, constraints.max_height);
+        self.bounds = Size::new(width, height);
+        LayoutResult::fit(self.bounds)
+    }
+
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
+        // Stage 2: No paint rules. Children are painted by tree traversal.
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn hit_testable(&self) -> bool {
+        true
+    }
+
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if phase != EventPhase::Target {
+            return false;
+        }
+
+        if self.state.disabled {
+            return false;
+        }
+
+        match event {
+            Event::Key(ke) => self.handle_keyboard(ke),
+            Event::Pointer(pe) => {
+                // Handle clicks on empty space (List itself, not items)
+                match pe.kind {
+                    PointerEventKind::Up if pe.button == Some(PointerButton::Primary) => {
+                        // Check if click is below all items
+                        let (_, local_y) = pe.local_pos;
+                        if local_y >= self.bounds.height || self.item_count == 0 {
+                            self.handle_empty_space_click();
+                            return true;
+                        }
+                        false
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    fn focusable(&self) -> bool {
+        !self.state.disabled
+    }
+
+    fn on_focus(&mut self, _cx: &mut EventContext) {
+        self.focused = true;
+    }
+
+    fn on_blur(&mut self, _cx: &mut EventContext) {
+        self.focused = false;
+    }
+
+    fn accepts_keyboard_activation(&self) -> bool {
+        !self.state.disabled
+    }
+
+    fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
+        self.dispatch(ListAction::Activate);
+    }
+}
