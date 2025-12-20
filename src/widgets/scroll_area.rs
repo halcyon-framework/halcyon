@@ -77,6 +77,36 @@ impl ScrollArea {
         self.enable_scrollbar_h = enable;
         self
     }
+
+    // =========================================================================
+    // RFC-HAL-114 Stage 8: Programmatic Scroll API
+    // =========================================================================
+
+    /// Scroll to a specific vertical offset.
+    ///
+    /// RFC-HAL-114 Stage 8: Programmatic scroll for auto-reveal.
+    /// - Clamped to [0, max_scroll_y]
+    /// - Idempotent (setting same value is no-op)
+    /// - Scroll animation proceeds via normal frame loop
+    ///
+    /// Use this to reveal focused items in virtualized lists.
+    pub fn scroll_to_y(&mut self, y: f32) {
+        self.scroll.set_target_offset_y(y);
+    }
+
+    /// Get the current target scroll Y offset.
+    ///
+    /// RFC-HAL-114 Stage 8: For integration tests.
+    pub fn target_scroll_y(&self) -> f32 {
+        self.scroll.target_offset().1
+    }
+
+    /// Get the current visual scroll Y offset.
+    ///
+    /// RFC-HAL-114 Stage 8: For integration tests.
+    pub fn visual_scroll_y(&self) -> f32 {
+        self.scroll.visual_offset().1
+    }
 }
 
 impl WidgetDowncast for ScrollArea {
