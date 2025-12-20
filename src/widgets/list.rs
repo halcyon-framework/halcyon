@@ -12,7 +12,44 @@ use crate::utils::id::WidgetInternalId;
 use crate::widgets::list_state::{
     ListAction, ListItemVisualState, ListState, SelectionMode, reduce_list,
 };
+use std::cell::RefCell;
 use std::collections::HashSet;
+use std::rc::Rc;
+
+use crate::widgets::list_item::ListItem;
+
+// ============================================================================
+// Visual Snapshot (RFC-HAL-114 Stage 3.1)
+// ============================================================================
+
+/// Internal snapshot of visual state for closure capture.
+/// Stored as Rc<RefCell<...>> to allow shared access without borrowing self.
+struct ListVisualSnapshot {
+    selected_indices: HashSet<usize>,
+    focused_index: Option<usize>,
+    list_has_focus: bool,
+    disabled: bool,
+}
+
+impl ListVisualSnapshot {
+    fn new() -> Self {
+        Self {
+            selected_indices: HashSet::new(),
+            focused_index: None,
+            list_has_focus: false,
+            disabled: false,
+        }
+    }
+
+    /// Derive visual state for an item index.
+    fn item_visual_state(&self, index: usize) -> ListItemVisualState {
+        ListItemVisualState {
+            selected: self.selected_indices.contains(&index),
+            focused: self.list_has_focus && self.focused_index == Some(index),
+            disabled: self.disabled,
+        }
+    }
+}
 
 // ============================================================================
 // List Widget (RFC-HAL-114 Stage 2)
@@ -38,6 +75,8 @@ pub struct List {
     children: Vec<NodeId>,
     /// Whether the list widget itself has keyboard focus.
     focused: bool,
+    /// Shared visual snapshot for closure capture (Stage 3.1).
+    visual_snapshot: Rc<RefCell<ListVisualSnapshot>>,
 }
 
 impl List {
@@ -52,7 +91,18 @@ impl List {
             bounds: Size::zero(),
             children: Vec::new(),
             focused: false,
+            visual_snapshot: Rc::new(RefCell::new(ListVisualSnapshot::new())),
         }
+    }
+
+    /// Sync the visual snapshot with current state.
+    /// Must be called after any mutation to state, focused, or disabled.
+    fn sync_visual_snapshot(&self) {
+        let mut snapshot = self.visual_snapshot.borrow_mut();
+        snapshot.selected_indices = self.state.selected_indices.clone();
+        snapshot.focused_index = self.state.focused_index;
+        snapshot.list_has_focus = self.focused;
+        snapshot.disabled = self.state.disabled;
     }
 
     /// Set the number of items in the list.
@@ -68,6 +118,7 @@ impl List {
     /// Set disabled state.
     pub fn set_disabled(&mut self, disabled: bool) {
         self.state.disabled = disabled;
+        self.sync_visual_snapshot();
     }
 
     /// Check if the list is disabled.
@@ -170,6 +221,9 @@ impl List {
     fn dispatch(&mut self, action: ListAction) {
         let result = reduce_list(&mut self.state, action, self.item_count);
 
+        // Sync visual snapshot after state mutation
+        self.sync_visual_snapshot();
+
         // Fire selection changed callback
         if result.selection_changed {
             if let Some(callback) = &mut self.on_selection_changed {
@@ -266,6 +320,9 @@ impl WidgetDowncast for List {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
 }
 
 impl Widget for List {
@@ -279,12 +336,23 @@ impl Widget for List {
         self.children = children.to_vec();
         self.item_count = children.len();
 
+        // Sync visual snapshot before wiring providers (Stage 3.1)
+        self.sync_visual_snapshot();
+
         // Simple vertical stacking layout (no scrolling)
         let mut y = 0.0;
         let mut max_width = 0.0_f32;
 
         for &child in children {
             if let Some((mut child_widget, child_children, _)) = cx.tree.take_widget(child) {
+                // Stage 3.1: Wire visual state provider to ListItem children
+                if let Some(list_item) = child_widget.as_any_mut().downcast_mut::<ListItem>() {
+                    let snapshot = Rc::clone(&self.visual_snapshot);
+                    list_item.set_visual_state_provider(move |index| {
+                        snapshot.borrow().item_visual_state(index)
+                    });
+                }
+
                 let child_constraints = Constraints {
                     min_width: constraints.min_width,
                     max_width: constraints.max_width,
@@ -353,10 +421,12 @@ impl Widget for List {
 
     fn on_focus(&mut self, _cx: &mut EventContext) {
         self.focused = true;
+        self.sync_visual_snapshot();
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
+        self.sync_visual_snapshot();
     }
 
     fn accepts_keyboard_activation(&self) -> bool {

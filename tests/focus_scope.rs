@@ -42,6 +42,9 @@ impl WidgetDowncast for FocusableWidget {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
 }
 
 impl Widget for FocusableWidget {
@@ -106,6 +109,9 @@ impl WidgetDowncast for ContainerWidget {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
 }
 
 impl Widget for ContainerWidget {
@@ -156,6 +162,9 @@ impl ScopeWidget {
 
 impl WidgetDowncast for ScopeWidget {
     fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
@@ -689,6 +698,9 @@ impl NonScopeModalWidget {
 
 impl WidgetDowncast for NonScopeModalWidget {
     fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
@@ -1411,6 +1423,9 @@ impl WidgetDowncast for ActivatableWidget {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
 }
 
 impl Widget for ActivatableWidget {
@@ -1470,6 +1485,9 @@ impl NonActivatableWidget {
 
 impl WidgetDowncast for NonActivatableWidget {
     fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }

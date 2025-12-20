@@ -402,6 +402,158 @@ fn test_integration_list_provides_visual_state_to_item() {
 }
 
 // ============================================================================
+// Real Integration: List wires provider to ListItem during layout (Stage 3.1)
+// ============================================================================
+
+#[test]
+fn test_real_tree_list_wires_visual_state_to_listitems() {
+    use halcyon::core::layout::Constraints;
+    use halcyon::core::widget::LayoutContext;
+
+    // Create a widget tree
+    let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
+
+    // Create List widget
+    let list = List::new(SelectionMode::Single);
+    let list_node = tree.create_root(Box::new(list), None, 0);
+
+    // Create ListItem children and add them to the tree under list_node
+    let item0 = ListItem::new(0);
+    let item1 = ListItem::new(1);
+    let item2 = ListItem::new(2);
+
+    let item0_node = tree.add_child(list_node, Box::new(item0), None, 0);
+    let item1_node = tree.add_child(list_node, Box::new(item1), None, 0);
+    let item2_node = tree.add_child(list_node, Box::new(item2), None, 0);
+
+    // Create a text engine for layout
+    let mut text_engine = halcyon::platform::font_manager_text_engine::FontManagerTextEngine::new();
+    let theme = halcyon::core::theme::Theme::dark();
+
+    // Take the list widget, perform layout (which wires providers), then restore
+    {
+        let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+
+        // Click item 1 to select it (we need to do this before layout to set state)
+        if let Some(list) = list_widget.as_any_mut().downcast_mut::<List>() {
+            // Set item count first - reducer ignores clicks when item_count == 0
+            list.set_item_count(3);
+            list.handle_item_click(1, Default::default());
+
+            // Give the list focus
+            use halcyon::core::widget::Widget;
+            list.on_focus(&mut make_event_context());
+        }
+
+        // Create layout context
+        let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
+
+        // Perform layout - this wires the visual state providers
+        let constraints = Constraints::tight(halcyon::core::math::Size::new(200.0, 400.0));
+        list_widget.layout(&mut cx, constraints, &list_children);
+
+        // Restore the list widget
+        tree.restore_widget(
+            list_node,
+            list_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 400.0),
+        );
+    }
+
+    // Now query visual state from the ListItem children
+    // Take item0, check visual_state, restore
+    {
+        let (item0_widget, _, _) = tree.take_widget(item0_node).unwrap();
+        if let Some(item) = item0_widget.as_any().downcast_ref::<ListItem>() {
+            let vs = item.visual_state();
+            assert!(!vs.selected, "Item 0 should NOT be selected");
+            assert!(!vs.focused, "Item 0 should NOT be focused");
+            assert!(!vs.disabled, "Item 0 should NOT be disabled");
+        }
+        tree.restore_widget(
+            item0_node,
+            item0_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 24.0),
+        );
+    }
+
+    // Take item1, check visual_state, restore
+    {
+        let (item1_widget, _, _) = tree.take_widget(item1_node).unwrap();
+        if let Some(item) = item1_widget.as_any().downcast_ref::<ListItem>() {
+            let vs = item.visual_state();
+            assert!(vs.selected, "Item 1 SHOULD be selected");
+            assert!(vs.focused, "Item 1 SHOULD be focused (list has focus)");
+            assert!(!vs.disabled, "Item 1 should NOT be disabled");
+        }
+        tree.restore_widget(
+            item1_node,
+            item1_widget,
+            halcyon::core::math::RectF::new(0.0, 24.0, 200.0, 24.0),
+        );
+    }
+
+    // Take item2, check visual_state, restore
+    {
+        let (item2_widget, _, _) = tree.take_widget(item2_node).unwrap();
+        if let Some(item) = item2_widget.as_any().downcast_ref::<ListItem>() {
+            let vs = item.visual_state();
+            assert!(!vs.selected, "Item 2 should NOT be selected");
+            assert!(!vs.focused, "Item 2 should NOT be focused");
+            assert!(!vs.disabled, "Item 2 should NOT be disabled");
+        }
+        tree.restore_widget(
+            item2_node,
+            item2_widget,
+            halcyon::core::math::RectF::new(0.0, 48.0, 200.0, 24.0),
+        );
+    }
+}
+
+#[test]
+fn test_real_tree_disabled_list_shows_disabled_items() {
+    use halcyon::core::layout::Constraints;
+    use halcyon::core::widget::LayoutContext;
+
+    let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
+
+    let mut list = List::new(SelectionMode::Single);
+    list.set_disabled(true);
+    let list_node = tree.create_root(Box::new(list), None, 0);
+
+    let item0 = ListItem::new(0);
+    let item0_node = tree.add_child(list_node, Box::new(item0), None, 0);
+
+    let mut text_engine = halcyon::platform::font_manager_text_engine::FontManagerTextEngine::new();
+    let theme = halcyon::core::theme::Theme::dark();
+
+    {
+        let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+        let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
+        let constraints = Constraints::tight(halcyon::core::math::Size::new(200.0, 400.0));
+        list_widget.layout(&mut cx, constraints, &list_children);
+        tree.restore_widget(
+            list_node,
+            list_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 400.0),
+        );
+    }
+
+    {
+        let (item0_widget, _, _) = tree.take_widget(item0_node).unwrap();
+        if let Some(item) = item0_widget.as_any().downcast_ref::<ListItem>() {
+            let vs = item.visual_state();
+            assert!(vs.disabled, "Item should be disabled when list is disabled");
+        }
+        tree.restore_widget(
+            item0_node,
+            item0_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 24.0),
+        );
+    }
+}
+
+// ============================================================================
 // Helpers
 // ============================================================================
 

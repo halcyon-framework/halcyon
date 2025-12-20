@@ -42,6 +42,9 @@ impl WidgetDowncast for HoverableWidget {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
 }
 
 impl Widget for HoverableWidget {
@@ -93,6 +96,9 @@ impl WidgetDowncast for ContainerWidget {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
 }
 
 impl Widget for ContainerWidget {
@@ -130,6 +136,9 @@ impl ScopeWidget {
 
 impl WidgetDowncast for ScopeWidget {
     fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }

@@ -22,6 +22,7 @@ mod sealed {
     /// Only accessible within the crate for testing and internal use.
     pub trait WidgetDowncast {
         fn as_any(&self) -> &dyn Any;
+        fn as_any_mut(&mut self) -> &mut dyn Any;
     }
 }
 
