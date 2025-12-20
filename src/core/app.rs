@@ -750,8 +750,6 @@ pub fn run_ui_loop<F>(
         if had_input {
             ticker.notify_reason(FrameReason::Input);
         }
-        // Note: Animation reason is set by input_fusion.process_frame when momentum is active
-
         // 3. Begin frame timing
         // RFC-HAL-041: begin_frame() is the ONLY place that calls Instant::now()
         // All timing below uses frame_time.now exclusively
@@ -787,7 +785,7 @@ pub fn run_ui_loop<F>(
             ticker.notify_reason(FrameReason::Animation);
         }
 
-        // 5. Process input fusion (momentum, flush coalesced events)
+        // 5. Process input fusion (flush coalesced events)
         input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
 
         // 6. Route fused events through AppRoot then widgets
