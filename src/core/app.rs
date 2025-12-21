@@ -13,9 +13,35 @@ use crate::core::widget_tree::{NodeId, OverflowMode, WidgetDirty, WidgetTree};
 use crate::prelude::ScrollArea;
 use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::runtime::ActionRegistry;
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
+
+// ============================================================================
+// RFC-HAL-131A Stage 16: Anchor Resolution Phase Tracking
+// ============================================================================
+//
+// Thread-local flag to detect if realization is attempted during anchor resolution.
+// INV-SCROLL-DIRTY-3: Anchor resolution MUST NOT trigger realization.
+//
+// Set to true during post_layout_resolve_scroll_anchors(), false otherwise.
+// List::layout() checks this flag and panics if true (debug builds only).
+
+thread_local! {
+    static ANCHOR_RESOLUTION_ACTIVE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// RFC-HAL-131A Stage 16: Check if anchor resolution is currently active.
+///
+/// Used by realization code (e.g., List::layout()) to assert that realization
+/// is not being triggered during anchor resolution phase.
+///
+/// INV-SCROLL-DIRTY-3: Anchor resolution MUST NOT trigger realization.
+#[inline]
+pub fn is_anchor_resolution_active() -> bool {
+    ANCHOR_RESOLUTION_ACTIVE.with(|f| f.get())
+}
 
 // ============================================================================
 // RFC-HAL-042: Frame Loop & Engine Ticker
@@ -232,6 +258,10 @@ pub struct EngineFrameContext {
 /// - Matches concrete ScrollArea type via downcast
 /// - Calls ScrollArea::post_layout_resolve_anchors directly
 pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
+    // RFC-HAL-131A Stage 16: Set anchor resolution phase flag
+    // INV-SCROLL-DIRTY-3: Realization code checks this flag and panics if true
+    ANCHOR_RESOLUTION_ACTIVE.with(|f| f.set(true));
+
     // Phase 1: Collect work items (read-only)
     // Build vector of (scroll_node_id, content_node_id)
     let mut work = Vec::new();
@@ -273,6 +303,9 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
 
         scroll.post_layout_resolve_anchors(resolver);
     }
+
+    // RFC-HAL-131A Stage 16: Clear anchor resolution phase flag
+    ANCHOR_RESOLUTION_ACTIVE.with(|f| f.set(false));
 }
 
 /// RFC-HAL-044: Builds a scene graph without rendering.

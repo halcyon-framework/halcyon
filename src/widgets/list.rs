@@ -8,6 +8,7 @@
 // Stage 7: Scroll application wiring (focus → scroll request callback).
 // Stage 9: Spatial Layout Realization - vertical positioning at slot_index * item_height.
 
+use crate::core::app::is_anchor_resolution_active;
 use crate::core::event::{
     Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEventKind,
 };
@@ -589,6 +590,14 @@ impl Widget for List {
         constraints: Constraints,
         children: &[NodeId],
     ) -> LayoutResult {
+        // RFC-HAL-131A Stage 16: INV-SCROLL-DIRTY-3
+        // Realization MUST NOT occur during anchor resolution phase.
+        // Anchor resolution reads realized geometry; it never triggers layout.
+        debug_assert!(
+            !is_anchor_resolution_active(),
+            "INV-SCROLL-DIRTY-3 VIOLATION: List::layout() called during anchor resolution"
+        );
+
         // Store children for later reference (widget pool)
         self.children = children.to_vec();
 

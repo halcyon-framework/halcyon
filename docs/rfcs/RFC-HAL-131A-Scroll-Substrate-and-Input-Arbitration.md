@@ -347,6 +347,10 @@ Stage 15 — Virtualization-Realization-Scroll Coupling
     Constrained by INV-REALIZE-ORDER-1 through INV-REALIZE-ORDER-4
     Status: IMPLEMENTED (ordering verified, realization completes before anchor resolution)
 
+Stage 16 — Scroll Dirty Semantics
+    Constrained by INV-SCROLL-DIRTY-1 through INV-SCROLL-DIRTY-3
+    Status: IMPLEMENTED (scroll write paths audited, no realization triggers found)
+
 ────────────────────────────────────────────────────────────────────────────────
 
 Stage 14 Implementation Notes:
@@ -413,6 +417,53 @@ Stage 15 — Virtualization-Realization-Scroll Coupling
             - Resolves anchors to logical_offset
 
     Status: IMPLEMENTED (ordering verified, no violations found)
+
+────────────────────────────────────────────────────────────────────────────────
+
+Stage 16 — Scroll Dirty Semantics
+
+    Locks how scroll offset changes affect virtualization without
+    pulling realization or layout prematurely.
+
+    Invariants:
+
+    INV-SCROLL-DIRTY-1
+        Scroll offset changes MAY mark virtualization state dirty.
+        Scroll offset changes MUST NOT trigger realization immediately.
+        Realization is deferred to the next layout_tree() pass.
+
+    INV-SCROLL-DIRTY-2
+        Realization only occurs during layout_tree().
+        No scroll mutation path may invoke List::layout() or similar.
+
+    INV-SCROLL-DIRTY-3
+        Anchor resolution MUST NOT mark virtualization dirty.
+        Anchor resolution reads realized geometry; it never instantiates.
+
+    Audit Results:
+
+        All scroll write paths in scroll_state.rs and scroll_area.rs
+        only mutate scroll state (offset, anchor, dirty flags, extents).
+        None trigger realization. Verified paths:
+
+        scroll_state.rs:
+            - set_content_extent, set_viewport_extent
+            - set_offset, set_offset_x, set_offset_y
+            - scroll_by, scroll_by_x, scroll_by_y
+            - extend_content_height/width
+            - prepend_content_height/width
+            - trim_content_top/bottom/left/right
+            - set_anchor, clear_anchor, mark_anchor_dirty
+            - resolve_anchor, jump_to_anchor
+
+        scroll_area.rs:
+            - All public APIs delegate to ScrollState
+            - handle_event scroll handling: state.scroll_by()
+            - handle_scrollbar_drag: state.set_offset_y/x()
+
+        Realization occurs ONLY in List::layout() during layout_tree().
+
+    Status: IMPLEMENTED (audit complete, no violations found)
 
 ────────────────────────────────────────────────────────────────────────────────
 SECTION K: Authoritative Statements (referenced elsewhere by name)
