@@ -673,6 +673,70 @@ impl ScrollState {
         true
     }
 
+    // =========================================================================
+    // ANCHOR RESOLUTION INTEGRATION (Stage 7: Write Path, Explicit Commit)
+    // =========================================================================
+    //
+    // Committed anchor resolution path that:
+    // - resolves an anchor
+    // - applies the jump
+    // - optionally clears the anchor explicitly when the caller decides
+    //
+    // This separates:
+    // - jumping (Stage 6)
+    // - from lifecycle ownership of the anchor
+    //
+    // INV-ANCHOR-COMMIT-1: Composition Only
+    //   - Must reuse jump_to_anchor, no duplicated logic.
+    //
+    // INV-ANCHOR-COMMIT-2: Explicit Clearing
+    //   - Anchor cleared ONLY if clear_after == true.
+    //
+    // INV-ANCHOR-COMMIT-3: No Hidden Invalidation
+    //   - Resolver failure does not clear anchor.
+    //
+    // INV-ANCHOR-COMMIT-4: Single Resolver Call
+    //   - Resolver still called exactly once (via jump).
+    // =========================================================================
+
+    /// Resolve anchor and jump, optionally clearing anchor after.
+    ///
+    /// INV-ANCHOR-COMMIT-1: Reuses jump_to_anchor (no duplicated logic).
+    /// INV-ANCHOR-COMMIT-2: Anchor cleared only if clear_after == true.
+    /// INV-ANCHOR-COMMIT-3: Resolver failure does not clear anchor.
+    /// INV-ANCHOR-COMMIT-4: Resolver called exactly once (via jump).
+    ///
+    /// Returns true if jump occurred, false if no anchor or resolution failed.
+    ///
+    /// This completes the anchor lifecycle loop: create → resolve → jump → optionally retire.
+    #[inline]
+    pub fn resolve_and_jump_anchor(
+        &mut self,
+        resolver: &dyn AnchorResolver,
+        clear_after: bool,
+    ) -> bool {
+        // INV-ANCHOR-COMMIT-1: No anchor = no jump (handled by jump_to_anchor)
+        if self.anchor.is_none() {
+            return false;
+        }
+
+        // INV-ANCHOR-COMMIT-1: Reuse jump_to_anchor
+        // INV-ANCHOR-COMMIT-4: Resolver called exactly once via this call
+        let jumped = self.jump_to_anchor(resolver);
+
+        // INV-ANCHOR-COMMIT-3: If jump failed (resolver returned None), do not clear
+        if !jumped {
+            return false;
+        }
+
+        // INV-ANCHOR-COMMIT-2: Clear only if requested
+        if clear_after {
+            self.anchor = None;
+        }
+
+        true
+    }
+
     /// Set viewport extent (visible region size).
     ///
     /// INV-STATE-4: Determined by ScrollContainer's layout constraints.
@@ -2039,5 +2103,164 @@ mod tests {
         assert_eq!(state.content_extent, content_before);
         assert_eq!(state.viewport_extent, viewport_before);
         assert_eq!(state.max_scroll(), max_before);
+    }
+
+    // =========================================================================
+    // Anchor Resolution Integration Tests (INV-ANCHOR-COMMIT-*)
+    // =========================================================================
+
+    #[test]
+    fn test_resolve_and_jump_anchor_jump_preserve_anchor() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 2000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        let resolver = CountingResolver::new(Some(Point::new(0.0, 500.0)));
+
+        // INV-ANCHOR-COMMIT-2: clear_after = false → anchor preserved
+        let result = state.resolve_and_jump_anchor(&resolver, false);
+
+        assert!(result, "Jump should succeed");
+        assert!(
+            state.anchor.is_some(),
+            "Anchor must be preserved when clear_after = false"
+        );
+        assert_eq!(state.anchor.unwrap().target_id, AnchorId::new(42));
+    }
+
+    #[test]
+    fn test_resolve_and_jump_anchor_jump_clear_anchor() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 2000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        let resolver = CountingResolver::new(Some(Point::new(0.0, 500.0)));
+
+        // INV-ANCHOR-COMMIT-2: clear_after = true → anchor cleared
+        let result = state.resolve_and_jump_anchor(&resolver, true);
+
+        assert!(result, "Jump should succeed");
+        assert!(
+            state.anchor.is_none(),
+            "Anchor must be cleared when clear_after = true"
+        );
+    }
+
+    #[test]
+    fn test_resolve_and_jump_anchor_resolver_failure_preserves_anchor() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 2000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+        state.set_offset_y(100.0);
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        let offset_before = state.logical_offset.y;
+
+        // Resolver returns None (target not found)
+        let resolver = CountingResolver::new(None);
+
+        // INV-ANCHOR-COMMIT-3: Resolver failure does not clear anchor
+        let result = state.resolve_and_jump_anchor(&resolver, true);
+
+        assert!(!result, "Jump should fail when resolver returns None");
+        assert!(
+            state.anchor.is_some(),
+            "Anchor must be preserved on resolver failure"
+        );
+        assert_eq!(
+            state.logical_offset.y, offset_before,
+            "Offset must not change on failure"
+        );
+    }
+
+    #[test]
+    fn test_resolve_and_jump_anchor_no_anchor_noop() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 2000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+        state.set_offset_y(100.0);
+
+        assert!(state.anchor.is_none());
+
+        let offset_before = state.logical_offset.y;
+        let resolver = CountingResolver::new(Some(Point::new(0.0, 500.0)));
+
+        // No anchor = no jump
+        let result = state.resolve_and_jump_anchor(&resolver, true);
+
+        assert!(!result, "Should return false when no anchor");
+        assert_eq!(
+            state.logical_offset.y, offset_before,
+            "Offset must not change"
+        );
+        assert_eq!(
+            resolver.calls(),
+            0,
+            "Resolver must not be called when no anchor"
+        );
+    }
+
+    #[test]
+    fn test_resolve_and_jump_anchor_resolver_called_once() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 2000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        let resolver = CountingResolver::new(Some(Point::new(0.0, 500.0)));
+
+        state.resolve_and_jump_anchor(&resolver, true);
+
+        // INV-ANCHOR-COMMIT-4: Resolver called exactly once
+        assert_eq!(resolver.calls(), 1, "Resolver must be called exactly once");
+    }
+
+    #[test]
+    fn test_resolve_and_jump_anchor_offset_correct() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 2000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        // Anchor with viewport_offset = (0, 50) means target should appear 50px from top
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        // Resolver returns target at (0, 500)
+        let resolver = CountingResolver::new(Some(Point::new(0.0, 500.0)));
+
+        state.resolve_and_jump_anchor(&resolver, false);
+
+        // Offset = resolved - viewport_offset = 500 - 50 = 450
+        assert_eq!(state.logical_offset.y, 450.0);
     }
 }

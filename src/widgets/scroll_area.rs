@@ -246,6 +246,20 @@ impl ScrollArea {
         self.state.jump_to_anchor(resolver)
     }
 
+    /// Resolve anchor, jump, and optionally clear anchor.
+    ///
+    /// RFC-HAL-131A Stage 7: Pure forwarder to ScrollState::resolve_and_jump_anchor.
+    ///
+    /// Returns true if jump occurred, false if no anchor or resolution failed.
+    /// See ScrollState::resolve_and_jump_anchor for invariants.
+    pub fn resolve_and_jump_anchor(
+        &mut self,
+        resolver: &dyn AnchorResolver,
+        clear_after: bool,
+    ) -> bool {
+        self.state.resolve_and_jump_anchor(resolver, clear_after)
+    }
+
     /// Get the current logical scroll offset.
     ///
     /// RFC-HAL-131A: This is the resolved scroll position.
