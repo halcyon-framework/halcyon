@@ -240,8 +240,14 @@ impl Widget for ScrollArea {
         let content_size = if let Some((mut content_widget, content_children, _rect)) =
             cx.tree.take_widget(self.content)
         {
+            // INV-ANCHOR-RESOLVE-ONCE: Capture state before anchor resolution.
+            let had_anchor = self.state.anchor.is_some();
+            let offset_before = self.state.logical_offset;
+
             // RFC-HAL-131A INV-ANCHOR-RESOLVE-1: Resolve anchor BEFORE child layout.
             // INV-ANCHOR-CALL-SITE: This is the canonical call site.
+            // INV-ANCHOR-RESOLVE-ONCE: resolve_anchor() called exactly once per layout pass
+            // when anchor exists (guaranteed by code structure: single if block, no loops).
             if self.state.anchor.is_some() {
                 if let Some(resolver) = content_widget.as_anchor_resolver() {
                     self.state.resolve_anchor(resolver);
@@ -249,6 +255,17 @@ impl Widget for ScrollArea {
                     self.state.resolve_anchor(&NoOpResolver);
                 }
             }
+
+            // INV-ANCHOR-RESOLVE-ONCE: logical_offset changes iff anchor existed and resolved.
+            // If no anchor, offset must be unchanged. If anchor existed, resolution may change offset.
+            let offset_after = self.state.logical_offset;
+            debug_assert!(
+                had_anchor || offset_before == offset_after,
+                "INV-ANCHOR-RESOLVE-ONCE VIOLATION: logical_offset changed without anchor \
+                 (before: {:?}, after: {:?})",
+                offset_before,
+                offset_after
+            );
 
             let result = content_widget.layout(cx, content_constraints, &content_children);
 

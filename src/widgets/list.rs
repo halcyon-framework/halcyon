@@ -711,6 +711,32 @@ impl Widget for List {
                 } else {
                     y
                 };
+
+                // INV-VIRT-OVERSCAN-1: Every instantiated child has logical_index within
+                // [visible_range.start - overscan, visible_range.end + overscan).
+                debug_assert!(
+                    self.item_height <= 0.0
+                        || (logical_index
+                            >= self.visible_range.start.saturating_sub(self.overscan_items)
+                            && logical_index
+                                < (self.visible_range.end + self.overscan_items)
+                                    .min(self.item_count)),
+                    "INV-VIRT-OVERSCAN-1 VIOLATION: logical_index {} outside overscan window [{}, {})",
+                    logical_index,
+                    self.visible_range.start.saturating_sub(self.overscan_items),
+                    (self.visible_range.end + self.overscan_items).min(self.item_count)
+                );
+
+                // INV-VIRT-OVERSCAN-2: Child Y position equals logical_index * item_height.
+                debug_assert!(
+                    self.item_height <= 0.0
+                        || (child_y - logical_index as f32 * self.item_height).abs() < 0.01,
+                    "INV-VIRT-OVERSCAN-2 VIOLATION: child_y ({}) != logical_index ({}) * item_height ({})",
+                    child_y,
+                    logical_index,
+                    self.item_height
+                );
+
                 let child_rect = RectF::new(0.0, child_y, result.size.width, result.size.height);
                 cx.tree.restore_widget(child, child_widget, child_rect);
 
