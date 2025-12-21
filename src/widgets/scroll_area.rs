@@ -199,29 +199,44 @@ impl ScrollArea {
     }
 
     // =========================================================================
-    // RFC-HAL-131A: Anchor-Based Scrolling API
+    // RFC-HAL-131A Stage 9: Anchor Creation Contract (Write Path Lock-In)
     // =========================================================================
+    //
+    // Centralized anchor creation API. Anchors are created only via intent-named
+    // APIs, not via direct ScrollAnchor construction at widget call sites.
+    //
+    // INV-ANCHOR-CREATE-1: Anchors created only via intent-named APIs.
+    //   - Use `set_anchor_at_viewport_y` to create anchors.
+    //   - Calling twice replaces the existing anchor (last write wins).
+    // =========================================================================
+
+    /// Create an anchor at the specified viewport Y position.
+    ///
+    /// RFC-HAL-131A Stage 9: Canonical anchor creation API.
+    ///
+    /// - `target_id`: Stable identifier for the anchor target (e.g., item index)
+    /// - `viewport_y`: Y position within viewport where target should appear
+    ///
+    /// The anchor ensures the target remains at `viewport_y` after content
+    /// mutations (insert, delete, resize). Resolve with `jump_to_anchor_and_keep`
+    /// or `jump_to_anchor_and_clear`.
+    ///
+    /// INV-ANCHOR-CREATE-1: Calling twice replaces the existing anchor.
+    pub fn set_anchor_at_viewport_y(&mut self, target_id: u64, viewport_y: f32) {
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(target_id),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, viewport_y),
+        );
+        self.state.set_anchor(anchor);
+    }
 
     /// Set anchor to a specific row for visual stability.
     ///
-    /// RFC-HAL-131A: Anchor mode - row remains at viewport_offset_y after content mutations.
-    /// - row_id: Stable row identifier (typically item index for List)
-    /// - viewport_offset_y: Y position within viewport where row should appear
-    ///
-    /// Internally sets:
-    /// - target_id = AnchorId(row_id)
-    /// - target_offset = (0, 0)
-    /// - viewport_offset = (0, viewport_offset_y)
-    ///
-    /// INV-STATE-1: Setting anchor clears absolute offset dominance.
-    /// Anchor is resolved to logical_offset before next layout.
+    /// RFC-HAL-131A Stage 9: Deprecated. Use `set_anchor_at_viewport_y` instead.
+    #[doc(hidden)]
     pub fn set_anchor_row(&mut self, row_id: u64, viewport_offset_y: f32) {
-        let anchor = ScrollAnchor::new(
-            AnchorId::new(row_id),
-            Point::new(0.0, 0.0),
-            Point::new(0.0, viewport_offset_y),
-        );
-        self.state.set_anchor(anchor);
+        self.set_anchor_at_viewport_y(row_id, viewport_offset_y);
     }
 
     /// Clear anchor, keeping current logical_offset.

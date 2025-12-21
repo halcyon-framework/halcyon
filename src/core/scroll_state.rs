@@ -801,6 +801,10 @@ impl ScrollState {
     ///
     /// INV-STATE-1: Anchor becomes authoritative until next absolute operation.
     /// INV-ANCHOR-RESOLVE-1: Must call resolve_anchor() before layout.
+    ///
+    /// RFC-HAL-131A Stage 9: Internal API. Use ScrollArea::set_anchor_at_viewport_y
+    /// for intent-named anchor creation.
+    #[doc(hidden)]
     pub fn set_anchor(&mut self, anchor: ScrollAnchor) {
         self.anchor = Some(anchor);
     }
