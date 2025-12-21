@@ -353,6 +353,151 @@ impl ScrollState {
         self.content_extent.width += delta;
     }
 
+    // =========================================================================
+    // CONTENT TRIM CONTRACT (Model 3: Bidirectional Removal)
+    // =========================================================================
+    //
+    // For memory-bounded virtualized feeds that discard off-screen content.
+    // Required for:
+    //   - Memory-bounded infinite feeds
+    //   - Chat history truncation
+    //   - Long-running sessions
+    //
+    // INV-SCROLL-TRIM-1: Directional Legality
+    //   - Delta >= 0
+    //   - Top trim removes content above current content origin
+    //   - Bottom trim removes content below current content end
+    //
+    // INV-SCROLL-TRIM-2: Offset Compensation
+    //   - Top trim: logical_offset.y = max(0, logical_offset.y - delta)
+    //   - Bottom trim: logical_offset.y unchanged unless clamped by new max
+    //
+    // INV-SCROLL-TRIM-3: Viewport Stability
+    //   - If trimmed region is fully off-screen: visible content must not move
+    //   - If trim intersects viewport: clamp offset only (no animation, no easing)
+    //
+    // INV-SCROLL-TRIM-4: Anchor Safety
+    //   - No anchor resolution
+    //   - No anchor mutation
+    //   - Anchor may be invalidated ONLY if its target is removed (caller responsibility)
+    //
+    // INV-SCROLL-TRIM-5: Geometry Correctness
+    //   - content_extent shrinks immediately
+    //   - max_scroll() updates same frame
+    //   - Scrollbar reflects new geometry immediately
+    //
+    // INV-SCROLL-TRIM-6: No Hidden Side Effects
+    //   - No visible-range recompute
+    //   - No instantiation
+    //   - No resolver calls
+    // =========================================================================
+
+    /// Trim content from the top by delta (remove content above origin).
+    ///
+    /// INV-SCROLL-TRIM-1: delta MUST be >= 0.
+    /// INV-SCROLL-TRIM-2: Offset decreased by delta (clamped to 0).
+    /// INV-SCROLL-TRIM-3: If trim is off-screen, viewport stable.
+    /// INV-SCROLL-TRIM-4: Anchor not mutated (caller handles invalidation).
+    /// INV-SCROLL-TRIM-5: content_extent and max_scroll updated immediately.
+    ///
+    /// Use case: Discarding old chat history above viewport.
+    /// Items that were at offset Y are now at offset Y - delta.
+    /// Viewport offset is compensated to maintain visual stability.
+    #[inline]
+    pub fn trim_content_top(&mut self, delta: f32) {
+        debug_assert!(
+            delta >= 0.0,
+            "INV-SCROLL-TRIM-1 VIOLATION: delta must be >= 0, got {}",
+            delta
+        );
+        let delta = delta.max(0.0);
+
+        // Don't trim more than we have
+        let delta = delta.min(self.content_extent.height);
+
+        // INV-SCROLL-TRIM-2: Offset compensation.
+        // Content above is removed, so items shift up logically.
+        // To maintain visual stability, offset decreases by delta.
+        self.logical_offset.y = (self.logical_offset.y - delta).max(0.0);
+
+        // INV-SCROLL-TRIM-5: Content extent shrinks.
+        self.content_extent.height -= delta;
+
+        // INV-SCROLL-TRIM-4: Anchor is not touched (caller responsibility).
+        // INV-SCROLL-TRIM-6: No side effects.
+    }
+
+    /// Trim content from the bottom by delta (remove content below end).
+    ///
+    /// INV-SCROLL-TRIM-1: delta MUST be >= 0.
+    /// INV-SCROLL-TRIM-2: Offset unchanged unless clamped by new max.
+    /// INV-SCROLL-TRIM-3: If trim is off-screen, viewport stable.
+    /// INV-SCROLL-TRIM-4: Anchor not mutated (caller handles invalidation).
+    /// INV-SCROLL-TRIM-5: content_extent and max_scroll updated immediately.
+    ///
+    /// Use case: Discarding future content below viewport.
+    /// Only clamps offset if viewport was viewing the trimmed region.
+    #[inline]
+    pub fn trim_content_bottom(&mut self, delta: f32) {
+        debug_assert!(
+            delta >= 0.0,
+            "INV-SCROLL-TRIM-1 VIOLATION: delta must be >= 0, got {}",
+            delta
+        );
+        let delta = delta.max(0.0);
+
+        // Don't trim more than we have
+        let delta = delta.min(self.content_extent.height);
+
+        // INV-SCROLL-TRIM-5: Content extent shrinks.
+        self.content_extent.height -= delta;
+
+        // INV-SCROLL-TRIM-2: Offset unchanged, but clamp to new max.
+        // INV-SCROLL-TRIM-3: If trim intersects viewport, clamp only.
+        let max = self.max_scroll();
+        if self.logical_offset.y > max.y {
+            self.logical_offset.y = max.y;
+        }
+
+        // INV-SCROLL-TRIM-4: Anchor is not touched (caller responsibility).
+        // INV-SCROLL-TRIM-6: No side effects.
+    }
+
+    /// Trim content from the left by delta (remove content left of origin).
+    ///
+    /// INV-SCROLL-TRIM-1: delta MUST be >= 0.
+    /// INV-SCROLL-TRIM-2: Offset decreased by delta (clamped to 0).
+    #[inline]
+    pub fn trim_content_left(&mut self, delta: f32) {
+        debug_assert!(
+            delta >= 0.0,
+            "INV-SCROLL-TRIM-1 VIOLATION: delta must be >= 0, got {}",
+            delta
+        );
+        let delta = delta.max(0.0).min(self.content_extent.width);
+        self.logical_offset.x = (self.logical_offset.x - delta).max(0.0);
+        self.content_extent.width -= delta;
+    }
+
+    /// Trim content from the right by delta (remove content right of end).
+    ///
+    /// INV-SCROLL-TRIM-1: delta MUST be >= 0.
+    /// INV-SCROLL-TRIM-2: Offset unchanged unless clamped by new max.
+    #[inline]
+    pub fn trim_content_right(&mut self, delta: f32) {
+        debug_assert!(
+            delta >= 0.0,
+            "INV-SCROLL-TRIM-1 VIOLATION: delta must be >= 0, got {}",
+            delta
+        );
+        let delta = delta.max(0.0).min(self.content_extent.width);
+        self.content_extent.width -= delta;
+        let max = self.max_scroll();
+        if self.logical_offset.x > max.x {
+            self.logical_offset.x = max.x;
+        }
+    }
+
     /// Set viewport extent (visible region size).
     ///
     /// INV-STATE-4: Determined by ScrollContainer's layout constraints.
@@ -1032,5 +1177,133 @@ mod tests {
 
         assert_eq!(state.logical_offset.x, offset_before + 500.0);
         assert_eq!(state.content_extent.width, 1500.0);
+    }
+
+    // =========================================================================
+    // Content Trim Contract Tests (INV-SCROLL-TRIM-*)
+    // =========================================================================
+
+    #[test]
+    fn test_trim_content_top_offset_compensation() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 1000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+        state.set_offset_y(400.0);
+
+        state.trim_content_top(100.0);
+
+        // INV-SCROLL-TRIM-2: Offset decreased by delta
+        assert_eq!(state.logical_offset.y, 300.0);
+        // Content extent shrinks
+        assert_eq!(state.content_extent.height, 900.0);
+        // max_scroll = 900 - 200 = 700
+        assert_eq!(state.max_scroll().y, 700.0);
+    }
+
+    #[test]
+    fn test_trim_content_top_clamps_to_zero() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 1000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+        state.set_offset_y(50.0);
+
+        // Trim more than current offset
+        state.trim_content_top(100.0);
+
+        // INV-SCROLL-TRIM-2: Offset clamped to 0
+        assert_eq!(state.logical_offset.y, 0.0);
+        assert_eq!(state.content_extent.height, 900.0);
+    }
+
+    #[test]
+    fn test_trim_content_bottom_offset_unchanged() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 1000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+        state.set_offset_y(300.0);
+
+        state.trim_content_bottom(200.0);
+
+        // INV-SCROLL-TRIM-2: Offset unchanged (not near bottom)
+        assert_eq!(state.logical_offset.y, 300.0);
+        // Content extent shrinks
+        assert_eq!(state.content_extent.height, 800.0);
+        // max_scroll = 800 - 200 = 600
+        assert_eq!(state.max_scroll().y, 600.0);
+    }
+
+    #[test]
+    fn test_trim_content_bottom_clamps_offset() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 1000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+        // Scroll to max (800)
+        state.set_offset_y(800.0);
+
+        // Trim 300 from bottom
+        state.trim_content_bottom(300.0);
+
+        // New max = 700 - 200 = 500, offset must clamp
+        assert_eq!(state.logical_offset.y, 500.0);
+        assert_eq!(state.content_extent.height, 700.0);
+    }
+
+    #[test]
+    fn test_trim_content_top_preserves_anchor() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 1000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        state.trim_content_top(100.0);
+
+        // INV-SCROLL-TRIM-4: Anchor not mutated
+        assert!(state.anchor.is_some());
+        assert_eq!(state.anchor.unwrap().target_id, AnchorId::new(42));
+    }
+
+    #[test]
+    fn test_trim_content_bottom_preserves_anchor() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 1000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(99),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 100.0),
+        );
+        state.set_anchor(anchor);
+
+        state.trim_content_bottom(200.0);
+
+        // INV-SCROLL-TRIM-4: Anchor not mutated
+        assert!(state.anchor.is_some());
+        assert_eq!(state.anchor.unwrap().target_id, AnchorId::new(99));
+    }
+
+    #[test]
+    fn test_trim_content_zero_is_noop() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 1000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+        state.set_offset_y(300.0);
+
+        let offset_before = state.logical_offset.y;
+        let content_before = state.content_extent.height;
+
+        state.trim_content_top(0.0);
+        assert_eq!(state.logical_offset.y, offset_before);
+        assert_eq!(state.content_extent.height, content_before);
+
+        state.trim_content_bottom(0.0);
+        assert_eq!(state.logical_offset.y, offset_before);
+        assert_eq!(state.content_extent.height, content_before);
     }
 }

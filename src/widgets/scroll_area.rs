@@ -145,6 +145,30 @@ impl ScrollArea {
         self.state.prepend_content_height(delta);
     }
 
+    /// Trim content from the top by delta (remove content above origin).
+    ///
+    /// INV-SCROLL-TRIM-1: delta MUST be >= 0.
+    /// INV-SCROLL-TRIM-2: Offset decreased by delta (clamped to 0).
+    /// INV-SCROLL-TRIM-4: Anchor not mutated (caller handles invalidation).
+    ///
+    /// Use case: Discarding old chat history above viewport.
+    /// Forwards directly to ScrollState without reinterpretation.
+    pub fn trim_content_top(&mut self, delta: f32) {
+        self.state.trim_content_top(delta);
+    }
+
+    /// Trim content from the bottom by delta (remove content below end).
+    ///
+    /// INV-SCROLL-TRIM-1: delta MUST be >= 0.
+    /// INV-SCROLL-TRIM-2: Offset unchanged unless clamped by new max.
+    /// INV-SCROLL-TRIM-4: Anchor not mutated (caller handles invalidation).
+    ///
+    /// Use case: Discarding future content below viewport.
+    /// Forwards directly to ScrollState without reinterpretation.
+    pub fn trim_content_bottom(&mut self, delta: f32) {
+        self.state.trim_content_bottom(delta);
+    }
+
     // =========================================================================
     // RFC-HAL-114 Stage 8: Programmatic Scroll API
     // =========================================================================
