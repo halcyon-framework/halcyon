@@ -445,6 +445,66 @@ impl ScrollArea {
         self.state.mark_anchor_dirty();
     }
 
+    // =========================================================================
+    // RFC-HAL-131A Stage 13: Anchor Resolution Placement (Frame Pipeline Wiring)
+    // =========================================================================
+    //
+    // Defines WHERE anchor resolution lives in the frame lifecycle.
+    // This is placement definition only - no behavior change.
+    //
+    // PIPELINE PHASE: post-layout, pre-paint
+    //
+    // INV-ANCHOR-PIPELINE-1: Anchor resolution is allowed ONLY at this phase.
+    //   - NOT during input handling
+    //   - NOT during layout
+    //   - NOT during paint
+    //
+    // The single hook `resolve_anchor_if_needed` must be called at this exact
+    // pipeline phase. Resolution does NOT occur automatically; the frame loop
+    // must explicitly invoke the hook at the declared phase.
+    //
+    // This stage freezes temporal authority. After this, integration is
+    // deterministic: the frame loop calls the hook, the hook resolves if dirty.
+    // =========================================================================
+
+    /// Pipeline hook: Resolve anchor at post-layout, pre-paint phase.
+    ///
+    /// RFC-HAL-131A Stage 13: This is the declared pipeline placement.
+    ///
+    /// INV-ANCHOR-PIPELINE-1: This hook is the ONLY allowed call site for
+    /// anchor resolution in the frame pipeline. The frame loop must call
+    /// this method exactly once per frame, after layout completes but
+    /// before paint begins.
+    ///
+    /// Resolution does NOT occur automatically. This is an explicit hook
+    /// that must be invoked by the frame loop at the correct phase.
+    ///
+    /// # Pipeline Placement
+    ///
+    /// ```text
+    /// Frame Loop:
+    ///   1. Input handling      ← anchor resolution NOT allowed
+    ///   2. Layout              ← anchor resolution NOT allowed
+    ///   3. post_layout_resolve_anchors()  ← HERE (INV-ANCHOR-PIPELINE-1)
+    ///   4. Paint               ← anchor resolution NOT allowed
+    /// ```
+    ///
+    /// # Usage
+    ///
+    /// The frame loop (e.g., App::run_frame) should call this method on each
+    /// ScrollArea after layout completes:
+    ///
+    /// ```ignore
+    /// // In frame loop, after layout:
+    /// scroll_area.post_layout_resolve_anchors(&resolver);
+    /// // Then paint...
+    /// ```
+    pub fn post_layout_resolve_anchors(&mut self, resolver: &dyn AnchorResolver) {
+        // INV-ANCHOR-PIPELINE-1: This is the single pipeline hook.
+        // Delegates to resolve_anchor_if_needed, which handles dirty checking.
+        self.resolve_anchor_if_needed(resolver);
+    }
+
     /// Get the current logical scroll offset.
     ///
     /// RFC-HAL-131A: This is the resolved scroll position.
