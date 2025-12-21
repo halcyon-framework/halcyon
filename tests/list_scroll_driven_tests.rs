@@ -735,3 +735,203 @@ fn test_scroll_driven_monotonic_downward() {
         previous_start = current_start;
     }
 }
+
+/// Test that visible_range.start is monotonically non-increasing during incremental
+/// scroll up.
+///
+/// INV-VIRT-SCROLL-3: visible_range changes must be monotonic with scroll direction.
+///
+/// Scenario: Start from mid scroll offset (800px), scroll up with decreasing scroll_y.
+/// Assertions:
+/// - visible_range.start is non-increasing
+/// - No forward jump in visible_range during upward scroll
+#[test]
+fn test_scroll_driven_monotonic_upward() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(400.0); // 10 items visible
+
+    // Start from mid position (800px = 20 items)
+    list.update_visible_range_from_scroll(800.0);
+    let visible_start_0 = list.visible_range().start;
+
+    // First scroll up by small delta (780px)
+    list.update_visible_range_from_scroll(780.0);
+    let visible_start_1 = list.visible_range().start;
+
+    // Second scroll up by another small delta (740px)
+    list.update_visible_range_from_scroll(740.0);
+    let visible_start_2 = list.visible_range().start;
+
+    // Third scroll up past item boundary (680px)
+    list.update_visible_range_from_scroll(680.0);
+    let visible_start_3 = list.visible_range().start;
+
+    // Assertion: visible_range.start is non-increasing during upward scroll (INV-VIRT-SCROLL-3)
+    assert!(
+        visible_start_1 <= visible_start_0,
+        "INV-VIRT-SCROLL-3: visible_range.start must not increase during scroll up (800→780px): {} > {}",
+        visible_start_1,
+        visible_start_0
+    );
+    assert!(
+        visible_start_2 <= visible_start_1,
+        "INV-VIRT-SCROLL-3: visible_range.start must not increase during scroll up (780→740px): {} > {}",
+        visible_start_2,
+        visible_start_1
+    );
+    assert!(
+        visible_start_3 <= visible_start_2,
+        "INV-VIRT-SCROLL-3: visible_range.start must not increase during scroll up (740→680px): {} > {}",
+        visible_start_3,
+        visible_start_2
+    );
+
+    // Stress test: verify no forward jumps during continuous scroll up (descending step_by(10))
+    list.update_visible_range_from_scroll(1000.0);
+    let mut previous_start = list.visible_range().start;
+    for scroll_y in (0..=1000).rev().step_by(10) {
+        list.update_visible_range_from_scroll(scroll_y as f32);
+        let current_start = list.visible_range().start;
+        assert!(
+            current_start <= previous_start,
+            "INV-VIRT-SCROLL-3: forward jump detected during scroll up at scroll_y={}: {} > {}",
+            scroll_y,
+            current_start,
+            previous_start
+        );
+        previous_start = current_start;
+    }
+}
+
+/// Test that visible_range is unaffected by layout passes and slot pool state.
+///
+/// INV-VIRT-SCROLL-4: update_visible_range_from_scroll(scroll_y) must be a pure function
+/// of its inputs and immutable list config; it must not read/derive from realized
+/// children count, slot pool state, or any layout-time transient.
+///
+/// Scenario:
+/// 1. Build a tree, set fixed scroll offset, capture visible_range.
+/// 2. Run layout pass that forces realization binding.
+/// 3. Run layout again with same constraints.
+/// 4. Assert visible_range unchanged.
+/// 5. Reduce children count (fewer ListItem nodes than realized_range needs).
+/// 6. Run layout again and assert visible_range still unchanged.
+#[test]
+fn test_scroll_driven_no_layout_side_effects_on_visible_range() {
+    let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
+
+    // Create list with fixed configuration
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(400.0); // 10 items visible
+
+    // Set scroll offset ONCE - fixed for all passes
+    let fixed_scroll_offset = 200.0;
+    list.update_visible_range_from_scroll(fixed_scroll_offset);
+
+    // Capture visible_range BEFORE any layout (pure computation)
+    let visible_range_before_layout = list.visible_range();
+
+    let list_node = tree.create_root(Box::new(list), None, 0);
+
+    // Create PLENTY of widgets for realized range (16 slots)
+    let mut item_nodes = Vec::new();
+    for _ in 0..16 {
+        let item = ListItem::new(0);
+        let item_node = tree.add_child(list_node, Box::new(item), None, 0);
+        item_nodes.push(item_node);
+    }
+
+    let mut text_engine = halcyon::platform::font_manager_text_engine::FontManagerTextEngine::new();
+    let theme = halcyon::core::theme::Theme::dark();
+
+    // First layout pass - forces realization binding
+    {
+        let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+        let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
+        let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        list_widget.layout(&mut cx, constraints, &list_children);
+        tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 400.0));
+    }
+
+    // Capture visible_range after first layout
+    let visible_range_after_layout1 = {
+        let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+        let vr = if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+            list.visible_range()
+        } else {
+            panic!("Expected List widget");
+        };
+        tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 400.0));
+        vr
+    };
+
+    // Second layout pass - same constraints
+    {
+        let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+        let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
+        let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        list_widget.layout(&mut cx, constraints, &list_children);
+        tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 400.0));
+    }
+
+    // Capture visible_range after second layout
+    let visible_range_after_layout2 = {
+        let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+        let vr = if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+            list.visible_range()
+        } else {
+            panic!("Expected List widget");
+        };
+        tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 400.0));
+        vr
+    };
+
+    // Assertion 1: visible_range unchanged across layout passes
+    assert_eq!(
+        visible_range_before_layout, visible_range_after_layout1,
+        "INV-VIRT-SCROLL-4: visible_range must not change from layout pass 1"
+    );
+    assert_eq!(
+        visible_range_after_layout1, visible_range_after_layout2,
+        "INV-VIRT-SCROLL-4: visible_range must not change from layout pass 2"
+    );
+
+    // Now: reduce available children (simulate slot pool with fewer slots than needed)
+    // Remove some item nodes to reduce pool capacity
+    for &item_node in item_nodes.iter().skip(4) {
+        tree.remove_node(item_node);
+    }
+
+    // Third layout pass - with reduced slot pool
+    {
+        let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+        let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
+        let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        list_widget.layout(&mut cx, constraints, &list_children);
+        tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 400.0));
+    }
+
+    // Capture visible_range after layout with reduced slots
+    let visible_range_after_reduced_slots = {
+        let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+        let vr = if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+            list.visible_range()
+        } else {
+            panic!("Expected List widget");
+        };
+        tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 400.0));
+        vr
+    };
+
+    // Assertion 2: visible_range STILL unchanged even with reduced slot pool
+    // This specifically detects accidental coupling to slot pool / realization capacity
+    assert_eq!(
+        visible_range_after_layout2, visible_range_after_reduced_slots,
+        "INV-VIRT-SCROLL-4: visible_range must not couple to slot pool capacity. \
+         Layout with fewer slots should NOT change visible_range."
+    );
+}

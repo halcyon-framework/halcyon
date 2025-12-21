@@ -194,6 +194,13 @@ INV-VIRT-SCROLL-3
     No backward jumps or oscillation permitted during continuous scroll in one
     direction.
 
+INV-VIRT-SCROLL-4
+    update_visible_range_from_scroll(scroll_y) must be a pure function of its
+    inputs and immutable list config.
+    It must not read/derive from realized children count, slot pool state, or
+    any layout-time transient.
+    Reason: kills "layout side effects" by construction.
+
 ────────────────────────────────────────────────────────────────────────────────
 SECTION E: Slot Pool Contract
 ────────────────────────────────────────────────────────────────────────────────
