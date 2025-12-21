@@ -29,6 +29,33 @@ use std::rc::Rc;
 
 use crate::widgets::list_item::ListItem;
 
+/// RFC-HAL-134: Layout/Scroll Phase Separation
+///
+/// INV-PHASE-SCROLL-COMPUTE: During ScrollCompute, scroll math and visible_range are computed.
+/// INV-PHASE-LAYOUT-APPLY: During LayoutApply, widgets are laid out and heights are measured.
+///
+/// Phase transitions:
+/// - `ScrollCompute` is the default phase after construction or after layout completes.
+/// - `begin_layout()` transitions from `ScrollCompute` → `LayoutApply`.
+/// - `layout()` completion transitions back to `ScrollCompute`.
+///
+/// Cross-phase mutation rules:
+/// - `ScrollCompute`: measured_heights, cumulative_y, pending_height_updates are READ-ONLY.
+/// - `LayoutApply`: update_visible_range_from_scroll() is FORBIDDEN.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListPhase {
+    /// Scroll computation phase: scroll math is active, mutation is forbidden.
+    ScrollCompute,
+    /// Layout application phase: widget layout is active, scroll queries are forbidden.
+    LayoutApply,
+}
+
+impl Default for ListPhase {
+    fn default() -> Self {
+        Self::ScrollCompute
+    }
+}
+
 /// Prefetch window size for virtualized realization (item count).
 ///
 /// Extends the realization window by ±PREFETCH_ITEMS beyond visible_range.
@@ -113,6 +140,10 @@ pub struct List {
     // RFC-HAL-131E: Requested scroll anchor produced during layout.
     // Consumed by post_layout_resolve_scroll_anchors in app.rs.
     requested_scroll_anchor: Option<ScrollAnchor>,
+    // RFC-HAL-134: Layout/Scroll Phase Separation
+    // INV-PHASE-SCROLL-COMPUTE: ScrollCompute is default, mutation forbidden.
+    // INV-PHASE-LAYOUT-APPLY: LayoutApply is active during layout(), scroll forbidden.
+    current_phase: ListPhase,
 }
 
 impl List {
@@ -140,6 +171,7 @@ impl List {
             pending_height_updates: Rc::new(RefCell::new(Vec::new())),
             pending_focus_anchor: None,
             requested_scroll_anchor: None,
+            current_phase: ListPhase::ScrollCompute,
         }
     }
 
@@ -370,7 +402,20 @@ impl List {
     /// - viewport_height (immutable geometry)
     /// - cumulative height table (or item_height for fixed mode)
     /// It does NOT read: realization state, slot pool, children count.
+    ///
+    /// RFC-HAL-134 INV-PHASE-SCROLL-COMPUTE: MUST be called in ScrollCompute phase.
     pub fn update_visible_range_from_scroll(&mut self, scroll_y: f32) -> bool {
+        // RFC-HAL-134: Phase assertion - scroll computation is forbidden during layout
+        debug_assert!(
+            self.current_phase == ListPhase::ScrollCompute,
+            "RFC-HAL-134 VIOLATION: update_visible_range_from_scroll() called in {:?} phase. \
+             Scroll computation is forbidden during LayoutApply.",
+            self.current_phase
+        );
+        if self.current_phase != ListPhase::ScrollCompute {
+            return false; // Guard in release mode
+        }
+
         if self.item_count == 0 {
             return false;
         }
@@ -575,6 +620,45 @@ impl List {
         self.requested_scroll_anchor.take()
     }
 
+    // RFC-HAL-134: Layout/Scroll Phase Separation API
+
+    /// Get the current phase.
+    ///
+    /// INV-PHASE-SCROLL-COMPUTE: ScrollCompute is for scroll math and visible_range.
+    /// INV-PHASE-LAYOUT-APPLY: LayoutApply is for widget layout and measurement.
+    pub fn current_phase(&self) -> ListPhase {
+        self.current_phase
+    }
+
+    /// Transition from ScrollCompute to LayoutApply phase.
+    ///
+    /// RFC-HAL-134: This is the ONLY explicit transition point.
+    /// Must be called before layout() in the engine's layout pass.
+    ///
+    /// INV-PHASE-TRANSITION-1: Transition is explicit, not implicit.
+    /// INV-PHASE-TRANSITION-2: begin_layout() is only valid from ScrollCompute.
+    pub fn begin_layout(&mut self) {
+        debug_assert!(
+            self.current_phase == ListPhase::ScrollCompute,
+            "RFC-HAL-134 VIOLATION: begin_layout() called in {:?} phase, expected ScrollCompute",
+            self.current_phase
+        );
+        self.current_phase = ListPhase::LayoutApply;
+    }
+
+    /// Transition from LayoutApply back to ScrollCompute phase.
+    ///
+    /// RFC-HAL-134: Called at the end of layout() to restore scroll phase.
+    /// This is internal; external callers should not need to call this.
+    fn end_layout(&mut self) {
+        debug_assert!(
+            self.current_phase == ListPhase::LayoutApply,
+            "RFC-HAL-134 VIOLATION: end_layout() called in {:?} phase, expected LayoutApply",
+            self.current_phase
+        );
+        self.current_phase = ListPhase::ScrollCompute;
+    }
+
     /// Set the selection changed callback (builder pattern).
     pub fn on_selection_changed<F>(mut self, callback: F) -> Self
     where
@@ -655,6 +739,51 @@ impl List {
     #[doc(hidden)]
     pub fn test_cumulative_y(&self) -> &[f32] {
         &self.cumulative_y
+    }
+
+    /// RFC-HAL-134 Test helper: Attempt to process pending height updates.
+    /// Used to test phase guards - this should fail during ScrollCompute.
+    ///
+    /// Returns true if updates were processed, false if guarded.
+    #[doc(hidden)]
+    pub fn test_try_process_height_updates(&mut self) -> bool {
+        // RFC-HAL-134: Height updates ONLY processed in LayoutApply phase.
+        if self.current_phase != ListPhase::LayoutApply {
+            debug_assert!(
+                false,
+                "RFC-HAL-134 VIOLATION: test_try_process_height_updates() called in {:?} phase. \
+                 Height updates can only be processed during LayoutApply.",
+                self.current_phase
+            );
+            return false; // Guard in release mode
+        }
+
+        let updates: Vec<_> = self.pending_height_updates.borrow_mut().drain(..).collect();
+        if updates.is_empty() {
+            return false;
+        }
+
+        for (index, new_height) in updates {
+            if index < self.measured_heights.len() {
+                self.measured_heights[index] = new_height;
+            }
+        }
+        self.rebuild_cumulative_y();
+        true
+    }
+
+    /// RFC-HAL-134 Test helper: Force transition to LayoutApply phase.
+    /// Used to test illegal operations during layout.
+    #[doc(hidden)]
+    pub fn test_force_layout_phase(&mut self) {
+        self.current_phase = ListPhase::LayoutApply;
+    }
+
+    /// RFC-HAL-134 Test helper: Force transition to ScrollCompute phase.
+    /// Used to reset phase after testing.
+    #[doc(hidden)]
+    pub fn test_force_scroll_phase(&mut self) {
+        self.current_phase = ListPhase::ScrollCompute;
     }
 
     fn dispatch(&mut self, action: ListAction) {
@@ -775,6 +904,12 @@ impl Widget for List {
         constraints: Constraints,
         children: &[NodeId],
     ) -> LayoutResult {
+        // RFC-HAL-134: Transition to LayoutApply phase at start of layout.
+        // INV-PHASE-TRANSITION-1: This is the single, explicit transition point.
+        if self.current_phase == ListPhase::ScrollCompute {
+            self.begin_layout();
+        }
+
         // RFC-HAL-131A Stage 16: INV-SCROLL-DIRTY-3
         // Realization MUST NOT occur during anchor resolution phase.
         // Anchor resolution reads realized geometry; it never triggers layout.
@@ -796,6 +931,15 @@ impl Widget for List {
         // INV-HEIGHT-UPDATE-1: Updates applied before ANY cache reads.
         // INV-HEIGHT-UPDATE-2: Every update index must be < item_count.
         // INV-HEIGHT-UPDATE-3: After updates, cumulative_y is monotonic non-decreasing.
+        //
+        // RFC-HAL-134 INV-PHASE-LAYOUT-APPLY: Height updates ONLY processed in LayoutApply.
+        // This is where measured_heights and cumulative_y are mutated.
+        debug_assert!(
+            self.current_phase == ListPhase::LayoutApply,
+            "RFC-HAL-134 VIOLATION: Height update processing attempted in {:?} phase",
+            self.current_phase
+        );
+
         let is_variable_height_mode = self.item_height <= 0.0 && self.item_count > 0;
 
         if is_variable_height_mode {
@@ -1084,6 +1228,10 @@ impl Widget for List {
             self.item_height <= 0.0 || !is_variable_height,
             "INV-VIRT-VARHEIGHT-2 VIOLATION"
         );
+
+        // RFC-HAL-134: Transition back to ScrollCompute phase at end of layout.
+        // This allows update_visible_range_from_scroll() to be called for the next frame.
+        self.end_layout();
 
         LayoutResult::new(self.bounds, content_size)
     }

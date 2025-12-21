@@ -1570,3 +1570,152 @@ fn test_measurement_irreversibility() {
         );
     }
 }
+
+// =============================================================================
+// RFC-HAL-134: Layout/Scroll Phase Separation Tests
+// =============================================================================
+
+/// RFC-HAL-134 Test: Illegal scroll during layout.
+///
+/// Verifies that calling update_visible_range_from_scroll() while in LayoutApply phase:
+/// - Triggers debug_assert in debug builds
+/// - Returns false (no-op) in release builds
+#[test]
+fn test_illegal_scroll_during_layout() {
+    use halcyon::widgets::list::{List, ListPhase};
+    use halcyon::widgets::list_state::SelectionMode;
+    use std::panic;
+
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(200.0);
+
+    // Initial state: ScrollCompute phase
+    assert_eq!(
+        list.current_phase(),
+        ListPhase::ScrollCompute,
+        "Initial phase should be ScrollCompute"
+    );
+
+    // Normal scroll works in ScrollCompute
+    let changed = list.update_visible_range_from_scroll(0.0);
+    assert!(changed, "Scroll should work in ScrollCompute phase");
+
+    // Transition to LayoutApply phase
+    list.test_force_layout_phase();
+    assert_eq!(
+        list.current_phase(),
+        ListPhase::LayoutApply,
+        "Phase should be LayoutApply after force"
+    );
+
+    // Try to scroll during layout - ILLEGAL
+    #[cfg(debug_assertions)]
+    {
+        let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+            list.update_visible_range_from_scroll(100.0);
+        }));
+        assert!(
+            result.is_err(),
+            "RFC-HAL-134: debug_assert should fire for scroll during LayoutApply"
+        );
+    }
+
+    #[cfg(not(debug_assertions))]
+    {
+        // In release: returns false (guarded no-op)
+        let visible_range_before = list.visible_range();
+        let changed = list.update_visible_range_from_scroll(100.0);
+        assert!(
+            !changed,
+            "RFC-HAL-134: Scroll during LayoutApply must return false (no-op)"
+        );
+        assert_eq!(
+            list.visible_range(),
+            visible_range_before,
+            "RFC-HAL-134: visible_range must not change during LayoutApply scroll attempt"
+        );
+    }
+
+    // Reset phase for cleanup
+    list.test_force_scroll_phase();
+}
+
+/// RFC-HAL-134 Test: Illegal measurement during scroll.
+///
+/// Verifies that attempting to process pending height updates during ScrollCompute phase:
+/// - Triggers debug_assert in debug builds
+/// - Returns false (ignored) in release builds
+#[test]
+fn test_illegal_measurement_during_scroll() {
+    use halcyon::widgets::list::{List, ListPhase};
+    use halcyon::widgets::list_state::SelectionMode;
+    use std::panic;
+
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(10);
+    list.set_fallback_height(50.0);
+    list.set_viewport_height(200.0);
+
+    // Initial state: ScrollCompute phase
+    assert_eq!(
+        list.current_phase(),
+        ListPhase::ScrollCompute,
+        "Initial phase should be ScrollCompute"
+    );
+
+    // Push a pending height update
+    list.test_push_height_update(0, 75.0);
+    assert_eq!(
+        list.test_pending_height_updates_len(),
+        1,
+        "Pending update should be queued"
+    );
+
+    // Try to process updates during scroll phase - ILLEGAL
+    #[cfg(debug_assertions)]
+    {
+        let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+            list.test_try_process_height_updates();
+        }));
+        assert!(
+            result.is_err(),
+            "RFC-HAL-134: debug_assert should fire for measurement processing during ScrollCompute"
+        );
+    }
+
+    #[cfg(not(debug_assertions))]
+    {
+        // In release: returns false (guarded)
+        let processed = list.test_try_process_height_updates();
+        assert!(
+            !processed,
+            "RFC-HAL-134: Measurement processing during ScrollCompute must return false"
+        );
+
+        // Updates should still be in the queue (not drained)
+        // Note: In the guard implementation, we return early without draining
+        // But since debug_assert(false) in the release build doesn't panic,
+        // and we return early, the queue is preserved
+    }
+
+    // Now transition to LayoutApply and verify processing works
+    list.test_force_layout_phase();
+
+    // Re-add an update for release mode test (debug mode panicked above)
+    #[cfg(not(debug_assertions))]
+    list.test_push_height_update(1, 80.0);
+
+    #[cfg(debug_assertions)]
+    list.test_push_height_update(0, 75.0); // Re-add since we panicked
+
+    let processed = list.test_try_process_height_updates();
+    assert!(
+        processed,
+        "RFC-HAL-134: Measurement processing should work in LayoutApply phase"
+    );
+
+    // Reset phase for cleanup
+    list.test_force_scroll_phase();
+}
