@@ -1777,6 +1777,24 @@ impl EventRouter {
                     }
                 }
 
+                // RFC-HAL-131E: Try projected routing for virtualized items
+                // Single click → Select, double/triple click → Activate
+                // If handled, skip normal pointer routing (INV-NO-IMPLICIT-REALIZE-1)
+                if button == PointerButton::Primary {
+                    if let Some(hit) = tree.hit_test_projected(pos.x, pos.y) {
+                        let action = if click_count >= 2 {
+                            crate::core::input_projection::ProjectedAction::Activate
+                        } else {
+                            crate::core::input_projection::ProjectedAction::select_with_modifiers(
+                                Modifiers::default(),
+                            )
+                        };
+                        if self.dispatch_projected_input(tree, &hit, action) {
+                            return; // Projected routing handled the event
+                        }
+                    }
+                }
+
                 // Use click_count to determine event kind
                 let kind = if click_count >= 3 {
                     PointerEventKind::TripleClick
