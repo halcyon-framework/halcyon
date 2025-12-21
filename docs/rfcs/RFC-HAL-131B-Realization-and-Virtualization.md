@@ -108,6 +108,14 @@ INV-REAL-3
 INV-REAL-4
     Realization consumes scroll state. It never produces scroll state.
 
+INV-VIRTUAL-IDENTITY-1
+    Logical item identity MUST remain stable across realization and unrealization
+    cycles.
+
+    Virtualization MUST NOT create, destroy, or remap logical identities.
+    Identity continuity is required for anchors, selection, focus, and state
+    persistence.
+
 ────────────────────────────────────────────────────────────────────────────────
 SECTION C: Non-Virtualized Subsumption
 ────────────────────────────────────────────────────────────────────────────────
@@ -154,6 +162,14 @@ INV-VIRT-4
 
 INV-VIRT-5
     Realization pool size is fixed. Growth requires explicit reconfiguration.
+
+INV-PROJECTION-SNAPSHOT-1
+    Virtualization projection is computed exclusively during layout_tree().
+    After layout_tree() completes, the projection is treated as a read-only snapshot
+    for the remainder of the frame.
+
+    Post-layout phases (anchor resolution, hit-testing, paint) may read projection
+    data but MUST NOT mutate, recompute, or extend it.
 
 ────────────────────────────────────────────────────────────────────────────────
 SECTION E: Slot Pool Contract
