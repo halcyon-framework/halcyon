@@ -284,11 +284,27 @@ pub fn build_scene(
     text_engine: &mut dyn TextEngine,
     frame_time_ms: u64,
 ) -> SceneGraph {
+    // =========================================================================
+    // RFC-HAL-131A ENGINE LAW: Frame Pipeline Ordering
+    // =========================================================================
+    // The following sequence is a STABLE INVARIANT. Reordering is forbidden.
+    //
+    //   1. layout_tree()                        — compute widget geometry
+    //   2. post_layout_resolve_scroll_anchors() — resolve scroll anchors
+    //   3. paint_tree()                         — build scene graph
+    //
+    // Anchor resolution MUST occur between layout and paint:
+    // - Anchors depend on layout results (content extent, item positions)
+    // - Paint depends on resolved scroll offset (no anchor access in paint)
+    //
+    // INV-ANCHOR-RESOLVE-1: Anchor resolved before layout callback fires
+    // INV-ANCHOR-RESOLVE-2: Paint consumes resolved logical_offset only
+    // =========================================================================
+
     // 1. Layout
     layout_tree(widget_tree, root, constraints, theme, text_engine);
 
     // 2. Post-layout anchor resolution (RFC-HAL-131A Stage 14)
-    // INV-B1: Executes after layout_tree, before paint_tree
     post_layout_resolve_scroll_anchors(widget_tree);
 
     // 3. Build scene

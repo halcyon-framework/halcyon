@@ -344,6 +344,26 @@ Stage 14 — Frame Wiring
     Status: IMPLEMENTED (post_layout_resolve_scroll_anchors wired in build_scene)
 
 ────────────────────────────────────────────────────────────────────────────────
+
+Stage 14 Implementation Notes:
+
+    Entry Point:
+        post_layout_resolve_scroll_anchors() in src/core/app.rs
+        Called from build_scene() between layout_tree() and paint_tree()
+
+    Mechanism:
+        - Engine-owned: No Widget trait hooks, no layout-time resolution
+        - Uses WidgetTree::node_and_node_mut for safe disjoint borrows
+        - ScrollArea::post_layout_resolve_anchors delegates to internal resolver
+        - No unsafe code in anchor resolution path
+
+    Invariants:
+        - Single authoritative entry point (engine phase)
+        - Tree topology stable during resolution
+        - Anchor → logical_offset before paint
+        - Paint never accesses anchor directly
+
+────────────────────────────────────────────────────────────────────────────────
 SECTION K: Authoritative Statements (referenced elsewhere by name)
 ────────────────────────────────────────────────────────────────────────────────
 

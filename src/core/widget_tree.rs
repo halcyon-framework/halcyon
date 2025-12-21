@@ -417,11 +417,14 @@ impl WidgetTree {
 
     /// Get immutable access to one node and mutable access to a different node.
     ///
-    /// RFC-HAL-131A: Safe split-borrow helper for post-layout anchor resolution.
-    /// Returns None if read == write (same node cannot be borrowed both ways).
-    /// Uses split_at_mut to guarantee disjoint borrows.
+    /// Used by engine phases requiring disjoint node access (e.g., post-layout
+    /// anchor resolution where content node provides resolver and scroll node
+    /// receives the resolved offset).
     ///
-    /// Invariants:
+    /// RFC-HAL-131A: Safe split-borrow helper using split_at_mut.
+    /// Returns None if read == write (same node cannot be borrowed both ways).
+    ///
+    /// # Invariants
     /// - Tree topology is not mutated during call
     /// - read and write are distinct NodeIds
     pub fn node_and_node_mut(
@@ -429,6 +432,10 @@ impl WidgetTree {
         read: NodeId,
         write: NodeId,
     ) -> Option<(&WidgetNode, &mut WidgetNode)> {
+        debug_assert!(
+            read != write,
+            "node_and_node_mut: read and write must be distinct"
+        );
         if read == write {
             return None;
         }
