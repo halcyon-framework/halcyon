@@ -301,6 +301,20 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
         }
     }
 
+    // RFC-HAL-131E: Verify no leftover anchors after resolution.
+    // INV-ANCHOR-CONSUMED-1: All requested_scroll_anchor must be consumed by this point.
+    #[cfg(debug_assertions)]
+    for &(_, content_id) in &work {
+        if let Some(content_node) = tree.node(content_id) {
+            if let Some(list) = content_node.widget.as_any().downcast_ref::<List>() {
+                debug_assert!(
+                    !list.has_pending_focus_anchor(),
+                    "INV-ANCHOR-CONSUMED-1 VIOLATION: List still has pending_focus_anchor after layout"
+                );
+            }
+        }
+    }
+
     // Phase 2: Execute resolutions using split-borrow helper
     // node_and_node_mut guarantees disjoint borrows via split_at_mut
     for (scroll_id, content_id) in work {

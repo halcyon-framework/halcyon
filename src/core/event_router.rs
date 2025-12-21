@@ -1019,6 +1019,33 @@ impl EventRouter {
     ///
     /// # Returns
     /// `true` if the action was handled, `false` otherwise.
+
+    /// RFC-HAL-131E: Helper for projected focus navigation.
+    ///
+    /// Creates a new hit with updated logical_index/logical_item_id and dispatches
+    /// ProjectedAction::Focus. Returns the updated hit on success.
+    ///
+    /// Used by Up/Down and PageUp/PageDown/Home/End navigation paths.
+    fn dispatch_projected_focus_to_index(
+        &mut self,
+        tree: &mut WidgetTree,
+        base_hit: &crate::core::input_projection::ProjectedHitResult,
+        next_index: usize,
+    ) -> Option<crate::core::input_projection::ProjectedHitResult> {
+        let mut new_hit = base_hit.clone();
+        new_hit.logical_index = Some(next_index);
+        new_hit.logical_item_id = Some(crate::core::input_projection::LogicalItemId::new(
+            next_index as u64,
+        ));
+
+        let action = crate::core::input_projection::ProjectedAction::Focus;
+        if self.dispatch_projected_input(tree, &new_hit, action) {
+            Some(new_hit)
+        } else {
+            None
+        }
+    }
+
     pub fn dispatch_projected_input(
         &mut self,
         tree: &mut WidgetTree,
@@ -1999,22 +2026,13 @@ impl EventRouter {
                                     _ => unreachable!(),
                                 };
 
-                                // Create updated hit with new logical index
-                                let mut new_hit = hit.clone();
-                                new_hit.logical_index = Some(next_index);
-                                new_hit.logical_item_id =
-                                    Some(crate::core::input_projection::LogicalItemId::new(
-                                        next_index as u64,
-                                    ));
-
-                                // Dispatch as Focus action
-                                let action = crate::core::input_projection::ProjectedAction::Focus;
-                                if self.dispatch_projected_input(tree, &new_hit, action) {
-                                    // Update stored hit for next navigation
+                                // Dispatch via helper; update/clear last_projected_hit
+                                if let Some(new_hit) =
+                                    self.dispatch_projected_focus_to_index(tree, &hit, next_index)
+                                {
                                     self.last_projected_hit = Some(new_hit);
                                     return; // Projected routing handled navigation
                                 } else {
-                                    // Dispatch failed (out of bounds or rejected) - clear stale context
                                     self.last_projected_hit = None;
                                 }
                             }
@@ -2091,24 +2109,14 @@ impl EventRouter {
                                     _ => None,
                                 };
 
+                                // Dispatch via helper; update/clear last_projected_hit
                                 if let Some(next_index) = next_index {
-                                    // Create updated hit with new logical index
-                                    let mut new_hit = hit.clone();
-                                    new_hit.logical_index = Some(next_index);
-                                    new_hit.logical_item_id =
-                                        Some(crate::core::input_projection::LogicalItemId::new(
-                                            next_index as u64,
-                                        ));
-
-                                    // Dispatch as Focus action
-                                    let action =
-                                        crate::core::input_projection::ProjectedAction::Focus;
-                                    if self.dispatch_projected_input(tree, &new_hit, action) {
-                                        // Update stored hit for next navigation
+                                    if let Some(new_hit) = self
+                                        .dispatch_projected_focus_to_index(tree, &hit, next_index)
+                                    {
                                         self.last_projected_hit = Some(new_hit);
                                         return; // Projected routing handled navigation
                                     } else {
-                                        // Dispatch failed (out of bounds or rejected) - clear stale context
                                         self.last_projected_hit = None;
                                     }
                                 }

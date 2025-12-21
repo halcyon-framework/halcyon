@@ -7,12 +7,17 @@
 // - INV-STATE-IDENTITY-1: Identity-based routing only
 // - INV-STATE-SURVIVAL-1: State survives realization churn
 
+use halcyon::core::app::post_layout_resolve_scroll_anchors;
 use halcyon::core::event::Modifiers;
 use halcyon::core::input_projection::{LogicalItemId, ProjectedAction, ProjectedHitResult};
-use halcyon::core::math::RectF;
+use halcyon::core::layout::Constraints;
+use halcyon::core::math::{RectF, Size};
+use halcyon::core::widget::{LayoutContext, Widget};
 use halcyon::utils::id::TreeWidgetId;
 use halcyon::widgets::list::List;
+use halcyon::widgets::list_item::ListItem;
 use halcyon::widgets::list_state::SelectionMode;
+use halcyon::widgets::scroll_area::ScrollArea;
 
 // ============================================================================
 // Helper: Create a ProjectedHitResult for testing
@@ -688,4 +693,203 @@ fn test_focus_out_of_bounds_rejected() {
         initial_visible_range,
         "visible_range should not change on rejected action"
     );
+}
+
+// ============================================================================
+// Integration Test: Focus → Layout → Anchor Resolution Pipeline
+// ============================================================================
+
+/// Helper to create a test tree with ScrollArea containing a List
+fn create_scroll_list_tree(
+    item_count: usize,
+    item_height: f32,
+    viewport_height: f32,
+) -> (
+    &'static mut halcyon::core::widget_tree::WidgetTree,
+    halcyon::core::widget_tree::NodeId, // scroll_node
+    halcyon::core::widget_tree::NodeId, // list_node
+) {
+    let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
+
+    // Create container
+    let container = halcyon::widgets::label::Label::new("container");
+    let container_node = tree.create_root(Box::new(container), None, 0);
+
+    // Create List widget
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(item_count);
+    list.set_item_height(item_height);
+    list.set_viewport_height(viewport_height);
+
+    let visible_count = (viewport_height / item_height).ceil() as usize + 1;
+    list.set_visible_range(0..visible_count.min(item_count));
+
+    let list_node = tree.add_child(container_node, Box::new(list), None, 0);
+
+    // Create ListItems as children
+    for _ in 0..visible_count.min(item_count) {
+        let item = ListItem::new(0);
+        tree.add_child(list_node, Box::new(item), None, 0);
+    }
+
+    // Create ScrollArea with list_node as content
+    let scroll_area = ScrollArea::new(list_node)
+        .with_viewport_size(300.0, viewport_height)
+        .with_content_size(300.0, item_count as f32 * item_height);
+
+    let scroll_node = tree.add_child(container_node, Box::new(scroll_area), None, 1);
+
+    (tree, scroll_node, list_node)
+}
+
+/// Helper to run layout on scroll area
+fn do_scroll_layout(
+    tree: &mut halcyon::core::widget_tree::WidgetTree,
+    scroll_node: halcyon::core::widget_tree::NodeId,
+    viewport_size: Size,
+) {
+    let mut text_engine = halcyon::platform::font_manager_text_engine::FontManagerTextEngine::new();
+    let theme = halcyon::core::theme::Theme::dark();
+
+    let (mut scroll_widget, scroll_children, _) = tree.take_widget(scroll_node).unwrap();
+    let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
+    let constraints = Constraints::tight(viewport_size);
+    scroll_widget.layout(&mut cx, constraints, &scroll_children);
+    tree.restore_widget(
+        scroll_node,
+        scroll_widget,
+        RectF::new(0.0, 0.0, viewport_size.width, viewport_size.height),
+    );
+
+    // Post-layout anchor resolution
+    post_layout_resolve_scroll_anchors(tree);
+}
+
+#[test]
+fn test_projected_focus_to_layout_to_scroll_pipeline() {
+    // RFC-HAL-131E Integration Test:
+    // Verify focus → pending_focus_anchor → layout → requested_scroll_anchor → scroll
+    //
+    // Key invariants:
+    // - INV-NO-IMPLICIT-REALIZE-1: visible_range unchanged during input phase
+    // - INV-FOCUS-ANCHOR-3: Anchor consumed during layout pass
+    // - INV-FOCUS-ANCHOR-4: Scroll position changes only after layout
+
+    let (tree, scroll_node, list_node) = create_scroll_list_tree(100, 40.0, 200.0);
+
+    // === Phase 1: Input (simulate PageDown navigation) ===
+    // Capture initial state
+    let initial_visible_range = {
+        let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+        let range = list_widget
+            .as_any()
+            .downcast_ref::<List>()
+            .map(|l| l.visible_range())
+            .unwrap_or(0..0);
+        tree.restore_widget(list_node, list_widget, RectF::zero());
+        range
+    };
+
+    let initial_scroll_offset = {
+        let (scroll_widget, _, _) = tree.take_widget(scroll_node).unwrap();
+        let offset = scroll_widget
+            .as_any()
+            .downcast_ref::<ScrollArea>()
+            .map(|s| s.logical_offset().y)
+            .unwrap_or(0.0);
+        tree.restore_widget(scroll_node, scroll_widget, RectF::zero());
+        offset
+    };
+
+    // Simulate focus navigation via handle_projected_action(Focus)
+    // This sets pending_focus_anchor
+    let hit = make_hit_result(50, 1, None); // Focus to item 50 (simulating PageDown)
+    {
+        let (mut list_widget, _, _) = tree.take_widget(list_node).unwrap();
+        if let Some(list) = list_widget.as_any_mut().downcast_mut::<List>() {
+            // Create minimal EventContext for handle_projected_action
+            let tree_ptr = tree as *mut halcyon::core::widget_tree::WidgetTree;
+            let mut cx = halcyon::core::widget::EventContext::new(
+                TreeWidgetId(1), // dummy widget id
+                tree_ptr,
+                0, // frame_time_ms
+                std::ptr::null_mut(),
+            );
+
+            let result = list.handle_projected_action(
+                &mut cx,
+                hit.logical_item_id.unwrap(),
+                hit.logical_index.unwrap(),
+                ProjectedAction::Focus,
+            );
+            assert!(result, "handle_projected_action(Focus) should succeed");
+
+            // Verify pending_focus_anchor is set
+            assert!(
+                list.has_pending_focus_anchor(),
+                "pending_focus_anchor should be set after Focus action"
+            );
+
+            // INV-NO-IMPLICIT-REALIZE-1: visible_range unchanged during input
+            assert_eq!(
+                list.visible_range(),
+                initial_visible_range,
+                "visible_range must NOT change during input phase"
+            );
+        }
+        tree.restore_widget(list_node, list_widget, RectF::zero());
+    }
+
+    // Verify scroll offset unchanged during input
+    {
+        let (scroll_widget, _, _) = tree.take_widget(scroll_node).unwrap();
+        if let Some(scroll) = scroll_widget.as_any().downcast_ref::<ScrollArea>() {
+            assert_eq!(
+                scroll.logical_offset().y,
+                initial_scroll_offset,
+                "Scroll offset must NOT change during input phase"
+            );
+        }
+        tree.restore_widget(scroll_node, scroll_widget, RectF::zero());
+    }
+
+    // === Phase 2: Layout + Anchor Resolution ===
+    do_scroll_layout(tree, scroll_node, Size::new(300.0, 200.0));
+
+    // === Phase 3: Verify Results ===
+    // After layout: pending_focus_anchor consumed, scroll position updated
+    {
+        let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+        if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+            // INV-ANCHOR-CONSUMED-1: Anchor consumed after layout
+            assert!(
+                !list.has_pending_focus_anchor(),
+                "pending_focus_anchor should be consumed after layout"
+            );
+
+            // Focus should be set
+            assert!(list.is_focused(50), "Focus should be on item 50");
+        }
+        tree.restore_widget(list_node, list_widget, RectF::zero());
+    }
+
+    // Verify scroll position changed (anchor resolved)
+    {
+        let (scroll_widget, _, _) = tree.take_widget(scroll_node).unwrap();
+        if let Some(scroll) = scroll_widget.as_any().downcast_ref::<ScrollArea>() {
+            // Item 50 at 40px height = y offset 2000
+            // With viewport 200px, max scroll = 100*40 - 200 = 3800
+            // Anchor should resolve to scroll position showing item 50
+            let offset = scroll.logical_offset().y;
+
+            // Item 50's y = 50 * 40 = 2000
+            // Anchor resolution should scroll to show this item
+            assert!(
+                offset >= 1800.0 && offset <= 2200.0, // Reasonable range around item 50
+                "Scroll offset should be near item 50's position, got {}",
+                offset
+            );
+        }
+        tree.restore_widget(scroll_node, scroll_widget, RectF::zero());
+    }
 }

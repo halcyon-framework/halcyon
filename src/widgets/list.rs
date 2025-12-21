@@ -1041,6 +1041,13 @@ impl Widget for List {
                 // RFC-HAL-131E: Set anchor hint for projected focus move.
                 // INV-FOCUS-ANCHOR-1: Anchor hint is logical identity, not realized.
                 // INV-FOCUS-ANCHOR-4: Does NOT mutate scroll position during input.
+                #[cfg(debug_assertions)]
+                debug_assert!(
+                    self.pending_focus_anchor.is_none(),
+                    "pending_focus_anchor overwritten before consumption (was {:?}, new index {})",
+                    self.pending_focus_anchor,
+                    logical_index
+                );
                 self.pending_focus_anchor = Some(FocusAnchorHint::new(_logical_id, logical_index));
 
                 true
