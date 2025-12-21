@@ -289,6 +289,9 @@ impl ScrollArea {
     //   - No boolean flags exposed to UI / widget code paths.
     //   - Use `jump_to_anchor_and_keep` to preserve anchor after jump.
     //   - Use `jump_to_anchor_and_clear` to clear anchor after jump.
+    //
+    // RFC-HAL-131A Stage 10: These are now internal APIs. Use
+    // `resolve_anchor_if_needed` for scheduled anchor resolution.
     // =========================================================================
 
     /// Jump to anchor position and preserve the anchor.
@@ -297,8 +300,12 @@ impl ScrollArea {
     /// explicit ownership. Anchor remains set after jump for subsequent
     /// resolution cycles.
     ///
+    /// RFC-HAL-131A Stage 10: Internal API. Use `resolve_anchor_if_needed`
+    /// for scheduled anchor resolution in the frame pipeline.
+    ///
     /// Returns true if jump occurred, false if no anchor or resolution failed.
     /// INV-ANCHOR-OWN-1: Explicit ownership - caller chose "keep".
+    #[doc(hidden)]
     pub fn jump_to_anchor_and_keep(&mut self, resolver: &dyn AnchorResolver) -> bool {
         self.resolve_and_jump_anchor(resolver, false)
     }
@@ -308,10 +315,49 @@ impl ScrollArea {
     /// RFC-HAL-131A Stage 8: Intent-named wrapper for anchor resolution with
     /// explicit ownership. Anchor is cleared after jump (single-shot usage).
     ///
+    /// RFC-HAL-131A Stage 10: Internal API. Use `resolve_anchor_if_needed`
+    /// for scheduled anchor resolution in the frame pipeline.
+    ///
     /// Returns true if jump occurred, false if no anchor or resolution failed.
     /// INV-ANCHOR-OWN-1: Explicit ownership - caller chose "clear".
+    #[doc(hidden)]
     pub fn jump_to_anchor_and_clear(&mut self, resolver: &dyn AnchorResolver) -> bool {
         self.resolve_and_jump_anchor(resolver, true)
+    }
+
+    // =========================================================================
+    // RFC-HAL-131A Stage 10: Anchor Resolution Scheduling (Read-Path Lock-In)
+    // =========================================================================
+    //
+    // Single resolution hook for the frame pipeline. Anchors may only be
+    // resolved at this explicit point, ensuring predictable timing.
+    //
+    // INV-ANCHOR-RESOLVE-SCHED-1: Anchor resolution triggered only via
+    //   resolve_anchor_if_needed. Direct calls to jump_to_anchor_* are internal.
+    //
+    // Intended call site: post-layout, pre-paint (wiring deferred to later stage).
+    // =========================================================================
+
+    /// Resolve anchor if one is pending.
+    ///
+    /// RFC-HAL-131A Stage 10: Single resolution hook for the frame pipeline.
+    ///
+    /// If an anchor is set, resolves it and adjusts scroll offset. The anchor
+    /// is cleared after resolution to ensure idempotency within a frame.
+    ///
+    /// INV-ANCHOR-RESOLVE-SCHED-1: This is the only allowed resolution trigger.
+    /// - With anchor: performs exactly one jump, then clears anchor
+    /// - Without anchor: no-op, resolver not called
+    /// - Multiple calls: idempotent (first call resolves and clears, rest no-op)
+    pub fn resolve_anchor_if_needed(&mut self, resolver: &dyn AnchorResolver) {
+        // No anchor = no-op
+        if !self.has_anchor() {
+            return;
+        }
+
+        // Resolve and clear (clears to ensure idempotency)
+        // INV-ANCHOR-RESOLVE-SCHED-1: Single resolution per anchor creation cycle
+        self.jump_to_anchor_and_clear(resolver);
     }
 
     /// Get the current logical scroll offset.
