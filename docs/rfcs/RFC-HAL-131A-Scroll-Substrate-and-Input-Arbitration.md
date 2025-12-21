@@ -311,7 +311,38 @@ FORBID-SCROLL-LATE-RESOLVE
     Correct: Anchor MUST be resolved to logical_offset before layout begins.
 
 ────────────────────────────────────────────────────────────────────────────────
-SECTION J: Authoritative Statements (referenced elsewhere by name)
+SECTION J: Global Architectural Invariants
+────────────────────────────────────────────────────────────────────────────────
+
+INV-LAYOUT-CONTEXT-PURITY
+
+LayoutContext is layout-semantic only.
+
+LayoutContext MUST NOT:
+- Carry feature-specific queues, schedulers, registries, or state
+- Carry post-layout or post-paint responsibilities
+- Carry widget identity for non-layout purposes
+- Be extended to support anchor resolution or any non-layout subsystem
+
+Anchor resolution is a post-layout, pre-paint concern and MUST NOT be
+implemented by modifying LayoutContext, layout traversal, or layout
+call signatures.
+
+Any design that requires LayoutContext modification for anchor
+resolution is invalid by definition, regardless of test coverage.
+
+────────────────────────────────────────────────────────────────────────────────
+
+Stage Constraints:
+
+Stage 13 — Anchor Resolution Placement
+    Constrained by INV-LAYOUT-CONTEXT-PURITY
+
+Stage 14 — Frame Wiring
+    Constrained by INV-LAYOUT-CONTEXT-PURITY
+
+────────────────────────────────────────────────────────────────────────────────
+SECTION K: Authoritative Statements (referenced elsewhere by name)
 ────────────────────────────────────────────────────────────────────────────────
 
 AUTHORITY-1: "Scroll owns space"
