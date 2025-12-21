@@ -2,10 +2,11 @@
 //
 // Tests for anchor-based visual stability in virtualized lists:
 // - set_anchor_row API sets anchor correctly
-// - Anchor is resolved before layout
+// - Anchor is resolved in post-layout phase (Stage 14)
 // - Content mutations preserve visual stability
 // - Tests fail if anchor resolution is skipped
 
+use halcyon::core::app::post_layout_resolve_scroll_anchors;
 use halcyon::core::layout::Constraints;
 use halcyon::core::math::{Point, RectF, Size};
 use halcyon::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor};
@@ -213,6 +214,9 @@ fn do_layout(
         scroll_widget,
         RectF::new(0.0, 0.0, viewport_size.width, viewport_size.height),
     );
+
+    // RFC-HAL-131A Stage 14: Anchor resolution now happens in post-layout phase
+    post_layout_resolve_scroll_anchors(tree);
 }
 
 #[test]

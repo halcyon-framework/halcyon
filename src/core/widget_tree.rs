@@ -191,6 +191,10 @@ pub struct WidgetTree {
     /// RFC-HAL-128 Stage 5 INV-WL1: Pending widget removals for EventRouter notification.
     /// Widgets removed via remove_node are collected here for later cleanup.
     pending_widget_removals: Vec<TreeWidgetId>,
+    /// RFC-HAL-131A Stage 14 INV-B7: Typed index of nodes needing post-layout anchor resolution.
+    /// Populated during node insertion when widget.needs_post_layout_anchor_resolution() is true.
+    /// Used by post_layout_resolve_scroll_anchors() to avoid downcasting scans.
+    scroll_anchor_nodes: Vec<NodeId>,
 }
 
 impl WidgetTree {
@@ -207,6 +211,7 @@ impl WidgetTree {
             overlay_hit_regions: Vec::new(),
             root_creation_count: 0,
             pending_widget_removals: Vec::new(),
+            scroll_anchor_nodes: Vec::new(),
         }
     }
 
@@ -265,12 +270,20 @@ impl WidgetTree {
         let widget_id = self.alloc_widget_id();
         let node_id = self.alloc_node_id();
 
+        // RFC-HAL-131A Stage 14 INV-B7: Check before moving widget into node
+        let needs_anchor_resolution = widget.needs_post_layout_anchor_resolution();
+
         let mut node = WidgetNode::new(widget_id, widget, key, z_order);
         node.widget.on_mount();
 
         self.nodes[node_id.0] = Some(node);
         self.id_to_node.insert(widget_id, node_id);
         self.root = Some(node_id);
+
+        // RFC-HAL-131A Stage 14 INV-B7: Register in typed index if needed
+        if needs_anchor_resolution {
+            self.scroll_anchor_nodes.push(node_id);
+        }
 
         // RFC-HAL-087 Stage 2: Verify newly created root node
         #[cfg(debug_assertions)]
@@ -289,6 +302,9 @@ impl WidgetTree {
     ) -> NodeId {
         let widget_id = self.alloc_widget_id();
         let node_id = self.alloc_node_id();
+
+        // RFC-HAL-131A Stage 14 INV-B7: Check before moving widget into node
+        let needs_anchor_resolution = widget.needs_post_layout_anchor_resolution();
 
         let mut node = WidgetNode::new(widget_id, widget, key, z_order);
         node.parent = Some(parent_id);
@@ -314,6 +330,11 @@ impl WidgetTree {
 
         self.nodes[node_id.0] = Some(node);
         self.id_to_node.insert(widget_id, node_id);
+
+        // RFC-HAL-131A Stage 14 INV-B7: Register in typed index if needed
+        if needs_anchor_resolution {
+            self.scroll_anchor_nodes.push(node_id);
+        }
 
         // RFC-HAL-087 Stage 2: Verify newly created node
         #[cfg(debug_assertions)]
@@ -359,6 +380,9 @@ impl WidgetTree {
         let mut to_remove = vec![node_id];
 
         while let Some(current_id) = to_remove.pop() {
+            // RFC-HAL-131A Stage 14 INV-B7: Unregister from typed index
+            self.scroll_anchor_nodes.retain(|&id| id != current_id);
+
             if let Some(mut node) = self.nodes[current_id.0].take() {
                 node.widget.on_unmount();
                 self.id_to_node.remove(&node.id);
@@ -441,6 +465,34 @@ impl WidgetTree {
     /// to clean up gesture/capture state for destroyed widgets.
     pub fn drain_pending_removals(&mut self) -> Vec<TreeWidgetId> {
         std::mem::take(&mut self.pending_widget_removals)
+    }
+
+    // ========================================================================
+    // RFC-HAL-131A Stage 14: Post-Layout Anchor Resolution Support
+    // ========================================================================
+
+    /// RFC-HAL-131A Stage 14 INV-B7: Get typed index of scroll anchor nodes.
+    ///
+    /// Returns NodeIds of widgets that need post-layout anchor resolution.
+    /// This list is maintained during tree operations, not computed by scanning.
+    ///
+    /// INV-B5: Order is deterministic (insertion order).
+    pub fn scroll_anchor_nodes(&self) -> &[NodeId] {
+        &self.scroll_anchor_nodes
+    }
+
+    /// RFC-HAL-131A Stage 14 INV-B5: Iterate all nodes in stable order.
+    ///
+    /// Calls `f` for each valid node in the tree, in Vec index order.
+    /// Order is deterministic across runs for the same tree.
+    ///
+    /// INV-B3: This is read-only traversal; `f` receives only NodeId.
+    pub fn for_each_node_in_stable_order(&self, mut f: impl FnMut(NodeId)) {
+        for (idx, node) in self.nodes.iter().enumerate() {
+            if node.is_some() {
+                f(NodeId(idx));
+            }
+        }
     }
 
     /// Get parent of a node

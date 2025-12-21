@@ -556,48 +556,14 @@ impl Widget for ScrollArea {
         };
         let content_constraints = Constraints::new(0.0, max_content_width, 0.0, f32::INFINITY);
 
-        // RFC-HAL-131A: Stub resolver until content implements AnchorResolver.
-        struct NoOpResolver;
-        impl AnchorResolver for NoOpResolver {
-            fn resolve_anchor(&self, _: &ScrollAnchor) -> Option<Point> {
-                None
-            }
-            fn find_nearest_anchor(&self, _: &ScrollAnchor) -> Option<ScrollAnchor> {
-                None
-            }
-        }
+        // RFC-HAL-131A Stage 14: Anchor resolution moved to post-layout phase.
+        // See post_layout_resolve_scroll_anchors() in app.rs.
+        // In-layout resolution removed to avoid double-resolution.
 
         // RFC-HAL-131A: Get content size from child layout result
         let content_size = if let Some((mut content_widget, content_children, _rect)) =
             cx.tree.take_widget(self.content)
         {
-            // INV-ANCHOR-RESOLVE-ONCE: Capture state before anchor resolution.
-            let had_anchor = self.state.anchor.is_some();
-            let offset_before = self.state.logical_offset;
-
-            // RFC-HAL-131A INV-ANCHOR-RESOLVE-1: Resolve anchor BEFORE child layout.
-            // INV-ANCHOR-CALL-SITE: This is the canonical call site.
-            // INV-ANCHOR-RESOLVE-ONCE: resolve_anchor() called exactly once per layout pass
-            // when anchor exists (guaranteed by code structure: single if block, no loops).
-            if self.state.anchor.is_some() {
-                if let Some(resolver) = content_widget.as_anchor_resolver() {
-                    self.state.resolve_anchor(resolver);
-                } else {
-                    self.state.resolve_anchor(&NoOpResolver);
-                }
-            }
-
-            // INV-ANCHOR-RESOLVE-ONCE: logical_offset changes iff anchor existed and resolved.
-            // If no anchor, offset must be unchanged. If anchor existed, resolution may change offset.
-            let offset_after = self.state.logical_offset;
-            debug_assert!(
-                had_anchor || offset_before == offset_after,
-                "INV-ANCHOR-RESOLVE-ONCE VIOLATION: logical_offset changed without anchor \
-                 (before: {:?}, after: {:?})",
-                offset_before,
-                offset_after
-            );
-
             let result = content_widget.layout(cx, content_constraints, &content_children);
 
             // RFC-HAL-131A: Use content_size for scroll extent (supports virtualization)
@@ -770,6 +736,27 @@ impl Widget for ScrollArea {
 
     fn wants_scroll(&self) -> bool {
         true
+    }
+
+    // ========================================================================
+    // RFC-HAL-131A Stage 14: Post-Layout Anchor Resolution
+    // ========================================================================
+
+    fn needs_post_layout_anchor_resolution(&self) -> bool {
+        true
+    }
+
+    fn scroll_content_node(&self) -> Option<crate::core::widget_tree::NodeId> {
+        Some(self.content)
+    }
+
+    fn post_layout_anchor_resolution(
+        &mut self,
+        resolver: &dyn crate::core::scroll_state::AnchorResolver,
+    ) {
+        // INV-B6: Only mutates internal scroll state (logical_offset, anchor_dirty).
+        // Does NOT change measured sizes, trigger layout, or change widget rects.
+        self.post_layout_resolve_anchors(resolver);
     }
 }
 

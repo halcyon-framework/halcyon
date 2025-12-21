@@ -213,11 +213,57 @@ pub struct EngineFrameContext {
 // RFC-HAL-044: Build Scene (CPU-only, no GPU)
 // ============================================================================
 
+// ============================================================================
+// RFC-HAL-131A Stage 14: Post-Layout Anchor Resolution
+// ============================================================================
+
+/// RFC-HAL-131A Stage 14: Resolve scroll anchors after layout, before paint.
+///
+/// This is the post-layout phase that resolves scroll anchors for all
+/// ScrollArea widgets in the tree. Called between layout_tree and paint_tree.
+///
+/// Frame ordering (INV-B1):
+///   layout_tree() → post_layout_resolve_scroll_anchors() → paint_tree()
+///
+/// Implementation notes:
+/// - INV-B3: Read-only traversal of widget tree topology
+/// - INV-B4: Only ScrollArea participates (no generic post-layout hook)
+/// - INV-B6: Only mutates ScrollArea internal scroll state
+/// - INV-B7: Uses typed index (scroll_anchor_nodes), not downcasting
+pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
+    // INV-B5: Deterministic order via typed index (insertion order)
+    // Clone to avoid borrowing tree while we mutate individual widgets
+    let nodes: Vec<NodeId> = tree.scroll_anchor_nodes().to_vec();
+
+    for node_id in nodes {
+        // Take widget out of tree temporarily (take/restore pattern)
+        let (mut widget, _children, rect) = match tree.take_widget(node_id) {
+            Some(data) => data,
+            None => continue,
+        };
+
+        // Get content node from widget (ScrollArea stores its content NodeId internally)
+        // This avoids downcasting - we use the Widget trait method
+        if let Some(content_id) = widget.scroll_content_node() {
+            if let Some(content_node) = tree.node(content_id) {
+                if let Some(resolver) = content_node.widget.as_anchor_resolver() {
+                    // INV-B6: Only mutates widget's internal scroll state
+                    widget.post_layout_anchor_resolution(resolver);
+                }
+            }
+        }
+
+        // Restore widget to tree
+        tree.restore_widget(node_id, widget, rect);
+    }
+}
+
 /// RFC-HAL-044: Builds a scene graph without rendering.
 ///
 /// This is a pure CPU operation that:
 /// 1. Performs layout pass (computes widget sizes and positions)
-/// 2. Performs paint pass (builds scene graph from widget tree)
+/// 2. Post-layout anchor resolution (RFC-HAL-131A Stage 14)
+/// 3. Performs paint pass (builds scene graph from widget tree)
 ///
 /// Returns the completed SceneGraph ready for rendering on another thread.
 ///
@@ -235,7 +281,11 @@ pub fn build_scene(
     // 1. Layout
     layout_tree(widget_tree, root, constraints, theme, text_engine);
 
-    // 2. Build scene
+    // 2. Post-layout anchor resolution (RFC-HAL-131A Stage 14)
+    // INV-B1: Executes after layout_tree, before paint_tree
+    post_layout_resolve_scroll_anchors(widget_tree);
+
+    // 3. Build scene
     let scene = paint_tree(widget_tree, root, theme, text_engine, frame_time_ms);
 
     // RFC-HAL-086 Stage 8: Extract overlay hit regions from scene for hit-testing

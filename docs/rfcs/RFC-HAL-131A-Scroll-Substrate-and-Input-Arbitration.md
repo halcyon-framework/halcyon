@@ -337,9 +337,11 @@ Stage Constraints:
 
 Stage 13 — Anchor Resolution Placement
     Constrained by INV-LAYOUT-CONTEXT-PURITY
+    Status: IMPLEMENTED (post_layout_resolve_anchors declared on ScrollArea)
 
 Stage 14 — Frame Wiring
     Constrained by INV-LAYOUT-CONTEXT-PURITY
+    Status: IMPLEMENTED (post_layout_resolve_scroll_anchors wired in build_scene)
 
 ────────────────────────────────────────────────────────────────────────────────
 SECTION K: Authoritative Statements (referenced elsewhere by name)
