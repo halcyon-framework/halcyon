@@ -144,6 +144,14 @@ pub struct ScrollState {
     /// INV-STATE-1: If None, absolute mode - logical_offset is authoritative.
     pub anchor: Option<ScrollAnchor>,
 
+    /// RFC-HAL-131A Stage 11: Anchor dirty flag for state-driven resolution.
+    ///
+    /// When true, anchor needs resolution. When false, anchor is clean and
+    /// resolution can be skipped.
+    ///
+    /// INV-ANCHOR-RESOLVE-SCHED-2: Anchors are resolved at most once per dirtied cycle.
+    anchor_dirty: bool,
+
     /// Total scrollable content size.
     ///
     /// INV-STATE-3: Reported by content, not computed by ScrollContainer.
@@ -168,6 +176,7 @@ impl ScrollState {
         Self {
             logical_offset: Point { x: 0.0, y: 0.0 },
             anchor: None,
+            anchor_dirty: false,
             content_extent: Size::zero(),
             viewport_extent: Size::zero(),
         }
@@ -198,7 +207,12 @@ impl ScrollState {
     ///
     /// INV-STATE-3: Content reports this, ScrollContainer accepts without question.
     /// INV-RESIZE-3: Resize is processed before next layout, not during.
+    /// RFC-HAL-131A Stage 11: Marks anchor dirty if content size changed.
     pub fn set_content_extent(&mut self, extent: Size) {
+        // RFC-HAL-131A Stage 11: Mark anchor dirty on content size change
+        if self.content_extent != extent {
+            self.mark_anchor_dirty();
+        }
         self.content_extent = extent;
         self.clamp_offset();
     }
@@ -804,16 +818,64 @@ impl ScrollState {
     ///
     /// RFC-HAL-131A Stage 9: Internal API. Use ScrollArea::set_anchor_at_viewport_y
     /// for intent-named anchor creation.
+    ///
+    /// RFC-HAL-131A Stage 11: Sets anchor_dirty = true to trigger resolution.
     #[doc(hidden)]
     pub fn set_anchor(&mut self, anchor: ScrollAnchor) {
         self.anchor = Some(anchor);
+        self.anchor_dirty = true;
     }
 
     /// Clear anchor, keeping current logical_offset.
     ///
     /// INV-STATE-1: Switches to absolute mode.
+    /// RFC-HAL-131A Stage 11: Clears both anchor and anchor_dirty.
     pub fn clear_anchor(&mut self) {
         self.anchor = None;
+        self.anchor_dirty = false;
+    }
+
+    // =========================================================================
+    // RFC-HAL-131A Stage 11: Anchor Dirtying & Re-arm Semantics
+    // =========================================================================
+    //
+    // State-driven anchor resolution. Anchors persist across frames without
+    // being re-resolved unless explicitly dirtied.
+    //
+    // INV-ANCHOR-RESOLVE-SCHED-2: Anchors are resolved at most once per dirtied cycle.
+    //   - Resolution is skipped if anchor is clean.
+    //   - After successful resolution, anchor_dirty = false.
+    // =========================================================================
+
+    /// Check if anchor needs resolution.
+    ///
+    /// RFC-HAL-131A Stage 11: Returns true if anchor exists AND is dirty.
+    #[inline]
+    pub fn is_anchor_dirty(&self) -> bool {
+        self.anchor.is_some() && self.anchor_dirty
+    }
+
+    /// Mark anchor as dirty, triggering resolution on next cycle.
+    ///
+    /// RFC-HAL-131A Stage 11: Public invalidation hook.
+    /// No-op if no anchor is set.
+    ///
+    /// Use case: Content mutations (insert, delete, resize) that require
+    /// anchor re-resolution.
+    #[inline]
+    pub fn mark_anchor_dirty(&mut self) {
+        if self.anchor.is_some() {
+            self.anchor_dirty = true;
+        }
+    }
+
+    /// Clear anchor dirty flag after successful resolution.
+    ///
+    /// RFC-HAL-131A Stage 11: Internal API for resolution scheduling.
+    /// Called after anchor is successfully resolved.
+    #[inline]
+    pub(crate) fn clear_anchor_dirty(&mut self) {
+        self.anchor_dirty = false;
     }
 
     /// Resolve anchor to logical_offset before layout.

@@ -327,6 +327,7 @@ impl ScrollArea {
 
     // =========================================================================
     // RFC-HAL-131A Stage 10: Anchor Resolution Scheduling (Read-Path Lock-In)
+    // RFC-HAL-131A Stage 11: Anchor Dirtying & Re-arm Semantics
     // =========================================================================
     //
     // Single resolution hook for the frame pipeline. Anchors may only be
@@ -335,29 +336,55 @@ impl ScrollArea {
     // INV-ANCHOR-RESOLVE-SCHED-1: Anchor resolution triggered only via
     //   resolve_anchor_if_needed. Direct calls to jump_to_anchor_* are internal.
     //
+    // INV-ANCHOR-RESOLVE-SCHED-2: Anchors are resolved at most once per dirtied cycle.
+    //   - Resolution is skipped if anchor is clean.
+    //   - After successful resolution, anchor_dirty = false, anchor remains.
+    //
     // Intended call site: post-layout, pre-paint (wiring deferred to later stage).
     // =========================================================================
 
-    /// Resolve anchor if one is pending.
+    /// Resolve anchor if one is pending and dirty.
     ///
-    /// RFC-HAL-131A Stage 10: Single resolution hook for the frame pipeline.
+    /// RFC-HAL-131A Stage 10/11: Single resolution hook for the frame pipeline.
     ///
-    /// If an anchor is set, resolves it and adjusts scroll offset. The anchor
-    /// is cleared after resolution to ensure idempotency within a frame.
+    /// If an anchor is set AND dirty, resolves it and adjusts scroll offset.
+    /// After resolution, anchor remains set but is marked clean.
     ///
     /// INV-ANCHOR-RESOLVE-SCHED-1: This is the only allowed resolution trigger.
-    /// - With anchor: performs exactly one jump, then clears anchor
+    /// INV-ANCHOR-RESOLVE-SCHED-2: State-driven resolution.
+    /// - With dirty anchor: performs exactly one jump, then clears dirty flag
+    /// - With clean anchor: no-op, resolver not called
     /// - Without anchor: no-op, resolver not called
-    /// - Multiple calls: idempotent (first call resolves and clears, rest no-op)
+    /// - Multiple calls: idempotent (first call resolves and clears dirty, rest no-op)
     pub fn resolve_anchor_if_needed(&mut self, resolver: &dyn AnchorResolver) {
-        // No anchor = no-op
-        if !self.has_anchor() {
+        // INV-ANCHOR-RESOLVE-SCHED-2: Only resolve if dirty
+        if !self.state.is_anchor_dirty() {
             return;
         }
 
-        // Resolve and clear (clears to ensure idempotency)
-        // INV-ANCHOR-RESOLVE-SCHED-1: Single resolution per anchor creation cycle
-        self.jump_to_anchor_and_clear(resolver);
+        // Resolve and keep anchor (anchor persists, only dirty flag cleared)
+        // INV-ANCHOR-RESOLVE-SCHED-2: Single resolution per dirtied cycle
+        if self.jump_to_anchor_and_keep(resolver) {
+            self.state.clear_anchor_dirty();
+        }
+    }
+
+    /// Mark anchor as dirty, triggering resolution on next cycle.
+    ///
+    /// RFC-HAL-131A Stage 11: Public invalidation hook.
+    /// No-op if no anchor is set.
+    ///
+    /// Use case: Content mutations (insert, delete, resize) that require
+    /// anchor re-resolution.
+    pub fn mark_anchor_dirty(&mut self) {
+        self.state.mark_anchor_dirty();
+    }
+
+    /// Check if anchor needs resolution.
+    ///
+    /// RFC-HAL-131A Stage 11: Returns true if anchor exists AND is dirty.
+    pub fn is_anchor_dirty(&self) -> bool {
+        self.state.is_anchor_dirty()
     }
 
     /// Get the current logical scroll offset.

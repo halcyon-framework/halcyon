@@ -1,13 +1,16 @@
 // RFC-HAL-131A Stage 10: Anchor Resolution Scheduling Tests
+// RFC-HAL-131A Stage 11: Anchor Dirtying & Re-arm Semantics (adapted)
 //
 // Tests validating the single resolution hook for the frame pipeline.
 //
 // Invariants tested:
 // - INV-ANCHOR-RESOLVE-SCHED-1: Anchor resolution triggered only via
 //   resolve_anchor_if_needed
-//   - With anchor: performs exactly one jump
+//   - With dirty anchor: performs exactly one jump
 //   - Without anchor: no-op, resolver not called
-//   - Multiple calls: idempotent (resolver called once max)
+//   - Multiple calls: idempotent (resolver called once max per dirty cycle)
+// - INV-ANCHOR-RESOLVE-SCHED-2: Anchors are resolved at most once per dirtied cycle
+//   - Resolution is skipped if anchor is clean
 
 use halcyon::core::math::{Point, Size};
 use halcyon::core::scroll_state::{AnchorResolver, ScrollAnchor};
@@ -49,7 +52,7 @@ impl AnchorResolver for TestResolver {
 }
 
 // =============================================================================
-// Test 1: With anchor → performs exactly one jump
+// Test 1: With dirty anchor → performs exactly one jump, anchor preserved
 // =============================================================================
 
 #[test]
@@ -62,6 +65,7 @@ fn resolve_anchor_if_needed_with_anchor_performs_one_jump() {
     // Set anchor at viewport_y = 50
     scroll_area.set_anchor_at_viewport_y(42, 50.0);
     assert!(scroll_area.has_anchor());
+    assert!(scroll_area.is_anchor_dirty(), "New anchor must be dirty");
 
     // Resolver returns position 500
     let resolver = TestResolver::new(Point::new(0.0, 500.0));
@@ -80,10 +84,14 @@ fn resolve_anchor_if_needed_with_anchor_performs_one_jump() {
     let offset = scroll_area.logical_offset();
     assert_eq!(offset.y, 450.0, "Offset must be anchor_y - viewport_y");
 
-    // Anchor cleared after resolution (for idempotency)
+    // INV-ANCHOR-RESOLVE-SCHED-2: Anchor preserved, but now clean
     assert!(
-        !scroll_area.has_anchor(),
-        "Anchor must be cleared after resolution"
+        scroll_area.has_anchor(),
+        "Anchor must be preserved after resolution"
+    );
+    assert!(
+        !scroll_area.is_anchor_dirty(),
+        "Anchor must be clean after resolution"
     );
 }
 
@@ -119,7 +127,7 @@ fn resolve_anchor_if_needed_without_anchor_is_noop() {
 }
 
 // =============================================================================
-// Test 3: Multiple calls → idempotent (resolver called once max)
+// Test 3: Multiple calls → idempotent (resolver called once max per dirty cycle)
 // =============================================================================
 
 #[test]
@@ -133,12 +141,16 @@ fn resolve_anchor_if_needed_multiple_calls_idempotent() {
 
     let resolver = TestResolver::new(Point::new(0.0, 500.0));
 
-    // First call: resolves and clears anchor
+    // First call: resolves and clears dirty flag (anchor preserved)
     scroll_area.resolve_anchor_if_needed(&resolver);
     assert_eq!(resolver.call_count(), 1, "First call: resolver called once");
     let offset_after_first = scroll_area.logical_offset().y;
 
-    // Second call: no-op (anchor was cleared)
+    // INV-ANCHOR-RESOLVE-SCHED-2: Anchor preserved but clean
+    assert!(scroll_area.has_anchor(), "Anchor must be preserved");
+    assert!(!scroll_area.is_anchor_dirty(), "Anchor must be clean");
+
+    // Second call: no-op (anchor is clean)
     scroll_area.resolve_anchor_if_needed(&resolver);
     assert_eq!(
         resolver.call_count(),
@@ -203,9 +215,14 @@ fn new_anchor_after_resolution_can_be_resolved() {
     assert_eq!(resolver.call_count(), 1);
     assert_eq!(scroll_area.logical_offset().y, 280.0); // 300 - 20
 
-    // Set new anchor (after resolution cleared the first)
+    // Anchor preserved after resolution (Stage 11)
+    assert!(scroll_area.has_anchor());
+    assert!(!scroll_area.is_anchor_dirty());
+
+    // Set new anchor (replaces existing, marks dirty again)
     scroll_area.set_anchor_at_viewport_y(50, 100.0);
     assert!(scroll_area.has_anchor());
+    assert!(scroll_area.is_anchor_dirty(), "New anchor must be dirty");
 
     // New resolver for second anchor
     let resolver2 = TestResolver::new(Point::new(0.0, 600.0));
