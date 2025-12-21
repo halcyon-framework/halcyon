@@ -466,6 +466,227 @@ fn test_large_logical_list_small_widget_pool() {
 }
 
 // ============================================================================
+// Prefetch Window Tests
+// ============================================================================
+
+/// Test that prefetch extends realization beyond visible_range.
+///
+/// PREFETCH_ITEMS = 2 (constant in list.rs), so for visible_range 10..20:
+/// - prefetch_start = 10 - 2 = 8
+/// - prefetch_end = 20 + 2 = 22
+/// - Realized range: 8..22 (14 items)
+///
+/// Invariants verified:
+/// - INV-PREFETCH-1: Prefetch applies to realization only
+/// - INV-PREFETCH-2: Prefetch range clamped to [0, item_count)
+/// - INV-PREFETCH-3: Prefetch is deterministic and stable
+#[test]
+fn test_prefetch_window_extends_realization() {
+    use halcyon::core::input_projection::InputProjectionProvider;
+
+    let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
+
+    // Create list with 100 items, visible_range 10..20
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(400.0);
+    list.set_visible_range(10..20);
+
+    // Set focus before layout to verify it's unchanged after
+    list.handle_item_click(15, Default::default());
+    let focus_before = list.focused_index();
+
+    let list_node = tree.create_root(Box::new(list), None, 0);
+
+    // Create enough widgets for the prefetch window (14 = 10 visible + 2*2 prefetch)
+    let mut item_nodes = Vec::new();
+    for _ in 0..14 {
+        let item = ListItem::new(0);
+        let item_node = tree.add_child(list_node, Box::new(item), None, 0);
+        item_nodes.push(item_node);
+    }
+
+    let mut text_engine = halcyon::platform::font_manager_text_engine::FontManagerTextEngine::new();
+    let theme = halcyon::core::theme::Theme::dark();
+
+    // Perform layout
+    {
+        let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+        let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
+        let constraints = Constraints::tight(Size::new(200.0, 560.0)); // Height for 14 items
+        list_widget.layout(&mut cx, constraints, &list_children);
+        tree.restore_widget(
+            list_node,
+            list_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 560.0),
+        );
+    }
+
+    // Get the list back and verify realized_range
+    let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+    if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+        // Verify visible_range unchanged (INV-PREFETCH-1: prefetch doesn't affect visible_range)
+        assert_eq!(
+            list.visible_range(),
+            10..20,
+            "visible_range should be unchanged by prefetch"
+        );
+
+        // Verify realized_range includes prefetch window
+        let realized = list.realized_range();
+        assert_eq!(
+            realized.start, 8,
+            "prefetch should extend realization 2 items before visible_start"
+        );
+        assert_eq!(
+            realized.end, 22,
+            "prefetch should extend realization 2 items after visible_end"
+        );
+
+        // Verify focus unchanged (INV-PREFETCH-1: prefetch doesn't affect focus)
+        assert_eq!(
+            list.focused_index(),
+            focus_before,
+            "focus should be unchanged by prefetch"
+        );
+
+        // Verify no pending anchor (INV-PREFETCH-1: prefetch doesn't affect anchors)
+        assert!(
+            !list.has_pending_focus_anchor(),
+            "prefetch should not create anchors"
+        );
+    }
+    tree.restore_widget(
+        list_node,
+        list_widget,
+        halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 560.0),
+    );
+
+    // Verify laid out widgets have correct logical indices (8..22)
+    for (widget_idx, &item_node) in item_nodes.iter().enumerate() {
+        let (item_widget, _, _) = tree.take_widget(item_node).unwrap();
+        if let Some(item) = item_widget.as_any().downcast_ref::<ListItem>() {
+            let expected_logical_index = 8 + widget_idx; // starts at prefetch_start=8
+            assert_eq!(
+                item.index(),
+                expected_logical_index,
+                "Widget {} should have logical index {} (prefetch window)",
+                widget_idx,
+                expected_logical_index
+            );
+        }
+        tree.restore_widget(item_node, item_widget, halcyon::core::math::RectF::zero());
+    }
+}
+
+/// Test that prefetch is clamped at boundaries.
+///
+/// For visible_range 0..5 with 100 items:
+/// - prefetch_start = 0.saturating_sub(2) = 0 (clamped at start)
+/// - prefetch_end = min(5 + 2, 100) = 7
+/// - Realized range: 0..7 (7 items)
+#[test]
+fn test_prefetch_clamped_at_start() {
+    use halcyon::core::input_projection::InputProjectionProvider;
+
+    let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
+
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(200.0);
+    list.set_visible_range(0..5); // At start of list
+
+    let list_node = tree.create_root(Box::new(list), None, 0);
+
+    for _ in 0..7 {
+        let item = ListItem::new(0);
+        tree.add_child(list_node, Box::new(item), None, 0);
+    }
+
+    let mut text_engine = halcyon::platform::font_manager_text_engine::FontManagerTextEngine::new();
+    let theme = halcyon::core::theme::Theme::dark();
+
+    {
+        let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+        let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
+        let constraints = Constraints::tight(Size::new(200.0, 280.0));
+        list_widget.layout(&mut cx, constraints, &list_children);
+        tree.restore_widget(
+            list_node,
+            list_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 280.0),
+        );
+    }
+
+    let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+    if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+        let realized = list.realized_range();
+        assert_eq!(realized.start, 0, "prefetch_start clamped at 0");
+        assert_eq!(realized.end, 7, "prefetch_end = 5 + 2 = 7");
+    }
+    tree.restore_widget(
+        list_node,
+        list_widget,
+        halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 280.0),
+    );
+}
+
+/// Test that prefetch is clamped at end boundary.
+///
+/// For visible_range 95..100 with 100 items:
+/// - prefetch_start = 95 - 2 = 93
+/// - prefetch_end = min(100 + 2, 100) = 100 (clamped at end)
+/// - Realized range: 93..100 (7 items)
+#[test]
+fn test_prefetch_clamped_at_end() {
+    use halcyon::core::input_projection::InputProjectionProvider;
+
+    let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
+
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(200.0);
+    list.set_visible_range(95..100); // At end of list
+
+    let list_node = tree.create_root(Box::new(list), None, 0);
+
+    for _ in 0..7 {
+        let item = ListItem::new(0);
+        tree.add_child(list_node, Box::new(item), None, 0);
+    }
+
+    let mut text_engine = halcyon::platform::font_manager_text_engine::FontManagerTextEngine::new();
+    let theme = halcyon::core::theme::Theme::dark();
+
+    {
+        let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+        let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
+        let constraints = Constraints::tight(Size::new(200.0, 280.0));
+        list_widget.layout(&mut cx, constraints, &list_children);
+        tree.restore_widget(
+            list_node,
+            list_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 280.0),
+        );
+    }
+
+    let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+    if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+        let realized = list.realized_range();
+        assert_eq!(realized.start, 93, "prefetch_start = 95 - 2 = 93");
+        assert_eq!(realized.end, 100, "prefetch_end clamped at item_count");
+    }
+    tree.restore_widget(
+        list_node,
+        list_widget,
+        halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 280.0),
+    );
+}
+
+// ============================================================================
 // Backward Compatibility
 // ============================================================================
 

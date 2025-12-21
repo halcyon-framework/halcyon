@@ -29,6 +29,24 @@ use std::rc::Rc;
 
 use crate::widgets::list_item::ListItem;
 
+/// Prefetch window size for virtualized realization (item count).
+///
+/// Extends the realization window by ±PREFETCH_ITEMS beyond visible_range.
+/// This reduces realization churn during fast scrolling by keeping nearby
+/// items realized before they become visible.
+///
+/// Justification for constant value:
+/// - Deterministic: Same prefetch regardless of viewport size or scroll velocity
+/// - Small overhead: 2 extra items per direction = 4 items max additional realization
+/// - Covers typical scroll: Most scroll gestures move <3 items per frame
+/// - No memory pressure: ListItem widgets are lightweight
+///
+/// Prefetch applies ONLY to realization, never to:
+/// - visible_range (semantic definition of what's visible)
+/// - focus/selection (operates on logical indices)
+/// - scroll anchors (uses logical identity)
+const PREFETCH_ITEMS: usize = 2;
+
 /// Internal snapshot of visual state for closure capture (Stage 3.1, RFC-HAL-131D).
 ///
 /// RFC-HAL-131D: Visual state queries use the ListState methods which handle
@@ -81,7 +99,6 @@ pub struct List {
     item_height: f32,
     viewport_height: f32,
     pending_clicks: Rc<RefCell<Vec<(usize, Modifiers)>>>,
-    overscan_items: usize,
     // Variable-Height Virtualization (item_height == 0)
     measured_heights: Vec<f32>,
     cumulative_y: Vec<f32>,
@@ -113,7 +130,6 @@ impl List {
             item_height: 0.0,
             viewport_height: 0.0,
             pending_clicks: Rc::new(RefCell::new(Vec::new())),
-            overscan_items: 2,
             measured_heights: Vec::new(),
             cumulative_y: Vec::new(),
             pending_height_updates: Rc::new(RefCell::new(Vec::new())),
@@ -741,12 +757,16 @@ impl Widget for List {
         let mut y = 0.0;
         let mut max_width = 0.0_f32;
 
-        // Stage 4: Compute instantiation window
+        // Stage 4: Compute instantiation window with prefetch
+        // Prefetch extends realization beyond visible_range to reduce churn.
+        // INV-PREFETCH-1: Prefetch applies ONLY to realization, not focus/anchors/scroll.
+        // INV-PREFETCH-2: Prefetch range is clamped to [0, item_count).
+        // INV-PREFETCH-3: Prefetch is deterministic and stable across frames.
         let (instantiate_start, instantiate_count) = if self.item_height > 0.0 {
-            // Fixed-height mode: item-count-based overscan
-            let start = self.visible_range.start.saturating_sub(self.overscan_items);
-            let end = (self.visible_range.end + self.overscan_items).min(self.item_count);
-            (start, end - start)
+            // Fixed-height mode: constant prefetch window
+            let prefetch_start = self.visible_range.start.saturating_sub(PREFETCH_ITEMS);
+            let prefetch_end = (self.visible_range.end + PREFETCH_ITEMS).min(self.item_count);
+            (prefetch_start, prefetch_end - prefetch_start)
         } else if self.item_count > 0 && self.viewport_height > 0.0 {
             // Variable-height mode: pixel-based overscan
             debug_assert!(
@@ -860,18 +880,17 @@ impl Widget for List {
                     self.measured_heights[logical_index] = result.size.height;
                 }
 
-                // INV-VIRT-OVERSCAN-1: Instantiated children within overscan window.
+                // INV-PREFETCH-2: Instantiated children within prefetch window.
                 debug_assert!(
                     self.item_height <= 0.0
                         || (logical_index
-                            >= self.visible_range.start.saturating_sub(self.overscan_items)
+                            >= self.visible_range.start.saturating_sub(PREFETCH_ITEMS)
                             && logical_index
-                                < (self.visible_range.end + self.overscan_items)
-                                    .min(self.item_count)),
-                    "INV-VIRT-OVERSCAN-1 VIOLATION: logical_index {} outside overscan window [{}, {})",
+                                < (self.visible_range.end + PREFETCH_ITEMS).min(self.item_count)),
+                    "INV-PREFETCH-2 VIOLATION: logical_index {} outside prefetch window [{}, {})",
                     logical_index,
-                    self.visible_range.start.saturating_sub(self.overscan_items),
-                    (self.visible_range.end + self.overscan_items).min(self.item_count)
+                    self.visible_range.start.saturating_sub(PREFETCH_ITEMS),
+                    (self.visible_range.end + PREFETCH_ITEMS).min(self.item_count)
                 );
 
                 // INV-VIRT-OVERSCAN-2: child_y == logical_index * item_height (fixed-height).
@@ -1165,14 +1184,16 @@ impl InputProjectionProvider for List {
     }
 
     fn realized_widget_for_item(&self, index: usize) -> Option<crate::utils::id::TreeWidgetId> {
-        // Check if index is in the realized range
-        if !self.visible_range.contains(&index) {
+        // Check if index is in the prefetch range (realized items)
+        let prefetch_start = self.visible_range.start.saturating_sub(PREFETCH_ITEMS);
+        let prefetch_end = (self.visible_range.end + PREFETCH_ITEMS).min(self.item_count);
+        if index < prefetch_start || index >= prefetch_end {
             return None;
         }
 
         // Compute slot index within children
         let instantiate_start = if self.item_height > 0.0 {
-            self.visible_range.start.saturating_sub(self.overscan_items)
+            prefetch_start
         } else if self.item_count > 0 && self.viewport_height > 0.0 {
             let overscan_px = self.viewport_height * 1.5;
             let derived_scroll_y = self.item_y_position(self.visible_range.start);
@@ -1195,10 +1216,11 @@ impl InputProjectionProvider for List {
     }
 
     fn realized_range(&self) -> Range<usize> {
-        // Return the overscan-expanded range
+        // Return the prefetch-expanded range (what's actually realized)
+        // INV-PREFETCH-1: This reflects realization only, not visibility semantics.
         if self.item_height > 0.0 {
-            let start = self.visible_range.start.saturating_sub(self.overscan_items);
-            let end = (self.visible_range.end + self.overscan_items).min(self.item_count);
+            let start = self.visible_range.start.saturating_sub(PREFETCH_ITEMS);
+            let end = (self.visible_range.end + PREFETCH_ITEMS).min(self.item_count);
             start..end
         } else if self.item_count > 0 && self.viewport_height > 0.0 {
             let overscan_px = self.viewport_height * 1.5;
