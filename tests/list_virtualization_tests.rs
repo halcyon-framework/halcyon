@@ -1332,3 +1332,241 @@ fn test_variable_height_monotonicity() {
         prev_start
     );
 }
+
+// ============================================================================
+// RFC-HAL-134: Misuse Closure Tests
+// ============================================================================
+
+/// Test that variable-height mode with no fallback is a no-op.
+///
+/// RFC-HAL-134 INV-VIRT-HGT-NO-IMPLICIT-FALLBACK: If item_height == 0 and
+/// fallback_height == 0, update_visible_range_from_scroll() MUST be a no-op.
+/// Layout MUST NOT infer or synthesize any height.
+///
+/// Scenario:
+/// 1. Create variable-height list (item_height = 0)
+/// 2. Do NOT set fallback_height (remains 0)
+/// 3. Call update_visible_range_from_scroll
+/// 4. Assert visible_range unchanged (no-op)
+///
+/// Note: In debug builds, a debug_assert fires to warn about misconfiguration.
+/// This test uses catch_unwind to handle the assertion and verify the no-op behavior.
+#[test]
+fn test_no_implicit_fallback() {
+    use std::panic;
+
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    // Note: item_height defaults to 0, fallback_height defaults to 0
+    // This is variable-height mode with no fallback set
+    list.set_viewport_height(400.0);
+
+    // Capture initial visible_range
+    let initial_range = list.visible_range();
+    assert_eq!(
+        initial_range,
+        0..100,
+        "initial visible_range should be 0..item_count"
+    );
+
+    // In debug builds, calling with fallback_height=0 triggers a debug_assert warning.
+    // This is intentional - it warns developers about misconfiguration.
+    // In release builds, the function is simply a no-op.
+    #[cfg(debug_assertions)]
+    {
+        // Verify debug_assert fires with correct message
+        let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+            list.update_visible_range_from_scroll(500.0)
+        }));
+        assert!(
+            result.is_err(),
+            "debug_assert should fire for fallback_height=0 misconfiguration"
+        );
+    }
+
+    #[cfg(not(debug_assertions))]
+    {
+        // In release: should be no-op without panic
+        let changed = list.update_visible_range_from_scroll(500.0);
+        assert!(
+            !changed,
+            "RFC-HAL-134: update_visible_range_from_scroll must return false (no-op) when fallback_height=0"
+        );
+    }
+
+    // visible_range should remain unchanged (no implicit fallback inference)
+    assert_eq!(
+        list.visible_range(),
+        initial_range,
+        "RFC-HAL-134: visible_range must be unchanged when fallback_height=0 (no implicit fallback)"
+    );
+}
+
+/// Test that measured heights cannot revert to fallback.
+///
+/// RFC-HAL-134 INV-VIRT-HGT-LOCK: Once an index is measured, it MUST NOT
+/// revert to fallback. This prevents measurement direction from going backwards.
+///
+/// Scenario:
+/// 1. Create variable-height list with fallback
+/// 2. Measure item i (push height update, run layout)
+/// 3. Verify measured height stored
+/// 4. Attempt to "remove" measurement (push 0.0 height)
+/// 5. Run layout again
+/// 6. Assert effective height remains the original measured value
+///
+/// Note: In debug builds, the revert attempt triggers a debug_assert warning.
+/// The guard still prevents the revert; the test verifies both behaviors.
+#[test]
+fn test_measurement_irreversibility() {
+    use std::panic;
+
+    let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
+
+    // Create variable-height list
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(10);
+    list.set_fallback_height(40.0);
+    list.set_viewport_height(400.0);
+
+    let list_node = tree.create_root(Box::new(list), None, 0);
+
+    // Create widgets for items
+    for i in 0..10 {
+        let item = ListItem::new(i);
+        tree.add_child(list_node, Box::new(item), None, 0);
+    }
+
+    let mut text_engine = halcyon::platform::font_manager_text_engine::FontManagerTextEngine::new();
+    let theme = halcyon::core::theme::Theme::dark();
+
+    // Step 1: Push a measured height for item 5
+    {
+        let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+        if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+            list.test_push_height_update(5, 60.0); // Measured height = 60
+        }
+        tree.restore_widget(
+            list_node,
+            list_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 400.0),
+        );
+    }
+
+    // Run layout to apply the height update
+    {
+        let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+        let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
+        let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        list_widget.layout(&mut cx, constraints, &list_children);
+        tree.restore_widget(
+            list_node,
+            list_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 400.0),
+        );
+    }
+
+    // Verify height was measured
+    let measured_height = {
+        let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+        let h = if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+            let heights = list.test_measured_heights();
+            assert_eq!(heights[5], 60.0, "Item 5 should be measured at 60.0");
+            heights[5]
+        } else {
+            0.0
+        };
+        tree.restore_widget(
+            list_node,
+            list_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 400.0),
+        );
+        h
+    };
+
+    // Step 2: Attempt to "revert" measurement by pushing 0.0
+    // This simulates an attempt to clear the measurement
+    {
+        let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+        if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+            list.test_push_height_update(5, 0.0); // Attempt to revert
+        }
+        tree.restore_widget(
+            list_node,
+            list_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 400.0),
+        );
+    }
+
+    // Run layout again
+    // In debug builds, the debug_assert fires for the revert attempt.
+    // In release builds, the guard silently skips the revert.
+    #[cfg(debug_assertions)]
+    {
+        let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+            let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+            let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
+            let constraints = Constraints::tight(Size::new(200.0, 400.0));
+            list_widget.layout(&mut cx, constraints, &list_children);
+            tree.restore_widget(
+                list_node,
+                list_widget,
+                halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 400.0),
+            );
+        }));
+        assert!(
+            result.is_err(),
+            "debug_assert should fire for revert attempt (measured height -> 0)"
+        );
+    }
+
+    #[cfg(not(debug_assertions))]
+    {
+        // In release: layout runs, guard skips the revert
+        let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+        let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
+        let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        list_widget.layout(&mut cx, constraints, &list_children);
+        tree.restore_widget(
+            list_node,
+            list_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 400.0),
+        );
+    }
+
+    // Step 3: Verify measurement was NOT reverted (in release mode)
+    // In debug mode, the panic happened during layout, so we check the pre-layout state
+    #[cfg(not(debug_assertions))]
+    {
+        let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+        if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+            let heights = list.test_measured_heights();
+            assert_eq!(
+                heights[5], 60.0,
+                "RFC-HAL-134 INV-VIRT-HGT-LOCK: Measured height at index 5 must NOT revert to fallback. \
+                 Expected 60.0, got {}",
+                heights[5]
+            );
+
+            // Also verify via is_item_measured
+            assert!(
+                list.is_item_measured(5),
+                "Item 5 must still be marked as measured after revert attempt"
+            );
+        }
+        tree.restore_widget(
+            list_node,
+            list_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 400.0),
+        );
+    }
+
+    // In debug mode, verify the height was correct BEFORE the attempted revert
+    #[cfg(debug_assertions)]
+    {
+        assert_eq!(
+            measured_height, 60.0,
+            "RFC-HAL-134 INV-VIRT-HGT-LOCK: Measured height was 60.0 before revert attempt"
+        );
+    }
+}

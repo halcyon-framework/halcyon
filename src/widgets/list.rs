@@ -392,7 +392,16 @@ impl List {
 
         // Variable-height mode: use cumulative_y table
         // RFC-HAL-134 INV-VIRT-HGT-5: scroll_offset → visible_range via binary search on cumulative_y
+        //
+        // RFC-HAL-134 INV-VIRT-HGT-4: If fallback_height == 0 in variable-height mode,
+        // this is a configuration error. We MUST NOT infer or synthesize heights.
+        // The caller must set fallback_height before scrolling can compute visible_range.
         if self.fallback_height <= 0.0 || self.viewport_height <= 0.0 {
+            debug_assert!(
+                self.fallback_height > 0.0 || self.item_count == 0,
+                "RFC-HAL-134 VIOLATION: update_visible_range_from_scroll called in variable-height mode \
+                 with fallback_height=0. Set fallback_height before calling this function."
+            );
             return false;
         }
 
@@ -810,6 +819,18 @@ impl Widget for List {
                     );
 
                     if index < self.measured_heights.len() {
+                        // RFC-HAL-134 INV-VIRT-HGT-LOCK: Once measured, height MUST NOT revert.
+                        // A measured height (> 0) cannot be overwritten with fallback (0 or negative).
+                        let existing = self.measured_heights[index];
+                        if existing > 0.0 && new_height <= 0.0 {
+                            debug_assert!(
+                                false,
+                                "RFC-HAL-134 VIOLATION: Attempt to revert measured height at index {} \
+                                 from {} to {} (fallback). Measurement direction is locked.",
+                                index, existing, new_height
+                            );
+                            continue; // Skip this update, don't revert
+                        }
                         self.measured_heights[index] = new_height;
                     }
                 }
@@ -981,9 +1002,11 @@ impl Widget for List {
                     y
                 };
 
-                if is_variable_height && logical_index < self.measured_heights.len() {
-                    self.measured_heights[logical_index] = result.size.height;
-                }
+                // RFC-HAL-134: Height measurement is event-driven via pending_height_updates.
+                // Direct measurement here is forbidden. Heights flow through ListItem's
+                // on_height_change callback, processed at Stage 0 of the next layout pass.
+                // INV-VIRT-HGT-EVENT-DRIVEN: rebuild_cumulative_y() callable ONLY from:
+                //   set_item_count, set_fallback_height, pending_height_updates processing.
 
                 // INV-PREFETCH-2: Instantiated children within prefetch window.
                 debug_assert!(
@@ -1028,9 +1051,10 @@ impl Widget for List {
             }
         }
 
-        if is_variable_height {
-            self.rebuild_cumulative_y();
-        }
+        // RFC-HAL-134: NO rebuild_cumulative_y() here.
+        // INV-VIRT-HGT-EVENT-DRIVEN: Cumulative table updates ONLY from:
+        //   set_item_count, set_fallback_height, pending_height_updates (Stage 0).
+        // Rebuilding here would violate event-driven measurement policy.
 
         let width = max_width.clamp(constraints.min_width, constraints.max_width);
         let height = y.clamp(constraints.min_height, constraints.max_height);

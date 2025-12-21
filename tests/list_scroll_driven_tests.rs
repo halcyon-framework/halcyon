@@ -135,14 +135,38 @@ fn test_scroll_returns_false_when_no_change() {
     assert_eq!(list.visible_range(), 1..6);
 }
 
+/// Test that scroll with zero item_height returns false (variable-height mode without fallback).
+///
+/// RFC-HAL-134: When item_height=0 (variable mode) and no fallback is set,
+/// the function is a no-op. In debug builds, a warning assert fires.
 #[test]
 fn test_scroll_with_zero_item_height_returns_false() {
+    use std::panic;
+
     let mut list = List::new(SelectionMode::Single);
     list.set_item_count(100);
-    // item_height is 0 by default
+    // item_height is 0 by default (variable-height mode)
+    // No fallback_height set - this is a misconfiguration
 
-    let changed = list.update_visible_range_from_scroll(100.0);
-    assert!(!changed);
+    // In debug builds, the debug_assert fires to warn about misconfiguration
+    #[cfg(debug_assertions)]
+    {
+        let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+            list.update_visible_range_from_scroll(100.0)
+        }));
+        // The assert fires, indicating developer should set fallback_height
+        assert!(
+            result.is_err(),
+            "debug_assert should fire for missing fallback_height"
+        );
+    }
+
+    // In release builds, function silently returns false (no-op)
+    #[cfg(not(debug_assertions))]
+    {
+        let changed = list.update_visible_range_from_scroll(100.0);
+        assert!(!changed);
+    }
 }
 
 #[test]
