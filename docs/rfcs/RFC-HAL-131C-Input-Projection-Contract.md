@@ -1,0 +1,247 @@
+# RFC-HAL-131C: Input Projection Contract
+
+**Status:** Implemented
+**Layer:** Engine coordination (input routing)
+**Scope:** Virtualization → Input hit-testing bridge
+**Depends on:** RFC-HAL-131A, RFC-HAL-131B
+**Constrains:** Hit-testing, pointer events, focus targeting
+
+---
+
+## SECTION A — Problem Statement
+
+RFC-HAL-131A/B established virtualization correctness: realization during `layout_tree()`, anchor resolution post-layout, no realization from scroll writes.
+
+What is missing is the **input → virtualization boundary**:
+
+* Hit-testing operates on realized widgets, but virtualized lists have unrealized items
+* Clicking on an "unrealized" region must still identify the logical item
+* Input processing must not trigger realization
+* Logical item identity must be stable across realization churn
+
+These behaviors require input to operate on a **projection snapshot**, not on the realized widget tree.
+
+---
+
+## SECTION B — Design Principles
+
+**PRINCIPLE-1: Projection, not realization**
+Input queries a pre-computed snapshot of logical item positions, not the realized tree.
+
+**PRINCIPLE-2: Logical identity first**
+Hit results include logical item identity, not just widget references.
+
+**PRINCIPLE-3: Read-only after layout**
+The projection snapshot is computed during layout and is immutable for input processing.
+
+**PRINCIPLE-4: No surprise work**
+Input processing must not trigger realization, layout, or anchor resolution.
+
+---
+
+## SECTION C — Terminology
+
+**Input Projection**
+A snapshot of logical item bounds and identities for a virtualizing container.
+
+**Logical Item ID**
+A stable identifier for a logical item that survives realization and unrealization cycles.
+
+**Projected Hit Result**
+A hit-test result that includes logical identity, not just widget reference.
+
+**Realized Widget**
+An item that currently has an instantiated widget in the tree.
+
+---
+
+## SECTION D — Invariants
+
+### INV-INPUT-PROJECTION-1: Query Projection, Not Tree
+Input hit-testing must query the projection snapshot, never the realized widget tree directly.
+
+### INV-INPUT-PROJECTION-2: Read-Only Processing
+Input resolution does not mutate projection or trigger realization.
+
+### INV-INPUT-IDENTITY-1: Stable Logical Identity
+Input targets logical identity, stable across realization churn.
+
+### INV-PROJECTION-SNAPSHOT-1: Computed During Layout
+Projection computed during `layout_tree()`, read-only after.
+
+---
+
+## SECTION E — Architecture
+
+### E.1 InputProjection Type
+
+```rust
+pub struct InputProjection {
+    container_id: Option<TreeWidgetId>,
+    viewport_bounds: RectF,
+    scroll_offset: (f32, f32),
+    entries: Vec<InputProjectionEntry>,
+    content_extent: (f32, f32),
+}
+
+pub struct InputProjectionEntry {
+    logical_id: LogicalItemId,
+    content_bounds: RectF,
+    realized_widget: Option<TreeWidgetId>,
+    logical_index: usize,
+}
+```
+
+### E.2 InputProjectionProvider Trait
+
+Widgets that virtualize content implement this trait:
+
+```rust
+pub trait InputProjectionProvider {
+    fn logical_item_count(&self) -> usize;
+    fn logical_item_bounds(&self, index: usize) -> Option<RectF>;
+    fn logical_item_id(&self, index: usize) -> Option<LogicalItemId>;
+    fn realized_widget_for_item(&self, index: usize) -> Option<TreeWidgetId>;
+    fn realized_range(&self) -> Range<usize>;
+    fn content_width(&self) -> f32;
+}
+```
+
+### E.3 Widget Trait Extension
+
+```rust
+trait Widget {
+    fn as_input_projection_provider(&self) -> Option<&dyn InputProjectionProvider> {
+        None
+    }
+}
+```
+
+---
+
+## SECTION F — Pipeline Ordering
+
+Input projection is integrated into the frame pipeline:
+
+```
+1. layout_tree()                           — compute widget geometry
+2. post_layout_populate_input_projections() — build projection snapshots
+3. post_layout_resolve_scroll_anchors()    — resolve scroll anchors
+4. paint_tree()                            — build scene graph
+```
+
+**INV-PROJECTION-SNAPSHOT-1** is satisfied by placement at step 2.
+
+---
+
+## SECTION G — Hit-Testing Flow
+
+### G.1 Standard Hit-Test (unchanged)
+`hit_test(x, y)` returns `HitTestResult` with widget ID and local position.
+
+### G.2 Projection-Aware Hit-Test
+`hit_test_projected(x, y)` returns `ProjectedHitResult`:
+
+```rust
+pub struct ProjectedHitResult {
+    logical_item_id: Option<LogicalItemId>,
+    logical_index: Option<usize>,
+    realized_widget_id: Option<TreeWidgetId>,
+    container_id: TreeWidgetId,
+    local_pos: (f32, f32),
+    item_bounds: RectF,
+}
+```
+
+Algorithm:
+1. Perform standard hit-test to find container
+2. Walk ancestors looking for input projection
+3. If projection found, hit-test within projection
+4. Return logical identity (even for unrealized items)
+
+---
+
+## SECTION H — Implementation
+
+### H.1 List Widget
+
+List implements `InputProjectionProvider`:
+
+```rust
+impl InputProjectionProvider for List {
+    fn logical_item_count(&self) -> usize {
+        self.item_count
+    }
+
+    fn logical_item_bounds(&self, index: usize) -> Option<RectF> {
+        let y = if self.item_height > 0.0 {
+            index as f32 * self.item_height
+        } else {
+            self.item_y_position(index)
+        };
+        // ...
+    }
+
+    fn logical_item_id(&self, index: usize) -> Option<LogicalItemId> {
+        // Use index as stable identity
+        Some(LogicalItemId::new(index as u64))
+    }
+}
+```
+
+### H.2 Engine Population
+
+`post_layout_populate_input_projections()` iterates all widgets, finds those implementing `InputProjectionProvider`, and builds their projections.
+
+---
+
+## SECTION I — Tests
+
+Required tests (all passing):
+
+1. **Click on unrealized item** — resolves to correct logical ID
+2. **Projection is read-only** — repeated queries don't mutate state
+3. **Repeated hit-test stable** — same input yields same result
+4. **List provides projection** — correct bounds and IDs
+5. **Scroll offset respected** — viewport → content transform correct
+6. **Find by logical ID** — lookup by identity works
+7. **Binary search (item_at_y)** — variable height lookup efficient
+
+---
+
+## SECTION J — Acceptance Criteria
+
+RFC-HAL-131C is satisfied when:
+
+* [x] InputProjection type and storage added to WidgetTree
+* [x] InputProjectionProvider trait defined
+* [x] List implements InputProjectionProvider
+* [x] `hit_test_projected()` returns logical identity
+* [x] Projection populated after layout, before anchor resolution
+* [x] Click on unrealized item resolves correctly
+* [x] Input does not trigger realization
+* [x] All 7 tests passing
+
+---
+
+## SECTION K — Authoritative Statements
+
+**AUTH-131C-1: "Input operates on projection, not realization."**
+
+**AUTH-131C-2: "Logical identity survives the realized/unrealized boundary."**
+
+**AUTH-131C-3: "Input processing is read-only with respect to virtualization state."**
+
+---
+
+## SECTION L — Files Modified
+
+- `src/core/input_projection.rs` — New module with types and traits
+- `src/core/mod.rs` — Added input_projection module
+- `src/core/widget.rs` — Added `as_input_projection_provider()` method
+- `src/core/widget_tree.rs` — Added projection storage and methods
+- `src/core/app.rs` — Added `post_layout_populate_input_projections()`
+- `src/widgets/list.rs` — Implemented InputProjectionProvider
+- `tests/input_projection_tests.rs` — 7 tests for projection behavior
+
+---

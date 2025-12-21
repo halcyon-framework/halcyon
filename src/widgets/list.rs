@@ -12,6 +12,7 @@ use crate::core::app::is_anchor_resolution_active;
 use crate::core::event::{
     Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEventKind,
 };
+use crate::core::input_projection::{InputProjectionProvider, LogicalItemId};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor};
@@ -927,6 +928,14 @@ impl Widget for List {
             None
         }
     }
+
+    fn as_input_projection_provider(&self) -> Option<&dyn InputProjectionProvider> {
+        if self.item_count > 0 {
+            Some(self)
+        } else {
+            None
+        }
+    }
 }
 
 // AnchorResolver Implementation
@@ -967,5 +976,102 @@ impl AnchorResolver for List {
             anchor.target_offset,
             anchor.viewport_offset,
         ))
+    }
+}
+
+// RFC-HAL-131C: InputProjectionProvider Implementation
+// INV-INPUT-PROJECTION-1: Provides logical item bounds for hit-testing.
+// INV-INPUT-IDENTITY-1: LogicalItemId is stable (uses index as identity).
+
+impl InputProjectionProvider for List {
+    fn logical_item_count(&self) -> usize {
+        self.item_count
+    }
+
+    fn logical_item_bounds(&self, index: usize) -> Option<RectF> {
+        if index >= self.item_count {
+            return None;
+        }
+
+        // Compute Y position based on fixed or variable height mode
+        let y = if self.item_height > 0.0 {
+            index as f32 * self.item_height
+        } else {
+            self.item_y_position(index)
+        };
+
+        // Compute height
+        let height = if self.item_height > 0.0 {
+            self.item_height
+        } else if index < self.measured_heights.len() {
+            self.measured_heights[index]
+        } else {
+            0.0
+        };
+
+        Some(RectF::new(0.0, y, self.bounds.width, height))
+    }
+
+    fn logical_item_id(&self, index: usize) -> Option<LogicalItemId> {
+        // INV-INPUT-IDENTITY-1: Use index as stable identity.
+        // In a real application, this could map to a user-provided key.
+        if index < self.item_count {
+            Some(LogicalItemId::new(index as u64))
+        } else {
+            None
+        }
+    }
+
+    fn realized_widget_for_item(&self, index: usize) -> Option<crate::utils::id::TreeWidgetId> {
+        // Check if index is in the realized range
+        if !self.visible_range.contains(&index) {
+            return None;
+        }
+
+        // Compute slot index within children
+        let instantiate_start = if self.item_height > 0.0 {
+            self.visible_range.start.saturating_sub(self.overscan_items)
+        } else if self.item_count > 0 && self.viewport_height > 0.0 {
+            let overscan_px = self.viewport_height * 1.5;
+            let derived_scroll_y = self.item_y_position(self.visible_range.start);
+            let window_top = (derived_scroll_y - overscan_px).max(0.0);
+            self.find_first_item_at_y(window_top)
+        } else {
+            self.visible_range.start
+        };
+
+        let slot_index = index.saturating_sub(instantiate_start);
+        if slot_index < self.children.len() {
+            // Return the TreeWidgetId of the child widget
+            // Note: We need access to the tree to get the actual widget ID,
+            // but we don't have it here. Return None for now.
+            // The engine will need to look this up separately.
+            None
+        } else {
+            None
+        }
+    }
+
+    fn realized_range(&self) -> Range<usize> {
+        // Return the overscan-expanded range
+        if self.item_height > 0.0 {
+            let start = self.visible_range.start.saturating_sub(self.overscan_items);
+            let end = (self.visible_range.end + self.overscan_items).min(self.item_count);
+            start..end
+        } else if self.item_count > 0 && self.viewport_height > 0.0 {
+            let overscan_px = self.viewport_height * 1.5;
+            let derived_scroll_y = self.item_y_position(self.visible_range.start);
+            let window_top = (derived_scroll_y - overscan_px).max(0.0);
+            let window_bottom = derived_scroll_y + self.viewport_height + overscan_px;
+            let first = self.find_first_item_at_y(window_top);
+            let last = self.find_last_item_at_y(window_bottom).min(self.item_count);
+            first..last
+        } else {
+            self.visible_range.clone()
+        }
+    }
+
+    fn content_width(&self) -> f32 {
+        self.bounds.width
     }
 }

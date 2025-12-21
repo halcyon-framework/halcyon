@@ -2,6 +2,7 @@ use crate::core::event::HitTestResult;
 use crate::core::hit_test::{
     HIT_TEST_ACCEL_THRESHOLD, HIT_TEST_CELL_HEIGHT, HIT_TEST_CELL_WIDTH, HitTestGrid,
 };
+use crate::core::input_projection::{InputProjection, ProjectedHitResult};
 use crate::core::layout::{Constraints, FlexParams, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetContentKey, WidgetDowncast};
@@ -195,6 +196,10 @@ pub struct WidgetTree {
     /// Populated during node insertion by concrete type check (downcast to ScrollArea).
     /// Used by post_layout_resolve_scroll_anchors() to iterate only ScrollArea nodes.
     scroll_anchor_nodes: Vec<NodeId>,
+    /// RFC-HAL-131C: Input projection snapshots for virtualizing containers.
+    /// INV-PROJECTION-SNAPSHOT-1: Computed during layout_tree(), read-only after.
+    /// Maps container NodeId -> InputProjection for all registered virtualizing containers.
+    input_projections: HashMap<NodeId, InputProjection>,
 }
 
 impl WidgetTree {
@@ -212,6 +217,7 @@ impl WidgetTree {
             root_creation_count: 0,
             pending_widget_removals: Vec::new(),
             scroll_anchor_nodes: Vec::new(),
+            input_projections: HashMap::new(),
         }
     }
 
@@ -1238,6 +1244,86 @@ impl WidgetTree {
         // Get the target widget's rect
         let node = self.node(node_id)?;
         Some(RectF::new(abs_x, abs_y, node.rect.width, node.rect.height))
+    }
+
+    // ========================================================================
+    // RFC-HAL-131C: Input Projection for Virtualization
+    // ========================================================================
+
+    /// RFC-HAL-131C: Clear all input projections (called at start of frame).
+    ///
+    /// INV-INPUT-PROJECTION-2: Projections are rebuilt each frame during layout.
+    pub fn clear_input_projections(&mut self) {
+        self.input_projections.clear();
+    }
+
+    /// RFC-HAL-131C: Register or update an input projection for a container.
+    ///
+    /// INV-PROJECTION-SNAPSHOT-1: Called during layout_tree() only.
+    pub fn set_input_projection(&mut self, container_id: NodeId, projection: InputProjection) {
+        self.input_projections.insert(container_id, projection);
+    }
+
+    /// RFC-HAL-131C: Get input projection for a container (immutable).
+    ///
+    /// INV-INPUT-PROJECTION-1: Input queries projection snapshot, never realized tree.
+    pub fn get_input_projection(&self, container_id: NodeId) -> Option<&InputProjection> {
+        self.input_projections.get(&container_id)
+    }
+
+    /// RFC-HAL-131C: Hit-test with projection awareness.
+    ///
+    /// For virtualizing containers, this returns a ProjectedHitResult that includes
+    /// the logical item identity (stable across realization cycles).
+    ///
+    /// INV-INPUT-PROJECTION-1: Queries projection snapshot, never realized tree.
+    /// INV-INPUT-PROJECTION-2: Does not mutate projection or trigger realization.
+    /// INV-INPUT-IDENTITY-1: Returns logical identity, stable across realization churn.
+    ///
+    /// Returns None if no hit, or a ProjectedHitResult with logical identity.
+    pub fn hit_test_projected(&self, x: f32, y: f32) -> Option<ProjectedHitResult> {
+        // First, do a normal hit-test to find the container
+        let hit = self.hit_test(x, y)?;
+
+        // Find the node for this widget
+        let node_id = self.find_node_by_widget_id(hit.widget_id)?;
+
+        // Check if this node has an input projection, or any ancestor does
+        let mut current_id = Some(node_id);
+        while let Some(check_id) = current_id {
+            if let Some(projection) = self.input_projections.get(&check_id) {
+                // Found a projection - hit-test within it
+                let node = self.node(check_id)?;
+                let viewport_bounds = node.absolute_paint_rect;
+
+                // Convert absolute coords to viewport-local
+                let local_x = x - viewport_bounds.x;
+                let local_y = y - viewport_bounds.y;
+
+                if let Some(entry) = projection.hit_test(local_x, local_y) {
+                    // Compute local pos within the item
+                    let content_x = local_x + projection.scroll_offset.0;
+                    let content_y = local_y + projection.scroll_offset.1;
+                    let item_local_x = content_x - entry.content_bounds.x;
+                    let item_local_y = content_y - entry.content_bounds.y;
+
+                    return Some(ProjectedHitResult {
+                        logical_item_id: Some(entry.logical_id),
+                        logical_index: Some(entry.logical_index),
+                        realized_widget_id: entry.realized_widget,
+                        container_id: projection.container_id.unwrap_or(hit.widget_id),
+                        local_pos: (item_local_x, item_local_y),
+                        item_bounds: entry.content_bounds,
+                    });
+                }
+            }
+
+            // Move up to parent
+            current_id = self.node(check_id).and_then(|n| n.parent);
+        }
+
+        // No projection found - return None (use standard hit_test instead)
+        None
     }
 
     // ========================================================================

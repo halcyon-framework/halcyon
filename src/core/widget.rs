@@ -553,6 +553,14 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         None
     }
 
+    /// RFC-HAL-131C: Return reference to InputProjectionProvider if this widget virtualizes content.
+    /// Used by the engine to build input projection during layout.
+    fn as_input_projection_provider(
+        &self,
+    ) -> Option<&dyn crate::core::input_projection::InputProjectionProvider> {
+        None
+    }
+
     /// Return text info if this widget displays text
     /// Returns (text, font_size, color) for widgets like Label
     /// Used by Button to paint text with proper centering

@@ -308,12 +308,96 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
     ANCHOR_RESOLUTION_ACTIVE.with(|f| f.set(false));
 }
 
+/// RFC-HAL-131C: Populates input projection snapshots for virtualizing containers.
+///
+/// INV-PROJECTION-SNAPSHOT-1: Called after layout_tree(), projections are read-only after.
+/// INV-INPUT-PROJECTION-1: Input queries projection snapshot, never realized tree.
+/// INV-INPUT-PROJECTION-2: Projection population does not trigger realization.
+///
+/// This iterates through the widget tree looking for widgets that implement
+/// InputProjectionProvider and builds their projections for hit-testing.
+pub fn post_layout_populate_input_projections(tree: &mut WidgetTree) {
+    use crate::core::input_projection::{InputProjection, InputProjectionEntry};
+
+    // Clear existing projections
+    tree.clear_input_projections();
+
+    // Collect all nodes first (avoid borrow conflicts)
+    let mut all_nodes = Vec::new();
+    tree.for_each_node_in_stable_order(|node_id| {
+        all_nodes.push(node_id);
+    });
+
+    // Find widgets that provide input projections
+    for node_id in all_nodes {
+        let Some(node) = tree.node(node_id) else {
+            continue;
+        };
+
+        let Some(provider) = node.widget.as_input_projection_provider() else {
+            continue;
+        };
+
+        // Build the projection from the provider
+        let item_count = provider.logical_item_count();
+        if item_count == 0 {
+            continue;
+        }
+
+        let mut projection = InputProjection::new();
+        projection.set_container(node.id, node.absolute_paint_rect);
+        projection.set_content_extent(provider.content_width(), {
+            // Get total content height from last item bounds
+            if let Some(last_bounds) = provider.logical_item_bounds(item_count - 1) {
+                last_bounds.y + last_bounds.height
+            } else {
+                0.0
+            }
+        });
+
+        // Get scroll offset from parent ScrollArea if applicable
+        if let Some(parent_id) = node.parent {
+            if let Some(parent_node) = tree.node(parent_id) {
+                if let Some(scroll) = parent_node.widget.as_any().downcast_ref::<ScrollArea>() {
+                    let offset = scroll.logical_offset();
+                    projection.set_scroll_offset(offset.x, offset.y);
+                }
+            }
+        }
+
+        // Add entries for all logical items
+        let realized_range = provider.realized_range();
+        for i in 0..item_count {
+            if let (Some(bounds), Some(id)) =
+                (provider.logical_item_bounds(i), provider.logical_item_id(i))
+            {
+                // Check if this item is realized
+                let realized_widget = if realized_range.contains(&i) {
+                    provider.realized_widget_for_item(i)
+                } else {
+                    None
+                };
+
+                projection.add_entry(InputProjectionEntry {
+                    logical_id: id,
+                    content_bounds: bounds,
+                    realized_widget,
+                    logical_index: i,
+                });
+            }
+        }
+
+        tree.set_input_projection(node_id, projection);
+    }
+}
+
 /// RFC-HAL-044: Builds a scene graph without rendering.
 ///
 /// This is a pure CPU operation that:
 /// 1. Performs layout pass (computes widget sizes and positions)
-/// 2. Post-layout anchor resolution (RFC-HAL-131A Stage 14)
-/// 3. Performs paint pass (builds scene graph from widget tree)
+/// 2. Post-layout input projection population (RFC-HAL-131C)
+/// 3. Post-layout anchor resolution (RFC-HAL-131A Stage 14)
+/// 4. Performs paint pass (builds scene graph from widget tree)
 ///
 /// Returns the completed SceneGraph ready for rendering on another thread.
 ///
@@ -329,17 +413,22 @@ pub fn build_scene(
     frame_time_ms: u64,
 ) -> SceneGraph {
     // =========================================================================
-    // RFC-HAL-131A ENGINE LAW: Frame Pipeline Ordering
+    // RFC-HAL-131A/C ENGINE LAW: Frame Pipeline Ordering
     // =========================================================================
     // The following sequence is a STABLE INVARIANT. Reordering is forbidden.
     //
-    //   1. layout_tree()                        — compute widget geometry
-    //   2. post_layout_resolve_scroll_anchors() — resolve scroll anchors
-    //   3. paint_tree()                         — build scene graph
+    //   1. layout_tree()                           — compute widget geometry
+    //   2. post_layout_populate_input_projections()— build input projection snapshots
+    //   3. post_layout_resolve_scroll_anchors()    — resolve scroll anchors
+    //   4. paint_tree()                            — build scene graph
     //
     // Anchor resolution MUST occur between layout and paint:
     // - Anchors depend on layout results (content extent, item positions)
     // - Paint depends on resolved scroll offset (no anchor access in paint)
+    //
+    // Input projection MUST occur after layout but before paint:
+    // - INV-PROJECTION-SNAPSHOT-1: Computed during layout phase, read-only after
+    // - INV-INPUT-PROJECTION-1: Input queries projection snapshot, not realized tree
     //
     // INV-ANCHOR-RESOLVE-1: Anchor resolved before layout callback fires
     // INV-ANCHOR-RESOLVE-2: Paint consumes resolved logical_offset only
@@ -348,10 +437,13 @@ pub fn build_scene(
     // 1. Layout
     layout_tree(widget_tree, root, constraints, theme, text_engine);
 
-    // 2. Post-layout anchor resolution (RFC-HAL-131A Stage 14)
+    // 2. Post-layout input projection population (RFC-HAL-131C)
+    post_layout_populate_input_projections(widget_tree);
+
+    // 3. Post-layout anchor resolution (RFC-HAL-131A Stage 14)
     post_layout_resolve_scroll_anchors(widget_tree);
 
-    // 3. Build scene
+    // 4. Build scene
     let scene = paint_tree(widget_tree, root, theme, text_engine, frame_time_ms);
 
     // RFC-HAL-086 Stage 8: Extract overlay hit regions from scene for hit-testing
