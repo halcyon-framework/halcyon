@@ -32,7 +32,9 @@
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
-use crate::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor, ScrollState};
+use crate::core::scroll_state::{
+    AnchorId, AnchorResolver, ScrollAnchor, ScrollGroupId, ScrollState,
+};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
@@ -57,6 +59,10 @@ pub struct ScrollArea {
     scrollbar_v: ScrollbarV,
     /// RFC-HAL-086 Stage 8: Horizontal scrollbar state
     scrollbar_h: ScrollbarH,
+    /// RFC-HAL-133: Optional scroll group for linked scrolling
+    scroll_group: Option<ScrollGroupId>,
+    /// RFC-HAL-133: Frame token for loop prevention in linked scrolling
+    link_frame_token: u64,
 }
 
 impl ScrollArea {
@@ -71,6 +77,8 @@ impl ScrollArea {
             configured_viewport: None,
             scrollbar_v: ScrollbarV::new(),
             scrollbar_h: ScrollbarH::new(),
+            scroll_group: None,
+            link_frame_token: 0,
         }
     }
 
@@ -96,6 +104,71 @@ impl ScrollArea {
     pub fn enable_horizontal_scrollbar(mut self, enable: bool) -> Self {
         self.enable_scrollbar_h = enable;
         self
+    }
+
+    // =========================================================================
+    // RFC-HAL-133: Linked Scrolling API
+    // =========================================================================
+
+    /// Set the scroll group for linked scrolling.
+    ///
+    /// RFC-HAL-133: Multiple ScrollArea instances with the same ScrollGroupId
+    /// will have their scroll offsets synchronized.
+    ///
+    /// INV-LINK-MODE-OFFSET-1: Each member's offset is clamped to its own bounds.
+    /// INV-LINK-MODE-ANCHOR-1: Anchors remain per-ScrollArea (not shared).
+    pub fn with_scroll_group(mut self, group: ScrollGroupId) -> Self {
+        self.scroll_group = Some(group);
+        self
+    }
+
+    /// Set the scroll group (mutable setter).
+    ///
+    /// RFC-HAL-133: For dynamic group assignment.
+    pub fn set_scroll_group(&mut self, group: Option<ScrollGroupId>) {
+        self.scroll_group = group;
+    }
+
+    /// Get the scroll group.
+    ///
+    /// RFC-HAL-133: Returns None if not part of any group.
+    pub fn scroll_group(&self) -> Option<ScrollGroupId> {
+        self.scroll_group
+    }
+
+    /// Receive linked scroll offset from group coordinator.
+    ///
+    /// RFC-HAL-133: Called by scroll link coordinator during propagation.
+    /// Does NOT trigger re-propagation (loop prevention via frame token).
+    ///
+    /// INV-LINK-LOOP-1: Uses frame token to prevent cycles.
+    /// INV-LINK-MODE-OFFSET-1: Offset clamped to this surface's bounds.
+    /// INV-LINK-MODE-ANCHOR-1: Anchor remains unchanged.
+    ///
+    /// Returns true if offset changed.
+    pub fn receive_linked_offset(&mut self, offset: Point, frame_token: u64) -> bool {
+        // INV-LINK-LOOP-1: Skip if already processed this frame
+        if self.link_frame_token == frame_token {
+            return false;
+        }
+        self.link_frame_token = frame_token;
+        self.state.receive_linked_offset(offset)
+    }
+
+    /// Mark this ScrollArea as the leader for the current frame.
+    ///
+    /// RFC-HAL-133: Called when this ScrollArea initiates a scroll.
+    /// The frame token prevents this ScrollArea from receiving its own
+    /// propagated offset in the same frame.
+    pub fn mark_as_link_leader(&mut self, frame_token: u64) {
+        self.link_frame_token = frame_token;
+    }
+
+    /// Get the current link frame token.
+    ///
+    /// RFC-HAL-133: Used by coordinator to identify leaders.
+    pub fn link_frame_token(&self) -> u64 {
+        self.link_frame_token
     }
 
     /// Set the content size (total scrollable area).

@@ -62,6 +62,26 @@
 
 use crate::core::math::{Point, Size};
 
+// ============================================================================
+// RFC-HAL-133: Linked Scrolling Support
+// ============================================================================
+
+/// Scroll group identifier for linked/synchronized scrolling.
+///
+/// RFC-HAL-133: Multiple ScrollArea instances may share a ScrollGroupId
+/// to synchronize their scroll offsets.
+///
+/// INV-LINK-MODE-OFFSET-1: Follower offset is clamped to its own scroll bounds.
+/// INV-LINK-MODE-OFFSET-2: Offset sync does not assume identical content extents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ScrollGroupId(pub u64);
+
+impl ScrollGroupId {
+    pub const fn new(id: u64) -> Self {
+        Self(id)
+    }
+}
+
 /// Stable identity for anchor targets.
 ///
 /// RFC-HAL-131A B.2: Opaque identifier for anchored scroll targets.
@@ -809,6 +829,73 @@ impl ScrollState {
         self.logical_offset.y += dy;
         let max = self.max_scroll();
         self.logical_offset.y = self.logical_offset.y.clamp(0.0, max.y);
+    }
+
+    // =========================================================================
+    // RFC-HAL-133: Linked Scrolling Offset Receiver
+    // =========================================================================
+    //
+    // Receives offset from linked scrolling without clearing anchor.
+    // Used by ScrollLinkCoordinator to propagate offsets between group members.
+    //
+    // INV-LINK-MODE-OFFSET-1: Offset clamped to this surface's scroll bounds.
+    // INV-LINK-MODE-ANCHOR-1: Anchors remain per-surface (not copied).
+    // =========================================================================
+
+    /// Receive linked scroll offset (does not clear anchor).
+    ///
+    /// RFC-HAL-133: Used for linked scrolling propagation.
+    /// Unlike set_offset(), this does NOT clear the anchor.
+    ///
+    /// INV-LINK-MODE-OFFSET-1: Offset clamped to this surface's bounds.
+    /// INV-LINK-MODE-ANCHOR-1: Anchor remains unchanged.
+    ///
+    /// Returns true if offset changed.
+    #[inline]
+    pub fn receive_linked_offset(&mut self, offset: Point) -> bool {
+        let max = self.max_scroll();
+        let new_x = offset.x.clamp(0.0, max.x);
+        let new_y = offset.y.clamp(0.0, max.y);
+
+        let changed = (self.logical_offset.x - new_x).abs() > 0.001
+            || (self.logical_offset.y - new_y).abs() > 0.001;
+
+        if changed {
+            self.logical_offset.x = new_x;
+            self.logical_offset.y = new_y;
+        }
+
+        changed
+    }
+
+    /// Receive linked scroll offset for Y axis only.
+    ///
+    /// RFC-HAL-133: Used for vertical linked scrolling.
+    /// Returns true if offset changed.
+    #[inline]
+    pub fn receive_linked_offset_y(&mut self, y: f32) -> bool {
+        let max = self.max_scroll();
+        let new_y = y.clamp(0.0, max.y);
+        let changed = (self.logical_offset.y - new_y).abs() > 0.001;
+        if changed {
+            self.logical_offset.y = new_y;
+        }
+        changed
+    }
+
+    /// Receive linked scroll offset for X axis only.
+    ///
+    /// RFC-HAL-133: Used for horizontal linked scrolling.
+    /// Returns true if offset changed.
+    #[inline]
+    pub fn receive_linked_offset_x(&mut self, x: f32) -> bool {
+        let max = self.max_scroll();
+        let new_x = x.clamp(0.0, max.x);
+        let changed = (self.logical_offset.x - new_x).abs() > 0.001;
+        if changed {
+            self.logical_offset.x = new_x;
+        }
+        changed
     }
 
     /// Set anchor (anchor mode).

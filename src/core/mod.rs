@@ -14,6 +14,7 @@ pub mod paragraph;
 pub mod scene;
 pub mod scheduler;
 pub mod scroll_container;
+pub mod scroll_link;
 pub mod scroll_state;
 pub mod text_edit_delegate;
 pub mod text_edit_policy;
