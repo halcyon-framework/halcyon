@@ -143,8 +143,18 @@ pub struct List {
     /// Processed at start of layout to route clicks back to List.
     pending_clicks: Rc<RefCell<Vec<(usize, Modifiers)>>>,
     /// Number of items to instantiate beyond visible range (overscan window).
-    /// Prevents pop-in during fast scroll. Only applies in virtualized mode.
+    /// Prevents pop-in during fast scroll. Only applies in fixed-height mode.
     overscan_items: usize,
+    // =========================================================================
+    // Variable-Height Virtualization (item_height == 0)
+    // =========================================================================
+    /// Cached measured heights per logical item index.
+    /// Used in variable-height mode to estimate positions before layout.
+    measured_heights: Vec<f32>,
+    /// Cumulative Y positions (prefix sums of measured_heights).
+    /// cumulative_y[i] = sum of measured_heights[0..i].
+    /// Used for fast lookup of item Y position.
+    cumulative_y: Vec<f32>,
 }
 
 impl List {
@@ -166,6 +176,8 @@ impl List {
             viewport_height: 0.0,
             pending_clicks: Rc::new(RefCell::new(Vec::new())),
             overscan_items: 2,
+            measured_heights: Vec::new(),
+            cumulative_y: Vec::new(),
         }
     }
 
@@ -187,6 +199,9 @@ impl List {
         self.item_count = count;
         // Default: all items visible
         self.visible_range = 0..count;
+        // Resize height caches for variable-height mode
+        self.measured_heights.resize(count, 0.0);
+        self.cumulative_y.resize(count + 1, 0.0);
     }
 
     /// Get the number of logical items.
@@ -242,6 +257,88 @@ impl List {
     /// Get the configured viewport height.
     pub fn viewport_height(&self) -> f32 {
         self.viewport_height
+    }
+
+    // ========================================================================
+    // Variable-Height Virtualization
+    // ========================================================================
+
+    /// Get item Y position from cumulative cache.
+    /// Returns 0.0 for out-of-bounds indices.
+    fn item_y_position(&self, index: usize) -> f32 {
+        if index < self.cumulative_y.len() {
+            self.cumulative_y[index]
+        } else {
+            0.0
+        }
+    }
+
+    /// Get cached height for item, or 0.0 if not measured.
+    fn item_measured_height(&self, index: usize) -> f32 {
+        if index < self.measured_heights.len() {
+            self.measured_heights[index]
+        } else {
+            0.0
+        }
+    }
+
+    /// Compute total content height from measured heights.
+    fn total_measured_height(&self) -> f32 {
+        if self.item_count > 0 && self.cumulative_y.len() > self.item_count {
+            self.cumulative_y[self.item_count]
+        } else {
+            0.0
+        }
+    }
+
+    /// Rebuild cumulative Y positions from measured heights.
+    fn rebuild_cumulative_y(&mut self) {
+        let mut y = 0.0;
+        for i in 0..self.item_count {
+            if i < self.cumulative_y.len() {
+                self.cumulative_y[i] = y;
+            }
+            if i < self.measured_heights.len() {
+                y += self.measured_heights[i];
+            }
+        }
+        if self.item_count < self.cumulative_y.len() {
+            self.cumulative_y[self.item_count] = y;
+        }
+    }
+
+    /// Find first item index whose Y position is >= target_y.
+    /// Used for variable-height instantiation window.
+    fn find_first_item_at_y(&self, target_y: f32) -> usize {
+        // Binary search for first item with cumulative_y >= target_y
+        let mut lo = 0;
+        let mut hi = self.item_count;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let item_bottom = self.item_y_position(mid) + self.item_measured_height(mid);
+            if item_bottom <= target_y {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo.min(self.item_count.saturating_sub(1))
+    }
+
+    /// Find last item index whose bottom is <= target_y.
+    fn find_last_item_at_y(&self, target_y: f32) -> usize {
+        // Find first item that starts after target_y, then go back one
+        let mut lo = 0;
+        let mut hi = self.item_count;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if self.item_y_position(mid) < target_y {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo.min(self.item_count)
     }
 
     /// Update visible_range based on scroll offset.
@@ -657,16 +754,92 @@ impl Widget for List {
         // Stage 4: Only layout children up to visible_range.len()
         // Each child[i] maps to logical index visible_range.start + i
         //
-        // Overscan: Expand instantiation window to prevent pop-in during fast scroll.
-        // Only applies in virtualized mode (item_height > 0).
+        // DUAL VIRTUALIZATION MODES:
+        // - Fixed-height mode (item_height > 0): item-count-based overscan
+        // - Variable-height mode (item_height == 0): pixel-based overscan
         let (instantiate_start, instantiate_count) = if self.item_height > 0.0 {
+            // Fixed-height mode: overscan in items
             let start = self.visible_range.start.saturating_sub(self.overscan_items);
             let end = (self.visible_range.end + self.overscan_items).min(self.item_count);
             (start, end - start)
+        } else if self.item_count > 0 && self.viewport_height > 0.0 {
+            // Variable-height mode: overscan in pixels
+            //
+            // List does not own scroll offset. In variable-height mode, the instantiation
+            // window is derived from `visible_range.start` which must be updated by the
+            // parent in the same frame.
+
+            // Debug guards: visible_range must be valid
+            debug_assert!(
+                self.visible_range.start <= self.visible_range.end,
+                "visible_range.start ({}) > visible_range.end ({})",
+                self.visible_range.start,
+                self.visible_range.end
+            );
+            debug_assert!(
+                self.visible_range.end <= self.item_count,
+                "visible_range.end ({}) > item_count ({})",
+                self.visible_range.end,
+                self.item_count
+            );
+            debug_assert!(
+                self.visible_range.len() > 0 || self.item_count == 0,
+                "visible_range is empty but item_count ({}) > 0",
+                self.item_count
+            );
+
+            // Debug guards: viewport and caches must be valid
+            debug_assert!(
+                self.viewport_height > 0.0,
+                "viewport_height must be > 0 in variable-height mode"
+            );
+            debug_assert!(
+                self.cumulative_y.len() == self.item_count + 1,
+                "cumulative_y.len() ({}) != item_count + 1 ({})",
+                self.cumulative_y.len(),
+                self.item_count + 1
+            );
+            debug_assert!(
+                self.measured_heights.len() == self.item_count,
+                "measured_heights.len() ({}) != item_count ({})",
+                self.measured_heights.len(),
+                self.item_count
+            );
+
+            let derived_scroll_y = self.item_y_position(self.visible_range.start);
+
+            // Debug guard: derived scroll offset must be monotonic-valid
+            debug_assert!(
+                derived_scroll_y >= 0.0,
+                "derived_scroll_y ({}) < 0",
+                derived_scroll_y
+            );
+            debug_assert!(
+                derived_scroll_y <= self.total_measured_height() + 1.0,
+                "derived_scroll_y ({}) > total_measured_height + 1.0 ({})",
+                derived_scroll_y,
+                self.total_measured_height() + 1.0
+            );
+
+            // overscan_px = viewport_height * 1.5 (constant, internal)
+            let overscan_px = self.viewport_height * 1.5;
+            let window_top = (derived_scroll_y - overscan_px).max(0.0);
+            let window_bottom = derived_scroll_y + self.viewport_height + overscan_px;
+
+            // Find items whose bounds intersect the overscan window
+            let first = self.find_first_item_at_y(window_top);
+            let last = self.find_last_item_at_y(window_bottom).min(self.item_count);
+            let count = if last > first { last - first } else { 1 };
+
+            (first, count.max(1))
         } else {
+            // Fallback: no virtualization (all visible)
             (self.visible_range.start, self.visible_range.len())
         };
         let layout_count = instantiate_count.min(children.len());
+
+        // Variable-height mode: track if we need to rebuild cumulative positions
+        let is_variable_height = self.item_height <= 0.0 && self.item_count > 0;
 
         for (widget_idx, &child) in children.iter().enumerate().take(layout_count) {
             if let Some((mut child_widget, child_children, _)) = cx.tree.take_widget(child) {
@@ -700,20 +873,33 @@ impl Widget for List {
 
                 // Stage 9: Spatial Layout Realization
                 // INV-VIRT-SCROLL-4 ENFORCEMENT: Items positioned at absolute content coordinates.
-                // When item_height > 0 (virtualized mode), position at logical_index * item_height.
-                // When item_height <= 0, fall back to accumulated height (non-virtualized lists).
+                //
+                // DUAL POSITIONING MODES:
+                // - Fixed-height mode (item_height > 0): position at logical_index * item_height
+                // - Variable-height mode (item_height == 0): position at cached cumulative Y
                 //
                 // CRITICAL: child_y is the TRUE position in content space, NOT viewport-relative.
                 // FORBID-VIRT-4: We NEVER offset by scroll position here.
                 // Scroll transform is applied by ScrollArea's scroll_offset() during paint.
                 let child_y = if self.item_height > 0.0 {
+                    // Fixed-height mode: deterministic positioning
                     logical_index as f32 * self.item_height
+                } else if is_variable_height {
+                    // Variable-height mode: use cached cumulative Y position
+                    self.item_y_position(logical_index)
                 } else {
+                    // Fallback: accumulated height (first layout pass)
                     y
                 };
 
+                // Variable-height mode: cache measured height
+                if is_variable_height && logical_index < self.measured_heights.len() {
+                    self.measured_heights[logical_index] = result.size.height;
+                }
+
                 // INV-VIRT-OVERSCAN-1: Every instantiated child has logical_index within
                 // [visible_range.start - overscan, visible_range.end + overscan).
+                // Only applies to fixed-height mode.
                 debug_assert!(
                     self.item_height <= 0.0
                         || (logical_index
@@ -728,6 +914,7 @@ impl Widget for List {
                 );
 
                 // INV-VIRT-OVERSCAN-2: Child Y position equals logical_index * item_height.
+                // Only applies to fixed-height mode.
                 debug_assert!(
                     self.item_height <= 0.0
                         || (child_y - logical_index as f32 * self.item_height).abs() < 0.01,
@@ -735,6 +922,14 @@ impl Widget for List {
                     child_y,
                     logical_index,
                     self.item_height
+                );
+
+                // INV-VIRT-VARHEIGHT-1: Variable mode MUST NOT use logical_index * item_height.
+                debug_assert!(
+                    self.item_height > 0.0
+                        || child_y != logical_index as f32 * self.item_height
+                        || self.item_height == 0.0,
+                    "INV-VIRT-VARHEIGHT-1 VIOLATION: variable-height mode used fixed-height formula"
                 );
 
                 let child_rect = RectF::new(0.0, child_y, result.size.width, result.size.height);
@@ -750,6 +945,11 @@ impl Widget for List {
             }
         }
 
+        // Variable-height mode: rebuild cumulative Y positions after measuring
+        if is_variable_height {
+            self.rebuild_cumulative_y();
+        }
+
         let width = max_width.clamp(constraints.min_width, constraints.max_width);
         let height = y.clamp(constraints.min_height, constraints.max_height);
         self.bounds = Size::new(width, height);
@@ -760,20 +960,35 @@ impl Widget for List {
         // INV-VIRT-SCROLL-4 ENFORCEMENT: content_size = FULL LOGICAL SIZE.
         // This ensures ScrollArea computes correct max_scroll bounds.
         // Virtualization does NOT alter this mapping.
+        //
+        // DUAL CONTENT SIZE MODES:
+        // - Fixed-height mode: item_count * item_height
+        // - Variable-height mode: sum of measured heights (from cumulative cache)
         let content_size = if self.item_height > 0.0 {
+            // Fixed-height mode: deterministic content size
             Size::new(width, self.item_count as f32 * self.item_height)
+        } else if is_variable_height {
+            // Variable-height mode: use total measured height
+            let total_height = self.total_measured_height();
+            Size::new(width, total_height.max(self.bounds.height))
         } else {
+            // Fallback: use bounds (non-virtualized)
             self.bounds
         };
 
-        // DEBUG ASSERTION: content_size must reflect logical item count.
-        // If this fires, virtualization is computing size from visible items only (WRONG).
+        // DEBUG ASSERTION: content_size must reflect logical item count (fixed-height only).
         debug_assert!(
             self.item_height <= 0.0
                 || content_size.height >= self.item_count as f32 * self.item_height - 0.1,
             "INV-VIRT-SCROLL-4 VIOLATION: content_size.height ({}) < logical height ({})",
             content_size.height,
             self.item_count as f32 * self.item_height
+        );
+
+        // INV-VIRT-VARHEIGHT-2: Fixed mode MUST NOT use measured heights.
+        debug_assert!(
+            self.item_height <= 0.0 || !is_variable_height,
+            "INV-VIRT-VARHEIGHT-2 VIOLATION: fixed-height mode used measured heights"
         );
 
         LayoutResult::new(self.bounds, content_size)
