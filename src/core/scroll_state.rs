@@ -498,6 +498,59 @@ impl ScrollState {
         }
     }
 
+    // =========================================================================
+    // ANCHOR INVALIDATION CONTRACT (Model 4: Explicit Invalidation)
+    // =========================================================================
+    //
+    // After trim operations, anchors may silently point to removed content.
+    // This contract provides an explicit, mechanical anchor invalidation rule.
+    //
+    // INV-ANCHOR-INV-1: Explicit Invalidation Only
+    //   - Anchor is removed ONLY via this API
+    //   - No trim/extend/prepend code may touch anchors directly
+    //   - All other content mutation APIs preserve anchor
+    //
+    // INV-ANCHOR-INV-2: Predicate-Based
+    //   - Caller provides a predicate closure
+    //   - Predicate returns true  → anchor cleared
+    //   - Predicate returns false → anchor preserved
+    //
+    // INV-ANCHOR-INV-3: No Side Effects
+    //   - No offset mutation
+    //   - No resolver calls
+    //   - No layout/visible-range recompute
+    //   - Pure anchor state mutation only
+    //
+    // INV-ANCHOR-INV-4: Idempotent
+    //   - Calling on None anchor is a no-op
+    //   - Calling twice is safe
+    // =========================================================================
+
+    /// Invalidate anchor if predicate returns true.
+    ///
+    /// INV-ANCHOR-INV-1: This is the ONLY API that removes anchors due to content mutation.
+    /// INV-ANCHOR-INV-2: Predicate-based - true clears, false preserves.
+    /// INV-ANCHOR-INV-3: No side effects - offset unchanged, no resolver calls.
+    /// INV-ANCHOR-INV-4: Idempotent - safe on None, safe to call multiple times.
+    ///
+    /// Use case: After trim_content_top, invalidate if anchor target was removed.
+    /// Example: `state.invalidate_anchor_if(|a| a.target_id.0 < trimmed_item_count)`
+    #[inline]
+    pub fn invalidate_anchor_if<F>(&mut self, predicate: F)
+    where
+        F: FnOnce(&ScrollAnchor) -> bool,
+    {
+        // INV-ANCHOR-INV-4: No anchor = no-op
+        if let Some(anchor) = &self.anchor {
+            // INV-ANCHOR-INV-2: Predicate decides
+            if predicate(anchor) {
+                // INV-ANCHOR-INV-3: Only anchor is mutated, nothing else
+                self.anchor = None;
+            }
+        }
+        // INV-ANCHOR-INV-3: No offset mutation, no resolver calls
+    }
+
     /// Set viewport extent (visible region size).
     ///
     /// INV-STATE-4: Determined by ScrollContainer's layout constraints.
@@ -1305,5 +1358,163 @@ mod tests {
         state.trim_content_bottom(0.0);
         assert_eq!(state.logical_offset.y, offset_before);
         assert_eq!(state.content_extent.height, content_before);
+    }
+
+    // =========================================================================
+    // Anchor Invalidation Contract Tests (INV-ANCHOR-INV-*)
+    // =========================================================================
+
+    #[test]
+    fn test_invalidate_anchor_predicate_matches() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 1000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+        assert!(state.anchor.is_some());
+
+        // INV-ANCHOR-INV-2: Predicate returns true → anchor cleared
+        state.invalidate_anchor_if(|a| a.target_id.0 == 42);
+        assert!(state.anchor.is_none());
+    }
+
+    #[test]
+    fn test_invalidate_anchor_predicate_fails() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 1000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        // INV-ANCHOR-INV-2: Predicate returns false → anchor preserved
+        state.invalidate_anchor_if(|a| a.target_id.0 == 999);
+        assert!(state.anchor.is_some());
+        assert_eq!(state.anchor.unwrap().target_id, AnchorId::new(42));
+    }
+
+    #[test]
+    fn test_invalidate_anchor_offset_unchanged() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 1000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+        state.set_offset_y(300.0);
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        let offset_before = state.logical_offset;
+
+        // INV-ANCHOR-INV-3: No offset mutation
+        state.invalidate_anchor_if(|_| true);
+
+        assert_eq!(state.logical_offset, offset_before);
+        assert!(state.anchor.is_none());
+    }
+
+    #[test]
+    fn test_invalidate_anchor_no_anchor_is_noop() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 1000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+        state.set_offset_y(300.0);
+
+        assert!(state.anchor.is_none());
+
+        let offset_before = state.logical_offset;
+        let content_before = state.content_extent;
+
+        // INV-ANCHOR-INV-4: No anchor = no-op (predicate should not even be called)
+        let mut predicate_called = false;
+        state.invalidate_anchor_if(|_| {
+            predicate_called = true;
+            true
+        });
+
+        assert!(
+            !predicate_called,
+            "Predicate should not be called when no anchor"
+        );
+        assert!(state.anchor.is_none());
+        assert_eq!(state.logical_offset, offset_before);
+        assert_eq!(state.content_extent, content_before);
+    }
+
+    #[test]
+    fn test_invalidate_anchor_idempotent() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 1000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        // First call clears
+        state.invalidate_anchor_if(|_| true);
+        assert!(state.anchor.is_none());
+
+        // INV-ANCHOR-INV-4: Second call is safe (no-op since anchor already gone)
+        state.invalidate_anchor_if(|_| true);
+        assert!(state.anchor.is_none());
+    }
+
+    #[test]
+    fn test_invalidate_anchor_typical_trim_scenario() {
+        let mut state = ScrollState::new();
+        let item_height = 40.0;
+        let initial_items = 100;
+        state.set_content_extent(Size::new(400.0, initial_items as f32 * item_height));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+        state.set_offset_y(2000.0); // Viewing items 50-55
+
+        // Anchor on item 30
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(30),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 0.0),
+        );
+        state.set_anchor(anchor);
+
+        // Trim top 20 items (items 0-19 removed)
+        let trimmed_items = 20u64;
+        state.trim_content_top(trimmed_items as f32 * item_height);
+
+        // Anchor at item 30 is still valid (30 >= 20), but now its ID should be
+        // remapped conceptually. For this test we check that it survives trim.
+        assert!(state.anchor.is_some());
+
+        // Now invalidate if anchor was in trimmed range
+        state.invalidate_anchor_if(|a| a.target_id.0 < trimmed_items);
+        // Item 30 >= 20, so anchor should be preserved
+        assert!(state.anchor.is_some());
+
+        // Trim more (items 20-39 now removed, total 40 items gone)
+        let more_trimmed = 20u64;
+        state.trim_content_top(more_trimmed as f32 * item_height);
+        let total_trimmed = trimmed_items + more_trimmed;
+
+        // Now anchor at item 30 is in trimmed range (30 < 40)
+        state.invalidate_anchor_if(|a| a.target_id.0 < total_trimmed);
+        assert!(
+            state.anchor.is_none(),
+            "Anchor should be cleared when target is trimmed"
+        );
     }
 }
