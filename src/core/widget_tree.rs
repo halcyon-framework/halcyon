@@ -415,6 +415,47 @@ impl WidgetTree {
         self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut())
     }
 
+    /// Get immutable access to one node and mutable access to a different node.
+    ///
+    /// RFC-HAL-131A: Safe split-borrow helper for post-layout anchor resolution.
+    /// Returns None if read == write (same node cannot be borrowed both ways).
+    /// Uses split_at_mut to guarantee disjoint borrows.
+    ///
+    /// Invariants:
+    /// - Tree topology is not mutated during call
+    /// - read and write are distinct NodeIds
+    pub fn node_and_node_mut(
+        &mut self,
+        read: NodeId,
+        write: NodeId,
+    ) -> Option<(&WidgetNode, &mut WidgetNode)> {
+        if read == write {
+            return None;
+        }
+
+        let read_idx = read.0;
+        let write_idx = write.0;
+
+        // Ensure both indices are in bounds
+        let len = self.nodes.len();
+        if read_idx >= len || write_idx >= len {
+            return None;
+        }
+
+        // Use split_at_mut to get disjoint borrows
+        if read_idx < write_idx {
+            let (left, right) = self.nodes.split_at_mut(write_idx);
+            let read_node = left.get(read_idx)?.as_ref()?;
+            let write_node = right.first_mut()?.as_mut()?;
+            Some((read_node, write_node))
+        } else {
+            let (left, right) = self.nodes.split_at_mut(read_idx);
+            let write_node = left.get_mut(write_idx)?.as_mut()?;
+            let read_node = right.first()?.as_ref()?;
+            Some((read_node, write_node))
+        }
+    }
+
     /// Find node by TreeWidgetId
     pub fn find_by_id(&self, widget_id: TreeWidgetId) -> Option<NodeId> {
         self.id_to_node.get(&widget_id).copied()

@@ -232,57 +232,35 @@ pub struct EngineFrameContext {
 /// - Matches concrete ScrollArea type via downcast
 /// - Calls ScrollArea::post_layout_resolve_anchors directly
 pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
-    use crate::core::scroll_state::AnchorResolver;
+    // Phase 1: Collect work items (read-only)
+    // Build vector of (scroll_node_id, content_node_id)
+    let mut work = Vec::new();
 
-    // Clone typed index to allow mutable access during iteration
-    let nodes: Vec<NodeId> = tree.scroll_anchor_nodes().to_vec();
-
-    for node_id in nodes {
-        // Phase 1: Get content_id from ScrollArea (immutable borrow, then release)
-        let content_id = {
-            let Some(node) = tree.node(node_id) else {
-                continue;
-            };
-            let Some(scroll_area) = node.widget.as_any().downcast_ref::<ScrollArea>() else {
-                continue;
-            };
-            scroll_area.content
-        };
-
-        // Phase 2: Check if content has resolver and get pointer
-        // Store as raw pointer to avoid holding a borrow
-        let has_resolver = tree
-            .node(content_id)
-            .is_some_and(|n| n.widget.as_anchor_resolver().is_some());
-        if !has_resolver {
-            continue;
+    for node_id in tree.scroll_anchor_nodes() {
+        if let Some(node) = tree.node(*node_id) {
+            if let Some(scroll) = node.widget.as_any().downcast_ref::<ScrollArea>() {
+                work.push((*node_id, scroll.content));
+            }
         }
+    }
 
-        // Use tree pointer to avoid borrow conflict
-        // SAFETY: We're accessing two different nodes (content_id vs node_id).
-        // ScrollArea's content is never itself, so these are always distinct.
-        // We only mutate node_id's widget; content_id's widget is read-only.
-        let tree_ptr = tree as *mut WidgetTree;
-
-        // Phase 3: Get resolver from content (via raw pointer to tree)
-        let resolver: &dyn AnchorResolver = unsafe {
-            let tree_ref = &*tree_ptr;
-            tree_ref
-                .node(content_id)
-                .and_then(|n| n.widget.as_anchor_resolver())
-                .unwrap() // Safe: we checked has_resolver above
+    // Phase 2: Execute resolutions using split-borrow helper
+    // node_and_node_mut guarantees disjoint borrows via split_at_mut
+    for (scroll_id, content_id) in work {
+        let Some((content_node, scroll_node)) = tree.node_and_node_mut(content_id, scroll_id)
+        else {
+            continue;
         };
 
-        // Phase 4: Get mutable access to ScrollArea and resolve anchors
-        let scroll_area: &mut ScrollArea = unsafe {
-            let tree_mut = &mut *tree_ptr;
-            tree_mut
-                .node_mut(node_id)
-                .and_then(|n| n.widget.as_any_mut().downcast_mut::<ScrollArea>())
-                .unwrap() // Safe: we verified this is ScrollArea in Phase 1
+        let Some(resolver) = content_node.widget.as_anchor_resolver() else {
+            continue;
         };
 
-        scroll_area.post_layout_resolve_anchors(resolver);
+        let Some(scroll) = scroll_node.widget.as_any_mut().downcast_mut::<ScrollArea>() else {
+            continue;
+        };
+
+        scroll.post_layout_resolve_anchors(resolver);
     }
 }
 
