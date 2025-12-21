@@ -172,6 +172,29 @@ INV-PROJECTION-SNAPSHOT-1
     data but MUST NOT mutate, recompute, or extend it.
 
 ────────────────────────────────────────────────────────────────────────────────
+
+D.2 Scroll-Driven Visible Range Invariants
+
+INV-VIRT-SCROLL-1
+    visible_range must change ONLY as a function of scroll offset, never layout
+    side effects.
+    Layout passes, widget binding, slot reuse, and realization MUST NOT mutate
+    visible_range. Only scroll offset changes (from user input or programmatic
+    scroll) may cause visible_range to change.
+
+INV-VIRT-SCROLL-2
+    For a fixed scroll offset, visible_range must be deterministic across frames.
+    Given identical scroll_offset, viewport_size, and item metrics, visible_range
+    computation MUST produce identical results on every invocation.
+
+INV-VIRT-SCROLL-3
+    visible_range changes must be monotonic with scroll direction (no oscillation).
+    Scrolling down MUST NOT decrease visible_range.start.
+    Scrolling up MUST NOT increase visible_range.start.
+    No backward jumps or oscillation permitted during continuous scroll in one
+    direction.
+
+────────────────────────────────────────────────────────────────────────────────
 SECTION E: Slot Pool Contract
 ────────────────────────────────────────────────────────────────────────────────
 

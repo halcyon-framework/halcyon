@@ -573,3 +573,165 @@ fn test_viewport_smaller_than_one_item() {
     // ceil(30/50) + 1 = 1 + 1 = 2
     assert_eq!(list.visible_range(), 0..2);
 }
+
+// ============================================================================
+// RFC-HAL-131B: Scroll-Driven Determinism Tests (INV-VIRT-SCROLL-1/2/3)
+// ============================================================================
+
+/// Test that visible_range and realized_range are stable across consecutive layouts
+/// with a fixed scroll offset.
+///
+/// INV-VIRT-SCROLL-2: For a fixed scroll offset, visible_range must be deterministic
+/// across frames.
+///
+/// Scenario: Fixed scroll offset, two consecutive layout passes.
+/// Assertions:
+/// - visible_range identical across frames
+/// - realized_range identical across frames
+#[test]
+fn test_scroll_driven_fixed_offset_determinism() {
+    use halcyon::core::input_projection::InputProjectionProvider;
+
+    let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
+
+    // Create list with fixed configuration
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(400.0); // 10 items visible
+
+    // Set scroll offset ONCE - fixed for both frames
+    let fixed_scroll_offset = 200.0; // Scroll down 5 items
+    list.update_visible_range_from_scroll(fixed_scroll_offset);
+
+    let list_node = tree.create_root(Box::new(list), None, 0);
+
+    // Create widgets for realized range
+    let mut item_nodes = Vec::new();
+    for _ in 0..16 {
+        let item = ListItem::new(0);
+        let item_node = tree.add_child(list_node, Box::new(item), None, 0);
+        item_nodes.push(item_node);
+    }
+
+    let mut text_engine = halcyon::platform::font_manager_text_engine::FontManagerTextEngine::new();
+    let theme = halcyon::core::theme::Theme::dark();
+
+    // First layout pass
+    {
+        let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+        let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
+        let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        list_widget.layout(&mut cx, constraints, &list_children);
+        tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 400.0));
+    }
+
+    // Capture state after first layout
+    let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+    let (visible_range_frame1, realized_range_frame1) =
+        if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+            (list.visible_range(), list.realized_range())
+        } else {
+            panic!("Expected List widget");
+        };
+    tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 400.0));
+
+    // Second layout pass - NO changes to scroll offset
+    {
+        let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+        let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
+        let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        list_widget.layout(&mut cx, constraints, &list_children);
+        tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 400.0));
+    }
+
+    // Capture state after second layout
+    let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+    let (visible_range_frame2, realized_range_frame2) =
+        if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+            (list.visible_range(), list.realized_range())
+        } else {
+            panic!("Expected List widget");
+        };
+    tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 400.0));
+
+    // Assertion 1: visible_range identical across frames (INV-VIRT-SCROLL-2)
+    assert_eq!(
+        visible_range_frame1, visible_range_frame2,
+        "INV-VIRT-SCROLL-2: visible_range must be deterministic for fixed scroll offset"
+    );
+
+    // Assertion 2: realized_range identical across frames
+    assert_eq!(
+        realized_range_frame1, realized_range_frame2,
+        "INV-VIRT-SCROLL-2: realized_range must be deterministic for fixed scroll offset"
+    );
+}
+
+/// Test that visible_range.start is monotonically non-decreasing during incremental
+/// scroll down.
+///
+/// INV-VIRT-SCROLL-3: visible_range changes must be monotonic with scroll direction.
+///
+/// Scenario: Incremental scroll down by small delta twice.
+/// Assertions:
+/// - visible_range.start is non-decreasing
+/// - No backward jump in visible_range
+#[test]
+fn test_scroll_driven_monotonic_downward() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(400.0); // 10 items visible
+
+    // Initial state
+    list.update_visible_range_from_scroll(0.0);
+    let visible_start_0 = list.visible_range().start;
+
+    // First scroll down by small delta (20px = half an item)
+    list.update_visible_range_from_scroll(20.0);
+    let visible_start_1 = list.visible_range().start;
+
+    // Second scroll down by another small delta (total 60px)
+    list.update_visible_range_from_scroll(60.0);
+    let visible_start_2 = list.visible_range().start;
+
+    // Third scroll down past item boundary (total 120px = 3 items)
+    list.update_visible_range_from_scroll(120.0);
+    let visible_start_3 = list.visible_range().start;
+
+    // Assertion: visible_range.start is non-decreasing (INV-VIRT-SCROLL-3)
+    assert!(
+        visible_start_1 >= visible_start_0,
+        "INV-VIRT-SCROLL-3: visible_range.start must not decrease during scroll down (0→20px): {} < {}",
+        visible_start_1,
+        visible_start_0
+    );
+    assert!(
+        visible_start_2 >= visible_start_1,
+        "INV-VIRT-SCROLL-3: visible_range.start must not decrease during scroll down (20→60px): {} < {}",
+        visible_start_2,
+        visible_start_1
+    );
+    assert!(
+        visible_start_3 >= visible_start_2,
+        "INV-VIRT-SCROLL-3: visible_range.start must not decrease during scroll down (60→120px): {} < {}",
+        visible_start_3,
+        visible_start_2
+    );
+
+    // Verify no backward jumps: capture all starts during continuous scroll down
+    let mut previous_start = 0usize;
+    for scroll_y in (0..1000).step_by(10) {
+        list.update_visible_range_from_scroll(scroll_y as f32);
+        let current_start = list.visible_range().start;
+        assert!(
+            current_start >= previous_start,
+            "INV-VIRT-SCROLL-3: backward jump detected at scroll_y={}: {} < {}",
+            scroll_y,
+            current_start,
+            previous_start
+        );
+        previous_start = current_start;
+    }
+}
