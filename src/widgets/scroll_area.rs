@@ -252,12 +252,51 @@ impl ScrollArea {
     ///
     /// Returns true if jump occurred, false if no anchor or resolution failed.
     /// See ScrollState::resolve_and_jump_anchor for invariants.
+    ///
+    /// RFC-HAL-131A Stage 8: Advanced/internal API. Prefer `jump_to_anchor_and_keep`
+    /// or `jump_to_anchor_and_clear` for explicit ownership intent.
+    #[doc(hidden)]
     pub fn resolve_and_jump_anchor(
         &mut self,
         resolver: &dyn AnchorResolver,
         clear_after: bool,
     ) -> bool {
         self.state.resolve_and_jump_anchor(resolver, clear_after)
+    }
+
+    // =========================================================================
+    // RFC-HAL-131A Stage 8: Anchor Ownership & Call-Site Enforcement
+    // =========================================================================
+    //
+    // Intent-named wrappers that make anchor lifecycle ownership explicit.
+    //
+    // INV-ANCHOR-OWN-1: Call sites must choose ownership explicitly.
+    //   - No boolean flags exposed to UI / widget code paths.
+    //   - Use `jump_to_anchor_and_keep` to preserve anchor after jump.
+    //   - Use `jump_to_anchor_and_clear` to clear anchor after jump.
+    // =========================================================================
+
+    /// Jump to anchor position and preserve the anchor.
+    ///
+    /// RFC-HAL-131A Stage 8: Intent-named wrapper for anchor resolution with
+    /// explicit ownership. Anchor remains set after jump for subsequent
+    /// resolution cycles.
+    ///
+    /// Returns true if jump occurred, false if no anchor or resolution failed.
+    /// INV-ANCHOR-OWN-1: Explicit ownership - caller chose "keep".
+    pub fn jump_to_anchor_and_keep(&mut self, resolver: &dyn AnchorResolver) -> bool {
+        self.resolve_and_jump_anchor(resolver, false)
+    }
+
+    /// Jump to anchor position and clear the anchor.
+    ///
+    /// RFC-HAL-131A Stage 8: Intent-named wrapper for anchor resolution with
+    /// explicit ownership. Anchor is cleared after jump (single-shot usage).
+    ///
+    /// Returns true if jump occurred, false if no anchor or resolution failed.
+    /// INV-ANCHOR-OWN-1: Explicit ownership - caller chose "clear".
+    pub fn jump_to_anchor_and_clear(&mut self, resolver: &dyn AnchorResolver) -> bool {
+        self.resolve_and_jump_anchor(resolver, true)
     }
 
     /// Get the current logical scroll offset.
