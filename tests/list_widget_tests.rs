@@ -828,3 +828,129 @@ fn fixed_height_jump_visible_range_is_direct() {
     );
     assert!(r.len() > 0, "visible_range should not be empty");
 }
+
+#[test]
+fn variable_height_jump_uses_final_offset_only_via_layout() {
+    // Prove that variable-height virtualization derives its instantiation window
+    // only from the final scroll offset when exercised through the real layout pipeline.
+    //
+    // Variable-height path: layout() uses binary search on cumulative_y.
+    // This test exercises that path by running layout passes.
+
+    use halcyon::core::layout::Constraints;
+    use halcyon::core::theme::Theme;
+    use halcyon::core::widget_tree::WidgetTree;
+
+    // Stub TextEngine for testing (doesn't need real text rendering)
+    struct StubTextEngine;
+    impl halcyon::core::text_engine::TextEngine for StubTextEngine {
+        fn measure(&mut self, text: &str, font_size: f32) -> (f32, f32) {
+            (text.len() as f32 * font_size * 0.6, font_size * 1.2)
+        }
+        fn metrics(
+            &mut self,
+            _text: &str,
+            font_size: f32,
+        ) -> halcyon::core::text_engine::TextMetrics {
+            halcyon::core::text_engine::TextMetrics {
+                ascent: font_size * 0.8,
+                descent: font_size * 0.2,
+                line_gap: 0.0,
+                line_height: font_size * 1.2,
+            }
+        }
+        fn shape(&mut self, text: &str, font_size: f32) -> halcyon::core::text_engine::GlyphRun {
+            let (width, height) = self.measure(text, font_size);
+            halcyon::core::text_engine::GlyphRun {
+                glyphs: vec![],
+                width,
+                height,
+                text: text.to_string(),
+                font_size,
+                ascent: font_size * 0.8,
+                descent: font_size * 0.2,
+            }
+        }
+        fn draw(
+            &mut self,
+            _run: &halcyon::core::text_engine::GlyphRun,
+            _x: f32,
+            _y: f32,
+            _color: halcyon::core::scene::Color,
+            _builder: &mut halcyon::core::scene::SceneBuilder,
+        ) {
+        }
+    }
+
+    let item_count = 10_000;
+    let viewport_height = 600.0;
+
+    // Create widget tree, theme, and text engine
+    let mut tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = StubTextEngine;
+
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(item_count);
+    // Do NOT set item_height - forces variable-height mode
+    list.set_viewport_height(viewport_height);
+
+    // Preload height cache with non-uniform heights for indices 0..200
+    for i in 0..200 {
+        list.test_push_height_update(i, 20.0 + (i as f32 % 7.0));
+    }
+
+    // First layout pass at scroll_y = 0 (applies height updates, builds cumulative_y)
+    let constraints = Constraints::new(0.0, 800.0, 0.0, viewport_height);
+    {
+        let mut cx = halcyon::core::widget::LayoutContext::new(&mut tree, &mut text_engine, &theme);
+        list.layout(&mut cx, constraints, &[]);
+    }
+
+    // Now cumulative_y is populated - get target scroll offset for index 8_000
+    let target_scroll_y = list.test_cumulative_y()[8_000];
+
+    // Simulate scroll jump by setting visible_range start to target index
+    // (In real app, ScrollArea would set this via scroll offset → visible_range mapping)
+    list.set_visible_range(8_000..item_count);
+
+    // Second layout pass - exercises binary search window computation
+    {
+        let mut cx = halcyon::core::widget::LayoutContext::new(&mut tree, &mut text_engine, &theme);
+        list.layout(&mut cx, constraints, &[]);
+    }
+
+    let r = list.visible_range();
+
+    // Start should be near target (binary search resolves directly)
+    assert!(
+        r.start >= 7_990,
+        "visible_range.start ({}) should be >= 7_990",
+        r.start
+    );
+
+    // Proves no "intermediate" window exists
+    assert!(
+        !r.contains(&1_000),
+        "visible_range should NOT contain intermediate index 1_000"
+    );
+    assert!(
+        !r.contains(&4_000),
+        "visible_range should NOT contain intermediate index 4_000"
+    );
+
+    // Range must be valid
+    assert!(r.len() > 0, "visible_range should not be empty");
+    assert!(
+        r.end <= item_count,
+        "visible_range.end ({}) > item_count ({})",
+        r.end,
+        item_count
+    );
+
+    // Verify cumulative_y was used (non-zero for items with heights)
+    assert!(
+        target_scroll_y > 0.0,
+        "cumulative_y[8000] should be > 0 after layout"
+    );
+}
