@@ -1,6 +1,8 @@
 // RFC-HAL-114 List Selection Model — Stage 1 Tests
+// RFC-HAL-131D: Updated to use LogicalItemId-based state.
 // Exhaustive tests for all invariants.
 
+use halcyon::core::input_projection::LogicalItemId;
 use halcyon::widgets::list_state::{ListAction, ListState, SelectionMode, reduce_list};
 use std::collections::HashSet;
 
@@ -10,6 +12,21 @@ use std::collections::HashSet;
 
 fn set_of(indices: &[usize]) -> HashSet<usize> {
     indices.iter().copied().collect()
+}
+
+/// RFC-HAL-131D: Convert LogicalItemId set to index set for comparison.
+fn selected_indices(state: &ListState) -> HashSet<usize> {
+    state.selected_indices()
+}
+
+/// RFC-HAL-131D: Get focused index from state.
+fn focused_index(state: &ListState) -> Option<usize> {
+    state.focused_index()
+}
+
+/// RFC-HAL-131D: Get anchor index from state.
+fn anchor_index(state: &ListState) -> Option<usize> {
+    state.anchor_id.map(|id| id.0 as usize)
 }
 
 // ============================================================================
@@ -24,13 +41,13 @@ fn test_selection_mode_none_ignores_all_selection() {
     // Click should not select
     let result = reduce_list(&mut state, ListAction::Click { index: 2 }, item_count);
     assert!(
-        state.selected_indices.is_empty(),
+        selected_indices(&state).is_empty(),
         "None mode: click should not select"
     );
     assert!(!result.selection_changed);
 
     // Focus should move
-    assert_eq!(state.focused_index, Some(2));
+    assert_eq!(focused_index(&state), Some(2));
 }
 
 #[test]
@@ -39,12 +56,12 @@ fn test_selection_mode_none_allows_focus() {
     let item_count = 5;
 
     reduce_list(&mut state, ListAction::FocusDown, item_count);
-    assert_eq!(state.focused_index, Some(0));
-    assert!(state.selected_indices.is_empty());
+    assert_eq!(focused_index(&state), Some(0));
+    assert!(selected_indices(&state).is_empty());
 
     reduce_list(&mut state, ListAction::FocusDown, item_count);
-    assert_eq!(state.focused_index, Some(1));
-    assert!(state.selected_indices.is_empty());
+    assert_eq!(focused_index(&state), Some(1));
+    assert!(selected_indices(&state).is_empty());
 }
 
 #[test]
@@ -53,12 +70,12 @@ fn test_selection_mode_single_selects_one() {
     let item_count = 5;
 
     let result = reduce_list(&mut state, ListAction::Click { index: 2 }, item_count);
-    assert_eq!(state.selected_indices, set_of(&[2]));
+    assert_eq!(selected_indices(&state), set_of(&[2]));
     assert!(result.selection_changed);
 
     // Clicking another clears previous
     let result = reduce_list(&mut state, ListAction::Click { index: 4 }, item_count);
-    assert_eq!(state.selected_indices, set_of(&[4]));
+    assert_eq!(selected_indices(&state), set_of(&[4]));
     assert!(result.selection_changed);
 }
 
@@ -68,11 +85,11 @@ fn test_selection_mode_multi_allows_multiple() {
     let item_count = 5;
 
     reduce_list(&mut state, ListAction::Click { index: 2 }, item_count);
-    assert_eq!(state.selected_indices, set_of(&[2]));
+    assert_eq!(selected_indices(&state), set_of(&[2]));
 
     // Ctrl+Click adds to selection
     reduce_list(&mut state, ListAction::CtrlClick { index: 4 }, item_count);
-    assert_eq!(state.selected_indices, set_of(&[2, 4]));
+    assert_eq!(selected_indices(&state), set_of(&[2, 4]));
 }
 
 // ============================================================================
@@ -85,7 +102,7 @@ fn test_anchor_set_on_click() {
     let item_count = 5;
 
     reduce_list(&mut state, ListAction::Click { index: 2 }, item_count);
-    assert_eq!(state.anchor_index, Some(2));
+    assert_eq!(anchor_index(&state), Some(2));
 }
 
 #[test]
@@ -94,13 +111,13 @@ fn test_anchor_persists_for_range_selection() {
     let item_count = 5;
 
     reduce_list(&mut state, ListAction::Click { index: 1 }, item_count);
-    assert_eq!(state.anchor_index, Some(1));
+    assert_eq!(anchor_index(&state), Some(1));
 
     // Shift+Click extends from anchor
     reduce_list(&mut state, ListAction::ShiftClick { index: 4 }, item_count);
-    assert_eq!(state.selected_indices, set_of(&[1, 2, 3, 4]));
+    assert_eq!(selected_indices(&state), set_of(&[1, 2, 3, 4]));
     // Anchor should remain at original position
-    assert_eq!(state.anchor_index, Some(1));
+    assert_eq!(anchor_index(&state), Some(1));
 }
 
 #[test]
@@ -109,17 +126,17 @@ fn test_anchor_reused_for_multiple_range_extensions() {
     let item_count = 10;
 
     reduce_list(&mut state, ListAction::Click { index: 5 }, item_count);
-    assert_eq!(state.anchor_index, Some(5));
+    assert_eq!(anchor_index(&state), Some(5));
 
     // Extend to 8
     reduce_list(&mut state, ListAction::ShiftClick { index: 8 }, item_count);
-    assert_eq!(state.selected_indices, set_of(&[5, 6, 7, 8]));
-    assert_eq!(state.anchor_index, Some(5));
+    assert_eq!(selected_indices(&state), set_of(&[5, 6, 7, 8]));
+    assert_eq!(anchor_index(&state), Some(5));
 
     // Extend to 2 (should select 2-5, anchor unchanged)
     reduce_list(&mut state, ListAction::ShiftClick { index: 2 }, item_count);
-    assert_eq!(state.selected_indices, set_of(&[2, 3, 4, 5]));
-    assert_eq!(state.anchor_index, Some(5));
+    assert_eq!(selected_indices(&state), set_of(&[2, 3, 4, 5]));
+    assert_eq!(anchor_index(&state), Some(5));
 }
 
 // ============================================================================
@@ -131,13 +148,13 @@ fn test_range_selection_up() {
     let mut state = ListState::new(SelectionMode::Multi);
     let item_count = 5;
 
-    state.focused_index = Some(3);
-    state.anchor_index = Some(3);
-    state.selected_indices.insert(3);
+    state.focused_id = Some(LogicalItemId::new(3));
+    state.anchor_id = Some(LogicalItemId::new(3));
+    state.selected_ids.insert(LogicalItemId::new(3));
 
     reduce_list(&mut state, ListAction::ExtendUp, item_count);
-    assert_eq!(state.focused_index, Some(2));
-    assert_eq!(state.selected_indices, set_of(&[2, 3]));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(2));
+    assert_eq!(selected_indices(&state), set_of(&[2, 3]));
 }
 
 #[test]
@@ -145,13 +162,13 @@ fn test_range_selection_down() {
     let mut state = ListState::new(SelectionMode::Multi);
     let item_count = 5;
 
-    state.focused_index = Some(1);
-    state.anchor_index = Some(1);
-    state.selected_indices.insert(1);
+    state.focused_id = Some(LogicalItemId::new(1));
+    state.anchor_id = Some(LogicalItemId::new(1));
+    state.selected_ids.insert(LogicalItemId::new(1));
 
     reduce_list(&mut state, ListAction::ExtendDown, item_count);
-    assert_eq!(state.focused_index, Some(2));
-    assert_eq!(state.selected_indices, set_of(&[1, 2]));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(2));
+    assert_eq!(selected_indices(&state), set_of(&[1, 2]));
 }
 
 #[test]
@@ -161,8 +178,8 @@ fn test_range_selection_home() {
 
     reduce_list(&mut state, ListAction::Click { index: 3 }, item_count);
     reduce_list(&mut state, ListAction::ExtendHome, item_count);
-    assert_eq!(state.focused_index, Some(0));
-    assert_eq!(state.selected_indices, set_of(&[0, 1, 2, 3]));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(0));
+    assert_eq!(selected_indices(&state), set_of(&[0, 1, 2, 3]));
 }
 
 #[test]
@@ -172,8 +189,8 @@ fn test_range_selection_end() {
 
     reduce_list(&mut state, ListAction::Click { index: 1 }, item_count);
     reduce_list(&mut state, ListAction::ExtendEnd, item_count);
-    assert_eq!(state.focused_index, Some(4));
-    assert_eq!(state.selected_indices, set_of(&[1, 2, 3, 4]));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(4));
+    assert_eq!(selected_indices(&state), set_of(&[1, 2, 3, 4]));
 }
 
 #[test]
@@ -185,7 +202,7 @@ fn test_range_selection_single_mode_falls_back_to_single() {
     reduce_list(&mut state, ListAction::ShiftClick { index: 4 }, item_count);
 
     // Single mode: Shift has no effect, just selects index
-    assert_eq!(state.selected_indices, set_of(&[4]));
+    assert_eq!(selected_indices(&state), set_of(&[4]));
 }
 
 // ============================================================================
@@ -199,55 +216,55 @@ fn test_focus_movement_clears_and_selects() {
 
     // Start with no focus
     reduce_list(&mut state, ListAction::FocusDown, item_count);
-    assert_eq!(state.focused_index, Some(0));
-    assert_eq!(state.selected_indices, set_of(&[0]));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(0));
+    assert_eq!(selected_indices(&state), set_of(&[0]));
 
     // Move down
     reduce_list(&mut state, ListAction::FocusDown, item_count);
-    assert_eq!(state.focused_index, Some(1));
-    assert_eq!(state.selected_indices, set_of(&[1]));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(1));
+    assert_eq!(selected_indices(&state), set_of(&[1]));
 }
 
 #[test]
 fn test_focus_up_from_top_stays_at_top() {
     let mut state = ListState::new(SelectionMode::Single);
     let item_count = 5;
-    state.focused_index = Some(0);
+    state.focused_id = Some(LogicalItemId::new(0));
 
     reduce_list(&mut state, ListAction::FocusUp, item_count);
-    assert_eq!(state.focused_index, Some(0));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(0));
 }
 
 #[test]
 fn test_focus_down_from_bottom_stays_at_bottom() {
     let mut state = ListState::new(SelectionMode::Single);
     let item_count = 5;
-    state.focused_index = Some(4);
+    state.focused_id = Some(LogicalItemId::new(4));
 
     reduce_list(&mut state, ListAction::FocusDown, item_count);
-    assert_eq!(state.focused_index, Some(4));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(4));
 }
 
 #[test]
 fn test_focus_home() {
     let mut state = ListState::new(SelectionMode::Single);
     let item_count = 5;
-    state.focused_index = Some(3);
+    state.focused_id = Some(LogicalItemId::new(3));
 
     reduce_list(&mut state, ListAction::FocusHome, item_count);
-    assert_eq!(state.focused_index, Some(0));
-    assert_eq!(state.selected_indices, set_of(&[0]));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(0));
+    assert_eq!(selected_indices(&state), set_of(&[0]));
 }
 
 #[test]
 fn test_focus_end() {
     let mut state = ListState::new(SelectionMode::Single);
     let item_count = 5;
-    state.focused_index = Some(1);
+    state.focused_id = Some(LogicalItemId::new(1));
 
     reduce_list(&mut state, ListAction::FocusEnd, item_count);
-    assert_eq!(state.focused_index, Some(4));
-    assert_eq!(state.selected_indices, set_of(&[4]));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(4));
+    assert_eq!(selected_indices(&state), set_of(&[4]));
 }
 
 #[test]
@@ -256,7 +273,7 @@ fn test_focus_up_no_initial_focus_goes_to_last() {
     let item_count = 5;
 
     reduce_list(&mut state, ListAction::FocusUp, item_count);
-    assert_eq!(state.focused_index, Some(4));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(4));
 }
 
 #[test]
@@ -265,7 +282,7 @@ fn test_focus_down_no_initial_focus_goes_to_first() {
     let item_count = 5;
 
     reduce_list(&mut state, ListAction::FocusDown, item_count);
-    assert_eq!(state.focused_index, Some(0));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(0));
 }
 
 // ============================================================================
@@ -279,13 +296,13 @@ fn test_focus_and_selection_are_independent() {
 
     // Click to select and focus item 2
     reduce_list(&mut state, ListAction::Click { index: 2 }, item_count);
-    assert_eq!(state.focused_index, Some(2));
-    assert_eq!(state.selected_indices, set_of(&[2]));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(2));
+    assert_eq!(selected_indices(&state), set_of(&[2]));
 
     // Ctrl+Click item 4: adds to selection, moves focus
     reduce_list(&mut state, ListAction::CtrlClick { index: 4 }, item_count);
-    assert_eq!(state.focused_index, Some(4));
-    assert_eq!(state.selected_indices, set_of(&[2, 4]));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(4));
+    assert_eq!(selected_indices(&state), set_of(&[2, 4]));
 
     // Focus and selection are now different sets
 }
@@ -301,13 +318,13 @@ fn test_activate_does_not_change_selection() {
 
     // Select item 2
     reduce_list(&mut state, ListAction::Click { index: 2 }, item_count);
-    let selection_before = state.selected_indices.clone();
+    let selection_before = selected_indices(&state).clone();
 
     // Activate
     let result = reduce_list(&mut state, ListAction::Activate, item_count);
 
     // Selection unchanged
-    assert_eq!(state.selected_indices, selection_before);
+    assert_eq!(selected_indices(&state), selection_before);
     assert!(!result.selection_changed);
     assert!(result.activated);
     assert_eq!(result.activated_index, Some(2));
@@ -323,14 +340,14 @@ fn test_activate_with_different_selection_and_focus() {
     reduce_list(&mut state, ListAction::CtrlClick { index: 3 }, item_count);
 
     // Focus moves to 3, but both remain selected
-    assert_eq!(state.focused_index, Some(3));
-    assert_eq!(state.selected_indices, set_of(&[1, 3]));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(3));
+    assert_eq!(selected_indices(&state), set_of(&[1, 3]));
 
     // Activate: focus is 3, selection is {1, 3}
     let result = reduce_list(&mut state, ListAction::Activate, item_count);
 
     // Selection unchanged, activated index is focused index
-    assert_eq!(state.selected_indices, set_of(&[1, 3]));
+    assert_eq!(selected_indices(&state), set_of(&[1, 3]));
     assert!(!result.selection_changed);
     assert!(result.activated);
     assert_eq!(result.activated_index, Some(3));
@@ -358,16 +375,16 @@ fn test_toggle_focused_multi_mode() {
 
     // Click to select item 2
     reduce_list(&mut state, ListAction::Click { index: 2 }, item_count);
-    assert_eq!(state.selected_indices, set_of(&[2]));
+    assert_eq!(selected_indices(&state), set_of(&[2]));
 
     // Toggle focused (Space): should deselect
     let result = reduce_list(&mut state, ListAction::ToggleFocused, item_count);
-    assert!(state.selected_indices.is_empty());
+    assert!(selected_indices(&state).is_empty());
     assert!(result.selection_changed);
 
     // Toggle again: should select
     let result = reduce_list(&mut state, ListAction::ToggleFocused, item_count);
-    assert_eq!(state.selected_indices, set_of(&[2]));
+    assert_eq!(selected_indices(&state), set_of(&[2]));
     assert!(result.selection_changed);
 }
 
@@ -377,15 +394,15 @@ fn test_toggle_focused_single_mode() {
     let item_count = 5;
 
     reduce_list(&mut state, ListAction::Click { index: 2 }, item_count);
-    assert_eq!(state.selected_indices, set_of(&[2]));
+    assert_eq!(selected_indices(&state), set_of(&[2]));
 
     // Toggle: deselects
     reduce_list(&mut state, ListAction::ToggleFocused, item_count);
-    assert!(state.selected_indices.is_empty());
+    assert!(selected_indices(&state).is_empty());
 
     // Toggle again: selects
     reduce_list(&mut state, ListAction::ToggleFocused, item_count);
-    assert_eq!(state.selected_indices, set_of(&[2]));
+    assert_eq!(selected_indices(&state), set_of(&[2]));
 }
 
 #[test]
@@ -393,10 +410,10 @@ fn test_toggle_focused_none_mode_does_nothing() {
     let mut state = ListState::new(SelectionMode::None);
     let item_count = 5;
 
-    state.focused_index = Some(2);
+    state.focused_id = Some(LogicalItemId::new(2));
 
     let result = reduce_list(&mut state, ListAction::ToggleFocused, item_count);
-    assert!(state.selected_indices.is_empty());
+    assert!(selected_indices(&state).is_empty());
     assert!(!result.selection_changed);
 }
 
@@ -414,15 +431,15 @@ fn test_ctrl_click_toggles_in_multi_mode() {
 
     // Ctrl+Click 2: deselects
     reduce_list(&mut state, ListAction::CtrlClick { index: 2 }, item_count);
-    assert!(state.selected_indices.is_empty());
+    assert!(selected_indices(&state).is_empty());
 
     // Ctrl+Click 2: selects again
     reduce_list(&mut state, ListAction::CtrlClick { index: 2 }, item_count);
-    assert_eq!(state.selected_indices, set_of(&[2]));
+    assert_eq!(selected_indices(&state), set_of(&[2]));
 
     // Ctrl+Click 4: adds
     reduce_list(&mut state, ListAction::CtrlClick { index: 4 }, item_count);
-    assert_eq!(state.selected_indices, set_of(&[2, 4]));
+    assert_eq!(selected_indices(&state), set_of(&[2, 4]));
 }
 
 #[test]
@@ -434,11 +451,11 @@ fn test_ctrl_click_in_single_mode_toggles() {
 
     // Ctrl+Click same item: deselects
     reduce_list(&mut state, ListAction::CtrlClick { index: 2 }, item_count);
-    assert!(state.selected_indices.is_empty());
+    assert!(selected_indices(&state).is_empty());
 
     // Ctrl+Click different item: selects it
     reduce_list(&mut state, ListAction::CtrlClick { index: 4 }, item_count);
-    assert_eq!(state.selected_indices, set_of(&[4]));
+    assert_eq!(selected_indices(&state), set_of(&[4]));
 }
 
 // ============================================================================
@@ -453,8 +470,8 @@ fn test_disabled_ignores_click() {
 
     let result = reduce_list(&mut state, ListAction::Click { index: 2 }, item_count);
 
-    assert!(state.selected_indices.is_empty());
-    assert_eq!(state.focused_index, None);
+    assert!(selected_indices(&state).is_empty());
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), None);
     assert!(!result.selection_changed);
 }
 
@@ -465,13 +482,13 @@ fn test_disabled_ignores_focus_movement() {
     let item_count = 5;
 
     reduce_list(&mut state, ListAction::FocusDown, item_count);
-    assert_eq!(state.focused_index, None);
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), None);
 }
 
 #[test]
 fn test_disabled_ignores_activate() {
     let mut state = ListState::new(SelectionMode::Single);
-    state.focused_index = Some(2);
+    state.focused_id = Some(LogicalItemId::new(2));
     state.disabled = true;
     let item_count = 5;
 
@@ -483,8 +500,8 @@ fn test_disabled_ignores_activate() {
 #[test]
 fn test_disabled_ignores_all_actions() {
     let mut state = ListState::new(SelectionMode::Multi);
-    state.focused_index = Some(2);
-    state.selected_indices.insert(2);
+    state.focused_id = Some(LogicalItemId::new(2));
+    state.selected_ids.insert(LogicalItemId::new(2));
     state.disabled = true;
     let item_count = 5;
 
@@ -500,8 +517,8 @@ fn test_disabled_ignores_all_actions() {
     reduce_list(&mut state, ListAction::ClearSelection, item_count);
 
     // State unchanged
-    assert_eq!(state.focused_index, Some(2));
-    assert_eq!(state.selected_indices, set_of(&[2]));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(2));
+    assert_eq!(selected_indices(&state), set_of(&[2]));
 }
 
 // ============================================================================
@@ -514,15 +531,15 @@ fn test_empty_space_click_clears_selection() {
     let item_count = 5;
 
     reduce_list(&mut state, ListAction::Click { index: 2 }, item_count);
-    assert_eq!(state.selected_indices, set_of(&[2]));
-    assert_eq!(state.focused_index, Some(2));
+    assert_eq!(selected_indices(&state), set_of(&[2]));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(2));
 
     // Click empty space
     let result = reduce_list(&mut state, ListAction::ClickEmptySpace, item_count);
 
     // Selection cleared, focus unchanged (INV-E2)
-    assert!(state.selected_indices.is_empty());
-    assert_eq!(state.focused_index, Some(2));
+    assert!(selected_indices(&state).is_empty());
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(2));
     assert!(result.selection_changed);
 }
 
@@ -533,10 +550,10 @@ fn test_empty_space_click_clears_in_multi_mode() {
 
     reduce_list(&mut state, ListAction::Click { index: 1 }, item_count);
     reduce_list(&mut state, ListAction::CtrlClick { index: 3 }, item_count);
-    assert_eq!(state.selected_indices, set_of(&[1, 3]));
+    assert_eq!(selected_indices(&state), set_of(&[1, 3]));
 
     reduce_list(&mut state, ListAction::ClickEmptySpace, item_count);
-    assert!(state.selected_indices.is_empty());
+    assert!(selected_indices(&state).is_empty());
 }
 
 #[test]
@@ -548,7 +565,7 @@ fn test_empty_space_click_does_not_change_focus() {
     reduce_list(&mut state, ListAction::ClickEmptySpace, item_count);
 
     // INV-E2: focus unchanged
-    assert_eq!(state.focused_index, Some(3));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(3));
 }
 
 // ============================================================================
@@ -565,10 +582,10 @@ fn test_clear_selection() {
 
     let result = reduce_list(&mut state, ListAction::ClearSelection, item_count);
 
-    assert!(state.selected_indices.is_empty());
+    assert!(selected_indices(&state).is_empty());
     assert!(result.selection_changed);
     // Anchor is also cleared
-    assert_eq!(state.anchor_index, None);
+    assert_eq!(anchor_index(&state), None);
 }
 
 #[test]
@@ -591,16 +608,16 @@ fn test_empty_list_focus_movement_noop() {
     let item_count = 0;
 
     reduce_list(&mut state, ListAction::FocusDown, item_count);
-    assert_eq!(state.focused_index, None);
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), None);
 
     reduce_list(&mut state, ListAction::FocusUp, item_count);
-    assert_eq!(state.focused_index, None);
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), None);
 
     reduce_list(&mut state, ListAction::FocusHome, item_count);
-    assert_eq!(state.focused_index, None);
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), None);
 
     reduce_list(&mut state, ListAction::FocusEnd, item_count);
-    assert_eq!(state.focused_index, None);
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), None);
 }
 
 #[test]
@@ -610,20 +627,20 @@ fn test_empty_list_click_noop() {
 
     // Clicking index 0 on empty list should be noop
     reduce_list(&mut state, ListAction::Click { index: 0 }, item_count);
-    assert!(state.selected_indices.is_empty());
-    assert_eq!(state.focused_index, None);
+    assert!(selected_indices(&state).is_empty());
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), None);
 }
 
 #[test]
 fn test_empty_list_clear_selection_works() {
     let mut state = ListState::new(SelectionMode::Single);
     // Manually set some invalid state
-    state.selected_indices.insert(5);
+    state.selected_ids.insert(LogicalItemId::new(5));
     let item_count = 0;
 
     let result = reduce_list(&mut state, ListAction::ClearSelection, item_count);
 
-    assert!(state.selected_indices.is_empty());
+    assert!(selected_indices(&state).is_empty());
     assert!(result.selection_changed);
 }
 
@@ -637,8 +654,8 @@ fn test_click_out_of_bounds_ignored() {
     let item_count = 5;
 
     reduce_list(&mut state, ListAction::Click { index: 10 }, item_count);
-    assert!(state.selected_indices.is_empty());
-    assert_eq!(state.focused_index, None);
+    assert!(selected_indices(&state).is_empty());
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), None);
 }
 
 #[test]
@@ -650,7 +667,7 @@ fn test_shift_click_out_of_bounds_ignored() {
     reduce_list(&mut state, ListAction::ShiftClick { index: 10 }, item_count);
 
     // Selection unchanged
-    assert_eq!(state.selected_indices, set_of(&[2]));
+    assert_eq!(selected_indices(&state), set_of(&[2]));
 }
 
 // ============================================================================
@@ -676,12 +693,12 @@ fn test_focus_movement_to_same_item_still_emits_if_selection_changes() {
     let mut state = ListState::new(SelectionMode::Single);
     let item_count = 5;
 
-    state.focused_index = Some(0);
+    state.focused_id = Some(LogicalItemId::new(0));
 
     // FocusUp at top stays at 0, but if selection wasn't there, it changes
     let result = reduce_list(&mut state, ListAction::FocusUp, item_count);
     assert!(result.selection_changed); // Selection went from {} to {0}
-    assert_eq!(state.selected_indices, set_of(&[0]));
+    assert_eq!(selected_indices(&state), set_of(&[0]));
 
     // FocusUp again: stays at 0, selection already {0}
     let result = reduce_list(&mut state, ListAction::FocusUp, item_count);
@@ -701,8 +718,8 @@ fn test_shift_click_without_prior_anchor_uses_clicked_index() {
     reduce_list(&mut state, ListAction::ShiftClick { index: 3 }, item_count);
 
     // Should select just index 3, anchor is 3
-    assert_eq!(state.selected_indices, set_of(&[3]));
-    assert_eq!(state.anchor_index, Some(3));
+    assert_eq!(selected_indices(&state), set_of(&[3]));
+    assert_eq!(anchor_index(&state), Some(3));
 }
 
 #[test]
@@ -714,9 +731,9 @@ fn test_extend_up_without_prior_anchor() {
     reduce_list(&mut state, ListAction::ExtendUp, item_count);
 
     // Focus goes to last (4), anchor is 4, selection is {4}
-    assert_eq!(state.focused_index, Some(4));
-    assert_eq!(state.anchor_index, Some(4));
-    assert_eq!(state.selected_indices, set_of(&[4]));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(4));
+    assert_eq!(anchor_index(&state), Some(4));
+    assert_eq!(selected_indices(&state), set_of(&[4]));
 }
 
 // ============================================================================
@@ -730,27 +747,27 @@ fn scenario_keyboard_navigation_with_range_selection() {
 
     // Click item 5
     reduce_list(&mut state, ListAction::Click { index: 5 }, item_count);
-    assert_eq!(state.focused_index, Some(5));
-    assert_eq!(state.selected_indices, set_of(&[5]));
-    assert_eq!(state.anchor_index, Some(5));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(5));
+    assert_eq!(selected_indices(&state), set_of(&[5]));
+    assert_eq!(anchor_index(&state), Some(5));
 
     // Shift+Down twice
     reduce_list(&mut state, ListAction::ExtendDown, item_count);
-    assert_eq!(state.focused_index, Some(6));
-    assert_eq!(state.selected_indices, set_of(&[5, 6]));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(6));
+    assert_eq!(selected_indices(&state), set_of(&[5, 6]));
 
     reduce_list(&mut state, ListAction::ExtendDown, item_count);
-    assert_eq!(state.focused_index, Some(7));
-    assert_eq!(state.selected_indices, set_of(&[5, 6, 7]));
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(7));
+    assert_eq!(selected_indices(&state), set_of(&[5, 6, 7]));
 
     // Anchor unchanged
-    assert_eq!(state.anchor_index, Some(5));
+    assert_eq!(anchor_index(&state), Some(5));
 
     // Plain Down: clears selection, selects new focus
     reduce_list(&mut state, ListAction::FocusDown, item_count);
-    assert_eq!(state.focused_index, Some(8));
-    assert_eq!(state.selected_indices, set_of(&[8]));
-    assert_eq!(state.anchor_index, Some(8)); // Anchor updated
+    assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(8));
+    assert_eq!(selected_indices(&state), set_of(&[8]));
+    assert_eq!(anchor_index(&state), Some(8)); // Anchor updated
 }
 
 #[test]
@@ -763,11 +780,11 @@ fn scenario_ctrl_click_build_selection_then_clear() {
     reduce_list(&mut state, ListAction::CtrlClick { index: 5 }, item_count);
     reduce_list(&mut state, ListAction::CtrlClick { index: 7 }, item_count);
 
-    assert_eq!(state.selected_indices, set_of(&[1, 3, 5, 7]));
+    assert_eq!(selected_indices(&state), set_of(&[1, 3, 5, 7]));
 
     // Click empty space clears all
     reduce_list(&mut state, ListAction::ClickEmptySpace, item_count);
-    assert!(state.selected_indices.is_empty());
+    assert!(selected_indices(&state).is_empty());
 }
 
 #[test]
@@ -780,7 +797,7 @@ fn scenario_activate_does_not_interfere_with_selection() {
     reduce_list(&mut state, ListAction::CtrlClick { index: 2 }, item_count);
     reduce_list(&mut state, ListAction::CtrlClick { index: 4 }, item_count);
 
-    let selection_before = state.selected_indices.clone();
+    let selection_before = selected_indices(&state).clone();
 
     // Activate multiple times
     for _ in 0..5 {
@@ -790,5 +807,5 @@ fn scenario_activate_does_not_interfere_with_selection() {
     }
 
     // Selection unchanged
-    assert_eq!(state.selected_indices, selection_before);
+    assert_eq!(selected_indices(&state), selection_before);
 }

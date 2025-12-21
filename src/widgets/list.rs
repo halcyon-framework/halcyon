@@ -29,9 +29,16 @@ use std::rc::Rc;
 
 use crate::widgets::list_item::ListItem;
 
-/// Internal snapshot of visual state for closure capture (Stage 3.1).
+/// Internal snapshot of visual state for closure capture (Stage 3.1, RFC-HAL-131D).
+///
+/// RFC-HAL-131D: Visual state queries use the ListState methods which handle
+/// LogicalItemId <-> index conversion internally.
+/// INV-REALIZATION-VIEW-1: Widgets reflect state; they never store it.
 struct ListVisualSnapshot {
+    /// RFC-HAL-131D: Store selected IDs as indices for rendering query.
+    /// These are derived from the authoritative LogicalItemId state.
     selected_indices: HashSet<usize>,
+    /// RFC-HAL-131D: Store focused ID as index for rendering query.
     focused_index: Option<usize>,
     list_has_focus: bool,
     disabled: bool,
@@ -48,6 +55,7 @@ impl ListVisualSnapshot {
     }
 
     /// Derive visual state for an item index.
+    /// INV-REALIZATION-VIEW-1: This is a read-only view derived from authoritative state.
     fn item_visual_state(&self, index: usize) -> ListItemVisualState {
         ListItemVisualState {
             selected: self.selected_indices.contains(&index),
@@ -107,10 +115,13 @@ impl List {
 
     /// Sync the visual snapshot with current state.
     /// Must be called after any mutation to state, focused, or disabled.
+    /// RFC-HAL-131D: Converts from LogicalItemId to index for rendering.
+    /// INV-REALIZATION-VIEW-1: Visual snapshot reflects authoritative state.
     fn sync_visual_snapshot(&self) {
         let mut snapshot = self.visual_snapshot.borrow_mut();
-        snapshot.selected_indices = self.state.selected_indices.clone();
-        snapshot.focused_index = self.state.focused_index;
+        // RFC-HAL-131D: Convert from LogicalItemId to indices for rendering
+        snapshot.selected_indices = self.state.selected_indices();
+        snapshot.focused_index = self.state.focused_index();
         snapshot.list_has_focus = self.focused;
         snapshot.disabled = self.state.disabled;
     }
@@ -298,12 +309,13 @@ impl List {
         Some(index as f32 * self.item_height)
     }
 
-    // Stage 6: Focus Auto-Reveal
+    // Stage 6: Focus Auto-Reveal (RFC-HAL-131D Update)
 
     /// Compute scroll offset to reveal focused item. Returns None if already visible.
+    /// RFC-HAL-131D: Uses LogicalItemId-based state internally.
     pub fn desired_scroll_for_focus(&self) -> Option<f32> {
         // No focused item → None
-        let raw_focus = self.state.focused_index?;
+        let raw_focus = self.state.focused_index()?;
 
         // Empty list → None
         if self.item_count == 0 {
@@ -353,23 +365,27 @@ impl List {
     }
 
     /// Check if an item at the given index is selected.
+    /// RFC-HAL-131D: Uses LogicalItemId-based state internally.
     pub fn is_selected(&self, index: usize) -> bool {
-        self.state.selected_indices.contains(&index)
+        self.state.is_selected(index)
     }
 
     /// Check if an item at the given index has focus.
+    /// RFC-HAL-131D: Uses LogicalItemId-based state internally.
     pub fn is_focused(&self, index: usize) -> bool {
-        self.state.focused_index == Some(index)
+        self.state.is_focused(index)
     }
 
     /// Get the currently focused index.
+    /// RFC-HAL-131D: Converts from LogicalItemId to index.
     pub fn focused_index(&self) -> Option<usize> {
-        self.state.focused_index
+        self.state.focused_index()
     }
 
-    /// Get the current selection.
-    pub fn selection(&self) -> &HashSet<usize> {
-        &self.state.selected_indices
+    /// Get the current selection as indices.
+    /// RFC-HAL-131D: Converts from LogicalItemId to indices.
+    pub fn selection(&self) -> HashSet<usize> {
+        self.state.selected_indices()
     }
 
     /// Get the selection mode.
@@ -377,13 +393,15 @@ impl List {
         self.state.selection_mode
     }
 
-    // Stage 3: Visual State Query
+    // Stage 3: Visual State Query (RFC-HAL-131D Update)
 
     /// Get the visual state for an item at the given index.
+    /// RFC-HAL-131D: Uses LogicalItemId-based state internally.
+    /// INV-REALIZATION-VIEW-1: Visual state is derived from authoritative state.
     pub fn item_visual_state(&self, index: usize) -> ListItemVisualState {
         ListItemVisualState {
-            selected: self.state.selected_indices.contains(&index),
-            focused: self.focused && self.state.focused_index == Some(index),
+            selected: self.state.is_selected(index),
+            focused: self.focused && self.state.is_focused(index),
             disabled: self.state.disabled,
         }
     }
@@ -476,13 +494,15 @@ impl List {
     }
 
     fn dispatch(&mut self, action: ListAction) {
-        let focus_before = self.state.focused_index;
+        let focus_before = self.state.focused_id;
         let result = reduce_list(&mut self.state, action, self.item_count);
         self.sync_visual_snapshot();
 
         if result.selection_changed {
             if let Some(callback) = &mut self.on_selection_changed {
-                callback(&self.state.selected_indices);
+                // RFC-HAL-131D: Convert to indices for the callback
+                let indices = self.state.selected_indices();
+                callback(&indices);
             }
         }
 
@@ -495,7 +515,7 @@ impl List {
         }
 
         // Stage 7: Scroll request on focus change
-        let focus_after = self.state.focused_index;
+        let focus_after = self.state.focused_id;
         if focus_after != focus_before {
             if let Some(scroll_y) = self.desired_scroll_for_focus() {
                 if let Some(callback) = &mut self.on_scroll_request {

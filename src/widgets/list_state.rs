@@ -1,7 +1,15 @@
 // RFC-HAL-114 List Selection Model — Stage 1 (Pure Semantic Core)
 // State + Reducer + Invariants. No widget. No paint. No scrolling.
 // Stage 3: Visual State Exposure.
+// RFC-HAL-131D: Selection/focus projection - state binds to LogicalItemId.
+//
+// Key invariants:
+// - INV-STATE-IDENTITY-1: Selection and focus bind to LogicalItemId, never widget identity.
+// - INV-STATE-SURVIVAL-1: Selection/focus survive realization and unrealization cycles.
+// - INV-REALIZATION-VIEW-1: Realized widgets reflect state; they never store it.
+// - INV-NO-IMPLICIT-REALIZE-1: Selection/focus changes must NOT trigger realization.
 
+use crate::core::input_projection::LogicalItemId;
 use std::collections::HashSet;
 
 // ============================================================================
@@ -41,23 +49,30 @@ pub enum SelectionMode {
 }
 
 // ============================================================================
-// Core State (RFC-HAL-114 Stage 1)
+// Core State (RFC-HAL-114 Stage 1, RFC-HAL-131D Update)
 // ============================================================================
 
-/// List selection state (RFC-HAL-114 Stage 1).
+/// List selection state (RFC-HAL-114 Stage 1, RFC-HAL-131D).
 ///
 /// Selection is List-owned, not ListItem-owned (INV-SEL1).
 /// Focus and selection are independent (INV-STATE1).
+///
+/// RFC-HAL-131D: Selection and focus bind to LogicalItemId for stable identity.
+/// INV-STATE-IDENTITY-1: All state uses LogicalItemId, never widget ID.
+/// INV-STATE-SURVIVAL-1: State survives realization/unrealization cycles.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListState {
-    /// Keyboard navigation position (INV-K1).
-    pub focused_index: Option<usize>,
-    /// Currently selected row indices (INV-SEL3).
-    pub selected_indices: HashSet<usize>,
+    /// RFC-HAL-131D: Keyboard navigation position bound to LogicalItemId (INV-STATE-IDENTITY-1).
+    /// INV-K1: Focus is independent of selection.
+    pub focused_id: Option<LogicalItemId>,
+    /// RFC-HAL-131D: Currently selected items bound to LogicalItemId (INV-STATE-IDENTITY-1).
+    /// INV-SEL3: Selection is index-based (now identity-based).
+    pub selected_ids: HashSet<LogicalItemId>,
     /// Selection mode (INV-SEL2).
     pub selection_mode: SelectionMode,
-    /// Anchor for range selection (INV-A1).
-    pub anchor_index: Option<usize>,
+    /// RFC-HAL-131D: Anchor for range selection bound to LogicalItemId.
+    /// INV-A1: Anchor tracks the origin of range selections.
+    pub anchor_id: Option<LogicalItemId>,
     /// Disabled state (INV-D1).
     pub disabled: bool,
 }
@@ -65,10 +80,10 @@ pub struct ListState {
 impl Default for ListState {
     fn default() -> Self {
         Self {
-            focused_index: None,
-            selected_indices: HashSet::new(),
+            focused_id: None,
+            selected_ids: HashSet::new(),
             selection_mode: SelectionMode::None,
-            anchor_index: None,
+            anchor_id: None,
             disabled: false,
         }
     }
@@ -81,6 +96,51 @@ impl ListState {
             selection_mode,
             ..Default::default()
         }
+    }
+
+    // ========================================================================
+    // RFC-HAL-131D: Index ↔ LogicalItemId Conversion Helpers
+    // ========================================================================
+
+    /// RFC-HAL-131D: Convert an index to LogicalItemId.
+    /// INV-STATE-IDENTITY-1: All external indices are converted to LogicalItemId.
+    #[inline]
+    pub fn index_to_id(index: usize) -> LogicalItemId {
+        LogicalItemId::new(index as u64)
+    }
+
+    /// RFC-HAL-131D: Convert a LogicalItemId to index.
+    /// Used for visual state queries and range computations.
+    #[inline]
+    pub fn id_to_index(id: LogicalItemId) -> usize {
+        id.0 as usize
+    }
+
+    /// RFC-HAL-131D: Get focused index for compatibility.
+    /// Returns the index representation of the focused LogicalItemId.
+    pub fn focused_index(&self) -> Option<usize> {
+        self.focused_id.map(Self::id_to_index)
+    }
+
+    /// RFC-HAL-131D: Check if an index is selected.
+    /// INV-STATE-IDENTITY-1: Query by LogicalItemId internally.
+    pub fn is_selected(&self, index: usize) -> bool {
+        self.selected_ids.contains(&Self::index_to_id(index))
+    }
+
+    /// RFC-HAL-131D: Check if an index is focused.
+    /// INV-STATE-IDENTITY-1: Query by LogicalItemId internally.
+    pub fn is_focused(&self, index: usize) -> bool {
+        self.focused_id == Some(Self::index_to_id(index))
+    }
+
+    /// RFC-HAL-131D: Get selected indices for compatibility.
+    /// Returns the index representation of all selected LogicalItemIds.
+    pub fn selected_indices(&self) -> HashSet<usize> {
+        self.selected_ids
+            .iter()
+            .map(|id| Self::id_to_index(*id))
+            .collect()
     }
 }
 
@@ -159,10 +219,11 @@ pub struct ListReduceResult {
 ///
 /// Invariants enforced:
 /// - Disabled state ignores all actions (INV-D1)
-/// - Selection is index-based (INV-SEL3)
+/// - Selection is identity-based (INV-STATE-IDENTITY-1)
 /// - Focus and selection are independent (INV-STATE1)
 /// - Enter/Activate never mutates selection (INV-K2a)
 /// - Range selection only in Multi mode (INV-P2)
+/// - INV-NO-IMPLICIT-REALIZE-1: State changes never trigger realization
 pub fn reduce_list(
     state: &mut ListState,
     action: ListAction,
@@ -181,9 +242,9 @@ pub fn reduce_list(
             action,
             ListAction::ClearSelection | ListAction::ClickEmptySpace
         ) {
-            let had_selection = !state.selected_indices.is_empty();
-            state.selected_indices.clear();
-            state.anchor_index = None;
+            let had_selection = !state.selected_ids.is_empty();
+            state.selected_ids.clear();
+            state.anchor_id = None;
             result.selection_changed = had_selection;
         }
         return result;
@@ -194,33 +255,35 @@ pub fn reduce_list(
         // Focus Movement (no modifier) — INV-K3
         // ====================================================================
         ListAction::FocusUp => {
-            let new_focus = match state.focused_index {
+            let current_idx = state.focused_index();
+            let new_focus = match current_idx {
                 Some(idx) if idx > 0 => idx - 1,
                 Some(_) => 0,
                 None => item_count - 1,
             };
-            state.focused_index = Some(new_focus);
+            state.focused_id = Some(ListState::index_to_id(new_focus));
             result.selection_changed = apply_single_selection(state, new_focus);
         }
 
         ListAction::FocusDown => {
-            let new_focus = match state.focused_index {
+            let current_idx = state.focused_index();
+            let new_focus = match current_idx {
                 Some(idx) if idx < item_count - 1 => idx + 1,
                 Some(_) => item_count - 1,
                 None => 0,
             };
-            state.focused_index = Some(new_focus);
+            state.focused_id = Some(ListState::index_to_id(new_focus));
             result.selection_changed = apply_single_selection(state, new_focus);
         }
 
         ListAction::FocusHome => {
-            state.focused_index = Some(0);
+            state.focused_id = Some(ListState::index_to_id(0));
             result.selection_changed = apply_single_selection(state, 0);
         }
 
         ListAction::FocusEnd => {
             let last = item_count - 1;
-            state.focused_index = Some(last);
+            state.focused_id = Some(ListState::index_to_id(last));
             result.selection_changed = apply_single_selection(state, last);
         }
 
@@ -228,33 +291,35 @@ pub fn reduce_list(
         // Focus Movement with Range Extension (Shift) — INV-K4
         // ====================================================================
         ListAction::ExtendUp => {
-            let new_focus = match state.focused_index {
+            let current_idx = state.focused_index();
+            let new_focus = match current_idx {
                 Some(idx) if idx > 0 => idx - 1,
                 Some(_) => 0,
                 None => item_count - 1,
             };
-            state.focused_index = Some(new_focus);
+            state.focused_id = Some(ListState::index_to_id(new_focus));
             result.selection_changed = apply_range_selection(state, new_focus, item_count);
         }
 
         ListAction::ExtendDown => {
-            let new_focus = match state.focused_index {
+            let current_idx = state.focused_index();
+            let new_focus = match current_idx {
                 Some(idx) if idx < item_count - 1 => idx + 1,
                 Some(_) => item_count - 1,
                 None => 0,
             };
-            state.focused_index = Some(new_focus);
+            state.focused_id = Some(ListState::index_to_id(new_focus));
             result.selection_changed = apply_range_selection(state, new_focus, item_count);
         }
 
         ListAction::ExtendHome => {
-            state.focused_index = Some(0);
+            state.focused_id = Some(ListState::index_to_id(0));
             result.selection_changed = apply_range_selection(state, 0, item_count);
         }
 
         ListAction::ExtendEnd => {
             let last = item_count - 1;
-            state.focused_index = Some(last);
+            state.focused_id = Some(ListState::index_to_id(last));
             result.selection_changed = apply_range_selection(state, last, item_count);
         }
 
@@ -263,7 +328,7 @@ pub fn reduce_list(
         // ====================================================================
         ListAction::Click { index } => {
             if index < item_count {
-                state.focused_index = Some(index);
+                state.focused_id = Some(ListState::index_to_id(index));
                 result.selection_changed = apply_single_selection(state, index);
             }
         }
@@ -273,7 +338,7 @@ pub fn reduce_list(
         // ====================================================================
         ListAction::ShiftClick { index } => {
             if index < item_count {
-                state.focused_index = Some(index);
+                state.focused_id = Some(ListState::index_to_id(index));
                 result.selection_changed = apply_range_selection(state, index, item_count);
             }
         }
@@ -283,7 +348,7 @@ pub fn reduce_list(
         // ====================================================================
         ListAction::CtrlClick { index } => {
             if index < item_count {
-                state.focused_index = Some(index);
+                state.focused_id = Some(ListState::index_to_id(index));
                 result.selection_changed = apply_toggle_selection(state, index);
             }
         }
@@ -292,7 +357,7 @@ pub fn reduce_list(
         // Toggle Focused (Space) — INV-K2
         // ====================================================================
         ListAction::ToggleFocused => {
-            if let Some(idx) = state.focused_index {
+            if let Some(idx) = state.focused_index() {
                 if idx < item_count {
                     result.selection_changed = apply_toggle_selection(state, idx);
                 }
@@ -304,7 +369,7 @@ pub fn reduce_list(
         // ====================================================================
         ListAction::Activate => {
             // MUST NOT change selection
-            if let Some(idx) = state.focused_index {
+            if let Some(idx) = state.focused_index() {
                 if idx < item_count {
                     result.activated = true;
                     result.activated_index = Some(idx);
@@ -316,9 +381,9 @@ pub fn reduce_list(
         // Clear Selection
         // ====================================================================
         ListAction::ClearSelection => {
-            let had_selection = !state.selected_indices.is_empty();
-            state.selected_indices.clear();
-            state.anchor_index = None;
+            let had_selection = !state.selected_ids.is_empty();
+            state.selected_ids.clear();
+            state.anchor_id = None;
             result.selection_changed = had_selection;
         }
 
@@ -328,9 +393,9 @@ pub fn reduce_list(
         ListAction::ClickEmptySpace => {
             // INV-E2: Does not change focus
             // INV-E1: Clears selection in Single mode, also in Multi by default
-            let had_selection = !state.selected_indices.is_empty();
-            state.selected_indices.clear();
-            state.anchor_index = None;
+            let had_selection = !state.selected_ids.is_empty();
+            state.selected_ids.clear();
+            state.anchor_id = None;
             result.selection_changed = had_selection;
         }
     }
@@ -339,38 +404,41 @@ pub fn reduce_list(
 }
 
 // ============================================================================
-// Selection Helpers
+// Selection Helpers (RFC-HAL-131D: Use LogicalItemId internally)
 // ============================================================================
 
 /// Apply single selection: clear existing and select the given index.
 /// Returns true if selection changed.
+/// INV-STATE-IDENTITY-1: Stores as LogicalItemId internally.
 fn apply_single_selection(state: &mut ListState, index: usize) -> bool {
+    let id = ListState::index_to_id(index);
     match state.selection_mode {
         SelectionMode::None => {
             // No selection allowed, but anchor tracks for potential mode change
-            let had_selection = !state.selected_indices.is_empty();
-            state.selected_indices.clear();
-            state.anchor_index = Some(index);
+            let had_selection = !state.selected_ids.is_empty();
+            state.selected_ids.clear();
+            state.anchor_id = Some(id);
             had_selection
         }
         SelectionMode::Single | SelectionMode::Multi => {
-            let old_selection = state.selected_indices.clone();
-            state.selected_indices.clear();
-            state.selected_indices.insert(index);
-            state.anchor_index = Some(index);
-            state.selected_indices != old_selection
+            let old_selection = state.selected_ids.clone();
+            state.selected_ids.clear();
+            state.selected_ids.insert(id);
+            state.anchor_id = Some(id);
+            state.selected_ids != old_selection
         }
     }
 }
 
 /// Apply range selection from anchor to index (Multi mode only).
 /// Returns true if selection changed.
+/// INV-STATE-IDENTITY-1: Stores as LogicalItemId internally.
 fn apply_range_selection(state: &mut ListState, index: usize, item_count: usize) -> bool {
     match state.selection_mode {
         SelectionMode::None => {
             // No selection allowed
-            let had_selection = !state.selected_indices.is_empty();
-            state.selected_indices.clear();
+            let had_selection = !state.selected_ids.is_empty();
+            state.selected_ids.clear();
             had_selection
         }
         SelectionMode::Single => {
@@ -378,26 +446,28 @@ fn apply_range_selection(state: &mut ListState, index: usize, item_count: usize)
             apply_single_selection(state, index)
         }
         SelectionMode::Multi => {
-            let anchor = state.anchor_index.unwrap_or(index);
-            let old_selection = state.selected_indices.clone();
-            state.selected_indices.clear();
-            let start = anchor.min(index);
-            let end = anchor.max(index).min(item_count - 1);
+            let anchor_idx = state.anchor_id.map(ListState::id_to_index).unwrap_or(index);
+            let old_selection = state.selected_ids.clone();
+            state.selected_ids.clear();
+            let start = anchor_idx.min(index);
+            let end = anchor_idx.max(index).min(item_count - 1);
             for i in start..=end {
-                state.selected_indices.insert(i);
+                state.selected_ids.insert(ListState::index_to_id(i));
             }
             // Anchor persists (INV-A1)
-            if state.anchor_index.is_none() {
-                state.anchor_index = Some(index);
+            if state.anchor_id.is_none() {
+                state.anchor_id = Some(ListState::index_to_id(index));
             }
-            state.selected_indices != old_selection
+            state.selected_ids != old_selection
         }
     }
 }
 
 /// Toggle selection of a single index.
 /// Returns true if selection changed.
+/// INV-STATE-IDENTITY-1: Stores as LogicalItemId internally.
 fn apply_toggle_selection(state: &mut ListState, index: usize) -> bool {
+    let id = ListState::index_to_id(index);
     match state.selection_mode {
         SelectionMode::None => {
             // No selection allowed
@@ -405,27 +475,27 @@ fn apply_toggle_selection(state: &mut ListState, index: usize) -> bool {
         }
         SelectionMode::Single => {
             // Single mode: toggle means select if not selected, deselect if selected
-            if state.selected_indices.contains(&index) {
-                state.selected_indices.remove(&index);
-                state.anchor_index = None;
+            if state.selected_ids.contains(&id) {
+                state.selected_ids.remove(&id);
+                state.anchor_id = None;
                 true
             } else {
-                state.selected_indices.clear();
-                state.selected_indices.insert(index);
-                state.anchor_index = Some(index);
+                state.selected_ids.clear();
+                state.selected_ids.insert(id);
+                state.anchor_id = Some(id);
                 true
             }
         }
         SelectionMode::Multi => {
             // Multi mode: toggle the index
-            let changed = if state.selected_indices.contains(&index) {
-                state.selected_indices.remove(&index);
+            let changed = if state.selected_ids.contains(&id) {
+                state.selected_ids.remove(&id);
                 true
             } else {
-                state.selected_indices.insert(index);
+                state.selected_ids.insert(id);
                 true
             };
-            state.anchor_index = Some(index);
+            state.anchor_id = Some(id);
             changed
         }
     }

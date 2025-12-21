@@ -79,11 +79,7 @@ fn keyboard_focus_down_from_none() {
         Some(0),
         "FocusDown from None should go to first"
     );
-    assert_eq!(
-        list.selection(),
-        &set_of(&[0]),
-        "Should select focused item"
-    );
+    assert_eq!(list.selection(), set_of(&[0]), "Should select focused item");
 }
 
 #[test]
@@ -99,7 +95,7 @@ fn keyboard_focus_up_from_none() {
         Some(4),
         "FocusUp from None should go to last"
     );
-    assert_eq!(list.selection(), &set_of(&[4]));
+    assert_eq!(list.selection(), set_of(&[4]));
 }
 
 #[test]
@@ -147,7 +143,7 @@ fn keyboard_focus_home() {
     // Home
     list.handle_keyboard(&make_key_event(KeyCode::Home, false, false));
     assert_eq!(list.focused_index(), Some(0));
-    assert_eq!(list.selection(), &set_of(&[0]));
+    assert_eq!(list.selection(), set_of(&[0]));
 }
 
 #[test]
@@ -162,7 +158,7 @@ fn keyboard_focus_end() {
     // End
     list.handle_keyboard(&make_key_event(KeyCode::End, false, false));
     assert_eq!(list.focused_index(), Some(4));
-    assert_eq!(list.selection(), &set_of(&[4]));
+    assert_eq!(list.selection(), set_of(&[4]));
 }
 
 // ============================================================================
@@ -176,17 +172,17 @@ fn shift_down_extends_selection() {
 
     // Click first
     list.handle_item_click(0, Modifiers::default());
-    assert_eq!(list.selection(), &set_of(&[0]));
+    assert_eq!(list.selection(), set_of(&[0]));
 
     // Shift+Down
     list.handle_keyboard(&make_key_event(KeyCode::Down, true, false));
     assert_eq!(list.focused_index(), Some(1));
-    assert_eq!(list.selection(), &set_of(&[0, 1]));
+    assert_eq!(list.selection(), set_of(&[0, 1]));
 
     // Shift+Down again
     list.handle_keyboard(&make_key_event(KeyCode::Down, true, false));
     assert_eq!(list.focused_index(), Some(2));
-    assert_eq!(list.selection(), &set_of(&[0, 1, 2]));
+    assert_eq!(list.selection(), set_of(&[0, 1, 2]));
 }
 
 #[test]
@@ -196,12 +192,12 @@ fn shift_up_extends_selection() {
 
     // Click item 3
     list.handle_item_click(3, Modifiers::default());
-    assert_eq!(list.selection(), &set_of(&[3]));
+    assert_eq!(list.selection(), set_of(&[3]));
 
     // Shift+Up
     list.handle_keyboard(&make_key_event(KeyCode::Up, true, false));
     assert_eq!(list.focused_index(), Some(2));
-    assert_eq!(list.selection(), &set_of(&[2, 3]));
+    assert_eq!(list.selection(), set_of(&[2, 3]));
 }
 
 #[test]
@@ -215,7 +211,7 @@ fn shift_home_extends_to_first() {
     // Shift+Home
     list.handle_keyboard(&make_key_event(KeyCode::Home, true, false));
     assert_eq!(list.focused_index(), Some(0));
-    assert_eq!(list.selection(), &set_of(&[0, 1, 2, 3]));
+    assert_eq!(list.selection(), set_of(&[0, 1, 2, 3]));
 }
 
 #[test]
@@ -229,7 +225,7 @@ fn shift_end_extends_to_last() {
     // Shift+End
     list.handle_keyboard(&make_key_event(KeyCode::End, true, false));
     assert_eq!(list.focused_index(), Some(4));
-    assert_eq!(list.selection(), &set_of(&[1, 2, 3, 4]));
+    assert_eq!(list.selection(), set_of(&[1, 2, 3, 4]));
 }
 
 // ============================================================================
@@ -244,7 +240,7 @@ fn click_selects_item() {
     list.handle_item_click(2, Modifiers::default());
 
     assert_eq!(list.focused_index(), Some(2));
-    assert_eq!(list.selection(), &set_of(&[2]));
+    assert_eq!(list.selection(), set_of(&[2]));
 }
 
 #[test]
@@ -253,10 +249,10 @@ fn click_clears_previous_selection() {
     list.set_item_count(5);
 
     list.handle_item_click(1, Modifiers::default());
-    assert_eq!(list.selection(), &set_of(&[1]));
+    assert_eq!(list.selection(), set_of(&[1]));
 
     list.handle_item_click(3, Modifiers::default());
-    assert_eq!(list.selection(), &set_of(&[3]));
+    assert_eq!(list.selection(), set_of(&[3]));
 }
 
 #[test]
@@ -276,7 +272,7 @@ fn shift_click_extends_range() {
         },
     );
 
-    assert_eq!(list.selection(), &set_of(&[2, 3, 4, 5, 6]));
+    assert_eq!(list.selection(), set_of(&[2, 3, 4, 5, 6]));
 }
 
 #[test]
@@ -286,7 +282,7 @@ fn ctrl_click_toggles_selection() {
 
     // Click item 1
     list.handle_item_click(1, Modifiers::default());
-    assert_eq!(list.selection(), &set_of(&[1]));
+    assert_eq!(list.selection(), set_of(&[1]));
 
     // Ctrl+Click item 3: adds
     list.handle_item_click(
@@ -296,7 +292,7 @@ fn ctrl_click_toggles_selection() {
             ..Default::default()
         },
     );
-    assert_eq!(list.selection(), &set_of(&[1, 3]));
+    assert_eq!(list.selection(), set_of(&[1, 3]));
 
     // Ctrl+Click item 1: removes
     list.handle_item_click(
@@ -306,7 +302,7 @@ fn ctrl_click_toggles_selection() {
             ..Default::default()
         },
     );
-    assert_eq!(list.selection(), &set_of(&[3]));
+    assert_eq!(list.selection(), set_of(&[3]));
 }
 
 #[test]
@@ -315,7 +311,7 @@ fn empty_space_click_clears_selection() {
     list.set_item_count(5);
 
     list.handle_item_click(2, Modifiers::default());
-    assert_eq!(list.selection(), &set_of(&[2]));
+    assert_eq!(list.selection(), set_of(&[2]));
 
     list.handle_empty_space_click();
     assert!(list.selection().is_empty());
@@ -332,7 +328,7 @@ fn space_toggles_focused_in_multi_mode() {
 
     // Click to select and focus item 2
     list.handle_item_click(2, Modifiers::default());
-    assert_eq!(list.selection(), &set_of(&[2]));
+    assert_eq!(list.selection(), set_of(&[2]));
 
     // Space: toggles off
     list.handle_keyboard(&make_key_event(KeyCode::Space, false, false));
@@ -340,7 +336,7 @@ fn space_toggles_focused_in_multi_mode() {
 
     // Space: toggles on
     list.handle_keyboard(&make_key_event(KeyCode::Space, false, false));
-    assert_eq!(list.selection(), &set_of(&[2]));
+    assert_eq!(list.selection(), set_of(&[2]));
 }
 
 // ============================================================================
@@ -366,7 +362,7 @@ fn enter_activates_without_changing_selection() {
     list.handle_keyboard(&make_key_event(KeyCode::Enter, false, false));
 
     // Selection unchanged
-    assert_eq!(list.selection(), &selection_before);
+    assert_eq!(list.selection(), selection_before);
     // Callback fired with correct index
     assert_eq!(*activated.borrow(), Some(2));
 }
@@ -628,7 +624,7 @@ fn list_item_click_propagates_modifiers() {
 
     // Plain click
     list.handle_item_click(0, Modifiers::default());
-    assert_eq!(list.selection(), &set_of(&[0]));
+    assert_eq!(list.selection(), set_of(&[0]));
 
     // Shift click
     list.handle_item_click(
@@ -638,7 +634,7 @@ fn list_item_click_propagates_modifiers() {
             ..Default::default()
         },
     );
-    assert_eq!(list.selection(), &set_of(&[0, 1, 2, 3]));
+    assert_eq!(list.selection(), set_of(&[0, 1, 2, 3]));
 
     // Ctrl click to toggle
     list.handle_item_click(
@@ -648,7 +644,7 @@ fn list_item_click_propagates_modifiers() {
             ..Default::default()
         },
     );
-    assert_eq!(list.selection(), &set_of(&[0, 2, 3]));
+    assert_eq!(list.selection(), set_of(&[0, 2, 3]));
 }
 
 // ============================================================================
@@ -668,7 +664,7 @@ fn escape_clears_selection() {
             ..Default::default()
         },
     );
-    assert_eq!(list.selection(), &set_of(&[1, 3]));
+    assert_eq!(list.selection(), set_of(&[1, 3]));
 
     list.handle_keyboard(&make_key_event(KeyCode::Escape, false, false));
     assert!(list.selection().is_empty());
