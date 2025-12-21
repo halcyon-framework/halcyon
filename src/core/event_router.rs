@@ -42,6 +42,8 @@ pub struct EventRouter {
     frame_time_ms: u64,
     /// RFC-HAL-056: Platform clipboard for copy/paste
     clipboard: Option<crate::platform::clipboard::Clipboard>,
+    /// RFC-HAL-131E: Last projected hit for keyboard routing continuity
+    last_projected_hit: Option<crate::core::input_projection::ProjectedHitResult>,
 }
 
 impl EventRouter {
@@ -55,6 +57,7 @@ impl EventRouter {
             hovered_widget: None,
             frame_time_ms: 0,
             clipboard: crate::platform::clipboard::Clipboard::new(),
+            last_projected_hit: None,
         }
     }
 
@@ -1789,6 +1792,8 @@ impl EventRouter {
                                 Modifiers::default(),
                             )
                         };
+                        // Store hit for keyboard routing continuity
+                        self.last_projected_hit = Some(hit.clone());
                         if self.dispatch_projected_input(tree, &hit, action) {
                             return; // Projected routing handled the event
                         }
@@ -1931,6 +1936,18 @@ impl EventRouter {
                 // RFC-HAL-038 Stage 6: Intercept Enter/Space for keyboard activation
                 // Only on initial press (not repeat) to prevent spam activations
                 if matches!(key_code, KeyCode::Enter | KeyCode::Space) && !repeat {
+                    // RFC-HAL-131E: Try projected routing for keyboard activation
+                    // If we have an active projected hit context, use it for Enter/Space
+                    if let Some(hit) = self.last_projected_hit.clone() {
+                        // Verify container still has focus
+                        if self.focus_manager.focused() == Some(hit.container_id) {
+                            let action = crate::core::input_projection::ProjectedAction::Activate;
+                            if self.dispatch_projected_input(tree, &hit, action) {
+                                return; // Projected routing handled the activation
+                            }
+                        }
+                    }
+
                     if self.activate_focused_widget(tree) {
                         return;
                     }
