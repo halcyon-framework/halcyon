@@ -210,6 +210,26 @@ INV-OVERSCAN-4
     Overscan reduces binding churn during small scrolls.
 
 ────────────────────────────────────────────────────────────────────────────────
+
+F.2 Prefetch Window Invariants
+
+INV-PREFETCH-4
+    Prefetch window must NOT affect scroll offset calculation directly.
+    Prefetch extends realization only; scroll position remains derived from
+    visible_range and item metrics without prefetch influence.
+
+INV-PREFETCH-5
+    Prefetch window must NOT trigger additional layout passes.
+    Prefetch bounds are computed once during layout, alongside visible_range.
+    No separate pass or deferred expansion is permitted.
+
+INV-PREFETCH-6
+    Prefetch window must NOT change realized_range ordering stability across
+    frames if visible_range unchanged.
+    Given identical visible_range between frames, realized_range must be
+    identical. No reordering, no churn, no creation/destruction of widgets.
+
+────────────────────────────────────────────────────────────────────────────────
 SECTION G: Variable Item Height
 ────────────────────────────────────────────────────────────────────────────────
 

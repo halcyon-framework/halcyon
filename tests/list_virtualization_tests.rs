@@ -687,6 +687,137 @@ fn test_prefetch_clamped_at_end() {
 }
 
 // ============================================================================
+// Prefetch Deterministic Stability Test
+// ============================================================================
+
+/// Test that realized_range is stable across consecutive layouts with identical visible_range.
+///
+/// INV-PREFETCH-6: Prefetch window must NOT change realized_range ordering stability
+/// across frames if visible_range unchanged.
+///
+/// Scenario: Two consecutive layouts, no scroll input between them.
+/// Assertions:
+/// - realized_range() identical across frames
+/// - no new children created/dropped between frames (same widget indices)
+#[test]
+fn test_prefetch_deterministic_stability() {
+    use halcyon::core::input_projection::InputProjectionProvider;
+
+    let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
+
+    // Create list with fixed configuration
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(400.0);
+    list.set_visible_range(20..30); // Fixed visible_range for both frames
+
+    let list_node = tree.create_root(Box::new(list), None, 0);
+
+    // Create widgets for realized range (10 visible + 4 prefetch = 14 max)
+    let mut item_nodes = Vec::new();
+    for _ in 0..14 {
+        let item = ListItem::new(0);
+        let item_node = tree.add_child(list_node, Box::new(item), None, 0);
+        item_nodes.push(item_node);
+    }
+
+    let mut text_engine = halcyon::platform::font_manager_text_engine::FontManagerTextEngine::new();
+    let theme = halcyon::core::theme::Theme::dark();
+
+    // First layout pass
+    {
+        let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+        let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
+        let constraints = Constraints::tight(Size::new(200.0, 560.0));
+        list_widget.layout(&mut cx, constraints, &list_children);
+        tree.restore_widget(
+            list_node,
+            list_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 560.0),
+        );
+    }
+
+    // Capture state after first layout
+    let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+    let realized_range_frame1 = if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+        list.realized_range()
+    } else {
+        panic!("Expected List widget");
+    };
+    tree.restore_widget(
+        list_node,
+        list_widget,
+        halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 560.0),
+    );
+
+    // Capture widget indices after first layout
+    let mut indices_frame1 = Vec::new();
+    for &item_node in &item_nodes {
+        let (item_widget, _, _) = tree.take_widget(item_node).unwrap();
+        if let Some(item) = item_widget.as_any().downcast_ref::<ListItem>() {
+            indices_frame1.push(item.index());
+        }
+        tree.restore_widget(item_node, item_widget, halcyon::core::math::RectF::zero());
+    }
+
+    // Second layout pass - NO changes to visible_range, NO scroll input
+    {
+        let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+        let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
+        let constraints = Constraints::tight(Size::new(200.0, 560.0));
+        list_widget.layout(&mut cx, constraints, &list_children);
+        tree.restore_widget(
+            list_node,
+            list_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 560.0),
+        );
+    }
+
+    // Capture state after second layout
+    let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+    let realized_range_frame2 = if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+        list.realized_range()
+    } else {
+        panic!("Expected List widget");
+    };
+    tree.restore_widget(
+        list_node,
+        list_widget,
+        halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 560.0),
+    );
+
+    // Capture widget indices after second layout
+    let mut indices_frame2 = Vec::new();
+    for &item_node in &item_nodes {
+        let (item_widget, _, _) = tree.take_widget(item_node).unwrap();
+        if let Some(item) = item_widget.as_any().downcast_ref::<ListItem>() {
+            indices_frame2.push(item.index());
+        }
+        tree.restore_widget(item_node, item_widget, halcyon::core::math::RectF::zero());
+    }
+
+    // Assertion 1: realized_range() identical across frames (INV-PREFETCH-6)
+    assert_eq!(
+        realized_range_frame1, realized_range_frame2,
+        "INV-PREFETCH-6: realized_range must be stable across frames with unchanged visible_range"
+    );
+
+    // Assertion 2: No children created/dropped (same widget indices assigned)
+    assert_eq!(
+        indices_frame1, indices_frame2,
+        "INV-PREFETCH-6: widget indices must be identical across frames (no churn)"
+    );
+
+    // Verify expected values: visible_range 20..30, PREFETCH=2 → realized 18..32
+    assert_eq!(
+        realized_range_frame1.start, 18,
+        "prefetch_start = 20 - 2 = 18"
+    );
+    assert_eq!(realized_range_frame1.end, 32, "prefetch_end = 30 + 2 = 32");
+}
+
+// ============================================================================
 // Backward Compatibility
 // ============================================================================
 
