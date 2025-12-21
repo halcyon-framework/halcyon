@@ -774,3 +774,57 @@ fn empty_list_no_anchor_resolver() {
         "Empty list (item_count == 0) should not provide AnchorResolver"
     );
 }
+
+// ============================================================================
+// Fast-Scroll Regression Tests
+// ============================================================================
+
+#[test]
+fn fixed_height_jump_visible_range_is_direct() {
+    // Prove that a single large jump computes final visible_range directly from
+    // final offset, with no "intermediate window" artifacts.
+
+    let mut list = List::new(SelectionMode::Single);
+    let item_count = 50_000;
+    let item_height = 24.0;
+    let viewport_height = 600.0;
+
+    list.set_item_count(item_count);
+    list.set_item_height(item_height);
+    list.set_viewport_height(viewport_height);
+
+    // Sanity: initial scroll
+    list.update_visible_range_from_scroll(0.0);
+
+    // Jump to near-end
+    let jump_scroll_y = 49_000.0 * item_height;
+    list.update_visible_range_from_scroll(jump_scroll_y);
+
+    let r = list.visible_range();
+
+    // Start should be exactly at jump target (floor/ceil boundary tolerance)
+    assert!(
+        r.start == 49_000 || r.start == 48_999,
+        "visible_range.start ({}) should be 49_000 or 48_999",
+        r.start
+    );
+
+    // Proves no "intermediate" window exists
+    assert!(
+        !r.contains(&1_000),
+        "visible_range should NOT contain intermediate index 1_000"
+    );
+    assert!(
+        !r.contains(&25_000),
+        "visible_range should NOT contain intermediate index 25_000"
+    );
+
+    // Range must be valid
+    assert!(
+        r.end <= item_count,
+        "visible_range.end ({}) > item_count ({})",
+        r.end,
+        item_count
+    );
+    assert!(r.len() > 0, "visible_range should not be empty");
+}
