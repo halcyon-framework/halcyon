@@ -40,12 +40,10 @@ impl ListScrollAreaBinding {
         let dummy_content = NodeId(9999); // Dummy node ID for testing
         let mut scroll_area = ScrollArea::new(dummy_content);
 
-        // Configure scroll container to know its geometry
-        // We access the scroll container directly for setup
-        if let Some(scroll) = scroll_area.scroll_container_mut() {
-            scroll.set_viewport_size(Size::new(300.0, viewport_height));
-            scroll.set_content_size(Size::new(300.0, item_count as f32 * item_height));
-        }
+        // Configure scroll geometry directly on ScrollArea
+        // RFC-HAL-131A: ScrollArea owns ScrollState, use set_viewport_size/set_content_size
+        scroll_area.set_viewport_size(Size::new(300.0, viewport_height));
+        scroll_area.set_content_size(Size::new(300.0, item_count as f32 * item_height));
 
         let scroll_area = Rc::new(RefCell::new(scroll_area));
 
@@ -358,10 +356,9 @@ fn test_scroll_area_scroll_to_y_clamps() {
     let dummy = NodeId(9999);
     let mut scroll_area = ScrollArea::new(dummy);
 
-    if let Some(scroll) = scroll_area.scroll_container_mut() {
-        scroll.set_viewport_size(Size::new(300.0, 100.0));
-        scroll.set_content_size(Size::new(300.0, 500.0)); // max_scroll_y = 400
-    }
+    // RFC-HAL-131A: ScrollArea owns ScrollState, use set_viewport_size/set_content_size
+    scroll_area.set_viewport_size(Size::new(300.0, 100.0));
+    scroll_area.set_content_size(Size::new(300.0, 500.0)); // max_scroll_y = 400
 
     // Scroll to valid position
     scroll_area.scroll_to_y(200.0);
@@ -381,10 +378,9 @@ fn test_scroll_area_scroll_to_y_idempotent() {
     let dummy = NodeId(9999);
     let mut scroll_area = ScrollArea::new(dummy);
 
-    if let Some(scroll) = scroll_area.scroll_container_mut() {
-        scroll.set_viewport_size(Size::new(300.0, 100.0));
-        scroll.set_content_size(Size::new(300.0, 500.0));
-    }
+    // RFC-HAL-131A: ScrollArea owns ScrollState, use set_viewport_size/set_content_size
+    scroll_area.set_viewport_size(Size::new(300.0, 100.0));
+    scroll_area.set_content_size(Size::new(300.0, 500.0));
 
     // Set to 200
     scroll_area.scroll_to_y(200.0);

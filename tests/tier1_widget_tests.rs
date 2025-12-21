@@ -289,38 +289,18 @@ fn test_scroll_area_bounds() {
         scroll_area.layout(&mut cx, constraints, &[]);
     }
 
-    // Test scroll clamping: Try to scroll beyond max
-    if let Some(sc) = scroll_area.scroll_container_mut() {
-        sc.set_target_offset((-10.0, -10.0)); // Below min - should be clamped to 0
-    }
+    // Test scroll clamping: Try to scroll beyond min (negative)
+    // RFC-HAL-131A: scroll_to_y clamps to [0, max_scroll_y]
+    scroll_area.scroll_to_y(-10.0); // Below min - should be clamped to 0
 
-    let mut event_cx =
-        EventContext::new(dummy_tree_id, std::ptr::null_mut(), 0, std::ptr::null_mut());
-    let scroll_event = Event::Pointer(PointerEvent {
-        global_pos: (50.0, 50.0),
-        local_pos: (50.0, 50.0),
-        kind: PointerEventKind::Scroll {
-            delta_x: 0.0,
-            delta_y: 0.0,
-        },
-        button: None,
-        modifiers: Modifiers::default(),
-        pointer_type: PointerType::Mouse,
-    });
-
-    scroll_area.handle_event(&mut event_cx, &scroll_event, EventPhase::Target);
-
-    // Scroll should be clamped to [0, max_scroll]
-    if let Some(sc) = scroll_area.scroll_container() {
-        let (scroll_x, scroll_y) = sc.target_offset();
-        let (max_x, max_y) = sc.max_scroll();
-        assert!(scroll_x >= 0.0);
-        assert!(scroll_y >= 0.0);
-        assert!(scroll_x <= max_x);
-        assert!(scroll_y <= max_y);
-    } else {
-        panic!("ScrollArea should have a scroll_container");
-    }
+    // Verify scroll was clamped to 0
+    let scroll_y = scroll_area.target_scroll_y();
+    assert!(
+        scroll_y >= 0.0,
+        "Scroll should be clamped to 0, got {}",
+        scroll_y
+    );
+    assert_eq!(scroll_y, 0.0, "Negative scroll should clamp to 0");
 }
 
 // ============================================================================

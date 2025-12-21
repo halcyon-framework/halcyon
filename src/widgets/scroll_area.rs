@@ -107,6 +107,20 @@ impl ScrollArea {
         self
     }
 
+    /// Set viewport size (mutable setter for testing).
+    ///
+    /// RFC-HAL-131A: Required for tests that configure ScrollArea after construction.
+    pub fn set_viewport_size(&mut self, size: Size) {
+        self.state.set_viewport_extent(size);
+    }
+
+    /// Set content size (mutable setter for testing).
+    ///
+    /// RFC-HAL-131A: Required for tests that configure ScrollArea after construction.
+    pub fn set_content_size(&mut self, size: Size) {
+        self.state.set_content_extent(size);
+    }
+
     // =========================================================================
     // RFC-HAL-114 Stage 8: Programmatic Scroll API
     // =========================================================================
