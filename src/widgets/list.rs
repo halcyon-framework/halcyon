@@ -100,6 +100,9 @@ pub struct List {
     viewport_height: f32,
     pending_clicks: Rc<RefCell<Vec<(usize, Modifiers)>>>,
     // Variable-Height Virtualization (item_height == 0)
+    // RFC-HAL-134: fallback_height used for unmeasured items
+    fallback_height: f32,
+    fallback_height_locked: bool, // INV-VIRT-HGT-2: Immutable after first layout
     measured_heights: Vec<f32>,
     cumulative_y: Vec<f32>,
     pending_height_updates: Rc<RefCell<Vec<(usize, f32)>>>,
@@ -130,6 +133,8 @@ impl List {
             item_height: 0.0,
             viewport_height: 0.0,
             pending_clicks: Rc::new(RefCell::new(Vec::new())),
+            fallback_height: 0.0,
+            fallback_height_locked: false,
             measured_heights: Vec::new(),
             cumulative_y: Vec::new(),
             pending_height_updates: Rc::new(RefCell::new(Vec::new())),
@@ -162,6 +167,12 @@ impl List {
         // Resize height caches for variable-height mode
         self.measured_heights.resize(count, 0.0);
         self.cumulative_y.resize(count + 1, 0.0);
+
+        // If fallback_height is already set, build cumulative_y table immediately
+        // so update_visible_range_from_scroll can work before first layout
+        if count > 0 && self.fallback_height > 0.0 {
+            self.rebuild_cumulative_y();
+        }
     }
 
     /// Get the number of logical items.
@@ -215,7 +226,52 @@ impl List {
         self.viewport_height
     }
 
-    // Variable-Height Virtualization
+    // Variable-Height Virtualization (RFC-HAL-134)
+
+    /// Set the fallback height for unmeasured items.
+    ///
+    /// RFC-HAL-134 INV-VIRT-HGT-2: Fallback height is immutable after first layout.
+    /// Must be called before first layout pass.
+    pub fn set_fallback_height(&mut self, height: f32) {
+        debug_assert!(
+            !self.fallback_height_locked,
+            "INV-VIRT-HGT-2 VIOLATION: fallback_height modified after first layout"
+        );
+        self.fallback_height = height;
+
+        // If item_count is already set, build cumulative_y table immediately
+        // so update_visible_range_from_scroll can work before first layout
+        if self.item_count > 0 && height > 0.0 {
+            self.rebuild_cumulative_y();
+        }
+    }
+
+    /// Get the fallback height for unmeasured items.
+    pub fn fallback_height(&self) -> f32 {
+        self.fallback_height
+    }
+
+    /// Check if an item has been measured.
+    ///
+    /// RFC-HAL-134 INV-VIRT-HGT-1: Measured height is explicit, not inferred.
+    pub fn is_item_measured(&self, index: usize) -> bool {
+        if index < self.measured_heights.len() {
+            self.measured_heights[index] > 0.0
+        } else {
+            false
+        }
+    }
+
+    /// Get effective height for an item (measured or fallback).
+    ///
+    /// RFC-HAL-134 INV-VIRT-HGT-3: Unknown heights use fallback, never zero.
+    fn effective_height(&self, index: usize) -> f32 {
+        if index < self.measured_heights.len() && self.measured_heights[index] > 0.0 {
+            self.measured_heights[index]
+        } else {
+            self.fallback_height
+        }
+    }
 
     fn item_y_position(&self, index: usize) -> f32 {
         if index < self.cumulative_y.len() {
@@ -225,12 +281,23 @@ impl List {
         }
     }
 
-    /// Get cached height for item, or 0.0 if not measured.
+    /// Get cached height for item (measured only, not fallback).
     fn item_measured_height(&self, index: usize) -> f32 {
         if index < self.measured_heights.len() {
             self.measured_heights[index]
         } else {
             0.0
+        }
+    }
+
+    /// Get effective height for display (uses fallback if not measured).
+    /// RFC-HAL-134: Used for binary search and positioning.
+    fn item_display_height(&self, index: usize) -> f32 {
+        let measured = self.item_measured_height(index);
+        if measured > 0.0 {
+            measured
+        } else {
+            self.fallback_height
         }
     }
 
@@ -243,16 +310,18 @@ impl List {
         }
     }
 
-    /// Rebuild cumulative Y positions from measured heights.
+    /// Rebuild cumulative Y positions from effective heights.
+    ///
+    /// RFC-HAL-134 INV-VIRT-HGT-4: Cumulative table is prefix sum over
+    /// (measured_height || fallback_height). Updated only when height transitions.
     fn rebuild_cumulative_y(&mut self) {
         let mut y = 0.0;
         for i in 0..self.item_count {
             if i < self.cumulative_y.len() {
                 self.cumulative_y[i] = y;
             }
-            if i < self.measured_heights.len() {
-                y += self.measured_heights[i];
-            }
+            // RFC-HAL-134: Use effective_height (measured or fallback)
+            y += self.effective_height(i);
         }
         if self.item_count < self.cumulative_y.len() {
             self.cumulative_y[self.item_count] = y;
@@ -261,13 +330,14 @@ impl List {
 
     /// Find first item index whose Y position is >= target_y.
     /// Used for variable-height instantiation window.
+    /// RFC-HAL-134: Uses item_display_height (measured or fallback).
     fn find_first_item_at_y(&self, target_y: f32) -> usize {
         // Binary search for first item with cumulative_y >= target_y
         let mut lo = 0;
         let mut hi = self.item_count;
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            let item_bottom = self.item_y_position(mid) + self.item_measured_height(mid);
+            let item_bottom = self.item_y_position(mid) + self.item_display_height(mid);
             if item_bottom <= target_y {
                 lo = mid + 1;
             } else {
@@ -294,20 +364,48 @@ impl List {
     }
 
     /// Update visible_range based on scroll offset. Returns true if changed.
+    ///
+    /// RFC-HAL-134 INV-VIRT-SCROLL-PURE: This function reads ONLY:
+    /// - scroll_offset (scroll_y parameter)
+    /// - viewport_height (immutable geometry)
+    /// - cumulative height table (or item_height for fixed mode)
+    /// It does NOT read: realization state, slot pool, children count.
     pub fn update_visible_range_from_scroll(&mut self, scroll_y: f32) -> bool {
-        if self.item_height <= 0.0 || self.item_count == 0 {
+        if self.item_count == 0 {
             return false;
         }
 
-        // Compute first visible item index
-        let first = (scroll_y / self.item_height).floor() as usize;
+        // Fixed-height mode: use simple division
+        if self.item_height > 0.0 {
+            let first = (scroll_y / self.item_height).floor() as usize;
+            let count = (self.viewport_height / self.item_height).ceil() as usize + 1;
+            let start = first.min(self.item_count);
+            let end = (first + count).min(self.item_count);
+            let new_range = start..end;
 
-        // Compute number of items that fit in viewport (+1 for partial at bottom)
-        let count = (self.viewport_height / self.item_height).ceil() as usize + 1;
+            if new_range != self.visible_range {
+                self.visible_range = new_range;
+                return true;
+            }
+            return false;
+        }
+
+        // Variable-height mode: use cumulative_y table
+        // RFC-HAL-134 INV-VIRT-HGT-5: scroll_offset → visible_range via binary search on cumulative_y
+        if self.fallback_height <= 0.0 || self.viewport_height <= 0.0 {
+            return false;
+        }
+
+        // Binary search for first item whose bottom > scroll_y
+        let first = self.find_first_item_at_y(scroll_y);
+
+        // Find last item whose top < scroll_y + viewport_height
+        let viewport_bottom = scroll_y + self.viewport_height;
+        let last = self.find_last_item_at_y(viewport_bottom);
 
         // Build new range, clamped to valid bounds
         let start = first.min(self.item_count);
-        let end = (first + count).min(self.item_count);
+        let end = last.min(self.item_count).max(start);
         let new_range = start..end;
 
         if new_range != self.visible_range {
@@ -692,6 +790,13 @@ impl Widget for List {
         let is_variable_height_mode = self.item_height <= 0.0 && self.item_count > 0;
 
         if is_variable_height_mode {
+            // RFC-HAL-134 INV-VIRT-HGT-2: Lock fallback_height after first layout
+            if !self.fallback_height_locked && self.fallback_height > 0.0 {
+                self.fallback_height_locked = true;
+                // Initial build of cumulative_y using fallback heights
+                self.rebuild_cumulative_y();
+            }
+
             let updates: Vec<_> = self.pending_height_updates.borrow_mut().drain(..).collect();
 
             if !updates.is_empty() {
@@ -1162,12 +1267,11 @@ impl InputProjectionProvider for List {
         };
 
         // Compute height
+        // RFC-HAL-134: Use item_display_height for consistent fallback behavior
         let height = if self.item_height > 0.0 {
             self.item_height
-        } else if index < self.measured_heights.len() {
-            self.measured_heights[index]
         } else {
-            0.0
+            self.item_display_height(index)
         };
 
         Some(RectF::new(0.0, y, self.bounds.width, height))

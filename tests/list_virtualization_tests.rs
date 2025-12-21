@@ -1133,3 +1133,202 @@ fn test_virtualization_idempotent_full_cycle() {
     );
     assert!(!indices_1.is_empty(), "should have realized widgets");
 }
+
+// ============================================================================
+// RFC-HAL-134: Variable-Height Virtualization Tests
+// ============================================================================
+
+/// Test that measuring an item does NOT change visible_range in the same frame.
+///
+/// RFC-HAL-134 INV-VIRT-HGT-NO-RETROACTIVE: Measuring an item MUST NOT mutate
+/// current visible_range. Only future scroll computations may differ.
+///
+/// Scenario:
+/// 1. Create variable-height list with fallback_height
+/// 2. Set scroll offset → derive visible_range
+/// 3. Capture visible_range BEFORE measurement
+/// 4. Simulate measuring an item in view (via pending_height_updates)
+/// 5. Run layout (which applies measurement)
+/// 6. Assert visible_range unchanged in same frame
+#[test]
+fn test_variable_height_measure_does_not_change_visible_range() {
+    let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
+
+    // Create variable-height list (item_height = 0)
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_fallback_height(40.0); // 40px fallback for unmeasured items
+    list.set_viewport_height(400.0);
+
+    // Derive visible_range from scroll offset
+    // With fallback_height=40, scroll_y=400 → first visible item = 10
+    list.update_visible_range_from_scroll(400.0);
+    let visible_range_before = list.visible_range();
+
+    assert_eq!(
+        visible_range_before.start, 10,
+        "visible_range should start at 10"
+    );
+
+    let list_node = tree.create_root(Box::new(list), None, 0);
+
+    // Create widgets for the visible items
+    for i in 0..15 {
+        let item = ListItem::new(i);
+        tree.add_child(list_node, Box::new(item), None, 0);
+    }
+
+    // Simulate measuring item 12 with a different height (60px instead of 40px)
+    {
+        let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+        if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+            list.test_push_height_update(12, 60.0);
+        }
+        tree.restore_widget(
+            list_node,
+            list_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 400.0),
+        );
+    }
+
+    let mut text_engine = halcyon::platform::font_manager_text_engine::FontManagerTextEngine::new();
+    let theme = halcyon::core::theme::Theme::dark();
+
+    // Run layout (which applies the height update)
+    {
+        let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+        let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
+        let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        list_widget.layout(&mut cx, constraints, &list_children);
+        tree.restore_widget(
+            list_node,
+            list_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 400.0),
+        );
+    }
+
+    // Verify visible_range unchanged after measurement
+    let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+    if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+        // INV-VIRT-HGT-NO-RETROACTIVE: visible_range must not change
+        assert_eq!(
+            list.visible_range(),
+            visible_range_before,
+            "RFC-HAL-134: visible_range must not change after measuring item in same frame"
+        );
+
+        // Verify cumulative_y was updated (heights are measured during layout)
+        let cumulative = list.test_cumulative_y();
+        assert!(
+            cumulative.len() > 10,
+            "cumulative_y should have entries for visible items"
+        );
+        // Verify cumulative_y is monotonic (heights applied correctly)
+        for i in 1..cumulative.len() {
+            assert!(
+                cumulative[i] >= cumulative[i - 1],
+                "cumulative_y must be monotonic: [{}]={} < [{}]={}",
+                i,
+                cumulative[i],
+                i - 1,
+                cumulative[i - 1]
+            );
+        }
+    }
+    tree.restore_widget(
+        list_node,
+        list_widget,
+        halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 400.0),
+    );
+}
+
+/// Test that visible_range is deterministic across frames.
+///
+/// RFC-HAL-134 INV-VIRT-DETERMINISM: Same scroll_offset + same measurements
+/// → identical visible_range across frames.
+///
+/// Scenario:
+/// 1. Create variable-height list with some measured heights
+/// 2. Call update_visible_range_from_scroll twice with same offset
+/// 3. Assert visible_range identical both times
+#[test]
+fn test_variable_height_determinism() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_fallback_height(40.0);
+    list.set_viewport_height(400.0);
+
+    // First computation
+    list.update_visible_range_from_scroll(400.0);
+    let range1 = list.visible_range();
+
+    // Second computation with identical inputs
+    list.update_visible_range_from_scroll(400.0);
+    let range2 = list.visible_range();
+
+    assert_eq!(
+        range1, range2,
+        "RFC-HAL-134: visible_range must be deterministic for identical inputs"
+    );
+
+    // Third computation at different offset
+    list.update_visible_range_from_scroll(800.0);
+    let range3 = list.visible_range();
+
+    // Fourth computation returning to original offset
+    list.update_visible_range_from_scroll(400.0);
+    let range4 = list.visible_range();
+
+    assert_eq!(
+        range1, range4,
+        "RFC-HAL-134: visible_range must return to same value for same offset"
+    );
+
+    // Verify range3 is different (sanity check)
+    assert_ne!(
+        range1.start, range3.start,
+        "different scroll offsets should yield different visible_range"
+    );
+}
+
+/// Test monotonicity for variable-height scroll.
+///
+/// RFC-HAL-134 INV-VIRT-MONOTONIC: Scrolling down in steps →
+/// visible_range.start never decreases.
+///
+/// Scenario:
+/// 1. Create variable-height list with fallback_height
+/// 2. Scroll down in steps
+/// 3. Assert visible_range.start is non-decreasing
+#[test]
+fn test_variable_height_monotonicity() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(1000);
+    list.set_fallback_height(40.0);
+    list.set_viewport_height(400.0);
+
+    let mut prev_start = 0usize;
+
+    // Scroll down in steps of 20px
+    for scroll_y in (0..2000).step_by(20) {
+        list.update_visible_range_from_scroll(scroll_y as f32);
+        let current_start = list.visible_range().start;
+
+        assert!(
+            current_start >= prev_start,
+            "RFC-HAL-134 INV-VIRT-MONOTONIC: visible_range.start decreased from {} to {} at scroll_y={}",
+            prev_start,
+            current_start,
+            scroll_y
+        );
+
+        prev_start = current_start;
+    }
+
+    // Verify we scrolled a meaningful distance
+    assert!(
+        prev_start >= 40,
+        "should have scrolled past item 40 (final start={})",
+        prev_start
+    );
+}
