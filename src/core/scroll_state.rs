@@ -203,6 +203,80 @@ impl ScrollState {
         self.clamp_offset();
     }
 
+    // =========================================================================
+    // CONTENT EXTENSION CONTRACT (Model 1: Finite Illusion)
+    // =========================================================================
+    //
+    // For virtualized, unbounded feeds that grow over time (e.g. Twitter-style).
+    // Content may extend downward without disturbing viewport or anchors.
+    //
+    // INV-SCROLL-EXTEND-1: Bottom Extension Only
+    //   - Content extent may only grow downward (height += Δ)
+    //   - Top (0.0) is immutable
+    //
+    // INV-SCROLL-EXTEND-2: Viewport Stability
+    //   - Extending content MUST NOT change:
+    //     * logical_offset
+    //     * visible content
+    //     * anchor resolution result
+    //   - Viewport position is invariant under extension
+    //
+    // INV-SCROLL-EXTEND-3: No Re-layout Cascade
+    //   - Extension MUST NOT:
+    //     * trigger anchor resolution
+    //     * recompute visible range
+    //     * instantiate new items
+    //   - Effect is purely on scroll bounds (max_scroll_y)
+    //
+    // INV-SCROLL-EXTEND-4: Immediate Scrollbar Update
+    //   - Scrollbar thumb range reflects new content_extent in the same frame
+    //   - No easing, animation, or deferred update
+    //
+    // INV-SCROLL-EXTEND-5: Jump Safety
+    //   - Programmatic jumps after extension:
+    //     * use final offset only
+    //     * do not realize intermediate items
+    // =========================================================================
+
+    /// Extend content height by delta (downward growth only).
+    ///
+    /// INV-SCROLL-EXTEND-1: delta MUST be >= 0 (bottom extension only).
+    /// INV-SCROLL-EXTEND-2: Viewport position unchanged - no offset clamping.
+    /// INV-SCROLL-EXTEND-3: No anchor mutation, no visible range recompute.
+    /// INV-SCROLL-EXTEND-4: max_scroll_y updated immediately.
+    ///
+    /// Use case: Virtualized infinite feeds where new content appears at bottom.
+    /// After extension, scrollbar reflects new content extent; viewport stays put.
+    #[inline]
+    pub fn extend_content_height(&mut self, delta: f32) {
+        debug_assert!(
+            delta >= 0.0,
+            "INV-SCROLL-EXTEND-1 VIOLATION: delta must be >= 0, got {}",
+            delta
+        );
+        // INV-SCROLL-EXTEND-2: Only content extent changes.
+        // No offset clamping - viewport position must remain unchanged.
+        // INV-SCROLL-EXTEND-3: No anchor mutation here.
+        self.content_extent.height += delta.max(0.0);
+        // INV-SCROLL-EXTEND-4: max_scroll() now returns updated value.
+        // Scrollbar consumers call thumb_fraction()/scroll_fraction() which
+        // read content_extent directly - no additional update needed.
+    }
+
+    /// Extend content width by delta (rightward growth only).
+    ///
+    /// INV-SCROLL-EXTEND-1: delta MUST be >= 0 (right extension only).
+    /// INV-SCROLL-EXTEND-2: Viewport position unchanged - no offset clamping.
+    #[inline]
+    pub fn extend_content_width(&mut self, delta: f32) {
+        debug_assert!(
+            delta >= 0.0,
+            "INV-SCROLL-EXTEND-1 VIOLATION: delta must be >= 0, got {}",
+            delta
+        );
+        self.content_extent.width += delta.max(0.0);
+    }
+
     /// Set viewport extent (visible region size).
     ///
     /// INV-STATE-4: Determined by ScrollContainer's layout constraints.
@@ -745,5 +819,72 @@ mod tests {
 
         // Programmatic not allowed on Y axis while wheel active
         assert_eq!(gs.allows_programmatic(), (true, false));
+    }
+
+    // =========================================================================
+    // Content Extension Contract Tests (INV-SCROLL-EXTEND-*)
+    // =========================================================================
+
+    #[test]
+    fn test_extend_content_height_preserves_offset() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 1000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+        state.set_offset_y(400.0);
+
+        let offset_before = state.logical_offset.y;
+        state.extend_content_height(500.0);
+
+        // INV-SCROLL-EXTEND-2: Offset unchanged
+        assert_eq!(state.logical_offset.y, offset_before);
+        // Content extent increased
+        assert_eq!(state.content_extent.height, 1500.0);
+        // max_scroll increased
+        assert_eq!(state.max_scroll().y, 1300.0); // 1500 - 200
+    }
+
+    #[test]
+    fn test_extend_content_height_does_not_touch_anchor() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 1000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        state.extend_content_height(500.0);
+
+        // INV-SCROLL-EXTEND-3: Anchor not cleared
+        assert!(state.anchor.is_some());
+        assert_eq!(state.anchor.unwrap().target_id, AnchorId::new(42));
+    }
+
+    #[test]
+    fn test_extend_content_height_zero_is_noop() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 1000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        state.extend_content_height(0.0);
+
+        assert_eq!(state.content_extent.height, 1000.0);
+    }
+
+    #[test]
+    fn test_extend_content_width_preserves_offset() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(1000.0, 400.0));
+        state.set_viewport_extent(Size::new(200.0, 400.0));
+        state.set_offset_x(400.0);
+
+        let offset_before = state.logical_offset.x;
+        state.extend_content_width(500.0);
+
+        assert_eq!(state.logical_offset.x, offset_before);
+        assert_eq!(state.content_extent.width, 1500.0);
     }
 }

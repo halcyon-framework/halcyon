@@ -121,6 +121,18 @@ impl ScrollArea {
         self.state.set_content_extent(size);
     }
 
+    /// Extend content height by delta (downward growth only).
+    ///
+    /// INV-SCROLL-EXTEND-1: delta MUST be >= 0 (bottom extension only).
+    /// INV-SCROLL-EXTEND-2: Viewport position unchanged.
+    /// INV-SCROLL-EXTEND-3: No anchor mutation, no visible range recompute.
+    ///
+    /// Use case: Virtualized infinite feeds where new content appears at bottom.
+    /// Forwards directly to ScrollState without reinterpretation.
+    pub fn extend_content_height(&mut self, delta: f32) {
+        self.state.extend_content_height(delta);
+    }
+
     // =========================================================================
     // RFC-HAL-114 Stage 8: Programmatic Scroll API
     // =========================================================================
