@@ -694,11 +694,11 @@ fn variable_height_anchor_stability_under_height_mutation() {
     // Simulate initial heights by pushing updates
     for i in 0..10 {
         let height = 20.0 + (i as f32 * 10.0);
-        list.push_height_update(i, height);
+        list.test_push_height_update(i, height);
     }
 
     // Verify updates are queued
-    assert_eq!(list.pending_height_updates_len(), 10);
+    assert_eq!(list.test_pending_height_updates_len(), 10);
 
     // Get AnchorResolver (should be available for variable-height mode)
     let resolver = list.as_anchor_resolver();
@@ -724,25 +724,14 @@ fn variable_height_anchor_stability_under_height_mutation() {
     // Position should be from cumulative_y which is not yet populated
 
     // Now simulate: item 2's height increases from 40 to 80 (delta = +40)
-    // This should shift item 5's position by +40
-    list.push_height_update(2, 80.0); // was 40.0, now 80.0
+    list.test_push_height_update(2, 80.0);
 
-    // After this change, if anchor resolution uses updated cumulative_y:
-    // - Item 5's new position = old_position + 40
-    // - logical_offset = new_position - viewport_offset
-    // - Visual position = new_position - logical_offset = viewport_offset (unchanged!)
-
-    // The visual stability guarantee:
-    // If heights above anchor change by delta, content_y changes by delta.
-    // ScrollState sets logical_offset = content_y - viewport_offset.
-    // Visual position = content_y - logical_offset = viewport_offset (constant).
-
-    // For this test, we verify the mechanism exists:
+    // Verify the mechanism exists:
     // 1. Height updates can be pushed
     // 2. Updates are queued for next layout
     // 3. resolve_anchor uses cumulative_y (not fixed-height math)
     assert_eq!(
-        list.pending_height_updates_len(),
+        list.test_pending_height_updates_len(),
         11,
         "Height update should be queued"
     );

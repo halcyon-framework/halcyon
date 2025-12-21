@@ -1,6 +1,6 @@
 // RFC-HAL-114 ListItem Widget
-// Stage 2: Stateless item within a List. Selection/focus state owned by parent List.
-// Stage 3: Visual State Query.
+// Stage 2: Stateless item, selection/focus owned by parent List.
+// Stage 3: Visual state query via closure.
 // Stage 4: Dynamic index via set_index() for virtualization.
 
 use crate::core::event::{Event, EventPhase, Modifiers, PointerButton, PointerEventKind};
@@ -11,33 +11,15 @@ use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::list_state::ListItemVisualState;
 
-// ============================================================================
-// ListItem Widget (RFC-HAL-114 Stage 2)
-// ============================================================================
-
-/// Stateless item within a List.
-///
-/// Selection and focus state are owned by the parent List (INV-SEL1).
-/// ListItem only stores its index and handles hit-testing.
-/// Visual state is queried via closure (Stage 3), not stored.
+/// Stateless item within a List (INV-SEL1: Selection owned by parent List).
 pub struct ListItem {
     id: WidgetInternalId,
-    /// Index of this item within the parent List.
     index: usize,
-    /// Cached bounds from layout.
     bounds: Size,
-    /// Previous measured height (for change detection in variable-height mode).
     previous_height: f32,
-    /// Child content node.
     child: Option<NodeId>,
-    /// Callback to notify parent List of click.
-    /// This is set by the List during tree construction.
     on_click: Option<Box<dyn FnMut(usize, Modifiers)>>,
-    /// Callback to notify parent List of height change (variable-height mode).
-    /// Called when measured height differs from previous.
     on_height_change: Option<Box<dyn FnMut(usize, f32)>>,
-    /// Callback to query visual state from parent List (Stage 3).
-    /// Returns fresh visual state for this item's index.
     visual_state_provider: Option<Box<dyn Fn(usize) -> ListItemVisualState>>,
 }
 
@@ -92,10 +74,7 @@ impl ListItem {
         self
     }
 
-    /// Set the height change callback (called by parent List in variable-height mode).
-    ///
-    /// Called when this item's measured height differs from its previous value.
-    /// Callback receives (index, new_height).
+    /// Set the height change callback (variable-height mode).
     pub(crate) fn set_on_height_change<F>(&mut self, callback: F)
     where
         F: FnMut(usize, f32) + 'static,
@@ -103,14 +82,9 @@ impl ListItem {
         self.on_height_change = Some(Box::new(callback));
     }
 
-    // ========================================================================
-    // Visual State Query (RFC-HAL-114 Stage 3)
-    // ========================================================================
+    // Stage 3: Visual State Query
 
-    /// Set the visual state provider (called by parent List).
-    ///
-    /// The provider returns fresh visual state for a given index.
-    /// ListItem does NOT store the state; it queries on demand.
+    /// Set the visual state provider.
     pub fn set_visual_state_provider<F>(&mut self, provider: F)
     where
         F: Fn(usize) -> ListItemVisualState + 'static,
@@ -128,9 +102,6 @@ impl ListItem {
     }
 
     /// Query the current visual state for this item.
-    ///
-    /// Returns `ListItemVisualState::default()` if no provider is set.
-    /// Visual state is always derived fresh (no caching).
     pub fn visual_state(&self) -> ListItemVisualState {
         self.visual_state_provider
             .as_ref()
@@ -155,7 +126,6 @@ impl Widget for ListItem {
         constraints: Constraints,
         children: &[NodeId],
     ) -> LayoutResult {
-        // Use first child if available, otherwise use children from parameter
         let child = self.child.or_else(|| children.first().copied());
 
         let new_height = if let Some(child_id) = child {
@@ -166,20 +136,17 @@ impl Widget for ListItem {
                 self.bounds = result.size;
                 result.size.height
             } else {
-                // No child: use minimum size
                 let size = Size::new(constraints.min_width, constraints.min_height.max(24.0));
                 self.bounds = size;
                 size.height
             }
         } else {
-            // No child: use minimum size
             let size = Size::new(constraints.min_width, constraints.min_height.max(24.0));
             self.bounds = size;
             size.height
         };
 
-        // Detect height change and notify parent (variable-height mode support)
-        // Height change is reported for the NEXT frame's anchor resolution.
+        // Stage 0: Report height change for next frame's anchor resolution.
         if (new_height - self.previous_height).abs() > 0.01 && self.previous_height > 0.0 {
             if let Some(callback) = &mut self.on_height_change {
                 callback(self.index, new_height);
@@ -190,9 +157,7 @@ impl Widget for ListItem {
         LayoutResult::fit(self.bounds)
     }
 
-    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
-        // Stage 2: No paint rules. Children are painted by tree traversal.
-    }
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
 
     fn id(&self) -> WidgetInternalId {
         self.id
@@ -215,7 +180,6 @@ impl Widget for ListItem {
                     if pe.button != Some(PointerButton::Primary) {
                         return false;
                     }
-                    // Capture pointer for proper up detection
                     cx.capture_pointer(PointerButton::Primary);
                     true
                 }
@@ -223,15 +187,12 @@ impl Widget for ListItem {
                     if pe.button != Some(PointerButton::Primary) {
                         return false;
                     }
-                    // Check if still inside bounds
                     let (local_x, local_y) = pe.local_pos;
                     let inside = local_x >= 0.0
                         && local_x <= self.bounds.width
                         && local_y >= 0.0
                         && local_y <= self.bounds.height;
-
                     if inside {
-                        // Notify parent of click
                         if let Some(callback) = &mut self.on_click {
                             callback(self.index, pe.modifiers);
                         }
@@ -245,7 +206,6 @@ impl Widget for ListItem {
     }
 
     fn focusable(&self) -> bool {
-        // ListItem itself is not focusable; focus is managed by parent List
         false
     }
 }
