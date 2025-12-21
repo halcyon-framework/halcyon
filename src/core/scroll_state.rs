@@ -600,6 +600,79 @@ impl ScrollState {
         resolver.resolve_anchor(anchor)
     }
 
+    // =========================================================================
+    // ANCHOR-BASED SCROLL JUMP CONTRACT (Stage 6: Explicit, Single-Shot)
+    // =========================================================================
+    //
+    // One-shot, explicit jump API that scrolls to an anchor using the
+    // already-resolved position. First mutating consumer of anchor system.
+    //
+    // INV-ANCHOR-JUMP-1: Explicit Call Only
+    //   - No automatic jumps anywhere else
+    //   - Jump only occurs when this method is called
+    //
+    // INV-ANCHOR-JUMP-2: Single Resolver Call
+    //   - Must reuse read-only resolution logic (resolve_anchor_position)
+    //   - Resolver called exactly once
+    //
+    // INV-ANCHOR-JUMP-3: Single Mutation
+    //   - Offset written exactly once
+    //   - No intermediate states
+    //
+    // INV-ANCHOR-JUMP-4: Anchor Preserved
+    //   - Jump does NOT clear or mutate anchor
+    //   - Anchor remains available for subsequent operations
+    //
+    // INV-ANCHOR-JUMP-5: No Side Effects
+    //   - No trimming, no extending, no invalidation
+    //   - Only offset mutation
+    // =========================================================================
+
+    /// Jump to anchor position (explicit, single-shot).
+    ///
+    /// INV-ANCHOR-JUMP-1: This is the ONLY place where anchor-based jump occurs.
+    /// INV-ANCHOR-JUMP-2: Resolver called exactly once via resolve_anchor_position.
+    /// INV-ANCHOR-JUMP-3: Offset written exactly once.
+    /// INV-ANCHOR-JUMP-4: Anchor preserved after jump.
+    /// INV-ANCHOR-JUMP-5: No side effects - only offset mutation.
+    ///
+    /// Returns true if jump occurred, false if no anchor or resolution failed.
+    ///
+    /// Computation:
+    /// - target_offset = resolved_point - anchor.viewport_offset
+    /// - Clamped to [0, max_scroll]
+    #[inline]
+    pub fn jump_to_anchor(&mut self, resolver: &dyn AnchorResolver) -> bool {
+        // INV-ANCHOR-JUMP-1: No anchor = no jump
+        let anchor = match &self.anchor {
+            Some(a) => a,
+            None => return false,
+        };
+
+        // INV-ANCHOR-JUMP-2: Single resolver call via read-only path
+        let resolved = match resolver.resolve_anchor(anchor) {
+            Some(p) => p,
+            None => return false,
+        };
+
+        // Capture viewport_offset before any mutation
+        let viewport_offset = anchor.viewport_offset;
+
+        // Compute target offset: resolved_point - viewport_offset
+        let target_x = resolved.x - viewport_offset.x;
+        let target_y = resolved.y - viewport_offset.y;
+
+        // INV-ANCHOR-JUMP-3: Single mutation - clamp to [0, max_scroll]
+        let max = self.max_scroll();
+        self.logical_offset.x = target_x.clamp(0.0, max.x);
+        self.logical_offset.y = target_y.clamp(0.0, max.y);
+
+        // INV-ANCHOR-JUMP-4: Anchor NOT cleared
+        // INV-ANCHOR-JUMP-5: No side effects - we only touched logical_offset
+
+        true
+    }
+
     /// Set viewport extent (visible region size).
     ///
     /// INV-STATE-4: Determined by ScrollContainer's layout constraints.
@@ -1747,5 +1820,224 @@ mod tests {
             state.anchor.is_some(),
             "Anchor must not be invalidated on resolution failure"
         );
+    }
+
+    // =========================================================================
+    // Anchor-Based Scroll Jump Tests (INV-ANCHOR-JUMP-*)
+    // =========================================================================
+
+    #[test]
+    fn test_jump_to_anchor_succeeds_with_valid_anchor() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 2000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        // Anchor with viewport_offset = (0, 50) means target should appear 50px from top
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        // Resolver returns target at (0, 500)
+        let resolver = CountingResolver::new(Some(Point::new(0.0, 500.0)));
+
+        let result = state.jump_to_anchor(&resolver);
+
+        // Jump should succeed
+        assert!(result, "Jump should succeed with valid anchor");
+
+        // INV-ANCHOR-JUMP-3: Offset = resolved - viewport_offset = 500 - 50 = 450
+        assert_eq!(state.logical_offset.y, 450.0);
+    }
+
+    #[test]
+    fn test_jump_to_anchor_returns_false_when_no_anchor() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 2000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+        state.set_offset_y(100.0);
+
+        assert!(state.anchor.is_none());
+
+        let resolver = CountingResolver::new(Some(Point::new(0.0, 500.0)));
+
+        // INV-ANCHOR-JUMP-1: No anchor = no jump
+        let result = state.jump_to_anchor(&resolver);
+
+        assert!(!result, "Jump should fail when no anchor");
+        // Offset unchanged
+        assert_eq!(state.logical_offset.y, 100.0);
+        // Resolver not called
+        assert_eq!(resolver.calls(), 0);
+    }
+
+    #[test]
+    fn test_jump_to_anchor_returns_false_when_resolver_fails() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 2000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+        state.set_offset_y(100.0);
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        // Resolver returns None (target not found)
+        let resolver = CountingResolver::new(None);
+
+        let result = state.jump_to_anchor(&resolver);
+
+        assert!(!result, "Jump should fail when resolver returns None");
+        // Offset unchanged
+        assert_eq!(state.logical_offset.y, 100.0);
+    }
+
+    #[test]
+    fn test_jump_to_anchor_offset_computation() {
+        let mut state = ScrollState::new();
+        // Content larger than viewport in both dimensions to allow scrolling
+        state.set_content_extent(Size::new(800.0, 2000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+        // max_scroll = (400, 1800)
+
+        // Target at (30, 100) in content space, should appear at (10, 25) in viewport
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(10.0, 25.0), // viewport_offset
+        );
+        state.set_anchor(anchor);
+
+        // Resolver returns target position
+        let resolver = CountingResolver::new(Some(Point::new(30.0, 100.0)));
+
+        state.jump_to_anchor(&resolver);
+
+        // offset = resolved - viewport_offset
+        // x = 30 - 10 = 20
+        // y = 100 - 25 = 75
+        assert_eq!(state.logical_offset.x, 20.0);
+        assert_eq!(state.logical_offset.y, 75.0);
+    }
+
+    #[test]
+    fn test_jump_to_anchor_clamps_correctly() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 1000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+        // max_scroll = (0, 800)
+
+        // Anchor that would result in negative offset
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(1),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 100.0), // viewport_offset
+        );
+        state.set_anchor(anchor);
+
+        // Resolver returns target at (0, 50) - offset would be 50 - 100 = -50
+        let resolver = CountingResolver::new(Some(Point::new(0.0, 50.0)));
+
+        state.jump_to_anchor(&resolver);
+
+        // Clamped to 0
+        assert_eq!(state.logical_offset.y, 0.0);
+
+        // Now test clamping to max
+        let anchor2 = ScrollAnchor::new(
+            AnchorId::new(2),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 0.0), // viewport_offset
+        );
+        state.set_anchor(anchor2);
+
+        // Resolver returns target at (0, 900) - would exceed max (800)
+        let resolver2 = CountingResolver::new(Some(Point::new(0.0, 900.0)));
+
+        state.jump_to_anchor(&resolver2);
+
+        // Clamped to max
+        assert_eq!(state.logical_offset.y, 800.0);
+    }
+
+    #[test]
+    fn test_jump_to_anchor_preserves_anchor() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 2000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(10.0, 20.0),
+            Point::new(30.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        let resolver = CountingResolver::new(Some(Point::new(100.0, 500.0)));
+
+        state.jump_to_anchor(&resolver);
+
+        // INV-ANCHOR-JUMP-4: Anchor must still exist with same values
+        assert!(
+            state.anchor.is_some(),
+            "Anchor must be preserved after jump"
+        );
+        let a = state.anchor.unwrap();
+        assert_eq!(a.target_id, AnchorId::new(42));
+        assert_eq!(a.target_offset, Point::new(10.0, 20.0));
+        assert_eq!(a.viewport_offset, Point::new(30.0, 50.0));
+    }
+
+    #[test]
+    fn test_jump_to_anchor_calls_resolver_once() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 2000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        let resolver = CountingResolver::new(Some(Point::new(0.0, 500.0)));
+
+        state.jump_to_anchor(&resolver);
+
+        // INV-ANCHOR-JUMP-2: Resolver called exactly once
+        assert_eq!(resolver.calls(), 1, "Resolver must be called exactly once");
+    }
+
+    #[test]
+    fn test_jump_to_anchor_no_geometry_side_effects() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 2000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        let content_before = state.content_extent;
+        let viewport_before = state.viewport_extent;
+        let max_before = state.max_scroll();
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        let resolver = CountingResolver::new(Some(Point::new(0.0, 500.0)));
+
+        state.jump_to_anchor(&resolver);
+
+        // INV-ANCHOR-JUMP-5: No side effects - geometry unchanged
+        assert_eq!(state.content_extent, content_before);
+        assert_eq!(state.viewport_extent, viewport_before);
+        assert_eq!(state.max_scroll(), max_before);
     }
 }
