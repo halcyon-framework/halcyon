@@ -737,27 +737,6 @@ impl Widget for ScrollArea {
     fn wants_scroll(&self) -> bool {
         true
     }
-
-    // ========================================================================
-    // RFC-HAL-131A Stage 14: Post-Layout Anchor Resolution
-    // ========================================================================
-
-    fn needs_post_layout_anchor_resolution(&self) -> bool {
-        true
-    }
-
-    fn scroll_content_node(&self) -> Option<crate::core::widget_tree::NodeId> {
-        Some(self.content)
-    }
-
-    fn post_layout_anchor_resolution(
-        &mut self,
-        resolver: &dyn crate::core::scroll_state::AnchorResolver,
-    ) {
-        // INV-B6: Only mutates internal scroll state (logical_offset, anchor_dirty).
-        // Does NOT change measured sizes, trigger layout, or change widget rects.
-        self.post_layout_resolve_anchors(resolver);
-    }
 }
 
 impl ScrollArea {

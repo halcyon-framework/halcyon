@@ -553,48 +553,6 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         None
     }
 
-    // ========================================================================
-    // RFC-HAL-131A Stage 14: Post-Layout Anchor Resolution
-    // ========================================================================
-
-    /// RFC-HAL-131A Stage 14: Whether this widget needs post-layout anchor resolution.
-    ///
-    /// Returns true only for widgets that own scroll anchors (e.g., ScrollArea).
-    /// This is NOT a generic post-layout hook - it is specific to scroll anchor
-    /// resolution and participates in the frame pipeline's post-layout phase.
-    ///
-    /// INV-B4: Only ScrollArea participates in anchor post-layout resolution.
-    /// Default: false (most widgets do not need this)
-    fn needs_post_layout_anchor_resolution(&self) -> bool {
-        false
-    }
-
-    /// RFC-HAL-131A Stage 14: Get the content node for scroll anchor resolution.
-    ///
-    /// Returns the NodeId of the content widget that provides anchor resolution.
-    /// Used by the post-layout phase to obtain the AnchorResolver.
-    ///
-    /// Default: None (only ScrollArea overrides this)
-    fn scroll_content_node(&self) -> Option<crate::core::widget_tree::NodeId> {
-        None
-    }
-
-    /// RFC-HAL-131A Stage 14: Perform post-layout anchor resolution.
-    ///
-    /// Called by the frame pipeline after layout completes but before paint.
-    /// The resolver is obtained from this widget's content child.
-    ///
-    /// INV-B6: Only allowed to mutate internal scroll state (logical offset,
-    /// anchor dirty flags). Must NOT change measured sizes, trigger layout,
-    /// or change widget rects.
-    ///
-    /// Default: no-op (only ScrollArea overrides this)
-    fn post_layout_anchor_resolution(
-        &mut self,
-        _resolver: &dyn crate::core::scroll_state::AnchorResolver,
-    ) {
-    }
-
     /// Return text info if this widget displays text
     /// Returns (text, font_size, color) for widgets like Label
     /// Used by Button to paint text with proper centering

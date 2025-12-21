@@ -10,6 +10,7 @@ use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
 use crate::core::widget::{LayoutContext, PaintContext};
 use crate::core::widget_tree::{NodeId, OverflowMode, WidgetDirty, WidgetTree};
+use crate::prelude::ScrollArea;
 use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::runtime::ActionRegistry;
 use std::sync::Arc;
@@ -222,39 +223,66 @@ pub struct EngineFrameContext {
 /// This is the post-layout phase that resolves scroll anchors for all
 /// ScrollArea widgets in the tree. Called between layout_tree and paint_tree.
 ///
-/// Frame ordering (INV-B1):
-///   layout_tree() → post_layout_resolve_scroll_anchors() → paint_tree()
+/// RFC-HAL-131A Stage 14: Engine-owned post-layout anchor resolution.
 ///
-/// Implementation notes:
-/// - INV-B3: Read-only traversal of widget tree topology
-/// - INV-B4: Only ScrollArea participates (no generic post-layout hook)
-/// - INV-B6: Only mutates ScrollArea internal scroll state
-/// - INV-B7: Uses typed index (scroll_anchor_nodes), not downcasting
+/// Frame ordering: layout_tree() → post_layout_resolve_scroll_anchors() → paint_tree()
+///
+/// This is engine-owned, NOT a Widget trait hook:
+/// - Iterates typed index of ScrollArea nodes
+/// - Matches concrete ScrollArea type via downcast
+/// - Calls ScrollArea::post_layout_resolve_anchors directly
 pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
-    // INV-B5: Deterministic order via typed index (insertion order)
-    // Clone to avoid borrowing tree while we mutate individual widgets
+    use crate::core::scroll_state::AnchorResolver;
+
+    // Clone typed index to allow mutable access during iteration
     let nodes: Vec<NodeId> = tree.scroll_anchor_nodes().to_vec();
 
     for node_id in nodes {
-        // Take widget out of tree temporarily (take/restore pattern)
-        let (mut widget, _children, rect) = match tree.take_widget(node_id) {
-            Some(data) => data,
-            None => continue,
+        // Phase 1: Get content_id from ScrollArea (immutable borrow, then release)
+        let content_id = {
+            let Some(node) = tree.node(node_id) else {
+                continue;
+            };
+            let Some(scroll_area) = node.widget.as_any().downcast_ref::<ScrollArea>() else {
+                continue;
+            };
+            scroll_area.content
         };
 
-        // Get content node from widget (ScrollArea stores its content NodeId internally)
-        // This avoids downcasting - we use the Widget trait method
-        if let Some(content_id) = widget.scroll_content_node() {
-            if let Some(content_node) = tree.node(content_id) {
-                if let Some(resolver) = content_node.widget.as_anchor_resolver() {
-                    // INV-B6: Only mutates widget's internal scroll state
-                    widget.post_layout_anchor_resolution(resolver);
-                }
-            }
+        // Phase 2: Check if content has resolver and get pointer
+        // Store as raw pointer to avoid holding a borrow
+        let has_resolver = tree
+            .node(content_id)
+            .is_some_and(|n| n.widget.as_anchor_resolver().is_some());
+        if !has_resolver {
+            continue;
         }
 
-        // Restore widget to tree
-        tree.restore_widget(node_id, widget, rect);
+        // Use tree pointer to avoid borrow conflict
+        // SAFETY: We're accessing two different nodes (content_id vs node_id).
+        // ScrollArea's content is never itself, so these are always distinct.
+        // We only mutate node_id's widget; content_id's widget is read-only.
+        let tree_ptr = tree as *mut WidgetTree;
+
+        // Phase 3: Get resolver from content (via raw pointer to tree)
+        let resolver: &dyn AnchorResolver = unsafe {
+            let tree_ref = &*tree_ptr;
+            tree_ref
+                .node(content_id)
+                .and_then(|n| n.widget.as_anchor_resolver())
+                .unwrap() // Safe: we checked has_resolver above
+        };
+
+        // Phase 4: Get mutable access to ScrollArea and resolve anchors
+        let scroll_area: &mut ScrollArea = unsafe {
+            let tree_mut = &mut *tree_ptr;
+            tree_mut
+                .node_mut(node_id)
+                .and_then(|n| n.widget.as_any_mut().downcast_mut::<ScrollArea>())
+                .unwrap() // Safe: we verified this is ScrollArea in Phase 1
+        };
+
+        scroll_area.post_layout_resolve_anchors(resolver);
     }
 }
 

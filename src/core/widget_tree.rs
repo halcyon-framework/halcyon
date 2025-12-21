@@ -4,9 +4,9 @@ use crate::core::hit_test::{
 };
 use crate::core::layout::{Constraints, FlexParams, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
-use crate::core::widget::{Widget, WidgetContentKey};
+use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetContentKey, WidgetDowncast};
+use crate::prelude::ScrollArea;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use std::any::Any;
 use std::collections::HashMap;
 
 // ============================================================================
@@ -191,9 +191,9 @@ pub struct WidgetTree {
     /// RFC-HAL-128 Stage 5 INV-WL1: Pending widget removals for EventRouter notification.
     /// Widgets removed via remove_node are collected here for later cleanup.
     pending_widget_removals: Vec<TreeWidgetId>,
-    /// RFC-HAL-131A Stage 14 INV-B7: Typed index of nodes needing post-layout anchor resolution.
-    /// Populated during node insertion when widget.needs_post_layout_anchor_resolution() is true.
-    /// Used by post_layout_resolve_scroll_anchors() to avoid downcasting scans.
+    /// RFC-HAL-131A Stage 14: Typed index of ScrollArea nodes for post-layout anchor resolution.
+    /// Populated during node insertion by concrete type check (downcast to ScrollArea).
+    /// Used by post_layout_resolve_scroll_anchors() to iterate only ScrollArea nodes.
     scroll_anchor_nodes: Vec<NodeId>,
 }
 
@@ -270,8 +270,8 @@ impl WidgetTree {
         let widget_id = self.alloc_widget_id();
         let node_id = self.alloc_node_id();
 
-        // RFC-HAL-131A Stage 14 INV-B7: Check before moving widget into node
-        let needs_anchor_resolution = widget.needs_post_layout_anchor_resolution();
+        // RFC-HAL-131A Stage 14: Check for ScrollArea using concrete type (no Widget trait query)
+        let is_scroll_area = widget.as_any().downcast_ref::<ScrollArea>().is_some();
 
         let mut node = WidgetNode::new(widget_id, widget, key, z_order);
         node.widget.on_mount();
@@ -280,8 +280,8 @@ impl WidgetTree {
         self.id_to_node.insert(widget_id, node_id);
         self.root = Some(node_id);
 
-        // RFC-HAL-131A Stage 14 INV-B7: Register in typed index if needed
-        if needs_anchor_resolution {
+        // RFC-HAL-131A Stage 14: Register ScrollArea in typed index
+        if is_scroll_area {
             self.scroll_anchor_nodes.push(node_id);
         }
 
@@ -303,8 +303,8 @@ impl WidgetTree {
         let widget_id = self.alloc_widget_id();
         let node_id = self.alloc_node_id();
 
-        // RFC-HAL-131A Stage 14 INV-B7: Check before moving widget into node
-        let needs_anchor_resolution = widget.needs_post_layout_anchor_resolution();
+        // RFC-HAL-131A Stage 14: Check for ScrollArea using concrete type (no Widget trait query)
+        let is_scroll_area = widget.as_any().downcast_ref::<ScrollArea>().is_some();
 
         let mut node = WidgetNode::new(widget_id, widget, key, z_order);
         node.parent = Some(parent_id);
@@ -331,8 +331,8 @@ impl WidgetTree {
         self.nodes[node_id.0] = Some(node);
         self.id_to_node.insert(widget_id, node_id);
 
-        // RFC-HAL-131A Stage 14 INV-B7: Register in typed index if needed
-        if needs_anchor_resolution {
+        // RFC-HAL-131A Stage 14: Register ScrollArea in typed index
+        if is_scroll_area {
             self.scroll_anchor_nodes.push(node_id);
         }
 
@@ -380,7 +380,7 @@ impl WidgetTree {
         let mut to_remove = vec![node_id];
 
         while let Some(current_id) = to_remove.pop() {
-            // RFC-HAL-131A Stage 14 INV-B7: Unregister from typed index
+            // RFC-HAL-131A Stage 14: Unregister from typed index
             self.scroll_anchor_nodes.retain(|&id| id != current_id);
 
             if let Some(mut node) = self.nodes[current_id.0].take() {
@@ -471,12 +471,11 @@ impl WidgetTree {
     // RFC-HAL-131A Stage 14: Post-Layout Anchor Resolution Support
     // ========================================================================
 
-    /// RFC-HAL-131A Stage 14 INV-B7: Get typed index of scroll anchor nodes.
+    /// RFC-HAL-131A Stage 14: Get typed index of ScrollArea nodes.
     ///
-    /// Returns NodeIds of widgets that need post-layout anchor resolution.
+    /// Returns NodeIds of ScrollArea widgets for post-layout anchor resolution.
     /// This list is maintained during tree operations, not computed by scanning.
-    ///
-    /// INV-B5: Order is deterministic (insertion order).
+    /// Order is deterministic (insertion order).
     pub fn scroll_anchor_nodes(&self) -> &[NodeId] {
         &self.scroll_anchor_nodes
     }
@@ -1714,8 +1713,6 @@ impl Default for WidgetTree {
 // ============================================================================
 // DummyWidget - Temporary placeholder for take/restore pattern
 // ============================================================================
-
-use crate::core::widget::{LayoutContext, PaintContext, WidgetDowncast};
 
 /// Dummy widget used as temporary placeholder during take/restore
 struct DummyWidget;
