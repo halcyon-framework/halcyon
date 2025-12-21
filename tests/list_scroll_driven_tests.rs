@@ -351,6 +351,7 @@ fn test_scroll_area_list_integration() {
 
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 240.0));
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 240.0));
     }
@@ -389,6 +390,7 @@ fn test_scroll_area_list_integration() {
 
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 240.0));
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 240.0));
     }
@@ -449,6 +451,7 @@ fn test_scroll_area_list_selection_visible_after_scroll() {
 
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 240.0));
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 240.0));
     }
@@ -464,6 +467,7 @@ fn test_scroll_area_list_selection_visible_after_scroll() {
 
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 240.0));
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 240.0));
     }
@@ -646,6 +650,7 @@ fn test_scroll_driven_fixed_offset_determinism() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 400.0));
     }
@@ -665,6 +670,7 @@ fn test_scroll_driven_fixed_offset_determinism() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 400.0));
     }
@@ -877,6 +883,7 @@ fn test_scroll_driven_no_layout_side_effects_on_visible_range() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 400.0));
     }
@@ -898,6 +905,7 @@ fn test_scroll_driven_no_layout_side_effects_on_visible_range() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 400.0));
     }
@@ -935,6 +943,7 @@ fn test_scroll_driven_no_layout_side_effects_on_visible_range() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 400.0));
     }

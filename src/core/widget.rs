@@ -82,6 +82,10 @@ impl<'a> LayoutContext<'a> {
             None => return Size::zero(),
         };
 
+        // RFC-HAL-134: Engine-controlled pre-layout hook.
+        // INV-PHASE-TRANSITION-1: Phase transitions happen in pre_layout(), not in layout().
+        widget.pre_layout();
+
         // RFC-HAL-086 Stage 2: Call layout on child, returns LayoutResult
         let result = widget.layout(self, constraints, &children);
         let size = result.size;
@@ -127,6 +131,9 @@ impl<'a> LayoutContext<'a> {
             None => return,
         };
 
+        // RFC-HAL-134: Engine-controlled pre-layout hook.
+        widget.pre_layout();
+
         // Re-layout with tight constraints
         let constraints = Constraints::tight(size);
         let _result = widget.layout(self, constraints, &children);
@@ -164,6 +171,9 @@ impl<'a> LayoutContext<'a> {
             Some(data) => data,
             None => return,
         };
+
+        // RFC-HAL-134: Engine-controlled pre-layout hook.
+        widget.pre_layout();
 
         // RFC-HAL-086 Stage 2: Re-layout with provided constraints, extract size
         let result = widget.layout(self, constraints, &children);
@@ -546,6 +556,15 @@ pub trait Widget: Any + sealed::WidgetDowncast {
 
     /// Optional: called once when widget node is removed from the tree
     fn on_unmount(&mut self) {}
+
+    /// RFC-HAL-134: Engine-controlled pre-layout hook.
+    ///
+    /// Called by the engine immediately before `layout()`. Widgets that need
+    /// phase separation (like List) use this to transition into layout phase.
+    ///
+    /// INV-PHASE-TRANSITION-1: Phase transitions happen here, not in layout().
+    /// Default: no-op for widgets without phase separation.
+    fn pre_layout(&mut self) {}
 
     /// RFC-HAL-131A: Return reference to AnchorResolver if this widget supports anchor resolution.
     /// Used by ScrollArea to resolve anchors before layout.

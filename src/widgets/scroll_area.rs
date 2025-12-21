@@ -637,6 +637,8 @@ impl Widget for ScrollArea {
         let content_size = if let Some((mut content_widget, content_children, _rect)) =
             cx.tree.take_widget(self.content)
         {
+            // RFC-HAL-134: Engine-controlled pre-layout hook.
+            content_widget.pre_layout();
             let result = content_widget.layout(cx, content_constraints, &content_children);
 
             // RFC-HAL-131A: Use content_size for scroll extent (supports virtualization)

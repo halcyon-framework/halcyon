@@ -208,6 +208,8 @@ fn do_layout(
     let (mut scroll_widget, scroll_children, _) = tree.take_widget(scroll_node).unwrap();
     let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
     let constraints = Constraints::tight(viewport_size);
+    // RFC-HAL-134: Engine calls pre_layout() before layout()
+    scroll_widget.pre_layout();
     scroll_widget.layout(&mut cx, constraints, &scroll_children);
     tree.restore_widget(
         scroll_node,

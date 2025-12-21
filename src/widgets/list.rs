@@ -633,9 +633,9 @@ impl List {
     /// Transition from ScrollCompute to LayoutApply phase.
     ///
     /// RFC-HAL-134: This is the ONLY explicit transition point.
-    /// Must be called before layout() in the engine's layout pass.
+    /// Called by pre_layout() which is invoked by the engine before layout().
     ///
-    /// INV-PHASE-TRANSITION-1: Transition is explicit, not implicit.
+    /// INV-PHASE-TRANSITION-1: Transition is engine-controlled via pre_layout().
     /// INV-PHASE-TRANSITION-2: begin_layout() is only valid from ScrollCompute.
     pub fn begin_layout(&mut self) {
         debug_assert!(
@@ -898,17 +898,33 @@ impl WidgetDowncast for List {
 }
 
 impl Widget for List {
+    /// RFC-HAL-134: Engine-controlled pre-layout hook.
+    ///
+    /// INV-PHASE-TRANSITION-1: Phase transition happens here, centralized in engine.
+    /// The engine calls this exactly once before layout().
+    fn pre_layout(&mut self) {
+        // Only transition if we're in ScrollCompute (normal case).
+        // If already in LayoutApply, this is a no-op (re-layout scenario).
+        if self.current_phase == ListPhase::ScrollCompute {
+            self.begin_layout();
+        }
+    }
+
     fn layout(
         &mut self,
         cx: &mut LayoutContext,
         constraints: Constraints,
         children: &[NodeId],
     ) -> LayoutResult {
-        // RFC-HAL-134: Transition to LayoutApply phase at start of layout.
-        // INV-PHASE-TRANSITION-1: This is the single, explicit transition point.
-        if self.current_phase == ListPhase::ScrollCompute {
-            self.begin_layout();
-        }
+        // RFC-HAL-134: List::layout() MUST be called in LayoutApply phase.
+        // INV-PHASE-TRANSITION-1: Phase transitions occur in pre_layout(), not here.
+        // If this assertion fires, the engine failed to call pre_layout().
+        debug_assert!(
+            self.current_phase == ListPhase::LayoutApply,
+            "RFC-HAL-134 VIOLATION: List::layout() called in {:?} phase. \
+             Engine must call pre_layout() before layout().",
+            self.current_phase
+        );
 
         // RFC-HAL-131A Stage 16: INV-SCROLL-DIRTY-3
         // Realization MUST NOT occur during anchor resolution phase.

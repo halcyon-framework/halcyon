@@ -593,6 +593,10 @@ fn layout_node(
     // Create context with mutable tree reference
     let mut cx = LayoutContext::new(tree, text_engine, theme);
 
+    // RFC-HAL-134: Engine-controlled pre-layout hook.
+    // INV-PHASE-TRANSITION-1: Phase transitions happen in pre_layout(), not in layout().
+    widget.pre_layout();
+
     // RFC-HAL-086 Stage 2: Call layout with children slice, extract size from LayoutResult
     let result = widget.layout(&mut cx, constraints, &children);
     let size = result.size;

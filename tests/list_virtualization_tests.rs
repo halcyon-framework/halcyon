@@ -161,6 +161,8 @@ fn test_virtualized_layout_only_lays_out_visible_count_widgets() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        // RFC-HAL-134: Engine calls pre_layout() before layout()
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(
             list_node,
@@ -214,6 +216,8 @@ fn test_virtualized_visual_state_correct_for_visible_items() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        // RFC-HAL-134: Engine calls pre_layout() before layout()
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(
             list_node,
@@ -279,6 +283,8 @@ fn test_visible_range_move_updates_visual_state() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        // RFC-HAL-134: Engine calls pre_layout() before layout()
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(
             list_node,
@@ -310,6 +316,8 @@ fn test_visible_range_move_updates_visual_state() {
 
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        // RFC-HAL-134: Engine calls pre_layout() before layout()
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(
             list_node,
@@ -364,6 +372,8 @@ fn test_fewer_widgets_than_visible_range() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        // RFC-HAL-134: Engine calls pre_layout() before layout()
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(
             list_node,
@@ -438,6 +448,8 @@ fn test_large_logical_list_small_widget_pool() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        // RFC-HAL-134: Engine calls pre_layout() before layout()
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(
             list_node,
@@ -515,6 +527,7 @@ fn test_prefetch_window_extends_realization() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 560.0)); // Height for 14 items
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(
             list_node,
@@ -612,6 +625,7 @@ fn test_prefetch_clamped_at_start() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 280.0));
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(
             list_node,
@@ -665,6 +679,7 @@ fn test_prefetch_clamped_at_end() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 280.0));
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(
             list_node,
@@ -730,6 +745,7 @@ fn test_prefetch_deterministic_stability() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 560.0));
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(
             list_node,
@@ -766,6 +782,7 @@ fn test_prefetch_deterministic_stability() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 560.0));
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(
             list_node,
@@ -848,6 +865,8 @@ fn test_backward_compat_no_explicit_item_count() {
 
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        // RFC-HAL-134: Engine calls pre_layout() before layout()
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
 
         // After layout, item_count is inferred from children
@@ -921,6 +940,8 @@ fn test_realized_range_not_scroll_sensitive() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        // RFC-HAL-134: Engine calls pre_layout() before layout()
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(
             list_node,
@@ -967,6 +988,7 @@ fn test_realized_range_not_scroll_sensitive() {
             let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
             let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
             let constraints = Constraints::tight(Size::new(200.0, 400.0));
+            list_widget.pre_layout();
             list_widget.layout(&mut cx, constraints, &list_children);
             tree.restore_widget(
                 list_node,
@@ -1061,6 +1083,7 @@ fn test_virtualization_idempotent_full_cycle() {
             let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
             let mut cx = LayoutContext::new(tree, text_engine, theme);
             let constraints = Constraints::tight(Size::new(200.0, 400.0));
+            list_widget.pre_layout();
             list_widget.layout(&mut cx, constraints, &list_children);
             tree.restore_widget(
                 list_node,
@@ -1199,6 +1222,8 @@ fn test_variable_height_measure_does_not_change_visible_range() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        // RFC-HAL-134: Engine calls pre_layout() before layout()
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(
             list_node,
@@ -1458,6 +1483,8 @@ fn test_measurement_irreversibility() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        // RFC-HAL-134: Engine calls pre_layout() before layout()
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(
             list_node,
@@ -1507,6 +1534,7 @@ fn test_measurement_irreversibility() {
             let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
             let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
             let constraints = Constraints::tight(Size::new(200.0, 400.0));
+            list_widget.pre_layout();
             list_widget.layout(&mut cx, constraints, &list_children);
             tree.restore_widget(
                 list_node,
@@ -1526,6 +1554,8 @@ fn test_measurement_irreversibility() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        // RFC-HAL-134: Engine calls pre_layout() before layout()
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(
             list_node,

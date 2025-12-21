@@ -900,6 +900,7 @@ fn variable_height_jump_uses_final_offset_only_via_layout() {
     let constraints = Constraints::new(0.0, 800.0, 0.0, viewport_height);
     {
         let mut cx = halcyon::core::widget::LayoutContext::new(&mut tree, &mut text_engine, &theme);
+        list.pre_layout();
         list.layout(&mut cx, constraints, &[]);
     }
 
@@ -913,6 +914,7 @@ fn variable_height_jump_uses_final_offset_only_via_layout() {
     // Second layout pass - exercises binary search window computation
     {
         let mut cx = halcyon::core::widget::LayoutContext::new(&mut tree, &mut text_engine, &theme);
+        list.pre_layout();
         list.layout(&mut cx, constraints, &[]);
     }
 

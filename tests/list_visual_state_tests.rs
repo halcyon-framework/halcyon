@@ -450,6 +450,7 @@ fn test_real_tree_list_wires_visual_state_to_listitems() {
 
         // Perform layout - this wires the visual state providers
         let constraints = Constraints::tight(halcyon::core::math::Size::new(200.0, 400.0));
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
 
         // Restore the list widget
@@ -531,6 +532,7 @@ fn test_real_tree_disabled_list_shows_disabled_items() {
         let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
         let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
         let constraints = Constraints::tight(halcyon::core::math::Size::new(200.0, 400.0));
+        list_widget.pre_layout();
         list_widget.layout(&mut cx, constraints, &list_children);
         tree.restore_widget(
             list_node,
