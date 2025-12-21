@@ -251,6 +251,33 @@ impl ProjectedAction {
     }
 }
 
+// ============================================================================
+// RFC-HAL-131E: Focus Anchor Hint
+// ============================================================================
+
+/// Anchor hint emitted on projected focus changes.
+///
+/// INV-FOCUS-ANCHOR-1: Anchor hint is logical identity, not realized widget.
+/// INV-FOCUS-ANCHOR-2: Anchor hint does NOT trigger realization during input.
+/// INV-FOCUS-ANCHOR-3: Anchor hint is consumed on next scroll/layout pass only.
+/// INV-FOCUS-ANCHOR-4: Setting anchor does NOT mutate scroll position during input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FocusAnchorHint {
+    /// Logical identity of the focused item (stable across realization).
+    pub logical_id: LogicalItemId,
+    /// Logical index in the container.
+    pub logical_index: usize,
+}
+
+impl FocusAnchorHint {
+    pub const fn new(logical_id: LogicalItemId, logical_index: usize) -> Self {
+        Self {
+            logical_id,
+            logical_index,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -12,7 +12,7 @@ use crate::core::app::is_anchor_resolution_active;
 use crate::core::event::{
     Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEventKind,
 };
-use crate::core::input_projection::{InputProjectionProvider, LogicalItemId};
+use crate::core::input_projection::{FocusAnchorHint, InputProjectionProvider, LogicalItemId};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor};
@@ -86,6 +86,10 @@ pub struct List {
     measured_heights: Vec<f32>,
     cumulative_y: Vec<f32>,
     pending_height_updates: Rc<RefCell<Vec<(usize, f32)>>>,
+    // RFC-HAL-131E: Focus anchor hint for projected focus moves.
+    // INV-FOCUS-ANCHOR-1: Logical identity, not realized widget.
+    // INV-FOCUS-ANCHOR-3: Consumed on next scroll/layout pass only.
+    pending_focus_anchor: Option<FocusAnchorHint>,
 }
 
 impl List {
@@ -110,6 +114,7 @@ impl List {
             measured_heights: Vec::new(),
             cumulative_y: Vec::new(),
             pending_height_updates: Rc::new(RefCell::new(Vec::new())),
+            pending_focus_anchor: None,
         }
     }
 
@@ -409,6 +414,30 @@ impl List {
     /// Check if the list widget currently has focus.
     pub fn has_focus(&self) -> bool {
         self.focused
+    }
+
+    // RFC-HAL-131E: Focus Anchor Hint API
+
+    /// Check if there is a pending focus anchor hint.
+    ///
+    /// INV-FOCUS-ANCHOR-3: Anchor is consumed on next scroll/layout pass only.
+    pub fn has_pending_focus_anchor(&self) -> bool {
+        self.pending_focus_anchor.is_some()
+    }
+
+    /// Get the pending focus anchor hint without consuming it.
+    ///
+    /// INV-FOCUS-ANCHOR-1: Returns logical identity, not realized widget.
+    pub fn pending_focus_anchor(&self) -> Option<FocusAnchorHint> {
+        self.pending_focus_anchor
+    }
+
+    /// Take (consume) the pending focus anchor hint.
+    ///
+    /// INV-FOCUS-ANCHOR-3: Called during scroll/layout pass to consume the hint.
+    /// Returns the hint and clears it, so it's only consumed once.
+    pub fn take_pending_focus_anchor(&mut self) -> Option<FocusAnchorHint> {
+        self.pending_focus_anchor.take()
     }
 
     /// Set the selection changed callback (builder pattern).
@@ -980,6 +1009,12 @@ impl Widget for List {
                 self.dispatch(ListAction::FocusTo {
                     index: logical_index,
                 });
+
+                // RFC-HAL-131E: Set anchor hint for projected focus move.
+                // INV-FOCUS-ANCHOR-1: Anchor hint is logical identity, not realized.
+                // INV-FOCUS-ANCHOR-4: Does NOT mutate scroll position during input.
+                self.pending_focus_anchor = Some(FocusAnchorHint::new(_logical_id, logical_index));
+
                 true
             }
             ProjectedAction::Activate => {
