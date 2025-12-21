@@ -142,6 +142,9 @@ pub struct List {
     /// Stage 9: Pending clicks from ListItem callbacks (index, modifiers).
     /// Processed at start of layout to route clicks back to List.
     pending_clicks: Rc<RefCell<Vec<(usize, Modifiers)>>>,
+    /// Number of items to instantiate beyond visible range (overscan window).
+    /// Prevents pop-in during fast scroll. Only applies in virtualized mode.
+    overscan_items: usize,
 }
 
 impl List {
@@ -162,6 +165,7 @@ impl List {
             item_height: 0.0,
             viewport_height: 0.0,
             pending_clicks: Rc::new(RefCell::new(Vec::new())),
+            overscan_items: 2,
         }
     }
 
@@ -238,6 +242,17 @@ impl List {
     /// Get the configured viewport height.
     pub fn viewport_height(&self) -> f32 {
         self.viewport_height
+    }
+
+    /// Set the overscan item count (number of items to instantiate beyond visible range).
+    /// Default is 2. Set to 0 to disable overscan.
+    pub fn set_overscan_items(&mut self, count: usize) {
+        self.overscan_items = count;
+    }
+
+    /// Get the current overscan item count.
+    pub fn overscan_items(&self) -> usize {
+        self.overscan_items
     }
 
     /// Update visible_range based on scroll offset.
@@ -652,12 +667,22 @@ impl Widget for List {
 
         // Stage 4: Only layout children up to visible_range.len()
         // Each child[i] maps to logical index visible_range.start + i
-        let visible_count = self.visible_range.len().min(children.len());
+        //
+        // Overscan: Expand instantiation window to prevent pop-in during fast scroll.
+        // Only applies in virtualized mode (item_height > 0).
+        let (instantiate_start, instantiate_count) = if self.item_height > 0.0 {
+            let start = self.visible_range.start.saturating_sub(self.overscan_items);
+            let end = (self.visible_range.end + self.overscan_items).min(self.item_count);
+            (start, end - start)
+        } else {
+            (self.visible_range.start, self.visible_range.len())
+        };
+        let layout_count = instantiate_count.min(children.len());
 
-        for (widget_idx, &child) in children.iter().enumerate().take(visible_count) {
+        for (widget_idx, &child) in children.iter().enumerate().take(layout_count) {
             if let Some((mut child_widget, child_children, _)) = cx.tree.take_widget(child) {
                 // Stage 4: Assign logical index dynamically
-                let logical_index = self.visible_range.start + widget_idx;
+                let logical_index = instantiate_start + widget_idx;
 
                 if let Some(list_item) = child_widget.as_any_mut().downcast_mut::<ListItem>() {
                     // Set the logical index for this widget
@@ -686,14 +711,14 @@ impl Widget for List {
 
                 // Stage 9: Spatial Layout Realization
                 // INV-VIRT-SCROLL-4 ENFORCEMENT: Items positioned at absolute content coordinates.
-                // When item_height > 0 (virtualized mode), position at slot_index * item_height.
+                // When item_height > 0 (virtualized mode), position at logical_index * item_height.
                 // When item_height <= 0, fall back to accumulated height (non-virtualized lists).
                 //
                 // CRITICAL: child_y is the TRUE position in content space, NOT viewport-relative.
                 // FORBID-VIRT-4: We NEVER offset by scroll position here.
                 // Scroll transform is applied by ScrollArea's scroll_offset() during paint.
                 let child_y = if self.item_height > 0.0 {
-                    widget_idx as f32 * self.item_height
+                    logical_index as f32 * self.item_height
                 } else {
                     y
                 };
