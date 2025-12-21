@@ -155,6 +155,10 @@ pub struct List {
     /// cumulative_y[i] = sum of measured_heights[0..i].
     /// Used for fast lookup of item Y position.
     cumulative_y: Vec<f32>,
+    /// Pending height updates from ListItems (variable-height mode).
+    /// Drained at start of layout to update cumulative_y BEFORE virtualization window calc.
+    /// Same pattern as pending_clicks - internal wiring only.
+    pending_height_updates: Rc<RefCell<Vec<(usize, f32)>>>,
 }
 
 impl List {
@@ -178,6 +182,7 @@ impl List {
             overscan_items: 2,
             measured_heights: Vec::new(),
             cumulative_y: Vec::new(),
+            pending_height_updates: Rc::new(RefCell::new(Vec::new())),
         }
     }
 
@@ -591,6 +596,35 @@ impl List {
         &self.state
     }
 
+    /// Push a height update for testing variable-height anchor stability.
+    ///
+    /// Simulates height changes from async content (e.g., image loading).
+    /// Updates are applied at start of next layout pass.
+    #[doc(hidden)]
+    pub fn push_height_update(&self, index: usize, new_height: f32) {
+        self.pending_height_updates
+            .borrow_mut()
+            .push((index, new_height));
+    }
+
+    /// Get the pending height updates queue length (for test assertions).
+    #[doc(hidden)]
+    pub fn pending_height_updates_len(&self) -> usize {
+        self.pending_height_updates.borrow().len()
+    }
+
+    /// Get measured heights (for test assertions).
+    #[doc(hidden)]
+    pub fn measured_heights(&self) -> &[f32] {
+        &self.measured_heights
+    }
+
+    /// Get cumulative Y positions (for test assertions).
+    #[doc(hidden)]
+    pub fn cumulative_y(&self) -> &[f32] {
+        &self.cumulative_y
+    }
+
     // ========================================================================
     // Action Dispatch
     // ========================================================================
@@ -733,6 +767,56 @@ impl Widget for List {
             self.handle_item_click(index, modifiers);
         }
 
+        // =====================================================================
+        // STAGE 0: Pre-Layout Height Update Injection (Variable-Height Mode)
+        // =====================================================================
+        //
+        // Drain pending height updates BEFORE virtualization window calculation.
+        // This ensures cumulative_y reflects height changes for anchor resolution.
+        //
+        // INV-HEIGHT-UPDATE-1: Updates are applied before ANY cache reads.
+        // INV-HEIGHT-UPDATE-2: Every update index must be < item_count.
+        // INV-HEIGHT-UPDATE-3: After updates, cumulative_y is monotonic non-decreasing.
+        let is_variable_height_mode = self.item_height <= 0.0 && self.item_count > 0;
+
+        if is_variable_height_mode {
+            let updates: Vec<_> = self.pending_height_updates.borrow_mut().drain(..).collect();
+
+            if !updates.is_empty() {
+                for (index, new_height) in updates {
+                    // INV-HEIGHT-UPDATE-2: Bounds check
+                    debug_assert!(
+                        index < self.item_count,
+                        "Height update index {} >= item_count {}",
+                        index,
+                        self.item_count
+                    );
+
+                    if index < self.measured_heights.len() {
+                        self.measured_heights[index] = new_height;
+                    }
+                }
+
+                // Rebuild cumulative_y immediately after applying updates
+                self.rebuild_cumulative_y();
+
+                // INV-HEIGHT-UPDATE-3: Verify monotonic non-decreasing
+                #[cfg(debug_assertions)]
+                {
+                    for i in 1..self.cumulative_y.len() {
+                        debug_assert!(
+                            self.cumulative_y[i] >= self.cumulative_y[i - 1],
+                            "cumulative_y not monotonic: [{}]={} < [{}]={}",
+                            i,
+                            self.cumulative_y[i],
+                            i - 1,
+                            self.cumulative_y[i - 1]
+                        );
+                    }
+                }
+            }
+        }
+
         // Stage 4: Virtualization
         // - item_count is the logical count (set separately)
         // - visible_range determines which logical indices are visible
@@ -861,6 +945,15 @@ impl Widget for List {
                     list_item.set_on_click(move |index, modifiers| {
                         pending.borrow_mut().push((index, modifiers));
                     });
+
+                    // Variable-height mode: Wire height change handler
+                    // ListItem reports height changes for the NEXT frame's anchor resolution.
+                    if is_variable_height_mode {
+                        let pending_heights = Rc::clone(&self.pending_height_updates);
+                        list_item.set_on_height_change(move |index, new_height| {
+                            pending_heights.borrow_mut().push((index, new_height));
+                        });
+                    }
                 }
 
                 let child_constraints = Constraints {
@@ -1059,8 +1152,11 @@ impl Widget for List {
     }
 
     /// RFC-HAL-131A: Return self as AnchorResolver when virtualization is enabled.
+    ///
+    /// Supports both fixed-height (item_height > 0) and variable-height (item_height == 0) modes.
+    /// Variable-height mode uses cumulative_y cache for anchor resolution.
     fn as_anchor_resolver(&self) -> Option<&dyn AnchorResolver> {
-        if self.item_height > 0.0 && self.item_count > 0 {
+        if self.item_count > 0 {
             Some(self)
         } else {
             None
@@ -1071,12 +1167,29 @@ impl Widget for List {
 // ============================================================================
 // RFC-HAL-131A: AnchorResolver Implementation
 // ============================================================================
+//
+// PRE-LAYOUT HEIGHT CHANGE INJECTION FOR ANCHOR STABILITY
+//
+// Variable-height anchor stability is achieved by:
+// 1. ListItem detects height changes and pushes to pending_height_updates queue.
+// 2. At START of List::layout (Stage 0), queue is drained and cumulative_y rebuilt.
+// 3. resolve_anchor() uses the updated cumulative_y cache.
+// 4. ScrollState sets logical_offset.y = content_y - viewport_offset.
+//
+// Because cumulative_y is updated BEFORE virtualization window calculation,
+// anchor resolution has access to the "new reality" and computes correct offset.
+//
+// INV-ANCHOR-VARHEIGHT-1: resolve_anchor uses cumulative_y, not fixed-height math.
+// INV-ANCHOR-VARHEIGHT-2: Height updates are applied before ANY cumulative_y reads.
+// INV-ANCHOR-VARHEIGHT-3: No anchor = no height adjustment needed.
 
 impl AnchorResolver for List {
     /// Resolve anchor to logical position in content space.
     ///
     /// Anchor target_id.0 = item index.
-    /// Returns Point(0.0, index * item_height + target_offset.y).
+    /// Fixed-height mode: Returns Point(0.0, index * item_height + target_offset.y).
+    /// Variable-height mode: Returns Point(0.0, cumulative_y[index] + target_offset.y).
+    ///
     /// Returns None if index >= item_count.
     fn resolve_anchor(&self, anchor: &ScrollAnchor) -> Option<Point> {
         let index = anchor.target_id.0 as usize;
@@ -1086,8 +1199,22 @@ impl AnchorResolver for List {
             return None;
         }
 
-        // Compute Y position: index * item_height + offset within item
-        let y = index as f32 * self.item_height + anchor.target_offset.y;
+        // Compute Y position based on height mode
+        let y = if self.item_height > 0.0 {
+            // Fixed-height mode: deterministic position
+            index as f32 * self.item_height + anchor.target_offset.y
+        } else {
+            // Variable-height mode: use cumulative_y cache
+            // INV-ANCHOR-VARHEIGHT-1: MUST use cumulative_y, not fixed-height formula.
+            //
+            // The cache was updated at the start of layout (Stage 0) from
+            // pending_height_updates, so it reflects the current "reality".
+            debug_assert!(
+                self.item_height <= 0.0,
+                "INV-ANCHOR-VARHEIGHT-1: Variable-height path with item_height > 0"
+            );
+            self.item_y_position(index) + anchor.target_offset.y
+        };
 
         // X is always 0.0 for vertical list
         Some(Point::new(0.0, y))

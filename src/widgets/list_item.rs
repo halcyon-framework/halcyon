@@ -26,11 +26,16 @@ pub struct ListItem {
     index: usize,
     /// Cached bounds from layout.
     bounds: Size,
+    /// Previous measured height (for change detection in variable-height mode).
+    previous_height: f32,
     /// Child content node.
     child: Option<NodeId>,
     /// Callback to notify parent List of click.
     /// This is set by the List during tree construction.
     on_click: Option<Box<dyn FnMut(usize, Modifiers)>>,
+    /// Callback to notify parent List of height change (variable-height mode).
+    /// Called when measured height differs from previous.
+    on_height_change: Option<Box<dyn FnMut(usize, f32)>>,
     /// Callback to query visual state from parent List (Stage 3).
     /// Returns fresh visual state for this item's index.
     visual_state_provider: Option<Box<dyn Fn(usize) -> ListItemVisualState>>,
@@ -43,8 +48,10 @@ impl ListItem {
             id: WidgetInternalId::new(),
             index,
             bounds: Size::zero(),
+            previous_height: 0.0,
             child: None,
             on_click: None,
+            on_height_change: None,
             visual_state_provider: None,
         }
     }
@@ -83,6 +90,17 @@ impl ListItem {
     {
         self.on_click = Some(Box::new(callback));
         self
+    }
+
+    /// Set the height change callback (called by parent List in variable-height mode).
+    ///
+    /// Called when this item's measured height differs from its previous value.
+    /// Callback receives (index, new_height).
+    pub(crate) fn set_on_height_change<F>(&mut self, callback: F)
+    where
+        F: FnMut(usize, f32) + 'static,
+    {
+        self.on_height_change = Some(Box::new(callback));
     }
 
     // ========================================================================
@@ -140,20 +158,36 @@ impl Widget for ListItem {
         // Use first child if available, otherwise use children from parameter
         let child = self.child.or_else(|| children.first().copied());
 
-        if let Some(child_id) = child {
+        let new_height = if let Some(child_id) = child {
             if let Some((mut child_widget, child_children, _)) = cx.tree.take_widget(child_id) {
                 let result = child_widget.layout(cx, constraints, &child_children);
                 let child_rect = RectF::new(0.0, 0.0, result.size.width, result.size.height);
                 cx.tree.restore_widget(child_id, child_widget, child_rect);
                 self.bounds = result.size;
-                return LayoutResult::fit(self.bounds);
+                result.size.height
+            } else {
+                // No child: use minimum size
+                let size = Size::new(constraints.min_width, constraints.min_height.max(24.0));
+                self.bounds = size;
+                size.height
+            }
+        } else {
+            // No child: use minimum size
+            let size = Size::new(constraints.min_width, constraints.min_height.max(24.0));
+            self.bounds = size;
+            size.height
+        };
+
+        // Detect height change and notify parent (variable-height mode support)
+        // Height change is reported for the NEXT frame's anchor resolution.
+        if (new_height - self.previous_height).abs() > 0.01 && self.previous_height > 0.0 {
+            if let Some(callback) = &mut self.on_height_change {
+                callback(self.index, new_height);
             }
         }
+        self.previous_height = new_height;
 
-        // No child: use minimum size
-        let size = Size::new(constraints.min_width, constraints.min_height.max(24.0));
-        self.bounds = size;
-        LayoutResult::fit(size)
+        LayoutResult::fit(self.bounds)
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
