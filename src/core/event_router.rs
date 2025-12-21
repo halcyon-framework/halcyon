@@ -2025,6 +2025,101 @@ impl EventRouter {
                     }
                 }
 
+                // RFC-HAL-131E: Intercept PageUp/PageDown/Home/End for projected focus navigation
+                if matches!(
+                    key_code,
+                    KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End
+                ) {
+                    if let Some(hit) = self.last_projected_hit.clone() {
+                        // Verify container still has focus
+                        if self.focus_manager.focused() == Some(hit.container_id) {
+                            if let Some(current_index) = hit.logical_index {
+                                // Query container for item_count and page_size
+                                // INV-NO-IMPLICIT-REALIZE-1: No realization, just queries
+                                let mut item_count: Option<usize> = None;
+                                let mut page_size: usize = 10; // Default page size
+
+                                if let Some(node_id) = tree.find_node_by_widget_id(hit.container_id)
+                                {
+                                    if let Some(node) = tree.node(node_id) {
+                                        // Get item_count via InputProjectionProvider
+                                        if let Some(provider) =
+                                            node.widget.as_input_projection_provider()
+                                        {
+                                            item_count = Some(provider.logical_item_count());
+                                        }
+
+                                        // Get page_size via List downcast
+                                        if let Some(list) =
+                                            node.widget
+                                                .as_any()
+                                                .downcast_ref::<crate::widgets::list::List>()
+                                        {
+                                            let vh = list.viewport_height();
+                                            let ih = list.item_height();
+                                            if ih > 0.0 && vh > 0.0 {
+                                                page_size = (vh / ih).floor() as usize;
+                                                if page_size < 1 {
+                                                    page_size = 1;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Compute target index based on key
+                                let next_index = match (key_code, item_count) {
+                                    (KeyCode::Home, _) => Some(0),
+                                    (KeyCode::End, Some(count)) if count > 0 => Some(count - 1),
+                                    (KeyCode::End, _) => None, // No items or unknown count
+                                    (KeyCode::PageUp, _) => {
+                                        Some(current_index.saturating_sub(page_size))
+                                    }
+                                    (KeyCode::PageDown, Some(count)) => {
+                                        // Clamp to last valid index
+                                        let target = current_index + page_size;
+                                        if count > 0 {
+                                            Some(target.min(count - 1))
+                                        } else {
+                                            None
+                                        }
+                                    }
+                                    (KeyCode::PageDown, None) => {
+                                        // Container will validate bounds
+                                        Some(current_index + page_size)
+                                    }
+                                    _ => None,
+                                };
+
+                                if let Some(next_index) = next_index {
+                                    // Create updated hit with new logical index
+                                    let mut new_hit = hit.clone();
+                                    new_hit.logical_index = Some(next_index);
+                                    new_hit.logical_item_id =
+                                        Some(crate::core::input_projection::LogicalItemId::new(
+                                            next_index as u64,
+                                        ));
+
+                                    // Dispatch as Focus action
+                                    let action =
+                                        crate::core::input_projection::ProjectedAction::Focus;
+                                    if self.dispatch_projected_input(tree, &new_hit, action) {
+                                        // Update stored hit for next navigation
+                                        self.last_projected_hit = Some(new_hit);
+                                        return; // Projected routing handled navigation
+                                    } else {
+                                        // Dispatch failed (out of bounds or rejected) - clear stale context
+                                        self.last_projected_hit = None;
+                                    }
+                                }
+                            }
+                        } else {
+                            // Focus left container - clear stale context
+                            self.last_projected_hit = None;
+                        }
+                    }
+                }
+
                 // RFC-HAL-038 Stage 5: Intercept arrow keys for directional navigation
                 let arrow_direction = match key_code {
                     KeyCode::Up => Some(Direction::Up),

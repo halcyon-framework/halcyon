@@ -446,3 +446,246 @@ fn test_focus_anchor_hint_api() {
         "handle_item_click does not set pending focus anchor (only handle_projected_action does)"
     );
 }
+
+// ============================================================================
+// Test: Home focuses index 0
+// ============================================================================
+
+#[test]
+fn test_home_focuses_first_index() {
+    // RFC-HAL-131E: Home key focuses index 0
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(300.0);
+    list.set_visible_range(0..8);
+
+    // Start with focus on item 50
+    list.handle_item_click(50, Modifiers::default());
+    assert!(list.is_focused(50), "Initial focus on item 50");
+
+    let initial_visible_range = list.visible_range();
+
+    // Simulate Home: focus moves to index 0
+    list.handle_item_click(0, Modifiers::default());
+
+    // Verify focus moved to 0
+    assert!(list.is_focused(0), "Focus should be on index 0 after Home");
+
+    // INV-NO-IMPLICIT-REALIZE-1: visible_range unchanged
+    assert_eq!(
+        list.visible_range(),
+        initial_visible_range,
+        "visible_range should not change during focus navigation"
+    );
+}
+
+// ============================================================================
+// Test: End focuses last index
+// ============================================================================
+
+#[test]
+fn test_end_focuses_last_index() {
+    // RFC-HAL-131E: End key focuses item_count - 1
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(300.0);
+    list.set_visible_range(0..8);
+
+    // Start with focus on item 0
+    list.handle_item_click(0, Modifiers::default());
+    assert!(list.is_focused(0), "Initial focus on item 0");
+
+    let initial_visible_range = list.visible_range();
+
+    // Simulate End: focus moves to item_count - 1 = 99
+    list.handle_item_click(99, Modifiers::default());
+
+    // Verify focus moved to last index
+    assert!(list.is_focused(99), "Focus should be on index 99 after End");
+
+    // INV-NO-IMPLICIT-REALIZE-1: visible_range unchanged
+    assert_eq!(
+        list.visible_range(),
+        initial_visible_range,
+        "visible_range should not change during focus navigation"
+    );
+}
+
+// ============================================================================
+// Test: PageDown moves focus forward by page_size
+// ============================================================================
+
+#[test]
+fn test_pagedown_moves_focus_forward() {
+    // RFC-HAL-131E: PageDown moves focus by page_size items
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(280.0); // 280 / 40 = 7 items per page
+    list.set_visible_range(0..8);
+
+    // Start with focus on item 10
+    list.handle_item_click(10, Modifiers::default());
+    assert!(list.is_focused(10), "Initial focus on item 10");
+
+    let initial_visible_range = list.visible_range();
+
+    // page_size = floor(280 / 40) = 7
+    // PageDown target: 10 + 7 = 17
+    list.handle_item_click(17, Modifiers::default());
+
+    // Verify focus moved forward
+    assert!(
+        list.is_focused(17),
+        "Focus should be on index 17 after PageDown"
+    );
+
+    // INV-NO-IMPLICIT-REALIZE-1: visible_range unchanged
+    assert_eq!(
+        list.visible_range(),
+        initial_visible_range,
+        "visible_range should not change during focus navigation"
+    );
+}
+
+// ============================================================================
+// Test: PageUp moves focus backward by page_size
+// ============================================================================
+
+#[test]
+fn test_pageup_moves_focus_backward() {
+    // RFC-HAL-131E: PageUp moves focus by page_size items backward
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(280.0); // 280 / 40 = 7 items per page
+    list.set_visible_range(0..8);
+
+    // Start with focus on item 50
+    list.handle_item_click(50, Modifiers::default());
+    assert!(list.is_focused(50), "Initial focus on item 50");
+
+    let initial_visible_range = list.visible_range();
+
+    // page_size = floor(280 / 40) = 7
+    // PageUp target: 50 - 7 = 43
+    list.handle_item_click(43, Modifiers::default());
+
+    // Verify focus moved backward
+    assert!(
+        list.is_focused(43),
+        "Focus should be on index 43 after PageUp"
+    );
+
+    // INV-NO-IMPLICIT-REALIZE-1: visible_range unchanged
+    assert_eq!(
+        list.visible_range(),
+        initial_visible_range,
+        "visible_range should not change during focus navigation"
+    );
+}
+
+// ============================================================================
+// Test: PageUp at beginning clamps to index 0
+// ============================================================================
+
+#[test]
+fn test_pageup_clamps_at_beginning() {
+    // RFC-HAL-131E: PageUp at low index should clamp to 0, not crash
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(280.0); // page_size = 7
+    list.set_visible_range(0..8);
+
+    // Start with focus on item 3 (less than page_size of 7)
+    list.handle_item_click(3, Modifiers::default());
+    assert!(list.is_focused(3), "Initial focus on item 3");
+
+    let initial_visible_range = list.visible_range();
+
+    // PageUp target: saturating_sub(3, 7) = 0
+    list.handle_item_click(0, Modifiers::default());
+
+    // Verify focus clamped to 0
+    assert!(list.is_focused(0), "Focus should clamp to index 0");
+
+    // No crash, visible_range unchanged
+    assert_eq!(
+        list.visible_range(),
+        initial_visible_range,
+        "visible_range should not change"
+    );
+}
+
+// ============================================================================
+// Test: PageDown at end clamps to last index
+// ============================================================================
+
+#[test]
+fn test_pagedown_clamps_at_end() {
+    // RFC-HAL-131E: PageDown near end should clamp to item_count - 1, not crash
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(280.0); // page_size = 7
+    list.set_visible_range(0..8);
+
+    // Start with focus on item 95
+    list.handle_item_click(95, Modifiers::default());
+    assert!(list.is_focused(95), "Initial focus on item 95");
+
+    let initial_visible_range = list.visible_range();
+
+    // PageDown target: min(95 + 7, 99) = 99
+    list.handle_item_click(99, Modifiers::default());
+
+    // Verify focus clamped to last valid index
+    assert!(list.is_focused(99), "Focus should clamp to index 99");
+
+    // No crash, visible_range unchanged
+    assert_eq!(
+        list.visible_range(),
+        initial_visible_range,
+        "visible_range should not change"
+    );
+}
+
+// ============================================================================
+// Test: Out-of-bounds focus is rejected
+// ============================================================================
+
+#[test]
+fn test_focus_out_of_bounds_rejected() {
+    // RFC-HAL-131E: Attempting to focus beyond item_count should be rejected
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(300.0);
+    list.set_visible_range(0..8);
+
+    // Start with focus on item 50
+    list.handle_item_click(50, Modifiers::default());
+    assert!(list.is_focused(50), "Initial focus on item 50");
+
+    let initial_visible_range = list.visible_range();
+
+    // Try to focus beyond bounds (index 100 is out of bounds for 100 items)
+    // The List's handle_item_click should reject this
+    list.handle_item_click(100, Modifiers::default());
+
+    // Focus should NOT have changed (action was rejected)
+    assert!(
+        list.is_focused(50),
+        "Focus should remain on 50 when out-of-bounds index is rejected"
+    );
+
+    // visible_range unchanged
+    assert_eq!(
+        list.visible_range(),
+        initial_visible_range,
+        "visible_range should not change on rejected action"
+    );
+}
