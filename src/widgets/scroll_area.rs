@@ -1,10 +1,38 @@
 // RFC-HAL-011: ScrollArea (Scrolling Container)
 // RFC-HAL-131A: ScrollArea owns canonical ScrollState. No smoothing.
+//
+// ============================================================================
+// VIRTUALIZATION RENDER & MOTION MODEL ENFORCEMENT
+// ============================================================================
+//
+// ScrollArea is the SOLE consumer of logical_offset for paint transforms.
+// See scroll_state.rs for the full invariant set (INV-VIRT-SCROLL-*).
+//
+// KEY ENFORCEMENT POINTS:
+//
+// 1. scroll_offset() returns -logical_offset for paint transform.
+//    - This is the ONLY source of scroll transform in the render pipeline.
+//    - INV-VIRT-SCROLL-1: Continuous offset, no snapping.
+//
+// 2. paint() applies no special virtualization logic.
+//    - Children are painted at their layout-assigned positions.
+//    - Scroll transform is applied by the tree traversal using scroll_offset().
+//    - INV-VIRT-SCROLL-2: Widgets at true absolute coordinates.
+//
+// 3. Anchor resolution happens in layout(), BEFORE child layout.
+//    - After resolution, logical_offset is fixed for this frame.
+//    - INV-VIRT-SCROLL-3: Anchors never affect paint transforms directly.
+//
+// VALIDATION CHECKLIST:
+// - [ ] Scroll with anchor active → content moves smoothly
+// - [ ] Insert/remove above viewport → anchored content stays visually fixed
+// - [ ] Fast scroll → no popping, no snapping
+// - [ ] Disable virtualization → identical visual behavior
 
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
-use crate::core::scroll_state::{AnchorResolver, ScrollAnchor, ScrollState};
+use crate::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor, ScrollState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
@@ -107,6 +135,51 @@ impl ScrollArea {
     pub fn visual_scroll_y(&self) -> f32 {
         self.state.logical_offset.y
     }
+
+    // =========================================================================
+    // RFC-HAL-131A: Anchor-Based Scrolling API
+    // =========================================================================
+
+    /// Set anchor to a specific row for visual stability.
+    ///
+    /// RFC-HAL-131A: Anchor mode - row remains at viewport_offset_y after content mutations.
+    /// - row_id: Stable row identifier (typically item index for List)
+    /// - viewport_offset_y: Y position within viewport where row should appear
+    ///
+    /// Internally sets:
+    /// - target_id = AnchorId(row_id)
+    /// - target_offset = (0, 0)
+    /// - viewport_offset = (0, viewport_offset_y)
+    ///
+    /// INV-STATE-1: Setting anchor clears absolute offset dominance.
+    /// Anchor is resolved to logical_offset before next layout.
+    pub fn set_anchor_row(&mut self, row_id: u64, viewport_offset_y: f32) {
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(row_id),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, viewport_offset_y),
+        );
+        self.state.set_anchor(anchor);
+    }
+
+    /// Clear anchor, keeping current logical_offset.
+    ///
+    /// RFC-HAL-131A: Switches to absolute mode.
+    pub fn clear_anchor(&mut self) {
+        self.state.clear_anchor();
+    }
+
+    /// Check if anchor is currently set.
+    pub fn has_anchor(&self) -> bool {
+        self.state.anchor.is_some()
+    }
+
+    /// Get the current logical scroll offset.
+    ///
+    /// RFC-HAL-131A: This is the resolved scroll position.
+    pub fn logical_offset(&self) -> Point {
+        self.state.logical_offset
+    }
 }
 
 impl WidgetDowncast for ScrollArea {
@@ -178,15 +251,19 @@ impl Widget for ScrollArea {
             }
 
             let result = content_widget.layout(cx, content_constraints, &content_children);
-            let size = result.size;
+
+            // RFC-HAL-131A: Use content_size for scroll extent (supports virtualization)
+            // content_size = full logical size; size = rendered/visible size
+            let rendered_size = result.size;
+            let content_size = result.content_size;
 
             // RFC-HAL-024: Content rect at (0,0) relative to ScrollArea
             // Scroll offsets applied by traversal, not layout
-            let new_rect = RectF::new(0.0, 0.0, size.width, size.height);
+            let new_rect = RectF::new(0.0, 0.0, rendered_size.width, rendered_size.height);
             cx.tree
                 .restore_widget(self.content, content_widget, new_rect);
 
-            size
+            content_size
         } else {
             Size::zero()
         };
@@ -331,6 +408,15 @@ impl Widget for ScrollArea {
 
     fn scroll_offset(&self) -> Option<(f32, f32)> {
         // RFC-HAL-131A: No smoothing - logical_offset is the visual offset.
+        //
+        // INV-VIRT-SCROLL-1 ENFORCEMENT:
+        // This is the SOLE source of scroll transform for the render pipeline.
+        // Paint transform = -logical_offset (applied by tree traversal).
+        // Content moves by exactly this offset, continuously, with no snapping.
+        //
+        // INV-VIRT-SCROLL-3 ENFORCEMENT:
+        // At this point, anchor resolution is complete (happened in layout).
+        // We return the resolved offset; anchor logic does not affect this value.
         Some((self.state.logical_offset.x, self.state.logical_offset.y))
     }
 

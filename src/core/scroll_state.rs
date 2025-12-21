@@ -18,6 +18,47 @@
 // - No inertia, momentum, decay, easing, snapping, timers
 // - No realization -> scroll mutation
 // - No widget querying scroll state via tree traversal
+//
+// ============================================================================
+// VIRTUALIZATION RENDER & MOTION MODEL (BINDING)
+// ============================================================================
+//
+// Virtualized scrolling MUST behave identically to native scrolling:
+// - Content moves smoothly
+// - Scroll offset is continuous
+// - Only *instantiation* is virtualized, not motion
+//
+// INV-VIRT-SCROLL-1: Scroll Is Real, Not Simulated
+//   - logical_offset always changes continuously.
+//   - No snapping, no replacement-based illusion.
+//   - Render transform uses `-logical_offset` exactly like non-virtualized content.
+//
+// INV-VIRT-SCROLL-2: Virtualization Affects Existence, Not Position
+//   - Widgets outside the visible + overscan range are NOT instantiated.
+//   - Widgets inside range are positioned at their TRUE ABSOLUTE content coordinates.
+//   - No widget is ever "pinned" to viewport space.
+//
+// INV-VIRT-SCROLL-3: Anchor Resolution Is Pre-Layout Only
+//   - Anchor resolution may adjust logical_offset.
+//   - After resolution, scrolling is purely offset-based.
+//   - Anchor logic NEVER affects paint-time transforms.
+//
+// INV-VIRT-SCROLL-4: Stable Coordinate Space
+//   - Content space is infinite/large and monotonic.
+//   - Item y = index * item_height (or resolver-defined).
+//   - Virtualization never alters this mapping.
+//
+// INV-VIRT-SCROLL-5: Zero Web-Style Recycling
+//   - No DOM-style "reuse same node at different offsets".
+//   - Widgets may be reused internally, but their logical position MUST change.
+//   - Visual continuity is non-negotiable.
+//
+// FORBIDDEN BEHAVIORS:
+// - FORBID-VIRT-1: Replacing widgets without moving content.
+// - FORBID-VIRT-2: Jumping content on scroll.
+// - FORBID-VIRT-3: Anchors modifying paint transforms.
+// - FORBID-VIRT-4: Viewport-relative positioning for list items.
+// - FORBID-VIRT-5: Any behavior that would feel different from native OS scrolling.
 
 use crate::core::math::{Point, Size};
 

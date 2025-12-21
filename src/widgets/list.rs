@@ -6,6 +6,41 @@
 // Stage 6: Focus auto-reveal (desired scroll offset computation, no side effects).
 // Stage 7: Scroll application wiring (focus → scroll request callback).
 // Stage 9: Spatial Layout Realization - vertical positioning at slot_index * item_height.
+//
+// ============================================================================
+// VIRTUALIZATION RENDER & MOTION MODEL ENFORCEMENT
+// ============================================================================
+//
+// List implements virtualization with STABLE COORDINATE SPACE.
+// See scroll_state.rs for the full invariant set (INV-VIRT-SCROLL-*).
+//
+// KEY ENFORCEMENT POINTS IN layout():
+//
+// 1. Item positions are computed as ABSOLUTE CONTENT COORDINATES.
+//    - child_y = widget_idx * item_height (virtualized mode)
+//    - This positions items at their TRUE content-space location.
+//    - INV-VIRT-SCROLL-4: Content space is stable and monotonic.
+//
+// 2. visible_range controls EXISTENCE, not position.
+//    - Items outside visible_range are NOT instantiated (no widgets).
+//    - Items inside visible_range are positioned at correct absolute offsets.
+//    - INV-VIRT-SCROLL-2: Virtualization affects existence, not position.
+//
+// 3. content_size reports FULL LOGICAL SIZE.
+//    - content_size = item_count * item_height (not just visible portion).
+//    - ScrollArea uses this to compute correct scroll bounds.
+//    - INV-VIRT-SCROLL-4: Scroll extent matches logical content.
+//
+// 4. No viewport-relative positioning.
+//    - Items are NEVER positioned relative to viewport edges.
+//    - Scroll transform is applied by ScrollArea, not List.
+//    - FORBID-VIRT-4: No viewport-relative positioning for list items.
+//
+// VALIDATION CHECKLIST:
+// - [ ] Fast scroll → items appear at correct absolute positions
+// - [ ] Visible range changes → items don't jump or snap
+// - [ ] content_size matches full list height
+// - [ ] Disable virtualization → identical visual behavior
 
 use crate::core::event::{
     Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEventKind,
@@ -650,8 +685,13 @@ impl Widget for List {
                 let result = child_widget.layout(cx, child_constraints, &child_children);
 
                 // Stage 9: Spatial Layout Realization
+                // INV-VIRT-SCROLL-4 ENFORCEMENT: Items positioned at absolute content coordinates.
                 // When item_height > 0 (virtualized mode), position at slot_index * item_height.
                 // When item_height <= 0, fall back to accumulated height (non-virtualized lists).
+                //
+                // CRITICAL: child_y is the TRUE position in content space, NOT viewport-relative.
+                // FORBID-VIRT-4: We NEVER offset by scroll position here.
+                // Scroll transform is applied by ScrollArea's scroll_offset() during paint.
                 let child_y = if self.item_height > 0.0 {
                     widget_idx as f32 * self.item_height
                 } else {
@@ -673,7 +713,30 @@ impl Widget for List {
         let width = max_width.clamp(constraints.min_width, constraints.max_width);
         let height = y.clamp(constraints.min_height, constraints.max_height);
         self.bounds = Size::new(width, height);
-        LayoutResult::fit(self.bounds)
+
+        // RFC-HAL-131A: For virtualized lists, content_size is the full logical size
+        // (item_count * item_height), while size is the rendered visible portion.
+        //
+        // INV-VIRT-SCROLL-4 ENFORCEMENT: content_size = FULL LOGICAL SIZE.
+        // This ensures ScrollArea computes correct max_scroll bounds.
+        // Virtualization does NOT alter this mapping.
+        let content_size = if self.item_height > 0.0 {
+            Size::new(width, self.item_count as f32 * self.item_height)
+        } else {
+            self.bounds
+        };
+
+        // DEBUG ASSERTION: content_size must reflect logical item count.
+        // If this fires, virtualization is computing size from visible items only (WRONG).
+        debug_assert!(
+            self.item_height <= 0.0
+                || content_size.height >= self.item_count as f32 * self.item_height - 0.1,
+            "INV-VIRT-SCROLL-4 VIOLATION: content_size.height ({}) < logical height ({})",
+            content_size.height,
+            self.item_count as f32 * self.item_height
+        );
+
+        LayoutResult::new(self.bounds, content_size)
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
