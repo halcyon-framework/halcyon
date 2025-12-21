@@ -133,6 +133,18 @@ impl ScrollArea {
         self.state.extend_content_height(delta);
     }
 
+    /// Prepend content height by delta (upward growth with offset compensation).
+    ///
+    /// INV-SCROLL-PREPEND-1: delta MUST be >= 0 (top extension only).
+    /// INV-SCROLL-PREPEND-2: Viewport stability - offset increased by delta.
+    /// INV-SCROLL-PREPEND-3: No anchor mutation.
+    ///
+    /// Use case: Chat history loading, infinite scroll upward.
+    /// Forwards directly to ScrollState without reinterpretation.
+    pub fn prepend_content_height(&mut self, delta: f32) {
+        self.state.prepend_content_height(delta);
+    }
+
     // =========================================================================
     // RFC-HAL-114 Stage 8: Programmatic Scroll API
     // =========================================================================

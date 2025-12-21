@@ -277,6 +277,82 @@ impl ScrollState {
         self.content_extent.width += delta.max(0.0);
     }
 
+    // =========================================================================
+    // CONTENT PREPEND CONTRACT (Model 2: Top Extension / History Prepend)
+    // =========================================================================
+    //
+    // For virtualized feeds where older content is loaded above the viewport
+    // (e.g., chat history loading, infinite scroll upward).
+    // Content grows upward; offset is compensated to maintain visual stability.
+    //
+    // INV-SCROLL-PREPEND-1: Top Extension Only
+    //   - Delta ≥ 0
+    //   - Content grows upward conceptually (prepend)
+    //
+    // INV-SCROLL-PREPEND-2: Viewport Stability
+    //   - Visual content must not move
+    //   - Logical offset MUST increase by delta
+    //   - Items previously at offset N are now at offset N + delta
+    //
+    // INV-SCROLL-PREPEND-3: Anchor Safety
+    //   - No anchor creation, resolution, clearing, or mutation
+    //   - Existing anchor (if any) is preserved untouched
+    //
+    // INV-SCROLL-PREPEND-4: Immediate Geometry Update
+    //   - max_scroll updates same frame
+    //   - Scrollbar updates immediately
+    //
+    // INV-SCROLL-PREPEND-5: Jump Safety
+    //   - Subsequent programmatic jumps use final offset only
+    //   - No intermediate states
+    // =========================================================================
+
+    /// Prepend content height by delta (upward growth with offset compensation).
+    ///
+    /// INV-SCROLL-PREPEND-1: delta MUST be >= 0 (top extension only).
+    /// INV-SCROLL-PREPEND-2: Viewport stability - offset increased by delta.
+    /// INV-SCROLL-PREPEND-3: No anchor mutation.
+    /// INV-SCROLL-PREPEND-4: max_scroll updated immediately.
+    ///
+    /// Use case: Chat history loading, infinite scroll upward.
+    /// After prepend, viewport shows same content; old items shifted down logically.
+    #[inline]
+    pub fn prepend_content_height(&mut self, delta: f32) {
+        debug_assert!(
+            delta >= 0.0,
+            "INV-SCROLL-PREPEND-1 VIOLATION: delta must be >= 0, got {}",
+            delta
+        );
+        let delta = delta.max(0.0);
+
+        // INV-SCROLL-PREPEND-2: Offset compensation for viewport stability.
+        // Items at old offset Y are now at Y + delta.
+        // To keep viewing the same items, offset must also increase by delta.
+        self.logical_offset.y += delta;
+
+        // Content extent grows.
+        self.content_extent.height += delta;
+
+        // INV-SCROLL-PREPEND-3: Anchor is not touched.
+        // INV-SCROLL-PREPEND-4: max_scroll() now returns updated value.
+    }
+
+    /// Prepend content width by delta (leftward growth with offset compensation).
+    ///
+    /// INV-SCROLL-PREPEND-1: delta MUST be >= 0 (left extension only).
+    /// INV-SCROLL-PREPEND-2: Viewport stability - offset increased by delta.
+    #[inline]
+    pub fn prepend_content_width(&mut self, delta: f32) {
+        debug_assert!(
+            delta >= 0.0,
+            "INV-SCROLL-PREPEND-1 VIOLATION: delta must be >= 0, got {}",
+            delta
+        );
+        let delta = delta.max(0.0);
+        self.logical_offset.x += delta;
+        self.content_extent.width += delta;
+    }
+
     /// Set viewport extent (visible region size).
     ///
     /// INV-STATE-4: Determined by ScrollContainer's layout constraints.
@@ -885,6 +961,76 @@ mod tests {
         state.extend_content_width(500.0);
 
         assert_eq!(state.logical_offset.x, offset_before);
+        assert_eq!(state.content_extent.width, 1500.0);
+    }
+
+    // =========================================================================
+    // Content Prepend Contract Tests (INV-SCROLL-PREPEND-*)
+    // =========================================================================
+
+    #[test]
+    fn test_prepend_content_height_offset_compensation() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 1000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+        state.set_offset_y(400.0);
+
+        let offset_before = state.logical_offset.y;
+        state.prepend_content_height(500.0);
+
+        // INV-SCROLL-PREPEND-2: Offset increased by delta
+        assert_eq!(state.logical_offset.y, offset_before + 500.0);
+        // Content extent increased
+        assert_eq!(state.content_extent.height, 1500.0);
+        // max_scroll = 1500 - 200 = 1300
+        assert_eq!(state.max_scroll().y, 1300.0);
+    }
+
+    #[test]
+    fn test_prepend_content_height_does_not_touch_anchor() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 1000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        state.prepend_content_height(500.0);
+
+        // INV-SCROLL-PREPEND-3: Anchor not cleared
+        assert!(state.anchor.is_some());
+        assert_eq!(state.anchor.unwrap().target_id, AnchorId::new(42));
+    }
+
+    #[test]
+    fn test_prepend_content_height_zero_is_noop() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 1000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+        state.set_offset_y(300.0);
+
+        let offset_before = state.logical_offset.y;
+        state.prepend_content_height(0.0);
+
+        assert_eq!(state.content_extent.height, 1000.0);
+        assert_eq!(state.logical_offset.y, offset_before);
+    }
+
+    #[test]
+    fn test_prepend_content_width_offset_compensation() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(1000.0, 400.0));
+        state.set_viewport_extent(Size::new(200.0, 400.0));
+        state.set_offset_x(400.0);
+
+        let offset_before = state.logical_offset.x;
+        state.prepend_content_width(500.0);
+
+        assert_eq!(state.logical_offset.x, offset_before + 500.0);
         assert_eq!(state.content_extent.width, 1500.0);
     }
 }
