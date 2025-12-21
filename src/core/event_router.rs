@@ -1165,6 +1165,14 @@ impl EventRouter {
                 }
             }
         }
+
+        // RFC-HAL-131E: Invalidate projected hit when focus leaves the container
+        // Prevents "ghost navigation" on a stale projected context
+        if let Some(ref hit) = self.last_projected_hit {
+            if new_focus != Some(hit.container_id) {
+                self.last_projected_hit = None;
+            }
+        }
     }
 
     /// RFC-HAL-038: Clear focus from the currently focused widget.
@@ -1950,7 +1958,13 @@ impl EventRouter {
                             let action = crate::core::input_projection::ProjectedAction::Activate;
                             if self.dispatch_projected_input(tree, &hit, action) {
                                 return; // Projected routing handled the activation
+                            } else {
+                                // Dispatch failed (container rejected or item invalid) - clear stale context
+                                self.last_projected_hit = None;
                             }
+                        } else {
+                            // Focus left container - clear stale context
+                            self.last_projected_hit = None;
                         }
                     }
 
@@ -1999,8 +2013,14 @@ impl EventRouter {
                                     // Update stored hit for next navigation
                                     self.last_projected_hit = Some(new_hit);
                                     return; // Projected routing handled navigation
+                                } else {
+                                    // Dispatch failed (out of bounds or rejected) - clear stale context
+                                    self.last_projected_hit = None;
                                 }
                             }
+                        } else {
+                            // Focus left container - clear stale context
+                            self.last_projected_hit = None;
                         }
                     }
                 }
