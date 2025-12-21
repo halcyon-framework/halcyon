@@ -256,6 +256,17 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
             continue;
         };
 
+        // RFC-HAL-131A Stage 15: INV-REALIZE-ORDER-1
+        // Content node with anchor resolver must be realized (laid out) before resolution.
+        // Realization occurs during layout_tree(), so content should have valid geometry.
+        // Note: Uses rect (set by layout traversal or restore_widget) rather than cached_size
+        // to support test harnesses that call layout() directly without layout_tree().
+        debug_assert!(
+            content_node.rect.width > 0.0 || content_node.rect.height > 0.0,
+            "INV-REALIZE-ORDER-1 VIOLATION: Content node {:?} with anchor resolver not realized",
+            content_id
+        );
+
         let Some(scroll) = scroll_node.widget.as_any_mut().downcast_mut::<ScrollArea>() else {
             continue;
         };

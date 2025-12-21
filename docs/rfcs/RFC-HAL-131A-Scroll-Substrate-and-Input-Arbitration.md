@@ -343,6 +343,10 @@ Stage 14 — Frame Wiring
     Constrained by INV-LAYOUT-CONTEXT-PURITY
     Status: IMPLEMENTED (post_layout_resolve_scroll_anchors wired in build_scene)
 
+Stage 15 — Virtualization-Realization-Scroll Coupling
+    Constrained by INV-REALIZE-ORDER-1 through INV-REALIZE-ORDER-4
+    Status: IMPLEMENTED (ordering verified, realization completes before anchor resolution)
+
 ────────────────────────────────────────────────────────────────────────────────
 
 Stage 14 Implementation Notes:
@@ -362,6 +366,53 @@ Stage 14 Implementation Notes:
         - Tree topology stable during resolution
         - Anchor → logical_offset before paint
         - Paint never accesses anchor directly
+
+────────────────────────────────────────────────────────────────────────────────
+
+Stage 15 — Virtualization-Realization-Scroll Coupling
+
+    Establishes ordering between virtualization realization and scroll anchor resolution.
+
+    Invariants:
+
+    INV-REALIZE-ORDER-1
+        Virtualization realization MUST complete before post_layout_resolve_scroll_anchors.
+        Realization occurs DURING layout_tree(), not after.
+
+    INV-REALIZE-ORDER-2
+        Scroll anchor resolution MUST NOT trigger realization.
+        Anchor resolution reads realized geometry; it never instantiates widgets.
+
+    INV-REALIZE-ORDER-3
+        Realization changes MAY mark anchors dirty, but MUST NOT resolve them.
+        Anchor resolution is deferred to the post-layout phase.
+
+    INV-REALIZE-ORDER-4
+        Paint phase MUST NOT observe virtual (unrealized) geometry.
+        All widgets painted must have been laid out during layout_tree().
+
+    Frame Pipeline:
+
+        1. layout_tree()                        — widget layout + realization
+           └─ List::layout()                    — height updates, visible range, child layout
+        2. post_layout_resolve_scroll_anchors() — anchor resolution (reads realized geometry)
+        3. paint_tree()                         — scene graph (only realized widgets)
+
+    Key Functions:
+
+        Realization:
+            - List::layout() in src/widgets/list.rs:586
+            - Processes pending height updates (Stage 0)
+            - Computes visible range (Stage 5)
+            - Lays out children at logical positions (Stage 9)
+
+        Anchor Resolution:
+            - post_layout_resolve_scroll_anchors() in src/core/app.rs:234
+            - Iterates ScrollArea nodes
+            - Calls content.as_anchor_resolver() to get resolver
+            - Resolves anchors to logical_offset
+
+    Status: IMPLEMENTED (ordering verified, no violations found)
 
 ────────────────────────────────────────────────────────────────────────────────
 SECTION K: Authoritative Statements (referenced elsewhere by name)
