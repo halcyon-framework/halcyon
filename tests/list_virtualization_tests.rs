@@ -863,3 +863,273 @@ fn test_backward_compat_no_explicit_item_count() {
         );
     }
 }
+
+// ============================================================================
+// Scroll → Realization Decoupling Tests
+// ============================================================================
+
+/// Test that realized_range is NOT directly sensitive to scroll offset.
+///
+/// INV-VIRT-DECOUPLE-1: realized_range MUST be a pure function of visible_range,
+/// item metrics, and prefetch policy. It MUST NOT read scroll offset directly.
+///
+/// Scenario:
+/// 1. Create list with fixed item_height, viewport_height, manually set visible_range.
+/// 2. Capture realized_range.
+/// 3. Call update_visible_range_from_scroll() with multiple different scroll offsets
+///    that do NOT change visible_range (all map to same visible_range).
+/// 4. Run layout after each call.
+/// 5. Assert visible_range unchanged, realized_range unchanged across all scroll offsets.
+///
+/// This proves: scroll offset cannot leak into realization logic except through visible_range.
+#[test]
+fn test_realized_range_not_scroll_sensitive() {
+    use halcyon::core::input_projection::InputProjectionProvider;
+
+    let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
+
+    // Create list with fixed configuration
+    // item_height=40, viewport_height=400 → 10 items visible
+    // visible_range 20..31 (11 items: ceil(400/40)+1)
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(400.0);
+
+    // Set initial scroll offset that maps to visible_range starting at 20
+    // scroll_y = 800 → first_item = 800/40 = 20
+    list.update_visible_range_from_scroll(800.0);
+    let initial_visible_range = list.visible_range();
+    assert_eq!(
+        initial_visible_range.start, 20,
+        "initial visible_range should start at 20"
+    );
+
+    let list_node = tree.create_root(Box::new(list), None, 0);
+
+    // Create enough widgets for realized range (11 visible + 4 prefetch = 15)
+    for _ in 0..15 {
+        let item = ListItem::new(0);
+        tree.add_child(list_node, Box::new(item), None, 0);
+    }
+
+    let mut text_engine = halcyon::platform::font_manager_text_engine::FontManagerTextEngine::new();
+    let theme = halcyon::core::theme::Theme::dark();
+
+    // First layout pass - capture baseline realized_range
+    {
+        let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+        let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
+        let constraints = Constraints::tight(Size::new(200.0, 400.0));
+        list_widget.layout(&mut cx, constraints, &list_children);
+        tree.restore_widget(
+            list_node,
+            list_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 400.0),
+        );
+    }
+
+    let baseline_realized_range = {
+        let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+        let rr = if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+            list.realized_range()
+        } else {
+            panic!("Expected List widget");
+        };
+        tree.restore_widget(
+            list_node,
+            list_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 400.0),
+        );
+        rr
+    };
+
+    // Test multiple scroll offsets that all map to the same visible_range (start=20)
+    // scroll_y in [800, 839] all map to first_item=20 (floor division by 40)
+    let test_offsets = [800.0, 805.0, 810.0, 820.0, 830.0, 839.0];
+
+    for &scroll_y in &test_offsets {
+        // Update scroll offset
+        {
+            let (mut list_widget, _, _) = tree.take_widget(list_node).unwrap();
+            if let Some(list) = list_widget.as_any_mut().downcast_mut::<List>() {
+                list.update_visible_range_from_scroll(scroll_y);
+            }
+            tree.restore_widget(
+                list_node,
+                list_widget,
+                halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 400.0),
+            );
+        }
+
+        // Run layout
+        {
+            let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+            let mut cx = LayoutContext::new(tree, &mut text_engine, &theme);
+            let constraints = Constraints::tight(Size::new(200.0, 400.0));
+            list_widget.layout(&mut cx, constraints, &list_children);
+            tree.restore_widget(
+                list_node,
+                list_widget,
+                halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 400.0),
+            );
+        }
+
+        // Capture and verify
+        let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
+        if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+            // Assertion 1: visible_range unchanged
+            assert_eq!(
+                list.visible_range(),
+                initial_visible_range,
+                "INV-VIRT-DECOUPLE-1: visible_range must not change for scroll_y={} (still maps to start=20)",
+                scroll_y
+            );
+
+            // Assertion 2: realized_range unchanged
+            assert_eq!(
+                list.realized_range(),
+                baseline_realized_range,
+                "INV-VIRT-DECOUPLE-1: realized_range must not change for scroll_y={} \
+                 (scroll offset cannot leak into realization except through visible_range)",
+                scroll_y
+            );
+        }
+        tree.restore_widget(
+            list_node,
+            list_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 400.0),
+        );
+    }
+}
+
+// ============================================================================
+// Virtualization Closure Tests
+// ============================================================================
+
+/// Test that virtualization is idempotent across full layout cycles.
+///
+/// INV-VIRT-COMPLETE-1: Re-running layout with identical inputs MUST NOT change:
+/// - visible_range
+/// - realized_range
+/// - widget identity ordering
+///
+/// Scenario:
+/// 1. Create list (fixed height).
+/// 2. Set scroll offset → derive visible_range.
+/// 3. Run layout.
+/// 4. Capture: visible_range, realized_range, logical indices of all realized ListItem widgets.
+/// 5. Run layout AGAIN with no changes.
+/// 6. Assert all three identical.
+///
+/// This test is the "nothing moves unless input moves" proof.
+#[test]
+fn test_virtualization_idempotent_full_cycle() {
+    use halcyon::core::input_projection::InputProjectionProvider;
+
+    let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
+
+    // Create list with fixed configuration
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(400.0);
+
+    // Set scroll offset → derive visible_range
+    list.update_visible_range_from_scroll(400.0); // first_item = 400/40 = 10
+
+    let list_node = tree.create_root(Box::new(list), None, 0);
+
+    // Create enough widgets for realized range (11 visible + 4 prefetch = 15)
+    for i in 0..15 {
+        let item = ListItem::new(i);
+        tree.add_child(list_node, Box::new(item), None, 0);
+    }
+
+    let mut text_engine = halcyon::platform::font_manager_text_engine::FontManagerTextEngine::new();
+    let theme = halcyon::core::theme::Theme::dark();
+
+    // Helper to run layout and capture state
+    fn run_layout_and_capture(
+        tree: &mut halcyon::core::widget_tree::WidgetTree,
+        list_node: halcyon::core::widget_tree::NodeId,
+        text_engine: &mut halcyon::platform::font_manager_text_engine::FontManagerTextEngine,
+        theme: &halcyon::core::theme::Theme,
+    ) -> (std::ops::Range<usize>, std::ops::Range<usize>, Vec<usize>) {
+        // Run layout
+        {
+            let (mut list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+            let mut cx = LayoutContext::new(tree, text_engine, theme);
+            let constraints = Constraints::tight(Size::new(200.0, 400.0));
+            list_widget.layout(&mut cx, constraints, &list_children);
+            tree.restore_widget(
+                list_node,
+                list_widget,
+                halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 400.0),
+            );
+        }
+
+        // Capture state
+        let (list_widget, list_children, _) = tree.take_widget(list_node).unwrap();
+        let (visible_range, realized_range) =
+            if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
+                (list.visible_range(), list.realized_range())
+            } else {
+                panic!("Expected List widget");
+            };
+
+        // Capture logical indices of realized ListItem widgets
+        let mut logical_indices = Vec::new();
+        for &child_id in &list_children {
+            if let Some((child_widget, _, _)) = tree.take_widget(child_id) {
+                if let Some(item) = child_widget.as_any().downcast_ref::<ListItem>() {
+                    logical_indices.push(item.index());
+                }
+                tree.restore_widget(
+                    child_id,
+                    child_widget,
+                    halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 40.0),
+                );
+            }
+        }
+
+        tree.restore_widget(
+            list_node,
+            list_widget,
+            halcyon::core::math::RectF::new(0.0, 0.0, 200.0, 400.0),
+        );
+
+        (visible_range, realized_range, logical_indices)
+    }
+
+    // First layout cycle - capture baseline
+    let (visible_range_1, realized_range_1, indices_1) =
+        run_layout_and_capture(tree, list_node, &mut text_engine, &theme);
+
+    // Second layout cycle - no changes to inputs
+    let (visible_range_2, realized_range_2, indices_2) =
+        run_layout_and_capture(tree, list_node, &mut text_engine, &theme);
+
+    // INV-VIRT-COMPLETE-1: All three must be identical
+    assert_eq!(
+        visible_range_1, visible_range_2,
+        "INV-VIRT-COMPLETE-1: visible_range must not change on repeated layout with identical inputs"
+    );
+
+    assert_eq!(
+        realized_range_1, realized_range_2,
+        "INV-VIRT-COMPLETE-1: realized_range must not change on repeated layout with identical inputs"
+    );
+
+    assert_eq!(
+        indices_1, indices_2,
+        "INV-VIRT-COMPLETE-1: widget identity ordering (logical indices) must not change on repeated layout"
+    );
+
+    // Verify expected values
+    assert_eq!(
+        visible_range_1.start, 10,
+        "visible_range should start at 10 (scroll_y=400, item_height=40)"
+    );
+    assert!(!indices_1.is_empty(), "should have realized widgets");
+}

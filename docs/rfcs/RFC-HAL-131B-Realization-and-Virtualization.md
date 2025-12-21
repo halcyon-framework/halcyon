@@ -259,6 +259,30 @@ INV-PREFETCH-6
     Given identical visible_range between frames, realized_range must be
     identical. No reordering, no churn, no creation/destruction of widgets.
 
+INV-VIRT-DECOUPLE-1
+    realized_range MUST be a pure function of:
+    - visible_range
+    - item metrics (height / measured heights)
+    - prefetch policy
+    It MUST NOT read:
+    - scroll offset directly
+    - scroll deltas
+    - scroll velocity
+    - input events
+    Scroll influences realization ONLY via visible_range.
+
+INV-VIRT-COMPLETE-1
+    Virtualization is considered complete iff all of the following hold:
+    - visible_range depends ONLY on scroll offset + immutable geometry.
+    - realized_range depends ONLY on visible_range + metrics + prefetch.
+    - Realization does NOT read input events, scroll deltas, velocity, or layout state.
+    - Re-running layout with identical inputs MUST NOT change:
+      - visible_range
+      - realized_range
+      - widget identity ordering.
+    This invariant is a *closure condition* — no new behavior may violate it
+    without a new RFC.
+
 ────────────────────────────────────────────────────────────────────────────────
 SECTION G: Variable Item Height
 ────────────────────────────────────────────────────────────────────────────────
