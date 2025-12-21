@@ -1965,6 +1965,40 @@ impl EventRouter {
                     // No root provided, fall through to normal routing
                 }
 
+                // RFC-HAL-131E: Intercept Up/Down for projected focus navigation
+                if matches!(key_code, KeyCode::Up | KeyCode::Down) {
+                    if let Some(hit) = self.last_projected_hit.clone() {
+                        // Verify container still has focus
+                        if self.focus_manager.focused() == Some(hit.container_id) {
+                            if let Some(current_index) = hit.logical_index {
+                                // Compute next logical index
+                                // INV-NO-IMPLICIT-REALIZE-1: No realization, just index math
+                                let next_index = match key_code {
+                                    KeyCode::Up => current_index.saturating_sub(1),
+                                    KeyCode::Down => current_index + 1, // Container validates bounds
+                                    _ => unreachable!(),
+                                };
+
+                                // Create updated hit with new logical index
+                                let mut new_hit = hit.clone();
+                                new_hit.logical_index = Some(next_index);
+                                new_hit.logical_item_id =
+                                    Some(crate::core::input_projection::LogicalItemId::new(
+                                        next_index as u64,
+                                    ));
+
+                                // Dispatch as Focus action
+                                let action = crate::core::input_projection::ProjectedAction::Focus;
+                                if self.dispatch_projected_input(tree, &new_hit, action) {
+                                    // Update stored hit for next navigation
+                                    self.last_projected_hit = Some(new_hit);
+                                    return; // Projected routing handled navigation
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // RFC-HAL-038 Stage 5: Intercept arrow keys for directional navigation
                 let arrow_direction = match key_code {
                     KeyCode::Up => Some(Direction::Up),
