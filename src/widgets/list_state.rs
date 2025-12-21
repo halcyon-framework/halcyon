@@ -185,6 +185,10 @@ pub enum ListAction {
     /// Activate focused item (Enter key). MUST NOT change selection.
     Activate,
 
+    /// RFC-HAL-131E: Set focus to a specific index without changing selection.
+    /// Used for projected focus actions on unrealized items.
+    FocusTo { index: usize },
+
     /// Clear all selection.
     ClearSelection,
 
@@ -375,6 +379,19 @@ pub fn reduce_list(
                     result.activated_index = Some(idx);
                 }
             }
+        }
+
+        // ====================================================================
+        // RFC-HAL-131E: Focus To Specific Index
+        // ====================================================================
+        ListAction::FocusTo { index } => {
+            // Set focus without changing selection
+            // INV-STATE-IDENTITY-1: Focus stored as LogicalItemId
+            if index < item_count {
+                state.focused_id = Some(ListState::index_to_id(index));
+                // Note: anchor NOT updated (FocusTo is not a selection-initiating action)
+            }
+            // result.selection_changed stays false - we didn't change selection
         }
 
         // ====================================================================

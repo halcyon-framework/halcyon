@@ -987,6 +987,115 @@ impl EventRouter {
             None
         }
     }
+
+    // ========================================================================
+    // RFC-HAL-131E: Projected Input Dispatch
+    // ========================================================================
+
+    /// RFC-HAL-131E: Dispatch a projected action based on a hit result.
+    ///
+    /// This is the single entry point for routing actions that target logical
+    /// items in virtualizing containers. It handles both realized and unrealized
+    /// items correctly.
+    ///
+    /// Routing rules:
+    /// - If `realized_widget_id` exists → route to that widget directly
+    /// - If unrealized → route to container via `handle_projected_action`
+    ///
+    /// Invariants:
+    /// - INV-NO-IMPLICIT-REALIZE-1: No realization during dispatch
+    /// - INV-STATE-IDENTITY-1: Identity-based routing only
+    ///
+    /// # Arguments
+    /// * `tree` - The widget tree
+    /// * `hit` - The projected hit result from input projection
+    /// * `action` - The action to perform
+    ///
+    /// # Returns
+    /// `true` if the action was handled, `false` otherwise.
+    pub fn dispatch_projected_input(
+        &mut self,
+        tree: &mut WidgetTree,
+        hit: &crate::core::input_projection::ProjectedHitResult,
+        action: crate::core::input_projection::ProjectedAction,
+    ) -> bool {
+        use crate::core::input_projection::ProjectedAction;
+        use crate::core::widget::EventContext;
+
+        let tree_ptr = tree as *mut WidgetTree;
+        let clipboard_ptr = self.clipboard_ptr();
+
+        // RFC-HAL-131E: Route based on realization status
+        if let Some(realized_id) = hit.realized_widget_id {
+            // Realized path: dispatch to the realized widget directly
+            // Convert projected action to appropriate event/call
+            if let Some(node_id) = tree.find_node_by_widget_id(realized_id) {
+                if let Some(node) = tree.node_mut(node_id) {
+                    let mut cx =
+                        EventContext::new(realized_id, tree_ptr, self.frame_time_ms, clipboard_ptr);
+
+                    match action {
+                        ProjectedAction::Select { .. } | ProjectedAction::Focus => {
+                            // For realized widgets, we still route to container
+                            // because selection/focus state is owned by the container
+                            // Fall through to container routing below
+                        }
+                        ProjectedAction::Activate => {
+                            // Activate can go directly to the realized widget
+                            if node.widget.accepts_keyboard_activation() {
+                                node.widget.on_keyboard_activate(&mut cx);
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Unrealized path OR realized with container-owned state:
+        // Route to container with logical identity
+        let container_id = hit.container_id;
+        let logical_id = match hit.logical_item_id {
+            Some(id) => id,
+            None => {
+                tracing::warn!(
+                    "RFC-HAL-131E: Cannot dispatch to container without logical_item_id"
+                );
+                return false;
+            }
+        };
+        let logical_index = hit.logical_index.unwrap_or(logical_id.0 as usize);
+
+        // Find container and dispatch
+        if let Some(node_id) = tree.find_node_by_widget_id(container_id) {
+            if let Some(node) = tree.node_mut(node_id) {
+                let mut cx =
+                    EventContext::new(container_id, tree_ptr, self.frame_time_ms, clipboard_ptr);
+
+                // INV-NO-IMPLICIT-REALIZE-1: handle_projected_action must not trigger realization
+                let handled =
+                    node.widget
+                        .handle_projected_action(&mut cx, logical_id, logical_index, action);
+
+                if handled {
+                    tracing::debug!(
+                        "RFC-HAL-131E: Projected action {:?} handled by container {:?} for logical_id {:?}",
+                        action,
+                        container_id.0,
+                        logical_id.0
+                    );
+                }
+
+                return handled;
+            }
+        }
+
+        tracing::warn!(
+            "RFC-HAL-131E: Container {:?} not found for projected action",
+            container_id.0
+        );
+        false
+    }
 }
 
 impl Default for EventRouter {

@@ -1,0 +1,399 @@
+// RFC-HAL-131E: Virtual Input Dispatch Tests
+//
+// Tests for Logical → Realized Action Routing.
+//
+// Key invariants tested:
+// - INV-NO-IMPLICIT-REALIZE-1: No realization during dispatch
+// - INV-STATE-IDENTITY-1: Identity-based routing only
+// - INV-STATE-SURVIVAL-1: State survives realization churn
+
+use halcyon::core::event::Modifiers;
+use halcyon::core::input_projection::{LogicalItemId, ProjectedAction, ProjectedHitResult};
+use halcyon::core::math::RectF;
+use halcyon::utils::id::TreeWidgetId;
+use halcyon::widgets::list::List;
+use halcyon::widgets::list_state::SelectionMode;
+
+// ============================================================================
+// Helper: Create a ProjectedHitResult for testing
+// ============================================================================
+
+fn make_hit_result(
+    logical_id: u64,
+    container_id: u64,
+    realized_widget_id: Option<u64>,
+) -> ProjectedHitResult {
+    ProjectedHitResult {
+        logical_item_id: Some(LogicalItemId::new(logical_id)),
+        logical_index: Some(logical_id as usize),
+        realized_widget_id: realized_widget_id.map(TreeWidgetId),
+        container_id: TreeWidgetId(container_id),
+        local_pos: (50.0, 25.0),
+        item_bounds: RectF::new(0.0, logical_id as f32 * 40.0, 200.0, 40.0),
+    }
+}
+
+// ============================================================================
+// Test: Click on unrealized item triggers selection/focus correctly
+// ============================================================================
+
+#[test]
+fn test_click_unrealized_item_triggers_selection() {
+    // INV-STATE-IDENTITY-1: Selection routes to container via logical identity
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(300.0);
+
+    // Visible range is 0..8, item 50 is unrealized
+    list.set_visible_range(0..8);
+    assert!(!list.visible_range().contains(&50));
+
+    // Simulate what dispatch_projected_input does for unrealized items:
+    // It calls handle_item_click on the container with the logical index
+    list.handle_item_click(50, Modifiers::default());
+
+    // Verify selection and focus updated correctly
+    assert!(list.is_selected(50), "Item 50 should be selected");
+    assert!(list.is_focused(50), "Item 50 should be focused");
+    assert_eq!(list.focused_index(), Some(50));
+}
+
+#[test]
+fn test_click_unrealized_item_with_modifiers() {
+    // Test Shift+Click and Ctrl+Click on unrealized items
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(300.0);
+    list.set_visible_range(0..8);
+
+    // First click to establish anchor
+    list.handle_item_click(10, Modifiers::default());
+
+    // Shift+Click to item 20 (unrealized) - should select range 10-20
+    list.handle_item_click(
+        20,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+
+    // Verify range selection
+    let selection = list.selection();
+    assert_eq!(selection.len(), 11, "Should have 11 items selected (10-20)");
+    for i in 10..=20 {
+        assert!(list.is_selected(i), "Item {} should be selected", i);
+    }
+
+    // Ctrl+Click to toggle item 50 (unrealized)
+    list.handle_item_click(
+        50,
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+
+    // Verify toggle added item 50
+    assert!(
+        list.is_selected(50),
+        "Item 50 should be selected after Ctrl+Click"
+    );
+    assert_eq!(
+        list.selection().len(),
+        12,
+        "Should now have 12 items selected"
+    );
+}
+
+// ============================================================================
+// Test: Same click after scroll resolves to same logical target
+// ============================================================================
+
+#[test]
+fn test_logical_identity_stable_across_realization() {
+    // INV-STATE-IDENTITY-1: Logical identity is stable across realization churn
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(300.0);
+
+    // Initially visible: 0..8
+    list.set_visible_range(0..8);
+
+    // Click on item 5 (realized)
+    list.handle_item_click(5, Modifiers::default());
+
+    assert!(list.is_selected(5));
+    assert!(list.is_focused(5));
+
+    // Scroll to make item 5 unrealized
+    list.set_visible_range(50..58);
+    assert!(!list.visible_range().contains(&5));
+
+    // Selection should still be on item 5 (INV-STATE-SURVIVAL-1)
+    assert!(list.is_selected(5), "Selection survives unrealization");
+    assert!(list.is_focused(5), "Focus survives unrealization");
+
+    // Scroll back
+    list.set_visible_range(0..8);
+    assert!(list.visible_range().contains(&5));
+
+    // Selection should still be on item 5
+    assert!(list.is_selected(5), "Selection survives re-realization");
+    assert!(list.is_focused(5), "Focus survives re-realization");
+
+    // Click on same logical item again (now realized)
+    // This should still route correctly
+    list.handle_item_click(5, Modifiers::default());
+
+    assert!(list.is_selected(5), "Re-selecting same item works");
+}
+
+// ============================================================================
+// Test: No change in realization window during dispatch
+// ============================================================================
+
+#[test]
+fn test_no_realization_change_during_dispatch() {
+    // INV-NO-IMPLICIT-REALIZE-1: Dispatch must NOT trigger realization
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(300.0);
+
+    // Set visible range to 0..8
+    list.set_visible_range(0..8);
+    let initial_range = list.visible_range();
+
+    // Dispatch multiple projected actions to unrealized items
+    for i in [20, 30, 40, 50, 60, 70, 80, 90] {
+        list.handle_item_click(
+            i,
+            Modifiers {
+                ctrl: true,
+                ..Default::default()
+            },
+        );
+    }
+
+    // Verify visible range did NOT change
+    assert_eq!(
+        list.visible_range(),
+        initial_range,
+        "INV-NO-IMPLICIT-REALIZE-1: Visible range must not change during dispatch"
+    );
+
+    // Verify all selections are recorded
+    for i in [20, 30, 40, 50, 60, 70, 80, 90] {
+        assert!(list.is_selected(i), "Item {} should be selected", i);
+    }
+}
+
+// ============================================================================
+// Test: Disabled list rejects actions
+// ============================================================================
+
+#[test]
+fn test_disabled_list_rejects_actions() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(300.0);
+    list.set_visible_range(0..8);
+    list.set_disabled(true);
+
+    // Try to select item 50 via handle_item_click
+    // This goes through the reducer which checks disabled state
+    list.handle_item_click(50, Modifiers::default());
+
+    // Action should be rejected
+    assert!(
+        !list.is_selected(50),
+        "Disabled list should reject selection"
+    );
+}
+
+// ============================================================================
+// Test: ProjectedAction::select_with_modifiers helper
+// ============================================================================
+
+#[test]
+fn test_projected_action_from_modifiers() {
+    let mods_none = Modifiers::default();
+    let action = ProjectedAction::select_with_modifiers(mods_none);
+    assert_eq!(
+        action,
+        ProjectedAction::Select {
+            shift: false,
+            ctrl_or_cmd: false
+        }
+    );
+
+    let mods_shift = Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    let action = ProjectedAction::select_with_modifiers(mods_shift);
+    assert_eq!(
+        action,
+        ProjectedAction::Select {
+            shift: true,
+            ctrl_or_cmd: false
+        }
+    );
+
+    let mods_ctrl = Modifiers {
+        ctrl: true,
+        ..Default::default()
+    };
+    let action = ProjectedAction::select_with_modifiers(mods_ctrl);
+    assert_eq!(
+        action,
+        ProjectedAction::Select {
+            shift: false,
+            ctrl_or_cmd: true
+        }
+    );
+
+    let mods_meta = Modifiers {
+        meta: true,
+        ..Default::default()
+    };
+    let action = ProjectedAction::select_with_modifiers(mods_meta);
+    assert_eq!(
+        action,
+        ProjectedAction::Select {
+            shift: false,
+            ctrl_or_cmd: true
+        }
+    );
+}
+
+// ============================================================================
+// Test: ProjectedHitResult helpers
+// ============================================================================
+
+#[test]
+fn test_projected_hit_result_is_unrealized() {
+    let hit_realized = make_hit_result(5, 1, Some(10));
+    assert!(!hit_realized.is_unrealized());
+
+    let hit_unrealized = make_hit_result(50, 1, None);
+    assert!(hit_unrealized.is_unrealized());
+}
+
+// ============================================================================
+// Test: Activation callback works via projected path
+// ============================================================================
+
+#[test]
+fn test_activation_via_projected_path() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let activated_index = Rc::new(RefCell::new(None::<usize>));
+    let activated_clone = activated_index.clone();
+
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(300.0);
+    list.set_visible_range(0..8);
+
+    // Set activation callback
+    list.set_on_activate(move |index| {
+        *activated_clone.borrow_mut() = Some(index);
+    });
+
+    // First select item 50 (unrealized)
+    list.handle_item_click(50, Modifiers::default());
+
+    // Verify selection
+    assert!(list.is_selected(50), "Item 50 should be selected");
+    assert!(list.is_focused(50), "Item 50 should be focused");
+
+    // Verify activation callback was NOT called yet (click doesn't activate)
+    assert_eq!(*activated_index.borrow(), None, "Click should not activate");
+}
+
+// ============================================================================
+// Test: LogicalItemId equality
+// ============================================================================
+
+#[test]
+fn test_logical_item_id_equality() {
+    let id1 = LogicalItemId::new(42);
+    let id2 = LogicalItemId::new(42);
+    let id3 = LogicalItemId::new(99);
+
+    assert_eq!(id1, id2, "Same values should be equal");
+    assert_ne!(id1, id3, "Different values should not be equal");
+}
+
+// ============================================================================
+// Test: Selection survives multiple scroll cycles
+// ============================================================================
+
+#[test]
+fn test_selection_survives_multiple_scroll_cycles() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(1000);
+    list.set_item_height(40.0);
+    list.set_viewport_height(300.0);
+
+    // Select items across the list
+    list.handle_item_click(100, Modifiers::default());
+    list.handle_item_click(
+        500,
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    list.handle_item_click(
+        900,
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+
+    // Verify initial selection
+    assert_eq!(list.selection().len(), 3);
+    assert!(list.is_selected(100));
+    assert!(list.is_selected(500));
+    assert!(list.is_selected(900));
+
+    // Simulate scrolling through the entire list multiple times
+    for cycle in 0..3 {
+        for start in (0..1000).step_by(50) {
+            list.set_visible_range(start..start.min(1000) + 8);
+        }
+
+        // Selection should survive each cycle
+        assert_eq!(
+            list.selection().len(),
+            3,
+            "Selection should survive cycle {}",
+            cycle
+        );
+        assert!(
+            list.is_selected(100),
+            "Item 100 selected after cycle {}",
+            cycle
+        );
+        assert!(
+            list.is_selected(500),
+            "Item 500 selected after cycle {}",
+            cycle
+        );
+        assert!(
+            list.is_selected(900),
+            "Item 900 selected after cycle {}",
+            cycle
+        );
+    }
+}

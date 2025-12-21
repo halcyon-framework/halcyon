@@ -941,6 +941,58 @@ impl Widget for List {
         self.dispatch(ListAction::Activate);
     }
 
+    /// RFC-HAL-131E: Handle projected actions for unrealized items.
+    ///
+    /// INV-NO-IMPLICIT-REALIZE-1: This method does NOT trigger realization.
+    /// INV-STATE-IDENTITY-1: Action targets LogicalItemId, not widget.
+    fn handle_projected_action(
+        &mut self,
+        _cx: &mut EventContext,
+        _logical_id: crate::core::input_projection::LogicalItemId,
+        logical_index: usize,
+        action: crate::core::input_projection::ProjectedAction,
+    ) -> bool {
+        use crate::core::input_projection::ProjectedAction;
+
+        if self.state.disabled {
+            return false;
+        }
+
+        // Validate index is within bounds
+        if logical_index >= self.item_count {
+            return false;
+        }
+
+        match action {
+            ProjectedAction::Select { shift, ctrl_or_cmd } => {
+                // Convert to ListAction and dispatch
+                let modifiers = crate::core::event::Modifiers {
+                    shift,
+                    ctrl: ctrl_or_cmd,
+                    alt: false,
+                    meta: false,
+                };
+                self.handle_item_click(logical_index, modifiers);
+                true
+            }
+            ProjectedAction::Focus => {
+                // Set focus to this item without changing selection
+                self.dispatch(ListAction::FocusTo {
+                    index: logical_index,
+                });
+                true
+            }
+            ProjectedAction::Activate => {
+                // Set focus and activate
+                self.dispatch(ListAction::Click {
+                    index: logical_index,
+                });
+                self.dispatch(ListAction::Activate);
+                true
+            }
+        }
+    }
+
     fn as_anchor_resolver(&self) -> Option<&dyn AnchorResolver> {
         if self.item_count > 0 {
             Some(self)

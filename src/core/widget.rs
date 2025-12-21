@@ -761,4 +761,37 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         _kind: crate::core::event::GestureKind,
     ) {
     }
+
+    // ========================================================================
+    // RFC-HAL-131E: Projected Action Routing
+    // ========================================================================
+
+    /// RFC-HAL-131E: Handle a projected action for an unrealized item.
+    ///
+    /// Called when a virtualizing container receives an action for an item
+    /// that is not currently realized (no widget exists). The container
+    /// handles the action by updating its state based on logical identity.
+    ///
+    /// Invariants:
+    /// - INV-NO-IMPLICIT-REALIZE-1: This method MUST NOT trigger realization.
+    /// - INV-STATE-IDENTITY-1: Action targets logical identity, not widget.
+    ///
+    /// # Arguments
+    /// * `logical_id` - The stable logical identity of the target item
+    /// * `logical_index` - The index of the target item (convenience)
+    /// * `action` - The projected action to perform
+    ///
+    /// # Returns
+    /// `true` if the action was handled, `false` otherwise.
+    ///
+    /// Default: false (widget does not handle projected actions)
+    fn handle_projected_action(
+        &mut self,
+        _cx: &mut EventContext,
+        _logical_id: crate::core::input_projection::LogicalItemId,
+        _logical_index: usize,
+        _action: crate::core::input_projection::ProjectedAction,
+    ) -> bool {
+        false
+    }
 }

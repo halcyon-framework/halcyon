@@ -218,6 +218,39 @@ impl ProjectedHitResult {
     }
 }
 
+// ============================================================================
+// RFC-HAL-131E: Projected Action Routing
+// ============================================================================
+
+/// Action types for projected input dispatch.
+///
+/// These actions operate on logical identity (LogicalItemId), not widget identity.
+/// They can be dispatched to either realized widgets or containers for unrealized items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectedAction {
+    /// Selection action (click with optional modifiers)
+    Select {
+        /// Whether Shift modifier was held
+        shift: bool,
+        /// Whether Ctrl/Cmd modifier was held
+        ctrl_or_cmd: bool,
+    },
+    /// Focus action (set keyboard focus to this item)
+    Focus,
+    /// Activation action (double-click, Enter, or primary action)
+    Activate,
+}
+
+impl ProjectedAction {
+    /// Create a Select action from modifiers.
+    pub fn select_with_modifiers(modifiers: crate::core::event::Modifiers) -> Self {
+        Self::Select {
+            shift: modifiers.shift,
+            ctrl_or_cmd: modifiers.ctrl || modifiers.meta,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
