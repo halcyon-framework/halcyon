@@ -387,6 +387,64 @@ impl ScrollArea {
         self.state.is_anchor_dirty()
     }
 
+    // =========================================================================
+    // RFC-HAL-131A Stage 12: Anchor Invalidation Sources (Structural Wiring)
+    // =========================================================================
+    //
+    // Explicit invalidation hooks for content mutations. These define the
+    // contract surface for anchor dirtying without automatic wiring.
+    //
+    // INV-ANCHOR-DIRTY-SOURCES-1: Anchor dirtying occurs only via:
+    //   - set_anchor_* (new anchor)
+    //   - set_content_extent (size change)
+    //   - explicit mutation hooks (on_items_*)
+    //
+    // No hidden dirtying. No automatic integration with List/Layout.
+    // Callers explicitly invoke these hooks when content mutates.
+    // =========================================================================
+
+    /// Notify that items were inserted into the content.
+    ///
+    /// RFC-HAL-131A Stage 12: Explicit invalidation hook for item insertion.
+    /// Marks anchor dirty so it will be re-resolved on next cycle.
+    ///
+    /// No-op if no anchor is set.
+    /// Does NOT resolve anchor (resolution happens in resolve_anchor_if_needed).
+    /// Does NOT clear anchor.
+    ///
+    /// Call this when items are added to a virtualized list.
+    pub fn on_items_inserted(&mut self) {
+        self.state.mark_anchor_dirty();
+    }
+
+    /// Notify that items were removed from the content.
+    ///
+    /// RFC-HAL-131A Stage 12: Explicit invalidation hook for item removal.
+    /// Marks anchor dirty so it will be re-resolved on next cycle.
+    ///
+    /// No-op if no anchor is set.
+    /// Does NOT resolve anchor (resolution happens in resolve_anchor_if_needed).
+    /// Does NOT clear anchor.
+    ///
+    /// Call this when items are removed from a virtualized list.
+    pub fn on_items_removed(&mut self) {
+        self.state.mark_anchor_dirty();
+    }
+
+    /// Notify that items were resized in the content.
+    ///
+    /// RFC-HAL-131A Stage 12: Explicit invalidation hook for item resize.
+    /// Marks anchor dirty so it will be re-resolved on next cycle.
+    ///
+    /// No-op if no anchor is set.
+    /// Does NOT resolve anchor (resolution happens in resolve_anchor_if_needed).
+    /// Does NOT clear anchor.
+    ///
+    /// Call this when item heights change in a virtualized list.
+    pub fn on_items_resized(&mut self) {
+        self.state.mark_anchor_dirty();
+    }
+
     /// Get the current logical scroll offset.
     ///
     /// RFC-HAL-131A: This is the resolved scroll position.
