@@ -551,6 +551,55 @@ impl ScrollState {
         // INV-ANCHOR-INV-3: No offset mutation, no resolver calls
     }
 
+    // =========================================================================
+    // ANCHOR RESOLUTION CONTRACT (Stage 5: Read-Only Path)
+    // =========================================================================
+    //
+    // Pure read-only anchor resolution without state mutation.
+    // Returns the resolved content-space position for display/query purposes.
+    //
+    // INV-ANCHOR-RESOLVE-RO-1: Pure Function
+    //   - No offset mutation
+    //   - No anchor mutation
+    //   - No geometry mutation
+    //   - No caching of resolved position
+    //
+    // INV-ANCHOR-RESOLVE-RO-2: Single Resolver Call
+    //   - Resolver called exactly once when anchor exists
+    //   - Resolver not called when anchor is None
+    //
+    // INV-ANCHOR-RESOLVE-RO-3: No Auto-Scroll
+    //   - Does not adjust viewport
+    //   - Does not clamp result
+    //   - Returns raw content-space position
+    //
+    // INV-ANCHOR-RESOLVE-RO-4: No Invalidation
+    //   - Does not invalidate anchor on resolution failure
+    //   - Returns None if resolver returns None
+    // =========================================================================
+
+    /// Resolve anchor to content-space position (read-only, no mutation).
+    ///
+    /// INV-ANCHOR-RESOLVE-RO-1: Pure function - no state mutation.
+    /// INV-ANCHOR-RESOLVE-RO-2: Resolver called exactly once when anchor exists.
+    /// INV-ANCHOR-RESOLVE-RO-3: No auto-scroll, no clamping.
+    /// INV-ANCHOR-RESOLVE-RO-4: No anchor invalidation on failure.
+    ///
+    /// Returns the resolved content-space position of the anchor target,
+    /// or None if no anchor is set or resolution fails.
+    ///
+    /// Use case: Query where an anchor would resolve to without modifying state.
+    #[inline]
+    pub fn resolve_anchor_position(&self, resolver: &dyn AnchorResolver) -> Option<Point> {
+        // INV-ANCHOR-RESOLVE-RO-2: No anchor = no resolver call
+        let anchor = self.anchor.as_ref()?;
+
+        // INV-ANCHOR-RESOLVE-RO-2: Call resolver exactly once
+        // INV-ANCHOR-RESOLVE-RO-1: No mutation - just return the result
+        // INV-ANCHOR-RESOLVE-RO-4: If None, return None (no invalidation)
+        resolver.resolve_anchor(anchor)
+    }
+
     /// Set viewport extent (visible region size).
     ///
     /// INV-STATE-4: Determined by ScrollContainer's layout constraints.
@@ -1515,6 +1564,188 @@ mod tests {
         assert!(
             state.anchor.is_none(),
             "Anchor should be cleared when target is trimmed"
+        );
+    }
+
+    // =========================================================================
+    // Anchor Resolution Read-Only Path Tests (INV-ANCHOR-RESOLVE-RO-*)
+    // =========================================================================
+
+    /// Test resolver that tracks call count and returns a fixed position
+    struct CountingResolver {
+        call_count: std::cell::Cell<usize>,
+        result: Option<Point>,
+    }
+
+    impl CountingResolver {
+        fn new(result: Option<Point>) -> Self {
+            Self {
+                call_count: std::cell::Cell::new(0),
+                result,
+            }
+        }
+
+        fn calls(&self) -> usize {
+            self.call_count.get()
+        }
+    }
+
+    impl AnchorResolver for CountingResolver {
+        fn resolve_anchor(&self, _anchor: &ScrollAnchor) -> Option<Point> {
+            self.call_count.set(self.call_count.get() + 1);
+            self.result
+        }
+
+        fn find_nearest_anchor(&self, _anchor: &ScrollAnchor) -> Option<ScrollAnchor> {
+            None
+        }
+    }
+
+    #[test]
+    fn test_resolve_anchor_position_calls_resolver_once() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 2000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        let resolver = CountingResolver::new(Some(Point::new(100.0, 500.0)));
+
+        // INV-ANCHOR-RESOLVE-RO-2: Resolver called exactly once
+        let result = state.resolve_anchor_position(&resolver);
+
+        assert_eq!(resolver.calls(), 1, "Resolver must be called exactly once");
+        assert_eq!(result, Some(Point::new(100.0, 500.0)));
+    }
+
+    #[test]
+    fn test_resolve_anchor_position_no_call_when_no_anchor() {
+        let state = ScrollState::new();
+
+        let resolver = CountingResolver::new(Some(Point::new(100.0, 500.0)));
+
+        // INV-ANCHOR-RESOLVE-RO-2: Resolver not called when no anchor
+        let result = state.resolve_anchor_position(&resolver);
+
+        assert_eq!(
+            resolver.calls(),
+            0,
+            "Resolver must not be called when no anchor"
+        );
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn test_resolve_anchor_position_offset_unchanged() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 2000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+        state.set_offset_y(300.0);
+
+        let offset_before = state.logical_offset;
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        let resolver = CountingResolver::new(Some(Point::new(100.0, 500.0)));
+
+        // INV-ANCHOR-RESOLVE-RO-1: No offset mutation
+        let _ = state.resolve_anchor_position(&resolver);
+
+        assert_eq!(
+            state.logical_offset, offset_before,
+            "Offset must not change"
+        );
+    }
+
+    #[test]
+    fn test_resolve_anchor_position_anchor_unchanged() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 2000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(10.0, 20.0),
+            Point::new(30.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        let resolver = CountingResolver::new(Some(Point::new(100.0, 500.0)));
+
+        // INV-ANCHOR-RESOLVE-RO-1: No anchor mutation
+        let _ = state.resolve_anchor_position(&resolver);
+
+        assert!(state.anchor.is_some(), "Anchor must still exist");
+        let a = state.anchor.unwrap();
+        assert_eq!(a.target_id, AnchorId::new(42));
+        assert_eq!(a.target_offset, Point::new(10.0, 20.0));
+        assert_eq!(a.viewport_offset, Point::new(30.0, 50.0));
+    }
+
+    #[test]
+    fn test_resolve_anchor_position_geometry_unchanged() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 2000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        let content_before = state.content_extent;
+        let viewport_before = state.viewport_extent;
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        let resolver = CountingResolver::new(Some(Point::new(100.0, 500.0)));
+
+        // INV-ANCHOR-RESOLVE-RO-1: No geometry mutation
+        let _ = state.resolve_anchor_position(&resolver);
+
+        assert_eq!(
+            state.content_extent, content_before,
+            "Content extent must not change"
+        );
+        assert_eq!(
+            state.viewport_extent, viewport_before,
+            "Viewport extent must not change"
+        );
+    }
+
+    #[test]
+    fn test_resolve_anchor_position_returns_none_on_resolution_failure() {
+        let mut state = ScrollState::new();
+        state.set_content_extent(Size::new(400.0, 2000.0));
+        state.set_viewport_extent(Size::new(400.0, 200.0));
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 50.0),
+        );
+        state.set_anchor(anchor);
+
+        // Resolver returns None (target not found)
+        let resolver = CountingResolver::new(None);
+
+        // INV-ANCHOR-RESOLVE-RO-4: Returns None, no invalidation
+        let result = state.resolve_anchor_position(&resolver);
+
+        assert!(result.is_none());
+        assert!(
+            state.anchor.is_some(),
+            "Anchor must not be invalidated on resolution failure"
         );
     }
 }
