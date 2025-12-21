@@ -44,6 +44,8 @@ pub struct EventRouter {
     clipboard: Option<crate::platform::clipboard::Clipboard>,
     /// RFC-HAL-131E: Last projected hit for keyboard routing continuity
     last_projected_hit: Option<crate::core::input_projection::ProjectedHitResult>,
+    /// Current modifier state (updated from KeyDown/KeyUp events)
+    current_modifiers: Modifiers,
 }
 
 impl EventRouter {
@@ -58,6 +60,7 @@ impl EventRouter {
             frame_time_ms: 0,
             clipboard: crate::platform::clipboard::Clipboard::new(),
             last_projected_hit: None,
+            current_modifiers: Modifiers::default(),
         }
     }
 
@@ -1789,7 +1792,7 @@ impl EventRouter {
                             crate::core::input_projection::ProjectedAction::Activate
                         } else {
                             crate::core::input_projection::ProjectedAction::select_with_modifiers(
-                                Modifiers::default(),
+                                self.current_modifiers,
                             )
                         };
                         // Store hit for keyboard routing continuity
@@ -1900,6 +1903,9 @@ impl EventRouter {
                 repeat,
                 ..
             } => {
+                // Update current modifiers state for pointer events
+                self.current_modifiers = modifiers;
+
                 // RFC-HAL-107: Build KeyEvent first, dispatch to focused widget before fallbacks
                 let key_event = KeyEvent {
                     key_code,
@@ -2025,6 +2031,9 @@ impl EventRouter {
                 modifiers,
                 ..
             } => {
+                // Update current modifiers state for pointer events
+                self.current_modifiers = modifiers;
+
                 let key_event = KeyEvent {
                     key_code,
                     is_down: false,
