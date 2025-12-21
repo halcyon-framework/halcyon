@@ -331,13 +331,26 @@ fn test_scroll_area_list_integration() {
         tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 240.0));
     }
 
-    // Verify items 0..11 are assigned
-    for (widget_idx, &item_node) in item_nodes.iter().take(11).enumerate() {
-        let (item_widget, _, _) = tree.take_widget(item_node).unwrap();
-        if let Some(item) = item_widget.as_any().downcast_ref::<ListItem>() {
-            assert_eq!(item.index(), widget_idx);
+    // Verify visible range items (0..11) are among the instantiated widgets.
+    // With overscan, widget pool may include items outside visible range.
+    // We check that all visible indices are represented, not widget pool ordering.
+    {
+        let mut instantiated_indices = std::collections::HashSet::new();
+        for &item_node in item_nodes.iter() {
+            let (item_widget, _, _) = tree.take_widget(item_node).unwrap();
+            if let Some(item) = item_widget.as_any().downcast_ref::<ListItem>() {
+                instantiated_indices.insert(item.index());
+            }
+            tree.restore_widget(item_node, item_widget, RectF::zero());
         }
-        tree.restore_widget(item_node, item_widget, RectF::zero());
+        // All items in visible range must be instantiated
+        for idx in 0..11 {
+            assert!(
+                instantiated_indices.contains(&idx),
+                "Visible index {} should be instantiated",
+                idx
+            );
+        }
     }
 
     // Simulate scroll to offset 240 (10 items down)
@@ -356,13 +369,25 @@ fn test_scroll_area_list_integration() {
         tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 240.0));
     }
 
-    // Verify items 10..21 are now assigned to widget pool
-    for (widget_idx, &item_node) in item_nodes.iter().take(11).enumerate() {
-        let (item_widget, _, _) = tree.take_widget(item_node).unwrap();
-        if let Some(item) = item_widget.as_any().downcast_ref::<ListItem>() {
-            assert_eq!(item.index(), 10 + widget_idx);
+    // Verify visible range items (10..21) are among the instantiated widgets.
+    // With overscan, widget pool may include items outside visible range.
+    {
+        let mut instantiated_indices = std::collections::HashSet::new();
+        for &item_node in item_nodes.iter() {
+            let (item_widget, _, _) = tree.take_widget(item_node).unwrap();
+            if let Some(item) = item_widget.as_any().downcast_ref::<ListItem>() {
+                instantiated_indices.insert(item.index());
+            }
+            tree.restore_widget(item_node, item_widget, RectF::zero());
         }
-        tree.restore_widget(item_node, item_widget, RectF::zero());
+        // All items in visible range must be instantiated
+        for idx in 10..21 {
+            assert!(
+                instantiated_indices.contains(&idx),
+                "Visible index {} should be instantiated after scroll",
+                idx
+            );
+        }
     }
 }
 
@@ -419,15 +444,27 @@ fn test_scroll_area_list_selection_visible_after_scroll() {
         tree.restore_widget(list_node, list_widget, RectF::new(0.0, 0.0, 200.0, 240.0));
     }
 
-    // Verify first widget (widget_idx=0) now shows logical index 50 with selection
-    let (item_widget, _, _) = tree.take_widget(item_nodes[0]).unwrap();
-    if let Some(item) = item_widget.as_any().downcast_ref::<ListItem>() {
-        assert_eq!(item.index(), 50);
-        let vs = item.visual_state();
-        assert!(vs.selected, "Item 50 should be selected");
-        assert!(vs.focused, "Item 50 should be focused");
+    // Verify item 50 is instantiated with correct selection state.
+    // With overscan, we don't assume which widget pool slot has index 50.
+    {
+        let mut found_item_50 = false;
+        for &item_node in item_nodes.iter() {
+            let (item_widget, _, _) = tree.take_widget(item_node).unwrap();
+            if let Some(item) = item_widget.as_any().downcast_ref::<ListItem>() {
+                if item.index() == 50 {
+                    found_item_50 = true;
+                    let vs = item.visual_state();
+                    assert!(vs.selected, "Item 50 should be selected");
+                    assert!(vs.focused, "Item 50 should be focused");
+                }
+            }
+            tree.restore_widget(item_node, item_widget, RectF::zero());
+        }
+        assert!(
+            found_item_50,
+            "Item 50 should be instantiated after scrolling to it"
+        );
     }
-    tree.restore_widget(item_nodes[0], item_widget, RectF::zero());
 }
 
 #[test]

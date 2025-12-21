@@ -244,17 +244,6 @@ impl List {
         self.viewport_height
     }
 
-    /// Set the overscan item count (number of items to instantiate beyond visible range).
-    /// Default is 2. Set to 0 to disable overscan.
-    pub fn set_overscan_items(&mut self, count: usize) {
-        self.overscan_items = count;
-    }
-
-    /// Get the current overscan item count.
-    pub fn overscan_items(&self) -> usize {
-        self.overscan_items
-    }
-
     /// Update visible_range based on scroll offset.
     ///
     /// Formula:
