@@ -90,6 +90,9 @@ pub struct List {
     // INV-FOCUS-ANCHOR-1: Logical identity, not realized widget.
     // INV-FOCUS-ANCHOR-3: Consumed on next scroll/layout pass only.
     pending_focus_anchor: Option<FocusAnchorHint>,
+    // RFC-HAL-131E: Requested scroll anchor produced during layout.
+    // Consumed by post_layout_resolve_scroll_anchors in app.rs.
+    requested_scroll_anchor: Option<ScrollAnchor>,
 }
 
 impl List {
@@ -115,6 +118,7 @@ impl List {
             cumulative_y: Vec::new(),
             pending_height_updates: Rc::new(RefCell::new(Vec::new())),
             pending_focus_anchor: None,
+            requested_scroll_anchor: None,
         }
     }
 
@@ -440,6 +444,14 @@ impl List {
         self.pending_focus_anchor.take()
     }
 
+    /// Take (consume) the requested scroll anchor.
+    ///
+    /// RFC-HAL-131E: Called by post_layout_resolve_scroll_anchors to set on ScrollArea.
+    /// Returns the anchor and clears it, so it's only consumed once.
+    pub fn take_requested_scroll_anchor(&mut self) -> Option<ScrollAnchor> {
+        self.requested_scroll_anchor.take()
+    }
+
     /// Set the selection changed callback (builder pattern).
     pub fn on_selection_changed<F>(mut self, callback: F) -> Self
     where
@@ -709,6 +721,22 @@ impl Widget for List {
 
         // Stage 3.1: Sync visual snapshot before wiring providers
         self.sync_visual_snapshot();
+
+        // RFC-HAL-131E: Consume pending focus anchor and produce scroll anchor.
+        // INV-FOCUS-ANCHOR-3: Anchor consumed during layout pass, not input.
+        // INV-FOCUS-ANCHOR-4: Does not mutate scroll position - only sets anchor for later resolution.
+        if let Some(hint) = self.pending_focus_anchor.take() {
+            // Convert FocusAnchorHint to ScrollAnchor.
+            // target_id: logical index (stable identity from INV-FOCUS-ANCHOR-1)
+            // target_offset: (0, 0) - anchor at top of item
+            // viewport_offset: (0, 0) - place at top of viewport (scroll will center if needed)
+            let anchor = ScrollAnchor::new(
+                AnchorId::new(hint.logical_index as u64),
+                Point::new(0.0, 0.0),
+                Point::new(0.0, 0.0),
+            );
+            self.requested_scroll_anchor = Some(anchor);
+        }
 
         let mut y = 0.0;
         let mut max_width = 0.0_f32;

@@ -258,6 +258,9 @@ pub struct EngineFrameContext {
 /// - Matches concrete ScrollArea type via downcast
 /// - Calls ScrollArea::post_layout_resolve_anchors directly
 pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
+    use crate::core::scroll_state::ScrollAnchor;
+    use crate::widgets::list::List;
+
     // RFC-HAL-131A Stage 16: Set anchor resolution phase flag
     // INV-SCROLL-DIRTY-3: Realization code checks this flag and panics if true
     ANCHOR_RESOLUTION_ACTIVE.with(|f| f.set(true));
@@ -270,6 +273,30 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
         if let Some(node) = tree.node(*node_id) {
             if let Some(scroll) = node.widget.as_any().downcast_ref::<ScrollArea>() {
                 work.push((*node_id, scroll.content));
+            }
+        }
+    }
+
+    // RFC-HAL-131E Phase 1.5: Collect requested focus anchors from content nodes.
+    // INV-FOCUS-ANCHOR-3: Anchor consumed during layout/scroll pass, not input.
+    let mut focus_anchors: Vec<(NodeId, ScrollAnchor)> = Vec::new();
+    for &(scroll_id, content_id) in &work {
+        if let Some(content_node) = tree.node_mut(content_id) {
+            if let Some(list) = content_node.widget.as_any_mut().downcast_mut::<List>() {
+                if let Some(anchor) = list.take_requested_scroll_anchor() {
+                    focus_anchors.push((scroll_id, anchor));
+                }
+            }
+        }
+    }
+
+    // RFC-HAL-131E Phase 1.6: Apply collected focus anchors to scroll nodes.
+    // INV-FOCUS-ANCHOR-4: Sets anchor without mutating scroll position.
+    for (scroll_id, anchor) in focus_anchors {
+        if let Some(scroll_node) = tree.node_mut(scroll_id) {
+            if let Some(scroll) = scroll_node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                // Use existing anchor API: target_id from anchor, viewport_y from viewport_offset
+                scroll.set_anchor_at_viewport_y(anchor.target_id.0, anchor.viewport_offset.y);
             }
         }
     }

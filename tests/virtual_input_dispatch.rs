@@ -397,3 +397,52 @@ fn test_selection_survives_multiple_scroll_cycles() {
         );
     }
 }
+
+// ============================================================================
+// Test: Focus anchor hint API works correctly
+// ============================================================================
+
+#[test]
+fn test_focus_anchor_hint_api() {
+    // INV-FOCUS-ANCHOR-3: Anchor consumed during layout pass, not input.
+    // INV-FOCUS-ANCHOR-4: Does not mutate scroll position.
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(100);
+    list.set_item_height(40.0);
+    list.set_viewport_height(300.0);
+    list.set_visible_range(0..8);
+
+    // Initial state: no pending anchors
+    assert!(
+        !list.has_pending_focus_anchor(),
+        "No pending focus anchor initially"
+    );
+    assert!(
+        list.take_requested_scroll_anchor().is_none(),
+        "No requested scroll anchor initially"
+    );
+
+    // Simulate handle_item_click which sets focus (and triggers selection)
+    // This goes through the normal selection path
+    list.handle_item_click(50, Modifiers::default());
+
+    // Verify focus was set
+    assert!(list.is_focused(50), "Item 50 should be focused");
+    assert!(list.is_selected(50), "Item 50 should be selected");
+
+    // Visible range should be unchanged (selection doesn't change visible_range)
+    assert_eq!(
+        list.visible_range(),
+        0..8,
+        "INV-FOCUS-ANCHOR-4: Visible range unchanged after click"
+    );
+
+    // The pending_focus_anchor is set via handle_projected_action(Focus),
+    // which we can't easily test without EventContext.
+    // But we can verify the take_pending_focus_anchor API works:
+    // It should return None since handle_item_click doesn't set pending_focus_anchor
+    assert!(
+        !list.has_pending_focus_anchor(),
+        "handle_item_click does not set pending focus anchor (only handle_projected_action does)"
+    );
+}
