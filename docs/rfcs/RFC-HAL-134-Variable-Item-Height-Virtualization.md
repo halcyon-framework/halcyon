@@ -880,4 +880,120 @@ Additional coverage in: `tests/selection_focus_projection_tests.rs`
 
 ---
 
+## 20. Input Projection Stability (Phase 10)
+
+**Status**: Locked
+**Locked**: 2025-12-22
+
+Phase 9 froze selection/focus authority. Phase 10 freezes **input projection routing**.
+
+### 20.1 Core Invariants
+
+**INV-INPUT-PROJ-1**: Input Always Targets LogicalItemId
+```
+pointer event → hit_test_projected() → ProjectedHitResult
+              → dispatch_projected_input() → handle_projected_action()
+              → container handles via logical_index
+```
+
+Widget identity (TreeWidgetId) is an OPTIONAL optimization hint, not a routing key.
+
+**INV-INPUT-PROJ-2**: Slot Reuse Does Not Affect Targeting
+
+When slots are reused after scroll:
+- Slot B rendered item 1 → now renders item 3
+- Click at same viewport position targets item 3
+
+No "whatever was in this slot" memory.
+
+**INV-INPUT-PROJ-3**: Hit Testing Is Stateless
+
+`InputProjection::hit_test(x, y)` is pure:
+- Same inputs → same outputs
+- No cached target
+- No "last hit" memory
+- No sticky binding
+
+**INV-INPUT-PROJ-4**: Focus Survives Widget Reuse
+
+Focus is stored in `ListState.focused_id` (LogicalItemId).
+Scroll causing widget reuse does not change focus index.
+
+**INV-INPUT-PROJ-5**: No Pointer Capture on Item Widgets
+
+ListItem handles clicks as immediate Down→Up sequences.
+Container (List) may capture for scroll, but never for item targeting.
+
+**INV-INPUT-PROJ-6**: Selection Action Routes to Container
+
+Selection changes go through:
+```
+handle_projected_action(logical_id, logical_index, ProjectedAction::Select)
+```
+
+Never through widget lookup. ListState is the only authority.
+
+### 20.2 Audit Summary
+
+**Input Projection Flow (verified 2025-12-22)**:
+1. Raw event → InputFusion → FusedInputEvent
+2. EventRouter calls `tree.hit_test_projected(x, y)`
+3. Returns ProjectedHitResult with LogicalItemId, container_id
+4. `dispatch_projected_input()` routes to container
+5. Container handles via `handle_projected_action(logical_index, action)`
+6. State changes stored in ListState by LogicalItemId
+
+**No widget identity in routing path** — verified by code inspection.
+**No slot index in routing path** — verified by code inspection.
+**No realization order dependency** — dispatch works for unrealized items.
+
+### 20.3 Rebind Safety
+
+**Pointer capture + reuse concern**: DOES NOT APPLY
+
+ListItem does not capture pointer. Click is immediate (Down→Up).
+Even if widgets are reused mid-interaction, the click completes
+before rebind occurs.
+
+Container (List) may capture for scroll operations, but scroll
+targets the container, not individual items.
+
+### 20.4 Forbidden Behaviors
+
+- Routing input by widget identity instead of logical identity
+- Caching hit-test results across frames
+- "Sticky" click targets that persist after scroll
+- ListItem capturing pointer
+- Selection/focus dispatch targeting widget instead of container
+- Input decisions based on slot index or realization order
+
+### 20.5 Test Coverage
+
+Test file: `tests/input_projection_stability_phase10.rs`
+
+Coverage (14 tests):
+- `test_projected_hit_result_prioritizes_logical_id` — INV-INPUT-PROJ-1
+- `test_unrealized_item_has_logical_id` — INV-INPUT-PROJ-1
+- `test_click_targets_logical_id_not_slot` — INV-INPUT-PROJ-2
+- `test_hover_tracking_by_logical_index` — INV-INPUT-PROJ-3
+- `test_no_phantom_clicks_after_scroll` — INV-INPUT-PROJ-3
+- `test_hit_test_is_stateless` — INV-INPUT-PROJ-3
+- `test_focus_survives_widget_reuse` — INV-INPUT-PROJ-4
+- `test_arrow_navigation_targets_logical_index` — INV-INPUT-PROJ-4
+- `test_listitem_no_pointer_capture` — INV-INPUT-PROJ-5
+- `test_selection_action_targets_list_state` — INV-INPUT-PROJ-6
+- `test_multi_selection_stable_across_reuse` — INV-INPUT-PROJ-6
+- `test_projection_provider_stable_ids` — LogicalItemId stability
+- `test_focus_to_does_not_change_selection` — FocusTo semantics
+- `test_focus_navigation_updates_selection_in_single_mode` — Navigation semantics
+
+### 20.6 RFC Update
+
+RFC-HAL-131B Section T.8 added with:
+- INV-INPUT-PROJ-1 through INV-INPUT-PROJ-5
+- Audit triggers for capture and dispatch routing
+- Forbidden patterns
+
+---
+
 End of RFC-HAL-134

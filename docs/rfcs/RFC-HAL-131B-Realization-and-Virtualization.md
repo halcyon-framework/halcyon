@@ -898,4 +898,71 @@ Forbidden patterns:
     - Selection derived from slot or pool position
     - Any selection state in the widget rather than ListState
 
+T.8 Input Projection Stability (RFC-HAL-134 Phase 10)
+
+INV-INPUT-PROJ-1
+    Input dispatch ALWAYS targets LogicalItemId, never widget identity.
+
+    The routing path is:
+    ```
+    pointer event → hit_test_projected() → ProjectedHitResult
+                  → dispatch_projected_input() → handle_projected_action()
+                  → container handles via logical_index
+    ```
+
+    Widget identity (TreeWidgetId) is an OPTIONAL optimization hint,
+    not a routing key.
+
+INV-INPUT-PROJ-2
+    Slot reuse does NOT affect click targeting.
+
+    When slots are reused after scroll:
+    - Old: Slot B renders item 1
+    - New: Slot B renders item 3
+
+    A click at the same viewport position targets item 3,
+    not "whatever was in slot B before".
+
+INV-INPUT-PROJ-3
+    Hit testing is stateless and pure.
+
+    `InputProjection::hit_test(x, y)` returns the same result for the same
+    inputs regardless of previous calls. There is no cached target,
+    no "last hit" memory, no sticky binding.
+
+INV-INPUT-PROJ-4
+    Focus survives widget reuse.
+
+    Because focus is stored in `ListState.focused_id` (a LogicalItemId),
+    it survives scroll that causes widget reuse. The focus index doesn't
+    change just because the widget slot changed.
+
+INV-INPUT-PROJ-5
+    Pointer capture does NOT bind to virtualized item widgets.
+
+    ListItem handles clicks as immediate Down→Up sequences.
+    It does NOT capture the pointer for drag operations.
+    Container (List) may capture for scroll, but that targets the
+    container, not individual items.
+
+Audit Triggers:
+
+    grep "pointer_capture\|PointerCapture" src/widgets/list_item.rs
+
+If ListItem captures pointer, this is a potential violation.
+Pointer capture + reuse = stale capture target.
+
+    grep "widget_id\|TreeWidgetId" src/core/event_router.rs | grep dispatch
+
+If dispatch uses widget_id as a PRIMARY routing key (not just
+optimization/realization lookup), review for INV-INPUT-PROJ-1 violation.
+
+Forbidden patterns:
+    - Routing input by widget identity instead of logical identity
+    - Caching hit-test results across frames
+    - "Sticky" click targets that persist after scroll
+    - ListItem capturing pointer
+    - Selection/focus dispatch targeting widget instead of container
+    - Input decisions based on slot index or realization order
+
 ────────────────────────────────────────────────────────────────────────────────
