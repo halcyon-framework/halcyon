@@ -1322,7 +1322,24 @@ impl Widget for List {
                     .expect("INV-SLOT-4 VIOLATION: widget_idx outside realized range");
 
                 if let Some(list_item) = child_widget.as_any_mut().downcast_mut::<ListItem>() {
+                    // RFC-HAL-134 Phase 8: Widget Identity & State Stability
+                    // INV-ID-2: State preserved IFF previous_logical_index == current_logical_index.
+                    // INV-ID-3: on_rebind() MUST be called when logical index changes.
+                    let needs_rebind = list_item.last_logical_index() != Some(logical_index);
+
+                    // Set the index first (required by on_rebind contract)
                     list_item.set_index(logical_index);
+
+                    // INV-ID-3: Mandatory rebind on index change — no silent reuse.
+                    if needs_rebind {
+                        list_item.on_rebind(logical_index);
+
+                        // INV-ID-4: Debug assertion — identity is logical, not slot.
+                        debug_assert!(
+                            list_item.last_logical_index() == Some(logical_index),
+                            "INV-ID-4 VIOLATION: on_rebind() did not update last_logical_index"
+                        );
+                    }
 
                     // Stage 3.1: Wire visual state provider
                     let snapshot = Rc::clone(&self.visual_snapshot);

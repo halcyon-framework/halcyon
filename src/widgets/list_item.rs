@@ -12,6 +12,11 @@ use crate::utils::id::WidgetInternalId;
 use crate::widgets::list_state::ListItemVisualState;
 
 /// Stateless item within a List (INV-SEL1: Selection owned by parent List).
+///
+/// RFC-HAL-134 Phase 8: Widget Identity & State Stability
+/// INV-ID-1: Logical identity is `index`, not slot/pointer/pool position.
+/// INV-ID-2: State preserved IFF previous_logical_index == current_logical_index.
+/// INV-ID-3: on_rebind() MUST be called when logical index changes.
 pub struct ListItem {
     id: WidgetInternalId,
     index: usize,
@@ -21,6 +26,9 @@ pub struct ListItem {
     on_click: Option<Box<dyn FnMut(usize, Modifiers)>>,
     on_height_change: Option<Box<dyn FnMut(usize, f32)>>,
     visual_state_provider: Option<Box<dyn Fn(usize) -> ListItemVisualState>>,
+    // RFC-HAL-134 Phase 8: Track previous logical index for rebind detection.
+    // INV-ID-2: Used to determine if state preservation is permitted.
+    last_logical_index: Option<usize>,
 }
 
 impl ListItem {
@@ -35,6 +43,7 @@ impl ListItem {
             on_click: None,
             on_height_change: None,
             visual_state_provider: None,
+            last_logical_index: None,
         }
     }
 
@@ -53,8 +62,58 @@ impl ListItem {
     ///
     /// Called by parent List during layout to assign logical indices dynamically.
     /// In virtualized mode, widget indices are reassigned each layout pass.
+    ///
+    /// RFC-HAL-134 Phase 8: This method ONLY updates the index field.
+    /// The parent List MUST call on_rebind() if the logical index changed.
+    /// INV-ID-3: Silent reuse is forbidden — on_rebind() is mandatory on change.
     pub fn set_index(&mut self, index: usize) {
         self.index = index;
+    }
+
+    /// Get the last logical index this widget was bound to.
+    ///
+    /// RFC-HAL-134 Phase 8: Used by parent List to detect rebind need.
+    /// INV-ID-2: If last_logical_index != Some(new_index), rebind is required.
+    pub fn last_logical_index(&self) -> Option<usize> {
+        self.last_logical_index
+    }
+
+    /// RFC-HAL-134 Phase 8: Mandatory rebind hook for widget reuse.
+    ///
+    /// INV-ID-3 — Mandatory Rebind on Index Change:
+    ///   When a widget is reused for a different logical index, this method
+    ///   MUST be invoked. No old state may survive.
+    ///
+    /// This method:
+    /// - Clears ALL transient state:
+    ///   - `previous_height`: height change detection (old item's measurement history)
+    ///   - `bounds`: layout cache (old item's size)
+    /// - Updates last_logical_index tracking
+    /// - Does NOT clear callbacks (re-wired each layout by parent)
+    ///
+    /// INV-ID-2 — State Preservation Rule:
+    ///   After on_rebind(), the widget behaves as if freshly created for this index.
+    pub fn on_rebind(&mut self, new_logical_index: usize) {
+        // INV-ID-3: Clear ALL transient state associated with old logical item.
+        // previous_height relates to the OLD item's measurement history.
+        // Preserving it would cause incorrect height-change detection.
+        self.previous_height = 0.0;
+
+        // bounds is the layout cache from the old item.
+        // Preserving it could cause incorrect hit testing or painting.
+        self.bounds = Size::zero();
+
+        // Update tracking for next rebind detection.
+        self.last_logical_index = Some(new_logical_index);
+
+        // Debug assertion: index should already be set by set_index()
+        debug_assert!(
+            self.index == new_logical_index,
+            "INV-ID-3 VIOLATION: on_rebind({}) called but index is {}. \
+             Parent must call set_index() before on_rebind().",
+            new_logical_index,
+            self.index
+        );
     }
 
     /// Set the click callback (called by parent List).
@@ -107,6 +166,43 @@ impl ListItem {
             .as_ref()
             .map(|provider| provider(self.index))
             .unwrap_or_default()
+    }
+
+    // =========================================================================
+    // Test-only accessors for transient state verification
+    // RFC-HAL-134 Phase 8: Used to verify on_rebind() clears transient state.
+    // =========================================================================
+
+    /// Get the previous_height transient field (test-only).
+    ///
+    /// RFC-HAL-134 Phase 8: Used to verify on_rebind() clears height tracking.
+    #[doc(hidden)]
+    pub fn test_previous_height(&self) -> f32 {
+        self.previous_height
+    }
+
+    /// Get the bounds transient field (test-only).
+    ///
+    /// RFC-HAL-134 Phase 8: Used to verify on_rebind() clears layout cache.
+    #[doc(hidden)]
+    pub fn test_bounds(&self) -> Size {
+        self.bounds
+    }
+
+    /// Set the previous_height transient field (test-only).
+    ///
+    /// RFC-HAL-134 Phase 8: Used to simulate measurement history for testing.
+    #[doc(hidden)]
+    pub fn test_set_previous_height(&mut self, height: f32) {
+        self.previous_height = height;
+    }
+
+    /// Set the bounds transient field (test-only).
+    ///
+    /// RFC-HAL-134 Phase 8: Used to simulate layout cache for testing.
+    #[doc(hidden)]
+    pub fn test_set_bounds(&mut self, bounds: Size) {
+        self.bounds = bounds;
     }
 }
 
