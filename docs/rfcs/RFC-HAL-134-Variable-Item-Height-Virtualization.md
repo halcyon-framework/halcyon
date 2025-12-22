@@ -462,4 +462,84 @@ are **forbidden** without explicit RFC justification and approval.
 
 ---
 
+## 16. Prefetch Policy Formalization (Phase 6)
+
+**Status: Binding**
+
+Phase 6 formalizes how `realized_range` expands from `visible_range`, making prefetch
+behavior deterministic, bounded, and non-reinterpretable.
+
+### 16.1 Policy Parameters
+
+| Parameter       | Value | Description                                    |
+|-----------------|-------|------------------------------------------------|
+| PREFETCH_ITEMS  | 2     | Symmetric expansion in items (±2)              |
+
+### 16.2 Invariants (Binding)
+
+**INV-PREFETCH-1 — Single Authority**
+`realized_range` MUST be derived ONLY from:
+- `visible_range`
+- fixed prefetch parameters (PREFETCH_ITEMS)
+
+No other inputs (scroll velocity, frame history, adaptive behavior) are permitted.
+
+**INV-PREFETCH-2 — Symmetric Expansion**
+Prefetch expansion MUST be symmetric:
+```
+realized_range = (visible.start - P) .. (visible.end + P)
+```
+where `P = PREFETCH_ITEMS`. Expansion is equal on both sides.
+
+**INV-PREFETCH-3 — Hard Clamping**
+`realized_range` MUST be clamped to `[0, item_count]`.
+No overflow, no wrap, no compensation.
+
+**INV-PREFETCH-4 — Determinism**
+Identical `visible_range` + identical policy ⇒ identical `realized_range`.
+No history, no hysteresis, no adaptive behavior.
+
+**INV-PREFETCH-5 — No Shadow Logic**
+No consumer may re-expand, shrink, or reinterpret `realized_range`.
+All prefetch logic lives in ONE function: `compute_realized_range_from_visible()`.
+
+### 16.3 Implementation
+
+**Pure Helper Function**: `compute_realized_range_from_visible()`
+- Location: `src/widgets/list.rs`
+- Inputs: `visible_range`, `item_count`, `prefetch`
+- Output: `Range<usize>`
+- Contains debug assertions for all invariants
+
+**Call Sites** (exhaustive):
+1. Layout Stage 4 — instantiation window computation
+2. `realized_widget_for_item()` — item realization check
+3. `realized_range()` — trait implementation
+
+### 16.4 Forbidden Behaviors
+
+The following are explicitly forbidden:
+
+- Adaptive or dynamic prefetch
+- Scroll-velocity-based expansion
+- Frame-history-based behavior
+- Any "just in case" widening
+- Pixel-based overscan (removed in Phase 6)
+- Secondary expansion by consumers
+
+### 16.5 Test Coverage
+
+Test file: `tests/list_prefetch_phase6.rs`
+
+Coverage:
+- Zero prefetch
+- Small/large prefetch
+- Near-start and near-end clamping
+- Symmetry verification
+- Determinism (same input → same output)
+- No negative indices, no overflow
+- Range well-formedness (exhaustive)
+
+---
+
 End of RFC-HAL-134

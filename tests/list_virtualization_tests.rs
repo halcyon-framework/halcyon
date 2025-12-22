@@ -4,6 +4,14 @@
 // - visible_range controls which logical indices have widgets
 // - Selection/focus operate on logical indices
 // - Widget pool is reused with dynamic index assignment
+//
+// RFC-HAL-134 Phase 6: Prefetch Policy
+// realized_range = visible_range expanded by ±PREFETCH_ITEMS (currently 2)
+// Example: visible_range=10..20 → realized_range=8..22
+// This means widget at slot 0 has logical index = visible.start - PREFETCH_ITEMS
+
+/// RFC-HAL-134 Phase 6: Prefetch expansion constant (must match list.rs)
+const PREFETCH_ITEMS: usize = 2;
 
 use halcyon::core::layout::Constraints;
 use halcyon::core::math::Size;
@@ -171,11 +179,15 @@ fn test_virtualized_layout_only_lays_out_visible_count_widgets() {
         );
     }
 
-    // Verify: Only 10 widgets exist, and they have logical indices 10..20
+    // Verify: Only 10 widgets exist, and they have logical indices from realized_range
+    // RFC-HAL-134 Phase 6: realized_range = visible_range expanded by ±PREFETCH_ITEMS
+    // visible_range = 10..20, so realized_range = 8..22
+    // But only 10 slots, so we get 8..18 (first 10 items of realized_range)
+    let realized_start = 10_usize.saturating_sub(PREFETCH_ITEMS); // = 8
     for (widget_idx, &item_node) in item_nodes.iter().enumerate() {
         let (item_widget, _, _) = tree.take_widget(item_node).unwrap();
         if let Some(item) = item_widget.as_any().downcast_ref::<ListItem>() {
-            let expected_logical_index = 10 + widget_idx;
+            let expected_logical_index = realized_start + widget_idx;
             assert_eq!(
                 item.index(),
                 expected_logical_index,
@@ -226,8 +238,13 @@ fn test_virtualized_visual_state_correct_for_visible_items() {
         );
     }
 
-    // Verify visual state: item at widget_idx=5 should be selected (logical index 15)
-    let (item_widget, _, _) = tree.take_widget(item_nodes[5]).unwrap();
+    // RFC-HAL-134 Phase 6: realized_range = 8..22, but only 10 slots → 8..18
+    // Selection is at logical index 15, which is widget_idx = 15 - 8 = 7
+    let realized_start = 10_usize.saturating_sub(PREFETCH_ITEMS); // = 8
+    let selected_widget_idx = 15 - realized_start; // = 7
+
+    // Verify visual state: item at widget_idx=7 should be selected (logical index 15)
+    let (item_widget, _, _) = tree.take_widget(item_nodes[selected_widget_idx]).unwrap();
     if let Some(item) = item_widget.as_any().downcast_ref::<ListItem>() {
         assert_eq!(item.index(), 15);
         let vs = item.visual_state();
@@ -235,18 +252,27 @@ fn test_virtualized_visual_state_correct_for_visible_items() {
         assert!(vs.focused, "Logical index 15 should be focused");
     }
     tree.restore_widget(
-        item_nodes[5],
+        item_nodes[selected_widget_idx],
         item_widget,
         halcyon::core::math::RectF::zero(),
     );
 
     // Verify: other items should NOT be selected
+    // widget_idx=0 now has logical index = realized_start = 8
     let (item_widget, _, _) = tree.take_widget(item_nodes[0]).unwrap();
     if let Some(item) = item_widget.as_any().downcast_ref::<ListItem>() {
-        assert_eq!(item.index(), 10);
+        assert_eq!(item.index(), realized_start); // = 8
         let vs = item.visual_state();
-        assert!(!vs.selected, "Logical index 10 should NOT be selected");
-        assert!(!vs.focused, "Logical index 10 should NOT be focused");
+        assert!(
+            !vs.selected,
+            "Logical index {} should NOT be selected",
+            realized_start
+        );
+        assert!(
+            !vs.focused,
+            "Logical index {} should NOT be focused",
+            realized_start
+        );
     }
     tree.restore_widget(
         item_nodes[0],
@@ -326,8 +352,12 @@ fn test_visible_range_move_updates_visual_state() {
         );
     }
 
-    // Now widget_idx=5 should have logical index 500 and be selected
-    let (item_widget, _, _) = tree.take_widget(item_nodes[5]).unwrap();
+    // RFC-HAL-134 Phase 6: visible_range = 495..505 → realized_range = 493..507
+    // Selection at 500 means widget_idx = 500 - 493 = 7
+    let realized_start = 495_usize.saturating_sub(PREFETCH_ITEMS); // = 493
+    let selected_widget_idx = 500 - realized_start; // = 7
+
+    let (item_widget, _, _) = tree.take_widget(item_nodes[selected_widget_idx]).unwrap();
     if let Some(item) = item_widget.as_any().downcast_ref::<ListItem>() {
         assert_eq!(item.index(), 500);
         let vs = item.visual_state();
@@ -341,7 +371,7 @@ fn test_visible_range_move_updates_visual_state() {
         );
     }
     tree.restore_widget(
-        item_nodes[5],
+        item_nodes[selected_widget_idx],
         item_widget,
         halcyon::core::math::RectF::zero(),
     );
@@ -458,11 +488,15 @@ fn test_large_logical_list_small_widget_pool() {
         );
     }
 
+    // RFC-HAL-134 Phase 6: visible_range = 5000..5020 → realized_range = 4998..5022
+    // But only 20 slots, so realized = 4998..5018
+    let realized_start = 5000_usize.saturating_sub(PREFETCH_ITEMS); // = 4998
+
     // Verify indices assigned correctly
     for (widget_idx, &item_node) in item_nodes.iter().enumerate() {
         let (item_widget, _, _) = tree.take_widget(item_node).unwrap();
         if let Some(item) = item_widget.as_any().downcast_ref::<ListItem>() {
-            let expected = 5000 + widget_idx;
+            let expected = realized_start + widget_idx;
             assert_eq!(item.index(), expected);
 
             let vs = item.visual_state();

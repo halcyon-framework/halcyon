@@ -224,8 +224,17 @@ INV-SLOT-6
     Slot widgets must not persist visual state across reuse.
 
 ────────────────────────────────────────────────────────────────────────────────
-SECTION F: Overscan Policy
+SECTION F: Prefetch Policy (RFC-HAL-134 Phase 6)
 ────────────────────────────────────────────────────────────────────────────────
+
+F.1 Authority Registration
+
+**Prefetch Authority**: `compute_realized_range_from_visible()`
+- Location: `src/widgets/list.rs`
+- Policy: Symmetric expansion by PREFETCH_ITEMS (currently 2)
+- See RFC-HAL-134 Section 16 for full specification
+
+F.2 Base Invariants
 
 INV-OVERSCAN-1
     Overscan is declarative. It specifies extra items beyond visible range.
@@ -241,7 +250,17 @@ INV-OVERSCAN-4
 
 ────────────────────────────────────────────────────────────────────────────────
 
-F.2 Prefetch Window Invariants
+F.3 Prefetch Window Invariants (Formalized in RFC-HAL-134 Phase 6)
+
+INV-PREFETCH-1 (Phase 6)
+    realized_range is derived ONLY from visible_range + fixed prefetch parameters.
+    No scroll velocity, frame history, or adaptive behavior permitted.
+
+INV-PREFETCH-2 (Phase 6)
+    Prefetch expansion is symmetric: (visible.start - P) .. (visible.end + P).
+
+INV-PREFETCH-3 (Phase 6)
+    realized_range is hard-clamped to [0, item_count]. No overflow, no wrap.
 
 INV-PREFETCH-4
     Prefetch window must NOT affect scroll offset calculation directly.
@@ -259,16 +278,38 @@ INV-PREFETCH-6
     Given identical visible_range between frames, realized_range must be
     identical. No reordering, no churn, no creation/destruction of widgets.
 
+────────────────────────────────────────────────────────────────────────────────
+
+F.4 Secondary Expansion Prohibition (RFC-HAL-134 Phase 6)
+
+INV-PREFETCH-NO-SECONDARY-1
+    Consumers of realized_range MUST NOT re-expand the range.
+    The range returned by compute_realized_range_from_visible() is final.
+
+INV-PREFETCH-NO-SECONDARY-2
+    Consumers MUST NOT apply additional overscan, padding, or "safety margin".
+
+INV-PREFETCH-NO-SECONDARY-3
+    If a consumer appears to need additional expansion, the correct action is:
+    1. Propose an RFC amendment to increase PREFETCH_ITEMS
+    2. Move the logic into compute_realized_range_from_visible()
+    Secondary expansion is architecturally illegitimate.
+
+────────────────────────────────────────────────────────────────────────────────
+
+F.5 Decoupling Invariant
+
 INV-VIRT-DECOUPLE-1
     realized_range MUST be a pure function of:
     - visible_range
-    - item metrics (height / measured heights)
-    - prefetch policy
+    - item_count
+    - prefetch policy (PREFETCH_ITEMS constant)
     It MUST NOT read:
     - scroll offset directly
     - scroll deltas
     - scroll velocity
     - input events
+    - item metrics (height removed in Phase 6 - symmetric item-count prefetch)
     Scroll influences realization ONLY via visible_range.
 
 INV-VIRT-COMPLETE-1

@@ -153,6 +153,76 @@ fn compute_visible_range_from_scroll(
     (start, end)
 }
 
+/// RFC-HAL-134 Phase 6: Pure prefetch expansion for realized_range computation.
+///
+/// INV-PREFETCH-1 — Single Authority:
+///   `realized_range` is derived ONLY from `visible_range` and fixed prefetch parameters.
+///   No other inputs (scroll velocity, frame history, adaptive behavior) are permitted.
+///
+/// INV-PREFETCH-2 — Symmetric Expansion:
+///   `realized_range = (visible.start - prefetch) .. (visible.end + prefetch)`
+///   Expansion is equal on both sides.
+///
+/// INV-PREFETCH-3 — Hard Clamping:
+///   Result is clamped to `[0, item_count]`. No overflow, no wrap, no compensation.
+///
+/// INV-PREFETCH-4 — Determinism:
+///   Identical inputs produce identical outputs. No history, no hysteresis.
+///
+/// INV-PREFETCH-5 — No Shadow Logic:
+///   This function is the SOLE authority for prefetch expansion. No consumer may
+///   re-expand, shrink, or reinterpret the returned range.
+///
+/// See RFC-HAL-134 Section 16 (Prefetch Policy) and RFC-HAL-131B Section F.
+fn compute_realized_range_from_visible(
+    visible_range: &Range<usize>,
+    item_count: usize,
+    prefetch: usize,
+) -> Range<usize> {
+    // INV-PREFETCH-3: Hard clamping - no overflow, no wrap
+    let start = visible_range.start.saturating_sub(prefetch);
+    let end = (visible_range.end + prefetch).min(item_count);
+
+    // Debug assertions for invariant enforcement
+    debug_assert!(
+        start <= end,
+        "INV-PREFETCH-3 VIOLATION: realized_range start ({}) > end ({})",
+        start,
+        end
+    );
+    debug_assert!(
+        end <= item_count,
+        "INV-PREFETCH-3 VIOLATION: realized_range end ({}) > item_count ({})",
+        end,
+        item_count
+    );
+
+    // INV-PREFETCH-2: Verify symmetry in debug builds
+    // The expansion from visible_range should be symmetric (±prefetch)
+    // except when clamped at boundaries.
+    #[cfg(debug_assertions)]
+    {
+        let unclamped_start = visible_range.start as isize - prefetch as isize;
+        let unclamped_end = visible_range.end + prefetch;
+        let start_clamped = unclamped_start < 0;
+        let end_clamped = unclamped_end > item_count;
+
+        // If neither end is clamped, expansion should be exactly symmetric
+        if !start_clamped && !end_clamped {
+            let actual_before = visible_range.start - start;
+            let actual_after = end - visible_range.end;
+            debug_assert!(
+                actual_before == actual_after,
+                "INV-PREFETCH-2 VIOLATION: asymmetric expansion (before={}, after={})",
+                actual_before,
+                actual_after
+            );
+        }
+    }
+
+    start..end
+}
+
 /// Internal snapshot of visual state for closure capture (Stage 3.1, RFC-HAL-131D).
 ///
 /// RFC-HAL-131D: Visual state queries use the ListState methods which handle
@@ -1135,76 +1205,19 @@ impl Widget for List {
         let mut max_width = 0.0_f32;
 
         // Stage 4: Compute instantiation window with prefetch
-        // Prefetch extends realization beyond visible_range to reduce churn.
+        // RFC-HAL-134 Phase 6: Use pure helper for prefetch expansion.
         // INV-PREFETCH-1: Prefetch applies ONLY to realization, not focus/anchors/scroll.
-        // INV-PREFETCH-2: Prefetch range is clamped to [0, item_count).
-        // INV-PREFETCH-3: Prefetch is deterministic and stable across frames.
-        let (instantiate_start, instantiate_count) = if self.item_height > 0.0 {
-            // Fixed-height mode: constant prefetch window
-            let prefetch_start = self.visible_range.start.saturating_sub(PREFETCH_ITEMS);
-            let prefetch_end = (self.visible_range.end + PREFETCH_ITEMS).min(self.item_count);
-            (prefetch_start, prefetch_end - prefetch_start)
-        } else if self.item_count > 0 && self.viewport_height > 0.0 {
-            // Variable-height mode: pixel-based overscan
-            debug_assert!(
-                self.visible_range.start <= self.visible_range.end,
-                "visible_range.start ({}) > visible_range.end ({})",
-                self.visible_range.start,
-                self.visible_range.end
-            );
-            debug_assert!(
-                self.visible_range.end <= self.item_count,
-                "visible_range.end ({}) > item_count ({})",
-                self.visible_range.end,
-                self.item_count
-            );
-            debug_assert!(
-                self.visible_range.len() > 0 || self.item_count == 0,
-                "visible_range is empty but item_count ({}) > 0",
-                self.item_count
-            );
-
-            // Debug guards: viewport and caches must be valid
-            debug_assert!(
-                self.viewport_height > 0.0,
-                "viewport_height must be > 0 in variable-height mode"
-            );
-            debug_assert!(
-                self.cumulative_y.len() == self.item_count + 1,
-                "cumulative_y.len() ({}) != item_count + 1 ({})",
-                self.cumulative_y.len(),
-                self.item_count + 1
-            );
-            debug_assert!(
-                self.measured_heights.len() == self.item_count,
-                "measured_heights.len() ({}) != item_count ({})",
-                self.measured_heights.len(),
-                self.item_count
-            );
-
-            let derived_scroll_y = self.item_y_position(self.visible_range.start);
-            debug_assert!(
-                derived_scroll_y >= 0.0,
-                "derived_scroll_y ({}) < 0",
-                derived_scroll_y
-            );
-            debug_assert!(
-                derived_scroll_y <= self.total_measured_height() + 1.0,
-                "derived_scroll_y ({}) > total_measured_height + 1.0 ({})",
-                derived_scroll_y,
-                self.total_measured_height() + 1.0
-            );
-
-            let overscan_px = self.viewport_height * 1.5;
-            let window_top = (derived_scroll_y - overscan_px).max(0.0);
-            let window_bottom = derived_scroll_y + self.viewport_height + overscan_px;
-            let first = self.find_first_item_at_y(window_top);
-            let last = self.find_last_item_at_y(window_bottom).min(self.item_count);
-            let count = if last > first { last - first } else { 1 };
-            (first, count.max(1))
-        } else {
-            (self.visible_range.start, self.visible_range.len())
-        };
+        // INV-PREFETCH-2: Symmetric expansion by PREFETCH_ITEMS.
+        // INV-PREFETCH-3: Hard clamping to [0, item_count].
+        // INV-PREFETCH-4: Deterministic - same visible_range → same realized_range.
+        // INV-PREFETCH-5: This is the SOLE call site for prefetch in layout.
+        let realized = compute_realized_range_from_visible(
+            &self.visible_range,
+            self.item_count,
+            PREFETCH_ITEMS,
+        );
+        let instantiate_start = realized.start;
+        let instantiate_count = realized.len();
         let layout_count = instantiate_count.min(children.len());
         let is_variable_height = self.item_height <= 0.0 && self.item_count > 0;
 
@@ -1260,16 +1273,12 @@ impl Widget for List {
                 //   set_item_count, set_fallback_height, pending_height_updates processing.
 
                 // INV-PREFETCH-2: Instantiated children within prefetch window.
+                // RFC-HAL-134 Phase 6: Use realized range computed from pure helper.
                 debug_assert!(
-                    self.item_height <= 0.0
-                        || (logical_index
-                            >= self.visible_range.start.saturating_sub(PREFETCH_ITEMS)
-                            && logical_index
-                                < (self.visible_range.end + PREFETCH_ITEMS).min(self.item_count)),
-                    "INV-PREFETCH-2 VIOLATION: logical_index {} outside prefetch window [{}, {})",
+                    self.item_height <= 0.0 || realized.contains(&logical_index),
+                    "INV-PREFETCH-2 VIOLATION: logical_index {} outside realized range {:?}",
                     logical_index,
-                    self.visible_range.start.saturating_sub(PREFETCH_ITEMS),
-                    (self.visible_range.end + PREFETCH_ITEMS).min(self.item_count)
+                    realized
                 );
 
                 // INV-VIRT-OVERSCAN-2: child_y == logical_index * item_height (fixed-height).
@@ -1567,26 +1576,19 @@ impl InputProjectionProvider for List {
     }
 
     fn realized_widget_for_item(&self, index: usize) -> Option<crate::utils::id::TreeWidgetId> {
-        // Check if index is in the prefetch range (realized items)
-        let prefetch_start = self.visible_range.start.saturating_sub(PREFETCH_ITEMS);
-        let prefetch_end = (self.visible_range.end + PREFETCH_ITEMS).min(self.item_count);
-        if index < prefetch_start || index >= prefetch_end {
+        // RFC-HAL-134 Phase 6: Use pure helper for prefetch range check.
+        // INV-PREFETCH-5: No shadow logic - delegate to single authority.
+        let realized = compute_realized_range_from_visible(
+            &self.visible_range,
+            self.item_count,
+            PREFETCH_ITEMS,
+        );
+        if !realized.contains(&index) {
             return None;
         }
 
         // Compute slot index within children
-        let instantiate_start = if self.item_height > 0.0 {
-            prefetch_start
-        } else if self.item_count > 0 && self.viewport_height > 0.0 {
-            let overscan_px = self.viewport_height * 1.5;
-            let derived_scroll_y = self.item_y_position(self.visible_range.start);
-            let window_top = (derived_scroll_y - overscan_px).max(0.0);
-            self.find_first_item_at_y(window_top)
-        } else {
-            self.visible_range.start
-        };
-
-        let slot_index = index.saturating_sub(instantiate_start);
+        let slot_index = index.saturating_sub(realized.start);
         if slot_index < self.children.len() {
             // Return the TreeWidgetId of the child widget
             // Note: We need access to the tree to get the actual widget ID,
@@ -1599,23 +1601,10 @@ impl InputProjectionProvider for List {
     }
 
     fn realized_range(&self) -> Range<usize> {
-        // Return the prefetch-expanded range (what's actually realized)
-        // INV-PREFETCH-1: This reflects realization only, not visibility semantics.
-        if self.item_height > 0.0 {
-            let start = self.visible_range.start.saturating_sub(PREFETCH_ITEMS);
-            let end = (self.visible_range.end + PREFETCH_ITEMS).min(self.item_count);
-            start..end
-        } else if self.item_count > 0 && self.viewport_height > 0.0 {
-            let overscan_px = self.viewport_height * 1.5;
-            let derived_scroll_y = self.item_y_position(self.visible_range.start);
-            let window_top = (derived_scroll_y - overscan_px).max(0.0);
-            let window_bottom = derived_scroll_y + self.viewport_height + overscan_px;
-            let first = self.find_first_item_at_y(window_top);
-            let last = self.find_last_item_at_y(window_bottom).min(self.item_count);
-            first..last
-        } else {
-            self.visible_range.clone()
-        }
+        // RFC-HAL-134 Phase 6: Use pure helper for prefetch expansion.
+        // INV-PREFETCH-1: realized_range is derived ONLY from visible_range + prefetch.
+        // INV-PREFETCH-5: This is the SOLE authority for realized_range queries.
+        compute_realized_range_from_visible(&self.visible_range, self.item_count, PREFETCH_ITEMS)
     }
 
     fn content_width(&self) -> f32 {
