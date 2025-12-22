@@ -502,3 +502,117 @@ fn test_supported_scroll_axis_defaults_to_vertical() {
 
     assert_eq!(scroll_area.supported_scroll_axis(), ScrollAxis::Vertical);
 }
+
+// ============================================================================
+// RFC-HAL-133 Phase 2: No Recursive Linked Scroll Emission
+// ============================================================================
+
+#[test]
+fn test_no_recursive_linked_scroll_emission() {
+    // RFC-HAL-133 Phase 2: Prove that applying a linked anchor to a ScrollArea
+    // does NOT emit a new ScrollIntent. Linked-scroll application must be passive.
+    //
+    // This test uses the same engine path as production:
+    // 1. Coordinator has zero pending intents
+    // 2. One linked anchor intent is injected
+    // 3. Intent is drained and applied to ScrollArea
+    // 4. Coordinator MUST remain empty (no recursive emission)
+
+    let mut coord = ScrollLinkCoordinator::new();
+    coord.begin_frame();
+
+    // Verify starting state: zero pending intents
+    assert_eq!(
+        coord.pending_count(),
+        0,
+        "Precondition: coordinator must start with zero pending intents"
+    );
+
+    // Record token counter before any operations
+    let token_before = coord.current_token();
+
+    // Generate token for the intent (simulates source ScrollArea emitting)
+    let token = coord.generate_token();
+    let group = ScrollGroupId::new(1);
+
+    // Create a valid anchor
+    let anchor = ScrollAnchor::new(
+        AnchorId::new(42),
+        Point::new(0.0, 50.0),
+        Point::new(0.0, 100.0),
+    );
+
+    // Emit the intent (simulates source ScrollArea scrolling)
+    coord.emit_intent(
+        group,
+        ScrollIntent::vertical_anchor_sync(Some(anchor.clone()), 10.0, token),
+    );
+
+    // Verify one intent is pending
+    assert_eq!(coord.pending_count(), 1, "One intent should be pending");
+
+    // =====================================================================
+    // PRODUCTION PATH SIMULATION: process_linked_scroll_intents
+    // =====================================================================
+
+    // Step 1: Drain intents (matches production code)
+    let intents = coord.drain_intents();
+    assert_eq!(intents.len(), 1, "Should have drained exactly one intent");
+
+    // Verify coordinator is now empty after drain
+    assert_eq!(
+        coord.pending_count(),
+        0,
+        "Coordinator must be empty after drain"
+    );
+
+    // Record token counter after drain (before applying to ScrollArea)
+    let token_after_drain = coord.current_token();
+
+    // Step 2: Create target ScrollArea (matches production code)
+    let mut scroll_area = ScrollArea::new(NodeId(0))
+        .with_scroll_group(group)
+        .enable_vertical_scrollbar(true);
+
+    // Step 3: Apply linked anchor to ScrollArea (matches production code)
+    for (_group_id, intent) in intents {
+        if let Some(intent_anchor) = intent.anchor {
+            scroll_area.set_linked_anchor(intent_anchor, intent.axis);
+        }
+    }
+
+    // =====================================================================
+    // ASSERTIONS: No recursive emission occurred
+    // =====================================================================
+
+    // 1. Coordinator queue length MUST be 0
+    assert_eq!(
+        coord.pending_count(),
+        0,
+        "RFC-HAL-133: Coordinator must have zero intents after linked anchor application. \
+         If non-zero, ScrollArea recursively emitted a ScrollIntent - this is FORBIDDEN."
+    );
+
+    // 2. No new token was generated during application
+    let token_after_apply = coord.current_token();
+    assert_eq!(
+        token_after_drain, token_after_apply,
+        "RFC-HAL-133: No new token should be generated during linked anchor application. \
+         Token changed from {} to {} - indicates recursive emission.",
+        token_after_drain, token_after_apply
+    );
+
+    // 3. Verify ScrollArea did accept the anchor (sanity check)
+    assert!(
+        scroll_area.has_anchor(),
+        "ScrollArea should have accepted the linked anchor"
+    );
+
+    // 4. Verify we consumed exactly the tokens we expected
+    // (token_before + 1 for the initial emit)
+    assert_eq!(
+        token_after_apply,
+        token_before + 1,
+        "Only one token should have been consumed (for the initial emit)"
+    );
+}

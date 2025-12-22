@@ -974,7 +974,24 @@ impl ScrollState {
     /// BEFORE layout begins. It MUST NEVER be invoked from layout or paint code.
     ///
     /// If anchor resolution fails, falls back to absolute mode with current offset.
+    ///
+    /// # RFC-HAL-133 Phase 2: Origin-Agnostic Resolution Guarantee
+    ///
+    /// This function is origin-agnostic by construction. The resolver receives only
+    /// `ScrollAnchor` (target_id, target_offset, viewport_offset) and returns geometry.
+    /// There is no field, flag, or branch for anchor origin (user vs linked).
+    /// Linked anchors are indistinguishable from user anchors at resolution time.
     pub fn resolve_anchor(&mut self, resolver: &dyn AnchorResolver) {
+        // RFC-HAL-133 Phase 2 INV: Anchor resolution is origin-agnostic.
+        // ScrollAnchor contains only: target_id, target_offset, viewport_offset.
+        // There is NO origin metadata (is_linked, from_link, source, token, etc.).
+        // Resolution depends solely on anchor geometry + resolver layout data.
+        debug_assert!(
+            std::mem::size_of::<ScrollAnchor>()
+                == std::mem::size_of::<AnchorId>() + 2 * std::mem::size_of::<Point>(),
+            "RFC-HAL-133: ScrollAnchor must contain only target_id + two Points (no origin metadata)"
+        );
+
         let Some(anchor) = self.anchor else { return };
 
         if let Some(target_pos) = resolver.resolve_anchor(&anchor) {
