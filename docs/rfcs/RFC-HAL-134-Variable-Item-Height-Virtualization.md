@@ -996,4 +996,62 @@ RFC-HAL-131B Section T.8 added with:
 
 ---
 
+## 21. Virtualization Closure
+
+**Status**: CLOSED
+**Closed**: 2025-12-22
+
+This section formally marks the end of virtualization as an open concern.
+
+### 21.1 Closure Declaration
+
+The following subsystems are **closed concerns**:
+
+1. **Realization** — visible_range → realized_range mapping (RFC-HAL-131B)
+2. **Slot Reuse** — widget pool management, slot↔index mapping (Phase 7)
+3. **Selection** — external authority in ListState (Phase 9)
+4. **Focus** — external authority in ListState (Phase 9)
+5. **Input Projection** — LogicalItemId-based routing (Phase 10)
+
+These subsystems have:
+- Frozen invariants with mechanical enforcement
+- Comprehensive test coverage mapping to named invariants
+- No open questions or pending design decisions
+
+### 21.2 Future Change Gate
+
+Any future change touching:
+- Realization logic
+- Slot mapping formulas
+- Selection/focus authority
+- Input projection routing
+- Widget identity semantics
+
+**MUST open a new RFC**. Amendments to this RFC are forbidden.
+
+### 21.3 Gesture / Drag Isolation
+
+The upcoming gesture and drag work:
+- **MUST NOT** weaken any virtualization invariant
+- **MUST NOT** introduce widget-identity-based routing
+- **MUST NOT** couple input dispatch to slot indices
+- **MUST NOT** store interaction state in ListItem
+
+Gesture work operates on top of the closed virtualization substrate.
+Violations require explicit RFC justification and user approval.
+
+### 21.4 What Phase 10 Does NOT Cover
+
+The following are explicitly **out of scope** for virtualization closure
+and belong to future gesture/interaction work:
+
+- **Pointer capture** — multi-frame capture for drag operations
+- **Drag lifetimes** — press→move→release gesture sequences
+- **Gesture arbitration** — scroll vs drag vs select disambiguation
+- **Multi-frame pointer state** — tracking pointer across frames
+
+These are preparation markers for the next phase, not implementation targets.
+
+---
+
 End of RFC-HAL-134
