@@ -638,4 +638,246 @@ Coverage (24 tests):
 
 ---
 
+## 18. Widget Identity & State Stability (Phase 8)
+
+**Status**: Binding
+
+Phase 7 froze index mapping. Phase 8 freezes **identity and state ownership**.
+
+### 18.1 Problem Statement
+
+Slot reuse is structurally correct, but identity semantics were implicit.
+Phase 8 answers one question:
+
+> *When is a widget allowed to keep its internal state across frames?*
+
+### 18.2 Core Invariants
+
+**INV-ID-1 — Logical Identity Authority**
+
+A widget's semantic identity is **logical index**, not:
+- slot index
+- widget pointer
+- pool position
+- frame order
+
+**INV-ID-2 — State Preservation Rule**
+
+A widget MAY preserve internal state **if and only if**:
+```
+previous_logical_index == current_logical_index
+```
+
+Otherwise:
+- state MUST be reset
+- visual flags MUST clear
+- transient state MUST drop
+
+**INV-ID-3 — Mandatory Rebind on Index Change**
+
+When a widget is reused for a different logical index:
+- `on_rebind(new_logical_index)` MUST be invoked
+- no old state may survive
+- silent reuse is forbidden
+
+**INV-ID-4 — No Slot-Based Identity**
+
+Widget identity MUST NOT depend on:
+- slot index
+- children array position
+- creation order
+- reuse history
+
+**INV-ID-5 — Deterministic Rebinding**
+
+Given identical sequences of `(realized_range, logical_index)`:
+- widget identity evolution MUST be identical
+- no frame-dependent behavior permitted
+
+### 18.3 Implementation
+
+**ListItem Changes**:
+- Added `last_logical_index: Option<usize>` field for rebind detection
+- Added `on_rebind(&mut self, new_logical_index: usize)` method
+- `on_rebind()` clears `previous_height` (transient measurement state)
+- `on_rebind()` updates `last_logical_index` for next detection
+
+**List Layout Loop**:
+```rust
+let needs_rebind = list_item.last_logical_index() != Some(logical_index);
+list_item.set_index(logical_index);
+if needs_rebind {
+    list_item.on_rebind(logical_index);
+}
+```
+
+### 18.4 Transient State Cleared on Rebind
+
+The following state is cleared when `on_rebind()` is called:
+- `previous_height` — relates to old item's measurement history
+
+The following state is NOT cleared (re-wired each layout):
+- callbacks (on_click, on_height_change)
+- visual_state_provider
+
+### 18.5 Forbidden Behaviors
+
+- Implicit state carryover across logical index changes
+- Slot-based heuristics for state preservation
+- Pool-history–based behavior
+- "Optimizations" that skip rebinds
+- Silent widget reuse without on_rebind()
+
+### 18.6 Test Coverage
+
+Test file: `tests/list_widget_identity_phase8.rs`
+
+Coverage (18 tests):
+- Logical identity authority (identity is index, not slot)
+- State preserved when logical index unchanged
+- State reset when logical index changes
+- Mandatory rebind on first use and on change
+- Slot reuse with different indices resets state
+- Scroll away and back behavior
+- Partial scroll preserves overlapping items
+- Deterministic rebinding across identical sequences
+- Edge cases (rebind to zero, repeated frames)
+
+---
+
+## 19. Selection & Focus Authority (Phase 9)
+
+**Status**: Binding
+
+Phase 8 froze widget identity and transient state. Phase 9 freezes **selection and focus authority**.
+
+### 19.1 Problem Statement
+
+Selection and focus state could theoretically be stored in two places:
+1. **Widget-internal** (each ListItem stores `is_selected: bool`)
+2. **External authority** (ListState stores `selected_ids: HashSet<LogicalItemId>`)
+
+Only option 2 is correct for virtualization. Widget-internal storage would be lost on rebind.
+
+### 19.2 Core Invariants
+
+**INV-SEL-EXTERN-1 — No Internal Selection State**
+
+ListItem MUST NOT contain fields for:
+- selection (`is_selected`)
+- focus (`is_focused`)
+- hover (`is_hovered`)
+- pressed/active state
+
+**INV-SEL-EXTERN-2 — External Authority**
+
+Selection and focus authority MUST live in ListState:
+- `selected_ids: HashSet<LogicalItemId>`
+- `focused_id: Option<LogicalItemId>`
+
+These are the ONLY authoritative sources.
+
+**INV-SEL-EXTERN-3 — Pure Projection**
+
+`ListItem.visual_state()` MUST derive its result from:
+- `visual_state_provider` closure (set by parent List)
+- which queries `ListState` by logical index
+
+ListItem.visual_state() never returns cached or internal values.
+
+**INV-SEL-EXTERN-4 — Selection Survives Reuse**
+
+Selection MUST survive:
+- scroll away (widget unrealized)
+- scroll back (widget re-realized)
+- slot reuse for different logical index
+- on_rebind() invocation
+
+This is structurally guaranteed by external authority.
+
+**INV-SEL-EXTERN-5 — Focus Survives Reuse**
+
+Focus MUST survive all the same conditions as selection.
+
+### 19.3 ListItem Field Audit (Phase 9)
+
+**Structural fields** (persist across frames):
+- `id: WidgetInternalId` — widget's own identity
+- `child: Option<NodeId>` — child reference
+
+**Dynamic fields** (set each layout by parent):
+- `index: usize` — current logical index
+
+**Transient fields** (cleared on rebind per Phase 8):
+- `bounds: Size` — layout cache
+- `previous_height: f32` — measurement history
+
+**Rebind tracking** (Phase 8):
+- `last_logical_index: Option<usize>` — rebind detection
+
+**Callbacks** (re-wired each layout):
+- `on_click` — click handler
+- `on_height_change` — height change callback
+
+**External state query** (pure projection):
+- `visual_state_provider` — queries ListState
+
+**NONE of the above are selection/focus/hover fields.**
+
+### 19.4 Implementation Evidence
+
+**ListState authority** (`src/widgets/list_state.rs`):
+```rust
+pub struct ListState {
+    pub focused_id: Option<LogicalItemId>,
+    pub selected_ids: HashSet<LogicalItemId>,
+    ...
+}
+```
+
+**ListItem projection** (`src/widgets/list_item.rs`):
+```rust
+pub fn visual_state(&self) -> ListItemVisualState {
+    self.visual_state_provider
+        .as_ref()
+        .map(|provider| provider(self.index))
+        .unwrap_or_default()
+}
+```
+
+**List wiring** (`src/widgets/list.rs`):
+```rust
+let snapshot = Rc::clone(&self.visual_snapshot);
+list_item.set_visual_state_provider(move |index| {
+    snapshot.borrow().item_visual_state(index)
+});
+```
+
+### 19.5 Forbidden Behaviors
+
+- ListItem storing `is_selected`, `is_focused`, `is_hovered`, `is_pressed`
+- Selection surviving via widget memory (must survive via ListState)
+- Focus derived from widget rather than queried from ListState
+- Caching visual state within ListItem
+- Any selection/focus state cleared by on_rebind()
+
+### 19.6 Test Coverage
+
+Test file: `tests/selection_survives_reuse_phase9.rs`
+
+Coverage:
+- Selection survives scroll away and back (INV-SEL-EXTERN-4)
+- Selection survives slot reuse for different item (INV-SEL-EXTERN-5)
+- Multi-selection survives widget reuse (INV-SEL-EXTERN-2)
+- ListItem has no internal selection state (INV-SEL-EXTERN-1)
+- Focus survives widget reuse (INV-SEL-EXTERN-5)
+
+Additional coverage in: `tests/selection_focus_projection_tests.rs`
+- Selection binds to LogicalItemId (INV-STATE-IDENTITY-1)
+- State survives visible_range changes
+- Multi-selection survives realization churn
+- State changes do not trigger realization
+
+---
+
 End of RFC-HAL-134

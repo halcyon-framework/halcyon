@@ -819,4 +819,83 @@ Forbidden patterns:
 If a consumer needs slot information, it MUST call the authoritative helpers.
 Direct computation is forbidden regardless of correctness.
 
+T.6 Widget Identity Authority (RFC-HAL-134 Phase 8)
+
+INV-ID-AUTHORITY-1
+    Widget identity is determined by **logical index**, not by:
+    - slot index
+    - widget pointer
+    - pool position
+    - creation order
+    - reuse history
+
+INV-ID-AUTHORITY-2
+    When a widget is reused for a different logical index:
+    - `on_rebind(new_logical_index)` MUST be called
+    - All transient state MUST be cleared
+    - Silent reuse is forbidden
+
+    The check is:
+    ```
+    needs_rebind = widget.last_logical_index() != Some(new_logical_index)
+    ```
+
+INV-ID-AUTHORITY-3
+    State preservation is permitted **if and only if**:
+    ```
+    previous_logical_index == current_logical_index
+    ```
+
+    No slot-based, pool-based, or heuristic preservation is permitted.
+
+Forbidden patterns:
+    - Preserving widget state when logical index changes
+    - Using slot index to determine identity
+    - Skipping rebind for "optimization"
+    - Implicit state carryover across reuse
+    - Pool-history–based identity decisions
+
+If a widget needs to preserve state across logical index changes, that state
+must be stored externally (e.g., in ListState) using stable identifiers.
+Widget-internal transient state resets on rebind.
+
+T.7 Selection & Focus Externalization (RFC-HAL-134 Phase 9)
+
+INV-SEL-EXTERN-1
+    Slot widgets (e.g., ListItem) MUST NOT contain internal fields for:
+    - selection (`is_selected: bool`)
+    - focus (`is_focused: bool`)
+    - hover (`is_hovered: bool`)
+    - pressed/active state
+
+INV-SEL-EXTERN-2
+    Selection and focus authority MUST live in the parent's state model:
+    - `ListState.selected_ids: HashSet<LogicalItemId>`
+    - `ListState.focused_id: Option<LogicalItemId>`
+
+    These are the ONLY authoritative sources for selection/focus.
+
+INV-SEL-EXTERN-3
+    Slot widgets derive visual state via provider closure:
+    ```rust
+    fn visual_state(&self) -> ListItemVisualState {
+        self.visual_state_provider.map(|p| p(self.index)).unwrap_or_default()
+    }
+    ```
+    The provider queries ListState. No caching within the widget.
+
+Audit Trigger:
+
+    grep "is_selected\|is_focused\|is_hovered" src/widgets/list_item.rs
+
+If any such fields exist, this is a violation. Selection/focus MUST survive
+widget reuse, which is only possible with external authority.
+
+Forbidden patterns:
+    - `struct ListItem { is_selected: bool, ... }`
+    - Widget caching selection state
+    - Selection lost on on_rebind()
+    - Selection derived from slot or pool position
+    - Any selection state in the widget rather than ListState
+
 ────────────────────────────────────────────────────────────────────────────────
