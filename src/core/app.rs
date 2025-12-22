@@ -255,7 +255,10 @@ pub struct EngineFrameContext {
 /// INV-LINK-ORDER-2: Pure scroll-state mutation only
 /// INV-LINK-ORDER-3: No anchor resolution (that happens after layout)
 /// INV-LINK-ANCHOR-2: Missing anchor target = no-op for that target
-fn process_linked_scroll_intents(coordinator: &mut ScrollLinkCoordinator, tree: &mut WidgetTree) {
+pub fn process_linked_scroll_intents(
+    coordinator: &mut ScrollLinkCoordinator,
+    tree: &mut WidgetTree,
+) {
     // Drain all pending intents
     let intents = coordinator.drain_intents();
 
