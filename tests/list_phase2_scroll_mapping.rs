@@ -28,6 +28,24 @@ fn compute_visible_range_from_scroll(
         return (0, 0);
     }
 
+    // RFC-HAL-134 Phase 2: Debug-only invariant assertions (INV-VIRT-HGT-7/8)
+    // These make violations mechanically detectable by tests, not by review.
+    debug_assert!(
+        cumulative_y.len() == item_count + 1,
+        "INV-VIRT-HGT-7: cumulative_y.len() ({}) must equal item_count + 1 ({})",
+        cumulative_y.len(),
+        item_count + 1
+    );
+    debug_assert!(
+        cumulative_y[0] == 0.0,
+        "INV-VIRT-HGT-7: cumulative_y[0] must be 0.0, got {}",
+        cumulative_y[0]
+    );
+    debug_assert!(
+        cumulative_y.windows(2).all(|w| w[1] >= w[0]),
+        "INV-VIRT-HGT-8: cumulative_y must be monotonically non-decreasing"
+    );
+
     let first = {
         let mut lo = 0;
         let mut hi = item_count;
@@ -329,4 +347,101 @@ fn test_correctness_exact_boundaries() {
         start, 1,
         "At exact boundary scroll_y=50, first visible is item 1"
     );
+}
+
+// =============================================================================
+// RFC-HAL-134 Phase 2 Step 2: Debug-Only Invariant Assertion Tests
+// =============================================================================
+//
+// These tests verify that malformed inputs trigger debug_assert! panics.
+// They use catch_unwind to prove the contract is self-guarding.
+
+#[cfg(debug_assertions)]
+mod invariant_violation_tests {
+    use super::compute_visible_range_from_scroll;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    #[test]
+    fn test_invariant_length_mismatch_too_short_panics() {
+        // INV-VIRT-HGT-7: cumulative_y.len() must == item_count + 1
+        // Here: item_count=5, but cumulative_y.len()=3 (should be 6)
+        let cumulative_y = vec![0.0, 30.0, 60.0]; // len=3, but item_count=5
+        let item_count = 5;
+
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            compute_visible_range_from_scroll(0.0, 100.0, &cumulative_y, item_count)
+        }));
+
+        assert!(
+            result.is_err(),
+            "INV-VIRT-HGT-7: Length mismatch (too short) must panic in debug mode"
+        );
+    }
+
+    #[test]
+    fn test_invariant_length_mismatch_too_long_panics() {
+        // INV-VIRT-HGT-7: cumulative_y.len() must == item_count + 1
+        // Here: item_count=2, but cumulative_y.len()=6 (should be 3)
+        let cumulative_y = vec![0.0, 30.0, 60.0, 90.0, 120.0, 150.0]; // len=6, but item_count=2
+        let item_count = 2;
+
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            compute_visible_range_from_scroll(0.0, 100.0, &cumulative_y, item_count)
+        }));
+
+        assert!(
+            result.is_err(),
+            "INV-VIRT-HGT-7: Length mismatch (too long) must panic in debug mode"
+        );
+    }
+
+    #[test]
+    fn test_invariant_non_zero_first_element_panics() {
+        // INV-VIRT-HGT-7: cumulative_y[0] must be 0.0
+        let cumulative_y = vec![10.0, 40.0, 70.0, 100.0]; // First element is 10.0, not 0.0
+        let item_count = 3;
+
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            compute_visible_range_from_scroll(0.0, 100.0, &cumulative_y, item_count)
+        }));
+
+        assert!(
+            result.is_err(),
+            "INV-VIRT-HGT-7: Non-zero first element must panic in debug mode"
+        );
+    }
+
+    #[test]
+    fn test_invariant_non_monotonic_decreasing_panics() {
+        // INV-VIRT-HGT-8: cumulative_y must be monotonically non-decreasing
+        // Here: 60.0 -> 50.0 is a decrease
+        let cumulative_y = vec![0.0, 30.0, 60.0, 50.0, 80.0]; // Decrease at index 3
+        let item_count = 4;
+
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            compute_visible_range_from_scroll(0.0, 100.0, &cumulative_y, item_count)
+        }));
+
+        assert!(
+            result.is_err(),
+            "INV-VIRT-HGT-8: Non-monotonic (decreasing) cumulative_y must panic in debug mode"
+        );
+    }
+
+    #[test]
+    fn test_invariant_monotonic_equal_values_allowed() {
+        // INV-VIRT-HGT-8: "non-decreasing" means equal values are OK (zero-height items)
+        let cumulative_y = vec![0.0, 30.0, 30.0, 60.0]; // 30.0 -> 30.0 is allowed (zero height)
+        let item_count = 3;
+
+        // This should NOT panic
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            compute_visible_range_from_scroll(0.0, 100.0, &cumulative_y, item_count)
+        }));
+
+        assert!(
+            result.is_ok(),
+            "INV-VIRT-HGT-8: Equal consecutive values (zero-height items) must NOT panic"
+        );
+    }
 }

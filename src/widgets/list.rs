@@ -92,6 +92,24 @@ fn compute_visible_range_from_scroll(
         return (0, 0);
     }
 
+    // RFC-HAL-134 Phase 2: Debug-only invariant assertions (INV-VIRT-HGT-7/8)
+    // These make violations mechanically detectable by tests, not by review.
+    debug_assert!(
+        cumulative_y.len() == item_count + 1,
+        "INV-VIRT-HGT-7: cumulative_y.len() ({}) must equal item_count + 1 ({})",
+        cumulative_y.len(),
+        item_count + 1
+    );
+    debug_assert!(
+        cumulative_y[0] == 0.0,
+        "INV-VIRT-HGT-7: cumulative_y[0] must be 0.0, got {}",
+        cumulative_y[0]
+    );
+    debug_assert!(
+        cumulative_y.windows(2).all(|w| w[1] >= w[0]),
+        "INV-VIRT-HGT-8: cumulative_y must be monotonically non-decreasing"
+    );
+
     // Binary search for first item whose bottom > scroll_y
     let first = {
         let mut lo = 0;
