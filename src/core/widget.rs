@@ -104,6 +104,44 @@ impl<'a> LayoutContext<'a> {
         size
     }
 
+    /// RFC-HAL-134: Layout a child widget, returning the full LayoutResult.
+    ///
+    /// Like `layout_child()` but returns the full LayoutResult instead of just Size.
+    /// Used by ScrollArea to access `content_size` for virtualized scroll extent.
+    ///
+    /// INV-PHASE-TRANSITION-1: pre_layout() is called by this helper, not by the caller.
+    pub fn layout_child_full(
+        &mut self,
+        child_id: crate::core::widget_tree::NodeId,
+        constraints: Constraints,
+    ) -> LayoutResult {
+        // Take widget out of tree
+        let (mut widget, children, rect) = match self.tree.take_widget(child_id) {
+            Some(data) => data,
+            None => return LayoutResult::new(Size::zero(), Size::zero()),
+        };
+
+        // RFC-HAL-134: Engine-controlled pre-layout hook.
+        // INV-PHASE-TRANSITION-1: Phase transitions happen in pre_layout(), not in layout().
+        widget.pre_layout();
+
+        // Call layout on child, returns full LayoutResult
+        let result = widget.layout(self, constraints, &children);
+
+        // Restore widget with updated rect
+        let new_rect = RectF::new(rect.x, rect.y, result.size.width, result.size.height);
+        self.tree.restore_widget(child_id, widget, new_rect);
+
+        // RFC-HAL-026: Update cached values and clear dirty flag
+        if let Some(node) = self.tree.node_mut(child_id) {
+            node.cached_size = result.size;
+            node.last_constraints = Some(constraints);
+            node.dirty_layout = false;
+        }
+
+        result
+    }
+
     /// Set the rect for a child (called after Flex determines positions)
     pub fn set_child_rect(&mut self, child_id: crate::core::widget_tree::NodeId, rect: RectF) {
         self.tree.set_rect(child_id, rect);

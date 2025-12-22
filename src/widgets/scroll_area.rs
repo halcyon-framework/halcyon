@@ -634,28 +634,20 @@ impl Widget for ScrollArea {
         // In-layout resolution removed to avoid double-resolution.
 
         // RFC-HAL-131A: Get content size from child layout result
-        let content_size = if let Some((mut content_widget, content_children, _rect)) =
-            cx.tree.take_widget(self.content)
-        {
-            // RFC-HAL-134: Engine-controlled pre-layout hook.
-            content_widget.pre_layout();
-            let result = content_widget.layout(cx, content_constraints, &content_children);
+        // RFC-HAL-134: Use engine helper to ensure pre_layout() is called.
+        // INV-PHASE-TRANSITION-1: No widget calls another widget's pre_layout() directly.
+        let result = cx.layout_child_full(self.content, content_constraints);
 
-            // RFC-HAL-131A: Use content_size for scroll extent (supports virtualization)
-            // content_size = full logical size; size = rendered/visible size
-            let rendered_size = result.size;
-            let content_size = result.content_size;
+        // RFC-HAL-131A: Use content_size for scroll extent (supports virtualization)
+        // content_size = full logical size; size = rendered/visible size
+        let content_size = result.content_size;
 
-            // RFC-HAL-024: Content rect at (0,0) relative to ScrollArea
-            // Scroll offsets applied by traversal, not layout
-            let new_rect = RectF::new(0.0, 0.0, rendered_size.width, rendered_size.height);
-            cx.tree
-                .restore_widget(self.content, content_widget, new_rect);
-
-            content_size
-        } else {
-            Size::zero()
-        };
+        // RFC-HAL-024: Update content rect position (layout_child_full sets size)
+        // Scroll offsets applied by traversal, not layout
+        cx.set_child_rect(
+            self.content,
+            RectF::new(0.0, 0.0, result.size.width, result.size.height),
+        );
         self.state.set_content_extent(content_size);
 
         // RFC-HAL-086 Stage 10: Cancel active drags when geometry changes.
