@@ -255,7 +255,10 @@ pub struct EngineFrameContext {
 /// INV-LINK-ORDER-2: Pure scroll-state mutation only
 /// INV-LINK-ORDER-3: No anchor resolution (that happens after layout)
 /// INV-LINK-ANCHOR-2: Missing anchor target = no-op for that target
-pub fn process_linked_scroll_intents(
+///
+/// Note: `pub(crate)` for internal engine-path tests only (src/tests/).
+/// NOT exposed to external crates (not in prelude, not re-exported).
+pub(crate) fn process_linked_scroll_intents(
     coordinator: &mut ScrollLinkCoordinator,
     tree: &mut WidgetTree,
 ) {

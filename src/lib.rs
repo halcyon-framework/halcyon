@@ -5,6 +5,9 @@ pub mod runtime;
 pub mod utils;
 pub mod widgets;
 
+#[cfg(test)]
+mod tests;
+
 pub mod prelude {
     pub use crate::core::app::*;
     pub use crate::core::event::*;
