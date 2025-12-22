@@ -74,6 +74,67 @@ impl Default for ListPhase {
 /// - scroll anchors (uses logical identity)
 const PREFETCH_ITEMS: usize = 2;
 
+/// RFC-HAL-134 Phase 2: Pure scroll→visible_range mapping for variable-height mode.
+///
+/// INV-VIRT-HGT-10: Reads ONLY scroll_y, viewport_height, cumulative_y, item_count.
+/// INV-VIRT-HGT-11: Deterministic — same inputs produce same outputs.
+/// INV-VIRT-HGT-12: Monotonic — increasing scroll_y yields non-decreasing start.
+///
+/// This function is the testable seam for scroll→visible mapping correctness.
+fn compute_visible_range_from_scroll(
+    scroll_y: f32,
+    viewport_height: f32,
+    cumulative_y: &[f32],
+    item_count: usize,
+) -> (usize, usize) {
+    // Edge cases: empty list or zero viewport
+    if item_count == 0 || viewport_height <= 0.0 || cumulative_y.is_empty() {
+        return (0, 0);
+    }
+
+    // Binary search for first item whose bottom > scroll_y
+    let first = {
+        let mut lo = 0;
+        let mut hi = item_count;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            // item_bottom = cumulative_y[mid + 1] (top of next item = bottom of current)
+            let item_bottom = cumulative_y.get(mid + 1).copied().unwrap_or_else(|| {
+                // Fallback: use last known cumulative value
+                cumulative_y[cumulative_y.len() - 1]
+            });
+            if item_bottom <= scroll_y {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo.min(item_count.saturating_sub(1))
+    };
+
+    // Binary search for first item whose top >= viewport_bottom
+    let viewport_bottom = scroll_y + viewport_height;
+    let last = {
+        let mut lo = 0;
+        let mut hi = item_count;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let item_top = cumulative_y.get(mid).copied().unwrap_or(0.0);
+            if item_top < viewport_bottom {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo.min(item_count)
+    };
+
+    // Clamp to valid bounds
+    let start = first.min(item_count);
+    let end = last.min(item_count).max(start);
+    (start, end)
+}
+
 /// Internal snapshot of visual state for closure capture (Stage 3.1, RFC-HAL-131D).
 ///
 /// RFC-HAL-131D: Visual state queries use the ListState methods which handle
@@ -405,7 +466,7 @@ impl List {
     ///
     /// RFC-HAL-134 INV-PHASE-SCROLL-COMPUTE: MUST be called in ScrollCompute phase.
     pub fn update_visible_range_from_scroll(&mut self, scroll_y: f32) -> bool {
-        // RFC-HAL-134: Phase assertion - scroll computation is forbidden during layout
+        // Phase guard
         debug_assert!(
             self.current_phase == ListPhase::ScrollCompute,
             "RFC-HAL-134 VIOLATION: update_visible_range_from_scroll() called in {:?} phase. \
@@ -413,14 +474,14 @@ impl List {
             self.current_phase
         );
         if self.current_phase != ListPhase::ScrollCompute {
-            return false; // Guard in release mode
+            return false;
         }
 
         if self.item_count == 0 {
             return false;
         }
 
-        // Fixed-height mode: use simple division
+        // Fixed-height mode: use simple division (preserved for zero logic drift)
         if self.item_height > 0.0 {
             let first = (scroll_y / self.item_height).floor() as usize;
             let count = (self.viewport_height / self.item_height).ceil() as usize + 1;
@@ -435,12 +496,7 @@ impl List {
             return false;
         }
 
-        // Variable-height mode: use cumulative_y table
-        // RFC-HAL-134 INV-VIRT-HGT-5: scroll_offset → visible_range via binary search on cumulative_y
-        //
-        // RFC-HAL-134 INV-VIRT-HGT-4: If fallback_height == 0 in variable-height mode,
-        // this is a configuration error. We MUST NOT infer or synthesize heights.
-        // The caller must set fallback_height before scrolling can compute visible_range.
+        // Variable-height mode: validate preconditions
         if self.fallback_height <= 0.0 || self.viewport_height <= 0.0 {
             debug_assert!(
                 self.fallback_height > 0.0 || self.item_count == 0,
@@ -450,18 +506,16 @@ impl List {
             return false;
         }
 
-        // Binary search for first item whose bottom > scroll_y
-        let first = self.find_first_item_at_y(scroll_y);
+        // Call pure helper
+        let (start, end) = compute_visible_range_from_scroll(
+            scroll_y,
+            self.viewport_height,
+            &self.cumulative_y,
+            self.item_count,
+        );
 
-        // Find last item whose top < scroll_y + viewport_height
-        let viewport_bottom = scroll_y + self.viewport_height;
-        let last = self.find_last_item_at_y(viewport_bottom);
-
-        // Build new range, clamped to valid bounds
-        let start = first.min(self.item_count);
-        let end = last.min(self.item_count).max(start);
+        // Assign visible_range
         let new_range = start..end;
-
         if new_range != self.visible_range {
             self.visible_range = new_range;
             true
