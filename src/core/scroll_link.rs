@@ -1,6 +1,6 @@
-// RFC-HAL-133: Linked and Synchronized Scrolling
+// RFC-HAL-133: Linked and Synchronized Scrolling (Phase 1: Anchor-Based)
 //
-// Engine-level coordinator for propagating scroll offsets between
+// Engine-level coordinator for propagating scroll anchors between
 // linked ScrollArea instances.
 //
 // Key invariants:
@@ -9,29 +9,135 @@
 // - INV-LINK-ORDER-3: Link processing must not call anchor resolution
 // - INV-LINK-LOOP-1: No derived intent may cause re-entry in same frame
 // - INV-LINK-LOOP-2: Symmetric linking via token system only
+// - INV-LINK-ANCHOR-1: Anchor sync only; no offset-based fallback
+// - INV-LINK-ANCHOR-2: Missing anchor target = no-op for that target
 //
 // Forbidden patterns:
 // - No layout triggers
 // - No realization triggers
-// - No anchor resolution
+// - No anchor resolution (that happens after layout)
 // - No widget-to-widget direct calls
+// - No offset-based fallback
+// - No anchor inference
 
-use crate::core::math::Point;
-use crate::core::scroll_state::ScrollGroupId;
-use crate::core::widget_tree::{NodeId, WidgetTree};
-use crate::widgets::scroll_area::ScrollArea;
-use std::collections::HashMap;
+use crate::core::scroll_state::{ScrollAnchor, ScrollGroupId};
+
+// ============================================================================
+// Scroll Intent Model
+// ============================================================================
+
+/// Scroll axis for linked scrolling.
+///
+/// RFC-HAL-133: Anchors can be axis-specific.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollAxis {
+    Vertical,
+    Horizontal,
+    Both,
+}
+
+/// Scroll sync mode.
+///
+/// RFC-HAL-133 Phase 1: AnchorSync is the ONLY supported mode.
+/// INV-LINK-ANCHOR-1: No offset-based sync, no fallback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollSyncMode {
+    /// Sync via anchor: propagate anchor to targets, each resolves independently.
+    /// INV-LINK-ANCHOR-2: If target doesn't have anchor, no-op.
+    AnchorSync,
+}
+
+/// Scroll intent for linked scrolling.
+///
+/// RFC-HAL-133: Represents a scroll action to be propagated to linked targets.
+///
+/// - `axis`: Which axis this intent affects
+/// - `mode`: Sync mode (AnchorSync only in Phase 1)
+/// - `anchor`: The scroll anchor to propagate
+/// - `delta`: Scroll delta that triggered this intent (for context)
+/// - `token`: Monotonic token for loop prevention
+#[derive(Debug, Clone)]
+pub struct ScrollIntent {
+    /// Axis this intent affects
+    pub axis: ScrollAxis,
+    /// Sync mode (AnchorSync only)
+    pub mode: ScrollSyncMode,
+    /// The anchor to propagate (if any)
+    pub anchor: Option<ScrollAnchor>,
+    /// Scroll delta that triggered this intent (informational)
+    pub delta: (f32, f32),
+    /// Monotonic token for loop prevention
+    pub token: u64,
+}
+
+impl ScrollIntent {
+    /// Create a new anchor-based scroll intent.
+    ///
+    /// RFC-HAL-133: AnchorSync mode only.
+    pub fn anchor_sync(anchor: Option<ScrollAnchor>, delta: (f32, f32), token: u64) -> Self {
+        Self {
+            axis: ScrollAxis::Vertical,
+            mode: ScrollSyncMode::AnchorSync,
+            anchor,
+            delta,
+            token,
+        }
+    }
+
+    /// Create a vertical anchor sync intent.
+    pub fn vertical_anchor_sync(anchor: Option<ScrollAnchor>, delta_y: f32, token: u64) -> Self {
+        Self {
+            axis: ScrollAxis::Vertical,
+            mode: ScrollSyncMode::AnchorSync,
+            anchor,
+            delta: (0.0, delta_y),
+            token,
+        }
+    }
+
+    /// Create a horizontal anchor sync intent.
+    pub fn horizontal_anchor_sync(anchor: Option<ScrollAnchor>, delta_x: f32, token: u64) -> Self {
+        Self {
+            axis: ScrollAxis::Horizontal,
+            mode: ScrollSyncMode::AnchorSync,
+            anchor,
+            delta: (delta_x, 0.0),
+            token,
+        }
+    }
+}
+
+// ============================================================================
+// Scroll Link Coordinator
+// ============================================================================
+
+/// Pending intent from a scroll source.
+#[derive(Debug, Clone)]
+struct PendingIntent {
+    /// Source group
+    group_id: ScrollGroupId,
+    /// The scroll intent
+    intent: ScrollIntent,
+}
 
 /// Scroll link coordinator for synchronized scrolling.
 ///
-/// RFC-HAL-133: Engine-owned subsystem that propagates scroll offsets
+/// RFC-HAL-133: Engine-owned subsystem that propagates scroll anchors
 /// between ScrollArea instances in the same group.
+///
+/// LIFECYCLE: Engine-owned, lives as long as the app.
+/// INVARIANT: Pure coordinator, no geometry ownership.
 ///
 /// FORBID-LINK-SHARED-STATE: ScrollAreas never share ScrollState.
 /// FORBID-LINK-WIDGET-COORDINATION: Widgets do not coordinate among themselves.
+/// FORBID-LINK-OFFSET-SYNC: No offset-based synchronization (anchor only).
 pub struct ScrollLinkCoordinator {
-    /// Monotonically increasing frame token for loop prevention
-    frame_token: u64,
+    /// Monotonically increasing token for loop prevention
+    next_token: u64,
+    /// Pending intents to process this frame
+    pending_intents: Vec<PendingIntent>,
+    /// Tokens already seen this frame (for loop detection)
+    seen_tokens: Vec<u64>,
 }
 
 impl Default for ScrollLinkCoordinator {
@@ -41,130 +147,98 @@ impl Default for ScrollLinkCoordinator {
 }
 
 impl ScrollLinkCoordinator {
+    /// Create a new coordinator.
     pub const fn new() -> Self {
-        Self { frame_token: 0 }
+        Self {
+            next_token: 1, // Start at 1 so 0 can mean "no token"
+            pending_intents: Vec::new(),
+            seen_tokens: Vec::new(),
+        }
     }
 
-    /// Advance frame token for new propagation cycle.
+    /// Begin a new frame.
     ///
-    /// RFC-HAL-133 INV-LINK-LOOP-1: Each frame gets a unique token.
+    /// RFC-HAL-133: Clears seen tokens for new cycle.
+    /// INV-LINK-LOOP-1: Each frame starts with fresh loop detection.
     pub fn begin_frame(&mut self) {
-        self.frame_token = self.frame_token.wrapping_add(1);
+        self.seen_tokens.clear();
+        self.pending_intents.clear();
     }
 
-    /// Get current frame token.
-    pub fn frame_token(&self) -> u64 {
-        self.frame_token
-    }
-
-    /// Propagate scroll offsets within linked groups.
+    /// Generate a new unique token.
     ///
-    /// RFC-HAL-133: Called after input handling, before layout_tree().
+    /// RFC-HAL-133: Tokens are monotonically increasing.
+    /// Used for loop prevention.
+    pub fn generate_token(&mut self) -> u64 {
+        let token = self.next_token;
+        self.next_token = self.next_token.wrapping_add(1);
+        token
+    }
+
+    /// Get current token value (for reading only).
+    pub fn current_token(&self) -> u64 {
+        self.next_token
+    }
+
+    /// Emit a scroll intent from a source.
+    ///
+    /// RFC-HAL-133: Called when a ScrollArea in a group initiates scroll.
+    ///
+    /// INV-LINK-LOOP-1: Token is recorded to prevent re-processing.
+    /// INV-LINK-ANCHOR-1: Only anchor-based intents accepted.
+    pub fn emit_intent(&mut self, group_id: ScrollGroupId, intent: ScrollIntent) {
+        // INV-LINK-LOOP-1: Check if already processed this token
+        if self.seen_tokens.contains(&intent.token) {
+            return;
+        }
+
+        // Record token as seen
+        self.seen_tokens.push(intent.token);
+
+        // Queue intent for processing
+        self.pending_intents
+            .push(PendingIntent { group_id, intent });
+    }
+
+    /// Check if a token has already been seen this frame.
+    ///
+    /// RFC-HAL-133: Used for external loop detection.
+    pub fn has_seen_token(&self, token: u64) -> bool {
+        self.seen_tokens.contains(&token)
+    }
+
+    /// Process all pending intents, returning targets and their anchors.
+    ///
+    /// RFC-HAL-133: Called before layout_tree().
+    ///
+    /// Returns: Vec of (group_id, anchor) pairs for ScrollAreas to consume.
     ///
     /// INV-LINK-ORDER-1: Occurs before layout.
     /// INV-LINK-ORDER-2: Pure scroll-state mutation only.
-    /// INV-LINK-ORDER-3: No anchor resolution.
-    /// INV-LINK-LOOP-1: Frame token prevents re-entry.
-    ///
-    /// Algorithm:
-    /// 1. Collect all ScrollAreas with scroll groups
-    /// 2. Group by ScrollGroupId
-    /// 3. For each group, find the leader (most recently changed)
-    /// 4. Propagate leader's offset to followers (clamped)
-    pub fn propagate_scroll_groups(&mut self, tree: &mut WidgetTree) {
-        // Phase 1: Collect all node IDs first
-        let mut all_nodes = Vec::new();
-        tree.for_each_node_in_stable_order(|node_id| {
-            all_nodes.push(node_id);
-        });
-
-        // Phase 2: Collect all ScrollAreas with scroll groups
-        // Build map of group_id -> [(node_id, offset, rect)]
-        let mut groups: HashMap<ScrollGroupId, Vec<(NodeId, Point)>> = HashMap::new();
-        let mut leader_nodes: HashMap<ScrollGroupId, NodeId> = HashMap::new();
-
-        for node_id in all_nodes.iter().copied() {
-            if let Some((widget, _children, rect)) = tree.take_widget(node_id) {
-                if let Some(scroll_area) = widget.as_any().downcast_ref::<ScrollArea>() {
-                    if let Some(group_id) = scroll_area.scroll_group() {
-                        let offset = scroll_area.logical_offset();
-                        groups.entry(group_id).or_default().push((node_id, offset));
-
-                        // Check if this is the leader (has current frame token)
-                        // The leader is the one that initiated scroll this frame
-                        if scroll_area.link_frame_token() == self.frame_token {
-                            leader_nodes.insert(group_id, node_id);
-                        }
-                    }
-                }
-                // Restore widget with original rect (no changes yet)
-                tree.restore_widget(node_id, widget, rect);
-            }
-        }
-
-        // Phase 3: For each group, propagate from leader to followers
-        for (group_id, members) in groups.iter() {
-            // Skip single-member groups
-            if members.len() < 2 {
-                continue;
-            }
-
-            // Find leader offset
-            let leader_offset = if let Some(&leader_node) = leader_nodes.get(group_id) {
-                // Use explicitly marked leader
-                members
-                    .iter()
-                    .find(|(nid, _)| *nid == leader_node)
-                    .map(|(_, offset)| *offset)
-            } else {
-                // No explicit leader - use first member as source
-                // (This handles initial sync when no scroll has occurred yet)
-                members.first().map(|(_, offset)| *offset)
-            };
-
-            let Some(leader_offset) = leader_offset else {
-                continue;
-            };
-
-            // Propagate to all members
-            for (node_id, _current_offset) in members {
-                if let Some((mut widget, _children, rect)) = tree.take_widget(*node_id) {
-                    if let Some(scroll_area) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
-                        // receive_linked_offset uses frame token for loop prevention
-                        scroll_area.receive_linked_offset(leader_offset, self.frame_token);
-                    }
-                    tree.restore_widget(*node_id, widget, rect);
-                }
-            }
-        }
+    /// INV-LINK-ORDER-3: No anchor resolution here.
+    /// INV-LINK-ANCHOR-2: Missing anchor target = no-op (handled by consumer).
+    pub fn drain_intents(&mut self) -> Vec<(ScrollGroupId, ScrollIntent)> {
+        self.pending_intents
+            .drain(..)
+            .map(|p| (p.group_id, p.intent))
+            .collect()
     }
 
-    /// Mark a ScrollArea as the leader for linked scrolling this frame.
-    ///
-    /// RFC-HAL-133: Called when input causes scroll in a grouped ScrollArea.
-    /// The marked ScrollArea becomes the source for offset propagation.
-    pub fn mark_leader(&self, tree: &mut WidgetTree, node_id: NodeId) {
-        if let Some((mut widget, _children, rect)) = tree.take_widget(node_id) {
-            if let Some(scroll_area) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
-                scroll_area.mark_as_link_leader(self.frame_token);
-            }
-            tree.restore_widget(node_id, widget, rect);
-        }
+    /// Get pending intent count (for testing).
+    pub fn pending_count(&self) -> usize {
+        self.pending_intents.len()
     }
 }
 
-/// Helper: Check if a ScrollArea belongs to a group and get its info.
-///
-/// Returns (group_id, current_offset) if in a group, None otherwise.
-pub fn get_scroll_group_info(scroll_area: &ScrollArea) -> Option<(ScrollGroupId, Point)> {
-    scroll_area
-        .scroll_group()
-        .map(|group_id| (group_id, scroll_area.logical_offset()))
-}
+// ============================================================================
+// Tests
+// ============================================================================
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::math::Point;
+    use crate::core::scroll_state::AnchorId;
 
     #[test]
     fn test_scroll_group_id_equality() {
@@ -177,14 +251,162 @@ mod tests {
     }
 
     #[test]
-    fn test_coordinator_frame_token_advances() {
+    fn test_coordinator_token_generation() {
         let mut coord = ScrollLinkCoordinator::new();
-        assert_eq!(coord.frame_token(), 0);
+        assert_eq!(coord.current_token(), 1);
 
-        coord.begin_frame();
-        assert_eq!(coord.frame_token(), 1);
+        let t1 = coord.generate_token();
+        assert_eq!(t1, 1);
+        assert_eq!(coord.current_token(), 2);
 
+        let t2 = coord.generate_token();
+        assert_eq!(t2, 2);
+        assert_eq!(coord.current_token(), 3);
+    }
+
+    #[test]
+    fn test_loop_prevention_same_token_dropped() {
+        let mut coord = ScrollLinkCoordinator::new();
         coord.begin_frame();
-        assert_eq!(coord.frame_token(), 2);
+
+        let token = coord.generate_token();
+        let group = ScrollGroupId::new(1);
+
+        let intent1 = ScrollIntent::vertical_anchor_sync(None, 10.0, token);
+        let intent2 = ScrollIntent::vertical_anchor_sync(None, 20.0, token);
+
+        coord.emit_intent(group, intent1);
+        coord.emit_intent(group, intent2); // Same token, should be dropped
+
+        let intents = coord.drain_intents();
+        assert_eq!(
+            intents.len(),
+            1,
+            "Second intent with same token should be dropped"
+        );
+    }
+
+    #[test]
+    fn test_missing_anchor_is_noop() {
+        let mut coord = ScrollLinkCoordinator::new();
+        coord.begin_frame();
+
+        let token = coord.generate_token();
+        let group = ScrollGroupId::new(1);
+
+        // Intent with no anchor
+        let intent = ScrollIntent::anchor_sync(None, (0.0, 10.0), token);
+        coord.emit_intent(group, intent);
+
+        let intents = coord.drain_intents();
+        assert_eq!(intents.len(), 1);
+
+        // The anchor is None - consumer should no-op
+        assert!(intents[0].1.anchor.is_none());
+    }
+
+    #[test]
+    fn test_anchor_propagation() {
+        let mut coord = ScrollLinkCoordinator::new();
+        coord.begin_frame();
+
+        let token = coord.generate_token();
+        let group = ScrollGroupId::new(1);
+
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(42),
+            Point::new(0.0, 50.0),
+            Point::new(0.0, 100.0),
+        );
+
+        let intent = ScrollIntent::vertical_anchor_sync(Some(anchor), 10.0, token);
+        coord.emit_intent(group, intent);
+
+        let intents = coord.drain_intents();
+        assert_eq!(intents.len(), 1);
+        assert_eq!(intents[0].0, group);
+        assert!(intents[0].1.anchor.is_some());
+
+        let propagated = intents[0].1.anchor.as_ref().unwrap();
+        assert_eq!(propagated.target_id.0, 42);
+    }
+
+    #[test]
+    fn test_multi_target_deterministic() {
+        let mut coord = ScrollLinkCoordinator::new();
+        coord.begin_frame();
+
+        let group1 = ScrollGroupId::new(1);
+        let group2 = ScrollGroupId::new(2);
+
+        // Emit intents for two different groups
+        let token1 = coord.generate_token();
+        let token2 = coord.generate_token();
+
+        coord.emit_intent(
+            group1,
+            ScrollIntent::vertical_anchor_sync(None, 10.0, token1),
+        );
+        coord.emit_intent(
+            group2,
+            ScrollIntent::vertical_anchor_sync(None, 20.0, token2),
+        );
+
+        let intents = coord.drain_intents();
+        assert_eq!(intents.len(), 2);
+
+        // Order is deterministic (insertion order)
+        assert_eq!(intents[0].0, group1);
+        assert_eq!(intents[1].0, group2);
+    }
+
+    #[test]
+    fn test_begin_frame_clears_state() {
+        let mut coord = ScrollLinkCoordinator::new();
+
+        // First frame
+        let token = coord.generate_token();
+        coord.emit_intent(
+            ScrollGroupId::new(1),
+            ScrollIntent::anchor_sync(None, (0.0, 0.0), token),
+        );
+
+        assert_eq!(coord.pending_count(), 1);
+        assert!(coord.has_seen_token(token));
+
+        // New frame clears state
+        coord.begin_frame();
+
+        assert_eq!(coord.pending_count(), 0);
+        assert!(!coord.has_seen_token(token));
+
+        // Same token can be used again
+        coord.emit_intent(
+            ScrollGroupId::new(1),
+            ScrollIntent::anchor_sync(None, (0.0, 0.0), token),
+        );
+        assert_eq!(coord.pending_count(), 1);
+    }
+
+    #[test]
+    fn test_bidirectional_link_loop_prevention() {
+        // Test A ↔ B scenario
+        let mut coord = ScrollLinkCoordinator::new();
+        coord.begin_frame();
+
+        let group = ScrollGroupId::new(1);
+        let token = coord.generate_token();
+
+        // A scrolls, emits intent
+        let intent_from_a = ScrollIntent::vertical_anchor_sync(None, 10.0, token);
+        coord.emit_intent(group, intent_from_a);
+
+        // B receives intent, tries to emit back with same token (simulating echo)
+        let intent_from_b = ScrollIntent::vertical_anchor_sync(None, 10.0, token);
+        coord.emit_intent(group, intent_from_b);
+
+        // Only one intent should be queued (the loop is broken)
+        let intents = coord.drain_intents();
+        assert_eq!(intents.len(), 1, "Bidirectional loop must be prevented");
     }
 }

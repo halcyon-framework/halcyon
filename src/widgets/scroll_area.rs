@@ -312,6 +312,22 @@ impl ScrollArea {
         self.set_anchor_at_viewport_y(row_id, viewport_offset_y);
     }
 
+    /// Set anchor from linked scroll propagation.
+    ///
+    /// RFC-HAL-133: Called by the scroll link coordinator when propagating
+    /// anchors to linked ScrollArea instances.
+    ///
+    /// INV-LINK-ANCHOR-2: If this ScrollArea's content doesn't contain
+    /// the anchor target, resolution will no-op (handled by resolver).
+    /// No fallback, no inference.
+    ///
+    /// This sets the anchor and marks it dirty so it will be resolved
+    /// in the post-layout anchor resolution phase.
+    pub fn set_linked_anchor(&mut self, anchor: ScrollAnchor) {
+        self.state.set_anchor(anchor);
+        self.state.mark_anchor_dirty();
+    }
+
     /// Clear anchor, keeping current logical_offset.
     ///
     /// RFC-HAL-131A: Switches to absolute mode.

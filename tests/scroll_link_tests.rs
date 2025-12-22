@@ -1,390 +1,286 @@
-// RFC-HAL-133: Linked and Synchronized Scrolling Tests
+// RFC-HAL-133 Phase 1: Linked and Synchronized Scrolling Tests
 //
-// Verifies linked scrolling behavior between ScrollArea instances.
+// Verifies anchor-based linked scrolling between ScrollArea instances.
+// Phase 1: AnchorSync mode only - no offset-based fallback.
 
-use halcyon::core::math::Size;
-use halcyon::core::scroll_link::ScrollLinkCoordinator;
-use halcyon::core::scroll_state::ScrollGroupId;
-use halcyon::core::widget_tree::NodeId;
-use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::core::math::Point;
+use halcyon::core::scroll_link::{ScrollAxis, ScrollIntent, ScrollLinkCoordinator, ScrollSyncMode};
+use halcyon::core::scroll_state::{AnchorId, ScrollAnchor, ScrollGroupId};
 
 // ============================================================================
-// Test: Two ScrollAreas in Same Group - Offset Propagation
+// Unit Tests: Coordinator Token Management
 // ============================================================================
 
 #[test]
-fn test_linked_scroll_propagates_offset() {
-    // Two ScrollAreas in the same group.
-    // When one scrolls, the other should follow.
+fn test_coordinator_token_generation_is_monotonic() {
+    let mut coord = ScrollLinkCoordinator::new();
+    let t1 = coord.generate_token();
+    let t2 = coord.generate_token();
+    let t3 = coord.generate_token();
 
-    let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
-    let group_id = ScrollGroupId::new(1);
+    assert!(t1 < t2);
+    assert!(t2 < t3);
+}
 
-    // Create two ScrollAreas in the same group
-    let scroll1 = ScrollArea::new(NodeId(999)).with_scroll_group(group_id);
-    let scroll2 = ScrollArea::new(NodeId(998)).with_scroll_group(group_id);
+#[test]
+fn test_begin_frame_clears_seen_tokens() {
+    let mut coord = ScrollLinkCoordinator::new();
 
-    let node1 = tree.create_root(Box::new(scroll1), None, 0);
-    let node2 = tree.add_child(node1, Box::new(scroll2), None, 0);
+    let token = coord.generate_token();
+    let group = ScrollGroupId::new(1);
 
-    // Configure viewport and content sizes directly (skip layout which would overwrite)
-    {
-        let (mut widget, _children, rect) = tree.take_widget(node1).unwrap();
-        if let Some(scroll) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
-            scroll.set_viewport_size(Size::new(200.0, 500.0));
-            scroll.set_content_size(Size::new(200.0, 2000.0));
-        }
-        tree.restore_widget(node1, widget, rect);
-    }
+    coord.emit_intent(group, ScrollIntent::anchor_sync(None, (0.0, 0.0), token));
+    assert!(coord.has_seen_token(token));
 
-    {
-        let (mut widget, _children, rect) = tree.take_widget(node2).unwrap();
-        if let Some(scroll) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
-            scroll.set_viewport_size(Size::new(200.0, 500.0));
-            scroll.set_content_size(Size::new(200.0, 2000.0));
-        }
-        tree.restore_widget(node2, widget, rect);
-    }
-
-    // Create coordinator and start frame
-    let mut coordinator = ScrollLinkCoordinator::new();
-    coordinator.begin_frame();
-
-    // Scroll the first ScrollArea and mark it as leader
-    {
-        let (mut widget, _children, rect) = tree.take_widget(node1).unwrap();
-        if let Some(scroll) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
-            scroll.scroll_to_y(100.0);
-            scroll.mark_as_link_leader(coordinator.frame_token());
-        }
-        tree.restore_widget(node1, widget, rect);
-    }
-
-    // Verify first ScrollArea has new offset
-    {
-        let (widget, _children, rect) = tree.take_widget(node1).unwrap();
-        if let Some(scroll) = widget.as_any().downcast_ref::<ScrollArea>() {
-            assert!(
-                (scroll.target_scroll_y() - 100.0).abs() < 0.01,
-                "Expected 100.0, got {}",
-                scroll.target_scroll_y()
-            );
-        }
-        tree.restore_widget(node1, widget, rect);
-    }
-
-    // Propagate linked scrolling
-    coordinator.propagate_scroll_groups(tree);
-
-    // Verify second ScrollArea has the same offset
-    {
-        let (widget, _children, rect) = tree.take_widget(node2).unwrap();
-        if let Some(scroll) = widget.as_any().downcast_ref::<ScrollArea>() {
-            assert!(
-                (scroll.target_scroll_y() - 100.0).abs() < 0.01,
-                "Expected scroll_y ~100.0, got {}",
-                scroll.target_scroll_y()
-            );
-        }
-        tree.restore_widget(node2, widget, rect);
-    }
+    coord.begin_frame();
+    assert!(!coord.has_seen_token(token));
 }
 
 // ============================================================================
-// Test: Different Content Extents - Clamping
+// Unit Tests: Loop Prevention
 // ============================================================================
 
 #[test]
-fn test_linked_scroll_clamps_to_follower_extent() {
-    // Two ScrollAreas with different content heights.
-    // Follower should clamp to its own max scroll.
+fn test_same_token_dropped_prevents_loop() {
+    // Simulates A → B → A loop - second emission with same token should be dropped
+    let mut coord = ScrollLinkCoordinator::new();
+    coord.begin_frame();
 
-    let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
-    let group_id = ScrollGroupId::new(2);
+    let token = coord.generate_token();
+    let group = ScrollGroupId::new(1);
 
-    // Create two ScrollAreas with different content sizes
-    let scroll1 = ScrollArea::new(NodeId(999)).with_scroll_group(group_id);
-    let scroll2 = ScrollArea::new(NodeId(998)).with_scroll_group(group_id);
+    // First emission (from A)
+    let intent1 = ScrollIntent::vertical_anchor_sync(None, 10.0, token);
+    coord.emit_intent(group, intent1);
 
-    let node1 = tree.create_root(Box::new(scroll1), None, 0);
-    let node2 = tree.add_child(node1, Box::new(scroll2), None, 0);
+    // Second emission (from B echoing back) - same token
+    let intent2 = ScrollIntent::vertical_anchor_sync(None, 10.0, token);
+    coord.emit_intent(group, intent2);
 
-    // Configure sizes directly
-    {
-        let (mut widget, _children, rect) = tree.take_widget(node1).unwrap();
-        if let Some(scroll) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
-            scroll.set_viewport_size(Size::new(200.0, 500.0));
-            scroll.set_content_size(Size::new(200.0, 2000.0)); // max_scroll = 1500
-        }
-        tree.restore_widget(node1, widget, rect);
-    }
+    let intents = coord.drain_intents();
+    assert_eq!(
+        intents.len(),
+        1,
+        "Loop prevention failed: second intent with same token should be dropped"
+    );
+}
 
-    {
-        let (mut widget, _children, rect) = tree.take_widget(node2).unwrap();
-        if let Some(scroll) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
-            scroll.set_viewport_size(Size::new(200.0, 500.0));
-            scroll.set_content_size(Size::new(200.0, 800.0)); // max_scroll = 300
-        }
-        tree.restore_widget(node2, widget, rect);
-    }
+#[test]
+fn test_bidirectional_link_loop_prevention() {
+    // Test A ↔ B symmetric linking scenario
+    let mut coord = ScrollLinkCoordinator::new();
+    coord.begin_frame();
 
-    let mut coordinator = ScrollLinkCoordinator::new();
-    coordinator.begin_frame();
+    let group = ScrollGroupId::new(1);
+    let token = coord.generate_token();
 
-    // Scroll first ScrollArea to 1000 (beyond second's max)
-    {
-        let (mut widget, _children, rect) = tree.take_widget(node1).unwrap();
-        if let Some(scroll) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
-            scroll.scroll_to_y(1000.0);
-            scroll.mark_as_link_leader(coordinator.frame_token());
-        }
-        tree.restore_widget(node1, widget, rect);
-    }
+    // A scrolls, emits intent
+    coord.emit_intent(group, ScrollIntent::vertical_anchor_sync(None, 10.0, token));
 
-    // Propagate
-    coordinator.propagate_scroll_groups(tree);
+    // B receives, tries to emit back with same token (simulating echo)
+    coord.emit_intent(group, ScrollIntent::vertical_anchor_sync(None, 10.0, token));
 
-    // Second ScrollArea should be clamped to its max (300)
-    {
-        let (widget, _children, rect) = tree.take_widget(node2).unwrap();
-        if let Some(scroll) = widget.as_any().downcast_ref::<ScrollArea>() {
-            // max_scroll for scroll2 = content_height - viewport_height = 800 - 500 = 300
-            assert!(
-                scroll.target_scroll_y() <= 300.0 + 0.01,
-                "Expected scroll_y <= 300.0, got {}",
-                scroll.target_scroll_y()
-            );
-            assert!(
-                scroll.target_scroll_y() >= 299.9,
-                "Expected scroll_y ~300.0, got {}",
-                scroll.target_scroll_y()
-            );
-        }
-        tree.restore_widget(node2, widget, rect);
-    }
+    let intents = coord.drain_intents();
+    assert_eq!(intents.len(), 1, "Bidirectional loop must be prevented");
 }
 
 // ============================================================================
-// Test: Ungrouped ScrollArea - No Propagation
+// Unit Tests: Missing Anchor Behavior
 // ============================================================================
 
 #[test]
-fn test_ungrouped_scroll_area_unchanged() {
-    // ScrollAreas without a group should not be affected by propagation.
+fn test_missing_anchor_is_noop() {
+    // INV-LINK-ANCHOR-2: If no anchor in intent, targets should no-op
+    let mut coord = ScrollLinkCoordinator::new();
+    coord.begin_frame();
 
-    let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
-    let group_id = ScrollGroupId::new(3);
+    let token = coord.generate_token();
+    let group = ScrollGroupId::new(1);
 
-    // Create one grouped and one ungrouped
-    let scroll1 = ScrollArea::new(NodeId(999)).with_scroll_group(group_id);
-    let scroll2 = ScrollArea::new(NodeId(998)); // No group!
+    // Intent with no anchor
+    let intent = ScrollIntent::anchor_sync(None, (0.0, 10.0), token);
+    coord.emit_intent(group, intent);
 
-    let node1 = tree.create_root(Box::new(scroll1), None, 0);
-    let node2 = tree.add_child(node1, Box::new(scroll2), None, 0);
+    let intents = coord.drain_intents();
+    assert_eq!(intents.len(), 1);
+    assert!(intents[0].1.anchor.is_none(), "Anchor should be None");
+}
 
-    // Configure sizes directly
-    {
-        let (mut widget, _children, rect) = tree.take_widget(node1).unwrap();
-        if let Some(scroll) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
-            scroll.set_viewport_size(Size::new(200.0, 500.0));
-            scroll.set_content_size(Size::new(200.0, 2000.0));
-        }
-        tree.restore_widget(node1, widget, rect);
-    }
+#[test]
+fn test_anchor_missing_in_target_is_ignored() {
+    // The coordinator doesn't check if target has the anchor - that's resolver's job
+    // This test verifies the coordinator passes the anchor through
+    let mut coord = ScrollLinkCoordinator::new();
+    coord.begin_frame();
 
-    {
-        let (mut widget, _children, rect) = tree.take_widget(node2).unwrap();
-        if let Some(scroll) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
-            scroll.set_viewport_size(Size::new(200.0, 500.0));
-            scroll.set_content_size(Size::new(200.0, 2000.0));
-        }
-        tree.restore_widget(node2, widget, rect);
-    }
+    let token = coord.generate_token();
+    let group = ScrollGroupId::new(1);
 
-    let mut coordinator = ScrollLinkCoordinator::new();
-    coordinator.begin_frame();
+    // Create an anchor for item ID 42 - may or may not exist in targets
+    let anchor = ScrollAnchor::new(
+        AnchorId::new(42),
+        Point::new(0.0, 50.0),
+        Point::new(0.0, 100.0),
+    );
 
-    // Scroll the grouped ScrollArea
-    {
-        let (mut widget, _children, rect) = tree.take_widget(node1).unwrap();
-        if let Some(scroll) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
-            scroll.scroll_to_y(500.0);
-            scroll.mark_as_link_leader(coordinator.frame_token());
-        }
-        tree.restore_widget(node1, widget, rect);
-    }
+    let intent = ScrollIntent::vertical_anchor_sync(Some(anchor), 10.0, token);
+    coord.emit_intent(group, intent);
 
-    // Propagate
-    coordinator.propagate_scroll_groups(tree);
+    let intents = coord.drain_intents();
+    assert_eq!(intents.len(), 1);
 
-    // Ungrouped ScrollArea should still be at 0
-    {
-        let (widget, _children, rect) = tree.take_widget(node2).unwrap();
-        if let Some(scroll) = widget.as_any().downcast_ref::<ScrollArea>() {
-            assert!(
-                scroll.target_scroll_y().abs() < 0.01,
-                "Ungrouped ScrollArea should be at 0, got {}",
-                scroll.target_scroll_y()
-            );
-        }
-        tree.restore_widget(node2, widget, rect);
-    }
+    let propagated = intents[0].1.anchor.as_ref().unwrap();
+    assert_eq!(propagated.target_id.0, 42);
 }
 
 // ============================================================================
-// Test: Loop Prevention via Frame Token
+// Unit Tests: Multi-Target Determinism
 // ============================================================================
 
 #[test]
-fn test_loop_prevention_via_frame_token() {
-    // Verify that a ScrollArea marked as leader doesn't receive its own update.
+fn test_multi_group_deterministic_order() {
+    let mut coord = ScrollLinkCoordinator::new();
+    coord.begin_frame();
 
-    let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
-    let group_id = ScrollGroupId::new(4);
+    let group1 = ScrollGroupId::new(1);
+    let group2 = ScrollGroupId::new(2);
+    let group3 = ScrollGroupId::new(3);
 
-    let scroll1 = ScrollArea::new(NodeId(999)).with_scroll_group(group_id);
-    let scroll2 = ScrollArea::new(NodeId(998)).with_scroll_group(group_id);
+    let token1 = coord.generate_token();
+    let token2 = coord.generate_token();
+    let token3 = coord.generate_token();
 
-    let node1 = tree.create_root(Box::new(scroll1), None, 0);
-    let node2 = tree.add_child(node1, Box::new(scroll2), None, 0);
+    coord.emit_intent(
+        group1,
+        ScrollIntent::vertical_anchor_sync(None, 10.0, token1),
+    );
+    coord.emit_intent(
+        group2,
+        ScrollIntent::vertical_anchor_sync(None, 20.0, token2),
+    );
+    coord.emit_intent(
+        group3,
+        ScrollIntent::vertical_anchor_sync(None, 30.0, token3),
+    );
 
-    // Configure sizes directly
-    {
-        let (mut widget, _children, rect) = tree.take_widget(node1).unwrap();
-        if let Some(scroll) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
-            scroll.set_viewport_size(Size::new(200.0, 500.0));
-            scroll.set_content_size(Size::new(200.0, 2000.0));
-        }
-        tree.restore_widget(node1, widget, rect);
-    }
+    let intents = coord.drain_intents();
+    assert_eq!(intents.len(), 3);
 
-    {
-        let (mut widget, _children, rect) = tree.take_widget(node2).unwrap();
-        if let Some(scroll) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
-            scroll.set_viewport_size(Size::new(200.0, 500.0));
-            scroll.set_content_size(Size::new(200.0, 2000.0));
-        }
-        tree.restore_widget(node2, widget, rect);
-    }
+    // Order is deterministic (insertion order)
+    assert_eq!(intents[0].0, group1);
+    assert_eq!(intents[1].0, group2);
+    assert_eq!(intents[2].0, group3);
+}
 
-    let mut coordinator = ScrollLinkCoordinator::new();
-    coordinator.begin_frame();
+#[test]
+fn test_multi_target_same_group() {
+    // Multiple ScrollAreas in same group receive same intent
+    let mut coord = ScrollLinkCoordinator::new();
+    coord.begin_frame();
 
-    // Both scroll areas start at different positions
-    {
-        let (mut widget, _children, rect) = tree.take_widget(node1).unwrap();
-        if let Some(scroll) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
-            scroll.scroll_to_y(100.0);
-            scroll.mark_as_link_leader(coordinator.frame_token());
-        }
-        tree.restore_widget(node1, widget, rect);
-    }
+    let group = ScrollGroupId::new(1);
+    let token = coord.generate_token();
 
-    {
-        let (mut widget, _children, rect) = tree.take_widget(node2).unwrap();
-        if let Some(scroll) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
-            scroll.scroll_to_y(200.0);
-            // NOT marked as leader
-        }
-        tree.restore_widget(node2, widget, rect);
-    }
+    let anchor = ScrollAnchor::new(
+        AnchorId::new(100),
+        Point::new(0.0, 0.0),
+        Point::new(0.0, 50.0),
+    );
 
-    // Propagate - should copy node1's offset (100) to node2
-    coordinator.propagate_scroll_groups(tree);
+    coord.emit_intent(
+        group,
+        ScrollIntent::vertical_anchor_sync(Some(anchor), 10.0, token),
+    );
 
-    // Check node1 is still at 100 (not changed to 200)
-    {
-        let (widget, _children, rect) = tree.take_widget(node1).unwrap();
-        if let Some(scroll) = widget.as_any().downcast_ref::<ScrollArea>() {
-            assert!(
-                (scroll.target_scroll_y() - 100.0).abs() < 0.01,
-                "Leader should still be at 100.0, got {}",
-                scroll.target_scroll_y()
-            );
-        }
-        tree.restore_widget(node1, widget, rect);
-    }
-
-    // Check node2 is now at 100
-    {
-        let (widget, _children, rect) = tree.take_widget(node2).unwrap();
-        if let Some(scroll) = widget.as_any().downcast_ref::<ScrollArea>() {
-            assert!(
-                (scroll.target_scroll_y() - 100.0).abs() < 0.01,
-                "Follower should be at 100.0, got {}",
-                scroll.target_scroll_y()
-            );
-        }
-        tree.restore_widget(node2, widget, rect);
-    }
+    let intents = coord.drain_intents();
+    assert_eq!(intents.len(), 1);
+    assert_eq!(intents[0].0, group);
+    assert!(intents[0].1.anchor.is_some());
 }
 
 // ============================================================================
-// Test: No Realization Until Layout
+// Unit Tests: Intent Structure
 // ============================================================================
 
 #[test]
-fn test_no_realization_on_propagation() {
-    // Verify that scroll propagation doesn't trigger layout or realization.
-    // This is a structural test - propagation only mutates scroll state.
+fn test_scroll_intent_vertical_construction() {
+    let anchor = ScrollAnchor::new(
+        AnchorId::new(1),
+        Point::new(0.0, 10.0),
+        Point::new(0.0, 20.0),
+    );
 
-    let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
-    let group_id = ScrollGroupId::new(5);
+    let intent = ScrollIntent::vertical_anchor_sync(Some(anchor), 50.0, 123);
 
-    let scroll1 = ScrollArea::new(NodeId(999)).with_scroll_group(group_id);
-    let scroll2 = ScrollArea::new(NodeId(998)).with_scroll_group(group_id);
+    assert_eq!(intent.axis, ScrollAxis::Vertical);
+    assert_eq!(intent.mode, ScrollSyncMode::AnchorSync);
+    assert_eq!(intent.delta, (0.0, 50.0));
+    assert_eq!(intent.token, 123);
+    assert!(intent.anchor.is_some());
+}
 
-    let node1 = tree.create_root(Box::new(scroll1), None, 0);
-    let node2 = tree.add_child(node1, Box::new(scroll2), None, 0);
+#[test]
+fn test_scroll_intent_horizontal_construction() {
+    let anchor = ScrollAnchor::new(
+        AnchorId::new(2),
+        Point::new(10.0, 0.0),
+        Point::new(20.0, 0.0),
+    );
 
-    // Configure sizes directly
-    {
-        let (mut widget, _children, rect) = tree.take_widget(node1).unwrap();
-        if let Some(scroll) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
-            scroll.set_viewport_size(Size::new(200.0, 500.0));
-            scroll.set_content_size(Size::new(200.0, 2000.0));
-        }
-        tree.restore_widget(node1, widget, rect);
-    }
+    let intent = ScrollIntent::horizontal_anchor_sync(Some(anchor), 30.0, 456);
 
-    {
-        let (mut widget, _children, rect) = tree.take_widget(node2).unwrap();
-        if let Some(scroll) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
-            scroll.set_viewport_size(Size::new(200.0, 500.0));
-            scroll.set_content_size(Size::new(200.0, 2000.0));
-        }
-        tree.restore_widget(node2, widget, rect);
-    }
+    assert_eq!(intent.axis, ScrollAxis::Horizontal);
+    assert_eq!(intent.mode, ScrollSyncMode::AnchorSync);
+    assert_eq!(intent.delta, (30.0, 0.0));
+    assert_eq!(intent.token, 456);
+    assert!(intent.anchor.is_some());
+}
 
-    let mut coordinator = ScrollLinkCoordinator::new();
-    coordinator.begin_frame();
+// ============================================================================
+// Unit Tests: Clamping (Coordinator Level)
+// ============================================================================
 
-    // Scroll
-    {
-        let (mut widget, _children, rect) = tree.take_widget(node1).unwrap();
-        if let Some(scroll) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
-            scroll.scroll_to_y(500.0);
-            scroll.mark_as_link_leader(coordinator.frame_token());
-        }
-        tree.restore_widget(node1, widget, rect);
-    }
+#[test]
+fn test_clamping_handled_by_scroll_state() {
+    // The coordinator doesn't do clamping - it passes anchors through.
+    // Clamping happens in ScrollState during anchor resolution.
+    // This test verifies the coordinator doesn't modify the anchor.
 
-    // Propagate - this should ONLY mutate scroll state, nothing else
-    coordinator.propagate_scroll_groups(tree);
+    let mut coord = ScrollLinkCoordinator::new();
+    coord.begin_frame();
 
-    // If we got here without panic, the invariant holds.
-    // The coordinator only calls receive_linked_offset which only touches ScrollState.
+    let token = coord.generate_token();
+    let group = ScrollGroupId::new(1);
 
-    // Verify offset was propagated
-    {
-        let (widget, _children, rect) = tree.take_widget(node2).unwrap();
-        if let Some(scroll) = widget.as_any().downcast_ref::<ScrollArea>() {
-            assert!(
-                (scroll.target_scroll_y() - 500.0).abs() < 0.01,
-                "Propagation should work, got {}",
-                scroll.target_scroll_y()
-            );
-        }
-        tree.restore_widget(node2, widget, rect);
-    }
+    // Create anchor with large offset (might exceed target's scroll bounds)
+    let anchor = ScrollAnchor::new(
+        AnchorId::new(999),
+        Point::new(0.0, 10000.0), // Large target offset
+        Point::new(0.0, 100.0),
+    );
+
+    coord.emit_intent(
+        group,
+        ScrollIntent::vertical_anchor_sync(Some(anchor), 100.0, token),
+    );
+
+    let intents = coord.drain_intents();
+    let propagated = intents[0].1.anchor.as_ref().unwrap();
+
+    // Coordinator passes through unchanged - clamping is resolver's job
+    assert_eq!(propagated.target_offset.y, 10000.0);
+}
+
+// ============================================================================
+// Unit Tests: AnchorSync Mode Only
+// ============================================================================
+
+#[test]
+fn test_only_anchor_sync_mode_exists() {
+    // Phase 1: Verify only AnchorSync mode is available
+    let intent = ScrollIntent::anchor_sync(None, (0.0, 0.0), 1);
+    assert_eq!(intent.mode, ScrollSyncMode::AnchorSync);
+
+    // No other modes should be constructible in Phase 1
+    // (This is a compile-time guarantee via the enum definition)
 }

@@ -6,6 +6,7 @@ use crate::core::math::{Point, RectF, Size};
 use crate::core::overlay_root::{DismissPolicy, OverlayRoot};
 use crate::core::scene::{SceneBuilder, SceneFrame, SceneGraph, SceneSwapchain};
 use crate::core::scheduler::HighFreqScheduler;
+use crate::core::scroll_link::ScrollLinkCoordinator;
 use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
 use crate::core::widget::{LayoutContext, PaintContext};
@@ -239,6 +240,59 @@ pub struct EngineFrameContext {
 // ============================================================================
 // RFC-HAL-044: Build Scene (CPU-only, no GPU)
 // ============================================================================
+
+// ============================================================================
+// RFC-HAL-133: Pre-Layout Linked Scroll Processing
+// ============================================================================
+
+/// RFC-HAL-133: Process linked scroll intents before layout.
+///
+/// Called between input handling and layout_tree().
+/// Drains pending intents from the coordinator and propagates anchors
+/// to ScrollArea widgets in the same group.
+///
+/// INV-LINK-ORDER-1: Occurs before layout_tree()
+/// INV-LINK-ORDER-2: Pure scroll-state mutation only
+/// INV-LINK-ORDER-3: No anchor resolution (that happens after layout)
+/// INV-LINK-ANCHOR-2: Missing anchor target = no-op for that target
+fn process_linked_scroll_intents(coordinator: &mut ScrollLinkCoordinator, tree: &mut WidgetTree) {
+    // Drain all pending intents
+    let intents = coordinator.drain_intents();
+
+    if intents.is_empty() {
+        return;
+    }
+
+    // Phase 1: Collect all ScrollArea nodes with their group info
+    let mut all_nodes = Vec::new();
+    tree.for_each_node_in_stable_order(|node_id| {
+        all_nodes.push(node_id);
+    });
+
+    // Phase 2: For each intent, propagate anchor to matching group members
+    for (group_id, intent) in intents {
+        // INV-LINK-ANCHOR-2: If no anchor, skip (no-op for all targets)
+        let Some(anchor) = intent.anchor else {
+            continue;
+        };
+
+        // Find all ScrollAreas in this group and set their anchor
+        for &node_id in &all_nodes {
+            if let Some((mut widget, _children, rect)) = tree.take_widget(node_id) {
+                if let Some(scroll_area) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                    // Check if this ScrollArea is in the target group
+                    if scroll_area.scroll_group() == Some(group_id) {
+                        // Set the anchor on this ScrollArea
+                        // INV-LINK-ANCHOR-2: If anchor target doesn't exist in this
+                        // ScrollArea's content, resolution will no-op (handled by resolver)
+                        scroll_area.set_linked_anchor(anchor);
+                    }
+                }
+                tree.restore_widget(node_id, widget, rect);
+            }
+        }
+    }
+}
 
 // ============================================================================
 // RFC-HAL-131A Stage 14: Post-Layout Anchor Resolution
@@ -975,6 +1029,8 @@ pub fn run_ui_loop<F>(
     let mut event_router = EventRouter::new();
     // RFC-HAL-046: High-frequency scheduler for animations/charts
     let mut scheduler = HighFreqScheduler::default_120hz();
+    // RFC-HAL-133: Scroll link coordinator for synchronized scrolling
+    let mut scroll_link = ScrollLinkCoordinator::new();
     let mut frame_id: u64 = 0;
     let mut fused_events = Vec::new();
 
@@ -1007,6 +1063,9 @@ pub fn run_ui_loop<F>(
         // RFC-HAL-041: begin_frame() is the ONLY place that calls Instant::now()
         // All timing below uses frame_time.now exclusively
         let frame_time = ticker.begin_frame();
+
+        // RFC-HAL-133: Begin linked scroll frame (clears seen tokens)
+        scroll_link.begin_frame();
 
         // 4. RFC-HAL-046: Run high-frequency scheduler (animations, charts)
         scheduler.run(&frame_time);
@@ -1093,6 +1152,13 @@ pub fn run_ui_loop<F>(
         if ticker.should_throttle(frame_time.now) {
             continue;
         }
+
+        // 9.5 RFC-HAL-133: Process linked scroll intents
+        //     INV-LINK-ORDER-1: Occurs before layout_tree()
+        //     INV-LINK-ORDER-2: Pure scroll-state mutation only
+        //     INV-LINK-ORDER-3: No anchor resolution (that happens after layout)
+        //     Drain intents and apply anchors to linked ScrollAreas
+        process_linked_scroll_intents(&mut scroll_link, &mut widget_tree);
 
         // 10. Build scene
         // Note: active_root already computed for Tab navigation at step 6
