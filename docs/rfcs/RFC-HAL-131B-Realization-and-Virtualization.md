@@ -791,4 +791,32 @@ If a consumer appears to need any of these, the correct action is to:
 
 Shadow derivation is architecturally illegitimate, not merely discouraged.
 
+T.5 Slot–Index Mapping Authority (RFC-HAL-134 Phase 7)
+
+INV-SLOT-AUTHORITY-1
+    The mapping between logical indices and slot indices has ONE authoritative source:
+    - `slot_index_from_logical()` for logical → slot
+    - `logical_index_from_slot()` for slot → logical
+
+    The canonical formula is:
+    ```
+    slot_index = logical_index - realized_range.start
+    ```
+
+INV-SLOT-AUTHORITY-2
+    Consumers MUST NOT:
+    - Compute slot_index using alternative formulas
+    - Cache slot mappings independently
+    - Infer slot assignments from widget order
+    - Maintain shadow slot state
+
+Forbidden patterns:
+    - `index - realized.start` inline (use helper)
+    - `realized.start + widget_idx` inline (use helper)
+    - Storing slot ↔ logical maps in consumer state
+    - Deriving slot from children array position assumptions
+
+If a consumer needs slot information, it MUST call the authoritative helpers.
+Direct computation is forbidden regardless of correctness.
+
 ────────────────────────────────────────────────────────────────────────────────

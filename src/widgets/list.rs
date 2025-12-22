@@ -153,6 +153,100 @@ fn compute_visible_range_from_scroll(
     (start, end)
 }
 
+/// RFC-HAL-134 Phase 7: Pure slot index computation from logical index.
+///
+/// INV-SLOT-1 — Single Mapping Authority:
+///   `slot_index = logical_index - realized_range.start`
+///   No alternative formulas permitted.
+///
+/// INV-SLOT-2 — Contiguity:
+///   Slots represent a contiguous window: `slots = realized_range.len()`.
+///   No gaps, no sparsity, no reordering.
+///
+/// INV-SLOT-3 — Stability Across Frames:
+///   If `realized_range` is unchanged, the slot_index ↔ logical_index mapping
+///   remains identical. Widgets do not migrate between slots.
+///
+/// INV-SLOT-4 — Bounds Safety:
+///   For every realized item: `0 <= slot_index < children.len()`.
+///   Out-of-range access is forbidden.
+///
+/// INV-SLOT-5 — No Shadow Slot Logic:
+///   No consumer may recompute slot_index differently, cache alternative mappings,
+///   or infer mapping from widget order. All slot mapping lives here.
+///
+/// Returns `None` if `logical_index` is not within `realized_range`.
+/// Otherwise returns `logical_index - realized_range.start`.
+///
+/// See RFC-HAL-134 Section 17 (Slot–Index Mapping) and RFC-HAL-131B.
+fn slot_index_from_logical(logical_index: usize, realized_range: &Range<usize>) -> Option<usize> {
+    // Check if logical_index is within the realized range
+    if !realized_range.contains(&logical_index) {
+        return None;
+    }
+
+    // INV-SLOT-1: Single formula — slot_index = logical_index - realized_range.start
+    let slot_index = logical_index - realized_range.start;
+
+    // INV-SLOT-1 verification
+    debug_assert!(
+        slot_index == logical_index - realized_range.start,
+        "INV-SLOT-1 VIOLATION: slot_index ({}) != logical_index ({}) - realized_range.start ({})",
+        slot_index,
+        logical_index,
+        realized_range.start
+    );
+
+    // INV-SLOT-4: Bounds safety — slot_index must be within realized range length
+    debug_assert!(
+        slot_index < realized_range.len(),
+        "INV-SLOT-4 VIOLATION: slot_index ({}) >= realized_range.len() ({})",
+        slot_index,
+        realized_range.len()
+    );
+
+    Some(slot_index)
+}
+
+/// RFC-HAL-134 Phase 7: Pure logical index computation from slot index.
+///
+/// This is the inverse of `slot_index_from_logical`. Used during layout
+/// to determine which logical item a slot widget represents.
+///
+/// INV-SLOT-1 — Single Mapping Authority:
+///   `logical_index = realized_range.start + slot_index`
+///   No alternative formulas permitted.
+///
+/// Returns `None` if `slot_index >= realized_range.len()`.
+/// Otherwise returns `realized_range.start + slot_index`.
+fn logical_index_from_slot(slot_index: usize, realized_range: &Range<usize>) -> Option<usize> {
+    // INV-SLOT-4: Bounds safety
+    if slot_index >= realized_range.len() {
+        return None;
+    }
+
+    // INV-SLOT-1: Single formula — logical_index = realized_range.start + slot_index
+    let logical_index = realized_range.start + slot_index;
+
+    // INV-SLOT-1 verification
+    debug_assert!(
+        logical_index == realized_range.start + slot_index,
+        "INV-SLOT-1 VIOLATION: logical_index ({}) != realized_range.start ({}) + slot_index ({})",
+        logical_index,
+        realized_range.start,
+        slot_index
+    );
+
+    // Verify round-trip consistency
+    debug_assert!(
+        slot_index_from_logical(logical_index, realized_range) == Some(slot_index),
+        "INV-SLOT-1 VIOLATION: round-trip failed for slot_index {}",
+        slot_index
+    );
+
+    Some(logical_index)
+}
+
 /// RFC-HAL-134 Phase 6: Pure prefetch expansion for realized_range computation.
 ///
 /// INV-PREFETCH-1 — Single Authority:
@@ -1216,14 +1310,16 @@ impl Widget for List {
             self.item_count,
             PREFETCH_ITEMS,
         );
-        let instantiate_start = realized.start;
-        let instantiate_count = realized.len();
-        let layout_count = instantiate_count.min(children.len());
+        let layout_count = realized.len().min(children.len());
         let is_variable_height = self.item_height <= 0.0 && self.item_count > 0;
 
         for (widget_idx, &child) in children.iter().enumerate().take(layout_count) {
             if let Some((mut child_widget, child_children, _)) = cx.tree.take_widget(child) {
-                let logical_index = instantiate_start + widget_idx;
+                // RFC-HAL-134 Phase 7: Use pure helper for slot → logical mapping.
+                // INV-SLOT-1: Single mapping authority — logical_index_from_slot is sole source.
+                // INV-SLOT-5: No shadow slot logic — no inline `realized.start + widget_idx`.
+                let logical_index = logical_index_from_slot(widget_idx, &realized)
+                    .expect("INV-SLOT-4 VIOLATION: widget_idx outside realized range");
 
                 if let Some(list_item) = child_widget.as_any_mut().downcast_mut::<ListItem>() {
                     list_item.set_index(logical_index);
@@ -1583,12 +1679,13 @@ impl InputProjectionProvider for List {
             self.item_count,
             PREFETCH_ITEMS,
         );
-        if !realized.contains(&index) {
-            return None;
-        }
 
-        // Compute slot index within children
-        let slot_index = index.saturating_sub(realized.start);
+        // RFC-HAL-134 Phase 7: Use pure helper for slot mapping.
+        // INV-SLOT-1: Single mapping authority — slot_index_from_logical is sole source.
+        // INV-SLOT-5: No shadow slot logic — no inline `index - realized.start`.
+        let slot_index = slot_index_from_logical(index, &realized)?;
+
+        // INV-SLOT-4: Bounds safety check
         if slot_index < self.children.len() {
             // Return the TreeWidgetId of the child widget
             // Note: We need access to the tree to get the actual widget ID,

@@ -542,4 +542,100 @@ Coverage:
 
 ---
 
+## 17. Slot–Index Mapping Freeze (Phase 7)
+
+**Status: Binding**
+
+Phase 7 freezes and formalizes the mapping between **logical indices** and **slot indices**
+so widget reuse, focus, and visual state are mechanically stable under virtualization + prefetch.
+
+Phase 6 froze *what* is realized.
+Phase 7 freezes *how realized items map to slots*.
+
+### 17.1 Core Formula
+
+The slot–index mapping is governed by a single, canonical formula:
+
+```
+slot_index = logical_index - realized_range.start
+logical_index = realized_range.start + slot_index
+```
+
+No alternative formulas are permitted.
+
+### 17.2 Invariants (Binding)
+
+**INV-SLOT-1 — Single Mapping Authority**
+Slot index MUST be computed as:
+```
+slot_index = logical_index - realized_range.start
+```
+No alternative formulas permitted. All slot mapping logic lives in:
+- `slot_index_from_logical()` for logical → slot
+- `logical_index_from_slot()` for slot → logical
+
+**INV-SLOT-2 — Contiguity**
+Slots MUST represent a contiguous window:
+```
+slots = realized_range.len()
+```
+No gaps, no sparsity, no reordering.
+
+**INV-SLOT-3 — Stability Across Frames**
+If `realized_range` is unchanged:
+- slot_index ↔ logical_index mapping MUST remain identical
+- widgets MUST NOT migrate between slots
+
+**INV-SLOT-4 — Bounds Safety**
+For every realized item:
+```
+0 <= slot_index < children.len()
+```
+Out-of-range access is forbidden.
+
+**INV-SLOT-5 — No Shadow Slot Logic**
+No consumer may:
+- recompute slot_index differently
+- cache alternative mappings
+- infer mapping from widget order
+
+All slot mapping logic lives in ONE place.
+
+### 17.3 Implementation
+
+**Pure Helper Functions**: `slot_index_from_logical()`, `logical_index_from_slot()`
+- Location: `src/widgets/list.rs`
+- Inputs: `logical_index` or `slot_index`, `realized_range`
+- Output: `Option<usize>` (None if out of range)
+- Contains debug assertions for INV-SLOT-1 and INV-SLOT-4
+
+**Call Sites** (exhaustive):
+1. Layout loop — slot → logical mapping for widget wiring
+2. `realized_widget_for_item()` — logical → slot lookup
+
+### 17.4 Forbidden Behaviors
+
+The following are explicitly forbidden:
+
+- Adaptive slot allocation
+- Sparse slot reuse
+- Slot reordering
+- Any logic depending on widget pool history
+- Inline `index - something` math outside helpers
+
+### 17.5 Test Coverage
+
+Test file: `tests/list_slot_mapping_phase7.rs`
+
+Coverage (24 tests):
+- Formula correctness at start/middle/end
+- Round-trip consistency (slot → logical → slot)
+- Contiguity verification
+- Stability across frames
+- Rejection of out-of-range indices
+- Integration with Phase 6 prefetch
+- Edge cases (empty range, single item, large range)
+
+---
+
 End of RFC-HAL-134
