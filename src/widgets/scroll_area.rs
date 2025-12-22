@@ -32,6 +32,7 @@
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
+use crate::core::scroll_link::ScrollAxis;
 use crate::core::scroll_state::{
     AnchorId, AnchorResolver, ScrollAnchor, ScrollGroupId, ScrollState,
 };
@@ -314,18 +315,92 @@ impl ScrollArea {
 
     /// Set anchor from linked scroll propagation.
     ///
-    /// RFC-HAL-133: Called by the scroll link coordinator when propagating
+    /// RFC-HAL-133 Phase 2: Called by the scroll link coordinator when propagating
     /// anchors to linked ScrollArea instances.
     ///
     /// INV-LINK-ANCHOR-2: If this ScrollArea's content doesn't contain
     /// the anchor target, resolution will no-op (handled by resolver).
     /// No fallback, no inference.
     ///
+    /// INV-LINK-CONTRACT-1: Requires scroll_group to be set.
+    /// INV-LINK-CONTRACT-2: Requires axis to match ScrollArea's supported axis.
+    ///
     /// This sets the anchor and marks it dirty so it will be resolved
     /// in the post-layout anchor resolution phase.
-    pub fn set_linked_anchor(&mut self, anchor: ScrollAnchor) {
-        self.state.set_anchor(anchor);
+    ///
+    /// # Axis Filtering
+    ///
+    /// RFC-HAL-133 Phase 2: Anchor components are filtered by axis:
+    /// - Vertical intent: only vertical components used
+    /// - Horizontal intent: only horizontal components used
+    /// - Both: requires dual-axis support
+    pub fn set_linked_anchor(&mut self, anchor: ScrollAnchor, intent_axis: ScrollAxis) {
+        // INV-LINK-CONTRACT-1: Reject if no scroll group
+        debug_assert!(
+            self.scroll_group.is_some(),
+            "RFC-HAL-133 Phase 2: set_linked_anchor called on ScrollArea without scroll_group"
+        );
+        if self.scroll_group.is_none() {
+            return;
+        }
+
+        // INV-LINK-CONTRACT-2: Check axis compatibility
+        let supported_axis = self.supported_scroll_axis();
+        let axis_compatible = match intent_axis {
+            ScrollAxis::Vertical => {
+                matches!(supported_axis, ScrollAxis::Vertical | ScrollAxis::Both)
+            }
+            ScrollAxis::Horizontal => {
+                matches!(supported_axis, ScrollAxis::Horizontal | ScrollAxis::Both)
+            }
+            ScrollAxis::Both => matches!(supported_axis, ScrollAxis::Both),
+        };
+
+        debug_assert!(
+            axis_compatible,
+            "RFC-HAL-133 Phase 2: set_linked_anchor axis mismatch: intent={:?}, supported={:?}",
+            intent_axis, supported_axis
+        );
+        if !axis_compatible {
+            return;
+        }
+
+        // RFC-HAL-133 Phase 2: Filter anchor components by axis
+        let filtered_anchor = match intent_axis {
+            ScrollAxis::Vertical => ScrollAnchor::new(
+                anchor.target_id,
+                Point::new(0.0, anchor.target_offset.y),
+                Point::new(0.0, anchor.viewport_offset.y),
+            ),
+            ScrollAxis::Horizontal => ScrollAnchor::new(
+                anchor.target_id,
+                Point::new(anchor.target_offset.x, 0.0),
+                Point::new(anchor.viewport_offset.x, 0.0),
+            ),
+            ScrollAxis::Both => anchor,
+        };
+
+        // RFC-HAL-133 Phase 2 INV: Linked anchors are indistinguishable from user anchors.
+        // We use the same set_anchor() path - resolver does not know origin.
+        self.state.set_anchor(filtered_anchor);
         self.state.mark_anchor_dirty();
+    }
+
+    /// Get the scroll axis this ScrollArea supports.
+    ///
+    /// RFC-HAL-133 Phase 2: Used for axis compatibility checking.
+    ///
+    /// Returns:
+    /// - Vertical: only vertical scrolling enabled
+    /// - Horizontal: only horizontal scrolling enabled
+    /// - Both: both axes enabled
+    pub fn supported_scroll_axis(&self) -> ScrollAxis {
+        match (self.enable_scrollbar_v, self.enable_scrollbar_h) {
+            (true, true) => ScrollAxis::Both,
+            (true, false) => ScrollAxis::Vertical,
+            (false, true) => ScrollAxis::Horizontal,
+            (false, false) => ScrollAxis::Vertical, // Default to vertical
+        }
     }
 
     /// Clear anchor, keeping current logical_offset.

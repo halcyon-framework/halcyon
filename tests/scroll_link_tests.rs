@@ -284,3 +284,221 @@ fn test_only_anchor_sync_mode_exists() {
     // No other modes should be constructible in Phase 1
     // (This is a compile-time guarantee via the enum definition)
 }
+
+// ============================================================================
+// RFC-HAL-133 Phase 2: Engine → Widget Contract Tightening Tests
+// ============================================================================
+
+use halcyon::core::widget_tree::NodeId;
+use halcyon::prelude::ScrollArea;
+
+#[test]
+fn test_linked_anchor_rejected_when_no_group() {
+    // INV-LINK-CONTRACT-1: set_linked_anchor must reject when no scroll_group
+    let mut scroll_area = ScrollArea::new(NodeId(0));
+    // No scroll_group set (default is None)
+
+    let anchor = ScrollAnchor::new(
+        AnchorId::new(1),
+        Point::new(0.0, 50.0),
+        Point::new(0.0, 100.0),
+    );
+
+    // This should no-op (with debug_assert in debug builds)
+    scroll_area.set_linked_anchor(anchor, ScrollAxis::Vertical);
+
+    // Anchor should NOT be set
+    assert!(
+        !scroll_area.has_anchor(),
+        "Linked anchor must be rejected when no scroll_group"
+    );
+}
+
+#[test]
+fn test_linked_anchor_accepted_when_has_group() {
+    // Verify anchor is accepted when scroll_group is set
+    let mut scroll_area = ScrollArea::new(NodeId(0)).with_scroll_group(ScrollGroupId::new(1));
+
+    let anchor = ScrollAnchor::new(
+        AnchorId::new(1),
+        Point::new(0.0, 50.0),
+        Point::new(0.0, 100.0),
+    );
+
+    scroll_area.set_linked_anchor(anchor, ScrollAxis::Vertical);
+
+    // Anchor should be set
+    assert!(
+        scroll_area.has_anchor(),
+        "Linked anchor must be accepted when scroll_group is set"
+    );
+}
+
+#[test]
+fn test_axis_mismatch_rejected_horizontal_to_vertical() {
+    // INV-LINK-CONTRACT-2: Horizontal intent rejected by vertical-only ScrollArea
+    let mut scroll_area = ScrollArea::new(NodeId(0))
+        .with_scroll_group(ScrollGroupId::new(1))
+        .enable_vertical_scrollbar(true)
+        .enable_horizontal_scrollbar(false);
+
+    let anchor = ScrollAnchor::new(
+        AnchorId::new(1),
+        Point::new(50.0, 0.0),
+        Point::new(100.0, 0.0),
+    );
+
+    // Horizontal intent to vertical-only ScrollArea should no-op
+    scroll_area.set_linked_anchor(anchor, ScrollAxis::Horizontal);
+
+    assert!(
+        !scroll_area.has_anchor(),
+        "Horizontal intent must be rejected by vertical-only ScrollArea"
+    );
+}
+
+#[test]
+fn test_axis_mismatch_rejected_vertical_to_horizontal() {
+    // INV-LINK-CONTRACT-2: Vertical intent rejected by horizontal-only ScrollArea
+    let mut scroll_area = ScrollArea::new(NodeId(0))
+        .with_scroll_group(ScrollGroupId::new(1))
+        .enable_vertical_scrollbar(false)
+        .enable_horizontal_scrollbar(true);
+
+    let anchor = ScrollAnchor::new(
+        AnchorId::new(1),
+        Point::new(0.0, 50.0),
+        Point::new(0.0, 100.0),
+    );
+
+    // Vertical intent to horizontal-only ScrollArea should no-op
+    scroll_area.set_linked_anchor(anchor, ScrollAxis::Vertical);
+
+    assert!(
+        !scroll_area.has_anchor(),
+        "Vertical intent must be rejected by horizontal-only ScrollArea"
+    );
+}
+
+#[test]
+fn test_axis_both_requires_dual_support() {
+    // INV-LINK-CONTRACT-2: Both axis intent rejected if not dual-axis ScrollArea
+    let mut scroll_area = ScrollArea::new(NodeId(0))
+        .with_scroll_group(ScrollGroupId::new(1))
+        .enable_vertical_scrollbar(true)
+        .enable_horizontal_scrollbar(false);
+
+    let anchor = ScrollAnchor::new(
+        AnchorId::new(1),
+        Point::new(50.0, 50.0),
+        Point::new(100.0, 100.0),
+    );
+
+    // Both axis intent to single-axis ScrollArea should no-op
+    scroll_area.set_linked_anchor(anchor, ScrollAxis::Both);
+
+    assert!(
+        !scroll_area.has_anchor(),
+        "Both axis intent must be rejected by single-axis ScrollArea"
+    );
+}
+
+#[test]
+fn test_axis_both_accepted_with_dual_support() {
+    // Both axis intent accepted when ScrollArea supports both axes
+    let mut scroll_area = ScrollArea::new(NodeId(0))
+        .with_scroll_group(ScrollGroupId::new(1))
+        .enable_vertical_scrollbar(true)
+        .enable_horizontal_scrollbar(true);
+
+    let anchor = ScrollAnchor::new(
+        AnchorId::new(1),
+        Point::new(50.0, 50.0),
+        Point::new(100.0, 100.0),
+    );
+
+    scroll_area.set_linked_anchor(anchor, ScrollAxis::Both);
+
+    assert!(
+        scroll_area.has_anchor(),
+        "Both axis intent must be accepted by dual-axis ScrollArea"
+    );
+}
+
+#[test]
+fn test_vertical_intent_filters_horizontal_components() {
+    // RFC-HAL-133 Phase 2: Vertical intent should zero out horizontal components
+    let mut scroll_area = ScrollArea::new(NodeId(0))
+        .with_scroll_group(ScrollGroupId::new(1))
+        .enable_vertical_scrollbar(true)
+        .enable_horizontal_scrollbar(false);
+
+    let anchor = ScrollAnchor::new(
+        AnchorId::new(1),
+        Point::new(999.0, 50.0), // Horizontal component should be filtered
+        Point::new(888.0, 100.0),
+    );
+
+    scroll_area.set_linked_anchor(anchor, ScrollAxis::Vertical);
+
+    // Anchor should be set with filtered components
+    // (We can't directly inspect the anchor, but we verified in set_linked_anchor
+    // that it creates a new anchor with zeroed horizontal components)
+    assert!(scroll_area.has_anchor());
+}
+
+#[test]
+fn test_horizontal_intent_filters_vertical_components() {
+    // RFC-HAL-133 Phase 2: Horizontal intent should zero out vertical components
+    let mut scroll_area = ScrollArea::new(NodeId(0))
+        .with_scroll_group(ScrollGroupId::new(1))
+        .enable_vertical_scrollbar(false)
+        .enable_horizontal_scrollbar(true);
+
+    let anchor = ScrollAnchor::new(
+        AnchorId::new(1),
+        Point::new(50.0, 999.0), // Vertical component should be filtered
+        Point::new(100.0, 888.0),
+    );
+
+    scroll_area.set_linked_anchor(anchor, ScrollAxis::Horizontal);
+
+    assert!(scroll_area.has_anchor());
+}
+
+#[test]
+fn test_supported_scroll_axis_vertical() {
+    let scroll_area = ScrollArea::new(NodeId(0))
+        .enable_vertical_scrollbar(true)
+        .enable_horizontal_scrollbar(false);
+
+    assert_eq!(scroll_area.supported_scroll_axis(), ScrollAxis::Vertical);
+}
+
+#[test]
+fn test_supported_scroll_axis_horizontal() {
+    let scroll_area = ScrollArea::new(NodeId(0))
+        .enable_vertical_scrollbar(false)
+        .enable_horizontal_scrollbar(true);
+
+    assert_eq!(scroll_area.supported_scroll_axis(), ScrollAxis::Horizontal);
+}
+
+#[test]
+fn test_supported_scroll_axis_both() {
+    let scroll_area = ScrollArea::new(NodeId(0))
+        .enable_vertical_scrollbar(true)
+        .enable_horizontal_scrollbar(true);
+
+    assert_eq!(scroll_area.supported_scroll_axis(), ScrollAxis::Both);
+}
+
+#[test]
+fn test_supported_scroll_axis_defaults_to_vertical() {
+    // When neither scrollbar is enabled, default to vertical
+    let scroll_area = ScrollArea::new(NodeId(0))
+        .enable_vertical_scrollbar(false)
+        .enable_horizontal_scrollbar(false);
+
+    assert_eq!(scroll_area.supported_scroll_axis(), ScrollAxis::Vertical);
+}

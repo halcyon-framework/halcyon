@@ -276,6 +276,9 @@ fn process_linked_scroll_intents(coordinator: &mut ScrollLinkCoordinator, tree: 
             continue;
         };
 
+        // RFC-HAL-133 Phase 2: Capture axis for filtering
+        let intent_axis = intent.axis;
+
         // Find all ScrollAreas in this group and set their anchor
         for &node_id in &all_nodes {
             if let Some((mut widget, _children, rect)) = tree.take_widget(node_id) {
@@ -285,7 +288,8 @@ fn process_linked_scroll_intents(coordinator: &mut ScrollLinkCoordinator, tree: 
                         // Set the anchor on this ScrollArea
                         // INV-LINK-ANCHOR-2: If anchor target doesn't exist in this
                         // ScrollArea's content, resolution will no-op (handled by resolver)
-                        scroll_area.set_linked_anchor(anchor);
+                        // RFC-HAL-133 Phase 2: Pass axis for filtering and validation
+                        scroll_area.set_linked_anchor(anchor, intent_axis);
                     }
                 }
                 tree.restore_widget(node_id, widget, rect);
