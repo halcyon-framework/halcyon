@@ -281,4 +281,117 @@ Test file: `tests/list_virtualization_phase1.rs`
 
 ---
 
+## 14. Phase 2: Scroll → Visible Range Mapping (Authorization)
+
+**Status: Unauthorized / Design-only**
+
+Phase 2 covers INV-VIRT-HGT-10 through INV-VIRT-HGT-13. These invariants are
+**proposed but inactive**. No implementation work may begin until authorization
+conditions are met.
+
+---
+
+### INV-VIRT-HGT-10: Exclusive Input Sources
+
+**Invariant**: visible_range MUST be computed exclusively from:
+- scroll_offset
+- viewport height
+- cumulative height table
+
+**Responsibility**:
+- **Reads**: `scroll_y` (parameter), `viewport_height` (field), `cumulative_y` (field)
+- **Writes**: `visible_range` (field)
+- **Owns**: The mapping from scroll position to logical item indices
+
+**Entry Points**:
+- `update_visible_range_from_scroll()` — lines 407–471
+- `find_first_item_at_y()` — line 366 (helper)
+- `find_last_item_at_y()` — line 383 (helper)
+
+**Forbidden Behaviors**:
+- Reading `scroll_velocity`, `scroll_delta`, or any momentum state
+- Consulting `realized_range` or realization history
+- Accessing frame counter, timestamp, or animation state
+- Using any input event data
+- Reading item content or widget properties
+
+---
+
+### INV-VIRT-HGT-11: Determinism
+
+**Invariant**: visible_range computation MUST be deterministic for identical inputs.
+
+**Responsibility**:
+- **Guarantees**: Same (scroll_y, viewport_height, cumulative_y) → same visible_range
+- **Owns**: Idempotence of scroll→range mapping
+
+**Entry Points**:
+- `update_visible_range_from_scroll()` — lines 407–471
+
+**Forbidden Behaviors**:
+- Caching intermediate results across frames
+- Using random or time-based values
+- Consulting global mutable state
+- Depending on call count or invocation order
+- Producing different results on repeated calls with identical inputs
+
+---
+
+### INV-VIRT-HGT-12: Monotonicity with Scroll Direction
+
+**Invariant**: visible_range.start MUST be monotonic with scroll direction:
+- scrolling down → start non-decreasing
+- scrolling up → start non-increasing
+
+**Responsibility**:
+- **Guarantees**: No backward jumps in visible_range.start during smooth scroll
+- **Owns**: Continuity of visibility progression
+
+**Entry Points**:
+- `update_visible_range_from_scroll()` — lines 407–471
+- Binary search in `find_first_item_at_y()` — line 366
+
+**Forbidden Behaviors**:
+- Edge jumps: visible_range.start decreasing when scroll_y increases
+- Oscillation: start flickering between values during continuous scroll
+- Discontinuities: large jumps in start for small scroll_y changes
+- Off-by-one visibility: item visible at scroll_y but not at scroll_y + ε
+
+---
+
+### INV-VIRT-HGT-13: Measurement Isolation
+
+**Invariant**: Measuring a previously unknown item MUST NOT retroactively change
+visible_range for the current scroll_offset.
+
+**Responsibility**:
+- **Guarantees**: Height measurement affects future frames only
+- **Owns**: Stability of visible_range within a frame
+
+**Entry Points**:
+- Height update processing in `layout()` — Stage 0
+- `rebuild_cumulative_y()` — lines 349–361
+- `update_visible_range_from_scroll()` — lines 407–471
+
+**Forbidden Behaviors**:
+- Stale cumulative usage: using old cumulative_y after measurement
+- Double realization: re-computing visible_range mid-frame after height update
+- Retroactive correction: adjusting scroll_offset to "compensate" for new height
+- Current-frame drift: visible_range changing within same frame due to measurement
+
+---
+
+### Authorization Gate
+
+Phase 2 is **NOT** authorized until:
+
+1. Phase 1 remains green under full test suite (`cargo test`)
+2. No additional state fields are introduced to List
+3. `update_visible_range_from_scroll()` is audited against INV-VIRT-HGT-10..13
+4. Explicit user authorization to proceed
+
+**Current Status**: Blocked pending audit.
+
+---
+
 End of RFC-HAL-134
