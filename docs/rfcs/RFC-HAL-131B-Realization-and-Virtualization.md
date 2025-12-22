@@ -283,6 +283,17 @@ INV-VIRT-COMPLETE-1
     This invariant is a *closure condition* — no new behavior may violate it
     without a new RFC.
 
+INV-VIRT-CONSUMER-1 (RFC-HAL-134 Phase 3)
+    Downstream consumers MUST treat realized_range as authoritative.
+    Consumers MUST NOT:
+    - Recompute visible_range or realized_range
+    - Clamp, extend, or modify the range
+    - Apply correction or compensation
+    - Reinterpret the range based on external state
+
+    Enforcement: Debug assertion in `post_layout_populate_input_projections()`.
+    File: src/core/app.rs
+
 ────────────────────────────────────────────────────────────────────────────────
 SECTION G: Variable Item Height
 ────────────────────────────────────────────────────────────────────────────────
@@ -679,5 +690,43 @@ RFC-HAL-131B is complete when:
 [ ] Slot position test: slot[i].y == cumulative_height[logical_index], not slot_index * fixed_height
 [ ] No write to ScrollState from any realization code path
 [ ] Text editor mode: LineId as RowId, LineHeightModel as HeightModel passes all invariants
+
+────────────────────────────────────────────────────────────────────────────────
+SECTION T: Consumer Audit Rules (RFC-HAL-134 Phase 4)
+────────────────────────────────────────────────────────────────────────────────
+
+T.1 Audit Trigger
+
+    grep "realized_range()" src/
+
+is a manual audit trigger. Any new hit outside of:
+
+    1. The trait definition (src/core/input_projection.rs)
+    2. The implementation (src/widgets/list.rs)
+    3. Existing documented consumers (src/core/app.rs)
+    4. Test files (tests/*.rs)
+
+requires:
+
+    - Consumer review against INV-VIRT-CONSUMER-1
+    - Addition of debug_assert! in the new consumer
+    - RFC update documenting the new consumption site
+
+T.2 Current Consumer Registry
+
+| File                  | Function                              | Added    |
+|-----------------------|---------------------------------------|----------|
+| src/core/app.rs       | post_layout_populate_input_projections| Phase 3  |
+
+T.3 Forbidden Consumer Patterns
+
+New consumers MUST NOT:
+
+    - Recompute visible_range or realized_range
+    - Clamp, extend, or modify the range
+    - Apply correction or compensation
+    - Reinterpret the range based on input, scroll, or layout state
+
+Violations require a new RFC to justify the deviation.
 
 ────────────────────────────────────────────────────────────────────────────────

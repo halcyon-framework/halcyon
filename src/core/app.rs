@@ -472,6 +472,23 @@ pub fn post_layout_populate_input_projections(tree: &mut WidgetTree) {
 
         // Add entries for all logical items
         let realized_range = provider.realized_range();
+
+        // RFC-HAL-134 Phase 3: Downstream consumers MUST treat realized_range as authoritative.
+        // INV-VIRT-DECOUPLE-1: realized_range is derived ONLY from visible_range + prefetch.
+        // This function MUST NOT recompute, clamp, supplement, or reinterpret the range.
+        debug_assert!(
+            realized_range.start <= realized_range.end,
+            "RFC-HAL-134/131B: realized_range must be well-formed (start <= end). \
+             Callers must not modify or reinterpret visible_range."
+        );
+        debug_assert!(
+            realized_range.end <= item_count,
+            "RFC-HAL-134/131B: realized_range.end ({}) must not exceed item_count ({}). \
+             Callers must not extend beyond authoritative range.",
+            realized_range.end,
+            item_count
+        );
+
         for i in 0..item_count {
             if let (Some(bounds), Some(id)) =
                 (provider.logical_item_bounds(i), provider.logical_item_id(i))

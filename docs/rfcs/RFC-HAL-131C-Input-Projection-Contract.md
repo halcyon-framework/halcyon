@@ -69,6 +69,11 @@ Input targets logical identity, stable across realization churn.
 ### INV-PROJECTION-SNAPSHOT-1: Computed During Layout
 Projection computed during `layout_tree()`, read-only after.
 
+### INV-PROJECTION-CONSUMER-1: Authoritative Range (RFC-HAL-134 Phase 3)
+`post_layout_populate_input_projections()` MUST treat `realized_range` as authoritative.
+The function MUST NOT recompute, clamp, extend, or reinterpret the range.
+Enforcement: Debug assertions in `src/core/app.rs`.
+
 ---
 
 ## SECTION E — Architecture

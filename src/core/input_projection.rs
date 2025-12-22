@@ -205,6 +205,32 @@ pub trait InputProjectionProvider {
     fn realized_widget_for_item(&self, index: usize) -> Option<TreeWidgetId>;
 
     /// Get the range of currently realized items.
+    ///
+    /// # Authority Contract (RFC-HAL-134 Phase 4 Tripwire)
+    ///
+    /// **`realized_range` is AUTHORITATIVE.** It is derived from `visible_range`
+    /// via prefetch expansion and represents the single source of truth for
+    /// which items are currently realized.
+    ///
+    /// ## Rules for New Consumers
+    ///
+    /// **ANY NEW RUNTIME CONSUMER** of this method MUST:
+    /// 1. Add a `debug_assert!` validating the range (well-formed, within bounds)
+    /// 2. Document the consumption in RFC-HAL-131B or RFC-HAL-131C
+    /// 3. Update the consumer audit list in the RFC
+    ///
+    /// ## Forbidden Behaviors
+    ///
+    /// Consumers MUST NOT:
+    /// - Recompute or re-derive the range
+    /// - Clamp, extend, or modify the range
+    /// - Apply "corrections" or "compensations"
+    /// - Reinterpret the range based on external state
+    ///
+    /// ## Audit Trigger
+    ///
+    /// `grep "realized_range()"` is a manual audit trigger.
+    /// Any new hit requires consumer review, assertion, and RFC update.
     fn realized_range(&self) -> std::ops::Range<usize>;
 
     /// Get the content width for items.
