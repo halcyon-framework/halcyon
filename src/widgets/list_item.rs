@@ -171,37 +171,34 @@ impl ListItem {
     // =========================================================================
     // Test-only accessors for transient state verification
     // RFC-HAL-134 Phase 8: Used to verify on_rebind() clears transient state.
+    // These are pub(crate) so internal tests (src/tests/) can access them.
     // =========================================================================
 
     /// Get the previous_height transient field (test-only).
     ///
     /// RFC-HAL-134 Phase 8: Used to verify on_rebind() clears height tracking.
-    #[doc(hidden)]
-    pub fn test_previous_height(&self) -> f32 {
+    pub(crate) fn test_previous_height(&self) -> f32 {
         self.previous_height
     }
 
     /// Get the bounds transient field (test-only).
     ///
     /// RFC-HAL-134 Phase 8: Used to verify on_rebind() clears layout cache.
-    #[doc(hidden)]
-    pub fn test_bounds(&self) -> Size {
+    pub(crate) fn test_bounds(&self) -> Size {
         self.bounds
     }
 
     /// Set the previous_height transient field (test-only).
     ///
     /// RFC-HAL-134 Phase 8: Used to simulate measurement history for testing.
-    #[doc(hidden)]
-    pub fn test_set_previous_height(&mut self, height: f32) {
+    pub(crate) fn test_set_previous_height(&mut self, height: f32) {
         self.previous_height = height;
     }
 
     /// Set the bounds transient field (test-only).
     ///
     /// RFC-HAL-134 Phase 8: Used to simulate layout cache for testing.
-    #[doc(hidden)]
-    pub fn test_set_bounds(&mut self, bounds: Size) {
+    pub(crate) fn test_set_bounds(&mut self, bounds: Size) {
         self.bounds = bounds;
     }
 }

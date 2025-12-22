@@ -1,17 +1,33 @@
-//! Internal engine-path tests.
+//! Engine-internal tests (NOT integration tests).
 //!
-//! This module exists intentionally and is NOT an alternative to `tests/`.
+//! This module is **exceptional, deliberate, and limited**.
 //!
-//! - `tests/` contains integration tests and can only access public API.
-//! - `src/tests/` contains internal invariants that must exercise
-//!   private engine paths without widening visibility.
+//! ## Test Placement Rules
 //!
-//! Use this module ONLY when:
+//! - `tests/` (project root) = **integration tests**
+//!   - Black-box testing through public API only
+//!   - Compiles as a separate crate
+//!   - Cannot access `pub(crate)` or private internals
+//!
+//! - `src/tests/` = **engine-internal tests**
+//!   - White-box testing of internal mechanisms
+//!   - Allowed to access `pub(crate)` and internal helpers
+//!   - Used ONLY when integration tests are structurally impossible
+//!
+//! ## When to Use This Module
+//!
 //! - The invariant depends on private functions or internal sequencing
 //! - Exposing the function publicly would be architectural leakage
+//! - Testing requires `pub(crate)` accessors that should not be public API
 //!
-//! RFC-HAL-133 Phase 2 engine-path guarantees are validated here.
+//! ## Current Tests
+//!
+//! - `linked_scroll_engine`: RFC-HAL-133 Phase 2 engine-path verification
+//!   (tests private `process_linked_scroll_intents()`)
+//! - `list_item_rebind`: RFC-HAL-134 Phase 8 transient state clearing
+//!   (tests `pub(crate)` accessors for on_rebind() verification)
 
 #![cfg(test)]
 
 mod linked_scroll_engine;
+mod list_item_rebind;
