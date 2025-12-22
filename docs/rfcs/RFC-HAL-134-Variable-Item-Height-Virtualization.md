@@ -1,6 +1,6 @@
 # RFC-HAL-134: Variable Item Height Virtualization Invariants
 
-Status: Design / Binding
+Status: Phase 1 Implemented / Binding
 Layer: Virtualization Core
 Applies to: List, VirtualList, any widget using heterogeneous item heights
 Depends on: RFC-HAL-131B
@@ -198,6 +198,86 @@ Any change violating this invariant requires an explicit RFC amendment.
 * RFC-HAL-131B defines base virtualization and realization purity
 * RFC-HAL-134 extends it to heterogeneous geometry
 * Future RFCs may layer optimizations but MUST preserve these invariants
+
+---
+
+## 13. Implementation Status
+
+### Phase 1: Measurement Substrate — IMPLEMENTED
+
+All Phase 1 invariants (INV-VIRT-HGT-1 through INV-VIRT-HGT-9) are implemented in
+`src/widgets/list.rs`. Code anchors below are authoritative.
+
+#### State Fields (src/widgets/list.rs)
+
+| Field                    | Line | Purpose                                      |
+|--------------------------|------|----------------------------------------------|
+| `fallback_height`        | 131  | Deterministic fallback for unknown heights   |
+| `fallback_height_locked` | 132  | Prevents mutation after first layout         |
+| `measured_heights`       | 133  | Per-item measured height cache (by index)    |
+| `cumulative_y`           | 134  | Prefix sum of effective heights              |
+| `pending_height_updates` | 135  | Deferred height updates from ListItem        |
+| `current_phase`          | 146  | Layout/Scroll phase separation               |
+
+#### INV-VIRT-HGT-1: Height Transition Lock
+
+* **Sentinel**: `measured_heights[i] == 0.0` means unknown; `> 0.0` means measured
+* **Reversion guard**: lines 984–993 — blocks overwriting measured height with ≤0
+* **Function**: height update processing in `layout()`, Stage 0
+
+#### INV-VIRT-HGT-2: Indexed by Logical Index
+
+* **Field**: `measured_heights: Vec<f32>` (line 133)
+* **Index usage**: `effective_height(index)` (lines 300–306)
+* **Query**: `is_item_measured(index)` (lines 289–294)
+
+#### INV-VIRT-HGT-3: Measurement Only During Layout
+
+* **Phase enum**: `ListPhase` (lines 45–57)
+* **Phase guard**: `current_phase == ListPhase::LayoutApply` assertion (lines 951–957)
+* **Transitions**: `begin_layout()` (lines 640–647), `end_layout()` (lines 653–660)
+* **Engine hook**: `pre_layout()` (lines 905–911)
+
+#### INV-VIRT-HGT-4: Deterministic Fallback Height
+
+* **Field**: `fallback_height: f32` (line 131)
+* **Usage**: `effective_height()` returns `fallback_height` when `measured_heights[i] == 0.0`
+
+#### INV-VIRT-HGT-5: Consistent Fallback Usage
+
+* **`effective_height()`**: lines 300–306 — used by all scroll/cumulative computations
+* **`item_display_height()`**: lines 327–334 — same fallback logic
+* **`rebuild_cumulative_y()`**: line 356 — calls `effective_height(i)`
+
+#### INV-VIRT-HGT-6: Fallback Immutable After First Layout
+
+* **Lock field**: `fallback_height_locked: bool` (line 132)
+* **Lock set**: lines 963–964 in `layout()` Stage 0
+* **Guard**: `set_fallback_height()` debug_assert (lines 268–272)
+
+#### INV-VIRT-HGT-7: Cumulative Table is Prefix Sum
+
+* **Field**: `cumulative_y: Vec<f32>` (line 134)
+* **Builder**: `rebuild_cumulative_y()` (lines 349–361)
+* **Formula**: `cumulative_y[i] = sum(effective_height(0..i))`
+
+#### INV-VIRT-HGT-8: Monotonically Increasing
+
+* **Debug assertion**: lines 1002–1014 in `layout()` after height updates
+
+#### INV-VIRT-HGT-9: Updates Only on Measurement or Count Change
+
+Valid call sites for `rebuild_cumulative_y()`:
+
+1. `set_item_count()` — line 207 (item count changes)
+2. `set_fallback_height()` — line 277 (initial setup before lock)
+3. Height update processing — line 999 (new measurement arrives)
+
+No other call sites exist.
+
+#### Verification
+
+Test file: `tests/list_virtualization_phase1.rs`
 
 ---
 
