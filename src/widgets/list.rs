@@ -483,6 +483,25 @@ impl List {
     /// It does NOT read: realization state, slot pool, children count.
     ///
     /// RFC-HAL-134 INV-PHASE-SCROLL-COMPUTE: MUST be called in ScrollCompute phase.
+    ///
+    /// # Scroll Input Authority (RFC-HAL-134 Phase 5 Tripwire)
+    ///
+    /// **`scroll_y` is RAW INPUT.** It enters List here without pre-processing.
+    ///
+    /// ## Forbidden Pre-Adjustments
+    ///
+    /// Callers MUST NOT apply to `scroll_y` before passing it here:
+    /// - Smoothing (momentum, easing, interpolation)
+    /// - Compensation (height correction, anchor adjustment)
+    /// - Prediction (velocity-based look-ahead)
+    /// - Correction (snap, clamp, or "fix-up" logic)
+    ///
+    /// ## Authority Chain
+    ///
+    /// This function is the sole authority for `scroll_offset → visible_range`.
+    /// See RFC-HAL-134 Section 15 (Authority Chain Freeze).
+    ///
+    /// Any pre-processing of scroll input requires an RFC amendment.
     pub fn update_visible_range_from_scroll(&mut self, scroll_y: f32) -> bool {
         // Phase guard
         debug_assert!(

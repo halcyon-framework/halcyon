@@ -729,4 +729,25 @@ New consumers MUST NOT:
 
 Violations require a new RFC to justify the deviation.
 
+T.4 No Shadow Logic Rule (RFC-HAL-134 Phase 5)
+
+INV-NO-SHADOW-LOGIC-1
+    Consumers MUST NOT introduce parallel logic that derives the same concept.
+
+    One concept → one authority → one implementation.
+
+Forbidden patterns:
+    - Recomputing visible_range from scroll_offset (authority: List)
+    - Re-deriving realized_range from scroll state (authority: visible_range + prefetch)
+    - Computing bounds or eligibility from raw scroll data
+    - Caching "corrected" or "adjusted" versions of authoritative ranges
+    - Maintaining shadow state that duplicates the authority chain
+
+If a consumer appears to need any of these, the correct action is to:
+    1. Propose an RFC amendment
+    2. Move the logic into the authoritative source
+    3. Expose additional query methods from the authority
+
+Shadow derivation is architecturally illegitimate, not merely discouraged.
+
 ────────────────────────────────────────────────────────────────────────────────

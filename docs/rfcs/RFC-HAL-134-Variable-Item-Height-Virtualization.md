@@ -418,4 +418,48 @@ Authorization gate conditions satisfied:
 
 ---
 
+## 15. Authority Chain Freeze (Phase 5)
+
+**Status: CLOSED**
+
+The authority chain for scroll-driven virtualization is hereby frozen:
+
+```
+scroll_offset → visible_range → realized_range → projections
+```
+
+### 15.1 Closure Declaration
+
+This chain is **closed**. Each link has exactly one authoritative source:
+
+| Concept         | Authority                                  | RFC            |
+|-----------------|---------------------------------------------|----------------|
+| scroll_offset   | ScrollState (RFC-HAL-131A)                 | RFC-HAL-131A   |
+| visible_range   | List.update_visible_range_from_scroll()    | RFC-HAL-134    |
+| realized_range  | visible_range + prefetch policy            | RFC-HAL-131B   |
+| projections     | post_layout_populate_input_projections()   | RFC-HAL-131C   |
+
+### 15.2 Reinterpretation Prohibition
+
+No intermediate layer may reinterpret upstream data:
+
+- `visible_range` MUST NOT reinterpret, smooth, predict, or correct `scroll_offset`
+- `realized_range` MUST NOT reinterpret, extend, or re-derive `visible_range`
+- `projections` MUST NOT recompute `realized_range` or apply post-hoc corrections
+
+Any deviation from this chain requires a **new RFC**, not an extension.
+
+### 15.3 Deviation Gate
+
+Future changes that would:
+
+- Add a new link to the chain
+- Inject intermediate processing
+- Reinterpret data between links
+- Add parallel derivation paths
+
+are **forbidden** without explicit RFC justification and approval.
+
+---
+
 End of RFC-HAL-134
