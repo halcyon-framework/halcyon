@@ -336,11 +336,11 @@ impl ScrollArea {
     /// - Both: requires dual-axis support
     pub fn set_linked_anchor(&mut self, anchor: ScrollAnchor, intent_axis: ScrollAxis) {
         // INV-LINK-CONTRACT-1: Reject if no scroll group
-        debug_assert!(
-            self.scroll_group.is_some(),
-            "RFC-HAL-133 Phase 2: set_linked_anchor called on ScrollArea without scroll_group"
-        );
         if self.scroll_group.is_none() {
+            debug_assert!(
+                false,
+                "RFC-HAL-133 Phase 2: set_linked_anchor called on ScrollArea without scroll_group"
+            );
             return;
         }
 
@@ -356,12 +356,12 @@ impl ScrollArea {
             ScrollAxis::Both => matches!(supported_axis, ScrollAxis::Both),
         };
 
-        debug_assert!(
-            axis_compatible,
-            "RFC-HAL-133 Phase 2: set_linked_anchor axis mismatch: intent={:?}, supported={:?}",
-            intent_axis, supported_axis
-        );
         if !axis_compatible {
+            debug_assert!(
+                false,
+                "RFC-HAL-133 Phase 2: set_linked_anchor axis mismatch: intent={:?}, supported={:?}",
+                intent_axis, supported_axis
+            );
             return;
         }
 

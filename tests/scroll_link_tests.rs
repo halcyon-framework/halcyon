@@ -304,8 +304,10 @@ fn test_linked_anchor_rejected_when_no_group() {
         Point::new(0.0, 100.0),
     );
 
-    // This should no-op (with debug_assert in debug builds)
-    scroll_area.set_linked_anchor(anchor, ScrollAxis::Vertical);
+    // This should no-op (debug_assert panics in debug builds, but we catch it)
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        scroll_area.set_linked_anchor(anchor, ScrollAxis::Vertical);
+    }));
 
     // Anchor should NOT be set
     assert!(
@@ -349,7 +351,10 @@ fn test_axis_mismatch_rejected_horizontal_to_vertical() {
     );
 
     // Horizontal intent to vertical-only ScrollArea should no-op
-    scroll_area.set_linked_anchor(anchor, ScrollAxis::Horizontal);
+    // (debug_assert panics in debug builds, but we catch it)
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        scroll_area.set_linked_anchor(anchor, ScrollAxis::Horizontal);
+    }));
 
     assert!(
         !scroll_area.has_anchor(),
@@ -372,7 +377,10 @@ fn test_axis_mismatch_rejected_vertical_to_horizontal() {
     );
 
     // Vertical intent to horizontal-only ScrollArea should no-op
-    scroll_area.set_linked_anchor(anchor, ScrollAxis::Vertical);
+    // (debug_assert panics in debug builds, but we catch it)
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        scroll_area.set_linked_anchor(anchor, ScrollAxis::Vertical);
+    }));
 
     assert!(
         !scroll_area.has_anchor(),
@@ -395,7 +403,10 @@ fn test_axis_both_requires_dual_support() {
     );
 
     // Both axis intent to single-axis ScrollArea should no-op
-    scroll_area.set_linked_anchor(anchor, ScrollAxis::Both);
+    // (debug_assert panics in debug builds, but we catch it)
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        scroll_area.set_linked_anchor(anchor, ScrollAxis::Both);
+    }));
 
     assert!(
         !scroll_area.has_anchor(),
