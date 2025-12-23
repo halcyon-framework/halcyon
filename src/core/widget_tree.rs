@@ -121,6 +121,12 @@ pub struct WidgetNode {
     /// ancestor-intersection logic to compute the true visible region.
     /// Used by hit-testing (Stage 3) and scene clipping (Stage 4).
     pub viewport: RectF,
+    /// DEBUG: Layout epoch for paint-without-layout detection.
+    /// Stamped when layout() runs. Checked in paint_node() to ensure
+    /// no node is painted without having been laid out in current frame.
+    /// INV-PAINT-REQUIRES-LAYOUT-EPOCH: paint_node asserts layout_epoch == current.
+    #[cfg(debug_assertions)]
+    pub layout_epoch: u64,
 }
 
 impl WidgetNode {
@@ -156,6 +162,9 @@ impl WidgetNode {
             // RFC-HAL-088 Stage 1: Initialize overflow and viewport
             overflow: OverflowMode::Visible, // Default: children can paint outside
             viewport: RectF::zero(),         // Updated during compute_absolute_paint_rects
+            // DEBUG: Initialize layout_epoch to 0 (never laid out)
+            #[cfg(debug_assertions)]
+            layout_epoch: 0,
         }
     }
 }

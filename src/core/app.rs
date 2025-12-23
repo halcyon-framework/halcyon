@@ -33,6 +33,35 @@ thread_local! {
     static ANCHOR_RESOLUTION_ACTIVE: Cell<bool> = const { Cell::new(false) };
 }
 
+// ============================================================================
+// DEBUG: Layout Epoch Tracking for Paint-Without-Layout Detection
+// ============================================================================
+//
+// INV-PAINT-REQUIRES-LAYOUT-EPOCH: A node may not be painted unless laid out
+// in the current layout epoch.
+//
+// Incremented at start of layout_tree(). Stamped on nodes in layout_node().
+// Asserted in paint_node() to catch paint-without-layout violations.
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static LAYOUT_EPOCH: Cell<u64> = const { Cell::new(0) };
+}
+
+/// DEBUG: Get current layout epoch for stamping/checking.
+#[cfg(debug_assertions)]
+#[inline]
+pub fn current_layout_epoch() -> u64 {
+    LAYOUT_EPOCH.with(|e| e.get())
+}
+
+/// DEBUG: Increment layout epoch at start of layout pass.
+#[cfg(debug_assertions)]
+#[inline]
+fn increment_layout_epoch() {
+    LAYOUT_EPOCH.with(|e| e.set(e.get().wrapping_add(1)));
+}
+
 /// RFC-HAL-131A Stage 16: Check if anchor resolution is currently active.
 ///
 /// Used by realization code (e.g., List::layout()) to assert that realization
@@ -771,6 +800,10 @@ pub fn layout_tree(
     theme: &Theme,
     text_engine: &mut dyn TextEngine,
 ) -> Size {
+    // DEBUG: Increment layout epoch for paint-without-layout detection
+    #[cfg(debug_assertions)]
+    increment_layout_epoch();
+
     let size = layout_node(tree, root, constraints, theme, text_engine);
 
     // RFC-HAL-024 Stage 2: absolute_xy (layout-only, no scroll)
@@ -844,6 +877,11 @@ fn layout_node(
         node.last_constraints = Some(constraints);
         node.dirty_layout = false;
         node.layout_scroll_offset = result.scroll_offset;
+        // DEBUG: Stamp layout epoch to prove this node was laid out this frame
+        #[cfg(debug_assertions)]
+        {
+            node.layout_epoch = current_layout_epoch();
+        }
     }
 
     // RFC-HAL-026: Size change propagation - mark parent dirty if size changed
@@ -980,6 +1018,21 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
         Some(n) => n,
         None => return,
     };
+
+    // DEBUG: INV-PAINT-REQUIRES-LAYOUT-EPOCH assertion
+    // A node may not be painted unless laid out in the current layout epoch.
+    #[cfg(debug_assertions)]
+    {
+        let epoch = current_layout_epoch();
+        debug_assert!(
+            node.layout_epoch == epoch,
+            "INV-PAINT-REQUIRES-LAYOUT-EPOCH VIOLATION: node {:?} painted with layout_epoch {} \
+             but current epoch is {}. Node was never laid out this frame!",
+            node_id,
+            node.layout_epoch,
+            epoch
+        );
+    }
 
     // RFC-HAL-035: Check dirty flags for skip optimization
     let dirty_flags = node.dirty_flags;

@@ -1362,6 +1362,16 @@ impl Widget for List {
                     }
                 }
 
+                // ===== DEMO-ONLY: Set base_index on VirtualizedSlot widgets =====
+                // INV-VIRT-INDEX-SOURCE-1: base_index set during layout, NOT from geometry.
+                // This ensures paint() has correct data for the current frame.
+                if let Some(slot) = child_widget
+                    .as_any_mut()
+                    .downcast_mut::<demo::VirtualizedSlot>()
+                {
+                    slot.set_base_index(self.visible_range.start);
+                }
+
                 let child_constraints = Constraints {
                     min_width: constraints.min_width,
                     max_width: constraints.max_width,
@@ -1414,6 +1424,20 @@ impl Widget for List {
 
                 let child_rect = RectF::new(0.0, child_y, result.size.width, result.size.height);
                 cx.tree.restore_widget(child, child_widget, child_rect);
+
+                // RFC-HAL-026: Update cached values and clear dirty flag
+                // INV-PAINT-REQUIRES-LAYOUT-EPOCH: Stamp layout epoch so paint_node assertion passes.
+                // This is required because List uses direct widget.layout() instead of cx.layout_child(),
+                // which would normally handle cache updates.
+                if let Some(node) = cx.tree.node_mut(child) {
+                    node.cached_size = result.size;
+                    node.last_constraints = Some(child_constraints);
+                    node.dirty_layout = false;
+                    #[cfg(debug_assertions)]
+                    {
+                        node.layout_epoch = crate::core::app::current_layout_epoch();
+                    }
+                }
 
                 if self.item_height > 0.0 {
                     y += self.item_height;
@@ -1725,5 +1749,112 @@ impl InputProjectionProvider for List {
 
     fn content_width(&self) -> f32 {
         self.bounds.width
+    }
+}
+
+// =============================================================================
+// DEMO-ONLY WIDGET FOR VIRTUALIZATION TESTING
+// =============================================================================
+// This module provides VirtualizedSlot, a debug widget for examples/virtualized_list_minimal.rs.
+// It allows List to set base_index during layout for proper slot→item mapping.
+//
+// INV-VIRT-INDEX-SOURCE-1: Logical index derived from virtualization state, NOT geometry.
+// Formula: logical_index = base_index + slot_index
+// Where base_index = List.visible_range().start (set during List::layout)
+//
+// This widget is ONLY for demos/tests. Production code should use ListItem.
+// =============================================================================
+
+pub mod demo {
+    use std::cell::Cell;
+
+    use crate::core::layout::{Constraints, LayoutResult};
+    use crate::core::math::{RectF, Size};
+    use crate::core::scene::Color;
+    use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+    use crate::core::widget_tree::NodeId;
+    use crate::utils::id::WidgetInternalId;
+
+    /// Demo widget that displays slot_index and logical_index.
+    /// base_index is set by List during layout, NOT derived from geometry.
+    pub struct VirtualizedSlot {
+        id: WidgetInternalId,
+        slot_index: usize,
+        item_height: f32,
+        /// Set by List during layout. Cell allows interior mutability from &self.
+        base_index: Cell<usize>,
+    }
+
+    impl VirtualizedSlot {
+        pub fn new(slot_index: usize, item_height: f32) -> Self {
+            Self {
+                id: WidgetInternalId::new(),
+                slot_index,
+                item_height,
+                base_index: Cell::new(0),
+            }
+        }
+
+        /// Called by List::layout() to set the base_index for this frame.
+        /// INV-VIRT-INDEX-SOURCE-1: base_index from virtualization state, not geometry.
+        pub fn set_base_index(&self, base: usize) {
+            self.base_index.set(base);
+        }
+
+        /// Returns slot_index for List to identify this slot.
+        pub fn slot_index(&self) -> usize {
+            self.slot_index
+        }
+    }
+
+    impl WidgetDowncast for VirtualizedSlot {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    impl Widget for VirtualizedSlot {
+        fn layout(
+            &mut self,
+            _cx: &mut LayoutContext,
+            constraints: Constraints,
+            _children: &[NodeId],
+        ) -> LayoutResult {
+            let width = constraints.max_width.min(400.0);
+            LayoutResult::fit(Size::new(width, self.item_height))
+        }
+
+        fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+            // INV-VIRT-INDEX-SOURCE-1: Logical index from virtualization state, NOT geometry.
+            let base_index = self.base_index.get();
+            let logical_index = base_index + self.slot_index;
+
+            // Alternating background based on logical index
+            let bg_color = if logical_index % 2 == 0 {
+                Color::new(0.12, 0.12, 0.16, 1.0)
+            } else {
+                Color::new(0.16, 0.16, 0.20, 1.0)
+            };
+            cx.scene.push_rect(rect, bg_color, 0);
+
+            // Draw text showing both indices
+            let text = format!("Slot {:2} → Item {:6}", self.slot_index, logical_index);
+            let run = cx.text_engine.shape(&text, 14.0);
+            let text_x = rect.x + 16.0;
+            let text_y = rect.y + (rect.height - run.height) / 2.0 + run.ascent;
+            cx.text_engine
+                .draw(&run, text_x, text_y, cx.theme.colors.text, cx.scene);
+        }
+
+        fn id(&self) -> WidgetInternalId {
+            self.id
+        }
+
+        fn hit_testable(&self) -> bool {
+            true
+        }
     }
 }

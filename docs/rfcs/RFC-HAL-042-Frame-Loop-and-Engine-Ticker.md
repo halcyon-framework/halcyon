@@ -645,6 +645,57 @@ marked layout-dirty so layout_tree() will process it.
 See: RFC-HAL-131A Section L.4 (canonical definition)
 See: RFC-HAL-134 Section 21.4 (virtualization-specific ordering)
 
+### 11.4 Paint-Layout Epoch Invariants (Added 2025-12-23)
+
+**INV-PAINT-REQUIRES-LAYOUT-EPOCH**
+
+A node may not be painted unless it was laid out in the current layout epoch.
+
+- Enforcement: `paint_node()` asserts `node.layout_epoch == current_layout_epoch()` (debug builds)
+- Location: `src/core/app.rs` paint_node function
+- Violation symptom: Widget painted with stale geometry from previous frame
+
+**INV-FIRST-LAYOUT-MANDATORY**
+
+Layout may not be skipped for nodes that have never been laid out.
+
+- New nodes are initialized with `dirty_layout = true` (WidgetNode::new)
+- The skip optimization only activates if `dirty_layout == false`
+- This ensures first-frame layout is always performed
+
+**INV-LAYOUT-SKIP-GUARDED**
+
+Layout skip optimization is only legal if:
+1. Node has valid geometry (`cached_size`, `last_constraints` are set)
+2. Node was laid out at least once (`dirty_layout` was cleared at least once)
+3. Constraints have not changed
+
+Violation: Skipping layout when these conditions are not met causes stale geometry during paint.
+
+### 11.5 Paint Data Derivation Invariants (Added 2025-12-23)
+
+**INV-PAINT-NO-DATA-DERIVATION**
+
+Paint phase MUST NOT derive data indices from layout geometry.
+
+- Widget geometry (`rect.x`, `rect.y`, `size`) is viewport-relative
+- Data identity (logical index, item ID) MUST come from external state
+- Virtualization state (visible_range.start) is authoritative for base_index
+
+Forbidden pattern:
+```rust
+// WRONG: deriving logical_index from geometry
+let logical_index = (rect.y / ITEM_HEIGHT).round() as usize;
+```
+
+Required pattern:
+```rust
+// CORRECT: deriving logical_index from virtualization state
+let logical_index = base_index + slot_index;
+```
+
+See: RFC-HAL-134 Section 21.6
+
 ---
 
 This RFC becomes the **ground truth** for how a Halcyon frame is produced. Every platform adapter, example, and future scheduling feature must follow this order and timing model.

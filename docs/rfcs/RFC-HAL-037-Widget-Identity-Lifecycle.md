@@ -455,6 +455,46 @@ This ensures:
 
 See: RFC-HAL-134 Section 21.2, RFC-HAL-131A Section L.2
 
+### 11.4 Layout Epoch Lifecycle (Added 2025-12-23)
+
+**INV-LIFECYCLE-EPOCH-1 — Layout Epoch Stamp**
+
+Every node that is laid out in a frame MUST have its `layout_epoch` stamped
+with the current epoch value.
+
+Implementation:
+- `layout_epoch: u64` field on `WidgetNode`
+- Stamped in `layout_node()` (app.rs), `layout_child()`, `layout_child_full()`,
+  `relayout_child_with_size()`, `relayout_child_with_constraints()` (widget.rs)
+- Also in `List::layout()` for direct child layout (list.rs)
+
+**INV-LIFECYCLE-EPOCH-2 — Paint Requires Current Epoch**
+
+A node may not be painted unless `node.layout_epoch == current_layout_epoch()`.
+
+- Enforced by assertion in `paint_node()` (debug builds)
+- Violation indicates paint-without-layout bug
+
+**INV-LIFECYCLE-EPOCH-3 — Direct Layout Path**
+
+Widgets that perform direct `child_widget.layout()` calls (instead of using
+`cx.layout_child()`) MUST manually update the child's cache state:
+
+```rust
+if let Some(node) = cx.tree.node_mut(child_id) {
+    node.cached_size = result.size;
+    node.last_constraints = Some(constraints);
+    node.dirty_layout = false;
+    #[cfg(debug_assertions)]
+    node.layout_epoch = current_layout_epoch();
+}
+```
+
+This applies to:
+- `List::layout()` — uses direct layout for custom child positioning
+
+See: RFC-HAL-042 Section 11.4, RFC-HAL-134 Section 21.5
+
 ---
 
 ## 12. Summary

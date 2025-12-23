@@ -99,6 +99,11 @@ impl<'a> LayoutContext<'a> {
             node.cached_size = size;
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
+            // DEBUG: Stamp layout epoch (must match layout_node in app.rs)
+            #[cfg(debug_assertions)]
+            {
+                node.layout_epoch = crate::core::app::current_layout_epoch();
+            }
         }
 
         size
@@ -137,6 +142,11 @@ impl<'a> LayoutContext<'a> {
             node.cached_size = result.size;
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
+            // DEBUG: Stamp layout epoch (must match layout_node in app.rs)
+            #[cfg(debug_assertions)]
+            {
+                node.layout_epoch = crate::core::app::current_layout_epoch();
+            }
         }
 
         result
@@ -185,6 +195,11 @@ impl<'a> LayoutContext<'a> {
             node.cached_size = size;
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
+            // DEBUG: Stamp layout epoch (must match layout_node in app.rs)
+            #[cfg(debug_assertions)]
+            {
+                node.layout_epoch = crate::core::app::current_layout_epoch();
+            }
         }
     }
 
@@ -226,6 +241,11 @@ impl<'a> LayoutContext<'a> {
             node.cached_size = size;
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
+            // DEBUG: Stamp layout epoch (must match layout_node in app.rs)
+            #[cfg(debug_assertions)]
+            {
+                node.layout_epoch = crate::core::app::current_layout_epoch();
+            }
         }
     }
 

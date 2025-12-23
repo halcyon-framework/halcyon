@@ -1071,6 +1071,78 @@ The full frame pipeline ordering is documented in RFC-HAL-131A Section L.4:
 
 Reordering is forbidden. Each step depends on outputs from previous steps.
 
+### 21.5 Guaranteed Layout for Virtualized Children (Added 2025-12-23)
+
+**INV-VIRT-LAYOUT-EPOCH-1 — Direct Layout Path Cache Update**
+
+List uses direct `child_widget.layout()` calls instead of `cx.layout_child()` to
+enable custom child positioning. When using direct layout, List MUST manually
+update the child's cache state:
+
+```rust
+if let Some(node) = cx.tree.node_mut(child_id) {
+    node.cached_size = result.size;
+    node.last_constraints = Some(constraints);
+    node.dirty_layout = false;
+    #[cfg(debug_assertions)]
+    node.layout_epoch = current_layout_epoch();
+}
+```
+
+This ensures:
+1. Layout skip optimization works correctly on subsequent frames
+2. Paint-time epoch assertion passes (INV-PAINT-REQUIRES-LAYOUT-EPOCH)
+3. Child geometry is properly tracked
+
+**INV-VIRT-LAYOUT-EPOCH-2 — Paint Requires Current Epoch**
+
+Virtualized children may NOT be painted unless laid out in the current frame.
+
+- Violation: paint_node assertion fires for stale layout_epoch
+- Symptom: "Item 0 pile-up" — all slots compute same logical_index from stale Y position
+- Root cause: List not stamping child layout_epoch
+
+**INV-VIRT-LAYOUT-EPOCH-3 — Custom Positioning Requires Cache Update**
+
+Any widget that:
+1. Uses direct `child_widget.layout()` instead of `cx.layout_child()`
+2. Sets custom child positions via `restore_widget(child, widget, custom_rect)`
+
+MUST also update the child's cache state including `layout_epoch`.
+
+See: RFC-HAL-042 Section 11.4, RFC-HAL-037 Section 11.4
+
+### 21.6 Logical Index Source Invariants (Added 2025-12-23)
+
+**INV-VIRT-INDEX-SOURCE-1 — Logical Index Is Data-Derived**
+
+A virtualized child's logical index MUST be derived from virtualization state,
+not geometry.
+
+Required formula:
+```
+logical_index = base_index + slot_index
+```
+Where:
+- `base_index` = `List.visible_range().start`
+- `slot_index` = physical slot number (0..slot_count)
+
+**FORBIDDEN**: Deriving logical_index from `rect.y`, `rect`, or any geometry.
+Geometry is viewport-relative and does NOT represent data identity.
+
+**INV-VIRT-INDEX-SOURCE-2 — Geometry Is View-Relative**
+
+Widget geometry (rect.x, rect.y, size) is viewport-relative.
+It MUST NOT be used to infer data identity or logical indices.
+
+Reasons:
+- Scroll offsets rebase geometry
+- Clipping truncates visible regions
+- Multiple logical items can have `rect.y ≈ 0` at different times
+- Geometry ≠ data identity (fundamental virtualization principle)
+
+See: RFC-HAL-042 Section 11.5
+
 ---
 
 ## 22. Virtualization Closure
