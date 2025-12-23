@@ -413,6 +413,74 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
     ANCHOR_RESOLUTION_ACTIVE.with(|f| f.set(false));
 }
 
+/// RFC-HAL-134: Synchronize ScrollArea scroll offsets to descendant List widgets.
+///
+/// This is the engine-owned pass that propagates resolved scroll offsets from
+/// ScrollArea widgets to any List widgets in their subtrees. Lists use this
+/// to update their visible_range for virtualization.
+///
+/// Frame ordering: layout_tree() → post_layout_resolve_scroll_anchors() →
+///                 post_layout_sync_scroll_to_lists() → paint_tree()
+///
+/// INV-SCROLL-SYNC-1: Engine owns all ScrollArea ↔ List coordination.
+/// INV-SCROLL-SYNC-2: Lists see scroll updates every frame where offset changes.
+/// INV-SCROLL-SYNC-3: Called after anchor resolution (scroll offset is final).
+/// INV-SCROLL-SYNC-4: Lists must be in ScrollCompute phase (guaranteed by layout completion).
+pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
+    use crate::widgets::list::List;
+
+    // Phase 1: Collect (scroll_node_id, scroll_y, content_node_id) tuples
+    // Read-only pass to gather scroll offsets and content roots
+    let mut work: Vec<(NodeId, f32, NodeId)> = Vec::new();
+
+    for &node_id in tree.scroll_anchor_nodes() {
+        if let Some(node) = tree.node(node_id) {
+            if let Some(scroll) = node.widget.as_any().downcast_ref::<ScrollArea>() {
+                let scroll_y = scroll.target_scroll_y();
+                work.push((node_id, scroll_y, scroll.content));
+            }
+        }
+    }
+
+    // Phase 2: For each ScrollArea, traverse descendants and sync Lists
+    // We need to find all List widgets under each ScrollArea's content subtree
+    // INV-SCROLL-SYNC-5: Do NOT descend into nested ScrollAreas (they own their own Lists)
+    for (_scroll_id, scroll_y, content_id) in work {
+        // Collect all descendant node IDs under content_id (including content_id itself)
+        let mut to_visit = vec![content_id];
+        let mut list_nodes = Vec::new();
+
+        while let Some(current_id) = to_visit.pop() {
+            if let Some(node) = tree.node(current_id) {
+                // Check if this node is a List
+                if node.widget.as_any().downcast_ref::<List>().is_some() {
+                    list_nodes.push(current_id);
+                }
+
+                // INV-SCROLL-SYNC-5: If this is a ScrollArea, do not descend into it.
+                // Each ScrollArea owns its own List sync; nested ScrollAreas process independently.
+                if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
+                    continue; // Don't add children of any ScrollArea
+                }
+            }
+            // Add children to visit queue (use tree.children() for linked-list traversal)
+            for child_id in tree.children(current_id) {
+                to_visit.push(child_id);
+            }
+        }
+
+        // Phase 3: Update each List's visible range from scroll offset
+        for list_id in list_nodes {
+            if let Some(node) = tree.node_mut(list_id) {
+                if let Some(list) = node.widget.as_any_mut().downcast_mut::<List>() {
+                    // INV-SCROLL-SYNC-4: List should be in ScrollCompute phase after layout
+                    list.update_visible_range_from_scroll(scroll_y);
+                }
+            }
+        }
+    }
+}
+
 /// RFC-HAL-131C: Populates input projection snapshots for virtualizing containers.
 ///
 /// INV-PROJECTION-SNAPSHOT-1: Called after layout_tree(), projections are read-only after.
@@ -542,7 +610,8 @@ pub fn build_scene(
     //   1. layout_tree()                           — compute widget geometry
     //   2. post_layout_populate_input_projections()— build input projection snapshots
     //   3. post_layout_resolve_scroll_anchors()    — resolve scroll anchors
-    //   4. paint_tree()                            — build scene graph
+    //   4. post_layout_sync_scroll_to_lists()      — sync scroll offset to List widgets
+    //   5. paint_tree()                            — build scene graph
     //
     // Anchor resolution MUST occur between layout and paint:
     // - Anchors depend on layout results (content extent, item positions)
@@ -565,7 +634,10 @@ pub fn build_scene(
     // 3. Post-layout anchor resolution (RFC-HAL-131A Stage 14)
     post_layout_resolve_scroll_anchors(widget_tree);
 
-    // 4. Build scene
+    // 4. Post-layout scroll→List sync (RFC-HAL-134)
+    post_layout_sync_scroll_to_lists(widget_tree);
+
+    // 5. Build scene
     let scene = paint_tree(widget_tree, root, theme, text_engine, frame_time_ms);
 
     // RFC-HAL-086 Stage 8: Extract overlay hit regions from scene for hit-testing
