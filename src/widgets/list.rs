@@ -1305,13 +1305,49 @@ impl Widget for List {
         // INV-PREFETCH-3: Hard clamping to [0, item_count].
         // INV-PREFETCH-4: Deterministic - same visible_range → same realized_range.
         // INV-PREFETCH-5: This is the SOLE call site for prefetch in layout.
-        let realized = compute_realized_range_from_visible(
+        //
+        // INV-SLOT-FIXED-3: realized.len() MUST be >= children.len() for fixed-slot virtualization.
+        // This ensures all slots get valid logical indices and no slots disappear.
+        let slot_count = children.len();
+        let r = compute_realized_range_from_visible(
             &self.visible_range,
             self.item_count,
             PREFETCH_ITEMS,
         );
-        let layout_count = realized.len().min(children.len());
+        // Ensure realized.len() >= slot_count for fixed-slot virtualization.
+        // If prefetch range is too small, expand end to accommodate all slots.
+        let realized = if r.len() >= slot_count {
+            // Normal case: prefetch range is large enough
+            r
+        } else if self.item_count == 0 {
+            // Empty list: use 0..0
+            0..0
+        } else {
+            // Prefetch range too small: expand to fit all slots
+            // Try to keep start the same and expand end
+            let start = r.start;
+            let end = (start + slot_count).min(self.item_count);
+            // If still too small (near end of list), shift start back
+            if end - start < slot_count {
+                let start = self.item_count.saturating_sub(slot_count);
+                start..self.item_count
+            } else {
+                start..end
+            }
+        };
+
+        // INV-SLOT-FIXED-1: Fixed-slot virtualization requires layout_count == children.len().
+        // All slots must be laid out every frame to avoid disappearing slots.
+        let layout_count = children.len();
         let is_variable_height = self.item_height <= 0.0 && self.item_count > 0;
+
+        // Debug assert: slot count matches children count
+        debug_assert!(
+            children.len() <= self.item_count || self.item_count == 0,
+            "INV-SLOT-FIXED-2: children.len() ({}) > item_count ({})",
+            children.len(),
+            self.item_count
+        );
 
         for (widget_idx, &child) in children.iter().enumerate().take(layout_count) {
             if let Some((mut child_widget, child_children, _)) = cx.tree.take_widget(child) {
