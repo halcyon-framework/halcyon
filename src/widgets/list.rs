@@ -1364,12 +1364,20 @@ impl Widget for List {
 
                 // ===== DEMO-ONLY: Set base_index on VirtualizedSlot widgets =====
                 // INV-VIRT-INDEX-SOURCE-1: base_index set during layout, NOT from geometry.
-                // This ensures paint() has correct data for the current frame.
+                // INV-VIRT-BASE-INDEX-AUTHORITY-1: base_index MUST equal realized.start.
+                // This ensures paint() computes the same logical_index as layout().
+                //
+                // Formula alignment:
+                //   Layout: logical_index = realized.start + widget_idx (via logical_index_from_slot)
+                //   Paint:  logical_index = base_index + slot_index
+                //   Since widget_idx == slot_index (tree order invariant), base_index MUST equal realized.start.
                 if let Some(slot) = child_widget
                     .as_any_mut()
                     .downcast_mut::<demo::VirtualizedSlot>()
                 {
-                    slot.set_base_index(self.visible_range.start);
+                    // INV-VIRT-BASE-INDEX-AUTHORITY-1: Use realized.start, NOT visible_range.start.
+                    // visible_range.start differs from realized.start by PREFETCH_ITEMS.
+                    slot.set_base_index(realized.start);
                 }
 
                 let child_constraints = Constraints {

@@ -1124,8 +1124,18 @@ Required formula:
 logical_index = base_index + slot_index
 ```
 Where:
-- `base_index` = `List.visible_range().start`
+- `base_index` = `realized_range.start` (NOT `visible_range.start`!)
 - `slot_index` = physical slot number (0..slot_count)
+
+**INV-VIRT-BASE-INDEX-AUTHORITY-1 — Base Index Source**
+
+`base_index` MUST equal `realized_range.start`, NOT `visible_range.start`.
+
+Reason: Slots are positioned at `realized_range.start + widget_idx` during layout.
+For paint to compute the same logical_index, base_index must match this positioning.
+
+`visible_range` and `realized_range` differ by `PREFETCH_ITEMS` — using the wrong
+one causes a systematic offset between layout positioning and paint labeling.
 
 **FORBIDDEN**: Deriving logical_index from `rect.y`, `rect`, or any geometry.
 Geometry is viewport-relative and does NOT represent data identity.
