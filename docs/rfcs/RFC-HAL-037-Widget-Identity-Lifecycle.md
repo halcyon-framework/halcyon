@@ -416,7 +416,48 @@ Debugging hooks:
 
 ---
 
-## 11. Summary
+## 11. Layout Dirty Invariants (Geometry-Relevant State)
+
+**Added**: 2025-12-23 (virtualization black gap fix)
+
+This section formalizes when widgets MUST mark themselves layout-dirty.
+
+### 11.1 Core Invariant
+
+**INV-LIFECYCLE-DIRTY-1 — Mandatory Dirty Marking on Geometry State Change**
+
+If a widget mutates internal state that affects child geometry, it MUST be
+marked layout-dirty in the same frame.
+
+This applies to:
+- `List.visible_range` (virtualization)
+- Any widget performing realization windows
+- Any widget with geometry-relevant computed state
+
+### 11.2 Forbidden Patterns
+
+The following behaviors are forbidden:
+
+- **INV-LIFECYCLE-DIRTY-F1**: Updating geometry-relevant state without triggering layout
+- **INV-LIFECYCLE-DIRTY-F2**: Relying on paint-time transforms to compensate for stale layout
+- **INV-LIFECYCLE-DIRTY-F3**: Caching layout results when geometry inputs changed
+
+### 11.3 Enforcement
+
+For virtualized widgets:
+- `update_visible_range_from_scroll()` MUST return a change flag
+- Caller (engine) MUST call `tree.mark_layout_dirty(widget_id)` when changed
+
+This ensures:
+- Layout runs with current geometry state
+- Children are positioned correctly BEFORE paint transforms are applied
+- No 1-frame lag between state change and layout update
+
+See: RFC-HAL-134 Section 21.2, RFC-HAL-131A Section L.2
+
+---
+
+## 12. Summary
 
 This RFC locks in a **clear, mechanical contract**:
 

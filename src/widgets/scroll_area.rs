@@ -803,44 +803,6 @@ impl Widget for ScrollArea {
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
-        // DIAG: Debug overlay - outline ScrollArea viewport in cyan
-        let debug_color = crate::core::scene::Color::new(0.0, 1.0, 1.0, 0.8);
-        let outline_width = 2.0;
-        // Top edge
-        cx.scene.push_rect(
-            RectF::new(rect.x, rect.y, rect.width, outline_width),
-            debug_color,
-            999,
-        );
-        // Bottom edge
-        cx.scene.push_rect(
-            RectF::new(
-                rect.x,
-                rect.y + rect.height - outline_width,
-                rect.width,
-                outline_width,
-            ),
-            debug_color,
-            999,
-        );
-        // Left edge
-        cx.scene.push_rect(
-            RectF::new(rect.x, rect.y, outline_width, rect.height),
-            debug_color,
-            999,
-        );
-        // Right edge
-        cx.scene.push_rect(
-            RectF::new(
-                rect.x + rect.width - outline_width,
-                rect.y,
-                outline_width,
-                rect.height,
-            ),
-            debug_color,
-            999,
-        );
-
         // Paint scrollbars AFTER children so they render on top
         if self.show_scrollbars {
             self.paint_scrollbars(cx, rect, tree_widget_id);

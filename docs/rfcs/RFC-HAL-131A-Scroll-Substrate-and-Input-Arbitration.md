@@ -480,6 +480,128 @@ AUTHORITY-3: "Virtualization is transparent to scrollbar"
     Scrollbar math depends only on ScrollState. Virtualization details are invisible.
 
 ────────────────────────────────────────────────────────────────────────────────
+SECTION L: Pre-Layout Scroll Synchronization
+────────────────────────────────────────────────────────────────────────────────
+
+Added: 2025-12-23 (virtualization black gap fix)
+
+This section formalizes the pre-layout scroll sync mechanism that prevents
+1-frame lag between scroll offset and layout, which causes virtualization
+corruption (black gaps, overlapping items).
+
+────────────────────────────────────────────────────────────────────────────────
+
+L.1 Problem Statement
+
+The post-layout scroll sync pattern (Stage 15) creates a 1-frame lag:
+
+    Frame N:
+        layout_tree()                       — uses OLD visible_range
+        post_layout_sync_scroll_to_lists()  — updates visible_range for NEXT frame
+        paint_tree()                        — scroll transform applied to WRONG positions
+
+Result: Children positioned at old visible_range, scroll transform moves them
+off-screen → black gaps, overlap, visual corruption.
+
+Fix: Scroll→List sync MUST occur BEFORE layout so layout uses CURRENT scroll_y.
+
+────────────────────────────────────────────────────────────────────────────────
+
+L.2 Pre-Layout Scroll Sync Invariants
+
+INV-PRE-SYNC-1 — Scroll Observation Before Layout
+    Any widget whose layout depends on scroll offset MUST observe the current
+    scroll offset BEFORE layout_tree() executes.
+
+    Applies to:
+    - List.visible_range
+    - Any future virtualized container
+    - Any widget performing realization windows
+
+    Enforcement:
+    - pre_layout_sync_scroll_to_lists() called BEFORE layout_tree()
+    - Uses current scroll_y from ScrollArea.target_scroll_y()
+
+INV-PRE-SYNC-2 — Phase Correctness
+    Pre-layout sync MUST occur while Lists are in ScrollCompute phase
+    (default state between frames).
+
+    Forbidden:
+    - Calling update_visible_range_from_scroll() during LayoutApply phase
+
+INV-PRE-SYNC-3 — Layout Dirty Propagation
+    If pre-layout sync changes visible_range, the List MUST be marked
+    layout-dirty in the same frame.
+
+    Enforcement:
+    - update_visible_range_from_scroll() returns change flag
+    - Caller calls tree.mark_layout_dirty(list_id) when changed
+
+────────────────────────────────────────────────────────────────────────────────
+
+L.3 ScrollArea Content Coverage Invariant
+
+INV-SA-GEOM-1 — Content Rect Coverage
+    ScrollArea MUST assign its content child a rect height >= viewport_height.
+
+    Rationale:
+    In virtualized mode, the realized content height may be smaller than
+    the viewport (e.g., only 25 items realized when viewport shows 30).
+    The child rect MUST still cover the viewport to prevent black gaps.
+
+    child_rect_height = max(content_layout_result.size.height, viewport_height)
+    child_rect_width  = max(content_layout_result.size.width, viewport_width)
+
+    Clarification:
+    - This is VISUAL coverage, not scroll extent
+    - content_size still represents full logical content (e.g., 100k items)
+    - child_rect is allowed to be larger than realized content
+
+────────────────────────────────────────────────────────────────────────────────
+
+L.4 Frame Pipeline Ordering (Tightened)
+
+    The frame pipeline order is a STABLE INVARIANT. Reordering is forbidden.
+
+    0. pre_layout_sync_scroll_to_lists()       — sync scroll offset BEFORE layout
+    1. layout_tree()                           — compute widget geometry
+    2. post_layout_populate_input_projections()— build input projection snapshots
+    3. post_layout_resolve_scroll_anchors()    — resolve scroll anchors
+    4. post_layout_sync_scroll_to_lists()      — sync for anchor changes
+    5. paint_tree()                            — build scene graph
+
+    INV-PIPELINE-PRE-SYNC
+        Pre-layout sync (step 0) handles scroll input (wheel, drag).
+        Ensures layout sees current scroll_y.
+
+    INV-PIPELINE-POST-SYNC
+        Post-layout sync (step 4) handles anchor resolution effects.
+        Scroll anchors may change offset, which needs re-sync.
+
+    INV-PIPELINE-ORDER
+        The ordering is fixed. Reordering any step is forbidden.
+        Each step depends on outputs from previous steps.
+
+────────────────────────────────────────────────────────────────────────────────
+
+L.5 Scroll Sync Scope Isolation
+
+INV-SCROLL-SYNC-SCOPE-1 — Nested ScrollArea Isolation
+    Scroll synchronization applies ONLY to descendants of a ScrollArea's
+    content subtree and MUST NOT cross into nested ScrollAreas.
+
+    Rationale:
+    Each ScrollArea owns its own scroll offset. A child ScrollArea has
+    independent scroll state that MUST NOT be overwritten by parent sync.
+
+    Enforcement:
+    - Traversal explicitly stops at nested ScrollAreas
+    - This behavior is intentional, not incidental
+
+    INV-SCROLL-SYNC-5 (from post_layout implementation) applies equally
+    to pre_layout_sync_scroll_to_lists().
+
+────────────────────────────────────────────────────────────────────────────────
 SECTION K: Acceptance Criteria
 ────────────────────────────────────────────────────────────────────────────────
 

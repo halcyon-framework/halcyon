@@ -1043,23 +1043,6 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
             clip_rect.width,
             clip_rect.height,
         );
-        // RFC-HAL-086 Stage 6: Debug logging for viewport clipping (debug builds only)
-        #[cfg(debug_assertions)]
-        {
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static CLIP_LOG_COUNT: AtomicU64 = AtomicU64::new(0);
-            let count = CLIP_LOG_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
-            if count <= 5 {
-                eprintln!(
-                    "[HAL086-Stage6] Viewport clip: abs_clip = ({:.1}, {:.1}, {:.1}, {:.1}), rounded = {}",
-                    abs_clip.x,
-                    abs_clip.y,
-                    abs_clip.width,
-                    abs_clip.height,
-                    clip_rounded.is_some()
-                );
-            }
-        }
         // RFC-R-020 Stage 5: Pass rounded corners to scene builder
         cx.scene.begin_clip(abs_clip, clip_rounded);
     }

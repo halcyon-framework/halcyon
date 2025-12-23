@@ -599,4 +599,52 @@ Manual testing:
 
 ---
 
+## 11. Virtualization Frame Pipeline (Added 2025-12-23)
+
+This section formalizes the frame pipeline ordering required for correct
+virtualization behavior. This was discovered during the virtualization
+black gap fix.
+
+### 11.1 Extended Frame Pipeline
+
+The full frame pipeline for virtualized content is:
+
+```
+0. pre_layout_sync_scroll_to_lists()       — sync scroll offset BEFORE layout
+1. layout_tree()                           — compute widget geometry
+2. post_layout_populate_input_projections()— build input projection snapshots
+3. post_layout_resolve_scroll_anchors()    — resolve scroll anchors
+4. post_layout_sync_scroll_to_lists()      — sync for anchor changes
+5. paint_tree()                            — build scene graph
+```
+
+### 11.2 Invariants
+
+**INV-PIPELINE-PRE-SYNC**
+
+Pre-layout sync (step 0) handles scroll input (wheel, drag).
+Ensures layout sees current scroll_y, preventing 1-frame lag.
+
+**INV-PIPELINE-POST-SYNC**
+
+Post-layout sync (step 4) handles anchor resolution effects.
+Scroll anchors may change offset, requiring re-sync.
+
+**INV-PIPELINE-ORDER**
+
+The ordering is fixed. Reordering any step is forbidden.
+Each step depends on outputs from previous steps.
+
+**INV-PIPELINE-DIRTY**
+
+If visible_range changes during pre-layout sync, the List MUST be
+marked layout-dirty so layout_tree() will process it.
+
+### 11.3 Cross-Reference
+
+See: RFC-HAL-131A Section L.4 (canonical definition)
+See: RFC-HAL-134 Section 21.4 (virtualization-specific ordering)
+
+---
+
 This RFC becomes the **ground truth** for how a Halcyon frame is produced. Every platform adapter, example, and future scheduling feature must follow this order and timing model.

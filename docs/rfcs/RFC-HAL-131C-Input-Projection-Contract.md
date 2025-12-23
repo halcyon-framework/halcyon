@@ -229,6 +229,40 @@ RFC-HAL-131C is satisfied when:
 
 ---
 
+## SECTION J.2 — Scroll Sync Scope Isolation (Added 2025-12-23)
+
+This section formalizes the scope isolation for scroll synchronization
+between ScrollAreas and their virtualizing children.
+
+### INV-SCROLL-SYNC-SCOPE-1 — Nested ScrollArea Isolation
+
+Scroll synchronization (both pre-layout and post-layout) applies ONLY to
+descendants of a ScrollArea's content subtree and MUST NOT cross into
+nested ScrollAreas.
+
+**Rationale:**
+Each ScrollArea owns its own scroll offset. A child ScrollArea has
+independent scroll state that MUST NOT be overwritten by parent sync.
+
+**Enforcement:**
+- `pre_layout_sync_scroll_to_lists()` stops traversal at nested ScrollAreas
+- `post_layout_sync_scroll_to_lists()` stops traversal at nested ScrollAreas
+- This behavior is intentional, not incidental
+
+### INV-SCROLL-SYNC-SCOPE-2 — Input Projection Scope
+
+Input projections are scoped to their owning ScrollArea.
+A nested ScrollArea produces a separate InputProjection.
+
+### INV-SCROLL-SYNC-SCOPE-3 — No Cross-Container Leakage
+
+Scroll offset from one ScrollArea MUST NOT affect input projection
+calculations for a nested ScrollArea.
+
+**See also:** RFC-HAL-131A Section L.5
+
+---
+
 ## SECTION K — Authoritative Statements
 
 **AUTH-131C-1: "Input operates on projection, not realization."**

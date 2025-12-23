@@ -1298,10 +1298,6 @@ impl Widget for List {
         let mut y = 0.0;
         let mut max_width = 0.0_f32;
 
-        // DIAG: Track first and last realized child rects for sanity check
-        let mut first_child_info: Option<(usize, f32, f32)> = None; // (logical_idx, logical_y, actual_y)
-        let mut last_child_info: Option<(usize, f32, f32)> = None;
-
         // Stage 4: Compute instantiation window with prefetch
         // RFC-HAL-134 Phase 6: Use pure helper for prefetch expansion.
         // INV-PREFETCH-1: Prefetch applies ONLY to realization, not focus/anchors/scroll.
@@ -1419,17 +1415,6 @@ impl Widget for List {
                 let child_rect = RectF::new(0.0, child_y, result.size.width, result.size.height);
                 cx.tree.restore_widget(child, child_widget, child_rect);
 
-                // DIAG: Track first and last child info
-                let logical_y = if self.item_height > 0.0 {
-                    logical_index as f32 * self.item_height
-                } else {
-                    self.item_y_position(logical_index)
-                };
-                if first_child_info.is_none() {
-                    first_child_info = Some((logical_index, logical_y, child_y));
-                }
-                last_child_info = Some((logical_index, logical_y, child_y));
-
                 if self.item_height > 0.0 {
                     y += self.item_height;
                 } else {
@@ -1443,35 +1428,6 @@ impl Widget for List {
         // INV-VIRT-HGT-EVENT-DRIVEN: Cumulative table updates ONLY from:
         //   set_item_count, set_fallback_height, pending_height_updates (Stage 0).
         // Rebuilding here would violate event-driven measurement policy.
-
-        // DIAG: Log first/last realized child rect sanity check (change-only)
-        static mut LAST_FIRST_IDX: usize = usize::MAX;
-        static mut LAST_LAST_IDX: usize = usize::MAX;
-
-        unsafe {
-            let first_changed =
-                first_child_info.map(|f| f.0).unwrap_or(usize::MAX) != LAST_FIRST_IDX;
-            let last_changed = last_child_info.map(|l| l.0).unwrap_or(usize::MAX) != LAST_LAST_IDX;
-
-            if first_changed || last_changed {
-                if let Some((idx, logical_y, actual_y)) = first_child_info {
-                    let dy = actual_y - logical_y;
-                    eprintln!(
-                        "[LIST] child_rect_check: first: idx={} logical_y={:.1} actual_y={:.1} dy={:.1}",
-                        idx, logical_y, actual_y, dy
-                    );
-                    LAST_FIRST_IDX = idx;
-                }
-                if let Some((idx, logical_y, actual_y)) = last_child_info {
-                    let dy = actual_y - logical_y;
-                    eprintln!(
-                        "[LIST] child_rect_check: last:  idx={} logical_y={:.1} actual_y={:.1} dy={:.1}",
-                        idx, logical_y, actual_y, dy
-                    );
-                    LAST_LAST_IDX = idx;
-                }
-            }
-        }
 
         let width = max_width.clamp(constraints.min_width, constraints.max_width);
         let height = y.clamp(constraints.min_height, constraints.max_height);
@@ -1506,90 +1462,11 @@ impl Widget for List {
         // This allows update_visible_range_from_scroll() to be called for the next frame.
         self.end_layout();
 
-        // DIAG: Change-only logging for List layout end
-        static mut LAST_BOUNDS_H: f32 = -999999.0;
-        static mut LAST_CONTENT_H: f32 = -999999.0;
-        static mut LAST_VIS_START: usize = usize::MAX;
-        static mut LAST_VIS_END: usize = usize::MAX;
-        static mut LAST_REAL_START: usize = usize::MAX;
-        static mut LAST_REAL_END: usize = usize::MAX;
-
-        let bounds_h = self.bounds.height;
-        let content_h = content_size.height;
-        let vis_start = self.visible_range.start;
-        let vis_end = self.visible_range.end;
-        let real_start = realized.start;
-        let real_end = realized.end;
-
-        unsafe {
-            let changed = (bounds_h - LAST_BOUNDS_H).abs() > 0.01
-                || (content_h - LAST_CONTENT_H).abs() > 0.01
-                || vis_start != LAST_VIS_START
-                || vis_end != LAST_VIS_END
-                || real_start != LAST_REAL_START
-                || real_end != LAST_REAL_END;
-
-            if changed {
-                eprintln!(
-                    "[LIST] layout_end: bounds_h={:.1}, content_h={:.1}, visible={}..{}, realized={}..{}, children.len={} (list.rs:1437-1444)",
-                    bounds_h,
-                    content_h,
-                    vis_start,
-                    vis_end,
-                    real_start,
-                    real_end,
-                    children.len()
-                );
-                LAST_BOUNDS_H = bounds_h;
-                LAST_CONTENT_H = content_h;
-                LAST_VIS_START = vis_start;
-                LAST_VIS_END = vis_end;
-                LAST_REAL_START = real_start;
-                LAST_REAL_END = real_end;
-            }
-        }
-
         LayoutResult::new(self.bounds, content_size)
     }
 
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // DIAG: Debug overlay - outline List bounds in magenta
-        let debug_color = crate::core::scene::Color::new(1.0, 0.0, 1.0, 0.8);
-        let outline_width = 1.5;
-        // Top edge
-        cx.scene.push_rect(
-            RectF::new(rect.x, rect.y, rect.width, outline_width),
-            debug_color,
-            998,
-        );
-        // Bottom edge
-        cx.scene.push_rect(
-            RectF::new(
-                rect.x,
-                rect.y + rect.height - outline_width,
-                rect.width,
-                outline_width,
-            ),
-            debug_color,
-            998,
-        );
-        // Left edge
-        cx.scene.push_rect(
-            RectF::new(rect.x, rect.y, outline_width, rect.height),
-            debug_color,
-            998,
-        );
-        // Right edge
-        cx.scene.push_rect(
-            RectF::new(
-                rect.x + rect.width - outline_width,
-                rect.y,
-                outline_width,
-                rect.height,
-            ),
-            debug_color,
-            998,
-        );
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
+        // List is a layout-only container; children are painted by tree traversal.
     }
 
     fn id(&self) -> WidgetInternalId {

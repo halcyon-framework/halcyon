@@ -996,14 +996,91 @@ RFC-HAL-131B Section T.8 added with:
 
 ---
 
-## 21. Virtualization Closure
+## 21. Pre-Layout Synchronization Invariants
+
+**Status**: Binding
+**Added**: 2025-12-23
+
+This section formalizes invariants discovered during the virtualization black gap fix.
+These invariants prevent 1-frame lag between scroll offset and layout.
+
+### 21.1 Pre-Layout Scroll Sync
+
+**INV-VIS-PRE-SYNC-1 — Scroll Observation Before Layout**
+
+Any widget whose layout depends on scroll offset MUST observe the current
+scroll offset BEFORE `layout_tree()` executes.
+
+Applies to:
+- `List.visible_range`
+- Any future virtualized container
+- Any widget performing realization windows
+
+See: RFC-HAL-131A Section L.2
+
+### 21.2 Layout Dirty on Geometry-Relevant State Change
+
+**INV-VIS-DIRTY-1 — Mandatory Dirty Marking**
+
+If a widget mutates state that affects child geometry, it MUST be marked
+layout-dirty in the same frame.
+
+Applies to:
+- `List.visible_range`
+- Any future virtualized container
+- Any widget performing realization windows
+
+**INV-VIS-DIRTY-2 — Forbidden Patterns**
+
+Forbidden:
+- Updating visible_range without triggering layout
+- Relying on paint-time transforms to compensate for stale geometry
+- Caching layout when visible_range changed
+
+**INV-VIS-DIRTY-3 — Enforcement**
+
+`update_visible_range_from_scroll()` MUST return a change flag.
+Caller MUST call `tree.mark_layout_dirty(widget_id)` when changed.
+
+### 21.3 Scroll Sync Scope Isolation
+
+**INV-VIS-SCOPE-1 — Nested ScrollArea Isolation**
+
+Scroll synchronization applies ONLY to descendants of a ScrollArea's content
+subtree and MUST NOT cross into nested ScrollAreas.
+
+Each ScrollArea owns its own scroll offset. A child ScrollArea has independent
+scroll state that MUST NOT be overwritten by parent sync.
+
+Traversal explicitly stops at nested ScrollAreas. This is intentional.
+
+See: RFC-HAL-131A Section L.5, INV-SCROLL-SYNC-SCOPE-1
+
+### 21.4 Relationship to Frame Pipeline
+
+The full frame pipeline ordering is documented in RFC-HAL-131A Section L.4:
+
+```
+0. pre_layout_sync_scroll_to_lists()       — sync scroll BEFORE layout
+1. layout_tree()                           — compute widget geometry
+2. post_layout_populate_input_projections()— build input projections
+3. post_layout_resolve_scroll_anchors()    — resolve scroll anchors
+4. post_layout_sync_scroll_to_lists()      — sync for anchor changes
+5. paint_tree()                            — build scene graph
+```
+
+Reordering is forbidden. Each step depends on outputs from previous steps.
+
+---
+
+## 22. Virtualization Closure
 
 **Status**: CLOSED
 **Closed**: 2025-12-22
 
 This section formally marks the end of virtualization as an open concern.
 
-### 21.1 Closure Declaration
+### 22.1 Closure Declaration
 
 The following subsystems are **closed concerns**:
 
@@ -1018,7 +1095,7 @@ These subsystems have:
 - Comprehensive test coverage mapping to named invariants
 - No open questions or pending design decisions
 
-### 21.2 Future Change Gate
+### 22.2 Future Change Gate
 
 Any future change touching:
 - Realization logic
@@ -1029,7 +1106,7 @@ Any future change touching:
 
 **MUST open a new RFC**. Amendments to this RFC are forbidden.
 
-### 21.3 Gesture / Drag Isolation
+### 22.3 Gesture / Drag Isolation
 
 The upcoming gesture and drag work:
 - **MUST NOT** weaken any virtualization invariant
@@ -1040,7 +1117,7 @@ The upcoming gesture and drag work:
 Gesture work operates on top of the closed virtualization substrate.
 Violations require explicit RFC justification and user approval.
 
-### 21.4 What Phase 10 Does NOT Cover
+### 22.4 What Phase 10 Does NOT Cover
 
 The following are explicitly **out of scope** for virtualization closure
 and belong to future gesture/interaction work:

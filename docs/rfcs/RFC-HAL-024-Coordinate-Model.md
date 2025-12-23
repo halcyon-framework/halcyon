@@ -605,4 +605,65 @@ is allowed outside of `utils::coords`.
 
 ---
 
+# ============================================================
+
+# **LAYER D — SCROLL GEOMETRY INVARIANTS**
+
+# ============================================================
+
+**Added**: 2025-12-23 (virtualization black gap fix)
+
+This section formalizes geometry invariants for ScrollArea content coverage.
+
+---
+
+## **ScrollArea Content Coverage**
+
+**INV-COORD-SCROLL-1 — Content Rect Coverage**
+
+ScrollArea MUST assign its content child a rect height >= viewport_height.
+
+```
+child_rect_height = max(content_layout_result.size.height, viewport_height)
+child_rect_width  = max(content_layout_result.size.width, viewport_width)
+```
+
+**Rationale:**
+In virtualized mode, the realized content height may be smaller than the
+viewport (e.g., only 25 items realized when viewport shows 30). The child
+rect MUST still cover the viewport to prevent black gaps.
+
+**Clarification:**
+- This is **visual coverage**, not scroll extent
+- `content_size` still represents full logical content (e.g., 100k items)
+- `child_rect` is allowed to be larger than realized content
+
+**INV-COORD-SCROLL-2 — Scroll Transform Application**
+
+Scroll transform (`scene.begin_scroll(offset)`) is applied by traversal
+AFTER layout completes. The transform subtracts scroll offset from
+rendered positions:
+
+```
+rendered_y = layout_y - scroll_offset_y
+```
+
+Child widgets MUST be laid out at their **logical positions** (not scrolled).
+Scroll transform is applied during paint traversal.
+
+**INV-COORD-SCROLL-3 — Layout-Paint Ordering**
+
+For virtualized content:
+1. Pre-layout sync updates visible_range from current scroll_y
+2. Layout positions children at logical positions
+3. Paint applies scroll transform
+
+Reordering is forbidden. See RFC-HAL-131A Section L.4.
+
+---
+
+See: RFC-HAL-131A Section L.3 (INV-SA-GEOM-1)
+
+---
+
 # **END OF RFC-HAL-024**
