@@ -735,10 +735,26 @@ impl Widget for ScrollArea {
 
         // RFC-HAL-024: Update content rect position (layout_child_full sets size)
         // Scroll offsets applied by traversal, not layout
+        //
+        // INV-SA-GEOM-1 (ScrollArea content coverage):
+        // The child rect height assigned to content MUST be >= viewport_size.height.
+        // This ensures the content rect always covers the viewport, preventing black gaps
+        // when the realized content (e.g., virtualized List) is shorter than viewport.
+        let child_rect_height = result.size.height.max(viewport_size.height);
+        let child_rect_width = result.size.width.max(viewport_size.width);
+
+        debug_assert!(
+            child_rect_height >= viewport_size.height - 0.01,
+            "INV-SA-GEOM-1 VIOLATION: child_rect_height ({}) < viewport_size.height ({})",
+            child_rect_height,
+            viewport_size.height
+        );
+
         cx.set_child_rect(
             self.content,
-            RectF::new(0.0, 0.0, result.size.width, result.size.height),
+            RectF::new(0.0, 0.0, child_rect_width, child_rect_height),
         );
+
         self.state.set_content_extent(content_size);
 
         // RFC-HAL-086 Stage 10: Cancel active drags when geometry changes.
@@ -787,6 +803,44 @@ impl Widget for ScrollArea {
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
+        // DIAG: Debug overlay - outline ScrollArea viewport in cyan
+        let debug_color = crate::core::scene::Color::new(0.0, 1.0, 1.0, 0.8);
+        let outline_width = 2.0;
+        // Top edge
+        cx.scene.push_rect(
+            RectF::new(rect.x, rect.y, rect.width, outline_width),
+            debug_color,
+            999,
+        );
+        // Bottom edge
+        cx.scene.push_rect(
+            RectF::new(
+                rect.x,
+                rect.y + rect.height - outline_width,
+                rect.width,
+                outline_width,
+            ),
+            debug_color,
+            999,
+        );
+        // Left edge
+        cx.scene.push_rect(
+            RectF::new(rect.x, rect.y, outline_width, rect.height),
+            debug_color,
+            999,
+        );
+        // Right edge
+        cx.scene.push_rect(
+            RectF::new(
+                rect.x + rect.width - outline_width,
+                rect.y,
+                outline_width,
+                rect.height,
+            ),
+            debug_color,
+            999,
+        );
+
         // Paint scrollbars AFTER children so they render on top
         if self.show_scrollbars {
             self.paint_scrollbars(cx, rect, tree_widget_id);

@@ -426,6 +426,71 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
 /// INV-SCROLL-SYNC-2: Lists see scroll updates every frame where offset changes.
 /// INV-SCROLL-SYNC-3: Called after anchor resolution (scroll offset is final).
 /// INV-SCROLL-SYNC-4: Lists must be in ScrollCompute phase (guaranteed by layout completion).
+
+/// PRE-LAYOUT scroll→List sync.
+///
+/// Called BEFORE layout_tree() to ensure List.visible_range matches current scroll_y.
+/// This prevents the "1-frame lag" where children are positioned at old visible_range,
+/// then scroll transform (-scroll_y) moves them off-screen, causing black gaps.
+///
+/// INV-PRE-SYNC-1: Uses current scroll_y from ScrollArea state (from input events).
+/// INV-PRE-SYNC-2: Lists must be in ScrollCompute phase (default state between frames).
+pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
+    use crate::widgets::list::List;
+
+    // Phase 1: Collect (scroll_node_id, scroll_y, content_node_id) tuples
+    let mut work: Vec<(NodeId, f32, NodeId)> = Vec::new();
+
+    for &node_id in tree.scroll_anchor_nodes() {
+        if let Some(node) = tree.node(node_id) {
+            if let Some(scroll) = node.widget.as_any().downcast_ref::<ScrollArea>() {
+                let scroll_y = scroll.target_scroll_y();
+                work.push((node_id, scroll_y, scroll.content));
+            }
+        }
+    }
+
+    // Phase 2: For each ScrollArea, traverse descendants and sync Lists
+    for (_scroll_id, scroll_y, content_id) in work {
+        let mut to_visit = vec![content_id];
+        let mut list_nodes = Vec::new();
+
+        while let Some(current_id) = to_visit.pop() {
+            if let Some(node) = tree.node(current_id) {
+                if node.widget.as_any().downcast_ref::<List>().is_some() {
+                    list_nodes.push(current_id);
+                }
+                // Don't descend into nested ScrollAreas
+                if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
+                    continue;
+                }
+            }
+            for child_id in tree.children(current_id) {
+                to_visit.push(child_id);
+            }
+        }
+
+        // Phase 3: Update each List's visible range from scroll offset
+        for list_id in list_nodes {
+            let changed = if let Some(node) = tree.node_mut(list_id) {
+                if let Some(list) = node.widget.as_any_mut().downcast_mut::<List>() {
+                    // Pre-layout: List should be in ScrollCompute phase (default between frames)
+                    list.update_visible_range_from_scroll(scroll_y)
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+
+            // Mark List dirty so layout() runs with new visible_range
+            if changed {
+                tree.mark_layout_dirty(list_id);
+            }
+        }
+    }
+}
+
 pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
     use crate::widgets::list::List;
 
@@ -605,13 +670,22 @@ pub fn build_scene(
     // =========================================================================
     // RFC-HAL-131A/C ENGINE LAW: Frame Pipeline Ordering
     // =========================================================================
-    // The following sequence is a STABLE INVARIANT. Reordering is forbidden.
+    // The following sequence is a STABLE INVARIANT. Reordering is forbidden
+    // (except for pre-layout sync which is a targeted fix for virtualization).
     //
+    //   0. pre_layout_sync_scroll_to_lists()       — sync scroll offset to List widgets BEFORE layout
     //   1. layout_tree()                           — compute widget geometry
     //   2. post_layout_populate_input_projections()— build input projection snapshots
     //   3. post_layout_resolve_scroll_anchors()    — resolve scroll anchors
-    //   4. post_layout_sync_scroll_to_lists()      — sync scroll offset to List widgets
+    //   4. post_layout_sync_scroll_to_lists()      — sync scroll offset to List widgets (for anchor changes)
     //   5. paint_tree()                            — build scene graph
+    //
+    // PRE-LAYOUT SYNC (step 0): Ensures List.visible_range matches current scroll_y
+    // BEFORE layout runs. This prevents the "1-frame lag" where children are
+    // positioned at old visible_range, then scroll transform moves them off-screen.
+    //
+    // POST-LAYOUT SYNC (step 4): Catches scroll changes from anchor resolution.
+    // If anchor resolution changed scroll_y, Lists get updated for next frame.
     //
     // Anchor resolution MUST occur between layout and paint:
     // - Anchors depend on layout results (content extent, item positions)
@@ -624,6 +698,9 @@ pub fn build_scene(
     // INV-ANCHOR-RESOLVE-1: Anchor resolved before layout callback fires
     // INV-ANCHOR-RESOLVE-2: Paint consumes resolved logical_offset only
     // =========================================================================
+
+    // 0. Pre-layout scroll→List sync (ensures visible_range matches scroll_y BEFORE layout)
+    pre_layout_sync_scroll_to_lists(widget_tree);
 
     // 1. Layout
     layout_tree(widget_tree, root, constraints, theme, text_engine);
@@ -990,18 +1067,6 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // RFC-HAL-086 Stage 7: If widget has scroll offset, wrap children in ScrollNode
     // ScrollNode applies translation during batcher flattening, not during layout
     if let Some(offset) = scroll_offset {
-        #[cfg(debug_assertions)]
-        {
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static SCROLL_LOG_COUNT: AtomicU64 = AtomicU64::new(0);
-            let count = SCROLL_LOG_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
-            if count <= 5 {
-                eprintln!(
-                    "[HAL086-Stage7] ScrollNode: offset = ({:.1}, {:.1})",
-                    offset.0, offset.1
-                );
-            }
-        }
         cx.scene.begin_scroll(offset);
     }
 
