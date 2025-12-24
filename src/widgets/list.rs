@@ -27,6 +27,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 
+use crate::widgets::list_interaction_policy::ListInteractionPolicy;
 use crate::widgets::list_item::ListItem;
 
 /// RFC-HAL-134: Layout/Scroll Phase Separation
@@ -395,6 +396,14 @@ pub type SlotFactory = Rc<dyn Fn(usize, f32) -> Box<dyn Widget>>;
 pub struct List {
     id: WidgetInternalId,
     state: ListState,
+    // =========================================================================
+    // Interaction Policy (declarative rules, not state)
+    // =========================================================================
+    // INV-POLICY-STATELESS-1: Policy never stores state.
+    // INV-POLICY-PURE-1: Policy never mutates List directly.
+    // INV-POLICY-INTERPRET-1: Policy only interprets input intent.
+    // INV-POLICY-OWNERSHIP-1: List remains the sole owner of interaction state.
+    interaction_policy: ListInteractionPolicy,
     item_count: usize,
     visible_range: Range<usize>,
     on_selection_changed: Option<Box<dyn FnMut(&HashSet<usize>)>>,
@@ -453,9 +462,15 @@ pub struct List {
 impl List {
     /// Create a new List with the specified selection mode.
     pub fn new(selection_mode: SelectionMode) -> Self {
+        // Default policy matches selection_mode for backward compatibility
+        let interaction_policy = match selection_mode {
+            SelectionMode::None | SelectionMode::Single => ListInteractionPolicy::default_single(),
+            SelectionMode::Multi => ListInteractionPolicy::multi(),
+        };
         Self {
             id: WidgetInternalId::new(),
             state: ListState::new(selection_mode),
+            interaction_policy,
             item_count: 0,
             visible_range: 0..0, // Empty range until item_count is set
             on_selection_changed: None,
@@ -1113,6 +1128,19 @@ impl List {
         F: FnMut(f32) + 'static,
     {
         self.on_scroll_request = Some(Box::new(callback));
+    }
+
+    /// Set the interaction policy.
+    ///
+    /// INV-POLICY-STATELESS-1: Policy is configuration, not state.
+    /// Changing the policy does not change current selection/focus/hover.
+    pub fn set_interaction_policy(&mut self, policy: ListInteractionPolicy) {
+        self.interaction_policy = policy;
+    }
+
+    /// Get the current interaction policy.
+    pub fn interaction_policy(&self) -> &ListInteractionPolicy {
+        &self.interaction_policy
     }
 
     /// Get immutable reference to state (for testing).
