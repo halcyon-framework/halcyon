@@ -8,6 +8,7 @@
 // - INV-STATE-SURVIVAL-1: Selection/focus survive realization and unrealization cycles.
 // - INV-REALIZATION-VIEW-1: Realized widgets reflect state; they never store it.
 // - INV-NO-IMPLICIT-REALIZE-1: Selection/focus changes must NOT trigger realization.
+// - INV-ITEM-STATELESS-1: Item widgets / slots MUST NOT store interaction state.
 
 use crate::core::input_projection::LogicalItemId;
 use std::collections::HashSet;
@@ -28,6 +29,134 @@ pub struct ListItemVisualState {
     pub focused: bool,
     /// True if the parent List is disabled.
     pub disabled: bool,
+}
+
+// ============================================================================
+// Item UI State (List Interaction Foundation — Stage 1)
+// ============================================================================
+
+/// Read-only view of interaction state for a single item.
+///
+/// INV-ITEM-STATELESS-1: This is constructed ON DEMAND during paint/layout.
+/// NEVER stored inside slots or item widgets.
+///
+/// Items query this during paint to determine visual appearance.
+/// The struct is derived from `ListInteractionModel`, not computed by the item.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub struct ItemUiState {
+    /// True if pointer is currently over this item.
+    pub hovered: bool,
+    /// True if pointer is pressed on this item.
+    pub pressed: bool,
+    /// True if this item has keyboard focus.
+    pub focused: bool,
+    /// True if this item is selected.
+    pub selected: bool,
+}
+
+impl ItemUiState {
+    /// Create a new ItemUiState with all fields false.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Check if any visual state is active (for conditional rendering).
+    pub fn is_active(&self) -> bool {
+        self.hovered || self.pressed || self.focused || self.selected
+    }
+}
+
+// ============================================================================
+// Selection Model (List Interaction Foundation — Stage 1)
+// ============================================================================
+
+/// Stub selection model for items.
+///
+/// Placeholder for future selection tracking. Currently empty.
+/// Will be expanded in later stages to track multi-select state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SelectionModel {
+    /// Selected item IDs (currently just a set for structural completeness).
+    selected: HashSet<LogicalItemId>,
+}
+
+impl SelectionModel {
+    /// Create an empty selection model.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Check if an item is selected.
+    pub fn is_selected(&self, id: LogicalItemId) -> bool {
+        self.selected.contains(&id)
+    }
+
+    /// Check if selection is empty.
+    pub fn is_empty(&self) -> bool {
+        self.selected.is_empty()
+    }
+}
+
+// ============================================================================
+// List Interaction Model (List Interaction Foundation — Stage 1)
+// ============================================================================
+
+/// Central interaction state owner for List widgets.
+///
+/// INV-ITEM-STATELESS-1: All interaction state is tracked HERE, not in items/slots.
+///
+/// Responsibilities:
+/// - Track interaction state keyed by LogicalItemId
+/// - No rendering logic
+/// - No widget references
+///
+/// This struct owns the canonical interaction state. Items NEVER store
+/// hovered, pressed, focused, or selected state — they query this model.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ListInteractionModel {
+    /// Currently hovered item (pointer over).
+    pub hovered: Option<LogicalItemId>,
+    /// Currently pressed item (pointer down, not yet released).
+    pub pressed: Option<LogicalItemId>,
+    /// Currently focused item (keyboard navigation).
+    pub focused: Option<LogicalItemId>,
+    /// Selection state (can be empty / stub for now).
+    pub selection: SelectionModel,
+}
+
+impl ListInteractionModel {
+    /// Create an empty interaction model.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Derive ItemUiState for a given logical item ID.
+    ///
+    /// INV-ITEM-STATELESS-1: Called on demand during paint/layout.
+    /// The returned value is a snapshot, not a reference.
+    pub fn item_ui_state(&self, id: LogicalItemId) -> ItemUiState {
+        ItemUiState {
+            hovered: self.hovered == Some(id),
+            pressed: self.pressed == Some(id),
+            focused: self.focused == Some(id),
+            selected: self.selection.is_selected(id),
+        }
+    }
+
+    /// Derive ItemUiState for a given logical index.
+    ///
+    /// Convenience method that converts index to LogicalItemId.
+    pub fn item_ui_state_for_index(&self, index: usize) -> ItemUiState {
+        self.item_ui_state(LogicalItemId::new(index as u64))
+    }
+
+    /// Clear all transient interaction state (hovered, pressed).
+    ///
+    /// Does NOT clear focus or selection — those are persistent.
+    pub fn clear_transient(&mut self) {
+        self.hovered = None;
+        self.pressed = None;
+    }
 }
 
 // ============================================================================

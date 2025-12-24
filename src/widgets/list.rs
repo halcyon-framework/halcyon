@@ -2030,6 +2030,7 @@ impl InputProjectionProvider for List {
 pub mod demo {
     use std::cell::Cell;
 
+    use crate::core::input_projection::LogicalItemId;
     use crate::core::layout::{Constraints, LayoutResult};
     use crate::core::math::{RectF, Size};
     use crate::core::scene::Color;
@@ -2037,8 +2038,14 @@ pub mod demo {
     use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
     use crate::core::widget_tree::NodeId;
     use crate::utils::id::WidgetInternalId;
+    use crate::widgets::list_state::ItemUiState;
 
     /// Demo widget that displays slot_index and logical_index.
+    ///
+    /// INV-LIST-SLOT-STATELESS-1: This widget has NO per-item interaction state fields.
+    /// Interaction state (hovered, pressed, focused, selected) is derived at paint-time
+    /// by querying a central ListInteractionModel, never stored.
+    ///
     /// base_index is set by List during layout, NOT derived from geometry.
     pub struct VirtualizedSlot {
         id: WidgetInternalId,
@@ -2095,6 +2102,18 @@ pub mod demo {
             // INV-VIRT-INDEX-SOURCE-1: Logical index from virtualization state, NOT geometry.
             let base_index = self.base_index.get();
             let logical_index = base_index + self.slot_index;
+
+            // ===================================================================
+            // INV-LIST-PAINT-DERIVE-1: Derive LogicalItemId at paint-time only.
+            // No storage — computed fresh each frame from base_index + slot_index.
+            // ===================================================================
+            let _id = LogicalItemId::new(logical_index as u64);
+
+            // Stage 1: Interaction model query to be wired in future stage.
+            // List will provide ListInteractionModel access; slot queries item_ui_state(_id).
+            // For now, use default ItemUiState to prove plumbing compiles.
+            let _ui = ItemUiState::default();
+            // ===================================================================
 
             // [VP ITEM] instrumentation: log first item (when idx=0) and last visible items
             {
