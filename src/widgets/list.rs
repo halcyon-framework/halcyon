@@ -57,6 +57,23 @@ impl Default for ListPhase {
     }
 }
 
+/// Selection intent for policy-driven selection resolution.
+///
+/// This enum captures the semantic intent of a selection action,
+/// independent of the gesture that triggered it.
+///
+/// INV-SELECT-INTENT-1: Intent describes WHAT, not HOW.
+/// INV-SELECT-INTENT-2: Policy + Intent → Action (in apply_selection).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SelectionIntent {
+    /// Replace current selection with the target item.
+    /// Used for: plain click, keyboard activation, programmatic selection.
+    Replace,
+    // Future variants (not yet implemented):
+    // Toggle,  // Ctrl+click in Multi mode
+    // Range,   // Shift+click
+}
+
 /// Prefetch window size for virtualized realization (item count).
 ///
 /// Extends the realization window by ±PREFETCH_ITEMS beyond visible_range.
@@ -1217,6 +1234,38 @@ impl List {
         self.current_phase = ListPhase::ScrollCompute;
     }
 
+    // =========================================================================
+    // Policy-Driven Selection (Single Choke Point)
+    // =========================================================================
+    //
+    // INV-SELECT-CHOKE-1: All selection mutations MUST go through apply_selection.
+    // INV-SELECT-CHOKE-2: Policy is consulted here, never in input handlers.
+    // INV-SELECT-CHOKE-3: Policy never mutates state directly.
+    //
+    // Future expansion:
+    // - Toggle intent for Ctrl+click (Multi mode)
+    // - Range intent for Shift+click
+    // - These will be added as SelectionIntent variants
+    // =========================================================================
+
+    /// Apply a selection change through the policy layer.
+    ///
+    /// This is the ONLY function that should mutate selection state.
+    /// All click/keyboard selection events must route through here.
+    fn apply_selection(&mut self, index: usize, intent: SelectionIntent) {
+        // INV-SELECT-CHOKE-2: Policy consulted here
+        let _mode = self.interaction_policy.selection_mode;
+
+        // For now, all intents resolve to Replace behavior.
+        // Multi mode behaves identically to Single (per design).
+        // Future: Match on intent and mode to dispatch appropriate action.
+        let action = match intent {
+            SelectionIntent::Replace => ListAction::Click { index },
+        };
+
+        self.dispatch(action);
+    }
+
     fn dispatch(&mut self, action: ListAction) {
         let focus_before = self.state.focused_id;
         let result = reduce_list(&mut self.state, action, self.item_count);
@@ -1303,14 +1352,16 @@ impl List {
 
     /// Handle a click on an item at the given index.
     pub fn handle_item_click(&mut self, index: usize, modifiers: Modifiers) {
-        let action = if modifiers.shift {
-            ListAction::ShiftClick { index }
+        // INV-SELECT-CHOKE-1: Route through apply_selection for policy-driven behavior.
+        // Shift/Ctrl paths still dispatch directly (to be refactored when those intents are added).
+        if modifiers.shift {
+            self.dispatch(ListAction::ShiftClick { index });
         } else if modifiers.ctrl || modifiers.meta {
-            ListAction::CtrlClick { index }
+            self.dispatch(ListAction::CtrlClick { index });
         } else {
-            ListAction::Click { index }
-        };
-        self.dispatch(action);
+            // Plain click: route through policy-driven selection
+            self.apply_selection(index, SelectionIntent::Replace);
+        }
     }
 
     /// Handle a click on empty space (below all items).
@@ -1945,10 +1996,25 @@ impl Widget for List {
                             self.sync_visual_snapshot();
                         }
 
-                        // Handle empty space click in Target phase (existing behavior)
+                        // =========================================================
+                        // INV-LIST-ACTIVATE-PROJECTION-1:
+                        // All pointer-based activation MUST resolve LogicalItemId
+                        // via hit_test_item(local_y), never via slot geometry.
+                        //
+                        // This ensures activation works correctly for items
+                        // revealed by scrolling, using the same path as hover.
+                        // =========================================================
                         if phase == EventPhase::Target {
+                            // Handle empty space click
                             if local_y >= self.bounds.height || self.item_count == 0 {
                                 self.handle_empty_space_click();
+                                return true;
+                            }
+
+                            // Handle item click via hit_test_item (scroll-aware)
+                            if let Some(index) = self.hit_test_item(local_y) {
+                                self.apply_selection(index, SelectionIntent::Replace);
+                                self.dispatch(ListAction::Activate);
                                 return true;
                             }
                         }
@@ -2045,10 +2111,8 @@ impl Widget for List {
                 true
             }
             ProjectedAction::Activate => {
-                // Set focus and activate
-                self.dispatch(ListAction::Click {
-                    index: logical_index,
-                });
+                // INV-SELECT-CHOKE-1: Route selection through policy layer
+                self.apply_selection(logical_index, SelectionIntent::Replace);
                 self.dispatch(ListAction::Activate);
                 true
             }
