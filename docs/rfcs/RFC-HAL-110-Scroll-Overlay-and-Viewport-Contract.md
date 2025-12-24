@@ -247,7 +247,62 @@ Normative tests: tests/text_area_scroll_semantics.rs
 
 ---
 
-## 16. Final Note
+---
+
+## 16. Scroll Locality & Viewport Authority Invariants
+
+These invariants formalize the architectural boundary between ScrollArea and its context.
+
+### INV-SCROLL-LOCALITY
+
+> A ScrollArea defines an isolated scroll context.
+> Scrollbars, clipping, viewport size, and scroll offsets are strictly local to the ScrollArea rect.
+
+* ScrollArea MUST NOT assume window dimensions.
+* Scrollbar height/position is derived from ScrollArea's rect, not from parent/window.
+* Placing ScrollArea inside a fixed-size container: scrollbar remains inside that container.
+* Window resize does NOT change scrollbar geometry unless the container changes.
+
+### INV-VIEWPORT-AUTHORITY
+
+> ScrollArea is the sole authority over viewport_extent.
+> Child widgets MUST NOT infer or override viewport dimensions.
+
+* Viewport rect = ScrollArea layout rect.
+* Content (e.g., List) receives viewport_height via constraints.max_height.
+* Content MUST NOT derive viewport from window, parent tree, or external state.
+* Content MUST NOT store viewport geometry as mutable runtime state.
+
+### INV-CONTENT-OFFSET-ONCE
+
+> Scroll offset may be applied exactly once in the render pipeline.
+
+* Either via paint transform OR via origin shift — never both.
+* ScrollArea applies translation via `scene.begin_scroll(offset)`.
+* Content widgets paint at their layout-assigned positions.
+* No widget may apply additional scroll compensation.
+
+### INV-CONTENT-HEIGHT-EXACT
+
+> content_extent.height MUST exactly equal logical content height.
+
+* For fixed-height: content_height = item_count × item_height
+* For variable-height: content_height = sum(all item heights)
+* Content extent is set by content widget's LayoutResult.content_size.
+* ScrollArea accepts this value without modification.
+
+### INV-VIEWPORT-CLIP
+
+> Content painting MUST be clipped to viewport rect.
+
+* ScrollArea returns clip_bounds() = viewport extent.
+* paint_node() wraps children in ClipNode at this rect.
+* No content may paint outside the viewport rect.
+* Scrollbars are painted in overlay, on top of clipped content.
+
+---
+
+## 17. Final Note
 
 This RFC exists because scrolling bugs are **structural**, not accidental.
 From this point forward, any new scrollable widget that violates this contract is **incorrect by definition**.

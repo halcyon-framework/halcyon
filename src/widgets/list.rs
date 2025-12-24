@@ -1426,7 +1426,6 @@ impl Widget for List {
         }
 
         let mut y = 0.0;
-        let mut max_width = 0.0_f32;
 
         // Stage 4: Compute instantiation window with prefetch
         // RFC-HAL-134 Phase 6: Use pure helper for prefetch expansion.
@@ -1654,7 +1653,6 @@ impl Widget for List {
                 } else {
                     y += result.size.height;
                 }
-                max_width = max_width.max(result.size.width);
             }
         }
 
@@ -1663,19 +1661,26 @@ impl Widget for List {
         //   set_item_count, set_fallback_height, pending_height_updates (Stage 0).
         // Rebuilding here would violate event-driven measurement policy.
 
-        let width = max_width.clamp(constraints.min_width, constraints.max_width);
-        let height = y.clamp(constraints.min_height, constraints.max_height);
+        // INV-WIDTH-1: List occupies full assigned width from constraints.
+        // Do NOT derive width from child widths - use constraints directly.
+        let width = constraints.max_width;
+
+        // INV-VIRT-SCROLL-4: content_size = full logical size (total items * height).
+        // INV-BOTTOM-ALIGN-1: content_height must include all items for proper scroll extent.
+        let total_content_height = if self.item_height > 0.0 {
+            self.item_count as f32 * self.item_height
+        } else if is_variable_height {
+            self.total_measured_height()
+        } else {
+            y // fallback: use accumulated height
+        };
+
+        // Bounds height = min(content_height, viewport_height).
+        // Ensures List fills viewport when content exceeds it.
+        let height = total_content_height.min(constraints.max_height);
         self.bounds = Size::new(width, height);
 
-        // INV-VIRT-SCROLL-4: content_size = full logical size.
-        let content_size = if self.item_height > 0.0 {
-            Size::new(width, self.item_count as f32 * self.item_height)
-        } else if is_variable_height {
-            let total_height = self.total_measured_height();
-            Size::new(width, total_height.max(self.bounds.height))
-        } else {
-            self.bounds
-        };
+        let content_size = Size::new(width, total_content_height);
 
         // INV-VIRT-SCROLL-4: content_size.height >= logical height (fixed-height).
         debug_assert!(
@@ -2033,8 +2038,9 @@ pub mod demo {
             constraints: Constraints,
             _children: &[NodeId],
         ) -> LayoutResult {
-            let width = constraints.max_width.min(400.0);
-            LayoutResult::fit(Size::new(width, self.item_height))
+            // INV-WIDTH-1: Slot width = constraints.max_width (viewport width).
+            // Do NOT cap width - slots must fill the viewport.
+            LayoutResult::fit(Size::new(constraints.max_width, self.item_height))
         }
 
         fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
