@@ -1081,6 +1081,21 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // RFC-HAL-088 Stage 5: Emit viewport clip for overflow=Clip or scroll containers
     // This is the unified viewport clipping - use node.viewport computed in Stage 4
     if rfc088_clip {
+        // [VP RFC088] instrumentation: log RFC-088 viewport clip (for ALL rfc088 clips)
+        {
+            static VP_RFC088_LOGGED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if !VP_RFC088_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                eprintln!(
+                    "[VP RFC088] viewport=({:.1},{:.1},{:.1},{:.1}) layout_scroll_offset={:?}",
+                    rfc088_viewport.x,
+                    rfc088_viewport.y,
+                    rfc088_viewport.width,
+                    rfc088_viewport.height,
+                    node.layout_scroll_offset
+                );
+            }
+        }
         cx.scene.begin_clip(rfc088_viewport, None);
     }
 
@@ -1094,6 +1109,30 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
             clip_rect.width,
             clip_rect.height,
         );
+
+        // [VP CLIP] instrumentation: log the clip rect applied for scroll containers
+        if scroll_offset.is_some() {
+            static VP_CLIP_LOGGED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if !VP_CLIP_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                eprintln!(
+                    "[VP CLIP] widget_rect=({:.1},{:.1},{:.1},{:.1}) clip_rect=({:.1},{:.1},{:.1},{:.1}) scroll_offset=({:.1},{:.1}) rfc088_clip={} node.layout_scroll_offset={:?}",
+                    abs_rect.x,
+                    abs_rect.y,
+                    abs_rect.width,
+                    abs_rect.height,
+                    abs_clip.x,
+                    abs_clip.y,
+                    abs_clip.width,
+                    abs_clip.height,
+                    scroll_offset.unwrap().0,
+                    scroll_offset.unwrap().1,
+                    rfc088_clip,
+                    node.layout_scroll_offset
+                );
+            }
+        }
+
         // RFC-R-020 Stage 5: Pass rounded corners to scene builder
         cx.scene.begin_clip(abs_clip, clip_rounded);
     }
@@ -3012,6 +3051,22 @@ impl App {
                                 let logical_h = physical_size.height as f32 / scale;
                                 let constraints =
                                     Constraints::loose(Size::new(logical_w, logical_h));
+
+                                // [VP ROOT] instrumentation: window inner size, scale, framebuffer, root constraints
+                                {
+                                    static VP_ROOT_LOGGED: std::sync::atomic::AtomicBool =
+                                        std::sync::atomic::AtomicBool::new(false);
+                                    if !VP_ROOT_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                                        eprintln!(
+                                            "[VP ROOT] inner=({:.1},{:.1}) scale={:.2} fb=({},{}) root_constraints=(min={:.1},{:.1} max={:.1},{:.1})",
+                                            logical_w, logical_h,
+                                            scale,
+                                            physical_size.width, physical_size.height,
+                                            constraints.min_width, constraints.min_height,
+                                            constraints.max_width, constraints.max_height
+                                        );
+                                    }
+                                }
 
                                 // RFC-HAL-041/042: Canonical frame timing
                                 let frame_time = ticker.begin_frame();

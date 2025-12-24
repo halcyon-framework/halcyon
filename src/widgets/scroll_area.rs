@@ -767,6 +767,26 @@ impl Widget for ScrollArea {
 
         self.state.set_content_extent(content_size);
 
+        // [VP SA] instrumentation: constraints, viewport, state, rect
+        {
+            static VP_SA_LOGGED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if !VP_SA_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                eprintln!(
+                    "[VP SA] constraints=(max_w={:.1},max_h={:.1}) viewport_size=({:.1},{:.1}) state.viewport=({:.1},{:.1}) content=({:.1},{:.1}) scroll_y={:.1}",
+                    constraints.max_width,
+                    constraints.max_height,
+                    viewport_size.width,
+                    viewport_size.height,
+                    self.state.viewport_extent.width,
+                    self.state.viewport_extent.height,
+                    content_size.width,
+                    content_size.height,
+                    self.state.logical_offset.y
+                );
+            }
+        }
+
         // RFC-HAL-086 Stage 10: Cancel active drags when geometry ACTUALLY changes.
         // During drag, we capture track geometry at mouse-down. If layout changes
         // mid-drag (window resize, content change), the captured geometry becomes stale.
@@ -796,6 +816,51 @@ impl Widget for ScrollArea {
             assigned_width,
             constraints.max_width
         );
+
+        // =========================================================================
+        // INV-SCROLL-DOMAIN-CLOSED: Scroll domain boundary assertions
+        // =========================================================================
+        //
+        // Verify that:
+        // - max_scroll_y = content_height - viewport_height
+        // - logical_offset is within [0, max_scroll]
+        // - At scroll_y == 0: viewport.top == content.top (0)
+        // - At scroll_y == max: viewport.bottom == content.bottom
+        //
+        // These are TEMPORARY debug assertions for verification.
+        #[cfg(debug_assertions)]
+        {
+            let max_scroll = self.state.max_scroll();
+
+            // Verify max_scroll formula: max_scroll_y = content_height - viewport_height
+            let expected_max_y = (content_size.height - viewport_size.height).max(0.0);
+            debug_assert!(
+                (max_scroll.y - expected_max_y).abs() < 0.01,
+                "INV-SCROLL-DOMAIN-CLOSED VIOLATION: max_scroll.y ({}) != content_height ({}) - viewport_height ({}). \
+                 Formula mismatch.",
+                max_scroll.y,
+                content_size.height,
+                viewport_size.height
+            );
+
+            // Verify logical_offset is clamped correctly
+            let offset = self.state.logical_offset;
+            debug_assert!(
+                offset.y >= 0.0 && offset.y <= max_scroll.y + 0.01,
+                "INV-SCROLL-DOMAIN-CLOSED VIOLATION: logical_offset.y ({}) outside valid range [0, {}].",
+                offset.y,
+                max_scroll.y
+            );
+
+            // INV-ORIGIN-ZERO: At scroll_y == 0, first content pixel is at viewport.top
+            // This is implicit: scroll transform applies -offset, so at offset=0, content at y=0
+            // appears at viewport y=0.
+
+            // INV-SCROLL-DOMAIN-CLOSED: At scroll_y == max, last content pixel is at viewport.bottom
+            // At max_scroll, viewport.top = max_scroll_y, viewport.bottom = max_scroll_y + viewport_height
+            // = (content_height - viewport_height) + viewport_height = content_height
+            // So viewport.bottom == content.bottom.
+        }
 
         // RFC-HAL-131A: Return LayoutResult with scroll info for position computation.
         // No smoothing - logical_offset is the visual offset.

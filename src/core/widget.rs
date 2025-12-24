@@ -95,10 +95,12 @@ impl<'a> LayoutContext<'a> {
         self.tree.restore_widget(child_id, widget, new_rect);
 
         // RFC-HAL-026: Update cached values and clear dirty flag
+        // RFC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         if let Some(node) = self.tree.node_mut(child_id) {
             node.cached_size = size;
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
+            node.layout_scroll_offset = result.scroll_offset;
             // DEBUG: Stamp layout epoch (must match layout_node in app.rs)
             #[cfg(debug_assertions)]
             {
@@ -138,10 +140,12 @@ impl<'a> LayoutContext<'a> {
         self.tree.restore_widget(child_id, widget, new_rect);
 
         // RFC-HAL-026: Update cached values and clear dirty flag
+        // RFC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         if let Some(node) = self.tree.node_mut(child_id) {
             node.cached_size = result.size;
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
+            node.layout_scroll_offset = result.scroll_offset;
             // DEBUG: Stamp layout epoch (must match layout_node in app.rs)
             #[cfg(debug_assertions)]
             {
@@ -184,17 +188,19 @@ impl<'a> LayoutContext<'a> {
 
         // Re-layout with tight constraints
         let constraints = Constraints::tight(size);
-        let _result = widget.layout(self, constraints, &children);
+        let result = widget.layout(self, constraints, &children);
 
         // Restore widget with same x/y, new width/height
         let new_rect = RectF::new(old_rect.x, old_rect.y, size.width, size.height);
         self.tree.restore_widget(child_id, widget, new_rect);
 
         // RFC-HAL-026: Update cached values and clear dirty flag
+        // RFC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         if let Some(node) = self.tree.node_mut(child_id) {
             node.cached_size = size;
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
+            node.layout_scroll_offset = result.scroll_offset;
             // DEBUG: Stamp layout epoch (must match layout_node in app.rs)
             #[cfg(debug_assertions)]
             {
@@ -237,10 +243,12 @@ impl<'a> LayoutContext<'a> {
         self.tree.restore_widget(child_id, widget, new_rect);
 
         // RFC-HAL-026: Update cached values and clear dirty flag
+        // RFC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         if let Some(node) = self.tree.node_mut(child_id) {
             node.cached_size = size;
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
+            node.layout_scroll_offset = result.scroll_offset;
             // DEBUG: Stamp layout epoch (must match layout_node in app.rs)
             #[cfg(debug_assertions)]
             {

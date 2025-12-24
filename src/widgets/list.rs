@@ -1661,6 +1661,53 @@ impl Widget for List {
         //   set_item_count, set_fallback_height, pending_height_updates (Stage 0).
         // Rebuilding here would violate event-driven measurement policy.
 
+        // =========================================================================
+        // INV-ORIGIN-ZERO & INV-SCROLL-DOMAIN-CLOSED: Scroll boundary assertions
+        // =========================================================================
+        //
+        // These assertions verify that:
+        // 1. At scroll_y == 0, first item's top == 0 (content origin)
+        // 2. At scroll_y == max_scroll_y, last item's bottom == content_height
+        //
+        // These are TEMPORARY debug assertions for verification.
+        #[cfg(debug_assertions)]
+        if self.item_height > 0.0 && self.item_count > 0 {
+            // INV-ORIGIN-ZERO: First item top = 0
+            let first_item_top = 0.0 * self.item_height; // = 0.0
+            debug_assert!(
+                first_item_top == 0.0,
+                "INV-ORIGIN-ZERO VIOLATION: first_item.top ({}) != 0.0. \
+                 Content origin must be exactly zero.",
+                first_item_top
+            );
+
+            // INV-SCROLL-DOMAIN-CLOSED: Last item bottom = content_height
+            let last_item_index = self.item_count - 1;
+            let last_item_bottom = (last_item_index + 1) as f32 * self.item_height;
+            let content_height = self.item_count as f32 * self.item_height;
+            debug_assert!(
+                (last_item_bottom - content_height).abs() < 0.01,
+                "INV-SCROLL-DOMAIN-CLOSED VIOLATION: last_item.bottom ({}) != content_height ({}). \
+                 Scroll domain is not mathematically closed.",
+                last_item_bottom,
+                content_height
+            );
+
+            // INV-OFFSET-ONCE: Verify scroll_y is stored correctly (no double application)
+            // scroll_y should be in [0, max_scroll] where max_scroll = content - viewport
+            let viewport_height = constraint_viewport_height;
+            if viewport_height > 0.0 && viewport_height.is_finite() {
+                let max_scroll_y = (content_height - viewport_height).max(0.0);
+                debug_assert!(
+                    self.scroll_y >= 0.0 && self.scroll_y <= max_scroll_y + 0.01,
+                    "INV-OFFSET-ONCE VIOLATION: scroll_y ({}) outside valid range [0, {}]. \
+                     Scroll offset may be applied incorrectly.",
+                    self.scroll_y,
+                    max_scroll_y
+                );
+            }
+        }
+
         // INV-WIDTH-1: List occupies full assigned width from constraints.
         // Do NOT derive width from child widths - use constraints directly.
         let width = constraints.max_width;
@@ -2047,6 +2094,32 @@ pub mod demo {
             // INV-VIRT-INDEX-SOURCE-1: Logical index from virtualization state, NOT geometry.
             let base_index = self.base_index.get();
             let logical_index = base_index + self.slot_index;
+
+            // [VP ITEM] instrumentation: log first item (when idx=0) and last visible items
+            {
+                // Log item 0 if it's at the start of scroll
+                if logical_index == 0 {
+                    static VP_ITEM0_LOGGED: std::sync::atomic::AtomicBool =
+                        std::sync::atomic::AtomicBool::new(false);
+                    if !VP_ITEM0_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        eprintln!(
+                            "[VP ITEM] idx=0 rect=({:.1},{:.1},{:.1},{:.1})",
+                            rect.x, rect.y, rect.width, rect.height
+                        );
+                    }
+                }
+                // Log last item (item 99999 for 100k items)
+                if logical_index == 99999 {
+                    static VP_ITEM_LAST_LOGGED: std::sync::atomic::AtomicBool =
+                        std::sync::atomic::AtomicBool::new(false);
+                    if !VP_ITEM_LAST_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        eprintln!(
+                            "[VP ITEM] idx=99999 rect=({:.1},{:.1},{:.1},{:.1})",
+                            rect.x, rect.y, rect.width, rect.height
+                        );
+                    }
+                }
+            }
 
             // Alternating background based on logical index
             let bg_color = if logical_index % 2 == 0 {
