@@ -370,13 +370,14 @@ impl Flex {
             cursor += it.final_main + gap;
         }
 
-        // Second layout pass: re-layout children with tight width, loose height.
-        // This allows children with fixed height (e.g., Container.with_height(50)) to compute their own height.
-        // Do NOT try to enforce "main axis must stay identical" or stretch via constraints.
-        // Children compute their own cross size; we position them via rects.
+        // Second layout pass: re-layout children with TIGHT constraints based on computed rects.
+        // This ensures children know their assigned size (critical for ScrollArea viewport).
+        // For Vertical (column): width tight (cross), height tight (main)
+        // For Horizontal (row): width tight (main), height tight (cross)
         for it in &items {
             if let Some(rect) = cx.tree.get_rect(it.node) {
-                let constraints = Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY);
+                let constraints =
+                    Constraints::new(rect.width, rect.width, rect.height, rect.height);
                 cx.relayout_child_with_constraints(it.node, constraints);
             }
         }

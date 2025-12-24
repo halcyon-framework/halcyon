@@ -1738,4 +1738,11 @@ pub enum FusedInputEvent {
         time: Instant,
         dt: std::time::Duration,
     },
+
+    /// RFC-HAL-044: Window resize event for viewport updates
+    /// INV-RESIZE-SIGNAL-1: Every resize must be delivered to active Screen
+    Resize {
+        width: f32,
+        height: f32,
+    },
 }

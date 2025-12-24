@@ -202,6 +202,57 @@ INV-VIRT-SCROLL-4
     Reason: kills "layout side effects" by construction.
 
 ────────────────────────────────────────────────────────────────────────────────
+
+D.3 Constraint-Driven Viewport (RFC-HAL-NNN Addition)
+
+INV-LIST-VIEWPORT-1
+    List MUST derive viewport_height from LayoutConstraints.max_height during layout().
+    External setters (set_viewport_height) are FORBIDDEN.
+
+    Source: constraints.max_height in layout()
+    Forbidden: Storing viewport height via setters or events
+
+INV-LIST-VIRTUALIZATION-1
+    Visible slot count MUST be computed inside layout() as:
+
+        ceil(viewport_height / item_height) + overscan
+
+    Where viewport_height comes from constraints.max_height.
+    This computation happens once per layout pass, not externally.
+
+INV-LIST-STATE-1
+    List MUST NOT store viewport geometry as mutable runtime state.
+
+    Forbidden:
+    - set_viewport_height() as externally callable mutation
+    - resize listeners that mutate viewport state
+    - engine sync hooks pushing geometry into the widget
+
+    Viewport geometry is ephemeral: derived from constraints, used in layout, discarded.
+
+INV-LAYOUT-AUTHORITY-1
+    Layout constraints are authoritative for viewport geometry.
+
+    If constraints change (e.g., window resize):
+    - Layout recomputes with new constraints
+    - visible_range recomputes automatically
+    - Virtualization updates without explicit invalidation
+
+    No explicit invalidation APIs are allowed for viewport-triggered updates.
+    The layout system's constraint propagation IS the invalidation mechanism.
+
+INV-CONSTRAINT-FLOW-1
+    ScrollArea MUST pass its viewport_height as constraints.max_height to content.
+
+    This enables constraint-driven virtualization:
+    - ScrollArea receives constraints from parent
+    - ScrollArea determines viewport_size from constraints
+    - ScrollArea passes viewport_height as max_height to List
+    - List derives visible_range from constraints.max_height
+
+    The constraint chain is: Window → Layout → ScrollArea → List → visible_range.
+
+────────────────────────────────────────────────────────────────────────────────
 SECTION E: Slot Pool Contract
 ────────────────────────────────────────────────────────────────────────────────
 

@@ -14,11 +14,13 @@
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::layout::Alignment;
 use halcyon::core::widget::Widget;
 use halcyon::widgets::label::Label;
-use halcyon::widgets::list::List;
+use halcyon::widgets::list::{List, SlotFactory, demo::VirtualizedSlot};
 use halcyon::widgets::list_state::SelectionMode;
 use halcyon::widgets::scroll_area::ScrollArea;
+use std::rc::Rc;
 
 const ITEM_HEIGHT: f32 = 32.0;
 const ITEM_COUNT: usize = 100_000;
@@ -76,8 +78,10 @@ impl Screen for VirtualizedListDemo {
         }
         self.built = true;
 
-        // Root container
-        let root = cx.mount_child(Box::new(halcyon::widgets::flex::Flex::column()));
+        // Root container with Alignment::Stretch to fill window width
+        let root = cx.mount_child(Box::new(
+            halcyon::widgets::flex::Flex::column().with_align_items(Alignment::Stretch),
+        ));
 
         // Create List widget
         // INV-LIST-STATE-1: NO set_viewport_height - viewport derived from constraints
@@ -86,6 +90,11 @@ impl Screen for VirtualizedListDemo {
         let mut list = List::new(SelectionMode::Single);
         list.set_item_count(ITEM_COUNT);
         list.set_item_height(ITEM_HEIGHT);
+
+        // Set slot factory to create VirtualizedSlot widgets
+        let slot_factory: SlotFactory =
+            Rc::new(|slot_idx, height| Box::new(VirtualizedSlot::new(slot_idx, height)));
+        list.set_slot_factory(slot_factory);
 
         // Create ScrollArea - content_size is the full logical size
         // Viewport size determined by layout constraints, NOT fixed here

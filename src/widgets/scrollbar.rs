@@ -365,11 +365,6 @@ impl ScrollbarV {
         self.drag_thumb_len = thumb_len;
         self.drag_max_scroll = max_scroll;
         self.state = ScrollbarState::Pressed;
-
-        eprintln!(
-            "[SCROLLBAR V] begin_drag: y={:.1} scroll={:.1} track=[{:.1},{:.1}] thumb={:.1} max={:.1}",
-            y, current_scroll, track_top, track_bottom, thumb_len, max_scroll
-        );
     }
 
     /// Update drag and return new scroll offset
@@ -388,7 +383,7 @@ impl ScrollbarV {
             return self.drag_start_scroll;
         }
 
-        let scroll = thumb_drag_to_scroll_y(
+        thumb_drag_to_scroll_y(
             current_y,
             self.drag_start_y,
             self.drag_start_scroll,
@@ -396,14 +391,7 @@ impl ScrollbarV {
             self.drag_track_bottom,
             self.drag_thumb_len,
             self.drag_max_scroll,
-        );
-
-        eprintln!(
-            "[SCROLLBAR V] update_drag: y={:.1} -> scroll={:.1}",
-            current_y, scroll
-        );
-
-        scroll
+        )
     }
 
     /// End drag operation
@@ -577,11 +565,6 @@ impl ScrollbarH {
         self.drag_thumb_len = thumb_len;
         self.drag_max_scroll = max_scroll;
         self.state = ScrollbarState::Pressed;
-
-        eprintln!(
-            "[SCROLLBAR H] begin_drag: x={:.1} scroll={:.1} track=[{:.1},{:.1}] thumb={:.1} max={:.1}",
-            x, current_scroll, track_left, track_right, thumb_len, max_scroll
-        );
     }
 
     /// Update drag and return new scroll offset
@@ -594,7 +577,7 @@ impl ScrollbarH {
             return self.drag_start_scroll;
         }
 
-        let scroll = thumb_drag_to_scroll_x(
+        thumb_drag_to_scroll_x(
             current_x,
             self.drag_start_x,
             self.drag_start_scroll,
@@ -602,14 +585,7 @@ impl ScrollbarH {
             self.drag_track_right,
             self.drag_thumb_len,
             self.drag_max_scroll,
-        );
-
-        eprintln!(
-            "[SCROLLBAR H] update_drag: x={:.1} -> scroll={:.1}",
-            current_x, scroll
-        );
-
-        scroll
+        )
     }
 
     /// End drag operation

@@ -503,7 +503,6 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
         for list_id in list_nodes {
             let changed = if let Some(node) = tree.node_mut(list_id) {
                 if let Some(list) = node.widget.as_any_mut().downcast_mut::<List>() {
-                    // Pre-layout: List should be in ScrollCompute phase (default between frames)
                     list.update_visible_range_from_scroll(scroll_y)
                 } else {
                     false
@@ -567,7 +566,6 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
         for list_id in list_nodes {
             if let Some(node) = tree.node_mut(list_id) {
                 if let Some(list) = node.widget.as_any_mut().downcast_mut::<List>() {
-                    // INV-SCROLL-SYNC-4: List should be in ScrollCompute phase after layout
                     list.update_visible_range_from_scroll(scroll_y);
                 }
             }

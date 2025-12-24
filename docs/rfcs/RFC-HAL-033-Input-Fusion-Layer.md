@@ -634,6 +634,12 @@ let mut fused_events = Vec::new();
 
     * Initial implementation can use `Vec`s, but design MUST allow pooling / fixed buffers later.
 
+6. **INV-RESIZE-SIGNAL-1: Resize events delivered to Screen**
+
+    * Every window resize MUST be delivered to the active Screen as a `FusedInputEvent::Resize`.
+    * Layout constraint updates alone are insufficient for stateful widgets that depend on viewport dimensions.
+    * Screens are responsible for updating List, ScrollArea, and other viewport-dependent widgets when resize events are received.
+
 ---
 
 ## 11. Implementation Checklist

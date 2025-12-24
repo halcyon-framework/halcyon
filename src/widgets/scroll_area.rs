@@ -707,9 +707,17 @@ impl Widget for ScrollArea {
         } else {
             Size::new(constraints.max_width, constraints.max_height)
         };
+
+        // Track old extents for drag cancellation check
+        let old_viewport = self.state.viewport_extent;
+        let old_content = self.state.content_extent;
+
         self.state.set_viewport_extent(viewport_size);
 
-        // Content gets infinite vertical space to determine its natural size
+        // INV-LAYOUT-AUTHORITY-1: Layout constraints are authoritative.
+        // Content receives viewport height as max_height, enabling constraint-driven
+        // virtualization. List derives visible slot count from this constraint.
+        //
         // RFC-HAL-086 Stage 8: Width constraint depends on horizontal scroll setting
         // - If horizontal scroll enabled: infinite width (content can exceed viewport)
         // - If horizontal scroll disabled: constrained to viewport (content wraps)
@@ -718,7 +726,9 @@ impl Widget for ScrollArea {
         } else {
             viewport_size.width
         };
-        let content_constraints = Constraints::new(0.0, max_content_width, 0.0, f32::INFINITY);
+        // INV-LIST-VIEWPORT-1: Viewport height passed as constraint, not via setter.
+        let content_constraints =
+            Constraints::new(0.0, max_content_width, 0.0, viewport_size.height);
 
         // RFC-HAL-131A Stage 14: Anchor resolution moved to post-layout phase.
         // See post_layout_resolve_scroll_anchors() in app.rs.
@@ -757,11 +767,17 @@ impl Widget for ScrollArea {
 
         self.state.set_content_extent(content_size);
 
-        // RFC-HAL-086 Stage 10: Cancel active drags when geometry changes.
+        // RFC-HAL-086 Stage 10: Cancel active drags when geometry ACTUALLY changes.
         // During drag, we capture track geometry at mouse-down. If layout changes
         // mid-drag (window resize, content change), the captured geometry becomes stale.
         // Cancel to prevent jumpy behavior; user can start a new drag.
-        if self.scrollbar_v.dragging || self.scrollbar_h.dragging {
+        // NOTE: Only cancel if viewport or content extent changed, NOT on every layout pass.
+        let geometry_changed = (old_viewport.width - viewport_size.width).abs() > 0.5
+            || (old_viewport.height - viewport_size.height).abs() > 0.5
+            || (old_content.width - content_size.width).abs() > 0.5
+            || (old_content.height - content_size.height).abs() > 0.5;
+
+        if geometry_changed && (self.scrollbar_v.dragging || self.scrollbar_h.dragging) {
             self.scrollbar_v.dragging = false;
             self.scrollbar_h.dragging = false;
         }

@@ -2206,6 +2206,12 @@ impl EventRouter {
                 // Tick events are not routed to widgets currently
                 // Can be used for animations in the future
             }
+
+            FusedInputEvent::Resize { .. } => {
+                // INV-RESIZE-SIGNAL-1: Resize events are delivered to Screen::handle_input,
+                // not routed through the widget tree. The Screen is responsible for updating
+                // any stateful widgets (List, ScrollArea) that depend on viewport dimensions.
+            }
         }
     }
 }
