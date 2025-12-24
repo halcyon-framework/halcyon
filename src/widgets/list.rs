@@ -2329,16 +2329,25 @@ pub mod demo {
                 }
             }
 
-            // INV-ITEM-STATELESS-1: Background color derived from ui_state at paint-time.
-            // Priority order: pressed > hovered > selected > focused > alternating
-            let bg_color = if ui_state.pressed {
-                // Pressed: darker accent
-                Color::new(0.15, 0.35, 0.55, 1.0)
-            } else if ui_state.hovered {
-                // Hovered: subtle highlight
-                Color::new(0.22, 0.22, 0.28, 1.0)
-            } else if ui_state.selected {
-                // Selected: accent color
+            // ===================================================================
+            // INV-ITEM-STATELESS-1: Background color from layered composition.
+            //
+            // Layered model (NOT priority-branching):
+            //   base semantic state + hover modifier + pressed modifier
+            //
+            // Base layer (exactly one):
+            //   - selected → selection base color
+            //   - focused → focus base color
+            //   - alternating → row stripe color
+            //
+            // Modifier layers (additive):
+            //   - hover → lighten base (does NOT replace selection)
+            //   - pressed → darken (dominates hover, preserves selection identity)
+            // ===================================================================
+
+            // Step 1: Determine base color from semantic state (exact order)
+            let base_color = if ui_state.selected {
+                // Selected: accent color (selection identity)
                 Color::new(0.20, 0.40, 0.60, 1.0)
             } else if ui_state.focused {
                 // Focused but not selected: subtle focus indicator
@@ -2349,6 +2358,33 @@ pub mod demo {
             } else {
                 // Alternating background (odd)
                 Color::new(0.16, 0.16, 0.20, 1.0)
+            };
+
+            // Step 2: Apply hover modifier (lighten base, never replace)
+            let hover_modified = if ui_state.hovered {
+                // Hover lightens the base by adding ~0.06 to each channel
+                Color::new(
+                    (base_color.r + 0.06).min(1.0),
+                    (base_color.g + 0.06).min(1.0),
+                    (base_color.b + 0.06).min(1.0),
+                    base_color.a,
+                )
+            } else {
+                base_color
+            };
+
+            // Step 3: Apply pressed modifier (darken, dominates hover visually)
+            let bg_color = if ui_state.pressed {
+                // Pressed darkens by multiplying each channel by ~0.75
+                // Selection identity preserved: selected+pressed ≠ unselected+pressed
+                Color::new(
+                    hover_modified.r * 0.75,
+                    hover_modified.g * 0.75,
+                    hover_modified.b * 0.75,
+                    hover_modified.a,
+                )
+            } else {
+                hover_modified
             };
             cx.scene.push_rect(rect, bg_color, 0);
 
