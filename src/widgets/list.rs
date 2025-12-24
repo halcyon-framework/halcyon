@@ -761,11 +761,24 @@ impl List {
     fn hit_test_item(&self, local_y: f32) -> Option<usize> {
         // Bounds check: local_y must be within viewport
         if local_y < 0.0 || local_y >= self.bounds.height || self.item_count == 0 {
+            tracing::debug!(
+                "[DIAG] hit_test_item REJECTED: local_y={:.1}, bounds.height={:.1}, item_count={}",
+                local_y,
+                self.bounds.height,
+                self.item_count
+            );
             return None;
         }
 
         // Convert viewport-relative to content-relative coordinate
         let content_y = self.scroll_y + local_y;
+        tracing::debug!(
+            "[DIAG] hit_test_item: local_y={:.1}, scroll_y={:.1}, content_y={:.1}, item_height={:.1}",
+            local_y,
+            self.scroll_y,
+            content_y,
+            self.item_height
+        );
 
         if self.item_height > 0.0 {
             // Fixed-height mode: simple division
@@ -829,6 +842,14 @@ impl List {
         if self.current_phase != ListPhase::ScrollCompute {
             return false;
         }
+
+        // DIAGNOSTIC: Log scroll updates
+        let old_scroll_y = self.scroll_y;
+        tracing::debug!(
+            "[DIAG] update_visible_range_from_scroll: old_scroll_y={:.1}, new_scroll_y={:.1}",
+            old_scroll_y,
+            scroll_y
+        );
 
         // Store scroll_y
         self.scroll_y = scroll_y;
@@ -930,6 +951,69 @@ impl List {
 
         // Clamp to ≥ 0
         Some(scroll_y.max(0.0))
+    }
+
+    /// Ensure the given index is visible, scrolling if necessary.
+    ///
+    /// This directly updates scroll_y, visible_range, and notifies via on_scroll_request.
+    /// Call this after keyboard navigation changes focus/selection.
+    pub fn ensure_index_visible(&mut self, index: usize) {
+        // Empty list or invalid index: nothing to do
+        if self.item_count == 0 || index >= self.item_count {
+            return;
+        }
+
+        // Invalid configuration: nothing to do
+        if self.cached_viewport_height <= 0.0 {
+            return;
+        }
+
+        // Compute item bounds
+        let (item_top, item_bottom) = if self.item_height > 0.0 {
+            // Fixed-height mode
+            let top = index as f32 * self.item_height;
+            let bottom = top + self.item_height;
+            (top, bottom)
+        } else {
+            // Variable-height mode
+            let top = self.item_y_position(index);
+            let bottom = top + self.item_display_height(index);
+            (top, bottom)
+        };
+
+        // Viewport bounds
+        let view_top = self.scroll_y;
+        let view_bottom = self.scroll_y + self.cached_viewport_height;
+
+        // Calculate new scroll position if needed
+        let new_scroll_y = if item_top < view_top {
+            // Item is above viewport: align top
+            item_top
+        } else if item_bottom > view_bottom {
+            // Item is below viewport: align bottom
+            item_bottom - self.cached_viewport_height
+        } else {
+            // Already visible: no change needed
+            return;
+        };
+
+        // Clamp to valid scroll range
+        let content_height = if self.item_height > 0.0 {
+            self.item_count as f32 * self.item_height
+        } else {
+            self.total_measured_height()
+        };
+        let max_scroll = (content_height - self.cached_viewport_height).max(0.0);
+        let clamped_scroll_y = new_scroll_y.clamp(0.0, max_scroll);
+
+        // Update scroll_y and visible_range
+        self.update_visible_range_from_scroll(clamped_scroll_y);
+        self.sync_visual_snapshot();
+
+        // Notify external components
+        if let Some(callback) = &mut self.on_scroll_request {
+            callback(clamped_scroll_y);
+        }
     }
 
     /// Set disabled state.
@@ -1287,13 +1371,11 @@ impl List {
             }
         }
 
-        // Stage 7: Scroll request on focus change
+        // Stage 7: Auto-scroll on focus change
         let focus_after = self.state.focused_id;
         if focus_after != focus_before {
-            if let Some(scroll_y) = self.desired_scroll_for_focus() {
-                if let Some(callback) = &mut self.on_scroll_request {
-                    callback(scroll_y);
-                }
+            if let Some(index) = self.state.focused_index() {
+                self.ensure_index_visible(index);
             }
         }
     }
@@ -1934,7 +2016,7 @@ impl Widget for List {
         true
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if self.state.disabled {
             return false;
         }
@@ -1954,7 +2036,43 @@ impl Widget for List {
 
         match event {
             Event::Pointer(pe) => {
-                let (_, local_y) = pe.local_pos;
+                // RFC-HAL-086 Stage 10: Get List's absolute rect from authoritative source.
+                // This is the canonical global position, same coordinate space as pe.global_pos.
+                // Do NOT use pe.local_pos - that is target-local (child slot), not List-local.
+                let Some(rect) = cx.widget_global_rect() else {
+                    tracing::debug!(
+                        "[DIAG] List::handle_event: widget_global_rect() returned None"
+                    );
+                    return false;
+                };
+                let list_local_y = pe.global_pos.1 - rect.y;
+
+                // DIAGNOSTIC: Log Down/Up pointer events reaching List (eprintln for guaranteed output)
+                if matches!(pe.kind, PointerEventKind::Down | PointerEventKind::Up) {
+                    eprintln!(
+                        "[DIAG] List::handle_event: phase={:?}, kind={:?}, button={:?}, \
+                         global_pos=({:.1}, {:.1}), local_pos=({:.1}, {:.1}), \
+                         rect=(x={:.1}, y={:.1}, w={:.1}, h={:.1}), \
+                         bounds.height={:.1}, scroll_y={:.1}, item_count={}, item_height={:.1}, \
+                         visible_range={:?}",
+                        phase,
+                        pe.kind,
+                        pe.button,
+                        pe.global_pos.0,
+                        pe.global_pos.1,
+                        pe.local_pos.0,
+                        pe.local_pos.1,
+                        rect.x,
+                        rect.y,
+                        rect.width,
+                        rect.height,
+                        self.bounds.height,
+                        self.scroll_y,
+                        self.item_count,
+                        self.item_height,
+                        self.visible_range
+                    );
+                }
 
                 match pe.kind {
                     // =========================================================
@@ -1962,7 +2080,7 @@ impl Widget for List {
                     // =========================================================
                     PointerEventKind::Move => {
                         if phase == EventPhase::Capture {
-                            let hit_index = self.hit_test_item(local_y);
+                            let hit_index = self.hit_test_item(list_local_y);
                             if self.hovered_index != hit_index {
                                 self.hovered_index = hit_index;
                                 self.sync_visual_snapshot();
@@ -1977,7 +2095,7 @@ impl Widget for List {
                     // =========================================================
                     PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
                         if phase == EventPhase::Capture {
-                            let hit_index = self.hit_test_item(local_y);
+                            let hit_index = self.hit_test_item(list_local_y);
                             self.pressed_index = hit_index;
                             // Also update hover to match
                             if self.hovered_index != hit_index {
@@ -1990,31 +2108,52 @@ impl Widget for List {
                     }
 
                     PointerEventKind::Up if pe.button == Some(PointerButton::Primary) => {
-                        // Clear pressed state in Capture phase
-                        if phase == EventPhase::Capture {
-                            self.pressed_index = None;
-                            self.sync_visual_snapshot();
-                        }
-
                         // =========================================================
                         // INV-LIST-ACTIVATE-PROJECTION-1:
                         // All pointer-based activation MUST resolve LogicalItemId
-                        // via hit_test_item(local_y), never via slot geometry.
+                        // via hit_test_item(list_local_y), never via slot geometry.
                         //
-                        // This ensures activation works correctly for items
-                        // revealed by scrolling, using the same path as hover.
+                        // Activation in Capture phase ensures it works regardless
+                        // of whether the event target is List or a child slot.
                         // =========================================================
-                        if phase == EventPhase::Target {
-                            // Handle empty space click
-                            if local_y >= self.bounds.height || self.item_count == 0 {
-                                self.handle_empty_space_click();
-                                return true;
-                            }
+                        if phase == EventPhase::Capture {
+                            // Clear pressed state
+                            self.pressed_index = None;
+                            self.sync_visual_snapshot();
 
-                            // Handle item click via hit_test_item (scroll-aware)
-                            if let Some(index) = self.hit_test_item(local_y) {
+                            // DIAGNOSTIC: Detailed activation path logging
+                            let hit_index = self.hit_test_item(list_local_y);
+                            let content_y = self.scroll_y + list_local_y;
+                            eprintln!(
+                                "[DIAG] PointerUp CAPTURE: list_local_y={:.1}, content_y={:.1}, \
+                                 scroll_y={:.1}, bounds.height={:.1}, item_height={:.1}, \
+                                 hit_test_item={:?}, in_viewport={}",
+                                list_local_y,
+                                content_y,
+                                self.scroll_y,
+                                self.bounds.height,
+                                self.item_height,
+                                hit_index,
+                                list_local_y >= 0.0 && list_local_y < self.bounds.height
+                            );
+
+                            // Activate item via hit_test_item (scroll-aware)
+                            if let Some(index) = hit_index {
+                                eprintln!("[DIAG] ACTIVATING index={}, returning true", index);
                                 self.apply_selection(index, SelectionIntent::Replace);
+                                // INV-LIST-FOCUS-ON-ACTIVATE-1: List MUST take focus on pointer activation
+                                cx.request_focus();
                                 self.dispatch(ListAction::Activate);
+                                return true; // Consume: activation handled
+                            }
+                            eprintln!("[DIAG] hit_test_item returned None, NOT consuming");
+                            // No item hit: don't consume, allow empty space handling
+                        }
+
+                        // Handle empty space click in Target phase
+                        if phase == EventPhase::Target {
+                            if list_local_y >= self.bounds.height || self.item_count == 0 {
+                                self.handle_empty_space_click();
                                 return true;
                             }
                         }

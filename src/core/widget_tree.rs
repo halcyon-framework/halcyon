@@ -1550,29 +1550,58 @@ impl WidgetTree {
         // Keep absolute_paint_rect for containment check and local_pos calculations
         let abs_rect = node.absolute_paint_rect;
 
-        // RFC-HAL-086 Stage 7: Transform pointer to content coordinates
-        // Content is at abs_rect origin but visually shifted by -scroll_offset
-        // So screen point (pointer_x, pointer_y) corresponds to content point (pointer_x + scroll_x, pointer_y + scroll_y)
+        // INV-HITTEST-PAINT-SPACE-1: Hit-testing in scroll containers.
+        //
+        // All abs_rect values are in CONTENT space (scroll not applied during layout).
+        // Hit-testing converts screen coords → content coords using accumulated scroll_offset.
+        //
+        // content_coords = pointer + scroll_offset
+        //
+        // For a widget at content position P to be visually at screen position S:
+        //   S = P - scroll_offset
+        //   P = S + scroll_offset = content_coords
+        //
+        // ISSUE: Widgets like List have abs_rect.height clamped to VIEWPORT height (600),
+        // but their content extends much further (3200000 for 100k items).
+        // Using content coords to check against clamped height fails.
+        //
+        // FIX: For nodes that are INSIDE a scroll container (scroll_offset != 0), we need
+        // children's containment to succeed even if the parent's height is clamped.
+        // We use SCREEN coords for the initial bounds check (is pointer in viewport?),
+        // then recurse into children using content coords.
         let content_x = pointer_x + scroll_offset.0;
         let content_y = pointer_y + scroll_offset.1;
 
-        // Check if point is inside this node's rect in content/layout space
-        // Note: viewport-based clipping is NOT used here because viewport doesn't account for
-        // scroll containers. Content at layout y=1200 can be scrolled into view even though
-        // its viewport (intersection with window) would be empty. The scroll_offset transformation
-        // above handles the mapping from screen coords to content coords.
-        if content_x < abs_rect.x
-            || content_x >= abs_rect.x + abs_rect.width
-            || content_y < abs_rect.y
-            || content_y >= abs_rect.y + abs_rect.height
-        {
+        // Check containment: use screen coords if inside scroll container (for viewport check),
+        // use content coords otherwise.
+        let inside_scroll = scroll_offset.0 != 0.0 || scroll_offset.1 != 0.0;
+
+        // INV-HITTEST-PROJECTION-CHAIN-1: For content inside scroll containers,
+        // skip containment check on intermediate containers (they may have clamped heights).
+        // The scroll container itself (scroll_offset = 0) and leaf nodes still check bounds.
+        let passes_containment = if inside_scroll && node.first_child.is_some() {
+            // Inside scroll container with children: check X only, skip Y height check.
+            // The scroll container already verified we're in its viewport.
+            // Children (slots) will do precise Y containment in content space.
+            pointer_x >= abs_rect.x && pointer_x < abs_rect.x + abs_rect.width
+        } else {
+            // Normal containment: use content coords against layout rect
+            content_x >= abs_rect.x
+                && content_x < abs_rect.x + abs_rect.width
+                && content_y >= abs_rect.y
+                && content_y < abs_rect.y + abs_rect.height
+        };
+
+        if !passes_containment {
             return None;
         }
 
         // Add to path (use actual widget rect, not clipped viewport)
         path.push((node_id, abs_rect));
 
-        // RFC-HAL-086 Stage 7: Check if this node has scroll offset for its children
+        // INV-HITTEST-PROJECTION-CHAIN-1: Get this node's scroll offset for children.
+        // If this node provides scroll_offset (e.g., ScrollArea), accumulate it.
+        // Children's abs_rect is in CONTENT space, so we need to transform pointer coords.
         let child_scroll_offset = if let Some((sx, sy)) = node.widget.scroll_offset() {
             (scroll_offset.0 + sx, scroll_offset.1 + sy)
         } else {

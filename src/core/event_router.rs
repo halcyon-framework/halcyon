@@ -1235,6 +1235,30 @@ impl EventRouter {
         false
     }
 
+    /// INV-FOCUS-ON-CLICK-ANCESTOR-1: Find nearest focusable ancestor.
+    ///
+    /// On primary pointer down, if the hit target is not focusable, walk ancestors
+    /// to find a focusable one. Returns None if no focusable ancestor exists.
+    fn find_focusable_ancestor(
+        &self,
+        tree: &WidgetTree,
+        widget_id: TreeWidgetId,
+    ) -> Option<TreeWidgetId> {
+        let mut node_id = tree.find_node_by_widget_id(widget_id)?;
+
+        loop {
+            let node = tree.node(node_id)?;
+
+            // Check if this node is focusable
+            if node.widget.focusable() {
+                return Some(node.id);
+            }
+
+            // Move to parent
+            node_id = node.parent?;
+        }
+    }
+
     /// RFC-HAL-038: Check if a widget exists in the tree.
     fn widget_exists(&self, tree: &WidgetTree, widget_id: TreeWidgetId) -> bool {
         tree.find_node_by_widget_id(widget_id).is_some()
@@ -1807,13 +1831,21 @@ impl EventRouter {
                 // If capture is active, do NOT allow any pointer-driven focus changes.
                 // This prevents focus-steal while dragging or holding a button pressed.
                 // RFC-HAL-128: Use PointerCaptureManager for capture state
+                // INV-FOCUS-ON-CLICK-ANCESTOR-1: Assign focus on primary click.
+                // If hit target is not focusable, walk ancestors to find focusable one.
                 if button == PointerButton::Primary
                     && !self.pointer_capture_manager.is_captured(PointerId::MOUSE)
                 {
                     if let Some(hit_result) = tree.hit_test(pos.x, pos.y) {
                         let target_id = hit_result.widget_id;
-                        if self.is_widget_focusable(tree, target_id) {
-                            self.request_focus_for_widget(tree, target_id);
+                        // First try the target, then walk ancestors
+                        let focus_target = if self.is_widget_focusable(tree, target_id) {
+                            Some(target_id)
+                        } else {
+                            self.find_focusable_ancestor(tree, target_id)
+                        };
+                        if let Some(widget_id) = focus_target {
+                            self.request_focus_for_widget(tree, widget_id);
                         }
                     }
                 }
