@@ -356,6 +356,12 @@ struct ListVisualSnapshot {
     focused_index: Option<usize>,
     list_has_focus: bool,
     disabled: bool,
+    /// RFC-HAL-131C: Currently hovered item index (pointer over).
+    /// INV-LIST-HOVER-2: At most one hovered item.
+    hovered_index: Option<usize>,
+    /// RFC-HAL-131C: Currently pressed item index (pointer down, not released).
+    /// INV-LIST-PRESSED-2: At most one pressed item.
+    pressed_index: Option<usize>,
 }
 
 impl ListVisualSnapshot {
@@ -365,6 +371,8 @@ impl ListVisualSnapshot {
             focused_index: None,
             list_has_focus: false,
             disabled: false,
+            hovered_index: None,
+            pressed_index: None,
         }
     }
 
@@ -429,6 +437,17 @@ pub struct List {
     // Slot factory for generic slot widget creation (avoids List depending on demo types).
     // If None, falls back to demo::VirtualizedSlot for backward compatibility.
     slot_factory: Option<SlotFactory>,
+    // =========================================================================
+    // Hover/Pressed Interaction State (RFC-HAL-131C Input Projection)
+    // =========================================================================
+    // INV-LIST-HOVER-1: Hover state is List-owned, bound to LogicalItemId.
+    // INV-LIST-HOVER-2: Exactly one hovered item per list (or none).
+    // INV-LIST-PRESSED-1: Pressed state is List-owned, bound to LogicalItemId.
+    // INV-LIST-PRESSED-2: Pressed item is unique (or none).
+    // INV-LIST-PRESSED-3: Pressed survives minor pointer motion and slot reuse.
+    // INV-LIST-PRESSED-4: Pressed does NOT survive focus loss.
+    hovered_index: Option<usize>,
+    pressed_index: Option<usize>,
 }
 
 impl List {
@@ -460,12 +479,15 @@ impl List {
             current_phase: ListPhase::ScrollCompute,
             self_node_id: None,
             slot_factory: None,
+            hovered_index: None,
+            pressed_index: None,
         }
     }
 
     /// Sync the visual snapshot with current state.
-    /// Must be called after any mutation to state, focused, or disabled.
+    /// Must be called after any mutation to state, focused, hovered, pressed, or disabled.
     /// RFC-HAL-131D: Converts from LogicalItemId to index for rendering.
+    /// RFC-HAL-131C: Includes hover/pressed state for input projection.
     /// INV-REALIZATION-VIEW-1: Visual snapshot reflects authoritative state.
     fn sync_visual_snapshot(&self) {
         let mut snapshot = self.visual_snapshot.borrow_mut();
@@ -474,6 +496,9 @@ impl List {
         snapshot.focused_index = self.state.focused_index();
         snapshot.list_has_focus = self.focused;
         snapshot.disabled = self.state.disabled;
+        // RFC-HAL-131C: Copy hover/pressed state for input projection
+        snapshot.hovered_index = self.hovered_index;
+        snapshot.pressed_index = self.pressed_index;
     }
 
     /// Set the number of logical items in the list.
@@ -687,6 +712,53 @@ impl List {
             }
         }
         lo.min(self.item_count)
+    }
+
+    /// RFC-HAL-131C: Hit-test a local Y coordinate to find the logical item index.
+    ///
+    /// Converts viewport-relative local_y to content-relative coordinate using scroll_y,
+    /// then finds which logical item contains that point.
+    ///
+    /// INV-INPUT-PROJECTION-1: Projects pointer position to LogicalItemId via geometry.
+    /// INV-LIST-HOVER-1: Used for hover tracking - hover binds to LogicalItemId, not slot.
+    ///
+    /// Returns None if:
+    /// - local_y is outside viewport bounds (negative or >= height)
+    /// - item_count is 0
+    /// - hit point is beyond all items
+    fn hit_test_item(&self, local_y: f32) -> Option<usize> {
+        // Bounds check: local_y must be within viewport
+        if local_y < 0.0 || local_y >= self.bounds.height || self.item_count == 0 {
+            return None;
+        }
+
+        // Convert viewport-relative to content-relative coordinate
+        let content_y = self.scroll_y + local_y;
+
+        if self.item_height > 0.0 {
+            // Fixed-height mode: simple division
+            let index = (content_y / self.item_height).floor() as usize;
+            if index < self.item_count {
+                Some(index)
+            } else {
+                None
+            }
+        } else {
+            // Variable-height mode: use binary search via existing helper
+            let index = self.find_first_item_at_y(content_y);
+            if index < self.item_count {
+                // Verify the point is actually within this item's bounds
+                let item_y = self.item_y_position(index);
+                let item_bottom = item_y + self.item_display_height(index);
+                if content_y >= item_y && content_y < item_bottom {
+                    Some(index)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        }
     }
 
     /// Store scroll offset and compute visible_range.
@@ -1583,15 +1655,18 @@ impl Widget for List {
                     // INV-ITEM-STATELESS-1: Wire visual state provider.
                     // Slot queries authoritative state from List during paint.
                     // State is derived from ListVisualSnapshot, never stored in slot.
+                    //
+                    // RFC-HAL-131C: Hover/pressed state now wired from input projection.
+                    // INV-LIST-HOVER-1, INV-LIST-PRESSED-1: State derived from LogicalItemId.
                     let snapshot = Rc::clone(&self.visual_snapshot);
                     slot.set_visual_state_provider(move |index| {
                         let snap = snapshot.borrow();
                         let visual = snap.item_visual_state(index);
                         // Convert ListItemVisualState to ItemUiState.
-                        // Hover/pressed tracking requires input projection wiring (future stage).
+                        // RFC-HAL-131C: Hover/pressed derived from snapshot (List-owned projection).
                         crate::widgets::list_state::ItemUiState {
-                            hovered: false, // TODO: Wire from input projection hover tracking
-                            pressed: false, // TODO: Wire from input projection press tracking
+                            hovered: snap.hovered_index == Some(index),
+                            pressed: snap.pressed_index == Some(index),
                             focused: visual.focused,
                             selected: visual.selected,
                         }
@@ -1780,28 +1855,85 @@ impl Widget for List {
         true
     }
 
-    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        if phase != EventPhase::Target {
-            return false;
-        }
-
+    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if self.state.disabled {
             return false;
         }
 
+        // =========================================================================
+        // RFC-HAL-131C: Input Projection for Hover/Pressed Tracking
+        // =========================================================================
+        // Hover and pressed state must be tracked in Capture phase so List updates
+        // before children process events. This ensures visual state is correct.
+        //
+        // INV-LIST-HOVER-1: Hover bound to LogicalItemId via hit_test_item.
+        // INV-LIST-HOVER-2: Exactly one hovered item (set via hit_test_item).
+        // INV-LIST-PRESSED-1: Pressed bound to LogicalItemId.
+        // INV-LIST-PRESSED-2: Exactly one pressed item.
+        // INV-LIST-PRESSED-3: Pressed survives minor pointer motion and slot reuse.
+        // =========================================================================
+
         match event {
-            Event::Key(ke) => self.handle_keyboard(ke),
-            Event::Pointer(pe) => match pe.kind {
-                PointerEventKind::Up if pe.button == Some(PointerButton::Primary) => {
-                    let (_, local_y) = pe.local_pos;
-                    if local_y >= self.bounds.height || self.item_count == 0 {
-                        self.handle_empty_space_click();
-                        return true;
+            Event::Pointer(pe) => {
+                let (_, local_y) = pe.local_pos;
+
+                match pe.kind {
+                    // =========================================================
+                    // Hover Tracking: Update on Move in Capture phase
+                    // =========================================================
+                    PointerEventKind::Move => {
+                        if phase == EventPhase::Capture {
+                            let hit_index = self.hit_test_item(local_y);
+                            if self.hovered_index != hit_index {
+                                self.hovered_index = hit_index;
+                                self.sync_visual_snapshot();
+                            }
+                        }
+                        // Never consume Move - let children handle if needed
+                        false
                     }
-                    false
+
+                    // =========================================================
+                    // Pressed Tracking: Set on Down, Clear on Up
+                    // =========================================================
+                    PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
+                        if phase == EventPhase::Capture {
+                            let hit_index = self.hit_test_item(local_y);
+                            self.pressed_index = hit_index;
+                            // Also update hover to match
+                            if self.hovered_index != hit_index {
+                                self.hovered_index = hit_index;
+                            }
+                            self.sync_visual_snapshot();
+                        }
+                        // Never consume Down - let children handle for click detection
+                        false
+                    }
+
+                    PointerEventKind::Up if pe.button == Some(PointerButton::Primary) => {
+                        // Clear pressed state in Capture phase
+                        if phase == EventPhase::Capture {
+                            self.pressed_index = None;
+                            self.sync_visual_snapshot();
+                        }
+
+                        // Handle empty space click in Target phase (existing behavior)
+                        if phase == EventPhase::Target {
+                            if local_y >= self.bounds.height || self.item_count == 0 {
+                                self.handle_empty_space_click();
+                                return true;
+                            }
+                        }
+                        false
+                    }
+
+                    _ => false,
                 }
-                _ => false,
-            },
+            }
+
+            // Key events: Target phase only (existing behavior)
+            Event::Key(ke) if phase == EventPhase::Target => self.handle_keyboard(ke),
+
             _ => false,
         }
     }
@@ -1817,6 +1949,8 @@ impl Widget for List {
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
+        // INV-LIST-PRESSED-4: Pressed does NOT survive focus loss
+        self.pressed_index = None;
         self.sync_visual_snapshot();
     }
 
