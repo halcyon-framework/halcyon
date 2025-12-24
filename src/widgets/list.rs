@@ -761,24 +761,11 @@ impl List {
     fn hit_test_item(&self, local_y: f32) -> Option<usize> {
         // Bounds check: local_y must be within viewport
         if local_y < 0.0 || local_y >= self.bounds.height || self.item_count == 0 {
-            tracing::debug!(
-                "[DIAG] hit_test_item REJECTED: local_y={:.1}, bounds.height={:.1}, item_count={}",
-                local_y,
-                self.bounds.height,
-                self.item_count
-            );
             return None;
         }
 
         // Convert viewport-relative to content-relative coordinate
         let content_y = self.scroll_y + local_y;
-        tracing::debug!(
-            "[DIAG] hit_test_item: local_y={:.1}, scroll_y={:.1}, content_y={:.1}, item_height={:.1}",
-            local_y,
-            self.scroll_y,
-            content_y,
-            self.item_height
-        );
 
         if self.item_height > 0.0 {
             // Fixed-height mode: simple division
@@ -842,14 +829,6 @@ impl List {
         if self.current_phase != ListPhase::ScrollCompute {
             return false;
         }
-
-        // DIAGNOSTIC: Log scroll updates
-        let old_scroll_y = self.scroll_y;
-        tracing::debug!(
-            "[DIAG] update_visible_range_from_scroll: old_scroll_y={:.1}, new_scroll_y={:.1}",
-            old_scroll_y,
-            scroll_y
-        );
 
         // Store scroll_y
         self.scroll_y = scroll_y;
@@ -2040,39 +2019,9 @@ impl Widget for List {
                 // This is the canonical global position, same coordinate space as pe.global_pos.
                 // Do NOT use pe.local_pos - that is target-local (child slot), not List-local.
                 let Some(rect) = cx.widget_global_rect() else {
-                    tracing::debug!(
-                        "[DIAG] List::handle_event: widget_global_rect() returned None"
-                    );
                     return false;
                 };
                 let list_local_y = pe.global_pos.1 - rect.y;
-
-                // DIAGNOSTIC: Log Down/Up pointer events reaching List (eprintln for guaranteed output)
-                if matches!(pe.kind, PointerEventKind::Down | PointerEventKind::Up) {
-                    eprintln!(
-                        "[DIAG] List::handle_event: phase={:?}, kind={:?}, button={:?}, \
-                         global_pos=({:.1}, {:.1}), local_pos=({:.1}, {:.1}), \
-                         rect=(x={:.1}, y={:.1}, w={:.1}, h={:.1}), \
-                         bounds.height={:.1}, scroll_y={:.1}, item_count={}, item_height={:.1}, \
-                         visible_range={:?}",
-                        phase,
-                        pe.kind,
-                        pe.button,
-                        pe.global_pos.0,
-                        pe.global_pos.1,
-                        pe.local_pos.0,
-                        pe.local_pos.1,
-                        rect.x,
-                        rect.y,
-                        rect.width,
-                        rect.height,
-                        self.bounds.height,
-                        self.scroll_y,
-                        self.item_count,
-                        self.item_height,
-                        self.visible_range
-                    );
-                }
 
                 match pe.kind {
                     // =========================================================
@@ -2121,32 +2070,12 @@ impl Widget for List {
                             self.pressed_index = None;
                             self.sync_visual_snapshot();
 
-                            // DIAGNOSTIC: Detailed activation path logging
-                            let hit_index = self.hit_test_item(list_local_y);
-                            let content_y = self.scroll_y + list_local_y;
-                            eprintln!(
-                                "[DIAG] PointerUp CAPTURE: list_local_y={:.1}, content_y={:.1}, \
-                                 scroll_y={:.1}, bounds.height={:.1}, item_height={:.1}, \
-                                 hit_test_item={:?}, in_viewport={}",
-                                list_local_y,
-                                content_y,
-                                self.scroll_y,
-                                self.bounds.height,
-                                self.item_height,
-                                hit_index,
-                                list_local_y >= 0.0 && list_local_y < self.bounds.height
-                            );
-
                             // Activate item via hit_test_item (scroll-aware)
-                            if let Some(index) = hit_index {
-                                eprintln!("[DIAG] ACTIVATING index={}, returning true", index);
+                            if let Some(index) = self.hit_test_item(list_local_y) {
                                 self.apply_selection(index, SelectionIntent::Replace);
-                                // INV-LIST-FOCUS-ON-ACTIVATE-1: List MUST take focus on pointer activation
-                                cx.request_focus();
                                 self.dispatch(ListAction::Activate);
                                 return true; // Consume: activation handled
                             }
-                            eprintln!("[DIAG] hit_test_item returned None, NOT consuming");
                             // No item hit: don't consume, allow empty space handling
                         }
 
@@ -2533,32 +2462,6 @@ pub mod demo {
                 ItemUiState::default()
             };
             // ===================================================================
-
-            // [VP ITEM] instrumentation: log first item (when idx=0) and last visible items
-            {
-                // Log item 0 if it's at the start of scroll
-                if logical_index == 0 {
-                    static VP_ITEM0_LOGGED: std::sync::atomic::AtomicBool =
-                        std::sync::atomic::AtomicBool::new(false);
-                    if !VP_ITEM0_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                        eprintln!(
-                            "[VP ITEM] idx=0 rect=({:.1},{:.1},{:.1},{:.1})",
-                            rect.x, rect.y, rect.width, rect.height
-                        );
-                    }
-                }
-                // Log last item (item 99999 for 100k items)
-                if logical_index == 99999 {
-                    static VP_ITEM_LAST_LOGGED: std::sync::atomic::AtomicBool =
-                        std::sync::atomic::AtomicBool::new(false);
-                    if !VP_ITEM_LAST_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                        eprintln!(
-                            "[VP ITEM] idx=99999 rect=({:.1},{:.1},{:.1},{:.1})",
-                            rect.x, rect.y, rect.width, rect.height
-                        );
-                    }
-                }
-            }
 
             // ===================================================================
             // INV-ITEM-STATELESS-1: Background color from layered composition.

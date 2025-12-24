@@ -1551,41 +1551,19 @@ impl WidgetTree {
         let abs_rect = node.absolute_paint_rect;
 
         // INV-HITTEST-PAINT-SPACE-1: Hit-testing in scroll containers.
-        //
-        // All abs_rect values are in CONTENT space (scroll not applied during layout).
-        // Hit-testing converts screen coords → content coords using accumulated scroll_offset.
-        //
-        // content_coords = pointer + scroll_offset
-        //
-        // For a widget at content position P to be visually at screen position S:
-        //   S = P - scroll_offset
-        //   P = S + scroll_offset = content_coords
-        //
-        // ISSUE: Widgets like List have abs_rect.height clamped to VIEWPORT height (600),
-        // but their content extends much further (3200000 for 100k items).
-        // Using content coords to check against clamped height fails.
-        //
-        // FIX: For nodes that are INSIDE a scroll container (scroll_offset != 0), we need
-        // children's containment to succeed even if the parent's height is clamped.
-        // We use SCREEN coords for the initial bounds check (is pointer in viewport?),
-        // then recurse into children using content coords.
+        // abs_rect is in CONTENT space (scroll not applied during layout).
+        // content_coords = pointer + scroll_offset transforms screen → content coords.
+        // For containers inside scroll areas with clamped height, skip Y containment
+        // and let children do precise bounds checking in content space.
         let content_x = pointer_x + scroll_offset.0;
         let content_y = pointer_y + scroll_offset.1;
-
-        // Check containment: use screen coords if inside scroll container (for viewport check),
-        // use content coords otherwise.
         let inside_scroll = scroll_offset.0 != 0.0 || scroll_offset.1 != 0.0;
 
-        // INV-HITTEST-PROJECTION-CHAIN-1: For content inside scroll containers,
-        // skip containment check on intermediate containers (they may have clamped heights).
-        // The scroll container itself (scroll_offset = 0) and leaf nodes still check bounds.
+        // INV-HITTEST-PROJECTION-CHAIN-1: Inside scroll container with children:
+        // enforce X in content space, relax Y (children will check precise bounds).
         let passes_containment = if inside_scroll && node.first_child.is_some() {
-            // Inside scroll container with children: check X only, skip Y height check.
-            // The scroll container already verified we're in its viewport.
-            // Children (slots) will do precise Y containment in content space.
-            pointer_x >= abs_rect.x && pointer_x < abs_rect.x + abs_rect.width
+            content_x >= abs_rect.x && content_x < abs_rect.x + abs_rect.width
         } else {
-            // Normal containment: use content coords against layout rect
             content_x >= abs_rect.x
                 && content_x < abs_rect.x + abs_rect.width
                 && content_y >= abs_rect.y
