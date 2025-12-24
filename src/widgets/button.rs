@@ -6,6 +6,7 @@ use crate::core::layout::{
 };
 use crate::core::math::{RectF, Size};
 use crate::core::scene::Color;
+use crate::core::text_engine::text_top_y_in_rect;
 use crate::core::widget::WidgetDowncast;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
@@ -147,21 +148,16 @@ impl Widget for Button {
         // Get text info from child Label if available
         if let Some(node) = cx.tree.node(self.child) {
             if let Some((text, font_size, color)) = node.widget.text_info() {
-                // Measure text to compute centered position
-                let metrics = cx.text_engine.metrics(text, font_size);
-                let text_height = metrics.line_height;
-
-                // Compute vertical centering offset
-                let vertical_offset = (rect.height - text_height) * 0.5;
-                let label_y = rect.y + vertical_offset;
+                // Shape text first to get accurate dimensions
+                let run = cx.text_engine.shape(text, font_size);
 
                 // Horizontal centering
-                let (text_width, _) = cx.text_engine.measure(text, font_size);
-                let horizontal_offset = (rect.width - text_width) * 0.5;
+                let horizontal_offset = (rect.width - run.width) * 0.5;
                 let label_x = rect.x + horizontal_offset;
 
-                // Draw text at centered position using top-left origin
-                let run = cx.text_engine.shape(text, font_size);
+                // Engine invariant: text_top_y_in_rect returns top-left origin Y for draw()
+                let label_y = text_top_y_in_rect(&rect, &run);
+
                 cx.text_engine.draw(&run, label_x, label_y, color, cx.scene);
             }
         }

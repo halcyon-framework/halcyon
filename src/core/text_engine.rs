@@ -1,3 +1,4 @@
+use crate::core::math::RectF;
 use crate::core::scene::{Color, SceneBuilder};
 use crate::core::text_shaper::TextShaper;
 
@@ -31,6 +32,59 @@ pub struct GlyphRun {
     pub ascent: f32,
     /// Descent from baseline (positive, downward)
     pub descent: f32,
+}
+
+// =============================================================================
+// TEXT PLACEMENT INVARIANTS (Engine-Grade)
+// =============================================================================
+//
+// INVARIANT 1: Single Semantic Meaning
+//   `draw(run, x, y)` always interprets `y` as TOP OF TEXT BOX.
+//   The renderer is solely responsible for baseline placement.
+//   Callers MUST NEVER add ascent/descent manually.
+//
+// INVARIANT 2: Forbidden Naming
+//   Variables named `baseline_y` are FORBIDDEN at widget call sites.
+//   Use: `text_top_y`, `line_top_y`, or the helper function below.
+//   Baseline is an internal renderer concern only.
+//
+// INVARIANT 3: Centralized Helper
+//   Use `text_top_y_in_rect()` for vertical centering.
+//   No widget should compute this manually.
+//
+// INVARIANT 4: Debug Detection
+//   In debug builds, misuse will be caught by code review and grep audits.
+//   Pattern to detect: `run.ascent` used near `draw()` calls.
+//
+// =============================================================================
+
+/// Compute text top Y for vertical centering within a rectangle.
+///
+/// # Invariant
+/// This is the CANONICAL helper for computing text Y coordinates.
+/// The returned value is the **top-left origin** Y for `TextEngine::draw()`.
+///
+/// # Usage
+/// ```ignore
+/// let text_y = text_top_y_in_rect(&rect, &run);
+/// cx.text_engine.draw(&run, x, text_y, color, scene);
+/// ```
+///
+/// # FORBIDDEN
+/// - Adding `run.ascent` to the result
+/// - Adding `run.descent` to the result
+/// - Manual baseline calculations at call sites
+#[inline]
+pub fn text_top_y_in_rect(rect: &RectF, run: &GlyphRun) -> f32 {
+    rect.y + (rect.height - run.height) / 2.0
+}
+
+/// Compute text top Y for vertical centering given explicit coordinates.
+///
+/// Use this when you have Y and height values but not a full RectF.
+#[inline]
+pub fn text_top_y_centered(container_y: f32, container_height: f32, text_height: f32) -> f32 {
+    container_y + (container_height - text_height) / 2.0
 }
 
 /// Font metrics for accurate layout calculations

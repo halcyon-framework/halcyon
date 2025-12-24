@@ -1339,10 +1339,9 @@ impl Widget for TextArea {
             let mut y_offset = 0.0_f32;
             for (_line_idx, line) in lines.iter().enumerate() {
                 let line_top = y_offset - scroll_y;
-                // Stage 3.1: Use line_top directly without adding baseline/ascent offset
-                // The text engine draws glyphs relative to the given Y position
-                // Matches caret positioning: both use line_top as the reference
-                let baseline_y = text_viewport.y + line_top;
+                // Stage 3.1: draw() expects top-left origin (engine invariant).
+                // line_top_y is the Y of the line's top edge in viewport space.
+                let line_top_y = text_viewport.y + line_top;
 
                 // Draw each run in this line
                 // S1.INV5: Apply horizontal scroll offset
@@ -1355,7 +1354,7 @@ impl Widget for TextArea {
                         cx.text_engine.draw(
                             &glyph_run,
                             text_viewport.x + run_x - scroll_x,
-                            baseline_y,
+                            line_top_y,
                             run.style.color,
                             cx.scene,
                         );
@@ -1367,16 +1366,16 @@ impl Widget for TextArea {
             }
         } else if let Some(ref placeholder) = self.config.placeholder {
             if !placeholder.is_empty() {
-                // Stage 3.1: Same Y formula as text - no ascent offset
+                // Stage 3.1: draw() expects top-left origin (engine invariant).
                 // S1.INV5: Apply horizontal scroll offset
-                let baseline_y = text_viewport.y;
+                let text_top_y = text_viewport.y;
                 let run = cx.text_engine.shape(placeholder, font_size);
                 let mut color = t.colors.placeholder;
                 color.a = t.typography.placeholder_opacity;
                 cx.text_engine.draw(
                     &run,
                     text_viewport.x - scroll_x,
-                    baseline_y,
+                    text_top_y,
                     color,
                     cx.scene,
                 );

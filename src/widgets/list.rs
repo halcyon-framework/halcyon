@@ -2033,6 +2033,7 @@ pub mod demo {
     use crate::core::layout::{Constraints, LayoutResult};
     use crate::core::math::{RectF, Size};
     use crate::core::scene::Color;
+    use crate::core::text_engine::text_top_y_in_rect;
     use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
     use crate::core::widget_tree::NodeId;
     use crate::utils::id::WidgetInternalId;
@@ -2133,9 +2134,8 @@ pub mod demo {
             let text = format!("Slot {:2} → Item {:6}", self.slot_index, logical_index);
             let run = cx.text_engine.shape(&text, 14.0);
             let text_x = rect.x + 16.0;
-            // Slot-relative vertical text placement: center text box within slot
-            // draw() expects top-left origin; renderer adds ascent internally for baseline
-            let text_y = rect.y + (rect.height - run.height) / 2.0;
+            // Engine invariant: text_top_y_in_rect returns top-left origin Y for draw()
+            let text_y = text_top_y_in_rect(&rect, &run);
             cx.text_engine
                 .draw(&run, text_x, text_y, cx.theme.colors.text, cx.scene);
         }

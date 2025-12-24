@@ -642,7 +642,8 @@ impl Widget for TextField {
         let descent = self.descent;
 
         let text_viewport = self.text_viewport(rect, padding_x, padding_y);
-        let baseline_y = text_viewport.y + baseline_offset;
+        // Text Y is top-left origin (draw() invariant). baseline_offset is a theme-defined vertical adjustment.
+        let text_top_y = text_viewport.y + baseline_offset;
 
         // Get current caret position (for rendering)
         let caret_idx = self.state.cursor.pos;
@@ -691,14 +692,14 @@ impl Widget for TextField {
         if !text.is_empty() {
             let run = cx.text_engine.shape(text, font_size);
             cx.text_engine
-                .draw(&run, text_x, baseline_y, t.colors.text, cx.scene);
+                .draw(&run, text_x, text_top_y, t.colors.text, cx.scene);
         } else if let Some(ref placeholder) = self.config.placeholder {
             if !placeholder.is_empty() {
                 let run = cx.text_engine.shape(placeholder, font_size);
                 let mut color = t.colors.placeholder;
                 color.a = t.typography.placeholder_opacity;
                 cx.text_engine
-                    .draw(&run, text_viewport.x, baseline_y, color, cx.scene);
+                    .draw(&run, text_viewport.x, text_top_y, color, cx.scene);
             }
         }
 
@@ -706,7 +707,7 @@ impl Widget for TextField {
         let caret_x = self.caret_x_scrolled(caret_idx, text_viewport);
 
         if self.focused && self.caret_visible.get() {
-            let caret_top = baseline_y;
+            let caret_top = text_top_y;
             let caret_height = ascent + descent;
             cx.scene.push_rect(
                 RectF::new(
