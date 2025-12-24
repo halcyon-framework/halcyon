@@ -281,6 +281,9 @@ fn log_fused_event(event: &FusedInputEvent) {
         FusedInputEvent::Tick { dt, .. } => {
             println!("[Tick] dt={:?}", dt);
         }
+        FusedInputEvent::Resize { width, height, .. } => {
+            println!("[Resize] width={} height={}", width, height);
+        }
     }
 }
 

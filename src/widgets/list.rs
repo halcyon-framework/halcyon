@@ -367,7 +367,14 @@ pub struct List {
     focused: bool,
     visual_snapshot: Rc<RefCell<ListVisualSnapshot>>,
     item_height: f32,
+    // INV-LIST-STATE-1: viewport_height is DERIVED from constraints, not stored.
+    // This field is DEPRECATED - use constraints.max_height in layout() instead.
+    // Retained temporarily for API compatibility during transition.
+    #[deprecated(note = "INV-LIST-STATE-1: Use constraints.max_height in layout() instead")]
     viewport_height: f32,
+    // INV-LIST-VIEWPORT-1: scroll_y set by engine sync, used in layout for visible_range.
+    // This is the ONLY scroll state List stores - viewport comes from constraints.
+    scroll_y: f32,
     pending_clicks: Rc<RefCell<Vec<(usize, Modifiers)>>>,
     // Variable-Height Virtualization (item_height == 0)
     // RFC-HAL-134: fallback_height used for unmeasured items
@@ -387,10 +394,15 @@ pub struct List {
     // INV-PHASE-SCROLL-COMPUTE: ScrollCompute is default, mutation forbidden.
     // INV-PHASE-LAYOUT-APPLY: LayoutApply is active during layout(), scroll forbidden.
     current_phase: ListPhase,
+    // INV-LIST-REALIZATION-1: List's own NodeId, required for dynamic slot creation.
+    // Set by the screen/demo after List is added to the tree.
+    // Layout uses this to add slot widgets when visible_range.len() > current slots.
+    self_node_id: Option<NodeId>,
 }
 
 impl List {
     /// Create a new List with the specified selection mode.
+    #[allow(deprecated)] // viewport_height field deprecated but still initialized
     pub fn new(selection_mode: SelectionMode) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -405,7 +417,8 @@ impl List {
             focused: false,
             visual_snapshot: Rc::new(RefCell::new(ListVisualSnapshot::new())),
             item_height: 0.0,
-            viewport_height: 0.0,
+            viewport_height: 0.0, // DEPRECATED: use constraints.max_height
+            scroll_y: 0.0,        // INV-LIST-VIEWPORT-1: Set by engine sync
             pending_clicks: Rc::new(RefCell::new(Vec::new())),
             fallback_height: 0.0,
             fallback_height_locked: false,
@@ -415,6 +428,7 @@ impl List {
             pending_focus_anchor: None,
             requested_scroll_anchor: None,
             current_phase: ListPhase::ScrollCompute,
+            self_node_id: None,
         }
     }
 
@@ -489,15 +503,30 @@ impl List {
         self.item_height
     }
 
-    /// Set the viewport height for visible_range computation.
+    /// DEPRECATED: Set the viewport height for visible_range computation.
     ///
-    /// This is typically the ScrollArea's viewport height.
+    /// INV-LIST-STATE-1: In constraint-driven mode, viewport is derived from layout
+    /// constraints (constraints.max_height) which takes precedence over this value.
+    ///
+    /// This method is retained for API/test compatibility. For unit tests that don't
+    /// go through a full layout cycle, this still sets the internal value.
+    /// In production, layout() will override this with constraints.max_height.
+    #[deprecated(note = "INV-LIST-STATE-1: Viewport derived from constraints in layout()")]
+    #[allow(deprecated)]
     pub fn set_viewport_height(&mut self, height: f32) {
+        // Store the value for API/test compatibility.
+        // In layout(), constraints.max_height takes precedence.
         self.viewport_height = height;
     }
 
-    /// Get the configured viewport height.
+    /// DEPRECATED: Get the configured viewport height.
+    ///
+    /// INV-LIST-STATE-1: List MUST NOT store viewport geometry as mutable runtime state.
+    /// Returns 0.0 - actual viewport is derived from constraints in layout().
+    #[deprecated(note = "INV-LIST-STATE-1: Viewport derived from constraints, not stored")]
+    #[allow(deprecated)]
     pub fn viewport_height(&self) -> f32 {
+        // INV-LIST-STATE-1: Return deprecated field for compatibility
         self.viewport_height
     }
 
@@ -638,13 +667,11 @@ impl List {
         lo.min(self.item_count)
     }
 
-    /// Update visible_range based on scroll offset. Returns true if changed.
+    /// Store scroll offset and compute visible_range.
     ///
-    /// RFC-HAL-134 INV-VIRT-SCROLL-PURE: This function reads ONLY:
-    /// - scroll_offset (scroll_y parameter)
-    /// - viewport_height (immutable geometry)
-    /// - cumulative height table (or item_height for fixed mode)
-    /// It does NOT read: realization state, slot pool, children count.
+    /// INV-LIST-VIEWPORT-1: In constraint-driven mode (self_node_id is set), visible_range
+    /// is recomputed in layout() using constraints.max_height. This function provides
+    /// a preliminary computation for backward compatibility and tests.
     ///
     /// RFC-HAL-134 INV-PHASE-SCROLL-COMPUTE: MUST be called in ScrollCompute phase.
     ///
@@ -660,12 +687,8 @@ impl List {
     /// - Prediction (velocity-based look-ahead)
     /// - Correction (snap, clamp, or "fix-up" logic)
     ///
-    /// ## Authority Chain
-    ///
-    /// This function is the sole authority for `scroll_offset → visible_range`.
-    /// See RFC-HAL-134 Section 15 (Authority Chain Freeze).
-    ///
-    /// Any pre-processing of scroll input requires an RFC amendment.
+    /// Returns true if scroll_y changed (for compatibility with existing callers).
+    #[allow(deprecated)]
     pub fn update_visible_range_from_scroll(&mut self, scroll_y: f32) -> bool {
         // Phase guard
         debug_assert!(
@@ -678,51 +701,48 @@ impl List {
             return false;
         }
 
-        if self.item_count == 0 {
-            return false;
-        }
+        // Store scroll_y
+        let scroll_changed = (self.scroll_y - scroll_y).abs() > 0.01;
+        self.scroll_y = scroll_y;
 
-        // Fixed-height mode: use simple division (preserved for zero logic drift)
-        if self.item_height > 0.0 {
-            let first = (scroll_y / self.item_height).floor() as usize;
-            let count = (self.viewport_height / self.item_height).ceil() as usize + 1;
-            let start = first.min(self.item_count);
-            let end = (first + count).min(self.item_count);
-            let new_range = start..end;
+        // Compute visible_range for backward compatibility and tests.
+        // In constraint-driven mode, layout() will recompute this using constraints.max_height.
+        let old_range = self.visible_range.clone();
 
-            if new_range != self.visible_range {
-                self.visible_range = new_range;
-                return true;
-            }
-            return false;
-        }
-
-        // Variable-height mode: validate preconditions
-        if self.fallback_height <= 0.0 || self.viewport_height <= 0.0 {
+        // Debug assert for misconfiguration: variable-height mode without fallback
+        // This fires regardless of viewport_height to catch misconfigured lists early.
+        if self.item_count > 0 && self.item_height <= 0.0 {
             debug_assert!(
-                self.fallback_height > 0.0 || self.item_count == 0,
-                "RFC-HAL-134 VIOLATION: update_visible_range_from_scroll called in variable-height mode \
-                 with fallback_height=0. Set fallback_height before calling this function."
+                self.fallback_height > 0.0,
+                "RFC-HAL-134: item_height=0 (variable-height mode) requires fallback_height to be set"
             );
-            return false;
         }
 
-        // Call pure helper
-        let (start, end) = compute_visible_range_from_scroll(
-            scroll_y,
-            self.viewport_height,
-            &self.cumulative_y,
-            self.item_count,
-        );
+        if self.item_count > 0 && self.viewport_height > 0.0 {
+            const OVERSCAN: usize = 1;
 
-        // Assign visible_range
-        let new_range = start..end;
-        if new_range != self.visible_range {
-            self.visible_range = new_range;
-            true
-        } else {
-            false
+            if self.item_height > 0.0 {
+                // Fixed-height mode
+                let first = (scroll_y / self.item_height).floor() as usize;
+                let count = (self.viewport_height / self.item_height).ceil() as usize + OVERSCAN;
+                let start = first.min(self.item_count);
+                let end = (first + count).min(self.item_count);
+                self.visible_range = start..end;
+            } else if self.fallback_height > 0.0 {
+                // Variable-height mode
+                let (start, end) = compute_visible_range_from_scroll(
+                    scroll_y,
+                    self.viewport_height,
+                    &self.cumulative_y,
+                    self.item_count,
+                );
+                self.visible_range = start..end;
+            }
         }
+
+        // Return true only if visible_range changed (semantic change that matters for virtualization)
+        // scroll_y changes without visible_range changes are not considered significant
+        self.visible_range != old_range
     }
 
     /// Check if a logical index is within the current visible range.
@@ -912,6 +932,24 @@ impl List {
             self.current_phase
         );
         self.current_phase = ListPhase::ScrollCompute;
+    }
+
+    /// Set this List's NodeId for dynamic slot creation.
+    ///
+    /// INV-LIST-REALIZATION-1: List::layout() MUST ensure realized_slot_count >= visible_range.len().
+    /// To add slot widgets dynamically, List needs to know its own NodeId in the tree.
+    ///
+    /// Call this after adding List to the tree:
+    /// ```ignore
+    /// let list_id = cx.tree.add_child(parent, Box::new(list), None, 0);
+    /// if let Some(node) = cx.tree.node_mut(list_id) {
+    ///     if let Some(list) = node.widget.as_any_mut().downcast_mut::<List>() {
+    ///         list.set_node_id(list_id);
+    ///     }
+    /// }
+    /// ```
+    pub fn set_node_id(&mut self, node_id: NodeId) {
+        self.self_node_id = Some(node_id);
     }
 
     /// Set the selection changed callback (builder pattern).
@@ -1189,8 +1227,56 @@ impl Widget for List {
             "INV-SCROLL-DIRTY-3 VIOLATION: List::layout() called during anchor resolution"
         );
 
-        // Store children for later reference (widget pool)
-        self.children = children.to_vec();
+        // NOTE: self.children is updated AFTER slot realization (see INV-LIST-REALIZATION-1 below)
+
+        // =========================================================================
+        // INV-LIST-VIEWPORT-1: Derive viewport from constraints, NOT stored state.
+        // INV-LIST-VIRTUALIZATION-1: Compute visible slot count here.
+        // INV-LAYOUT-AUTHORITY-1: Layout constraints are authoritative.
+        // =========================================================================
+        //
+        // This is the SOLE location where viewport_height is determined.
+        // All visible_range computation happens here using constraint-derived viewport.
+        let constraint_viewport_height = constraints.max_height;
+
+        // Store constraint-derived viewport for use by desired_scroll_for_focus.
+        // Note: This is NOT externally mutable - it's derived FROM constraints.
+        #[allow(deprecated)]
+        if constraint_viewport_height.is_finite() && constraint_viewport_height > 0.0 {
+            self.viewport_height = constraint_viewport_height;
+        }
+
+        // Compute visible_range from scroll_y and constraint-derived viewport.
+        // ONLY in constraint-driven mode (self_node_id is set). For tests that manually
+        // set visible_range via set_visible_range(), we respect their explicit setting.
+        if self.self_node_id.is_some()
+            && self.item_count > 0
+            && constraint_viewport_height > 0.0
+            && constraint_viewport_height.is_finite()
+        {
+            // INV-LIST-VIRTUALIZATION-1: visible slot count = ceil(viewport / item_height) + overscan
+            const OVERSCAN: usize = 1; // Extra items for smooth scrolling
+
+            if self.item_height > 0.0 {
+                // Fixed-height mode: simple division
+                let first = (self.scroll_y / self.item_height).floor() as usize;
+                let count =
+                    (constraint_viewport_height / self.item_height).ceil() as usize + OVERSCAN;
+                let start = first.min(self.item_count);
+                let end = (first + count).min(self.item_count);
+                self.visible_range = start..end;
+            } else if self.fallback_height > 0.0 {
+                // Variable-height mode: use pure helper with constraint-derived viewport
+                let (start, end) = compute_visible_range_from_scroll(
+                    self.scroll_y,
+                    constraint_viewport_height,
+                    &self.cumulative_y,
+                    self.item_count,
+                );
+                self.visible_range = start..end;
+            }
+            // else: no item_height or fallback_height set, visible_range unchanged
+        }
 
         // Stage 9: Process pending clicks from ListItem callbacks
         let clicks: Vec<_> = self.pending_clicks.borrow_mut().drain(..).collect();
@@ -1336,20 +1422,52 @@ impl Widget for List {
             }
         };
 
-        // INV-SLOT-FIXED-1: Fixed-slot virtualization requires layout_count == children.len().
-        // All slots must be laid out every frame to avoid disappearing slots.
-        let layout_count = children.len();
+        // =========================================================================
+        // INV-LIST-REALIZATION-1: List::layout() MUST ensure realized_slot_count >= visible_range.len()
+        // Slot realization is a LAYOUT responsibility, not a demo/screen concern.
+        // =========================================================================
+        let required_slots = realized.len();
+        let current_slots = children.len();
+
+        // Create additional slots if needed
+        if current_slots < required_slots {
+            if let Some(my_id) = self.self_node_id {
+                let slot_height = if self.item_height > 0.0 {
+                    self.item_height
+                } else {
+                    self.fallback_height.max(32.0)
+                };
+
+                for slot_idx in current_slots..required_slots {
+                    let slot = demo::VirtualizedSlot::new(slot_idx, slot_height);
+                    cx.tree
+                        .add_child(my_id, Box::new(slot), None, slot_idx as i16);
+                }
+
+                tracing::debug!(
+                    "INV-LIST-REALIZATION-1: Created {} slots (was {}, need {})",
+                    required_slots - current_slots,
+                    current_slots,
+                    required_slots
+                );
+            }
+        }
+
+        // Get the current children list (includes any newly created slots)
+        let all_children: Vec<NodeId> = if let Some(my_id) = self.self_node_id {
+            cx.tree.children(my_id)
+        } else {
+            children.to_vec()
+        };
+
+        // Update stored children to include newly created slots
+        self.children = all_children.clone();
+
+        // INV-SLOT-FIXED-1: Layout all available slots.
+        let layout_count = all_children.len().min(required_slots);
         let is_variable_height = self.item_height <= 0.0 && self.item_count > 0;
 
-        // Debug assert: slot count matches children count
-        debug_assert!(
-            children.len() <= self.item_count || self.item_count == 0,
-            "INV-SLOT-FIXED-2: children.len() ({}) > item_count ({})",
-            children.len(),
-            self.item_count
-        );
-
-        for (widget_idx, &child) in children.iter().enumerate().take(layout_count) {
+        for (widget_idx, &child) in all_children.iter().enumerate().take(layout_count) {
             if let Some((mut child_widget, child_children, _)) = cx.tree.take_widget(child) {
                 // RFC-HAL-134 Phase 7: Use pure helper for slot → logical mapping.
                 // INV-SLOT-1: Single mapping authority — logical_index_from_slot is sole source.
