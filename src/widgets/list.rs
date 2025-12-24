@@ -2133,7 +2133,9 @@ pub mod demo {
             let text = format!("Slot {:2} → Item {:6}", self.slot_index, logical_index);
             let run = cx.text_engine.shape(&text, 14.0);
             let text_x = rect.x + 16.0;
-            let text_y = rect.y + (rect.height - run.height) / 2.0 + run.ascent;
+            // Slot-relative vertical text placement: center text box within slot
+            // draw() expects top-left origin; renderer adds ascent internally for baseline
+            let text_y = rect.y + (rect.height - run.height) / 2.0;
             cx.text_engine
                 .draw(&run, text_x, text_y, cx.theme.colors.text, cx.scene);
         }
