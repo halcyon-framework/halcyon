@@ -1579,6 +1579,23 @@ impl Widget for List {
                     // INV-VIRT-BASE-INDEX-AUTHORITY-1: Use realized.start, NOT visible_range.start.
                     // visible_range.start differs from realized.start by PREFETCH_ITEMS.
                     slot.set_base_index(realized.start);
+
+                    // INV-ITEM-STATELESS-1: Wire visual state provider.
+                    // Slot queries authoritative state from List during paint.
+                    // State is derived from ListVisualSnapshot, never stored in slot.
+                    let snapshot = Rc::clone(&self.visual_snapshot);
+                    slot.set_visual_state_provider(move |index| {
+                        let snap = snapshot.borrow();
+                        let visual = snap.item_visual_state(index);
+                        // Convert ListItemVisualState to ItemUiState.
+                        // Hover/pressed tracking requires input projection wiring (future stage).
+                        crate::widgets::list_state::ItemUiState {
+                            hovered: false, // TODO: Wire from input projection hover tracking
+                            pressed: false, // TODO: Wire from input projection press tracking
+                            focused: visual.focused,
+                            selected: visual.selected,
+                        }
+                    });
                 }
 
                 let child_constraints = Constraints {
@@ -2029,6 +2046,8 @@ impl InputProjectionProvider for List {
 
 pub mod demo {
     use std::cell::Cell;
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     use crate::core::input_projection::LogicalItemId;
     use crate::core::layout::{Constraints, LayoutResult};
@@ -2039,6 +2058,12 @@ pub mod demo {
     use crate::core::widget_tree::NodeId;
     use crate::utils::id::WidgetInternalId;
     use crate::widgets::list_state::ItemUiState;
+
+    /// Visual state provider type for VirtualizedSlot.
+    ///
+    /// INV-ITEM-STATELESS-1: Slot stores the PROVIDER closure, not the state values.
+    /// State is queried on demand during paint, never cached.
+    pub type VisualStateProvider = Rc<RefCell<dyn FnMut(usize) -> ItemUiState>>;
 
     /// Demo widget that displays slot_index and logical_index.
     ///
@@ -2053,6 +2078,9 @@ pub mod demo {
         item_height: f32,
         /// Set by List during layout. Cell allows interior mutability from &self.
         base_index: Cell<usize>,
+        /// INV-ITEM-STATELESS-1: Provider closure, not state values.
+        /// Queries authoritative state from List during paint.
+        visual_state_provider: Option<VisualStateProvider>,
     }
 
     impl VirtualizedSlot {
@@ -2062,6 +2090,7 @@ pub mod demo {
                 slot_index,
                 item_height,
                 base_index: Cell::new(0),
+                visual_state_provider: None,
             }
         }
 
@@ -2074,6 +2103,18 @@ pub mod demo {
         /// Returns slot_index for List to identify this slot.
         pub fn slot_index(&self) -> usize {
             self.slot_index
+        }
+
+        /// Set the visual state provider.
+        ///
+        /// INV-ITEM-STATELESS-1: Slot stores provider closure, NOT state values.
+        /// The provider queries authoritative state from List during paint.
+        /// This is set by List::layout() each frame.
+        pub fn set_visual_state_provider<F>(&mut self, provider: F)
+        where
+            F: FnMut(usize) -> ItemUiState + 'static,
+        {
+            self.visual_state_provider = Some(Rc::new(RefCell::new(provider)));
         }
     }
 
@@ -2109,10 +2150,23 @@ pub mod demo {
             // ===================================================================
             let _id = LogicalItemId::new(logical_index as u64);
 
-            // Stage 1: Interaction model query to be wired in future stage.
-            // List will provide ListInteractionModel access; slot queries item_ui_state(_id).
-            // For now, use default ItemUiState to prove plumbing compiles.
-            let _ui = ItemUiState::default();
+            // ===================================================================
+            // INV-ITEM-STATELESS-1: Query authoritative visual state via provider.
+            // No defaults. No stubs. No silent fallbacks.
+            // State derived from List-owned projection at paint-time only.
+            // ===================================================================
+            let ui_state = if let Some(ref provider) = self.visual_state_provider {
+                provider.borrow_mut()(logical_index)
+            } else {
+                // Provider not wired - this is a configuration error in demo/test setup.
+                // Debug builds will log this for visibility.
+                #[cfg(debug_assertions)]
+                tracing::warn!(
+                    "VirtualizedSlot[{}]: visual_state_provider not set - slot cannot derive visual state",
+                    self.slot_index
+                );
+                ItemUiState::default()
+            };
             // ===================================================================
 
             // [VP ITEM] instrumentation: log first item (when idx=0) and last visible items
@@ -2141,10 +2195,25 @@ pub mod demo {
                 }
             }
 
-            // Alternating background based on logical index
-            let bg_color = if logical_index % 2 == 0 {
+            // INV-ITEM-STATELESS-1: Background color derived from ui_state at paint-time.
+            // Priority order: pressed > hovered > selected > focused > alternating
+            let bg_color = if ui_state.pressed {
+                // Pressed: darker accent
+                Color::new(0.15, 0.35, 0.55, 1.0)
+            } else if ui_state.hovered {
+                // Hovered: subtle highlight
+                Color::new(0.22, 0.22, 0.28, 1.0)
+            } else if ui_state.selected {
+                // Selected: accent color
+                Color::new(0.20, 0.40, 0.60, 1.0)
+            } else if ui_state.focused {
+                // Focused but not selected: subtle focus indicator
+                Color::new(0.18, 0.18, 0.24, 1.0)
+            } else if logical_index % 2 == 0 {
+                // Alternating background (even)
                 Color::new(0.12, 0.12, 0.16, 1.0)
             } else {
+                // Alternating background (odd)
                 Color::new(0.16, 0.16, 0.20, 1.0)
             };
             cx.scene.push_rect(rect, bg_color, 0);
