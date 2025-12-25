@@ -452,6 +452,9 @@ pub struct List {
     // RFC-HAL-131E: Requested scroll anchor produced during layout.
     // Consumed by post_layout_resolve_scroll_anchors in app.rs.
     requested_scroll_anchor: Option<ScrollAnchor>,
+    // Direct scroll request from ensure_index_visible when on_scroll_request is None.
+    // Consumed by post_layout_resolve_scroll_anchors to update ScrollArea.
+    pending_scroll_offset: Option<f32>,
     // RFC-HAL-134: Layout/Scroll Phase Separation
     // INV-PHASE-SCROLL-COMPUTE: ScrollCompute is default, mutation forbidden.
     // INV-PHASE-LAYOUT-APPLY: LayoutApply is active during layout(), scroll forbidden.
@@ -508,6 +511,7 @@ impl List {
             pending_height_updates: Rc::new(RefCell::new(Vec::new())),
             pending_focus_anchor: None,
             requested_scroll_anchor: None,
+            pending_scroll_offset: None,
             current_phase: ListPhase::ScrollCompute,
             self_node_id: None,
             slot_factory: None,
@@ -989,9 +993,11 @@ impl List {
         self.update_visible_range_from_scroll(clamped_scroll_y);
         self.sync_visual_snapshot();
 
-        // Notify external components
+        // Notify external components or use fallback
         if let Some(callback) = &mut self.on_scroll_request {
             callback(clamped_scroll_y);
+        } else {
+            self.pending_scroll_offset = Some(clamped_scroll_y);
         }
     }
 
@@ -1051,6 +1057,15 @@ impl List {
     /// Check if the list widget currently has focus.
     pub fn has_focus(&self) -> bool {
         self.focused
+    }
+
+    /// Take pending scroll offset from ensure_index_visible.
+    ///
+    /// When on_scroll_request callback is not set, ensure_index_visible stores
+    /// the computed scroll position here. App consumes this in post-layout to
+    /// propagate to ScrollArea.
+    pub fn take_pending_scroll_offset(&mut self) -> Option<f32> {
+        self.pending_scroll_offset.take()
     }
 
     // RFC-HAL-131E: Focus Anchor Hint API

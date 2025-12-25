@@ -388,7 +388,6 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
     for (scroll_id, anchor) in focus_anchors {
         if let Some(scroll_node) = tree.node_mut(scroll_id) {
             if let Some(scroll) = scroll_node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
-                // Use existing anchor API: target_id from anchor, viewport_y from viewport_offset
                 scroll.set_anchor_at_viewport_y(anchor.target_id.0, anchor.viewport_offset.y);
             }
         }
@@ -404,6 +403,27 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
                     !list.has_pending_focus_anchor(),
                     "INV-ANCHOR-CONSUMED-1 VIOLATION: List still has pending_focus_anchor after layout"
                 );
+            }
+        }
+    }
+
+    // Phase 1.7: Consume pending_scroll_offset from Lists (fallback when on_scroll_request not wired).
+    // This handles keyboard navigation auto-scroll when the callback mechanism isn't used.
+    // Two-phase to avoid borrow checker issues.
+    let mut pending_scrolls: Vec<(NodeId, f32)> = Vec::new();
+    for &(scroll_id, content_id) in &work {
+        if let Some(content_node) = tree.node_mut(content_id) {
+            if let Some(list) = content_node.widget.as_any_mut().downcast_mut::<List>() {
+                if let Some(scroll_y) = list.take_pending_scroll_offset() {
+                    pending_scrolls.push((scroll_id, scroll_y));
+                }
+            }
+        }
+    }
+    for (scroll_id, scroll_y) in pending_scrolls {
+        if let Some(scroll_node) = tree.node_mut(scroll_id) {
+            if let Some(scroll) = scroll_node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                scroll.scroll_to_y(scroll_y);
             }
         }
     }

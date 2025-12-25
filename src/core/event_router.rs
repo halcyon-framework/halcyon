@@ -1436,6 +1436,11 @@ impl EventRouter {
         tree: &mut WidgetTree,
         modal_nodes: &[crate::core::widget_tree::NodeId],
     ) {
+        // Early exit: no modals and no existing scopes means nothing to sync
+        if modal_nodes.is_empty() && self.focus_manager.scope_depth() == 0 {
+            return;
+        }
+
         // Track if focus was in the old scope stack
         let old_focused_in_scope = if let Some(scope_root) = self.focus_manager.active_scope() {
             self.focus_manager.is_focused_in_scope(tree, scope_root)
