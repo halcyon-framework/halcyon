@@ -1369,6 +1369,30 @@ impl List {
                     Some(ListAction::FocusEnd)
                 }
             }
+            KeyCode::PageUp => {
+                let page_size = if self.item_height > 0.0 {
+                    ((self.cached_viewport_height / self.item_height).floor() as usize).max(1)
+                } else {
+                    1
+                };
+                if shift {
+                    Some(ListAction::ExtendPageUp { page_size })
+                } else {
+                    Some(ListAction::FocusPageUp { page_size })
+                }
+            }
+            KeyCode::PageDown => {
+                let page_size = if self.item_height > 0.0 {
+                    ((self.cached_viewport_height / self.item_height).floor() as usize).max(1)
+                } else {
+                    1
+                };
+                if shift {
+                    Some(ListAction::ExtendPageDown { page_size })
+                } else {
+                    Some(ListAction::FocusPageDown { page_size })
+                }
+            }
             KeyCode::Space => Some(ListAction::ToggleFocused),
             KeyCode::Enter => Some(ListAction::Activate),
             KeyCode::Escape => Some(ListAction::ClearSelection),

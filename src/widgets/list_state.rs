@@ -301,6 +301,15 @@ pub enum ListAction {
     /// Move focus to last, extending selection from anchor (Shift+End).
     ExtendEnd,
 
+    /// Move focus up by one page. No modifier: clears and selects focused.
+    FocusPageUp { page_size: usize },
+    /// Move focus down by one page. No modifier: clears and selects focused.
+    FocusPageDown { page_size: usize },
+    /// Move focus up by page, extending selection from anchor (Shift+PageUp).
+    ExtendPageUp { page_size: usize },
+    /// Move focus down by page, extending selection from anchor (Shift+PageDown).
+    ExtendPageDown { page_size: usize },
+
     /// Pointer click on a row (plain click: clears and selects).
     Click { index: usize },
     /// Shift+Click: extend selection from anchor to index.
@@ -420,6 +429,26 @@ pub fn reduce_list(
             result.selection_changed = apply_single_selection(state, last);
         }
 
+        ListAction::FocusPageUp { page_size } => {
+            let current_idx = state.focused_index();
+            let new_focus = match current_idx {
+                Some(idx) => idx.saturating_sub(page_size),
+                None => 0,
+            };
+            state.focused_id = Some(ListState::index_to_id(new_focus));
+            result.selection_changed = apply_single_selection(state, new_focus);
+        }
+
+        ListAction::FocusPageDown { page_size } => {
+            let current_idx = state.focused_index();
+            let new_focus = match current_idx {
+                Some(idx) => (idx + page_size).min(item_count - 1),
+                None => page_size.min(item_count - 1),
+            };
+            state.focused_id = Some(ListState::index_to_id(new_focus));
+            result.selection_changed = apply_single_selection(state, new_focus);
+        }
+
         // ====================================================================
         // Focus Movement with Range Extension (Shift) — INV-K4
         // ====================================================================
@@ -454,6 +483,26 @@ pub fn reduce_list(
             let last = item_count - 1;
             state.focused_id = Some(ListState::index_to_id(last));
             result.selection_changed = apply_range_selection(state, last, item_count);
+        }
+
+        ListAction::ExtendPageUp { page_size } => {
+            let current_idx = state.focused_index();
+            let new_focus = match current_idx {
+                Some(idx) => idx.saturating_sub(page_size),
+                None => 0,
+            };
+            state.focused_id = Some(ListState::index_to_id(new_focus));
+            result.selection_changed = apply_range_selection(state, new_focus, item_count);
+        }
+
+        ListAction::ExtendPageDown { page_size } => {
+            let current_idx = state.focused_index();
+            let new_focus = match current_idx {
+                Some(idx) => (idx + page_size).min(item_count - 1),
+                None => page_size.min(item_count - 1),
+            };
+            state.focused_id = Some(ListState::index_to_id(new_focus));
+            result.selection_changed = apply_range_selection(state, new_focus, item_count);
         }
 
         // ====================================================================
