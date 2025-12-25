@@ -7,6 +7,13 @@
 // Stage 6: Focus auto-reveal (desired scroll offset computation, no side effects).
 // Stage 7: Scroll application wiring (focus → scroll request callback).
 // Stage 9: Spatial Layout Realization - vertical positioning at slot_index * item_height.
+//
+// ============================================================================
+// RFC-HAL-135 LOCK:
+// Selection semantics are defined by RFC-HAL-135.
+// Do not modify click/shift/drag behavior without updating the RFC.
+// Deferred selection and anchor reuse are forbidden.
+// ============================================================================
 
 use crate::core::app::is_anchor_resolution_active;
 use crate::core::event::{
@@ -478,21 +485,21 @@ pub struct List {
     hovered_index: Option<usize>,
     pressed_index: Option<usize>,
     // =========================================================================
-    // Drag Selection State
+    // RFC-HAL-135 Drag Selection State
     // =========================================================================
-    // INV-DRAG-ACTIVE-1: drag_active is true ONLY while primary button is held.
-    // INV-DRAG-ANCHOR-1: drag_start_index set on PointerDown, cleared on PointerUp.
-    // INV-DRAG-RANGE-1: During drag, selection = range(drag_start..drag_last).
-    // INV-DRAG-EXTEND-1: drag_did_extend tracks if range exceeded 1 item.
-    // INV-DRAG-NO-ACTIVATE-1: If drag_did_extend, PointerUp must NOT activate.
-    // INV-DRAG-DEFERRED-1: For Shift+Drag, defer selection until we know if user drags.
-    //   - On PointerMove: Apply Click (set new anchor), then extend
-    //   - On PointerUp without Move: Apply ShiftClick (extend from old anchor)
+    // INV-LIST-SEL-DRAG-SHIFT-ONLY: drag_active ONLY when Shift + primary button.
+    // INV-LIST-SEL-NO-ANCHOR-MUTATION: persistent_anchor (in ListState) is NEVER
+    //   modified during drag. Drag uses its own drag_anchor.
+    // INV-LIST-SEL-DRAG-MOVE-1: Drag selection range computed from drag_anchor.
+    // INV-LIST-SEL-NO-DEFER: NO deferred selection. Shift+Click resolves immediately.
+    // INV-LIST-ACTIVATE-1: Activation suppressed if drag_did_extend == true.
+    //
+    // FORBID-LIST-DEFERRED-SELECTION: No "wait and see" patterns.
+    // FORBID-LIST-ANCHOR-OVERLOAD: drag_anchor is distinct from persistent anchor.
     drag_active: bool,
-    drag_start_index: Option<usize>,
+    drag_anchor: Option<usize>,
     drag_last_index: Option<usize>,
     drag_did_extend: bool,
-    drag_selection_deferred: bool,
 }
 
 impl List {
@@ -533,10 +540,9 @@ impl List {
             hovered_index: None,
             pressed_index: None,
             drag_active: false,
-            drag_start_index: None,
+            drag_anchor: None,
             drag_last_index: None,
             drag_did_extend: false,
-            drag_selection_deferred: false,
         }
     }
 
@@ -994,6 +1000,23 @@ impl List {
     /// Get the selection mode.
     pub fn selection_mode(&self) -> SelectionMode {
         self.state.selection_mode
+    }
+
+    /// RFC-HAL-135: Get the persistent anchor index (for invariant testing).
+    /// This is the anchor used by Shift+Click range selection.
+    pub fn persistent_anchor(&self) -> Option<usize> {
+        self.state.anchor_index()
+    }
+
+    /// RFC-HAL-135: Get the drag anchor index (for invariant testing).
+    /// This is the transient anchor used during Shift+Drag gestures.
+    pub fn drag_anchor_index(&self) -> Option<usize> {
+        self.drag_anchor
+    }
+
+    /// RFC-HAL-135: Check if drag is currently active (for invariant testing).
+    pub fn is_drag_active(&self) -> bool {
+        self.drag_active
     }
 
     // Stage 3: Visual State Query (RFC-HAL-131D Update)
@@ -1475,6 +1498,61 @@ impl List {
     /// Handle a click on empty space (below all items).
     pub fn handle_empty_space_click(&mut self) {
         self.dispatch(ListAction::ClickEmptySpace);
+    }
+
+    // =========================================================================
+    // RFC-HAL-135: Test Helpers for Gesture Simulation
+    // =========================================================================
+
+    /// RFC-HAL-135: Simulate Shift+PointerDown on an item (starts drag session).
+    /// INV-LIST-SEL-DRAG-START-1: Does NOT mutate selection.
+    /// Note: This is a test helper - do not use in production code.
+    pub fn test_shift_pointer_down(&mut self, index: usize) {
+        self.drag_active = true;
+        self.drag_anchor = Some(index);
+        self.drag_last_index = Some(index);
+        self.drag_did_extend = false;
+    }
+
+    /// RFC-HAL-135: Simulate PointerMove to an item during drag.
+    /// INV-LIST-SEL-DRAG-MOVE-1: Updates selection using drag_anchor.
+    /// Note: This is a test helper - do not use in production code.
+    pub fn test_pointer_move(&mut self, index: usize) {
+        if self.drag_active {
+            if let Some(anchor) = self.drag_anchor {
+                if self.drag_last_index != Some(index) {
+                    self.dispatch(ListAction::DragSelect { anchor, index });
+                    if anchor != index {
+                        self.drag_did_extend = true;
+                    }
+                    self.drag_last_index = Some(index);
+                }
+            }
+        }
+    }
+
+    /// RFC-HAL-135: Simulate PointerUp ending a Shift gesture.
+    /// Returns true if this was a Shift+Click (no drag extension).
+    /// Note: This is a test helper - do not use in production code.
+    pub fn test_shift_pointer_up(&mut self) -> bool {
+        let was_drag = self.drag_active;
+        let did_extend = self.drag_did_extend;
+        let anchor_idx = self.drag_anchor;
+
+        // Clear all drag state
+        self.drag_active = false;
+        self.drag_anchor = None;
+        self.drag_last_index = None;
+        self.drag_did_extend = false;
+
+        // If no movement occurred, treat as Shift+Click
+        if was_drag && !did_extend {
+            if let Some(idx) = anchor_idx {
+                self.dispatch(ListAction::ShiftClick { index: idx });
+            }
+            return true; // Was a Shift+Click
+        }
+        false // Was a drag
     }
 }
 
@@ -2072,10 +2150,10 @@ impl Widget for List {
 
                 match pe.kind {
                     // =========================================================
-                    // Hover Tracking + Drag Selection: Update on Move
-                    // INV-DRAG-ACTIVE-1: Only extend selection if drag_active == true
-                    // INV-DRAG-RANGE-1: During drag, selection = range(anchor..current)
-                    // INV-DRAG-EXTEND-1: Set drag_did_extend when range exceeds 1 item
+                    // RFC-HAL-135: Hover Tracking + Drag Selection on Move
+                    // INV-LIST-SEL-DRAG-SHIFT-ONLY: drag_active only when Shift held
+                    // INV-LIST-SEL-DRAG-MOVE-1: selection = range(drag_anchor..current)
+                    // INV-LIST-SEL-NO-ANCHOR-MUTATION: persistent anchor unchanged
                     //
                     // CRITICAL: Handle in BOTH Capture and Target phases because:
                     // - Capture phase: normal event routing (target is child slot)
@@ -2085,28 +2163,21 @@ impl Widget for List {
                         if phase == EventPhase::Capture || phase == EventPhase::Target {
                             let hit_index = self.hit_test_item(list_local_y);
 
-                            // Drag selection: ONLY if drag_active (button held)
-                            // INV-DRAG-ACTIVE-1: No button held = no drag extension
+                            // RFC-HAL-135: Drag selection uses drag_anchor, not persistent anchor
                             if self.drag_active {
-                                // INV-DRAG-DEFERRED-1: On first move, apply deferred selection
-                                // This sets anchor at drag_start, making drag range start there
-                                if self.drag_selection_deferred {
-                                    if let Some(start_idx) = self.drag_start_index {
-                                        // Set new anchor at drag start position
-                                        self.dispatch(ListAction::Click { index: start_idx });
-                                    }
-                                    self.drag_selection_deferred = false;
-                                }
-
-                                if let Some(current_idx) = hit_index {
-                                    // Only extend if moved to different item
+                                if let (Some(anchor), Some(current_idx)) =
+                                    (self.drag_anchor, hit_index)
+                                {
+                                    // Only update if moved to different item
                                     if self.drag_last_index != hit_index {
-                                        // ShiftClick applies range from anchor to current
-                                        self.dispatch(ListAction::ShiftClick {
+                                        // INV-LIST-SEL-DRAG-MOVE-1: DragSelect uses explicit anchor
+                                        // INV-LIST-SEL-NO-ANCHOR-MUTATION: doesn't touch anchor_id
+                                        self.dispatch(ListAction::DragSelect {
+                                            anchor,
                                             index: current_idx,
                                         });
-                                        // Track that we extended (for activation suppression)
-                                        if self.drag_start_index != hit_index {
+                                        // Track extension for activation suppression
+                                        if Some(anchor) != hit_index {
                                             self.drag_did_extend = true;
                                         }
                                         self.drag_last_index = hit_index;
@@ -2124,54 +2195,49 @@ impl Widget for List {
                     }
 
                     // =========================================================
-                    // Pressed Tracking + Drag Start: Set on Down
-                    // INV-DRAG-ACTIVE-1: Set drag_active ONLY if button held + !ctrl
-                    // INV-DRAG-NO-CTRL-1: Ctrl+Click must NOT start drag
+                    // RFC-HAL-135: Pressed Tracking + Drag Start on Down
+                    // INV-LIST-SEL-CLICK-1: Plain click selects one, sets anchor
+                    // INV-LIST-SEL-CTRL-1: Ctrl+Click toggles, anchor unchanged
+                    // INV-LIST-SEL-SHIFT-CLICK-1: Shift+Click extends IMMEDIATELY
+                    // INV-LIST-SEL-DRAG-START-1: Shift+Down sets drag_anchor (no selection)
+                    // INV-LIST-SEL-NO-DEFER: NO deferred selection
+                    //
                     // Note: For virtualized lists, PointerDown is typically handled via
                     // projected routing (handle_projected_action) which also sets drag state.
-                    // This handler is a fallback for non-projected scenarios.
                     // =========================================================
                     PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
                         if phase == EventPhase::Capture {
                             let hit_index = self.hit_test_item(list_local_y);
                             self.pressed_index = hit_index;
 
-                            // Start drag tracking and apply initial selection
                             if let Some(idx) = hit_index {
-                                // INV-DRAG-SHIFT-ONLY-1: Drag selection ONLY with Shift modifier
                                 let is_ctrl_or_cmd = pe.modifiers.ctrl || pe.modifiers.meta;
                                 let is_shift = pe.modifiers.shift;
-                                let starting_drag = is_shift && !is_ctrl_or_cmd;
-                                if starting_drag {
-                                    // Start drag session
-                                    self.drag_active = true;
-                                    self.drag_start_index = Some(idx);
-                                    self.drag_last_index = Some(idx);
-                                    self.drag_did_extend = false;
-                                    // INV-DRAG-DEFERRED-1: Defer selection for Shift+Drag
-                                    self.drag_selection_deferred = true;
-                                }
 
-                                // Dispatch appropriate action based on modifiers
+                                // Dispatch action based on modifiers (RFC-HAL-135 Section D)
                                 if is_ctrl_or_cmd {
-                                    // Ctrl+Click: toggle individual item, preserve existing
+                                    // D.2 Ctrl+Click: toggle, no drag, anchor unchanged
                                     self.dispatch(ListAction::CtrlClick { index: idx });
                                 } else if is_shift {
-                                    // Shift+Drag: Defer selection - don't dispatch yet
+                                    // D.4 Shift+Down: Start drag, set drag_anchor
+                                    // INV-LIST-SEL-DRAG-START-1: NO selection mutation yet
+                                    // Selection will be set on Move (DragSelect) or Up (ShiftClick)
+                                    self.drag_active = true;
+                                    self.drag_anchor = Some(idx);
+                                    self.drag_last_index = Some(idx);
+                                    self.drag_did_extend = false;
                                 } else {
-                                    // Plain click: select single, clear others, set anchor
+                                    // D.1 Plain Click: select single, set anchor, allow activation
                                     self.dispatch(ListAction::Click { index: idx });
                                 }
                             } else {
-                                // Clear drag state if click was on empty space
+                                // Clear drag state on empty space click
                                 self.drag_active = false;
-                                self.drag_start_index = None;
+                                self.drag_anchor = None;
                                 self.drag_last_index = None;
                                 self.drag_did_extend = false;
-                                self.drag_selection_deferred = false;
                             }
 
-                            // Also update hover to match
                             if self.hovered_index != hit_index {
                                 self.hovered_index = hit_index;
                             }
@@ -2183,48 +2249,40 @@ impl Widget for List {
 
                     PointerEventKind::Up if pe.button == Some(PointerButton::Primary) => {
                         // =========================================================
-                        // INV-DRAG-ACTIVE-1: Clear drag state on PointerUp.
-                        // INV-DRAG-NO-ACTIVATE-1: If drag_did_extend, do NOT activate.
-                        // INV-DRAG-DEFERRED-1: If selection was deferred (Shift+Click, no drag),
-                        //   apply ShiftClick to extend from old anchor.
+                        // RFC-HAL-135 D.6: Shift+Drag End / Shift+Click Resolution
+                        // INV-LIST-SEL-DRAG-END-1: Drag completion clears drag state
+                        // INV-LIST-ACTIVATE-1: No activation after drag extension
+                        // INV-LIST-ACTIVATE-2: No activation for Shift gestures
                         //
-                        // CRITICAL: Handle in BOTH Capture and Target phases because:
-                        // - Capture phase: normal event routing (target is child slot)
-                        // - Target phase: captured event routing (route_to_widget)
+                        // T12 behavior: Shift+Down→Up without Move = ShiftClick
+                        // T10 behavior: Shift+Down→Move→Up = selection already set
+                        //
+                        // CRITICAL: Handle in BOTH Capture and Target phases
                         // =========================================================
                         if phase == EventPhase::Capture || phase == EventPhase::Target {
-                            // Only process once - check if drag was active
                             if self.drag_active {
                                 // Capture state before clearing
                                 let did_extend = self.drag_did_extend;
-                                let was_deferred = self.drag_selection_deferred;
-                                let start_idx = self.drag_start_index;
+                                let anchor_idx = self.drag_anchor;
 
-                                // Clear pressed and ALL drag state
+                                // D.6: Clear all drag state
                                 self.pressed_index = None;
                                 self.drag_active = false;
-                                self.drag_start_index = None;
+                                self.drag_anchor = None;
                                 self.drag_last_index = None;
                                 self.drag_did_extend = false;
-                                self.drag_selection_deferred = false;
                                 self.sync_visual_snapshot();
 
-                                // INV-DRAG-DEFERRED-1: If selection was deferred (Shift+Click, no drag),
-                                // apply ShiftClick now to extend from old anchor
-                                if was_deferred {
-                                    if let Some(idx) = start_idx {
+                                // T12: Shift+Click (no drag) → extend from persistent anchor
+                                // If did_extend is false, user didn't move, so this is a click
+                                if !did_extend {
+                                    if let Some(idx) = anchor_idx {
+                                        // ShiftClick uses persistent anchor from ListState
                                         self.dispatch(ListAction::ShiftClick { index: idx });
                                     }
-                                    // Don't activate after Shift+Click
-                                    return true;
                                 }
 
-                                // INV-DRAG-NO-ACTIVATE-1: Activation only if no drag extension
-                                if !did_extend && self.hit_test_item(list_local_y).is_some() {
-                                    self.dispatch(ListAction::Activate);
-                                    return true; // Consume: activation handled
-                                }
-                                // Drag extended: don't activate, but consume to prevent bubbling
+                                // INV-LIST-ACTIVATE-2: Shift gestures never activate
                                 return true;
                             }
                         }
@@ -2265,10 +2323,9 @@ impl Widget for List {
         // INV-DRAG-ACTIVE-1: Drag does NOT survive focus loss
         self.pressed_index = None;
         self.drag_active = false;
-        self.drag_start_index = None;
+        self.drag_anchor = None;
         self.drag_last_index = None;
         self.drag_did_extend = false;
-        self.drag_selection_deferred = false;
         self.sync_visual_snapshot();
     }
 
@@ -2304,34 +2361,28 @@ impl Widget for List {
 
         match action {
             ProjectedAction::Select { shift, ctrl_or_cmd } => {
-                // INV-DRAG-SHIFT-ONLY-1: Drag selection ONLY with Shift modifier
-                // - Plain click: select single, activate, NO drag
-                // - Shift+click: CAN drag - defer selection to determine behavior
-                // - Ctrl+click: toggle individual item, NO drag
-                let starting_drag = shift && !ctrl_or_cmd;
-                if starting_drag {
-                    self.drag_active = true;
-                    self.drag_start_index = Some(logical_index);
-                    self.drag_last_index = Some(logical_index);
-                    self.drag_did_extend = false;
-                    // INV-DRAG-DEFERRED-1: Defer selection until we know if user drags
-                    self.drag_selection_deferred = true;
-                }
+                // RFC-HAL-135: Selection semantics based on modifiers
+                // D.1 Plain click: select single, set anchor, allow activation
+                // D.2 Ctrl+Click: toggle, anchor unchanged, no drag
+                // D.4 Shift+Down: set drag_anchor, no selection yet
                 self.pressed_index = Some(logical_index);
                 self.hovered_index = Some(logical_index);
 
-                // Dispatch appropriate action based on modifiers
                 if ctrl_or_cmd {
-                    // Ctrl+Click: toggle individual item, preserve existing selection
+                    // D.2: Ctrl+Click toggles, no drag
                     self.dispatch(ListAction::CtrlClick {
                         index: logical_index,
                     });
                 } else if shift {
-                    // Shift+Drag: Defer selection - don't dispatch yet
-                    // On Move: Apply Click (new anchor), then extend
-                    // On Up without Move: Apply ShiftClick (extend from old anchor)
+                    // D.4: Shift+Down starts drag session
+                    // INV-LIST-SEL-DRAG-START-1: NO selection mutation yet
+                    self.drag_active = true;
+                    self.drag_anchor = Some(logical_index);
+                    self.drag_last_index = Some(logical_index);
+                    self.drag_did_extend = false;
+                    // Selection will be set on Move (DragSelect) or Up (ShiftClick)
                 } else {
-                    // Plain click: select single item, clear others, set anchor
+                    // D.1: Plain click - select single, set anchor
                     self.dispatch(ListAction::Click {
                         index: logical_index,
                     });

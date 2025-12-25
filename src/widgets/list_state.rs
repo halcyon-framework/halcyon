@@ -271,6 +271,12 @@ impl ListState {
             .map(|id| Self::id_to_index(*id))
             .collect()
     }
+
+    /// RFC-HAL-135: Get persistent anchor index for invariant testing.
+    /// Returns the index representation of the anchor LogicalItemId.
+    pub fn anchor_index(&self) -> Option<usize> {
+        self.anchor_id.map(Self::id_to_index)
+    }
 }
 
 // ============================================================================
@@ -329,6 +335,12 @@ pub enum ListAction {
     ShiftClick { index: usize },
     /// Ctrl/Cmd+Click: toggle selection of index.
     CtrlClick { index: usize },
+
+    /// RFC-HAL-135: Drag selection with explicit anchor.
+    /// Sets selection to range(anchor..index) WITHOUT modifying persistent anchor.
+    /// INV-LIST-SEL-NO-ANCHOR-MUTATION: persistent anchor unchanged.
+    /// INV-LIST-SEL-DRAG-MOVE-1: uses drag_anchor, not persistent anchor.
+    DragSelect { anchor: usize, index: usize },
 
     /// Toggle selection of focused item (Space key in Multi mode).
     ToggleFocused,
@@ -602,6 +614,44 @@ pub fn reduce_list(
             if index < item_count {
                 state.focused_id = Some(ListState::index_to_id(index));
                 result.selection_changed = apply_toggle_selection(state, index);
+            }
+        }
+
+        // ====================================================================
+        // RFC-HAL-135: Drag Select — INV-LIST-SEL-DRAG-MOVE-1
+        // Selection = range(anchor..index). Persistent anchor UNCHANGED.
+        // ====================================================================
+        ListAction::DragSelect { anchor, index } => {
+            if anchor < item_count && index < item_count {
+                match state.selection_mode {
+                    SelectionMode::None => {
+                        // No selection allowed
+                        let had_selection = !state.selected_ids.is_empty();
+                        state.selected_ids.clear();
+                        result.selection_changed = had_selection;
+                    }
+                    SelectionMode::Single => {
+                        // Single mode: just select the end index
+                        let old = state.selected_ids.clone();
+                        state.selected_ids.clear();
+                        state.selected_ids.insert(ListState::index_to_id(index));
+                        // INV-LIST-SEL-NO-ANCHOR-MUTATION: anchor_id unchanged
+                        result.selection_changed = state.selected_ids != old;
+                    }
+                    SelectionMode::Multi => {
+                        let old = state.selected_ids.clone();
+                        state.selected_ids.clear();
+                        let start = anchor.min(index);
+                        let end = anchor.max(index);
+                        for i in start..=end {
+                            state.selected_ids.insert(ListState::index_to_id(i));
+                        }
+                        // INV-LIST-SEL-NO-ANCHOR-MUTATION: anchor_id unchanged
+                        result.selection_changed = state.selected_ids != old;
+                    }
+                }
+                // Focus follows drag end
+                state.focused_id = Some(ListState::index_to_id(index));
             }
         }
 
