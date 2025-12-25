@@ -65,6 +65,34 @@ A selection interaction model where selection mutation is decoupled from pointer
 
 ---
 
+## SECTION C.1 — Transaction Lifecycle
+
+**INV-SEL-TXN-LIFE-1**
+Entry into transactional mode MUST be explicit.
+
+**INV-SEL-TXN-LIFE-2**
+Termination of a transactional session MUST occur only via:
+
+* explicit commit
+* explicit cancel
+* explicit mode switch
+
+**INV-SEL-TXN-LIFE-3**
+Transactional sessions MUST NOT terminate implicitly due to:
+
+* focus loss
+* activation
+* navigation
+* overlay open/close
+
+**INV-SEL-TXN-LIFE-4**
+Nested transactional sessions are forbidden.
+
+**INV-SEL-TXN-LIFE-5**
+At most one active transactional session may exist per widget instance.
+
+---
+
 ## SECTION D — Selection Interaction Models
 
 Introduce a new orthogonal axis:
@@ -120,6 +148,9 @@ Shift + arrows extends working selection range.
 **INV-SEL-TXN-KBD-4**
 Ctrl/Cmd modifies working selection without affecting anchor semantics.
 
+**INV-SEL-TXN-KBD-5**
+Enter MUST NOT commit unless explicitly bound as a commit action.
+
 #### Drag Semantics
 
 **INV-SEL-TXN-DRAG-1**
@@ -156,6 +187,34 @@ Post-commit behavior MUST be explicitly defined by the caller:
 * keep selection
 * transition widget state
 
+### F.2 State Coexistence
+
+**INV-SEL-TXN-STATE-1**
+Working selection and committed selection are distinct state containers.
+
+**INV-SEL-TXN-STATE-2**
+Committed selection is immutable during an active transactional session.
+
+**INV-SEL-TXN-STATE-3**
+Commit atomically replaces committed selection with a snapshot of working selection.
+
+**INV-SEL-TXN-STATE-4**
+Cancel restores working selection to exactly match last committed selection.
+
+### F.3 Ordering Rules
+
+**INV-SEL-TXN-ORDER-1**
+Activation is distinct from commit.
+
+**INV-SEL-TXN-ORDER-2**
+Commit is distinct from activation.
+
+**INV-SEL-TXN-ORDER-3**
+No implicit coupling exists between activation and commit.
+
+**INV-SEL-TXN-ORDER-4**
+Any key binding that triggers both activation and commit MUST be explicitly defined by the widget configuration.
+
 ---
 
 ## SECTION G — Cancellation Semantics
@@ -178,6 +237,9 @@ Interactive child controls (e.g. checkbox) MAY map to selection toggling.
 
 **INV-SEL-TXN-CONTROL-2**
 Control activation MUST NOT implicitly commit selection.
+
+**INV-SEL-TXN-CONTROL-3**
+Control-driven selection edits MUST obey the same transactional rules as keyboard and drag.
 
 Checkboxes become **editors of the working set**, not commit triggers.
 
@@ -209,6 +271,13 @@ Selection ownership remains unchanged.
 ---
 
 ## SECTION K — Acceptance Criteria
+
+### K.1 Performance Guard
+
+**INV-SEL-TXN-PERF-1**
+Transactional selection MUST NOT trigger layout, paint, or widget tree rebuilds.
+
+### K.2 Completion Criteria
 
 RFC-HAL-136 is satisfied when:
 
