@@ -451,8 +451,9 @@ impl ListState {
         // INV-SEL-TXN-STATE-4: Restore working to committed
         self.selected_ids = self.committed_selection.clone();
         self.transaction_active = false;
-        // Clear range anchor on transaction end
+        // Hard range-session terminator: clear both anchors
         self.range_anchor_id = None;
+        self.anchor_id = None;
 
         // Focus is left unchanged per RFC-HAL-136 Section G
         true
@@ -680,6 +681,8 @@ pub fn reduce_list(
         // Focus Movement (no modifier) — INV-K3
         // ====================================================================
         ListAction::FocusUp => {
+            // End any active range session (non-Shift focus move)
+            state.range_anchor_id = None;
             let current_idx = state.focused_index();
             let new_focus = match current_idx {
                 Some(idx) if idx > 0 => idx - 1,
@@ -691,6 +694,8 @@ pub fn reduce_list(
         }
 
         ListAction::FocusDown => {
+            // End any active range session (non-Shift focus move)
+            state.range_anchor_id = None;
             let current_idx = state.focused_index();
             let new_focus = match current_idx {
                 Some(idx) if idx < item_count - 1 => idx + 1,
@@ -702,17 +707,23 @@ pub fn reduce_list(
         }
 
         ListAction::FocusHome => {
+            // End any active range session (non-Shift focus move)
+            state.range_anchor_id = None;
             state.focused_id = Some(ListState::index_to_id(0));
             result.selection_changed = apply_single_selection(state, 0);
         }
 
         ListAction::FocusEnd => {
+            // End any active range session (non-Shift focus move)
+            state.range_anchor_id = None;
             let last = item_count - 1;
             state.focused_id = Some(ListState::index_to_id(last));
             result.selection_changed = apply_single_selection(state, last);
         }
 
         ListAction::FocusPageUp { page_size } => {
+            // End any active range session (non-Shift focus move)
+            state.range_anchor_id = None;
             let current_idx = state.focused_index();
             let new_focus = match current_idx {
                 Some(idx) => idx.saturating_sub(page_size),
@@ -723,6 +734,8 @@ pub fn reduce_list(
         }
 
         ListAction::FocusPageDown { page_size } => {
+            // End any active range session (non-Shift focus move)
+            state.range_anchor_id = None;
             let current_idx = state.focused_index();
             let new_focus = match current_idx {
                 Some(idx) => (idx + page_size).min(item_count - 1),
@@ -808,6 +821,8 @@ pub fn reduce_list(
         // Move focus without changing selection. Anchor unchanged.
         // ====================================================================
         ListAction::MoveFocusUp => {
+            // End any active range session (non-Shift focus move)
+            state.range_anchor_id = None;
             let current_idx = state.focused_index();
             let new_focus = match current_idx {
                 Some(idx) if idx > 0 => idx - 1,
@@ -819,6 +834,8 @@ pub fn reduce_list(
         }
 
         ListAction::MoveFocusDown => {
+            // End any active range session (non-Shift focus move)
+            state.range_anchor_id = None;
             let current_idx = state.focused_index();
             let new_focus = match current_idx {
                 Some(idx) if idx < item_count - 1 => idx + 1,
@@ -830,17 +847,23 @@ pub fn reduce_list(
         }
 
         ListAction::MoveFocusHome => {
+            // End any active range session (non-Shift focus move)
+            state.range_anchor_id = None;
             state.focused_id = Some(ListState::index_to_id(0));
             // Selection unchanged. Anchor unchanged.
         }
 
         ListAction::MoveFocusEnd => {
+            // End any active range session (non-Shift focus move)
+            state.range_anchor_id = None;
             let last = item_count - 1;
             state.focused_id = Some(ListState::index_to_id(last));
             // Selection unchanged. Anchor unchanged.
         }
 
         ListAction::MoveFocusPageUp { page_size } => {
+            // End any active range session (non-Shift focus move)
+            state.range_anchor_id = None;
             let current_idx = state.focused_index();
             let new_focus = match current_idx {
                 Some(idx) => idx.saturating_sub(page_size),
@@ -851,6 +874,8 @@ pub fn reduce_list(
         }
 
         ListAction::MoveFocusPageDown { page_size } => {
+            // End any active range session (non-Shift focus move)
+            state.range_anchor_id = None;
             let current_idx = state.focused_index();
             let new_focus = match current_idx {
                 Some(idx) => (idx + page_size).min(item_count - 1),
@@ -865,6 +890,8 @@ pub fn reduce_list(
         // ====================================================================
         ListAction::Click { index } => {
             if index < item_count {
+                // End any active range session (non-Shift focus move)
+                state.range_anchor_id = None;
                 state.focused_id = Some(ListState::index_to_id(index));
                 result.selection_changed = apply_single_selection(state, index);
             }
@@ -941,6 +968,8 @@ pub fn reduce_list(
             // Set focus without changing selection
             // INV-STATE-IDENTITY-1: Focus stored as LogicalItemId
             if index < item_count {
+                // End any active range session (non-Shift focus move)
+                state.range_anchor_id = None;
                 state.focused_id = Some(ListState::index_to_id(index));
                 // Note: anchor NOT updated (FocusTo is not a selection-initiating action)
             }
