@@ -178,10 +178,34 @@ pub enum SelectionMode {
 }
 
 // ============================================================================
+// Selection Interaction Model (RFC-HAL-136)
+// ============================================================================
+
+/// Selection interaction model for a List widget.
+///
+/// RFC-HAL-136: This is orthogonal to SelectionMode.
+/// - Immediate: RFC-HAL-135 semantics (click mutates selection directly)
+/// - Transactional: RFC-HAL-136 semantics (working set, explicit commit)
+///
+/// INV-SEL-TXN-STATE-1: Transactional mode uses distinct working/committed state.
+/// INV-SEL-TXN-STATE-2: Committed selection immutable during active transaction.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub enum SelectionInteractionModel {
+    /// RFC-HAL-135: Selection mutates immediately on input.
+    /// Default behavior for backward compatibility.
+    #[default]
+    Immediate,
+    /// RFC-HAL-136: Selection is a working set, requires explicit commit.
+    /// Click navigates focus but does not mutate selection.
+    /// Space toggles focused item in working selection.
+    Transactional,
+}
+
+// ============================================================================
 // Core State (RFC-HAL-114 Stage 1, RFC-HAL-131D Update)
 // ============================================================================
 
-/// List selection state (RFC-HAL-114 Stage 1, RFC-HAL-131D).
+/// List selection state (RFC-HAL-114 Stage 1, RFC-HAL-131D, RFC-HAL-136).
 ///
 /// Selection is List-owned, not ListItem-owned (INV-SEL1).
 /// Focus and selection are independent (INV-STATE1).
@@ -189,6 +213,12 @@ pub enum SelectionMode {
 /// RFC-HAL-131D: Selection and focus bind to LogicalItemId for stable identity.
 /// INV-STATE-IDENTITY-1: All state uses LogicalItemId, never widget ID.
 /// INV-STATE-SURVIVAL-1: State survives realization/unrealization cycles.
+///
+/// RFC-HAL-136: Transactional selection support.
+/// INV-SEL-TXN-STATE-1: Working and committed selection are distinct containers.
+/// INV-SEL-TXN-STATE-2: Committed selection immutable during active transaction.
+/// INV-SEL-TXN-LIFE-4: Nested transactions are forbidden.
+/// INV-SEL-TXN-LIFE-5: At most one active transaction per widget instance.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListState {
     /// RFC-HAL-131D: Keyboard navigation position bound to LogicalItemId (INV-STATE-IDENTITY-1).
@@ -196,6 +226,8 @@ pub struct ListState {
     pub focused_id: Option<LogicalItemId>,
     /// RFC-HAL-131D: Currently selected items bound to LogicalItemId (INV-STATE-IDENTITY-1).
     /// INV-SEL3: Selection is index-based (now identity-based).
+    /// RFC-HAL-136: In Immediate mode, this is the authoritative selection.
+    /// In Transactional mode, this is the working selection during an active transaction.
     pub selected_ids: HashSet<LogicalItemId>,
     /// Selection mode (INV-SEL2).
     pub selection_mode: SelectionMode,
@@ -204,6 +236,23 @@ pub struct ListState {
     pub anchor_id: Option<LogicalItemId>,
     /// Disabled state (INV-D1).
     pub disabled: bool,
+
+    // =========================================================================
+    // RFC-HAL-136: Transactional Selection State
+    // =========================================================================
+    /// RFC-HAL-136: Selection interaction model.
+    /// Determines whether selection mutations are immediate or transactional.
+    pub interaction_model: SelectionInteractionModel,
+
+    /// RFC-HAL-136: Committed selection (immutable during active transaction).
+    /// INV-SEL-TXN-STATE-2: Only modified by commit_transaction().
+    /// In Immediate mode, this is unused (always empty).
+    committed_selection: HashSet<LogicalItemId>,
+
+    /// RFC-HAL-136: Transaction active flag.
+    /// INV-SEL-TXN-LIFE-5: At most one active transaction.
+    /// INV-SEL-TXN-LIFE-4: Nested transactions are forbidden.
+    transaction_active: bool,
 }
 
 impl Default for ListState {
@@ -214,6 +263,10 @@ impl Default for ListState {
             selection_mode: SelectionMode::None,
             anchor_id: None,
             disabled: false,
+            // RFC-HAL-136: Transactional state defaults
+            interaction_model: SelectionInteractionModel::Immediate,
+            committed_selection: HashSet::new(),
+            transaction_active: false,
         }
     }
 }
@@ -276,6 +329,142 @@ impl ListState {
     /// Returns the index representation of the anchor LogicalItemId.
     pub fn anchor_index(&self) -> Option<usize> {
         self.anchor_id.map(Self::id_to_index)
+    }
+
+    // =========================================================================
+    // RFC-HAL-136: Transactional Selection Methods
+    // =========================================================================
+
+    /// RFC-HAL-136: Check if transactional mode is active.
+    pub fn is_transactional(&self) -> bool {
+        self.interaction_model == SelectionInteractionModel::Transactional
+    }
+
+    /// RFC-HAL-136: Check if a transaction is currently active.
+    ///
+    /// INV-SEL-TXN-LIFE-5: At most one active transaction per widget instance.
+    pub fn is_transaction_active(&self) -> bool {
+        self.transaction_active
+    }
+
+    /// RFC-HAL-136: Begin a transactional selection session.
+    ///
+    /// INV-SEL-TXN-LIFE-1: Entry into transactional mode MUST be explicit.
+    /// INV-SEL-TXN-LIFE-4: Nested transactions are forbidden.
+    /// INV-SEL-TXN-LIFE-5: At most one active transaction per widget instance.
+    ///
+    /// Returns true if transaction was started, false if already in transaction.
+    pub fn begin_transaction(&mut self) -> bool {
+        // INV-SEL-TXN-LIFE-4: Forbid nested transactions
+        if self.transaction_active {
+            return false;
+        }
+
+        // Only valid in Transactional mode
+        if self.interaction_model != SelectionInteractionModel::Transactional {
+            return false;
+        }
+
+        // INV-SEL-TXN-STATE-1: Working and committed are distinct.
+        // Copy current selection to committed, then use selected_ids as working.
+        self.committed_selection = self.selected_ids.clone();
+        self.transaction_active = true;
+        true
+    }
+
+    /// RFC-HAL-136: Commit the transactional selection session.
+    ///
+    /// INV-SEL-TXN-LIFE-2: Termination only via explicit commit/cancel/mode switch.
+    /// INV-SEL-TXN-COMMIT-1: Without explicit commit, working selection has no external effect.
+    /// INV-SEL-TXN-COMMIT-2: Commit produces a snapshot of the working selection.
+    /// INV-SEL-TXN-STATE-3: Commit atomically replaces committed selection.
+    ///
+    /// Returns the committed selection snapshot, or None if no transaction was active.
+    pub fn commit_transaction(&mut self) -> Option<HashSet<LogicalItemId>> {
+        if !self.transaction_active {
+            return None;
+        }
+
+        // INV-SEL-TXN-STATE-3: Atomic replacement of committed selection
+        self.committed_selection = self.selected_ids.clone();
+        self.transaction_active = false;
+
+        // Return snapshot of committed selection
+        Some(self.committed_selection.clone())
+    }
+
+    /// RFC-HAL-136: Cancel the transactional selection session.
+    ///
+    /// INV-SEL-TXN-LIFE-2: Termination only via explicit commit/cancel/mode switch.
+    /// INV-SEL-TXN-STATE-4: Cancel restores working selection to committed selection.
+    /// INV-SEL-TXN-CANCEL-1: Transactional selection MUST be cancellable.
+    ///
+    /// Effects:
+    /// - discard working selection
+    /// - restore last committed state
+    /// - leave focus unchanged
+    ///
+    /// Returns true if a transaction was cancelled, false if none was active.
+    pub fn cancel_transaction(&mut self) -> bool {
+        if !self.transaction_active {
+            return false;
+        }
+
+        // INV-SEL-TXN-STATE-4: Restore working to committed
+        self.selected_ids = self.committed_selection.clone();
+        self.transaction_active = false;
+
+        // Focus is left unchanged per RFC-HAL-136 Section G
+        true
+    }
+
+    /// RFC-HAL-136: Get the working selection (current selection being edited).
+    ///
+    /// In Immediate mode, returns the authoritative selection.
+    /// In Transactional mode during transaction, returns the working set.
+    pub fn working_selection(&self) -> &HashSet<LogicalItemId> {
+        &self.selected_ids
+    }
+
+    /// RFC-HAL-136: Get the committed selection.
+    ///
+    /// In Immediate mode, returns empty set (unused).
+    /// In Transactional mode, returns the last committed selection.
+    /// INV-SEL-TXN-STATE-2: Committed selection immutable during active transaction.
+    pub fn committed_selection(&self) -> &HashSet<LogicalItemId> {
+        &self.committed_selection
+    }
+
+    /// RFC-HAL-136: Get the committed selection as indices.
+    ///
+    /// Returns the index representation of all committed LogicalItemIds.
+    pub fn committed_indices(&self) -> HashSet<usize> {
+        self.committed_selection
+            .iter()
+            .map(|id| Self::id_to_index(*id))
+            .collect()
+    }
+
+    /// RFC-HAL-136: Set the interaction model.
+    ///
+    /// Changing the model cancels any active transaction.
+    /// INV-SEL-TXN-LIFE-2: Mode switch terminates transaction.
+    pub fn set_interaction_model(&mut self, model: SelectionInteractionModel) {
+        if self.interaction_model == model {
+            return;
+        }
+
+        // Cancel any active transaction on mode switch
+        if self.transaction_active {
+            self.cancel_transaction();
+        }
+
+        self.interaction_model = model;
+
+        // Clear transactional state when switching to Immediate
+        if model == SelectionInteractionModel::Immediate {
+            self.committed_selection.clear();
+        }
     }
 }
 

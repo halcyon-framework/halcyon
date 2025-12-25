@@ -28,7 +28,8 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::list_state::{
-    ListAction, ListItemVisualState, ListState, SelectionMode, reduce_list,
+    ListAction, ListItemVisualState, ListState, SelectionInteractionModel, SelectionMode,
+    reduce_list,
 };
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -637,6 +638,98 @@ impl List {
     /// set_viewport_height for tests). Used by update_visible_range_from_scroll().
     pub fn viewport_height(&self) -> f32 {
         self.cached_viewport_height
+    }
+
+    // =========================================================================
+    // RFC-HAL-136: Transactional Selection Methods
+    // =========================================================================
+
+    /// RFC-HAL-136: Set the selection interaction model.
+    ///
+    /// INV-SEL-TXN-LIFE-2: Mode switch terminates any active transaction.
+    pub fn set_interaction_model(&mut self, model: SelectionInteractionModel) {
+        self.state.set_interaction_model(model);
+        self.sync_visual_snapshot();
+    }
+
+    /// RFC-HAL-136: Get the current selection interaction model.
+    pub fn interaction_model(&self) -> SelectionInteractionModel {
+        self.state.interaction_model
+    }
+
+    /// RFC-HAL-136: Check if transactional mode is active.
+    pub fn is_transactional(&self) -> bool {
+        self.state.is_transactional()
+    }
+
+    /// RFC-HAL-136: Begin a transactional selection session.
+    ///
+    /// INV-SEL-TXN-LIFE-1: Entry into transactional mode MUST be explicit.
+    /// INV-SEL-TXN-LIFE-4: Nested transactions are forbidden.
+    ///
+    /// Returns true if transaction was started, false if already in transaction.
+    pub fn begin_transaction(&mut self) -> bool {
+        let started = self.state.begin_transaction();
+        if started {
+            self.sync_visual_snapshot();
+        }
+        started
+    }
+
+    /// RFC-HAL-136: Commit the transactional selection session.
+    ///
+    /// INV-SEL-TXN-COMMIT-2: Commit produces a snapshot of the working selection.
+    /// INV-SEL-TXN-STATE-3: Commit atomically replaces committed selection.
+    ///
+    /// Returns the committed selection as indices, or None if no transaction was active.
+    pub fn commit_transaction(&mut self) -> Option<HashSet<usize>> {
+        let result = self.state.commit_transaction();
+        if result.is_some() {
+            self.sync_visual_snapshot();
+            // Fire selection changed callback with committed selection
+            if let Some(callback) = &mut self.on_selection_changed {
+                callback(&self.state.selected_indices());
+            }
+        }
+        result.map(|ids| ids.iter().map(|id| ListState::id_to_index(*id)).collect())
+    }
+
+    /// RFC-HAL-136: Cancel the transactional selection session.
+    ///
+    /// INV-SEL-TXN-STATE-4: Cancel restores working selection to committed selection.
+    ///
+    /// Returns true if a transaction was cancelled.
+    pub fn cancel_transaction(&mut self) -> bool {
+        let cancelled = self.state.cancel_transaction();
+        if cancelled {
+            self.sync_visual_snapshot();
+        }
+        cancelled
+    }
+
+    /// RFC-HAL-136: Check if a transaction is currently active.
+    pub fn is_transaction_active(&self) -> bool {
+        self.state.is_transaction_active()
+    }
+
+    /// RFC-HAL-136: Get the working selection as indices.
+    ///
+    /// In Immediate mode, returns the authoritative selection.
+    /// In Transactional mode, returns the current working set.
+    pub fn working_selection(&self) -> HashSet<usize> {
+        self.state
+            .working_selection()
+            .iter()
+            .map(|id| ListState::id_to_index(*id))
+            .collect()
+    }
+
+    /// RFC-HAL-136: Get the committed selection as indices.
+    ///
+    /// In Immediate mode, returns empty set.
+    /// In Transactional mode, returns the last committed selection.
+    pub fn committed_selection(&self) -> HashSet<usize> {
+        self.state.committed_indices()
     }
 
     // Variable-Height Virtualization (RFC-HAL-134)
@@ -1340,11 +1433,26 @@ impl List {
     ///
     /// This is the ONLY function that should mutate selection state.
     /// All click/keyboard selection events must route through here.
+    ///
+    /// RFC-HAL-136: In transactional mode, Replace intent only moves focus.
+    /// INV-SEL-TXN-POINTER-1: Plain click MUST NOT mutate working selection.
     fn apply_selection(&mut self, index: usize, intent: SelectionIntent) {
         // INV-SELECT-CHOKE-2: Policy consulted here
         let _mode = self.interaction_policy.selection_mode;
 
-        // For now, all intents resolve to Replace behavior.
+        // RFC-HAL-136: In transactional mode, Replace intent only moves focus
+        if self.state.is_transactional() {
+            match intent {
+                SelectionIntent::Replace => {
+                    // INV-SEL-TXN-POINTER-1: Plain click MUST NOT mutate working selection
+                    // Only move focus, no selection change
+                    self.dispatch(ListAction::FocusTo { index });
+                }
+            }
+            return;
+        }
+
+        // Immediate mode: all intents resolve to Replace behavior.
         // Multi mode behaves identically to Single (per design).
         // Future: Match on intent and mode to dispatch appropriate action.
         let action = match intent {
@@ -1390,10 +1498,17 @@ impl List {
 
     /// Handle keyboard input and map to semantic actions.
     ///
-    /// Keyboard semantics:
+    /// Keyboard semantics (Immediate mode - RFC-HAL-135):
     /// - Arrow/Home/End/PageUp/PageDown: move focus, update selection (clear and select focused)
     /// - Shift+Arrow: extend range from anchor
     /// - Ctrl+Arrow: move focus only, selection unchanged
+    ///
+    /// RFC-HAL-136 Transactional mode:
+    /// - INV-SEL-TXN-KBD-1: Arrow keys move focus only
+    /// - INV-SEL-TXN-KBD-2: Space toggles focused item in working selection
+    /// - INV-SEL-TXN-KBD-3: Shift + arrows extends working selection range
+    /// - INV-SEL-TXN-KBD-4: Ctrl/Cmd modifies working selection without affecting anchor semantics
+    /// - INV-SEL-TXN-KBD-5: Enter MUST NOT commit unless explicitly bound
     pub fn handle_keyboard(&mut self, event: &KeyEvent) -> bool {
         if !event.is_down {
             return false;
@@ -1401,12 +1516,18 @@ impl List {
 
         let shift = event.modifiers.shift;
         let ctrl_or_cmd = event.modifiers.ctrl || event.modifiers.meta;
+        let is_transactional = self.state.is_transactional();
 
         let action = match event.key_code {
             KeyCode::Up => {
                 if shift {
+                    // INV-SEL-TXN-KBD-3: Shift extends working selection range
                     Some(ListAction::ExtendUp)
                 } else if ctrl_or_cmd {
+                    // INV-SEL-TXN-KBD-4: Ctrl moves focus without selection change
+                    Some(ListAction::MoveFocusUp)
+                } else if is_transactional {
+                    // RFC-HAL-136 INV-SEL-TXN-KBD-1: Arrow keys move focus only
                     Some(ListAction::MoveFocusUp)
                 } else {
                     Some(ListAction::FocusUp)
@@ -1417,6 +1538,9 @@ impl List {
                     Some(ListAction::ExtendDown)
                 } else if ctrl_or_cmd {
                     Some(ListAction::MoveFocusDown)
+                } else if is_transactional {
+                    // RFC-HAL-136 INV-SEL-TXN-KBD-1: Arrow keys move focus only
+                    Some(ListAction::MoveFocusDown)
                 } else {
                     Some(ListAction::FocusDown)
                 }
@@ -1426,6 +1550,9 @@ impl List {
                     Some(ListAction::ExtendHome)
                 } else if ctrl_or_cmd {
                     Some(ListAction::MoveFocusHome)
+                } else if is_transactional {
+                    // RFC-HAL-136 INV-SEL-TXN-KBD-1: Arrow keys move focus only
+                    Some(ListAction::MoveFocusHome)
                 } else {
                     Some(ListAction::FocusHome)
                 }
@@ -1434,6 +1561,9 @@ impl List {
                 if shift {
                     Some(ListAction::ExtendEnd)
                 } else if ctrl_or_cmd {
+                    Some(ListAction::MoveFocusEnd)
+                } else if is_transactional {
+                    // RFC-HAL-136 INV-SEL-TXN-KBD-1: Arrow keys move focus only
                     Some(ListAction::MoveFocusEnd)
                 } else {
                     Some(ListAction::FocusEnd)
@@ -1449,6 +1579,9 @@ impl List {
                     Some(ListAction::ExtendPageUp { page_size })
                 } else if ctrl_or_cmd {
                     Some(ListAction::MoveFocusPageUp { page_size })
+                } else if is_transactional {
+                    // RFC-HAL-136 INV-SEL-TXN-KBD-1: Arrow keys move focus only
+                    Some(ListAction::MoveFocusPageUp { page_size })
                 } else {
                     Some(ListAction::FocusPageUp { page_size })
                 }
@@ -1463,13 +1596,28 @@ impl List {
                     Some(ListAction::ExtendPageDown { page_size })
                 } else if ctrl_or_cmd {
                     Some(ListAction::MoveFocusPageDown { page_size })
+                } else if is_transactional {
+                    // RFC-HAL-136 INV-SEL-TXN-KBD-1: Arrow keys move focus only
+                    Some(ListAction::MoveFocusPageDown { page_size })
                 } else {
                     Some(ListAction::FocusPageDown { page_size })
                 }
             }
+            // RFC-HAL-136 INV-SEL-TXN-KBD-2: Space toggles focused item in working selection
             KeyCode::Space => Some(ListAction::ToggleFocused),
+            // RFC-HAL-136 INV-SEL-TXN-KBD-5: Enter MUST NOT commit unless explicitly bound
+            // Activate is handled separately - does not commit transaction
             KeyCode::Enter => Some(ListAction::Activate),
-            KeyCode::Escape => Some(ListAction::ClearSelection),
+            KeyCode::Escape => {
+                if is_transactional && self.state.is_transaction_active() {
+                    // RFC-HAL-136: In transactional mode, Escape cancels the transaction
+                    // INV-SEL-TXN-STATE-4: Cancel restores working to committed
+                    self.cancel_transaction();
+                    return true;
+                }
+                // Immediate mode: clear selection
+                Some(ListAction::ClearSelection)
+            }
             _ => None,
         };
 
@@ -1496,7 +1644,15 @@ impl List {
     }
 
     /// Handle a click on empty space (below all items).
+    ///
+    /// RFC-HAL-136: In transactional mode, empty space click does NOT clear working selection.
+    /// FORBID-SEL-TXN-DESTRUCTIVE-CLICK: Click MUST NOT clear working selection.
     pub fn handle_empty_space_click(&mut self) {
+        // RFC-HAL-136: In transactional mode, don't clear selection on empty space click
+        if self.state.is_transactional() {
+            // No-op: focus can remain, working selection unchanged
+            return;
+        }
         self.dispatch(ListAction::ClickEmptySpace);
     }
 
@@ -2215,19 +2371,27 @@ impl Widget for List {
                                 let is_shift = pe.modifiers.shift;
 
                                 // Dispatch action based on modifiers (RFC-HAL-135 Section D)
+                                // RFC-HAL-136: Transactional mode modifies plain click behavior
                                 if is_ctrl_or_cmd {
                                     // D.2 Ctrl+Click: toggle, no drag, anchor unchanged
+                                    // RFC-HAL-136: In transactional mode, still toggles working selection
                                     self.dispatch(ListAction::CtrlClick { index: idx });
                                 } else if is_shift {
                                     // D.4 Shift+Down: Start drag, set drag_anchor
                                     // INV-LIST-SEL-DRAG-START-1: NO selection mutation yet
                                     // Selection will be set on Move (DragSelect) or Up (ShiftClick)
+                                    // RFC-HAL-136: In transactional mode, still extends working selection
                                     self.drag_active = true;
                                     self.drag_anchor = Some(idx);
                                     self.drag_last_index = Some(idx);
                                     self.drag_did_extend = false;
+                                } else if self.state.is_transactional() {
+                                    // RFC-HAL-136 INV-SEL-TXN-POINTER-1: Plain click MUST NOT mutate working selection
+                                    // RFC-HAL-136 INV-SEL-TXN-POINTER-2: Click MAY move focus
+                                    // FORBID-SEL-TXN-DESTRUCTIVE-CLICK: Click MUST NOT clear working selection
+                                    self.dispatch(ListAction::FocusTo { index: idx });
                                 } else {
-                                    // D.1 Plain Click: select single, set anchor, allow activation
+                                    // D.1 Plain Click (Immediate mode): select single, set anchor, allow activation
                                     self.dispatch(ListAction::Click { index: idx });
                                 }
                             } else {
@@ -2381,8 +2545,14 @@ impl Widget for List {
                     self.drag_last_index = Some(logical_index);
                     self.drag_did_extend = false;
                     // Selection will be set on Move (DragSelect) or Up (ShiftClick)
+                } else if self.state.is_transactional() {
+                    // RFC-HAL-136 INV-SEL-TXN-POINTER-1: Plain click MUST NOT mutate working selection
+                    // RFC-HAL-136 INV-SEL-TXN-POINTER-2: Click MAY move focus
+                    self.dispatch(ListAction::FocusTo {
+                        index: logical_index,
+                    });
                 } else {
-                    // D.1: Plain click - select single, set anchor
+                    // D.1: Plain click (Immediate mode) - select single, set anchor
                     self.dispatch(ListAction::Click {
                         index: logical_index,
                     });
