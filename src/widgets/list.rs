@@ -1176,6 +1176,19 @@ impl List {
         self.interaction_policy = policy;
     }
 
+    /// Set the selection mode.
+    ///
+    /// Updates both the state's selection mode and the interaction policy to match.
+    /// Default is SelectionMode::Single for backward compatibility.
+    pub fn set_selection_mode(&mut self, mode: SelectionMode) {
+        self.state.selection_mode = mode;
+        // Keep policy in sync with selection mode
+        self.interaction_policy = match mode {
+            SelectionMode::None | SelectionMode::Single => ListInteractionPolicy::default_single(),
+            SelectionMode::Multi => ListInteractionPolicy::multi(),
+        };
+    }
+
     /// Get the current interaction policy.
     pub fn interaction_policy(&self) -> &ListInteractionPolicy {
         &self.interaction_policy

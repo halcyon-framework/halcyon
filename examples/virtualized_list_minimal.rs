@@ -83,11 +83,11 @@ impl Screen for VirtualizedListDemo {
             halcyon::widgets::flex::Flex::column().with_align_items(Alignment::Stretch),
         ));
 
-        // Create List widget
+        // Create List widget with multi-selection enabled
         // INV-LIST-STATE-1: NO set_viewport_height - viewport derived from constraints
         // INV-LIST-VIRTUALIZATION-1: NO set_visible_range - computed in layout()
         // INV-LIST-REALIZATION-1: NO slot creation here - List::layout() creates them
-        let mut list = List::new(SelectionMode::Single);
+        let mut list = List::new(SelectionMode::Multi);
         list.set_item_count(ITEM_COUNT);
         list.set_item_height(ITEM_HEIGHT);
 

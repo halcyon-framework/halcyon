@@ -613,6 +613,45 @@ fn single_mode_allows_only_one_selected() {
     assert_eq!(list.selection().len(), 1);
 }
 
+#[test]
+fn set_selection_mode_enables_multi_select() {
+    // Single mode: Ctrl+Click collapses to one selected item
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(5);
+
+    list.handle_item_click(0, Modifiers::default());
+    list.handle_item_click(
+        2,
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        list.selection().len(),
+        1,
+        "Single mode: Ctrl+Click should collapse to one"
+    );
+
+    // Enable Multi mode via setter
+    list.set_selection_mode(SelectionMode::Multi);
+
+    // Now Ctrl+Click should accumulate
+    list.handle_item_click(1, Modifiers::default()); // start fresh
+    list.handle_item_click(
+        3,
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        list.selection(),
+        set_of(&[1, 3]),
+        "Multi mode: Ctrl+Click should keep multiple items"
+    );
+}
+
 // ============================================================================
 // ListItem Integration (via handle_item_click)
 // ============================================================================
