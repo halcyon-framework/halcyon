@@ -244,7 +244,13 @@ pub struct ListState {
     pub selection_mode: SelectionMode,
     /// RFC-HAL-131D: Anchor for range selection bound to LogicalItemId.
     /// INV-A1: Anchor tracks the origin of range selections.
+    /// NOTE: This is the "persistent" anchor set by plain clicks/focus moves.
     pub anchor_id: Option<LogicalItemId>,
+    /// Dedicated range anchor for Shift+* operations.
+    /// Set on first range-modified action (Shift+*), persists during range interaction.
+    /// Cleared only when: transaction ends, selection mode resets, explicit cancel.
+    /// NOT implicitly tied to focus, hover, or activation.
+    pub range_anchor_id: Option<LogicalItemId>,
     /// Disabled state (INV-D1).
     pub disabled: bool,
 
@@ -278,6 +284,7 @@ impl Default for ListState {
             selected_ids: HashSet::new(),
             selection_mode: SelectionMode::None,
             anchor_id: None,
+            range_anchor_id: None,
             disabled: false,
             // RFC-HAL-136: Transactional state defaults
             interaction_model: SelectionInteractionModel::Immediate,
@@ -348,6 +355,17 @@ impl ListState {
         self.anchor_id.map(Self::id_to_index)
     }
 
+    /// Get range anchor index for Shift+* range selection.
+    /// Returns the index representation of the range_anchor LogicalItemId.
+    pub fn range_anchor_index(&self) -> Option<usize> {
+        self.range_anchor_id.map(Self::id_to_index)
+    }
+
+    /// Clear the range anchor (e.g., when transaction ends or selection is cleared).
+    pub fn clear_range_anchor(&mut self) {
+        self.range_anchor_id = None;
+    }
+
     // =========================================================================
     // RFC-HAL-136: Transactional Selection Methods
     // =========================================================================
@@ -405,6 +423,8 @@ impl ListState {
         // INV-SEL-TXN-STATE-3: Atomic replacement of committed selection
         self.committed_selection = self.selected_ids.clone();
         self.transaction_active = false;
+        // Clear range anchor on transaction end
+        self.range_anchor_id = None;
 
         // Return snapshot of committed selection
         Some(self.committed_selection.clone())
@@ -420,6 +440,7 @@ impl ListState {
     /// - discard working selection
     /// - restore last committed state
     /// - leave focus unchanged
+    /// - clear range anchor
     ///
     /// Returns true if a transaction was cancelled, false if none was active.
     pub fn cancel_transaction(&mut self) -> bool {
@@ -430,6 +451,8 @@ impl ListState {
         // INV-SEL-TXN-STATE-4: Restore working to committed
         self.selected_ids = self.committed_selection.clone();
         self.transaction_active = false;
+        // Clear range anchor on transaction end
+        self.range_anchor_id = None;
 
         // Focus is left unchanged per RFC-HAL-136 Section G
         true
@@ -646,6 +669,7 @@ pub fn reduce_list(
             let had_selection = !state.selected_ids.is_empty();
             state.selected_ids.clear();
             state.anchor_id = None;
+            state.range_anchor_id = None;
             result.selection_changed = had_selection;
         }
         return result;
@@ -710,58 +734,73 @@ pub fn reduce_list(
 
         // ====================================================================
         // Focus Movement with Range Extension (Shift) — INV-K4
+        // Uses range_anchor_id for consistent range behavior across all Shift+* actions.
         // ====================================================================
         ListAction::ExtendUp => {
             let current_idx = state.focused_index();
+            // Anchor = range_anchor or current focus (before move)
+            let anchor = state.range_anchor_index().or(current_idx).unwrap_or(0);
             let new_focus = match current_idx {
                 Some(idx) if idx > 0 => idx - 1,
                 Some(_) => 0,
                 None => item_count - 1,
             };
             state.focused_id = Some(ListState::index_to_id(new_focus));
-            result.selection_changed = apply_range_selection(state, new_focus, item_count);
+            result.selection_changed = apply_range_edit(state, anchor, new_focus, item_count);
         }
 
         ListAction::ExtendDown => {
             let current_idx = state.focused_index();
+            // Anchor = range_anchor or current focus (before move)
+            let anchor = state.range_anchor_index().or(current_idx).unwrap_or(0);
             let new_focus = match current_idx {
                 Some(idx) if idx < item_count - 1 => idx + 1,
                 Some(_) => item_count - 1,
                 None => 0,
             };
             state.focused_id = Some(ListState::index_to_id(new_focus));
-            result.selection_changed = apply_range_selection(state, new_focus, item_count);
+            result.selection_changed = apply_range_edit(state, anchor, new_focus, item_count);
         }
 
         ListAction::ExtendHome => {
+            let current_idx = state.focused_index();
+            // Anchor = range_anchor or current focus (before move)
+            let anchor = state.range_anchor_index().or(current_idx).unwrap_or(0);
             state.focused_id = Some(ListState::index_to_id(0));
-            result.selection_changed = apply_range_selection(state, 0, item_count);
+            result.selection_changed = apply_range_edit(state, anchor, 0, item_count);
         }
 
         ListAction::ExtendEnd => {
+            let current_idx = state.focused_index();
+            // Anchor = range_anchor or current focus (before move)
+            let anchor = state.range_anchor_index().or(current_idx).unwrap_or(0);
             let last = item_count - 1;
             state.focused_id = Some(ListState::index_to_id(last));
-            result.selection_changed = apply_range_selection(state, last, item_count);
+            result.selection_changed = apply_range_edit(state, anchor, last, item_count);
         }
 
         ListAction::ExtendPageUp { page_size } => {
             let current_idx = state.focused_index();
+            // Anchor = range_anchor or current focus (before move)
+            let anchor = state.range_anchor_index().or(current_idx).unwrap_or(0);
             let new_focus = match current_idx {
                 Some(idx) => idx.saturating_sub(page_size),
                 None => 0,
             };
             state.focused_id = Some(ListState::index_to_id(new_focus));
-            result.selection_changed = apply_range_selection(state, new_focus, item_count);
+            result.selection_changed = apply_range_edit(state, anchor, new_focus, item_count);
         }
 
         ListAction::ExtendPageDown { page_size } => {
             let current_idx = state.focused_index();
+            // Anchor = range_anchor or current focus (before move)
+            let anchor = state.range_anchor_index().or(current_idx).unwrap_or(0);
             let new_focus = match current_idx {
                 Some(idx) => (idx + page_size).min(item_count - 1),
                 None => page_size.min(item_count - 1),
             };
             state.focused_id = Some(ListState::index_to_id(new_focus));
-            result.selection_changed = apply_range_selection(state, new_focus, item_count);
+            result.selection_changed = apply_range_edit(state, anchor, new_focus, item_count);
         }
 
         // ====================================================================
@@ -833,11 +872,18 @@ pub fn reduce_list(
 
         // ====================================================================
         // Shift+Click — INV-P2
+        // Uses range_anchor_id for consistent range behavior.
         // ====================================================================
         ListAction::ShiftClick { index } => {
             if index < item_count {
+                // Anchor = range_anchor or current focus or persistent anchor
+                let anchor = state
+                    .range_anchor_index()
+                    .or(state.focused_index())
+                    .or(state.anchor_index())
+                    .unwrap_or(index);
                 state.focused_id = Some(ListState::index_to_id(index));
-                result.selection_changed = apply_range_selection(state, index, item_count);
+                result.selection_changed = apply_range_edit(state, anchor, index, item_count);
             }
         }
 
@@ -853,39 +899,14 @@ pub fn reduce_list(
 
         // ====================================================================
         // RFC-HAL-135: Drag Select — INV-LIST-SEL-DRAG-MOVE-1
-        // Selection = range(anchor..index). Persistent anchor UNCHANGED.
+        // Selection = range(anchor..index). Uses unified apply_range_edit.
         // ====================================================================
         ListAction::DragSelect { anchor, index } => {
             if anchor < item_count && index < item_count {
-                match state.selection_mode {
-                    SelectionMode::None => {
-                        // No selection allowed
-                        let had_selection = !state.selected_ids.is_empty();
-                        state.selected_ids.clear();
-                        result.selection_changed = had_selection;
-                    }
-                    SelectionMode::Single => {
-                        // Single mode: just select the end index
-                        let old = state.selected_ids.clone();
-                        state.selected_ids.clear();
-                        state.selected_ids.insert(ListState::index_to_id(index));
-                        // INV-LIST-SEL-NO-ANCHOR-MUTATION: anchor_id unchanged
-                        result.selection_changed = state.selected_ids != old;
-                    }
-                    SelectionMode::Multi => {
-                        let old = state.selected_ids.clone();
-                        state.selected_ids.clear();
-                        let start = anchor.min(index);
-                        let end = anchor.max(index);
-                        for i in start..=end {
-                            state.selected_ids.insert(ListState::index_to_id(i));
-                        }
-                        // INV-LIST-SEL-NO-ANCHOR-MUTATION: anchor_id unchanged
-                        result.selection_changed = state.selected_ids != old;
-                    }
-                }
                 // Focus follows drag end
                 state.focused_id = Some(ListState::index_to_id(index));
+                // Use unified range edit (respects transactional merge semantics)
+                result.selection_changed = apply_range_edit(state, anchor, index, item_count);
             }
         }
 
@@ -933,6 +954,7 @@ pub fn reduce_list(
             let had_selection = !state.selected_ids.is_empty();
             state.selected_ids.clear();
             state.anchor_id = None;
+            state.range_anchor_id = None;
             result.selection_changed = had_selection;
         }
 
@@ -945,6 +967,7 @@ pub fn reduce_list(
             let had_selection = !state.selected_ids.is_empty();
             state.selected_ids.clear();
             state.anchor_id = None;
+            state.range_anchor_id = None;
             result.selection_changed = had_selection;
         }
     }
@@ -1045,6 +1068,71 @@ fn apply_toggle_selection(state: &mut ListState, index: usize) -> bool {
                 state.selected_ids.insert(id);
                 true
             }
+        }
+    }
+}
+
+/// Unified range edit helper for Shift+Click, Shift+Arrow, and Shift+Drag.
+///
+/// Rules:
+/// - Uses dedicated range_anchor_id (NOT anchor_id)
+/// - If range_anchor_id is None, sets it from focused_id (or target if no focus)
+/// - In transactional mode: EXTENDS working selection (merge with existing)
+/// - In immediate mode: REPLACES selection with range
+///
+/// Returns true if selection changed.
+fn apply_range_edit(
+    state: &mut ListState,
+    anchor_index: usize,
+    target_index: usize,
+    item_count: usize,
+) -> bool {
+    match state.selection_mode {
+        SelectionMode::None => {
+            // No selection allowed
+            let had_selection = !state.selected_ids.is_empty();
+            state.selected_ids.clear();
+            had_selection
+        }
+        SelectionMode::Single => {
+            // Single mode: range has no effect, just select the target
+            apply_single_selection(state, target_index)
+        }
+        SelectionMode::Multi => {
+            // Set range_anchor_id if not already set (first range action)
+            if state.range_anchor_id.is_none() {
+                state.range_anchor_id = Some(ListState::index_to_id(anchor_index));
+            }
+
+            // Also set anchor_id for backward compatibility with tests
+            if state.anchor_id.is_none() {
+                state.anchor_id = Some(ListState::index_to_id(anchor_index));
+            }
+
+            let old_selection = state.selected_ids.clone();
+
+            // Compute range
+            let start = anchor_index.min(target_index);
+            let end = anchor_index
+                .max(target_index)
+                .min(item_count.saturating_sub(1));
+
+            // In transactional mode: EXTEND (merge with existing selection)
+            // In immediate mode: REPLACE selection with range
+            let is_transactional = state.interaction_model
+                == SelectionInteractionModel::Transactional
+                && state.transaction_active;
+
+            if !is_transactional {
+                // Immediate mode: clear and replace
+                state.selected_ids.clear();
+            }
+            // Add range items (either extending or after clear)
+            for i in start..=end {
+                state.selected_ids.insert(ListState::index_to_id(i));
+            }
+
+            state.selected_ids != old_selection
         }
     }
 }

@@ -2,9 +2,10 @@
 //
 // Demonstrates transactional selection semantics:
 // - Space toggles focused item in working selection
+// - Shift+Arrow extends range selection (merges with existing)
 // - ESC cancels transaction (restores committed selection)
 // - Enter activates focused item (does NOT commit)
-// - Explicit commit button finalizes working selection
+// - 'C' key: COMMIT - finalizes working selection
 //
 // INV-SEL-TXN-POINTER-1: Plain click MUST NOT mutate working selection.
 // INV-SEL-TXN-KBD-1: Arrow keys move focus only.
@@ -12,9 +13,10 @@
 // INV-SEL-TXN-KBD-5: Enter MUST NOT commit unless explicitly bound.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
+use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::layout::Alignment;
 use halcyon::core::widget::Widget;
+use halcyon::core::widget_tree::NodeId;
 use halcyon::widgets::fixed_spacer::FixedSpacer;
 use halcyon::widgets::flex::Flex;
 use halcyon::widgets::label::Label;
@@ -38,11 +40,12 @@ fn main() {
     println!();
     println!("Interaction:");
     println!("  - Arrow keys: Move focus (selection unchanged)");
+    println!("  - Shift+Arrow: Extend range selection (merges with existing)");
     println!("  - Space: Toggle focused item in working selection");
     println!("  - Enter: Activate focused item (no commit)");
+    println!("  - 'C' key: COMMIT - finalize working selection");
     println!("  - ESC: Cancel transaction (restore committed)");
     println!("  - Click: Focus only (selection unchanged)");
-    println!("  - Commit button: Finalize working selection");
     println!();
     println!("Close window to exit");
     println!("==================================================");
@@ -57,6 +60,8 @@ struct TransactionalDemo {
     built: bool,
     placeholder: Label,
     status_text: Rc<RefCell<String>>,
+    list_id: Option<NodeId>,
+    pending_commit: Rc<RefCell<bool>>,
 }
 
 impl TransactionalDemo {
@@ -65,6 +70,8 @@ impl TransactionalDemo {
             built: false,
             placeholder: Label::new(""),
             status_text: Rc::new(RefCell::new("Transaction not started".to_string())),
+            list_id: None,
+            pending_commit: Rc::new(RefCell::new(false)),
         }
     }
 }
@@ -72,6 +79,22 @@ impl TransactionalDemo {
 impl Screen for TransactionalDemo {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         if self.built {
+            // Check for pending commit on rebuild
+            if *self.pending_commit.borrow() {
+                *self.pending_commit.borrow_mut() = false;
+                if let Some(list_id) = self.list_id {
+                    if let Some(node) = cx.tree.node_mut(list_id) {
+                        if let Some(list) = node.widget.as_any_mut().downcast_mut::<List>() {
+                            if let Some(committed) = list.commit_transaction() {
+                                println!("[COMMIT] Committed selection: {:?}", committed);
+                                // Start a new transaction for continued interaction
+                                list.begin_transaction();
+                                println!("[TRANSACTION] New transaction started");
+                            }
+                        }
+                    }
+                }
+            }
             return &mut self.placeholder;
         }
         self.built = true;
@@ -97,7 +120,7 @@ impl Screen for TransactionalDemo {
         cx.tree.add_child(
             root,
             Box::new(Label::new(
-                "Space=toggle | Enter=activate | ESC=cancel | Commit=finalize",
+                "Space=toggle | Enter=activate | ESC=cancel | C=commit",
             )),
             None,
             2,
@@ -150,10 +173,15 @@ impl Screen for TransactionalDemo {
             }
         }
 
+        // Store list_id for commit handling
+        self.list_id = Some(list_id);
+
         // Action hints
         cx.tree.add_child(
             root,
-            Box::new(Label::new("[Space]=toggle  [Enter]=activate  [Esc]=cancel")),
+            Box::new(Label::new(
+                "[Space]=toggle [Shift+Arrow]=range [C]=COMMIT [Esc]=cancel",
+            )),
             None,
             5,
         );
@@ -175,7 +203,15 @@ impl Screen for TransactionalDemo {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+    fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+        // 'C' key: Set pending commit flag, mark rebuild to process it
+        if let FusedInputEvent::KeyDown { key_code, .. } = event {
+            if matches!(key_code, KeyCode::Character('c') | KeyCode::Character('C')) {
+                *self.pending_commit.borrow_mut() = true;
+                println!("[COMMIT REQUESTED] Will process on next frame");
+                return true;
+            }
+        }
         // RFC-HAL-135/136: Do NOT consume ESC here.
         // ESC is routed to List which cancels transaction if active.
         false
@@ -186,6 +222,7 @@ impl Screen for TransactionalDemo {
     fn mark_rebuild(&mut self) {}
 
     fn take_rebuild_flag(&mut self) -> bool {
-        false
+        // Request rebuild if commit is pending
+        *self.pending_commit.borrow()
     }
 }
