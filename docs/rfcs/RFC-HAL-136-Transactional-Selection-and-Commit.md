@@ -1,0 +1,233 @@
+# RFC-HAL-136: Transactional Selection and Explicit Commit Semantics
+
+**Status:** Design / Binding
+**Layer:** Interaction semantics (widget-level, non-render)
+**Scope:** `List`, `Table`, future multi-item selectors
+**Depends on:** RFC-HAL-135
+**Constrains:** Selection logic, keyboard/mouse interaction only (no rendering, no layout)
+
+---
+
+## SECTION A — Problem Statement
+
+RFC-HAL-135 defines **immediate selection semantics**:
+
+* click mutates selection
+* modifiers extend or toggle
+* selection is destructive by default
+
+This model is correct for **simple scenarios**, but fails for **complex workflows**:
+
+* accidental clicks destroy work
+* keyboard navigation + selection conflicts
+* bulk operations require re-selection after errors
+* checkbox-driven lists fight click-to-select semantics
+* there is no notion of “working set” vs “final intent”
+
+We need a **non-destructive selection model** that:
+
+* allows incremental construction of a selection
+* survives navigation, focus, and activation
+* requires **explicit user commit**
+* coexists with RFC-HAL-135 without altering it
+
+---
+
+## SECTION B — Design Principle
+
+**PRINCIPLE-1: Selection can be a working set, not an action**
+Selection is sometimes preparatory state, not an immediate command.
+
+**PRINCIPLE-2: Commit must be explicit**
+No implicit commit on click, blur, or activation.
+
+**PRINCIPLE-3: No silent loss of work**
+Accidental pointer actions must not destroy accumulated selection.
+
+**PRINCIPLE-4: Orthogonal to selection mechanics**
+Transactional behavior layers on top of RFC-HAL-135, not instead of it.
+
+---
+
+## SECTION C — Terminology
+
+**Working Selection**
+The mutable set being edited during a transactional session.
+
+**Committed Selection**
+The finalized set emitted by an explicit commit action.
+
+**Commit Action**
+A user-triggered event that finalizes the working selection.
+
+**Transactional Selection Mode**
+A selection interaction model where selection mutation is decoupled from pointer activation.
+
+---
+
+## SECTION D — Selection Interaction Models
+
+Introduce a new orthogonal axis:
+
+```rust
+enum SelectionInteractionModel {
+    Immediate,        // RFC-HAL-135
+    Transactional,    // RFC-HAL-136
+}
+```
+
+This is **independent of**:
+
+* `SelectionMode::{None, Single, Multi}`
+* ownership or delegation of selection state
+
+---
+
+## SECTION E — Behavioral Semantics
+
+### E.1 Immediate Mode (Reference)
+
+Defined fully by RFC-HAL-135.
+This RFC does not modify it.
+
+---
+
+### E.2 Transactional Mode (New)
+
+#### Pointer Semantics
+
+**INV-SEL-TXN-POINTER-1**
+Plain click MUST NOT mutate working selection.
+
+**INV-SEL-TXN-POINTER-2**
+Click MAY:
+
+* move focus
+* activate item
+* trigger non-selection actions
+
+#### Keyboard Semantics
+
+**INV-SEL-TXN-KBD-1**
+Arrow keys move focus only.
+
+**INV-SEL-TXN-KBD-2**
+Space toggles focused item in working selection.
+
+**INV-SEL-TXN-KBD-3**
+Shift + arrows extends working selection range.
+
+**INV-SEL-TXN-KBD-4**
+Ctrl/Cmd modifies working selection without affecting anchor semantics.
+
+#### Drag Semantics
+
+**INV-SEL-TXN-DRAG-1**
+Drag selection edits working selection, not committed state.
+
+**INV-SEL-TXN-DRAG-2**
+Drag MUST NOT change persistent anchor semantics defined in RFC-135.
+
+---
+
+## SECTION F — Commit Semantics
+
+### F.1 Commit Action
+
+Commit is explicit and user-driven.
+
+Possible commit triggers (non-exclusive):
+
+* Enter
+* Button / command
+* Context action
+* Programmatic call
+
+**INV-SEL-TXN-COMMIT-1**
+Without an explicit commit, working selection has no external effect.
+
+**INV-SEL-TXN-COMMIT-2**
+Commit produces a snapshot of the working selection.
+
+**INV-SEL-TXN-COMMIT-3**
+Post-commit behavior MUST be explicitly defined by the caller:
+
+* clear working selection
+* keep selection
+* transition widget state
+
+---
+
+## SECTION G — Cancellation Semantics
+
+**INV-SEL-TXN-CANCEL-1**
+Transactional selection MUST be cancellable.
+
+Cancel effects:
+
+* discard working selection
+* restore last committed state (if any)
+* leave focus unchanged
+
+---
+
+## SECTION H — Relationship to Checkboxes and Item Controls
+
+**INV-SEL-TXN-CONTROL-1**
+Interactive child controls (e.g. checkbox) MAY map to selection toggling.
+
+**INV-SEL-TXN-CONTROL-2**
+Control activation MUST NOT implicitly commit selection.
+
+Checkboxes become **editors of the working set**, not commit triggers.
+
+---
+
+## SECTION I — Forbidden Behaviors
+
+**FORBID-SEL-TXN-IMPLICIT-COMMIT**
+Blur, focus loss, click, or activation MUST NOT commit.
+
+**FORBID-SEL-TXN-DESTRUCTIVE-CLICK**
+Click MUST NOT clear working selection.
+
+**FORBID-SEL-TXN-HIDDEN-STATE**
+Transactional state must be observable and queryable.
+
+---
+
+## SECTION J — API Surface (Minimal)
+
+No new widget APIs required beyond:
+
+* querying working selection
+* commit / cancel hooks
+* interaction model configuration
+
+Selection ownership remains unchanged.
+
+---
+
+## SECTION K — Acceptance Criteria
+
+RFC-HAL-136 is satisfied when:
+
+* [ ] Selection can be built incrementally without loss
+* [ ] Click navigation does not destroy selection
+* [ ] Space toggles focused items
+* [ ] Commit is explicit and observable
+* [ ] Cancel restores clean state
+* [ ] RFC-HAL-135 behavior remains untouched
+
+---
+
+## SECTION L — Authoritative Statements
+
+**AUTH-136-1:**
+“Transactional selection treats selection as state, not as action.”
+
+**AUTH-136-2:**
+“Commit must be explicit, never inferred.”
+
+**AUTH-136-3:**
+“Accidental input must not destroy intentional work.”
