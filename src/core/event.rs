@@ -154,6 +154,11 @@ pub enum KeyCode {
     F10,
     F11,
     F12,
+    // Modifier keys - needed so event_router can track modifier state changes
+    Shift,
+    Control,
+    Alt,
+    Meta,
 }
 
 /// Keyboard event

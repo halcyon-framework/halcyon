@@ -3075,10 +3075,19 @@ impl App {
                             }
                         }
 
-                        // Track modifier key state
+                        // Track modifier key state from ModifiersChanged events
                         if let WinitWindowEvent::ModifiersChanged(mods) = &win_event {
                             current_modifiers = convert_modifiers(&mods.state());
                         }
+
+                        // Track modifier key state from KeyboardInput events.
+                        // Winit sends KeyboardInput BEFORE ModifiersChanged for modifier
+                        // key releases, so we must update modifiers here to avoid stale
+                        // state when processing subsequent pointer events.
+                        crate::platform::window::update_modifiers_from_key_event(
+                            &win_event,
+                            &mut current_modifiers,
+                        );
 
                         // Handle cursor movement
                         if let WinitWindowEvent::CursorMoved { position, .. } = &win_event {

@@ -991,3 +991,116 @@ fn variable_height_jump_uses_final_offset_only_via_layout() {
         "cumulative_y[8000] should be > 0 after layout"
     );
 }
+
+// ============================================================================
+// Modifier State Tests (Stale Modifier Bug Regression)
+// ============================================================================
+
+/// Test: After Shift+click extends range, plain click (shift=false) collapses selection.
+///
+/// This verifies the fix for stale modifier state: when Shift is released, subsequent
+/// clicks must use shift=false modifiers, NOT carry over the old shift=true state.
+#[test]
+fn shift_release_then_plain_click_collapses_selection() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // Step 1: Click item 2 to establish anchor
+    list.handle_item_click(2, Modifiers::default());
+    assert_eq!(
+        list.selection(),
+        set_of(&[2]),
+        "Initial click selects item 2"
+    );
+    assert_eq!(list.focused_index(), Some(2));
+
+    // Step 2: Shift+click item 5 to extend range [2..5]
+    list.handle_item_click(
+        5,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        list.selection(),
+        set_of(&[2, 3, 4, 5]),
+        "Shift+click should extend range"
+    );
+
+    // Step 3: Release Shift (simulated by passing shift=false), then plain click item 8
+    // EXPECTED: Selection collapses to {8} only, anchor moves to 8
+    // BUG (before fix): Selection extends from 2 to 8 as if shift was still held
+    list.handle_item_click(8, Modifiers::default());
+    assert_eq!(
+        list.selection(),
+        set_of(&[8]),
+        "Plain click after shift release should collapse to single item"
+    );
+    assert_eq!(list.focused_index(), Some(8));
+}
+
+/// Test: Ctrl+Click accumulates multiple selections in Multi mode.
+///
+/// This verifies that when ctrl=true is correctly passed, multiple items are selected.
+#[test]
+fn ctrl_click_accumulates_in_multi_mode() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // Ctrl+Click item 1
+    list.handle_item_click(
+        1,
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        list.selection(),
+        set_of(&[1]),
+        "First Ctrl+click selects item 1"
+    );
+
+    // Ctrl+Click item 4
+    list.handle_item_click(
+        4,
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        list.selection(),
+        set_of(&[1, 4]),
+        "Second Ctrl+click should accumulate, not replace"
+    );
+
+    // Ctrl+Click item 7
+    list.handle_item_click(
+        7,
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        list.selection(),
+        set_of(&[1, 4, 7]),
+        "Third Ctrl+click should continue accumulating"
+    );
+
+    // Ctrl+Click item 4 again to toggle OFF
+    list.handle_item_click(
+        4,
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        list.selection(),
+        set_of(&[1, 7]),
+        "Ctrl+click on selected item should toggle it off"
+    );
+}

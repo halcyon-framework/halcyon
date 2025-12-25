@@ -73,6 +73,47 @@ pub fn convert_modifiers(modifiers: &winit::keyboard::ModifiersState) -> Modifie
     }
 }
 
+/// Update modifier state from a KeyboardInput event.
+///
+/// Winit sends KeyboardInput BEFORE ModifiersChanged for modifier key releases.
+/// This causes stale modifiers when converting pointer events that immediately
+/// follow a modifier key release. Call this BEFORE processing the event to ensure
+/// current_modifiers is accurate.
+///
+/// Returns true if the event was a modifier key (and modifiers were updated).
+pub fn update_modifiers_from_key_event(
+    event: &WinitWindowEvent,
+    current_modifiers: &mut Modifiers,
+) -> bool {
+    if let WinitWindowEvent::KeyboardInput {
+        event: key_event, ..
+    } = event
+    {
+        let is_pressed = matches!(key_event.state, ElementState::Pressed);
+
+        match key_event.physical_key {
+            PhysicalKey::Code(WinitKeyCode::ShiftLeft | WinitKeyCode::ShiftRight) => {
+                current_modifiers.shift = is_pressed;
+                return true;
+            }
+            PhysicalKey::Code(WinitKeyCode::ControlLeft | WinitKeyCode::ControlRight) => {
+                current_modifiers.ctrl = is_pressed;
+                return true;
+            }
+            PhysicalKey::Code(WinitKeyCode::AltLeft | WinitKeyCode::AltRight) => {
+                current_modifiers.alt = is_pressed;
+                return true;
+            }
+            PhysicalKey::Code(WinitKeyCode::SuperLeft | WinitKeyCode::SuperRight) => {
+                current_modifiers.meta = is_pressed;
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Unified event type from platform adapter
 #[derive(Debug, Clone)]
 pub enum HalcyonEvent {
@@ -210,6 +251,19 @@ pub fn convert_window_event(
                 PhysicalKey::Code(WinitKeyCode::F10) => Some(HalcyonKeyCode::F10),
                 PhysicalKey::Code(WinitKeyCode::F11) => Some(HalcyonKeyCode::F11),
                 PhysicalKey::Code(WinitKeyCode::F12) => Some(HalcyonKeyCode::F12),
+                // Modifier keys - generate events so event_router can track state changes
+                PhysicalKey::Code(WinitKeyCode::ShiftLeft | WinitKeyCode::ShiftRight) => {
+                    Some(HalcyonKeyCode::Shift)
+                }
+                PhysicalKey::Code(WinitKeyCode::ControlLeft | WinitKeyCode::ControlRight) => {
+                    Some(HalcyonKeyCode::Control)
+                }
+                PhysicalKey::Code(WinitKeyCode::AltLeft | WinitKeyCode::AltRight) => {
+                    Some(HalcyonKeyCode::Alt)
+                }
+                PhysicalKey::Code(WinitKeyCode::SuperLeft | WinitKeyCode::SuperRight) => {
+                    Some(HalcyonKeyCode::Meta)
+                }
                 _ => None,
             };
 
