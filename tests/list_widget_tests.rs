@@ -1836,3 +1836,673 @@ fn rfc135_f5_ctrl_click_preserves_anchor() {
         "F5: Ctrl+Click must not change anchor"
     );
 }
+
+// ============================================================================
+// RFC-HAL-135B: Keyboard Selection Semantics Tests
+// ============================================================================
+//
+// These tests encode the keyboard selection semantics defined in RFC-HAL-135B.
+// Each test verifies the full state tuple:
+// - selection_set
+// - persistent_anchor
+// - focused_index
+// - drag_anchor == None
+// - drag_active == false
+// - activation fired / not fired (where observable)
+//
+// Tests may FAIL if keyboard semantics are not yet implemented per RFC.
+
+// ============================================================================
+// Group K — Keyboard Navigation (No Selection Mutation)
+// ============================================================================
+
+/// K1: Arrow Down moves focus only, selection unchanged (RFC-HAL-135B K.1)
+///
+/// INV-LIST-KBD-1: Keyboard ≠ Pointer — keyboard navigation never simulates clicks.
+/// FORBID-LIST-KBD-1: Arrow keys must not select implicitly.
+#[test]
+fn rfc135b_k1_arrow_down_moves_focus_only() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // Establish initial state: select item 2 with anchor=2
+    list.handle_item_click(2, Modifiers::default());
+    let initial_selection = list.selection();
+    let initial_anchor = list.persistent_anchor();
+
+    // Arrow Down should move focus only
+    list.handle_keyboard(&make_key_event(KeyCode::Down, false, false));
+
+    assert_eq!(list.focused_index(), Some(3), "K1: focus should move to 3");
+    assert_eq!(
+        list.selection(),
+        initial_selection,
+        "K1: selection should be unchanged"
+    );
+    assert_eq!(
+        list.persistent_anchor(),
+        initial_anchor,
+        "K1: anchor should be unchanged"
+    );
+    assert_eq!(
+        list.drag_anchor_index(),
+        None,
+        "K1: drag anchor should be None"
+    );
+    assert!(!list.is_drag_active(), "K1: drag should not be active");
+}
+
+/// K2: Arrow Up moves focus only, selection unchanged (RFC-HAL-135B K.1)
+#[test]
+fn rfc135b_k2_arrow_up_moves_focus_only() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // Establish initial state: select item 5 with anchor=5
+    list.handle_item_click(5, Modifiers::default());
+    let initial_selection = list.selection();
+    let initial_anchor = list.persistent_anchor();
+
+    // Arrow Up should move focus only
+    list.handle_keyboard(&make_key_event(KeyCode::Up, false, false));
+
+    assert_eq!(list.focused_index(), Some(4), "K2: focus should move to 4");
+    assert_eq!(
+        list.selection(),
+        initial_selection,
+        "K2: selection should be unchanged"
+    );
+    assert_eq!(
+        list.persistent_anchor(),
+        initial_anchor,
+        "K2: anchor should be unchanged"
+    );
+    assert_eq!(
+        list.drag_anchor_index(),
+        None,
+        "K2: drag anchor should be None"
+    );
+    assert!(!list.is_drag_active(), "K2: drag should not be active");
+}
+
+/// K3: Ctrl+Arrow moves focus, preserves selection (RFC-HAL-135B K.7)
+///
+/// INV-LIST-KBD-2: Focus drives keyboard intent.
+#[test]
+fn rfc135b_k3_ctrl_arrow_moves_focus_preserves_selection() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // Establish multi-selection: select items 2,3,4 via click + shift
+    list.handle_item_click(2, Modifiers::default());
+    list.handle_item_click(
+        4,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    let initial_selection = list.selection();
+    let initial_anchor = list.persistent_anchor();
+
+    // Ctrl+Down should move focus without changing selection
+    list.handle_keyboard(&make_key_event(KeyCode::Down, false, true));
+
+    assert_eq!(list.focused_index(), Some(5), "K3: focus should move to 5");
+    assert_eq!(
+        list.selection(),
+        initial_selection,
+        "K3: selection should be unchanged"
+    );
+    assert_eq!(
+        list.persistent_anchor(),
+        initial_anchor,
+        "K3: anchor should be unchanged"
+    );
+    assert_eq!(
+        list.drag_anchor_index(),
+        None,
+        "K3: drag anchor should be None"
+    );
+    assert!(!list.is_drag_active(), "K3: drag should not be active");
+}
+
+/// K4: Navigation never mutates anchor (RFC-HAL-135B FORBID-LIST-KBD-2)
+///
+/// Multiple navigation steps must not change the persistent anchor.
+#[test]
+fn rfc135b_k4_navigation_never_mutates_anchor() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // Establish anchor at item 3
+    list.handle_item_click(3, Modifiers::default());
+    let initial_anchor = list.persistent_anchor();
+
+    // Navigate around with various keys
+    list.handle_keyboard(&make_key_event(KeyCode::Down, false, false)); // plain down
+    list.handle_keyboard(&make_key_event(KeyCode::Down, false, true)); // ctrl+down
+    list.handle_keyboard(&make_key_event(KeyCode::Up, false, false)); // plain up
+    list.handle_keyboard(&make_key_event(KeyCode::Home, false, true)); // ctrl+home
+    list.handle_keyboard(&make_key_event(KeyCode::End, false, true)); // ctrl+end
+
+    assert_eq!(
+        list.persistent_anchor(),
+        initial_anchor,
+        "K4: anchor must not change during navigation"
+    );
+    assert_eq!(
+        list.drag_anchor_index(),
+        None,
+        "K4: drag anchor should be None"
+    );
+    assert!(!list.is_drag_active(), "K4: drag should not be active");
+}
+
+// ============================================================================
+// Group S — Space / Enter
+// ============================================================================
+
+/// S1: Space toggles focused item (RFC-HAL-135B K.3)
+///
+/// Space is equivalent to Ctrl/Cmd + Click on focused item.
+#[test]
+fn rfc135b_s1_space_toggles_focused_item() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // Establish: select item 2, focus is on 2
+    list.handle_item_click(2, Modifiers::default());
+    assert_eq!(list.selection(), set_of(&[2]));
+
+    // Space toggles OFF
+    list.handle_keyboard(&make_key_event(KeyCode::Space, false, false));
+    assert!(list.selection().is_empty(), "S1: Space should toggle off");
+    assert_eq!(list.focused_index(), Some(2), "S1: focus should remain");
+
+    // Space toggles ON
+    list.handle_keyboard(&make_key_event(KeyCode::Space, false, false));
+    assert_eq!(list.selection(), set_of(&[2]), "S1: Space should toggle on");
+
+    assert_eq!(
+        list.drag_anchor_index(),
+        None,
+        "S1: drag anchor should be None"
+    );
+    assert!(!list.is_drag_active(), "S1: drag should not be active");
+}
+
+/// S2: Space does not change anchor (RFC-HAL-135B K.3)
+#[test]
+fn rfc135b_s2_space_preserves_anchor() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // Establish anchor at item 3
+    list.handle_item_click(3, Modifiers::default());
+    let initial_anchor = list.persistent_anchor();
+
+    // Toggle with space multiple times
+    list.handle_keyboard(&make_key_event(KeyCode::Space, false, false)); // toggle off
+    list.handle_keyboard(&make_key_event(KeyCode::Space, false, false)); // toggle on
+
+    assert_eq!(
+        list.persistent_anchor(),
+        initial_anchor,
+        "S2: anchor must not change on Space"
+    );
+    assert_eq!(
+        list.drag_anchor_index(),
+        None,
+        "S2: drag anchor should be None"
+    );
+    assert!(!list.is_drag_active(), "S2: drag should not be active");
+}
+
+/// S3: Enter activates focused item (RFC-HAL-135B K.4)
+#[test]
+fn rfc135b_s3_enter_activates_focused_item() {
+    let activated = Rc::new(RefCell::new(None));
+    let activated_clone = activated.clone();
+
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+    list.set_on_activate(move |index| {
+        *activated_clone.borrow_mut() = Some(index);
+    });
+
+    // Focus and select item 5
+    list.handle_item_click(5, Modifiers::default());
+
+    // Enter should activate
+    list.handle_keyboard(&make_key_event(KeyCode::Enter, false, false));
+
+    assert_eq!(
+        *activated.borrow(),
+        Some(5),
+        "S3: Enter should activate focused item"
+    );
+    assert_eq!(
+        list.drag_anchor_index(),
+        None,
+        "S3: drag anchor should be None"
+    );
+    assert!(!list.is_drag_active(), "S3: drag should not be active");
+}
+
+/// S4: Enter never mutates selection (RFC-HAL-135B K.4)
+#[test]
+fn rfc135b_s4_enter_never_mutates_selection() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // Establish multi-selection
+    list.handle_item_click(2, Modifiers::default());
+    list.handle_item_click(
+        4,
+        Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    let initial_selection = list.selection();
+    let initial_anchor = list.persistent_anchor();
+
+    // Enter should NOT change selection
+    list.handle_keyboard(&make_key_event(KeyCode::Enter, false, false));
+
+    assert_eq!(
+        list.selection(),
+        initial_selection,
+        "S4: selection must not change on Enter"
+    );
+    assert_eq!(
+        list.persistent_anchor(),
+        initial_anchor,
+        "S4: anchor must not change on Enter"
+    );
+    assert_eq!(
+        list.drag_anchor_index(),
+        None,
+        "S4: drag anchor should be None"
+    );
+    assert!(!list.is_drag_active(), "S4: drag should not be active");
+}
+
+// ============================================================================
+// Group R — Shift Range Selection
+// ============================================================================
+
+/// R1: Shift+Arrow initializes anchor if missing (RFC-HAL-135B K.5)
+///
+/// INV-LIST-KBD-3: Anchor rules identical to pointer semantics.
+#[test]
+fn rfc135b_r1_shift_arrow_initializes_anchor_if_missing() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // Navigate to focus without establishing anchor (using Ctrl+Down)
+    list.handle_keyboard(&make_key_event(KeyCode::Down, false, true)); // focus=0
+    list.handle_keyboard(&make_key_event(KeyCode::Down, false, true)); // focus=1
+    list.handle_keyboard(&make_key_event(KeyCode::Down, false, true)); // focus=2
+
+    // Clear any selection to ensure no anchor from previous state
+    list.handle_keyboard(&make_key_event(KeyCode::Escape, false, false));
+    assert!(
+        list.selection().is_empty(),
+        "R1 setup: selection should be empty"
+    );
+
+    // Focus should still be at 2
+    assert_eq!(list.focused_index(), Some(2), "R1 setup: focus should be 2");
+
+    // Shift+Down should initialize anchor at current focus (2), then extend to 3
+    list.handle_keyboard(&make_key_event(KeyCode::Down, true, false));
+
+    // Per RFC K.5: anchor initialized to focused item *before movement*
+    // So anchor=2, new focus=3, selection={2,3}
+    assert_eq!(list.focused_index(), Some(3), "R1: focus should be 3");
+    assert_eq!(
+        list.selection(),
+        set_of(&[2, 3]),
+        "R1: selection should be {{2,3}}"
+    );
+    assert_eq!(
+        list.persistent_anchor(),
+        Some(2),
+        "R1: anchor should be initialized to 2"
+    );
+    assert_eq!(
+        list.drag_anchor_index(),
+        None,
+        "R1: drag anchor should be None"
+    );
+    assert!(!list.is_drag_active(), "R1: drag should not be active");
+}
+
+/// R2: Shift+Arrow extends from anchor (RFC-HAL-135B K.5)
+#[test]
+fn rfc135b_r2_shift_arrow_extends_from_anchor() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // Establish anchor at item 2
+    list.handle_item_click(2, Modifiers::default());
+    assert_eq!(list.persistent_anchor(), Some(2));
+
+    // Shift+Down extends selection
+    list.handle_keyboard(&make_key_event(KeyCode::Down, true, false));
+    assert_eq!(list.focused_index(), Some(3), "R2: focus should be 3");
+    assert_eq!(
+        list.selection(),
+        set_of(&[2, 3]),
+        "R2: selection should extend"
+    );
+    assert_eq!(
+        list.persistent_anchor(),
+        Some(2),
+        "R2: anchor should remain 2"
+    );
+
+    // Continue extending
+    list.handle_keyboard(&make_key_event(KeyCode::Down, true, false));
+    assert_eq!(list.focused_index(), Some(4), "R2: focus should be 4");
+    assert_eq!(
+        list.selection(),
+        set_of(&[2, 3, 4]),
+        "R2: selection should extend further"
+    );
+    assert_eq!(
+        list.persistent_anchor(),
+        Some(2),
+        "R2: anchor should still be 2"
+    );
+
+    assert_eq!(
+        list.drag_anchor_index(),
+        None,
+        "R2: drag anchor should be None"
+    );
+    assert!(!list.is_drag_active(), "R2: drag should not be active");
+}
+
+/// R3: Shift+Arrow backwards range (RFC-HAL-135B K.5)
+#[test]
+fn rfc135b_r3_shift_arrow_backwards_range() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // Establish anchor at item 5
+    list.handle_item_click(5, Modifiers::default());
+    assert_eq!(list.persistent_anchor(), Some(5));
+
+    // Shift+Up extends backwards
+    list.handle_keyboard(&make_key_event(KeyCode::Up, true, false));
+    assert_eq!(list.focused_index(), Some(4), "R3: focus should be 4");
+    assert_eq!(
+        list.selection(),
+        set_of(&[4, 5]),
+        "R3: selection should extend backwards"
+    );
+    assert_eq!(
+        list.persistent_anchor(),
+        Some(5),
+        "R3: anchor should remain 5"
+    );
+
+    // Continue extending backwards
+    list.handle_keyboard(&make_key_event(KeyCode::Up, true, false));
+    assert_eq!(list.focused_index(), Some(3), "R3: focus should be 3");
+    assert_eq!(
+        list.selection(),
+        set_of(&[3, 4, 5]),
+        "R3: selection should extend further backwards"
+    );
+    assert_eq!(
+        list.persistent_anchor(),
+        Some(5),
+        "R3: anchor should still be 5"
+    );
+
+    assert_eq!(
+        list.drag_anchor_index(),
+        None,
+        "R3: drag anchor should be None"
+    );
+    assert!(!list.is_drag_active(), "R3: drag should not be active");
+}
+
+/// R4: Shift+Page/Home/End behaves identically to Shift+Arrow (RFC-HAL-135B K.6)
+#[test]
+fn rfc135b_r4_shift_home_end_extends_range() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // Establish anchor at item 5
+    list.handle_item_click(5, Modifiers::default());
+    assert_eq!(list.persistent_anchor(), Some(5));
+
+    // Shift+Home extends to first item
+    list.handle_keyboard(&make_key_event(KeyCode::Home, true, false));
+    assert_eq!(list.focused_index(), Some(0), "R4: focus should be 0");
+    assert_eq!(
+        list.selection(),
+        set_of(&[0, 1, 2, 3, 4, 5]),
+        "R4: Shift+Home should extend to beginning"
+    );
+    assert_eq!(
+        list.persistent_anchor(),
+        Some(5),
+        "R4: anchor should remain 5"
+    );
+
+    // Reset: click to establish new anchor
+    list.handle_item_click(3, Modifiers::default());
+
+    // Shift+End extends to last item
+    list.handle_keyboard(&make_key_event(KeyCode::End, true, false));
+    assert_eq!(list.focused_index(), Some(9), "R4: focus should be 9");
+    assert_eq!(
+        list.selection(),
+        set_of(&[3, 4, 5, 6, 7, 8, 9]),
+        "R4: Shift+End should extend to end"
+    );
+    assert_eq!(list.persistent_anchor(), Some(3), "R4: anchor should be 3");
+
+    assert_eq!(
+        list.drag_anchor_index(),
+        None,
+        "R4: drag anchor should be None"
+    );
+    assert!(!list.is_drag_active(), "R4: drag should not be active");
+}
+
+/// R5: Shift suppresses activation (RFC-HAL-135B FORBID-LIST-KBD-3)
+///
+/// INV-LIST-KBD-SHIFT-1: Shift never toggles, never activates, never collapses.
+#[test]
+fn rfc135b_r5_shift_suppresses_activation() {
+    let activated = Rc::new(RefCell::new(false));
+    let activated_clone = activated.clone();
+
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+    list.set_on_activate(move |_| {
+        *activated_clone.borrow_mut() = true;
+    });
+
+    // Establish selection
+    list.handle_item_click(3, Modifiers::default());
+
+    // Shift+Enter should NOT activate (Shift suppresses activation)
+    // Note: The RFC says "Any Shift-modified keyboard gesture suppresses activation"
+    // This tests Shift+Arrow which is range extension, not Enter
+    // But let's also verify Enter without Shift works, and Shift+Down doesn't activate
+    list.handle_keyboard(&make_key_event(KeyCode::Down, true, false));
+    assert!(!*activated.borrow(), "R5: Shift+Down should not activate");
+
+    assert_eq!(
+        list.drag_anchor_index(),
+        None,
+        "R5: drag anchor should be None"
+    );
+    assert!(!list.is_drag_active(), "R5: drag should not be active");
+}
+
+// ============================================================================
+// Group M — Mode Constraints
+// ============================================================================
+
+/// M1: Single-selection mode collapses ranges (RFC-HAL-135B INV-LIST-KBD-MODE-1)
+#[test]
+fn rfc135b_m1_single_mode_collapses_ranges() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(10);
+
+    // Establish selection at item 3
+    list.handle_item_click(3, Modifiers::default());
+
+    // Shift+Down in Single mode should collapse to just the new focus
+    list.handle_keyboard(&make_key_event(KeyCode::Down, true, false));
+
+    assert_eq!(list.focused_index(), Some(4), "M1: focus should be 4");
+    assert_eq!(
+        list.selection().len(),
+        1,
+        "M1: Single mode selection should have exactly 1 item"
+    );
+    assert!(
+        list.selection().contains(&4),
+        "M1: selection should contain focused item"
+    );
+
+    assert_eq!(
+        list.drag_anchor_index(),
+        None,
+        "M1: drag anchor should be None"
+    );
+    assert!(!list.is_drag_active(), "M1: drag should not be active");
+}
+
+/// M2: Shift in single mode replaces selection (RFC-HAL-135B INV-LIST-KBD-MODE-1)
+#[test]
+fn rfc135b_m2_shift_single_mode_replaces() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(10);
+
+    // Establish selection at item 2
+    list.handle_item_click(2, Modifiers::default());
+
+    // Multiple Shift+Down should each just move selection
+    list.handle_keyboard(&make_key_event(KeyCode::Down, true, false));
+    assert_eq!(
+        list.selection(),
+        set_of(&[3]),
+        "M2: selection should be {{3}}"
+    );
+
+    list.handle_keyboard(&make_key_event(KeyCode::Down, true, false));
+    assert_eq!(
+        list.selection(),
+        set_of(&[4]),
+        "M2: selection should be {{4}}"
+    );
+
+    list.handle_keyboard(&make_key_event(KeyCode::Down, true, false));
+    assert_eq!(
+        list.selection(),
+        set_of(&[5]),
+        "M2: selection should be {{5}}"
+    );
+
+    assert_eq!(
+        list.drag_anchor_index(),
+        None,
+        "M2: drag anchor should be None"
+    );
+    assert!(!list.is_drag_active(), "M2: drag should not be active");
+}
+
+// ============================================================================
+// Group E — Empty / Edge States
+// ============================================================================
+
+/// E1: No focus → Arrow establishes focus only (RFC-HAL-135B K.10)
+#[test]
+fn rfc135b_e1_no_focus_arrow_establishes_focus_only() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // Initially no focus, no selection
+    assert_eq!(list.focused_index(), None, "E1 setup: no initial focus");
+    assert!(
+        list.selection().is_empty(),
+        "E1 setup: no initial selection"
+    );
+
+    // Arrow Down should establish focus at first item
+    // Per RFC K.10: "Arrow keys establish focus on first/last item, No selection mutation occurs"
+    list.handle_keyboard(&make_key_event(KeyCode::Down, false, false));
+
+    assert_eq!(
+        list.focused_index(),
+        Some(0),
+        "E1: Down from no focus should go to first item"
+    );
+    // RFC says "No selection mutation occurs" - but current impl selects the item
+    // This test encodes RFC behavior - may fail if not implemented
+    assert!(
+        list.selection().is_empty(),
+        "E1: selection should remain empty per RFC"
+    );
+
+    assert_eq!(
+        list.drag_anchor_index(),
+        None,
+        "E1: drag anchor should be None"
+    );
+    assert!(!list.is_drag_active(), "E1: drag should not be active");
+}
+
+/// E2: No selection → Shift initializes anchor correctly (RFC-HAL-135B K.9)
+#[test]
+fn rfc135b_e2_no_selection_shift_initializes_anchor() {
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // Navigate to item 3 without selecting (using Ctrl+navigation)
+    list.handle_keyboard(&make_key_event(KeyCode::Down, false, true)); // focus=0
+    list.handle_keyboard(&make_key_event(KeyCode::Down, false, true)); // focus=1
+    list.handle_keyboard(&make_key_event(KeyCode::Down, false, true)); // focus=2
+    list.handle_keyboard(&make_key_event(KeyCode::Down, false, true)); // focus=3
+
+    assert_eq!(list.focused_index(), Some(3), "E2 setup: focus at 3");
+    // Note: Ctrl+navigation may or may not leave selection empty depending on impl
+    // Let's clear selection explicitly
+    list.handle_keyboard(&make_key_event(KeyCode::Escape, false, false));
+    assert!(list.selection().is_empty(), "E2 setup: selection cleared");
+
+    // Shift+Down should:
+    // 1. Initialize anchor at focus (3)
+    // 2. Extend to new focus (4)
+    list.handle_keyboard(&make_key_event(KeyCode::Down, true, false));
+
+    assert_eq!(list.focused_index(), Some(4), "E2: focus should be 4");
+    assert_eq!(
+        list.selection(),
+        set_of(&[3, 4]),
+        "E2: selection should be {{3,4}}"
+    );
+    assert_eq!(
+        list.persistent_anchor(),
+        Some(3),
+        "E2: anchor should be initialized to 3"
+    );
+
+    assert_eq!(
+        list.drag_anchor_index(),
+        None,
+        "E2: drag anchor should be None"
+    );
+    assert!(!list.is_drag_active(), "E2: drag should not be active");
+}
