@@ -43,7 +43,7 @@ fn main() {
     println!("  4. NO slot count limit - slots created dynamically");
     println!("  5. NO resize handling code - constraints drive everything");
     println!();
-    println!("Press Escape to exit");
+    println!("Close window to exit (ESC clears selection)");
     println!("================================================");
 
     let app =
@@ -133,16 +133,12 @@ impl Screen for VirtualizedListDemo {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        // ONLY handle escape to exit - NO resize handling
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+        // RFC-HAL-135/136: Do NOT consume ESC here.
+        // ESC is routed to widgets first (List clears selection or cancels transaction).
+        // If no widget handles ESC, handle_escape fallback clears focus.
         // INV-LAYOUT-AUTHORITY-1: Resize handled automatically via constraints
-        match event {
-            FusedInputEvent::KeyDown { key_code, .. } if matches!(key_code, KeyCode::Escape) => {
-                cx.request_exit();
-                true
-            }
-            _ => false,
-        }
+        false
     }
 
     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {}

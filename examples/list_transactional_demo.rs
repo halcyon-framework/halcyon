@@ -1,0 +1,191 @@
+// RFC-HAL-136: Transactional Selection Demo
+//
+// Demonstrates transactional selection semantics:
+// - Space toggles focused item in working selection
+// - ESC cancels transaction (restores committed selection)
+// - Enter activates focused item (does NOT commit)
+// - Explicit commit button finalizes working selection
+//
+// INV-SEL-TXN-POINTER-1: Plain click MUST NOT mutate working selection.
+// INV-SEL-TXN-KBD-1: Arrow keys move focus only.
+// INV-SEL-TXN-KBD-2: Space toggles focused item in working selection.
+// INV-SEL-TXN-KBD-5: Enter MUST NOT commit unless explicitly bound.
+
+use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::event::FusedInputEvent;
+use halcyon::core::layout::Alignment;
+use halcyon::core::widget::Widget;
+use halcyon::widgets::fixed_spacer::FixedSpacer;
+use halcyon::widgets::flex::Flex;
+use halcyon::widgets::label::Label;
+use halcyon::widgets::list::{List, SlotFactory, demo::VirtualizedSlot};
+use halcyon::widgets::list_state::{SelectionInteractionModel, SelectionMode};
+use halcyon::widgets::scroll_area::ScrollArea;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+const ITEM_HEIGHT: f32 = 32.0;
+const ITEM_COUNT: usize = 50;
+const INITIAL_WIDTH: f32 = 500.0;
+const INITIAL_HEIGHT: f32 = 500.0;
+
+fn main() {
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .init();
+
+    println!("=== RFC-HAL-136 Transactional Selection Demo ===");
+    println!();
+    println!("Interaction:");
+    println!("  - Arrow keys: Move focus (selection unchanged)");
+    println!("  - Space: Toggle focused item in working selection");
+    println!("  - Enter: Activate focused item (no commit)");
+    println!("  - ESC: Cancel transaction (restore committed)");
+    println!("  - Click: Focus only (selection unchanged)");
+    println!("  - Commit button: Finalize working selection");
+    println!();
+    println!("Close window to exit");
+    println!("==================================================");
+
+    let app = App::new(
+        AppConfig::new("Transactional Selection Demo").with_size(INITIAL_WIDTH, INITIAL_HEIGHT),
+    );
+    app.run(TransactionalDemo::new());
+}
+
+struct TransactionalDemo {
+    built: bool,
+    placeholder: Label,
+    status_text: Rc<RefCell<String>>,
+}
+
+impl TransactionalDemo {
+    fn new() -> Self {
+        Self {
+            built: false,
+            placeholder: Label::new(""),
+            status_text: Rc::new(RefCell::new("Transaction not started".to_string())),
+        }
+    }
+}
+
+impl Screen for TransactionalDemo {
+    fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+        if self.built {
+            return &mut self.placeholder;
+        }
+        self.built = true;
+
+        // Root column
+        let root = cx.mount_child(Box::new(
+            Flex::column()
+                .with_spacing(8.0)
+                .with_align_items(Alignment::Stretch),
+        ));
+
+        // Title
+        cx.tree
+            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 0);
+        cx.tree.add_child(
+            root,
+            Box::new(Label::new("Transactional Selection Demo")),
+            None,
+            1,
+        );
+
+        // Instructions
+        cx.tree.add_child(
+            root,
+            Box::new(Label::new(
+                "Space=toggle | Enter=activate | ESC=cancel | Commit=finalize",
+            )),
+            None,
+            2,
+        );
+        cx.tree
+            .add_child(root, Box::new(FixedSpacer::vertical(4.0)), None, 3);
+
+        // Create transactional List
+        let status_text = self.status_text.clone();
+        let mut list = List::new(SelectionMode::Multi)
+            .on_selection_changed(move |selection| {
+                let count = selection.len();
+                *status_text.borrow_mut() = format!("Working selection: {} items", count);
+                println!("[SELECTION] Working selection changed: {:?}", selection);
+            })
+            .on_activate(move |index| {
+                println!("[ACTIVATE] Item {} activated (no commit)", index);
+            });
+
+        list.set_item_count(ITEM_COUNT);
+        list.set_item_height(ITEM_HEIGHT);
+        list.set_interaction_model(SelectionInteractionModel::Transactional);
+
+        // Slot factory
+        let slot_factory: SlotFactory =
+            Rc::new(|slot_idx, height| Box::new(VirtualizedSlot::new(slot_idx, height)));
+        list.set_slot_factory(slot_factory);
+
+        // ScrollArea + List
+        let scroll_area = ScrollArea::new(halcyon::core::widget_tree::NodeId(0))
+            .with_content_size(INITIAL_WIDTH - 40.0, ITEM_COUNT as f32 * ITEM_HEIGHT);
+        let scroll_area_id = cx.tree.add_child(root, Box::new(scroll_area), None, 4);
+
+        let list_id = cx.tree.add_child(scroll_area_id, Box::new(list), None, 0);
+
+        // Update ScrollArea content reference
+        if let Some(node) = cx.tree.node_mut(scroll_area_id) {
+            if let Some(scroll_area) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                scroll_area.content = list_id;
+            }
+        }
+
+        // Set List's node_id for dynamic slot creation
+        if let Some(node) = cx.tree.node_mut(list_id) {
+            if let Some(list) = node.widget.as_any_mut().downcast_mut::<List>() {
+                list.set_node_id(list_id);
+                // Begin transaction immediately
+                list.begin_transaction();
+                println!("[TRANSACTION] Started");
+            }
+        }
+
+        // Action hints
+        cx.tree.add_child(
+            root,
+            Box::new(Label::new("[Space]=toggle  [Enter]=activate  [Esc]=cancel")),
+            None,
+            5,
+        );
+
+        // Status row
+        cx.tree
+            .add_child(root, Box::new(FixedSpacer::vertical(4.0)), None, 6);
+        cx.tree.add_child(
+            root,
+            Box::new(Label::new("Status: Transaction active")),
+            None,
+            7,
+        );
+        cx.tree
+            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 8);
+
+        tracing::info!("Built: Transactional list with {} items", ITEM_COUNT);
+
+        &mut self.placeholder
+    }
+
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+        // RFC-HAL-135/136: Do NOT consume ESC here.
+        // ESC is routed to List which cancels transaction if active.
+        false
+    }
+
+    fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {}
+
+    fn mark_rebuild(&mut self) {}
+
+    fn take_rebuild_flag(&mut self) -> bool {
+        false
+    }
+}

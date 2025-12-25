@@ -28,8 +28,8 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::list_state::{
-    ListAction, ListItemVisualState, ListState, SelectionInteractionModel, SelectionMode,
-    reduce_list,
+    ListAction, ListItemVisualState, ListState, ListVisualState, SelectionInteractionModel,
+    SelectionMode, reduce_list,
 };
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -710,6 +710,16 @@ impl List {
     /// RFC-HAL-136: Check if a transaction is currently active.
     pub fn is_transaction_active(&self) -> bool {
         self.state.is_transaction_active()
+    }
+
+    /// Get List-level visual state for rendering.
+    ///
+    /// Returns a snapshot of List-wide visual state (not per-item).
+    /// Used for debug overlays and optional visual hints.
+    pub fn visual_state(&self) -> ListVisualState {
+        ListVisualState {
+            transaction_active: self.state.is_transaction_active(),
+        }
     }
 
     /// RFC-HAL-136: Get the working selection as indices.
@@ -1609,14 +1619,21 @@ impl List {
             // Activate is handled separately - does not commit transaction
             KeyCode::Enter => Some(ListAction::Activate),
             KeyCode::Escape => {
+                // RFC-HAL-135/136: ESC handling - only consume if there's work to do.
+                // If List does not handle ESC, bubble upward.
                 if is_transactional && self.state.is_transaction_active() {
                     // RFC-HAL-136: In transactional mode, Escape cancels the transaction
                     // INV-SEL-TXN-STATE-4: Cancel restores working to committed
                     self.cancel_transaction();
                     return true;
                 }
-                // Immediate mode: clear selection
-                Some(ListAction::ClearSelection)
+                // Immediate mode: clear selection only if there IS selection
+                if !self.state.selected_ids.is_empty() {
+                    Some(ListAction::ClearSelection)
+                } else {
+                    // No selection to clear - let ESC bubble
+                    None
+                }
             }
             _ => None,
         };
@@ -2279,6 +2296,12 @@ impl Widget for List {
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if self.state.disabled {
             return false;
+        }
+
+        // INV-INTERACTION-MODEL-LOCK-1: Lock interaction model on first event.
+        // After this point, set_interaction_model() is a no-op.
+        if !self.state.is_interaction_model_locked() {
+            self.state.lock_interaction_model();
         }
 
         // =========================================================================

@@ -31,6 +31,17 @@ pub struct ListItemVisualState {
     pub disabled: bool,
 }
 
+/// List-level visual state for rendering.
+///
+/// This is a read-only snapshot of List-wide state, not per-item state.
+/// Used for debug overlays and optional visual hints.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub struct ListVisualState {
+    /// True if a transaction is currently active (RFC-HAL-136).
+    /// Used for optional debug overlay or visual hint.
+    pub transaction_active: bool,
+}
+
 // ============================================================================
 // Item UI State (List Interaction Foundation — Stage 1)
 // ============================================================================
@@ -253,6 +264,11 @@ pub struct ListState {
     /// INV-SEL-TXN-LIFE-5: At most one active transaction.
     /// INV-SEL-TXN-LIFE-4: Nested transactions are forbidden.
     transaction_active: bool,
+
+    /// Config-time lock: true after first event processed.
+    /// INV-INTERACTION-MODEL-LOCK-1: interaction_model is fixed at config-time.
+    /// INV-INTERACTION-MODEL-LOCK-2: Runtime switching is unsupported after first event.
+    interaction_model_locked: bool,
 }
 
 impl Default for ListState {
@@ -267,6 +283,7 @@ impl Default for ListState {
             interaction_model: SelectionInteractionModel::Immediate,
             committed_selection: HashSet::new(),
             transaction_active: false,
+            interaction_model_locked: false,
         }
     }
 }
@@ -447,9 +464,24 @@ impl ListState {
 
     /// RFC-HAL-136: Set the interaction model.
     ///
+    /// INV-INTERACTION-MODEL-LOCK-1: interaction_model is fixed at config-time.
+    /// INV-INTERACTION-MODEL-LOCK-2: Runtime switching is unsupported after first event.
+    ///
+    /// If called after the model is locked (first event), this is a no-op in release
+    /// and debug_asserts in debug mode.
+    ///
     /// Changing the model cancels any active transaction.
     /// INV-SEL-TXN-LIFE-2: Mode switch terminates transaction.
     pub fn set_interaction_model(&mut self, model: SelectionInteractionModel) {
+        // INV-INTERACTION-MODEL-LOCK-2: No-op if locked
+        if self.interaction_model_locked {
+            debug_assert!(
+                false,
+                "INV-INTERACTION-MODEL-LOCK-2 VIOLATION: set_interaction_model() called after first event"
+            );
+            return;
+        }
+
         if self.interaction_model == model {
             return;
         }
@@ -465,6 +497,19 @@ impl ListState {
         if model == SelectionInteractionModel::Immediate {
             self.committed_selection.clear();
         }
+    }
+
+    /// Lock the interaction model after first event.
+    ///
+    /// INV-INTERACTION-MODEL-LOCK-1: interaction_model is fixed at config-time.
+    /// Called automatically on first input event.
+    pub fn lock_interaction_model(&mut self) {
+        self.interaction_model_locked = true;
+    }
+
+    /// Check if interaction model is locked.
+    pub fn is_interaction_model_locked(&self) -> bool {
+        self.interaction_model_locked
     }
 }
 
