@@ -1,391 +1,229 @@
-**RFC-HAL-020: Halcyon — Global Action System & Command Palette**
-**Author:** Daedalus
-**Date:** 2025-11-17
-**Status:** Draft
-**Scope:** A unified system for actions, shortcuts, palette invocation, searchable command lists, screen- and widget-scoped actions.
-**Purpose:** Give Halcyon a *single, deterministic, high-performance* action engine — the backbone for shortcuts, palette, automation hooks, and trading hotkeys.
-**Why now:** Because once this is in place, **every future feature plugs into one unified action pipeline** instead of scattershot ad-hoc shortcuts and widget callbacks.
+# RFC-HAL-020: Action System and Contextual Command Routing
 
-This RFC is small in surface area but huge in long-term leverage.
+**Status:** Design / Binding
+**Layer:** Engine input & command routing
+**Scope:** All widgets, screens, overlays, and applications
+**Depends on:** RFC-HAL-018, RFC-HAL-127, RFC-HAL-128, RFC-HAL-135, RFC-HAL-136
+**Constrains:** No rendering, no layout, no widget mutation outside action handlers
 
 ---
 
-# 1. What This Solves
+## SECTION A — Problem Statement
 
-Trading interfaces require:
+Halcyon currently suffers from **implicit, fragile input behavior**:
 
-* **Global hotkeys** (F1-F12, Ctrl+L, Ctrl+Shift+X etc.)
-* **Contextual actions** (close orders in this panel only)
-* **Palette-style fast command execution** (like VSCode)
-* **“Any screen can expose actions”**
-* **“Any widget can expose actions”**
-* **Event routing with priority**
-* **Searchable commands**
-* **Zero cost at runtime**
+* `ESC` exits demos/apps unexpectedly
+* widgets hardcode key handling
+* selection logic conflicts with navigation
+* transactional workflows lack cancel/commit authority
+* no unified notion of “who handles this input first”
 
-This RFC defines *the action model* — a language Halcyon uses internally for triggering behavior.
+These failures all stem from the same root cause:
+
+> **Input is handled locally, but intent is global.**
+
+We need a **first-class Action system** that:
+
+* decouples *input* from *intent*
+* supports **contextual routing**
+* supports **priority and ownership**
+* allows **explicit cancel / commit semantics**
+* is zero-cost when idle
 
 ---
 
-# 2. The Core: `ActionId` + `ActionRegistry`
+## SECTION B — Core Principle
 
-We define a globally unique action identifier:
+**PRINCIPLE-1: Input produces Actions, not behavior**
+Keys, buttons, gestures do not act directly — they *request* actions.
+
+**PRINCIPLE-2: Actions are routed, not broadcast**
+Exactly one handler executes, chosen by context + priority.
+
+**PRINCIPLE-3: Context is explicit**
+Widgets, screens, overlays, and apps declare what they can handle.
+
+**PRINCIPLE-4: ESC is an Action, not a key**
+Its meaning depends on context, never global hardcoding.
+
+---
+
+## SECTION C — Action Identity
+
+Actions have **stable, non-string identity**.
 
 ```rust
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ActionId(pub u64);
-```
-
-Each action has:
-
-```rust
-pub struct Action {
-    pub id: ActionId,
-    pub name: &'static str,            // display name
-    pub description: &'static str,     // for palette search
-    pub category: &'static str,        // "Chart", "App", "Orders"
-    pub shortcut: Option<Shortcut>,    // optional default shortcut
-    pub handler: fn(&mut AppContext),  // stateless function
+struct ActionId {
+    namespace: ActionNamespace,
+    local_id: u32,
 }
 ```
 
-`AppContext` provides full access to:
+**INV-ACT-ID-1**
+Action identity MUST be stable across builds.
 
-* App state
-* Screen state
-* Clipboard
-* Drag state
-* Navigator
-* Focus manager
+**INV-ACT-ID-2**
+Action identity MUST NOT depend on strings, hashes, or user input.
 
-You can execute anything.
+**INV-ACT-ID-3**
+Two distinct actions MUST NEVER share an `ActionId`.
 
-### Registry
+---
 
-A singleton-like structure owned by `HalcyonRuntime`:
+## SECTION D — Action Ownership
+
+Each action is owned by **exactly one**:
+
+* Widget
+* Screen
+* Overlay
+* Application
+
+**INV-ACT-OWN-1**
+An action MUST have a single authoritative owner.
+
+**INV-ACT-OWN-2**
+Ownership defines default routing priority, not exclusivity.
+
+---
+
+## SECTION E — Action Context Stack
+
+At runtime, the engine maintains a **Context Stack** (top = most specific):
+
+1. Top Overlay (modal, popover, menu)
+2. Focused Widget
+3. Parent Widgets
+4. Screen
+5. Application
+
+**INV-ACT-CTX-1**
+Actions are resolved top-down.
+
+**INV-ACT-CTX-2**
+The first handler that accepts the action terminates routing.
+
+---
+
+## SECTION F — Action Routing
 
 ```rust
-pub struct ActionRegistry {
-    pub actions: HashMap<ActionId, Action>,
-    pub shortcut_map: HashMap<Shortcut, ActionId>,
+enum ActionResult {
+    Handled,
+    Ignored,
+    Disabled,
 }
 ```
 
-Actions are registered at app startup.
+**INV-ACT-ROUTE-1**
+Exactly one handler may return `Handled`.
+
+**INV-ACT-ROUTE-2**
+`Ignored` MUST continue routing.
+
+**INV-ACT-ROUTE-3**
+`Disabled` MUST block lower-priority handlers.
 
 ---
 
-# 3. Shortcuts
+## SECTION G — ESC Semantics (Authoritative)
 
-Shortcuts are small value types:
+ESC is defined as **Action::Cancel**.
+
+**INV-ACT-ESC-1**
+ESC MUST NOT exit the app by default.
+
+**INV-ACT-ESC-2**
+ESC resolves in this order:
+
+1. Transactional selection → Cancel
+2. Active overlay → Dismiss
+3. Focused widget → Context cancel
+4. Screen → Back / Close
+5. Application → Exit (optional)
+
+**INV-ACT-ESC-3**
+If unhandled, ESC does nothing.
+
+---
+
+## SECTION H — Relationship to Transactional Selection (RFC-136)
+
+Transactional selection **registers actions**:
+
+* `Selection.Toggle`
+* `Selection.Commit`
+* `Selection.Cancel`
+
+**INV-ACT-TXN-1**
+Transactional selection MUST rely on actions, not raw key handling.
+
+**INV-ACT-TXN-2**
+Commit and Cancel MUST be routable and overrideable.
+
+---
+
+## SECTION I — Action Binding
+
+Bindings map inputs to actions:
 
 ```rust
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Shortcut {
-    pub key: KeyCode,
-    pub ctrl: bool,
-    pub alt: bool,
-    pub shift: bool,
-    pub meta: bool,
+struct ActionBinding {
+    input: InputChord,
+    action: ActionId,
 }
 ```
 
-Examples:
+**INV-ACT-BIND-1**
+Bindings MUST be declarative.
 
-```
-Ctrl+P
-Ctrl+Shift+R
-F5
-Alt+X
-```
-
-**Shortcuts resolve through the ActionRegistry**, not widgets.
+**INV-ACT-BIND-2**
+Bindings MUST NOT embed behavior.
 
 ---
 
-# 4. Action Execution Order
+## SECTION J — Performance Guarantees
 
-When a key event arrives (HAL-009):
+**INV-ACT-PERF-1**
+If no actions are registered, routing cost MUST be zero.
 
-1. Focused widget receives it (Target phase).
-2. If widget marks it handled → STOP.
-3. Otherwise → Bubble to root.
-4. At root → shortcut lookup:
-
-    * if matches → execute action
-    * else → ignore
-
-This guarantees:
-
-* TextField eats keys (letters, arrows) before global hotkeys.
-* Global hotkeys always work outside text editing contexts.
-* No shortcut ever reaches widgets unless they want it.
+**INV-ACT-PERF-2**
+Action routing MUST NOT trigger layout, paint, or tree rebuild.
 
 ---
 
-# 5. Command Palette (K-bar)
+## SECTION K — Forbidden Patterns
 
-A lightweight searchable modal.
+**FORBID-ACT-DIRECT-KEY-HANDLING**
+Widgets MUST NOT hardcode key behavior.
 
-## 5.1 Trigger
+**FORBID-ACT-GLOBAL-ESC**
+Applications MUST NOT globally bind ESC without context.
 
-Shortcut example:
-
-```
-Ctrl+Shift+P
-```
-
-mapped to:
-
-```
-ActionId(“halcyon.show_palette”)
-```
-
-Handler:
-
-```rust
-fn show_palette(cx: &mut AppContext) {
-    cx.navigator.push_modal(Modal::CommandPalette);
-}
-```
-
-## 5.2 UI Model
-
-Palette widget:
-
-* TextField on top
-* Scrollable list of actions
-* Live fuzzy search
-
-Layout:
-
-```
-+-----------------------------------------+
-| >  search...                            |
-+-----------------------------------------+
-|  New Chart (Ctrl+N)                     |
-|  Close All Panels                       |
-|  Toggle Dark Theme                      |
-|  Reset Layout                           |
-|  Connect to Exchange...                 |
-|  Import File...                         |
-+-----------------------------------------+
-```
-
-## 5.3 Search Engine
-
-Very small, very fast:
-
-* Lowercase preprocessed action names
-* Takes typed text
-* Uses lightweight scoring: prefix match > substring > fuzzy
-* Returns sorted Vec<ActionId>
-
-### No heap churn:
-
-* Reuse search buffers
-* Preallocate action metadata
+**FORBID-ACT-IMPLICIT-COMMIT**
+Actions MUST NOT infer commit or cancel implicitly.
 
 ---
 
-# 6. Scoped Actions (Critical)
+## SECTION L — Acceptance Criteria
 
-Not all actions are global.
+RFC-HAL-020 is complete when:
 
-We support **three scopes**:
-
-1. **Global**
-   Always available.
-2. **Screen**
-   Only when a certain screen is active.
-3. **Widget-local**
-   Only when a widget is focused/selected.
-
-### Combined listing in palette:
-
-```
-[Global]        Open Settings
-[Chart]         Add Horizontal Line
-[Chart]         Reset Zoom
-[Ladder]        Cancel All Orders At Price
-[Blotter]       Export Fill History
-```
-
-### Execution rules:
-
-When palette selects an action:
-
-* If screen-local: call handler on screen
-* If widget-local: call handler with widget context
-* If global: call handler on app context
-
-This is flexible and covers every trading environment need.
+* [ ] ESC no longer exits demos by default
+* [ ] Lists use actions for commit/cancel
+* [ ] Overlays consume cancel correctly
+* [ ] Widgets declare actions instead of key logic
+* [ ] No behavior depends on raw key codes
 
 ---
 
-# 7. Action Context (`AppContext`, `ScreenContext`, `WidgetContext`)
+## AUTHORITATIVE STATEMENTS
 
-To run an action, Halcyon passes the proper context:
+**AUTH-020-1:**
+“Input requests intent. Context decides behavior.”
 
-```rust
-fn(&mut AppContext)
-```
+**AUTH-020-2:**
+“ESC is cancel, never exit.”
 
-AppContext exposes:
-
-* current screen
-* navigation stack
-* clipboard
-* drag state
-* focused widget
-* theme
-* runtime globals
-* ability to modify app state
-
-ScreenContext and WidgetContext are derived subsets:
-
-* ScreenContext → access to screen state
-* WidgetContext → access to specific widget
-
-Executed via:
-
-```rust
-(action.handler)(cx);
-```
-
----
-
-# 8. Trading-Specific Actions (Examples)
-
-These will live in Babylon integration (RFC-016).
-But Halcyon must support them cleanly.
-
-### Chart
-
-* Reset Zoom
-* Center Price
-* Toggle Crosshair
-* Add Annotation
-* Add Trendline
-* Delete Selected Objects
-* Screenshot Chart (future)
-
-### Ladder / DOM
-
-* Cancel All
-* Cancel All At Price
-* Reverse Position
-* Flatten Position
-
-### Workspace
-
-* New Panel
-* Split Panel Right
-* Split Panel Down
-* Close Panel
-* Move Panel to New Window
-
-### System
-
-* Toggle Dark Theme
-* Reload Plugins
-* Show Logs
-* Restart Connection
-
-Halcyon itself is just the architecture these actions plug into.
-
----
-
-# 9. API Design for Registering Actions
-
-At app startup:
-
-```rust
-fn register_actions(reg: &mut ActionRegistry) {
-    reg.add(Action {
-        id: ActionId(1),
-        name: "New Chart",
-        description: "Open a new chart panel",
-        category: "Workspace",
-        shortcut: Some(Shortcut::ctrl('N')),
-        handler: |cx| {
-            cx.workspace.open_chart();
-        },
-    });
-
-    reg.add(Action {
-        id: ActionId(2),
-        name: "Toggle Theme",
-        description: "Switch between light and dark theme",
-        category: "System",
-        shortcut: Some(Shortcut::ctrl_shift('L')),
-        handler: |cx| {
-            cx.theme.toggle();
-        },
-    });
-}
-```
-
-Super explicit.
-Zero magic.
-
----
-
-# 10. Palette & Shortcut Execution with High Performance
-
-**All lookups are O(1)**:
-
-* Shortcut → ActionId
-* ActionId → handler
-
-Palette search is O(N) where N = number of actions (tiny, typically < 200).
-
-### No allocations in hot loops:
-
-* Prebuffer text
-* Reuse vectors
-* Actions stored in static memory
-
----
-
-# 11. Implementation Checklist for Claude Code
-
-### Core
-
-* [ ] Add `ActionId`, `Action`, `ActionRegistry`
-* [ ] Add `Shortcut` struct, parsing, comparison
-* [ ] Integrate shortcut checking into HAL-009 event system
-* [ ] Add global action dispatch inside AppRunner
-
-### Palette UI
-
-* [ ] Implement `CommandPalette` widget
-* [ ] Implement fuzzy search
-* [ ] Add modal navigation API
-* [ ] Add styled palette window
-
-### Context
-
-* [ ] Implement `AppContext`, `ScreenContext`, `WidgetContext`
-* [ ] Route correct context to handler functions
-
-### Integration
-
-* [ ] Register default actions (palette, theme toggle)
-* [ ] Integrate shortcut → action pipeline
-* [ ] Add example showing palette in action
-
----
-
-# 12. Outcome
-
-Once RFC-HAL-019 is implemented:
-
-* You gain a **single, unified way** to implement every interaction in Halcyon.
-* Keyboard shortcuts are clean, reliable, and globally managed.
-* The command palette gives instant access to all features.
-* Widgets and screens can expose actions without spaghetti.
-* Trading hotkeys integrate cleanly without polluting widget code.
-* Future: macro recording, scripting, plugin commands — all plug into the same engine.
-
-This RFC elevates Halcyon from “UI renderer” to “full application framework”.
+**AUTH-020-3:**
+“Actions are the contract between user intent and system authority.”
