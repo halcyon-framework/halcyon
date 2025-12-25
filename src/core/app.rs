@@ -1,4 +1,4 @@
-use crate::core::event::{RawInputEvent, ScrollIntent};
+use crate::core::event::RawInputEvent;
 use crate::core::event_router::EventRouter;
 use crate::core::input_fusion::InputFusion;
 use crate::core::layout::Constraints;
@@ -407,50 +407,6 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
         }
     }
 
-    // Phase 1.7: Resolve scroll intents from Lists.
-    // INV-SCROLL-INTENT-3: Resolution happens once per frame, after layout.
-    // Two-phase to avoid borrow checker issues.
-    let mut scroll_intents: Vec<(NodeId, NodeId, ScrollIntent)> = Vec::new();
-    for &(scroll_id, content_id) in &work {
-        if let Some(content_node) = tree.node_mut(content_id) {
-            if let Some(list) = content_node.widget.as_any_mut().downcast_mut::<List>() {
-                if let Some(intent) = list.take_pending_scroll_intent() {
-                    scroll_intents.push((scroll_id, content_id, intent));
-                }
-            }
-        }
-    }
-    // Resolve each intent: translate logical index to rect, then call ScrollArea
-    for (scroll_id, content_id, intent) in scroll_intents {
-        // Extract rect and align from intent
-        let (rect, align) = match intent {
-            ScrollIntent::RevealIndex {
-                logical_index,
-                align,
-            } => {
-                // Get item bounds from List
-                let item_rect = tree.node(content_id).and_then(|node| {
-                    node.widget
-                        .as_any()
-                        .downcast_ref::<List>()
-                        .and_then(|list| list.item_bounds(logical_index))
-                });
-                match item_rect {
-                    Some(rect) => (rect, align),
-                    None => continue, // Invalid index, skip
-                }
-            }
-            ScrollIntent::RevealRect { rect, align } => (rect, align),
-        };
-
-        // Apply to ScrollArea
-        if let Some(scroll_node) = tree.node_mut(scroll_id) {
-            if let Some(scroll) = scroll_node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
-                scroll.resolve_reveal_rect(rect, align);
-            }
-        }
-    }
-
     // Phase 2: Execute resolutions using split-borrow helper
     // node_and_node_mut guarantees disjoint borrows via split_at_mut
     for (scroll_id, content_id) in work {
@@ -483,6 +439,72 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
 
     // RFC-HAL-131A Stage 16: Clear anchor resolution phase flag
     ANCHOR_RESOLUTION_ACTIVE.with(|f| f.set(false));
+}
+
+/// RFC-HAL-114: Pre-layout scroll intent resolution.
+///
+/// Resolves pending ScrollIntents from List widgets BEFORE layout runs.
+/// This ensures that when pre_layout_sync_scroll_to_lists() runs next,
+/// it sees the resolved scroll offset and syncs List.visible_range correctly.
+///
+/// INV-SCROLL-INTENT-PRE-1: Intent resolution does not require layout results.
+/// INV-SCROLL-INTENT-PRE-2: Must run before pre_layout_sync_scroll_to_lists().
+/// INV-SCROLL-INTENT-PRE-3: Lists are in ScrollCompute phase (default between frames).
+pub fn pre_layout_resolve_scroll_intents(tree: &mut WidgetTree) {
+    use crate::core::event::ScrollIntent;
+    use crate::widgets::list::List;
+    use crate::widgets::scroll_area::ScrollArea;
+
+    // Phase 1: Collect scroll areas and their content nodes
+    let mut work: Vec<(NodeId, NodeId)> = Vec::new();
+    for node_id in tree.scroll_anchor_nodes() {
+        if let Some(node) = tree.node(*node_id) {
+            if let Some(scroll) = node.widget.as_any().downcast_ref::<ScrollArea>() {
+                work.push((*node_id, scroll.content));
+            }
+        }
+    }
+
+    // Phase 2: Collect pending scroll intents from Lists
+    let mut scroll_intents: Vec<(NodeId, NodeId, ScrollIntent)> = Vec::new();
+    for &(scroll_id, content_id) in &work {
+        if let Some(content_node) = tree.node_mut(content_id) {
+            if let Some(list) = content_node.widget.as_any_mut().downcast_mut::<List>() {
+                if let Some(intent) = list.take_pending_scroll_intent() {
+                    scroll_intents.push((scroll_id, content_id, intent));
+                }
+            }
+        }
+    }
+
+    // Phase 3: Resolve each intent to ScrollArea offset
+    for (scroll_id, content_id, intent) in scroll_intents {
+        let (rect, align) = match intent {
+            ScrollIntent::RevealIndex {
+                logical_index,
+                align,
+            } => {
+                let item_rect = tree.node(content_id).and_then(|node| {
+                    node.widget
+                        .as_any()
+                        .downcast_ref::<List>()
+                        .and_then(|list| list.item_bounds(logical_index))
+                });
+                match item_rect {
+                    Some(rect) => (rect, align),
+                    None => continue,
+                }
+            }
+            ScrollIntent::RevealRect { rect, align } => (rect, align),
+        };
+
+        // Apply to ScrollArea
+        if let Some(scroll_node) = tree.node_mut(scroll_id) {
+            if let Some(scroll) = scroll_node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                scroll.resolve_reveal_rect(rect, align);
+            }
+        }
+    }
 }
 
 /// RFC-HAL-134: Synchronize ScrollArea scroll offsets to descendant List widgets.
@@ -743,14 +765,19 @@ pub fn build_scene(
     // The following sequence is a STABLE INVARIANT. Reordering is forbidden
     // (except for pre-layout sync which is a targeted fix for virtualization).
     //
-    //   0. pre_layout_sync_scroll_to_lists()       — sync scroll offset to List widgets BEFORE layout
+    //   0a. pre_layout_resolve_scroll_intents()    — resolve keyboard scroll intents to ScrollArea
+    //   0b. pre_layout_sync_scroll_to_lists()      — sync scroll offset to List widgets BEFORE layout
     //   1. layout_tree()                           — compute widget geometry
     //   2. post_layout_populate_input_projections()— build input projection snapshots
     //   3. post_layout_resolve_scroll_anchors()    — resolve scroll anchors
     //   4. post_layout_sync_scroll_to_lists()      — sync scroll offset to List widgets (for anchor changes)
     //   5. paint_tree()                            — build scene graph
     //
-    // PRE-LAYOUT SYNC (step 0): Ensures List.visible_range matches current scroll_y
+    // PRE-LAYOUT INTENT RESOLUTION (step 0a): Resolves ScrollIntents from keyboard
+    // navigation to ScrollArea offsets BEFORE pre_layout_sync runs. This ensures
+    // Lists see the correct scroll offset for virtualization.
+    //
+    // PRE-LAYOUT SYNC (step 0b): Ensures List.visible_range matches current scroll_y
     // BEFORE layout runs. This prevents the "1-frame lag" where children are
     // positioned at old visible_range, then scroll transform moves them off-screen.
     //
@@ -769,7 +796,10 @@ pub fn build_scene(
     // INV-ANCHOR-RESOLVE-2: Paint consumes resolved logical_offset only
     // =========================================================================
 
-    // 0. Pre-layout scroll→List sync (ensures visible_range matches scroll_y BEFORE layout)
+    // 0a. Resolve scroll intents from keyboard navigation (before pre_layout_sync)
+    pre_layout_resolve_scroll_intents(widget_tree);
+
+    // 0b. Pre-layout scroll→List sync (ensures visible_range matches scroll_y BEFORE layout)
     pre_layout_sync_scroll_to_lists(widget_tree);
 
     // 1. Layout
