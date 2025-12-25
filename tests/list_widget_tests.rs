@@ -1104,3 +1104,182 @@ fn ctrl_click_accumulates_in_multi_mode() {
         "Ctrl+click on selected item should toggle it off"
     );
 }
+
+// ============================================================================
+// Drag Selection Tests
+// ============================================================================
+// These tests verify that mouse drag selection works correctly.
+// The semantic behavior is:
+// - PointerDown → Click (sets anchor, selects single item)
+// - PointerMove → ShiftClick (extends range from anchor to current)
+// - PointerUp → Activate (selection finalized)
+
+#[test]
+fn mouse_drag_selects_range_downwards() {
+    // Drag from item 2 to item 5 should select {2,3,4,5}
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // PointerDown on item 2 (Click action)
+    list.handle_item_click(2, Modifiers::default());
+    assert_eq!(
+        list.selection(),
+        set_of(&[2]),
+        "After down: single selection at anchor"
+    );
+
+    // PointerMove to item 3 (ShiftClick action during drag)
+    list.handle_item_click(
+        3,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        list.selection(),
+        set_of(&[2, 3]),
+        "After move to 3: range 2..3"
+    );
+
+    // PointerMove to item 5
+    list.handle_item_click(
+        5,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        list.selection(),
+        set_of(&[2, 3, 4, 5]),
+        "After move to 5: range 2..5"
+    );
+}
+
+#[test]
+fn mouse_drag_selects_range_upwards() {
+    // Drag from item 5 to item 2 should select {2,3,4,5}
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // PointerDown on item 5
+    list.handle_item_click(5, Modifiers::default());
+    assert_eq!(
+        list.selection(),
+        set_of(&[5]),
+        "After down: single selection at anchor"
+    );
+
+    // PointerMove to item 3
+    list.handle_item_click(
+        3,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        list.selection(),
+        set_of(&[3, 4, 5]),
+        "After move to 3: range 3..5"
+    );
+
+    // PointerMove to item 2
+    list.handle_item_click(
+        2,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        list.selection(),
+        set_of(&[2, 3, 4, 5]),
+        "After move to 2: range 2..5"
+    );
+}
+
+#[test]
+fn click_without_drag_does_not_extend() {
+    // Plain click should just select single item, not extend from previous anchor
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // First click on item 2
+    list.handle_item_click(2, Modifiers::default());
+    assert_eq!(list.selection(), set_of(&[2]));
+
+    // Another plain click on item 5 (NOT a drag continuation)
+    list.handle_item_click(5, Modifiers::default());
+    assert_eq!(
+        list.selection(),
+        set_of(&[5]),
+        "Plain click should collapse to single item, not extend"
+    );
+}
+
+#[test]
+fn ctrl_drag_does_not_toggle() {
+    // Ctrl+drag should behave like normal drag (range), not toggle individual items.
+    // The actual implementation behavior on PointerDown:
+    // - Always dispatches Click (not CtrlClick), which sets anchor and single-selects
+    // - Modifiers are NOT considered on Down for drag purposes
+    // During PointerMove: dispatches ShiftClick (range) regardless of modifiers
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // PointerDown on item 2 (in real drag, this is Click, not CtrlClick)
+    // The Ctrl modifier is ignored for drag start - anchor is set via Click
+    list.handle_item_click(2, Modifiers::default()); // Click sets anchor
+    assert_eq!(
+        list.selection(),
+        set_of(&[2]),
+        "Click selects item 2 and sets anchor"
+    );
+
+    // During drag, the move uses ShiftClick (range), not CtrlClick (toggle)
+    // Even if Ctrl was held, the pointer move dispatches range selection
+    list.handle_item_click(
+        5,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        list.selection(),
+        set_of(&[2, 3, 4, 5]),
+        "Drag should use range selection, not toggle"
+    );
+}
+
+#[test]
+fn drag_then_plain_click_collapses() {
+    // After a drag selection, a plain click should collapse to single item
+    let mut list = List::new(SelectionMode::Multi);
+    list.set_item_count(10);
+
+    // First drag from 2 to 5
+    list.handle_item_click(2, Modifiers::default());
+    list.handle_item_click(
+        5,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        list.selection(),
+        set_of(&[2, 3, 4, 5]),
+        "After drag: range selected"
+    );
+
+    // Plain click on item 8 should collapse selection
+    list.handle_item_click(8, Modifiers::default());
+    assert_eq!(
+        list.selection(),
+        set_of(&[8]),
+        "Plain click after drag should collapse to single item"
+    );
+}

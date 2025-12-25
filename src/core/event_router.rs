@@ -1117,6 +1117,29 @@ impl EventRouter {
                         container_id.0,
                         logical_id.0
                     );
+
+                    // INV-DRAG-CAPTURE-1: Set up pointer capture ONLY when starting drag (Shift+Click).
+                    // Without capture, PointerUp/Move won't be delivered during drag.
+                    // Plain click doesn't need capture - no drag to track.
+                    if let ProjectedAction::Select { shift, ctrl_or_cmd } = action {
+                        // Drag only starts with Shift and NOT Ctrl
+                        if shift && !ctrl_or_cmd {
+                            if let Err(e) = self
+                                .pointer_capture_manager
+                                .request_capture(PointerId::MOUSE, container_id)
+                            {
+                                tracing::warn!(
+                                    "RFC-HAL-131E: Capture request denied for {:?}: {:?}",
+                                    container_id.0,
+                                    e
+                                );
+                            } else {
+                                // Keep legacy pointer_capture in sync
+                                self.pointer_capture
+                                    .capture(container_id, PointerButton::Primary);
+                            }
+                        }
+                    }
                 }
 
                 return handled;
