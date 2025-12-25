@@ -1,4 +1,4 @@
-use crate::core::event::RawInputEvent;
+use crate::core::event::{RawInputEvent, ScrollIntent};
 use crate::core::event_router::EventRouter;
 use crate::core::input_fusion::InputFusion;
 use crate::core::layout::Constraints;
@@ -407,23 +407,46 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
         }
     }
 
-    // Phase 1.7: Consume pending_scroll_offset from Lists (fallback when on_scroll_request not wired).
-    // This handles keyboard navigation auto-scroll when the callback mechanism isn't used.
+    // Phase 1.7: Resolve scroll intents from Lists.
+    // INV-SCROLL-INTENT-3: Resolution happens once per frame, after layout.
     // Two-phase to avoid borrow checker issues.
-    let mut pending_scrolls: Vec<(NodeId, f32)> = Vec::new();
+    let mut scroll_intents: Vec<(NodeId, NodeId, ScrollIntent)> = Vec::new();
     for &(scroll_id, content_id) in &work {
         if let Some(content_node) = tree.node_mut(content_id) {
             if let Some(list) = content_node.widget.as_any_mut().downcast_mut::<List>() {
-                if let Some(scroll_y) = list.take_pending_scroll_offset() {
-                    pending_scrolls.push((scroll_id, scroll_y));
+                if let Some(intent) = list.take_pending_scroll_intent() {
+                    scroll_intents.push((scroll_id, content_id, intent));
                 }
             }
         }
     }
-    for (scroll_id, scroll_y) in pending_scrolls {
+    // Resolve each intent: translate logical index to rect, then call ScrollArea
+    for (scroll_id, content_id, intent) in scroll_intents {
+        // Extract rect and align from intent
+        let (rect, align) = match intent {
+            ScrollIntent::RevealIndex {
+                logical_index,
+                align,
+            } => {
+                // Get item bounds from List
+                let item_rect = tree.node(content_id).and_then(|node| {
+                    node.widget
+                        .as_any()
+                        .downcast_ref::<List>()
+                        .and_then(|list| list.item_bounds(logical_index))
+                });
+                match item_rect {
+                    Some(rect) => (rect, align),
+                    None => continue, // Invalid index, skip
+                }
+            }
+            ScrollIntent::RevealRect { rect, align } => (rect, align),
+        };
+
+        // Apply to ScrollArea
         if let Some(scroll_node) = tree.node_mut(scroll_id) {
             if let Some(scroll) = scroll_node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
-                scroll.scroll_to_y(scroll_y);
+                scroll.resolve_reveal_rect(rect, align);
             }
         }
     }

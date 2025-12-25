@@ -273,6 +273,77 @@ impl ScrollArea {
     }
 
     // =========================================================================
+    // Scroll Intent Resolution
+    // =========================================================================
+
+    /// Resolve a scroll intent to reveal a rect in content coordinates.
+    ///
+    /// INV-SCROLL-INTENT-1: All viewport math lives here, not in widgets.
+    /// INV-SCROLL-INTENT-2: Widgets never mutate scroll position directly.
+    ///
+    /// # Arguments
+    /// * `rect` - The rect to reveal, in content coordinates
+    /// * `align` - How to position the rect within the viewport
+    ///
+    /// # Alignment Behavior
+    /// * `Nearest` - Minimum scroll to make rect fully visible
+    /// * `Start` - Align rect.top to viewport.top
+    /// * `End` - Align rect.bottom to viewport.bottom
+    /// * `Center` - Center rect vertically in viewport
+    pub fn resolve_reveal_rect(
+        &mut self,
+        rect: crate::core::math::RectF,
+        align: crate::core::event::ScrollAlign,
+    ) {
+        use crate::core::event::ScrollAlign;
+
+        let viewport_height = self.state.viewport_extent.height;
+        let content_height = self.state.content_extent.height;
+        let current_scroll = self.state.logical_offset.y;
+
+        // Edge case: viewport can't show content
+        if viewport_height <= 0.0 || content_height <= 0.0 {
+            return;
+        }
+
+        // Compute target scroll based on alignment
+        let target_scroll = match align {
+            ScrollAlign::Nearest => {
+                let view_top = current_scroll;
+                let view_bottom = current_scroll + viewport_height;
+
+                if rect.y < view_top {
+                    // Rect is above viewport: align top
+                    rect.y
+                } else if rect.y + rect.height > view_bottom {
+                    // Rect is below viewport: align bottom
+                    rect.y + rect.height - viewport_height
+                } else {
+                    // Already visible: no change
+                    return;
+                }
+            }
+            ScrollAlign::Start => {
+                // Align rect.top to viewport.top
+                rect.y
+            }
+            ScrollAlign::End => {
+                // Align rect.bottom to viewport.bottom
+                rect.y + rect.height - viewport_height
+            }
+            ScrollAlign::Center => {
+                // Center rect in viewport
+                rect.y + (rect.height - viewport_height) / 2.0
+            }
+        };
+
+        // Clamp to valid scroll range and apply
+        let max_scroll = (content_height - viewport_height).max(0.0);
+        let clamped_scroll = target_scroll.clamp(0.0, max_scroll);
+        self.state.set_offset_y(clamped_scroll);
+    }
+
+    // =========================================================================
     // RFC-HAL-131A Stage 9: Anchor Creation Contract (Write Path Lock-In)
     // =========================================================================
     //

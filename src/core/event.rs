@@ -1746,3 +1746,56 @@ pub enum FusedInputEvent {
         height: f32,
     },
 }
+
+// ============================================================================
+// Scroll Intent Pipeline
+// ============================================================================
+
+/// Scroll alignment strategy for reveal operations.
+///
+/// Determines how an item or rect is positioned within the viewport
+/// when scrolling to reveal it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollAlign {
+    /// Scroll minimum amount to make item fully visible.
+    /// - If item is above viewport: align top
+    /// - If item is below viewport: align bottom
+    /// - If already visible: no scroll
+    Nearest,
+    /// Align item to the top of the viewport.
+    Start,
+    /// Align item to the bottom of the viewport.
+    End,
+    /// Center item in the viewport.
+    Center,
+}
+
+impl Default for ScrollAlign {
+    fn default() -> Self {
+        Self::Nearest
+    }
+}
+
+/// Scroll intent for programmatic scroll requests.
+///
+/// Widgets request scroll intents; ScrollArea resolves them.
+/// This decouples scroll logic from widget implementation.
+///
+/// INV-SCROLL-INTENT-1: Widgets never mutate scroll position directly.
+/// INV-SCROLL-INTENT-2: Intents contain no pixel offsets or viewport math.
+/// INV-SCROLL-INTENT-3: Resolution happens once per frame, after layout.
+#[derive(Debug, Clone)]
+pub enum ScrollIntent {
+    /// Reveal a logical item by index.
+    /// Used by List and other item-based containers.
+    RevealIndex {
+        logical_index: usize,
+        align: ScrollAlign,
+    },
+    /// Reveal a rect in content coordinates.
+    /// Used for cursor visibility in text fields, etc.
+    RevealRect {
+        rect: crate::core::math::RectF,
+        align: ScrollAlign,
+    },
+}

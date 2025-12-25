@@ -10,7 +10,8 @@
 
 use crate::core::app::is_anchor_resolution_active;
 use crate::core::event::{
-    Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEventKind,
+    Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEventKind, ScrollAlign,
+    ScrollIntent,
 };
 use crate::core::input_projection::{FocusAnchorHint, InputProjectionProvider, LogicalItemId};
 use crate::core::layout::{Constraints, LayoutResult};
@@ -425,7 +426,6 @@ pub struct List {
     visible_range: Range<usize>,
     on_selection_changed: Option<Box<dyn FnMut(&HashSet<usize>)>>,
     on_activate: Option<Box<dyn FnMut(usize)>>,
-    on_scroll_request: Option<Box<dyn FnMut(f32)>>,
     bounds: Size,
     children: Vec<NodeId>,
     focused: bool,
@@ -452,9 +452,9 @@ pub struct List {
     // RFC-HAL-131E: Requested scroll anchor produced during layout.
     // Consumed by post_layout_resolve_scroll_anchors in app.rs.
     requested_scroll_anchor: Option<ScrollAnchor>,
-    // Direct scroll request from ensure_index_visible when on_scroll_request is None.
-    // Consumed by post_layout_resolve_scroll_anchors to update ScrollArea.
-    pending_scroll_offset: Option<f32>,
+    // Scroll intent from focus/selection changes. Consumed by post_layout_resolve_scroll_anchors.
+    // INV-SCROLL-INTENT-1: Widgets never mutate scroll position directly.
+    pending_scroll_intent: Option<ScrollIntent>,
     // RFC-HAL-134: Layout/Scroll Phase Separation
     // INV-PHASE-SCROLL-COMPUTE: ScrollCompute is default, mutation forbidden.
     // INV-PHASE-LAYOUT-APPLY: LayoutApply is active during layout(), scroll forbidden.
@@ -495,7 +495,6 @@ impl List {
             visible_range: 0..0, // Empty range until item_count is set
             on_selection_changed: None,
             on_activate: None,
-            on_scroll_request: None,
             bounds: Size::zero(),
             children: Vec::new(),
             focused: false,
@@ -511,7 +510,7 @@ impl List {
             pending_height_updates: Rc::new(RefCell::new(Vec::new())),
             pending_focus_anchor: None,
             requested_scroll_anchor: None,
-            pending_scroll_offset: None,
+            pending_scroll_intent: None,
             current_phase: ListPhase::ScrollCompute,
             self_node_id: None,
             slot_factory: None,
@@ -936,71 +935,6 @@ impl List {
         Some(scroll_y.max(0.0))
     }
 
-    /// Ensure the given index is visible, scrolling if necessary.
-    ///
-    /// This directly updates scroll_y, visible_range, and notifies via on_scroll_request.
-    /// Call this after keyboard navigation changes focus/selection.
-    pub fn ensure_index_visible(&mut self, index: usize) {
-        // Empty list or invalid index: nothing to do
-        if self.item_count == 0 || index >= self.item_count {
-            return;
-        }
-
-        // Invalid configuration: nothing to do
-        if self.cached_viewport_height <= 0.0 {
-            return;
-        }
-
-        // Compute item bounds
-        let (item_top, item_bottom) = if self.item_height > 0.0 {
-            // Fixed-height mode
-            let top = index as f32 * self.item_height;
-            let bottom = top + self.item_height;
-            (top, bottom)
-        } else {
-            // Variable-height mode
-            let top = self.item_y_position(index);
-            let bottom = top + self.item_display_height(index);
-            (top, bottom)
-        };
-
-        // Viewport bounds
-        let view_top = self.scroll_y;
-        let view_bottom = self.scroll_y + self.cached_viewport_height;
-
-        // Calculate new scroll position if needed
-        let new_scroll_y = if item_top < view_top {
-            // Item is above viewport: align top
-            item_top
-        } else if item_bottom > view_bottom {
-            // Item is below viewport: align bottom
-            item_bottom - self.cached_viewport_height
-        } else {
-            // Already visible: no change needed
-            return;
-        };
-
-        // Clamp to valid scroll range
-        let content_height = if self.item_height > 0.0 {
-            self.item_count as f32 * self.item_height
-        } else {
-            self.total_measured_height()
-        };
-        let max_scroll = (content_height - self.cached_viewport_height).max(0.0);
-        let clamped_scroll_y = new_scroll_y.clamp(0.0, max_scroll);
-
-        // Update scroll_y and visible_range
-        self.update_visible_range_from_scroll(clamped_scroll_y);
-        self.sync_visual_snapshot();
-
-        // Notify external components or use fallback
-        if let Some(callback) = &mut self.on_scroll_request {
-            callback(clamped_scroll_y);
-        } else {
-            self.pending_scroll_offset = Some(clamped_scroll_y);
-        }
-    }
-
     /// Set disabled state.
     pub fn set_disabled(&mut self, disabled: bool) {
         self.state.disabled = disabled;
@@ -1059,13 +993,41 @@ impl List {
         self.focused
     }
 
-    /// Take pending scroll offset from ensure_index_visible.
+    /// Take pending scroll intent from focus/selection changes.
     ///
-    /// When on_scroll_request callback is not set, ensure_index_visible stores
-    /// the computed scroll position here. App consumes this in post-layout to
-    /// propagate to ScrollArea.
-    pub fn take_pending_scroll_offset(&mut self) -> Option<f32> {
-        self.pending_scroll_offset.take()
+    /// INV-SCROLL-INTENT-1: Widgets never mutate scroll position directly.
+    /// INV-SCROLL-INTENT-3: Resolution happens once per frame, after layout.
+    ///
+    /// App consumes this in post-layout to resolve the intent via ScrollArea.
+    pub fn take_pending_scroll_intent(&mut self) -> Option<ScrollIntent> {
+        self.pending_scroll_intent.take()
+    }
+
+    /// Get the bounds (rect) of an item by logical index.
+    ///
+    /// Returns the item's rect in content coordinates, suitable for
+    /// scroll intent resolution.
+    ///
+    /// Returns None if index is out of bounds.
+    pub fn item_bounds(&self, index: usize) -> Option<RectF> {
+        if index >= self.item_count {
+            return None;
+        }
+
+        let (top, height) = if self.item_height > 0.0 {
+            // Fixed-height mode
+            let top = index as f32 * self.item_height;
+            (top, self.item_height)
+        } else {
+            // Variable-height mode
+            let top = self.item_y_position(index);
+            let height = self.item_display_height(index);
+            (top, height)
+        };
+
+        // Width uses cached viewport width or bounds width
+        let width = self.bounds.width.max(self.cached_viewport_height);
+        Some(RectF::new(0.0, top, width, height))
     }
 
     // RFC-HAL-131E: Focus Anchor Hint API
@@ -1206,25 +1168,6 @@ impl List {
         self.on_activate = Some(Box::new(callback));
     }
 
-    // Stage 7: Scroll Request
-
-    /// Set the scroll request callback (builder pattern).
-    pub fn on_scroll_request<F>(mut self, callback: F) -> Self
-    where
-        F: FnMut(f32) + 'static,
-    {
-        self.on_scroll_request = Some(Box::new(callback));
-        self
-    }
-
-    /// Set the scroll request callback (mutable).
-    pub fn set_on_scroll_request<F>(&mut self, callback: F)
-    where
-        F: FnMut(f32) + 'static,
-    {
-        self.on_scroll_request = Some(Box::new(callback));
-    }
-
     /// Set the interaction policy.
     ///
     /// INV-POLICY-STATELESS-1: Policy is configuration, not state.
@@ -1312,6 +1255,16 @@ impl List {
         self.current_phase = ListPhase::ScrollCompute;
     }
 
+    /// Test helper: Set bounds for hit-testing.
+    pub fn test_set_bounds(&mut self, width: f32, height: f32) {
+        self.bounds = Size::new(width, height);
+    }
+
+    /// Test helper: Hit-test at a given local Y coordinate.
+    pub fn test_hit_test_item(&self, local_y: f32) -> Option<usize> {
+        self.hit_test_item(local_y)
+    }
+
     // =========================================================================
     // Policy-Driven Selection (Single Choke Point)
     // =========================================================================
@@ -1365,11 +1318,15 @@ impl List {
             }
         }
 
-        // Stage 7: Auto-scroll on focus change
+        // Stage 7: Auto-scroll on focus change (intent-based)
+        // INV-SCROLL-INTENT-1: Store intent, don't mutate scroll position
         let focus_after = self.state.focused_id;
         if focus_after != focus_before {
             if let Some(index) = self.state.focused_index() {
-                self.ensure_index_visible(index);
+                self.pending_scroll_intent = Some(ScrollIntent::RevealIndex {
+                    logical_index: index,
+                    align: ScrollAlign::Nearest,
+                });
             }
         }
     }

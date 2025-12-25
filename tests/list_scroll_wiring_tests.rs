@@ -1,13 +1,12 @@
-// RFC-HAL-114 Stage 7: Scroll Application Wiring Tests
+// RFC-HAL-114 Stage 7: Scroll Intent Tests
 //
-// Tests for on_scroll_request callback:
-// - Focus outside viewport → scroll requested exactly once
-// - Focus inside viewport → no scroll request
-// - Repeated focus on same item → no cumulative scrolling (idempotent)
+// Tests for the scroll intent pipeline:
+// - Focus change → pending_scroll_intent is set with RevealIndex
+// - take_pending_scroll_intent() returns and clears the intent
+// - item_bounds() returns correct rects for given indices
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
+use halcyon::core::event::{KeyCode, KeyEvent, Modifiers, ScrollAlign, ScrollIntent};
+use halcyon::core::math::RectF;
 use halcyon::widgets::list::List;
 use halcyon::widgets::list_state::SelectionMode;
 
@@ -24,201 +23,64 @@ fn create_list_with_viewport(item_count: usize, item_height: f32, viewport_heigh
 }
 
 // ============================================================================
-// Integration Test: Focus Outside Viewport
+// Focus Change Produces ScrollIntent
 // ============================================================================
 
 #[test]
-fn test_focus_outside_viewport_triggers_scroll_request() {
-    let scroll_requests: Rc<RefCell<Vec<f32>>> = Rc::new(RefCell::new(Vec::new()));
-    let requests_clone = Rc::clone(&scroll_requests);
-
+fn test_focus_change_produces_scroll_intent() {
     let mut list = create_list_with_viewport(100, 24.0, 100.0);
-    list.set_visible_range(0..5); // Items 0-4 visible
+    list.set_visible_range(0..5);
 
-    list.set_on_scroll_request(move |scroll_y| {
-        requests_clone.borrow_mut().push(scroll_y);
-    });
+    // Initially no intent
+    assert!(list.take_pending_scroll_intent().is_none());
 
-    // Focus item 10 (outside visible range 0..5)
+    // Click item 10 (focus change)
     list.handle_item_click(10, Default::default());
 
-    // Scroll should be requested exactly once
-    let requests = scroll_requests.borrow();
-    assert_eq!(requests.len(), 1, "Expected exactly one scroll request");
+    // Should have intent with index 10 and Nearest alignment
+    let intent = list.take_pending_scroll_intent();
+    assert!(intent.is_some());
+    match intent.unwrap() {
+        ScrollIntent::RevealIndex {
+            logical_index,
+            align,
+        } => {
+            assert_eq!(logical_index, 10);
+            assert_eq!(align, ScrollAlign::Nearest);
+        }
+        _ => panic!("Expected RevealIndex intent"),
+    }
 
-    // Verify correct scroll offset: (10 + 1) * 24 - 100 = 264 - 100 = 164
-    assert_eq!(requests[0], 164.0);
+    // Intent should be consumed
+    assert!(list.take_pending_scroll_intent().is_none());
 }
 
 #[test]
-fn test_focus_above_viewport_triggers_scroll_request() {
-    let scroll_requests: Rc<RefCell<Vec<f32>>> = Rc::new(RefCell::new(Vec::new()));
-    let requests_clone = Rc::clone(&scroll_requests);
-
+fn test_no_focus_change_no_intent() {
     let mut list = create_list_with_viewport(100, 24.0, 100.0);
-    list.set_visible_range(20..25); // Items 20-24 visible
+    list.set_visible_range(0..5);
 
-    list.set_on_scroll_request(move |scroll_y| {
-        requests_clone.borrow_mut().push(scroll_y);
-    });
+    // First click to set focus
+    list.handle_item_click(3, Default::default());
+    let _ = list.take_pending_scroll_intent(); // consume
 
-    // Focus item 5 (above visible range 20..25)
-    list.handle_item_click(5, Default::default());
+    // Click same item again - no focus change
+    list.handle_item_click(3, Default::default());
 
-    // Scroll should be requested exactly once
-    let requests = scroll_requests.borrow();
-    assert_eq!(requests.len(), 1, "Expected exactly one scroll request");
-
-    // Verify correct scroll offset: 5 * 24 = 120 (top-align)
-    assert_eq!(requests[0], 120.0);
-}
-
-// ============================================================================
-// No-Op Test: Focus Inside Viewport
-// ============================================================================
-
-#[test]
-fn test_focus_inside_viewport_no_scroll_request() {
-    let scroll_requests: Rc<RefCell<Vec<f32>>> = Rc::new(RefCell::new(Vec::new()));
-    let requests_clone = Rc::clone(&scroll_requests);
-
-    let mut list = create_list_with_viewport(100, 24.0, 100.0);
-    list.set_visible_range(0..5); // Items 0-4 visible
-
-    list.set_on_scroll_request(move |scroll_y| {
-        requests_clone.borrow_mut().push(scroll_y);
-    });
-
-    // Focus item 2 (inside visible range 0..5)
-    list.handle_item_click(2, Default::default());
-
-    // No scroll request should be made
-    let requests = scroll_requests.borrow();
-    assert!(
-        requests.is_empty(),
-        "Expected no scroll request for visible item"
-    );
+    // No new intent (focus didn't change)
+    assert!(list.take_pending_scroll_intent().is_none());
 }
 
 #[test]
-fn test_focus_at_visible_boundary_no_scroll_request() {
-    let scroll_requests: Rc<RefCell<Vec<f32>>> = Rc::new(RefCell::new(Vec::new()));
-    let requests_clone = Rc::clone(&scroll_requests);
-
+fn test_keyboard_navigation_produces_scroll_intent() {
     let mut list = create_list_with_viewport(100, 24.0, 100.0);
-    list.set_visible_range(5..10); // Items 5-9 visible
-
-    list.set_on_scroll_request(move |scroll_y| {
-        requests_clone.borrow_mut().push(scroll_y);
-    });
-
-    // Focus item 5 (at start of visible range)
-    list.handle_item_click(5, Default::default());
-    assert!(
-        scroll_requests.borrow().is_empty(),
-        "Start of range should not trigger scroll"
-    );
-
-    // Focus item 9 (at end of visible range, end-1)
-    list.handle_item_click(9, Default::default());
-    assert!(
-        scroll_requests.borrow().is_empty(),
-        "End-1 of range should not trigger scroll"
-    );
-}
-
-// ============================================================================
-// Idempotence Test: Repeated Focus
-// ============================================================================
-
-#[test]
-fn test_repeated_focus_on_same_item_no_cumulative_scrolling() {
-    let scroll_requests: Rc<RefCell<Vec<f32>>> = Rc::new(RefCell::new(Vec::new()));
-    let requests_clone = Rc::clone(&scroll_requests);
-
-    let mut list = create_list_with_viewport(100, 24.0, 100.0);
-    list.set_visible_range(0..5); // Items 0-4 visible
-
-    list.set_on_scroll_request(move |scroll_y| {
-        requests_clone.borrow_mut().push(scroll_y);
-    });
-
-    // Focus item 10 (outside visible range)
-    list.handle_item_click(10, Default::default());
-    assert_eq!(
-        scroll_requests.borrow().len(),
-        1,
-        "First focus should trigger scroll"
-    );
-
-    // Simulate scroll update by setting visible_range to include item 10
-    list.set_visible_range(6..12);
-
-    // Click same item again - focus doesn't change, item now visible
-    list.handle_item_click(10, Default::default());
-
-    // No additional scroll request should be made
-    assert_eq!(
-        scroll_requests.borrow().len(),
-        1,
-        "Second focus on same visible item should not trigger scroll"
-    );
-}
-
-#[test]
-fn test_repeated_click_same_item_only_one_request() {
-    // Repeated clicks on the same item do NOT trigger repeated scroll requests.
-    // Scroll request fires ONLY on focus change (focus_after != focus_before).
-    let scroll_requests: Rc<RefCell<Vec<f32>>> = Rc::new(RefCell::new(Vec::new()));
-    let requests_clone = Rc::clone(&scroll_requests);
-
-    let mut list = create_list_with_viewport(100, 24.0, 100.0);
-    list.set_visible_range(0..5); // Items 0-4 visible
-
-    list.set_on_scroll_request(move |scroll_y| {
-        requests_clone.borrow_mut().push(scroll_y);
-    });
-
-    // Focus item 10 multiple times (visible_range never updated)
-    list.handle_item_click(10, Default::default());
-    list.handle_item_click(10, Default::default());
-    list.handle_item_click(10, Default::default());
-
-    // Only ONE scroll request should be made (first click changes focus)
-    let requests = scroll_requests.borrow();
-    assert_eq!(
-        requests.len(),
-        1,
-        "Repeated clicks on same item should only trigger one scroll request"
-    );
-}
-
-// ============================================================================
-// Keyboard Navigation Tests
-// ============================================================================
-
-#[test]
-fn test_keyboard_navigation_triggers_scroll_request() {
-    use halcyon::core::event::{KeyCode, KeyEvent, Modifiers};
-
-    let scroll_requests: Rc<RefCell<Vec<f32>>> = Rc::new(RefCell::new(Vec::new()));
-    let requests_clone = Rc::clone(&scroll_requests);
-
-    let mut list = create_list_with_viewport(100, 24.0, 100.0);
-    list.set_visible_range(0..5); // Items 0-4 visible
-
-    list.set_on_scroll_request(move |scroll_y| {
-        requests_clone.borrow_mut().push(scroll_y);
-    });
+    list.set_visible_range(0..5);
 
     // First click to set initial focus
     list.handle_item_click(4, Default::default());
-    assert!(
-        scroll_requests.borrow().is_empty(),
-        "Focus on visible item should not scroll"
-    );
+    let _ = list.take_pending_scroll_intent(); // consume
 
-    // Arrow down to item 5 (outside visible range)
+    // Arrow down
     let down_event = KeyEvent {
         key_code: KeyCode::Down,
         modifiers: Modifiers::default(),
@@ -228,32 +90,31 @@ fn test_keyboard_navigation_triggers_scroll_request() {
     };
     list.handle_keyboard(&down_event);
 
-    // Should trigger scroll request
-    assert_eq!(
-        scroll_requests.borrow().len(),
-        1,
-        "Arrow down to non-visible item should scroll"
-    );
+    // Should produce intent for index 5
+    let intent = list.take_pending_scroll_intent();
+    assert!(intent.is_some());
+    match intent.unwrap() {
+        ScrollIntent::RevealIndex {
+            logical_index,
+            align,
+        } => {
+            assert_eq!(logical_index, 5);
+            assert_eq!(align, ScrollAlign::Nearest);
+        }
+        _ => panic!("Expected RevealIndex intent"),
+    }
 }
 
 #[test]
-fn test_keyboard_end_triggers_scroll_request() {
-    use halcyon::core::event::{KeyCode, KeyEvent, Modifiers};
-
-    let scroll_requests: Rc<RefCell<Vec<f32>>> = Rc::new(RefCell::new(Vec::new()));
-    let requests_clone = Rc::clone(&scroll_requests);
-
+fn test_end_key_produces_scroll_intent_for_last_item() {
     let mut list = create_list_with_viewport(100, 24.0, 100.0);
     list.set_visible_range(0..5);
 
-    list.set_on_scroll_request(move |scroll_y| {
-        requests_clone.borrow_mut().push(scroll_y);
-    });
-
     // First click to set initial focus
     list.handle_item_click(0, Default::default());
+    let _ = list.take_pending_scroll_intent(); // consume
 
-    // End key to jump to last item
+    // End key
     let end_event = KeyEvent {
         key_code: KeyCode::End,
         modifiers: Modifiers::default(),
@@ -263,50 +124,85 @@ fn test_keyboard_end_triggers_scroll_request() {
     };
     list.handle_keyboard(&end_event);
 
-    // Should trigger scroll request to item 99
-    let requests = scroll_requests.borrow();
-    assert_eq!(requests.len(), 1, "End key should trigger scroll");
-
-    // Verify scroll to last item: (99 + 1) * 24 - 100 = 2400 - 100 = 2300
-    assert_eq!(requests[0], 2300.0);
+    // Should produce intent for last item (index 99)
+    let intent = list.take_pending_scroll_intent();
+    assert!(intent.is_some());
+    match intent.unwrap() {
+        ScrollIntent::RevealIndex {
+            logical_index,
+            align,
+        } => {
+            assert_eq!(logical_index, 99);
+            assert_eq!(align, ScrollAlign::Nearest);
+        }
+        _ => panic!("Expected RevealIndex intent"),
+    }
 }
 
 // ============================================================================
-// No Callback Set
+// item_bounds() Tests
 // ============================================================================
 
 #[test]
-fn test_no_callback_set_no_panic() {
-    // Ensure no panic when callback isn't set
+fn test_item_bounds_fixed_height() {
+    let mut list = List::new(SelectionMode::Single);
+    list.set_item_count(10);
+    list.set_item_height(24.0);
+
+    // Item 0
+    let bounds = list.item_bounds(0);
+    assert!(bounds.is_some());
+    let rect = bounds.unwrap();
+    assert_eq!(rect.y, 0.0);
+    assert_eq!(rect.height, 24.0);
+
+    // Item 5
+    let bounds = list.item_bounds(5);
+    assert!(bounds.is_some());
+    let rect = bounds.unwrap();
+    assert_eq!(rect.y, 120.0); // 5 * 24
+    assert_eq!(rect.height, 24.0);
+
+    // Item 9 (last)
+    let bounds = list.item_bounds(9);
+    assert!(bounds.is_some());
+    let rect = bounds.unwrap();
+    assert_eq!(rect.y, 216.0); // 9 * 24
+    assert_eq!(rect.height, 24.0);
+
+    // Out of bounds
+    assert!(list.item_bounds(10).is_none());
+    assert!(list.item_bounds(100).is_none());
+}
+
+// ============================================================================
+// Intent Idempotence (only latest focus change counts)
+// ============================================================================
+
+#[test]
+fn test_multiple_focus_changes_only_last_intent_stored() {
     let mut list = create_list_with_viewport(100, 24.0, 100.0);
     list.set_visible_range(0..5);
 
-    // No callback set - should not panic
+    // Multiple focus changes without consuming intent
+    list.handle_item_click(5, Default::default());
     list.handle_item_click(10, Default::default());
+    list.handle_item_click(15, Default::default());
 
-    // Just verify focus changed
-    assert_eq!(list.focused_index(), Some(10));
-}
+    // Only the last intent should be stored
+    let intent = list.take_pending_scroll_intent();
+    assert!(intent.is_some());
+    match intent.unwrap() {
+        ScrollIntent::RevealIndex {
+            logical_index,
+            align,
+        } => {
+            assert_eq!(logical_index, 15);
+            assert_eq!(align, ScrollAlign::Nearest);
+        }
+        _ => panic!("Expected RevealIndex intent"),
+    }
 
-// ============================================================================
-// Builder Pattern
-// ============================================================================
-
-#[test]
-fn test_on_scroll_request_builder_pattern() {
-    let scroll_requests: Rc<RefCell<Vec<f32>>> = Rc::new(RefCell::new(Vec::new()));
-    let requests_clone = Rc::clone(&scroll_requests);
-
-    let mut list = List::new(SelectionMode::Single).on_scroll_request(move |scroll_y| {
-        requests_clone.borrow_mut().push(scroll_y);
-    });
-
-    list.set_item_count(100);
-    list.set_item_height(24.0);
-    list.set_viewport_height(100.0);
-    list.set_visible_range(0..5);
-
-    list.handle_item_click(10, Default::default());
-
-    assert_eq!(scroll_requests.borrow().len(), 1);
+    // Intent should be consumed
+    assert!(list.take_pending_scroll_intent().is_none());
 }

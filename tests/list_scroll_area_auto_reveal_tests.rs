@@ -1,17 +1,14 @@
 // RFC-HAL-114 Stage 8: ScrollArea ↔ List Integration Tests
 //
-// Tests for the wiring pattern between List and ScrollArea:
-// - List::on_scroll_request → ScrollArea::scroll_to_y
-// - ScrollArea scroll offset → List::set_visible_range (via Stage 5)
+// Tests for the scroll intent pipeline:
+// - List produces ScrollIntent on focus change
+// - ScrollArea::resolve_reveal_rect computes correct scroll offset
+// - Integration test simulating the App's resolution phase
 //
-// This is the final structural stage. After this, List virtualization + auto-reveal is stable.
+// This validates the intent-driven scroll architecture.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
-use halcyon::core::event::{KeyCode, KeyEvent, Modifiers};
-use halcyon::core::math::Size;
-use halcyon::core::widget::Widget;
+use halcyon::core::event::{KeyCode, KeyEvent, Modifiers, ScrollAlign, ScrollIntent};
+use halcyon::core::math::{RectF, Size};
 use halcyon::core::widget_tree::NodeId;
 use halcyon::widgets::list::List;
 use halcyon::widgets::list_state::SelectionMode;
@@ -21,31 +18,27 @@ use halcyon::widgets::scroll_area::ScrollArea;
 // Test Helpers
 // ============================================================================
 
-/// Simulates the wiring pattern a parent widget would implement.
+/// Simulates the intent resolution pattern the App implements.
 ///
-/// In a real app:
-/// 1. List emits on_scroll_request(scroll_y)
-/// 2. Callback calls scroll_area.scroll_to_y(scroll_y)
-/// 3. After frame, parent reads scroll_area offset and calls list.set_visible_range()
+/// In the real app:
+/// 1. List stores pending_scroll_intent on focus change
+/// 2. App takes the intent in post-layout phase
+/// 3. App gets item_bounds from List
+/// 4. App calls ScrollArea::resolve_reveal_rect with the bounds
 struct ListScrollAreaBinding {
     list: List,
-    scroll_area: Rc<RefCell<ScrollArea>>,
+    scroll_area: ScrollArea,
     item_height: f32,
     viewport_height: f32,
 }
 
 impl ListScrollAreaBinding {
     fn new(item_count: usize, item_height: f32, viewport_height: f32) -> Self {
-        // Create ScrollArea with a dummy content node (we just need scroll offset tracking)
-        let dummy_content = NodeId(9999); // Dummy node ID for testing
+        // Create ScrollArea
+        let dummy_content = NodeId(9999);
         let mut scroll_area = ScrollArea::new(dummy_content);
-
-        // Configure scroll geometry directly on ScrollArea
-        // RFC-HAL-131A: ScrollArea owns ScrollState, use set_viewport_size/set_content_size
         scroll_area.set_viewport_size(Size::new(300.0, viewport_height));
         scroll_area.set_content_size(Size::new(300.0, item_count as f32 * item_height));
-
-        let scroll_area = Rc::new(RefCell::new(scroll_area));
 
         // Create List
         let mut list = List::new(SelectionMode::Single);
@@ -53,12 +46,6 @@ impl ListScrollAreaBinding {
         list.set_item_height(item_height);
         list.set_viewport_height(viewport_height);
         list.set_visible_range(0..Self::items_visible(viewport_height, item_height));
-
-        // Wire List::on_scroll_request → ScrollArea::scroll_to_y
-        let scroll_ref = Rc::clone(&scroll_area);
-        list.set_on_scroll_request(move |scroll_y| {
-            scroll_ref.borrow_mut().scroll_to_y(scroll_y);
-        });
 
         Self {
             list,
@@ -72,19 +59,37 @@ impl ListScrollAreaBinding {
         (viewport_height / item_height).ceil() as usize
     }
 
-    /// Simulate what a parent widget does after scroll offset changes:
-    /// Read scroll offset from ScrollArea and update List's visible_range.
+    /// Simulate the App's post-layout intent resolution.
+    fn resolve_pending_intent(&mut self) {
+        if let Some(intent) = self.list.take_pending_scroll_intent() {
+            match intent {
+                ScrollIntent::RevealIndex {
+                    logical_index,
+                    align,
+                } => {
+                    if let Some(rect) = self.list.item_bounds(logical_index) {
+                        self.scroll_area.resolve_reveal_rect(rect, align);
+                    }
+                }
+                ScrollIntent::RevealRect { rect, align } => {
+                    self.scroll_area.resolve_reveal_rect(rect, align);
+                }
+            }
+        }
+    }
+
+    /// Simulate what a parent widget does after scroll offset changes.
     fn sync_visible_range(&mut self) {
-        let scroll_y = self.scroll_area.borrow().target_scroll_y();
+        let scroll_y = self.scroll_area.target_scroll_y();
         let first_visible = (scroll_y / self.item_height).floor() as usize;
         let visible_count = Self::items_visible(self.viewport_height, self.item_height);
-        // Match initial setup: visible_range = first..first+visible_count
         self.list
             .set_visible_range(first_visible..first_visible + visible_count);
     }
 
     fn click_item(&mut self, index: usize) {
         self.list.handle_item_click(index, Default::default());
+        self.resolve_pending_intent();
     }
 
     fn key_down(&mut self, key_code: KeyCode) {
@@ -96,10 +101,11 @@ impl ListScrollAreaBinding {
             text: None,
         };
         self.list.handle_keyboard(&event);
+        self.resolve_pending_intent();
     }
 
     fn scroll_y(&self) -> f32 {
-        self.scroll_area.borrow().target_scroll_y()
+        self.scroll_area.target_scroll_y()
     }
 
     fn focused_index(&self) -> Option<usize> {
@@ -117,7 +123,7 @@ impl ListScrollAreaBinding {
 
 #[test]
 fn test_focus_below_viewport_scrolls() {
-    // 100 items, 24px each, 100px viewport → ~4 items visible
+    // 100 items, 24px each, 100px viewport -> ~4 items visible
     let mut binding = ListScrollAreaBinding::new(100, 24.0, 100.0);
 
     assert_eq!(binding.scroll_y(), 0.0, "Initial scroll should be 0");
@@ -127,7 +133,8 @@ fn test_focus_below_viewport_scrolls() {
     binding.click_item(10);
 
     // Verify scroll offset changed
-    // Expected: (10 + 1) * 24 - 100 = 264 - 100 = 164
+    // Item 10: top=240, bottom=264. Viewport=100. Nearest aligns bottom.
+    // Expected: 264 - 100 = 164
     assert_eq!(
         binding.scroll_y(),
         164.0,
@@ -147,7 +154,8 @@ fn test_focus_above_viewport_scrolls() {
     // Now click item 5 (above current visible range)
     binding.click_item(5);
 
-    // Expected: 5 * 24 = 120 (top-align)
+    // Item 5: top=120. Nearest aligns top.
+    // Expected: 120
     assert_eq!(binding.scroll_y(), 120.0);
     assert_eq!(binding.focused_index(), Some(5));
 }
@@ -161,7 +169,7 @@ fn test_focus_inside_viewport_no_scroll() {
     // Click item 2 (inside visible range 0..5)
     binding.click_item(2);
 
-    // Scroll should not change
+    // Scroll should not change (Nearest alignment returns early if visible)
     assert_eq!(binding.scroll_y(), initial_scroll);
     assert_eq!(binding.focused_index(), Some(2));
 }
@@ -200,8 +208,9 @@ fn test_visible_range_after_keyboard_navigation() {
     // Arrow down to item 5 (outside initial visible range)
     binding.key_down(KeyCode::Down);
 
-    // Scroll should have happened
-    // Expected for item 5: (5 + 1) * 24 - 100 = 144 - 100 = 44
+    // Item 5: top=120, bottom=144. Current scroll after item 4 should be ~0-ish
+    // After navigating to item 5: Nearest should scroll to reveal bottom
+    // Expected: 144 - 100 = 44
     assert_eq!(binding.scroll_y(), 44.0);
 
     // Sync and verify
@@ -220,84 +229,24 @@ fn test_visible_range_after_keyboard_navigation() {
 
 #[test]
 fn test_no_infinite_loop_on_focus_change() {
-    // The key invariant: on_scroll_request only fires on focus CHANGE.
-    // If scroll_to_y is called, it doesn't fire on_scroll_request again.
-    // This prevents: focus -> scroll -> visible_range update -> NO re-scroll
+    // The key invariant: intent only fires on focus CHANGE.
+    // If we resolve the intent, it doesn't fire again.
+    let mut binding = ListScrollAreaBinding::new(100, 24.0, 100.0);
 
-    let scroll_count = Rc::new(RefCell::new(0usize));
-    let scroll_count_clone = Rc::clone(&scroll_count);
+    // Focus on item 10 (outside viewport)
+    binding.click_item(10);
 
-    let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(24.0);
-    list.set_viewport_height(100.0);
-    list.set_visible_range(0..5);
+    // Simulate visible_range update from scroll
+    binding.sync_visible_range();
 
-    list.set_on_scroll_request(move |_scroll_y| {
-        *scroll_count_clone.borrow_mut() += 1;
-    });
+    // Verify item 10 is now visible
+    assert!(binding.visible_range().contains(&10));
 
-    // Focus on item 10 (outside viewport) - should fire once
-    list.handle_item_click(10, Default::default());
-    assert_eq!(*scroll_count.borrow(), 1, "First focus should fire once");
-
-    // Simulate visible_range update from scroll (Stage 5 wiring)
-    list.set_visible_range(6..12);
-
-    // The same item is now visible. Clicking it again = no focus change = no scroll
-    list.handle_item_click(10, Default::default());
-    assert_eq!(
-        *scroll_count.borrow(),
-        1,
-        "No scroll request when focus unchanged and item visible"
-    );
-
-    // Focus different item inside visible range - focus changes but item visible
-    list.handle_item_click(8, Default::default());
-    assert_eq!(
-        *scroll_count.borrow(),
-        1,
-        "Focus change to visible item should not scroll"
-    );
-}
-
-// ============================================================================
-// Integration Test: No Double Scroll on Same Focus
-// ============================================================================
-
-#[test]
-fn test_no_double_scroll_on_repeated_focus() {
-    let scroll_requests: Rc<RefCell<Vec<f32>>> = Rc::new(RefCell::new(Vec::new()));
-    let requests_clone = Rc::clone(&scroll_requests);
-
-    let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(24.0);
-    list.set_viewport_height(100.0);
-    list.set_visible_range(0..5);
-
-    list.set_on_scroll_request(move |scroll_y| {
-        requests_clone.borrow_mut().push(scroll_y);
-    });
-
-    // First focus on item 10
-    list.handle_item_click(10, Default::default());
-    assert_eq!(scroll_requests.borrow().len(), 1);
-
-    // Click same item again (focus unchanged)
-    list.handle_item_click(10, Default::default());
-    assert_eq!(
-        scroll_requests.borrow().len(),
-        1,
-        "Repeated click should not re-scroll"
-    );
-
-    // Click same item a third time
-    list.handle_item_click(10, Default::default());
-    assert_eq!(
-        scroll_requests.borrow().len(),
-        1,
-        "Still just one scroll request"
+    // Click same item again - no focus change = no new intent
+    binding.list.handle_item_click(10, Default::default());
+    assert!(
+        binding.list.take_pending_scroll_intent().is_none(),
+        "No new intent when focus unchanged"
     );
 }
 
@@ -315,7 +264,8 @@ fn test_end_key_scrolls_to_last_item() {
     // Press End to jump to last item
     binding.key_down(KeyCode::End);
 
-    // Expected: (99 + 1) * 24 - 100 = 2400 - 100 = 2300
+    // Item 99: top=2376, bottom=2400. Nearest aligns bottom.
+    // Expected: 2400 - 100 = 2300
     assert_eq!(binding.scroll_y(), 2300.0);
     assert_eq!(binding.focused_index(), Some(99));
 
@@ -342,7 +292,8 @@ fn test_home_key_scrolls_to_first_item() {
     // Press Home to jump to first item
     binding.key_down(KeyCode::Home);
 
-    // Expected: 0 * 24 = 0 (top-align)
+    // Item 0: top=0. Nearest aligns top.
+    // Expected: 0
     assert_eq!(binding.scroll_y(), 0.0);
     assert_eq!(binding.focused_index(), Some(0));
 }
@@ -356,7 +307,6 @@ fn test_scroll_area_scroll_to_y_clamps() {
     let dummy = NodeId(9999);
     let mut scroll_area = ScrollArea::new(dummy);
 
-    // RFC-HAL-131A: ScrollArea owns ScrollState, use set_viewport_size/set_content_size
     scroll_area.set_viewport_size(Size::new(300.0, 100.0));
     scroll_area.set_content_size(Size::new(300.0, 500.0)); // max_scroll_y = 400
 
@@ -378,7 +328,6 @@ fn test_scroll_area_scroll_to_y_idempotent() {
     let dummy = NodeId(9999);
     let mut scroll_area = ScrollArea::new(dummy);
 
-    // RFC-HAL-131A: ScrollArea owns ScrollState, use set_viewport_size/set_content_size
     scroll_area.set_viewport_size(Size::new(300.0, 100.0));
     scroll_area.set_content_size(Size::new(300.0, 500.0));
 
@@ -391,4 +340,123 @@ fn test_scroll_area_scroll_to_y_idempotent() {
     let second = scroll_area.target_scroll_y();
 
     assert_eq!(first, second, "Setting same value should be idempotent");
+}
+
+// ============================================================================
+// resolve_reveal_rect Tests
+// ============================================================================
+
+#[test]
+fn test_resolve_reveal_rect_nearest_below_viewport() {
+    let dummy = NodeId(9999);
+    let mut scroll_area = ScrollArea::new(dummy);
+
+    scroll_area.set_viewport_size(Size::new(300.0, 100.0));
+    scroll_area.set_content_size(Size::new(300.0, 500.0));
+
+    // Item below viewport: y=200, height=30
+    let rect = RectF::new(0.0, 200.0, 300.0, 30.0);
+    scroll_area.resolve_reveal_rect(rect, ScrollAlign::Nearest);
+
+    // Expected: bottom-align -> 200 + 30 - 100 = 130
+    assert_eq!(scroll_area.target_scroll_y(), 130.0);
+}
+
+#[test]
+fn test_resolve_reveal_rect_nearest_above_viewport() {
+    let dummy = NodeId(9999);
+    let mut scroll_area = ScrollArea::new(dummy);
+
+    scroll_area.set_viewport_size(Size::new(300.0, 100.0));
+    scroll_area.set_content_size(Size::new(300.0, 500.0));
+
+    // Scroll down first
+    scroll_area.scroll_to_y(200.0);
+
+    // Item above viewport: y=50, height=30
+    let rect = RectF::new(0.0, 50.0, 300.0, 30.0);
+    scroll_area.resolve_reveal_rect(rect, ScrollAlign::Nearest);
+
+    // Expected: top-align -> 50
+    assert_eq!(scroll_area.target_scroll_y(), 50.0);
+}
+
+#[test]
+fn test_resolve_reveal_rect_nearest_already_visible() {
+    let dummy = NodeId(9999);
+    let mut scroll_area = ScrollArea::new(dummy);
+
+    scroll_area.set_viewport_size(Size::new(300.0, 100.0));
+    scroll_area.set_content_size(Size::new(300.0, 500.0));
+
+    // Scroll to 50
+    scroll_area.scroll_to_y(50.0);
+
+    // Item inside viewport: y=60, height=30 (60-90 is within 50-150)
+    let rect = RectF::new(0.0, 60.0, 300.0, 30.0);
+    scroll_area.resolve_reveal_rect(rect, ScrollAlign::Nearest);
+
+    // Should not change
+    assert_eq!(scroll_area.target_scroll_y(), 50.0);
+}
+
+#[test]
+fn test_resolve_reveal_rect_start_alignment() {
+    let dummy = NodeId(9999);
+    let mut scroll_area = ScrollArea::new(dummy);
+
+    scroll_area.set_viewport_size(Size::new(300.0, 100.0));
+    scroll_area.set_content_size(Size::new(300.0, 500.0));
+
+    let rect = RectF::new(0.0, 200.0, 300.0, 30.0);
+    scroll_area.resolve_reveal_rect(rect, ScrollAlign::Start);
+
+    // Expected: rect.y = 200
+    assert_eq!(scroll_area.target_scroll_y(), 200.0);
+}
+
+#[test]
+fn test_resolve_reveal_rect_end_alignment() {
+    let dummy = NodeId(9999);
+    let mut scroll_area = ScrollArea::new(dummy);
+
+    scroll_area.set_viewport_size(Size::new(300.0, 100.0));
+    scroll_area.set_content_size(Size::new(300.0, 500.0));
+
+    let rect = RectF::new(0.0, 200.0, 300.0, 30.0);
+    scroll_area.resolve_reveal_rect(rect, ScrollAlign::End);
+
+    // Expected: rect.y + rect.height - viewport_height = 200 + 30 - 100 = 130
+    assert_eq!(scroll_area.target_scroll_y(), 130.0);
+}
+
+#[test]
+fn test_resolve_reveal_rect_center_alignment() {
+    let dummy = NodeId(9999);
+    let mut scroll_area = ScrollArea::new(dummy);
+
+    scroll_area.set_viewport_size(Size::new(300.0, 100.0));
+    scroll_area.set_content_size(Size::new(300.0, 500.0));
+
+    let rect = RectF::new(0.0, 200.0, 300.0, 30.0);
+    scroll_area.resolve_reveal_rect(rect, ScrollAlign::Center);
+
+    // Expected: rect.y + (rect.height - viewport_height) / 2 = 200 + (30 - 100) / 2 = 200 - 35 = 165
+    assert_eq!(scroll_area.target_scroll_y(), 165.0);
+}
+
+#[test]
+fn test_resolve_reveal_rect_clamps_to_valid_range() {
+    let dummy = NodeId(9999);
+    let mut scroll_area = ScrollArea::new(dummy);
+
+    scroll_area.set_viewport_size(Size::new(300.0, 100.0));
+    scroll_area.set_content_size(Size::new(300.0, 500.0)); // max_scroll = 400
+
+    // Item that would require scrolling past content
+    let rect = RectF::new(0.0, 480.0, 300.0, 30.0);
+    scroll_area.resolve_reveal_rect(rect, ScrollAlign::Start);
+
+    // Expected: clamped to max_scroll = 400
+    assert_eq!(scroll_area.target_scroll_y(), 400.0);
 }
