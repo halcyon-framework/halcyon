@@ -1332,6 +1332,11 @@ impl List {
     }
 
     /// Handle keyboard input and map to semantic actions.
+    ///
+    /// Keyboard semantics:
+    /// - Arrow/Home/End/PageUp/PageDown: move focus, update selection (clear and select focused)
+    /// - Shift+Arrow: extend range from anchor
+    /// - Ctrl+Arrow: move focus only, selection unchanged
     pub fn handle_keyboard(&mut self, event: &KeyEvent) -> bool {
         if !event.is_down {
             return false;
@@ -1344,6 +1349,8 @@ impl List {
             KeyCode::Up => {
                 if shift {
                     Some(ListAction::ExtendUp)
+                } else if ctrl_or_cmd {
+                    Some(ListAction::MoveFocusUp)
                 } else {
                     Some(ListAction::FocusUp)
                 }
@@ -1351,6 +1358,8 @@ impl List {
             KeyCode::Down => {
                 if shift {
                     Some(ListAction::ExtendDown)
+                } else if ctrl_or_cmd {
+                    Some(ListAction::MoveFocusDown)
                 } else {
                     Some(ListAction::FocusDown)
                 }
@@ -1358,6 +1367,8 @@ impl List {
             KeyCode::Home => {
                 if shift {
                     Some(ListAction::ExtendHome)
+                } else if ctrl_or_cmd {
+                    Some(ListAction::MoveFocusHome)
                 } else {
                     Some(ListAction::FocusHome)
                 }
@@ -1365,6 +1376,8 @@ impl List {
             KeyCode::End => {
                 if shift {
                     Some(ListAction::ExtendEnd)
+                } else if ctrl_or_cmd {
+                    Some(ListAction::MoveFocusEnd)
                 } else {
                     Some(ListAction::FocusEnd)
                 }
@@ -1377,6 +1390,8 @@ impl List {
                 };
                 if shift {
                     Some(ListAction::ExtendPageUp { page_size })
+                } else if ctrl_or_cmd {
+                    Some(ListAction::MoveFocusPageUp { page_size })
                 } else {
                     Some(ListAction::FocusPageUp { page_size })
                 }
@@ -1389,6 +1404,8 @@ impl List {
                 };
                 if shift {
                     Some(ListAction::ExtendPageDown { page_size })
+                } else if ctrl_or_cmd {
+                    Some(ListAction::MoveFocusPageDown { page_size })
                 } else {
                     Some(ListAction::FocusPageDown { page_size })
                 }

@@ -310,6 +310,19 @@ pub enum ListAction {
     /// Move focus down by page, extending selection from anchor (Shift+PageDown).
     ExtendPageDown { page_size: usize },
 
+    /// Move focus up without changing selection (Ctrl+Up).
+    MoveFocusUp,
+    /// Move focus down without changing selection (Ctrl+Down).
+    MoveFocusDown,
+    /// Move focus to first item without changing selection (Ctrl+Home).
+    MoveFocusHome,
+    /// Move focus to last item without changing selection (Ctrl+End).
+    MoveFocusEnd,
+    /// Move focus up by page without changing selection (Ctrl+PageUp).
+    MoveFocusPageUp { page_size: usize },
+    /// Move focus down by page without changing selection (Ctrl+PageDown).
+    MoveFocusPageDown { page_size: usize },
+
     /// Pointer click on a row (plain click: clears and selects).
     Click { index: usize },
     /// Shift+Click: extend selection from anchor to index.
@@ -506,6 +519,63 @@ pub fn reduce_list(
         }
 
         // ====================================================================
+        // Focus-Only Movement (Ctrl+Arrow) — INV-K5
+        // Move focus without changing selection. Anchor unchanged.
+        // ====================================================================
+        ListAction::MoveFocusUp => {
+            let current_idx = state.focused_index();
+            let new_focus = match current_idx {
+                Some(idx) if idx > 0 => idx - 1,
+                Some(_) => 0,
+                None => item_count - 1,
+            };
+            state.focused_id = Some(ListState::index_to_id(new_focus));
+            // Selection unchanged. Anchor unchanged.
+        }
+
+        ListAction::MoveFocusDown => {
+            let current_idx = state.focused_index();
+            let new_focus = match current_idx {
+                Some(idx) if idx < item_count - 1 => idx + 1,
+                Some(_) => item_count - 1,
+                None => 0,
+            };
+            state.focused_id = Some(ListState::index_to_id(new_focus));
+            // Selection unchanged. Anchor unchanged.
+        }
+
+        ListAction::MoveFocusHome => {
+            state.focused_id = Some(ListState::index_to_id(0));
+            // Selection unchanged. Anchor unchanged.
+        }
+
+        ListAction::MoveFocusEnd => {
+            let last = item_count - 1;
+            state.focused_id = Some(ListState::index_to_id(last));
+            // Selection unchanged. Anchor unchanged.
+        }
+
+        ListAction::MoveFocusPageUp { page_size } => {
+            let current_idx = state.focused_index();
+            let new_focus = match current_idx {
+                Some(idx) => idx.saturating_sub(page_size),
+                None => 0,
+            };
+            state.focused_id = Some(ListState::index_to_id(new_focus));
+            // Selection unchanged. Anchor unchanged.
+        }
+
+        ListAction::MoveFocusPageDown { page_size } => {
+            let current_idx = state.focused_index();
+            let new_focus = match current_idx {
+                Some(idx) => (idx + page_size).min(item_count - 1),
+                None => page_size.min(item_count - 1),
+            };
+            state.focused_id = Some(ListState::index_to_id(new_focus));
+            // Selection unchanged. Anchor unchanged.
+        }
+
+        // ====================================================================
         // Pointer Click — INV-P1
         // ====================================================================
         ListAction::Click { index } => {
@@ -661,6 +731,7 @@ fn apply_range_selection(state: &mut ListState, index: usize, item_count: usize)
 /// Toggle selection of a single index.
 /// Returns true if selection changed.
 /// INV-STATE-IDENTITY-1: Stores as LogicalItemId internally.
+/// INV-A2: Anchor is NOT reset on toggle operations (Ctrl+Click, Space).
 fn apply_toggle_selection(state: &mut ListState, index: usize) -> bool {
     let id = ListState::index_to_id(index);
     match state.selection_mode {
@@ -670,28 +741,26 @@ fn apply_toggle_selection(state: &mut ListState, index: usize) -> bool {
         }
         SelectionMode::Single => {
             // Single mode: toggle means select if not selected, deselect if selected
+            // INV-A2: Anchor unchanged on toggle.
             if state.selected_ids.contains(&id) {
                 state.selected_ids.remove(&id);
-                state.anchor_id = None;
                 true
             } else {
                 state.selected_ids.clear();
                 state.selected_ids.insert(id);
-                state.anchor_id = Some(id);
                 true
             }
         }
         SelectionMode::Multi => {
-            // Multi mode: toggle the index
-            let changed = if state.selected_ids.contains(&id) {
+            // Multi mode: toggle the index without affecting others
+            // INV-A2: Anchor unchanged on toggle.
+            if state.selected_ids.contains(&id) {
                 state.selected_ids.remove(&id);
                 true
             } else {
                 state.selected_ids.insert(id);
                 true
-            };
-            state.anchor_id = Some(id);
-            changed
+            }
         }
     }
 }
