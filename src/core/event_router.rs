@@ -372,12 +372,14 @@ impl EventRouter {
 
                     if wants_scroll {
                         // RFC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
+                        // INV-INPUT-PROJ-1: Apply cumulative scroll offset for correct coords
                         let mut local_event = event.clone();
                         if let Some(node) = tree.node(node_id) {
                             let abs_rect = node.absolute_paint_rect;
+                            let scroll_offset = tree.cumulative_scroll_offset(node_id);
                             local_event.local_pos = (
-                                event.global_pos.0 - abs_rect.x,
-                                event.global_pos.1 - abs_rect.y,
+                                event.global_pos.0 + scroll_offset.0 - abs_rect.x,
+                                event.global_pos.1 + scroll_offset.1 - abs_rect.y,
                             );
                         }
                         self.dispatch_to_widget(
@@ -401,13 +403,15 @@ impl EventRouter {
         for i in 0..target_idx {
             let widget_id = event_path[i];
             // RFC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
+            // INV-INPUT-PROJ-1: Apply cumulative scroll offset for correct coords
             let mut local_event = event.clone();
             if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
                 if let Some(node) = tree.node(node_id) {
                     let abs_rect = node.absolute_paint_rect;
+                    let scroll_offset = tree.cumulative_scroll_offset(node_id);
                     local_event.local_pos = (
-                        event.global_pos.0 - abs_rect.x,
-                        event.global_pos.1 - abs_rect.y,
+                        event.global_pos.0 + scroll_offset.0 - abs_rect.x,
+                        event.global_pos.1 + scroll_offset.1 - abs_rect.y,
                     );
                 }
             }
@@ -424,13 +428,15 @@ impl EventRouter {
         // ===== TARGET PHASE =====
         let target_id = event_path[target_idx];
         // RFC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
+        // INV-INPUT-PROJ-1: Apply cumulative scroll offset for correct coords
         let mut local_event = event.clone();
         if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
             if let Some(node) = tree.node(node_id) {
                 let abs_rect = node.absolute_paint_rect;
+                let scroll_offset = tree.cumulative_scroll_offset(node_id);
                 local_event.local_pos = (
-                    event.global_pos.0 - abs_rect.x,
-                    event.global_pos.1 - abs_rect.y,
+                    event.global_pos.0 + scroll_offset.0 - abs_rect.x,
+                    event.global_pos.1 + scroll_offset.1 - abs_rect.y,
                 );
             }
         }
@@ -449,13 +455,15 @@ impl EventRouter {
             for i in (0..target_idx).rev() {
                 let widget_id = event_path[i];
                 // RFC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
+                // INV-INPUT-PROJ-1: Apply cumulative scroll offset for correct coords
                 let mut local_event = event.clone();
                 if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
                     if let Some(node) = tree.node(node_id) {
                         let abs_rect = node.absolute_paint_rect;
+                        let scroll_offset = tree.cumulative_scroll_offset(node_id);
                         local_event.local_pos = (
-                            event.global_pos.0 - abs_rect.x,
-                            event.global_pos.1 - abs_rect.y,
+                            event.global_pos.0 + scroll_offset.0 - abs_rect.x,
+                            event.global_pos.1 + scroll_offset.1 - abs_rect.y,
                         );
                     }
                 }

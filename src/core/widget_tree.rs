@@ -1553,21 +1553,36 @@ impl WidgetTree {
         // INV-HITTEST-PAINT-SPACE-1: Hit-testing in scroll containers.
         // abs_rect is in CONTENT space (scroll not applied during layout).
         // content_coords = pointer + scroll_offset transforms screen → content coords.
-        // For containers inside scroll areas with clamped height, skip Y containment
-        // and let children do precise bounds checking in content space.
         let content_x = pointer_x + scroll_offset.0;
         let content_y = pointer_y + scroll_offset.1;
         let inside_scroll = scroll_offset.0 != 0.0 || scroll_offset.1 != 0.0;
+        let has_children = node.first_child.is_some();
 
-        // INV-HITTEST-PROJECTION-CHAIN-1: Inside scroll container with children:
-        // enforce X in content space, relax Y (children will check precise bounds).
-        let passes_containment = if inside_scroll && node.first_child.is_some() {
-            content_x >= abs_rect.x && content_x < abs_rect.x + abs_rect.width
+        // Check if THIS node's parent is a scroll container.
+        // If so, this node's abs_rect.height may be viewport-clamped (not actual content height).
+        // We should relax Y containment only for this specific node.
+        let parent_is_scroll_provider = node.parent.map_or(false, |pid| {
+            self.node(pid)
+                .map_or(false, |p| p.widget.scroll_offset().is_some())
+        });
+
+        // Compute containment results
+        let x_in_bounds = content_x >= abs_rect.x && content_x < abs_rect.x + abs_rect.width;
+        let y_in_bounds = content_y >= abs_rect.y && content_y < abs_rect.y + abs_rect.height;
+
+        // FIX-REFINED: Relax Y containment ONLY for immediate children of scroll containers.
+        // - Original bug: `inside_scroll && has_children` applied to ALL descendants,
+        //   causing Button 1 (at Y=0-50) to match when pointer was at content Y=480.
+        // - New fix: Only the immediate scroll content child has viewport-clamped height.
+        //   For this specific node, skip Y check since abs_rect.height is artificially limited.
+        //   All other nodes use strict containment - their abs_rect reflects actual bounds.
+        let uses_relaxed = parent_is_scroll_provider && inside_scroll && has_children;
+
+        // Containment check: relaxed for scroll content, strict for all others
+        let passes_containment = if uses_relaxed {
+            x_in_bounds
         } else {
-            content_x >= abs_rect.x
-                && content_x < abs_rect.x + abs_rect.width
-                && content_y >= abs_rect.y
-                && content_y < abs_rect.y + abs_rect.height
+            x_in_bounds && y_in_bounds
         };
 
         if !passes_containment {
