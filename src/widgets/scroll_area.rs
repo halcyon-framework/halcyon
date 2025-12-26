@@ -32,6 +32,7 @@
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
+use crate::core::scroll_container::ScrollContainer;
 use crate::core::scroll_link::ScrollAxis;
 use crate::core::scroll_state::{
     AnchorId, AnchorResolver, ScrollAnchor, ScrollGroupId, ScrollState,
@@ -64,6 +65,10 @@ pub struct ScrollArea {
     scroll_group: Option<ScrollGroupId>,
     /// RFC-HAL-133: Frame token for loop prevention in linked scrolling
     link_frame_token: u64,
+    /// Frame-driven smooth scrolling container.
+    /// Input events update state.logical_offset (the target), frame loop smooths
+    /// visual_offset toward it via update_visual(). scroll_offset() returns visual.
+    smooth: ScrollContainer,
 }
 
 impl ScrollArea {
@@ -80,6 +85,7 @@ impl ScrollArea {
             scrollbar_h: ScrollbarH::new(),
             scroll_group: None,
             link_frame_token: 0,
+            smooth: ScrollContainer::new(),
         }
     }
 
@@ -153,7 +159,13 @@ impl ScrollArea {
             return false;
         }
         self.link_frame_token = frame_token;
-        self.state.receive_linked_offset(offset)
+        let changed = self.state.receive_linked_offset(offset);
+        if changed {
+            // Sync target for frame-driven convergence
+            let new_offset = self.state.logical_offset;
+            self.smooth.set_target_offset((new_offset.x, new_offset.y));
+        }
+        changed
     }
 
     /// Mark this ScrollArea as the leader for the current frame.
@@ -256,6 +268,9 @@ impl ScrollArea {
     /// Use this to reveal focused items in virtualized lists.
     pub fn scroll_to_y(&mut self, y: f32) {
         self.state.set_offset_y(y);
+        // Sync target for frame-driven convergence
+        let offset = self.state.logical_offset;
+        self.smooth.set_target_offset((offset.x, offset.y));
     }
 
     /// Get the current target scroll Y offset.
@@ -267,9 +282,9 @@ impl ScrollArea {
 
     /// Get the current visual scroll Y offset.
     ///
-    /// RFC-HAL-131A: No smoothing - visual equals logical.
+    /// Returns the smoothed visual position (converges toward target each frame).
     pub fn visual_scroll_y(&self) -> f32 {
-        self.state.logical_offset.y
+        self.smooth.visual_offset().1
     }
 
     // =========================================================================
@@ -341,6 +356,9 @@ impl ScrollArea {
         let max_scroll = (content_height - viewport_height).max(0.0);
         let clamped_scroll = target_scroll.clamp(0.0, max_scroll);
         self.state.set_offset_y(clamped_scroll);
+        // Sync target for frame-driven convergence
+        let offset = self.state.logical_offset;
+        self.smooth.set_target_offset((offset.x, offset.y));
     }
 
     // =========================================================================
@@ -838,6 +856,14 @@ impl Widget for ScrollArea {
 
         self.state.set_content_extent(content_size);
 
+        // Sync geometry to smooth container for frame-driven visual smoothing.
+        // smooth mirrors state extents so update_visual() clamps correctly.
+        self.smooth.set_viewport_size(viewport_size);
+        self.smooth.set_content_size(content_size);
+        // Sync target offset: state.logical_offset is authoritative (input target).
+        let offset = self.state.logical_offset;
+        self.smooth.set_target_offset((offset.x, offset.y));
+
         // [VP SA] instrumentation: constraints, viewport, state, rect
         {
             static VP_SA_LOGGED: std::sync::atomic::AtomicBool =
@@ -977,10 +1003,12 @@ impl Widget for ScrollArea {
                             // RFC-HAL-131A: End drag mode
                             if self.scrollbar_v.dragging {
                                 self.scrollbar_v.end_drag();
+                                self.smooth.end_drag(); // Switch smooth back to normal lerp
                                 return true;
                             }
                             if self.scrollbar_h.dragging {
                                 self.scrollbar_h.end_drag();
+                                self.smooth.end_drag(); // Switch smooth back to normal lerp
                                 return true;
                             }
                         }
@@ -1007,6 +1035,9 @@ impl Widget for ScrollArea {
                     PointerEventKind::Scroll { delta_x, delta_y } => {
                         // RFC-HAL-131A: Use scroll_by for incremental scroll
                         self.state.scroll_by(Point::new(-delta_x, -delta_y));
+                        // Sync target to smooth container for frame-driven convergence
+                        let offset = self.state.logical_offset;
+                        self.smooth.set_target_offset((offset.x, offset.y));
                         true
                     }
                     PointerEventKind::Move => {
@@ -1047,21 +1078,29 @@ impl Widget for ScrollArea {
     }
 
     fn scroll_offset(&self) -> Option<(f32, f32)> {
-        // RFC-HAL-131A: No smoothing - logical_offset is the visual offset.
+        // Frame-driven smooth scrolling: return visual offset (smoothed toward target).
         //
         // INV-VIRT-SCROLL-1 ENFORCEMENT:
         // This is the SOLE source of scroll transform for the render pipeline.
-        // Paint transform = -logical_offset (applied by tree traversal).
-        // Content moves by exactly this offset, continuously, with no snapping.
+        // Paint transform = -visual_offset (applied by tree traversal).
+        // Content moves smoothly each frame as visual converges toward target.
         //
         // INV-VIRT-SCROLL-3 ENFORCEMENT:
-        // At this point, anchor resolution is complete (happened in layout).
-        // We return the resolved offset; anchor logic does not affect this value.
-        Some((self.state.logical_offset.x, self.state.logical_offset.y))
+        // Anchor resolution affects state.logical_offset (the target).
+        // Visual offset smooths toward it; anchor logic does not affect visual directly.
+        Some(self.smooth.visual_offset())
     }
 
     fn wants_scroll(&self) -> bool {
         true
+    }
+
+    fn scroll_container(&self) -> Option<&ScrollContainer> {
+        Some(&self.smooth)
+    }
+
+    fn scroll_container_mut(&mut self) -> Option<&mut ScrollContainer> {
+        Some(&mut self.smooth)
     }
 }
 
@@ -1244,6 +1283,7 @@ impl ScrollArea {
                     thumb_len,
                     max_y,
                 );
+                self.smooth.begin_drag(); // Snappier lerp for thumb tracking
                 if let Some(button) = pe.button {
                     cx.capture_pointer(button);
                 }
@@ -1253,6 +1293,9 @@ impl ScrollArea {
                 let click_ratio = (viewport_y - layout.track.y) / layout.track.height;
                 let new_scroll = click_ratio * max_y;
                 self.state.set_offset(Point::new(scroll_x, new_scroll));
+                // Sync target for jump
+                let offset = self.state.logical_offset;
+                self.smooth.set_target_offset((offset.x, offset.y));
 
                 // Begin drag session with the NEW scroll position
                 self.scrollbar_v.begin_drag(
@@ -1263,6 +1306,7 @@ impl ScrollArea {
                     thumb_len,
                     max_y,
                 );
+                self.smooth.begin_drag(); // Snappier lerp for thumb tracking
                 if let Some(button) = pe.button {
                     cx.capture_pointer(button);
                 }
@@ -1303,6 +1347,7 @@ impl ScrollArea {
                     thumb_len,
                     max_x,
                 );
+                self.smooth.begin_drag(); // Snappier lerp for thumb tracking
                 if let Some(button) = pe.button {
                     cx.capture_pointer(button);
                 }
@@ -1312,6 +1357,9 @@ impl ScrollArea {
                 let click_ratio = (viewport_x - layout.track.x) / layout.track.width;
                 let new_scroll = click_ratio * max_x;
                 self.state.set_offset(Point::new(new_scroll, scroll_y));
+                // Sync target for jump
+                let offset = self.state.logical_offset;
+                self.smooth.set_target_offset((offset.x, offset.y));
 
                 // Begin drag session with the NEW scroll position
                 self.scrollbar_h.begin_drag(
@@ -1322,6 +1370,7 @@ impl ScrollArea {
                     thumb_len,
                     max_x,
                 );
+                self.smooth.begin_drag(); // Snappier lerp for thumb tracking
                 if let Some(button) = pe.button {
                     cx.capture_pointer(button);
                 }
@@ -1335,19 +1384,25 @@ impl ScrollArea {
     /// Handle scrollbar drag (PointerMove while dragging)
     ///
     /// RFC-HAL-131A: Scrollbar uses captured values from begin_drag() for stable ratio.
-    /// No smoothing - direct offset mutation.
+    /// Scrollbar drag uses snappier smoothing via smooth.begin_drag() mode.
     fn handle_scrollbar_drag(&mut self, pe: &crate::core::event::PointerEvent) -> bool {
         let (global_x, global_y) = pe.global_pos;
 
         if self.scrollbar_v.dragging {
             let raw_scroll = self.scrollbar_v.update_drag(global_y);
             self.state.set_offset_y(raw_scroll);
+            // Sync target for frame-driven convergence (drag mode uses snappier lerp)
+            let offset = self.state.logical_offset;
+            self.smooth.set_target_offset((offset.x, offset.y));
             return true;
         }
 
         if self.scrollbar_h.dragging {
             let raw_scroll = self.scrollbar_h.update_drag(global_x);
             self.state.set_offset_x(raw_scroll);
+            // Sync target for frame-driven convergence
+            let offset = self.state.logical_offset;
+            self.smooth.set_target_offset((offset.x, offset.y));
             return true;
         }
 
