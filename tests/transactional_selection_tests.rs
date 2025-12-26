@@ -584,6 +584,124 @@ fn test_transactional_selection_table_driven() {
 }
 
 // ============================================================================
+// Shift-Drag Persistence Test
+// ============================================================================
+
+/// Transactional mode: Shift-drag ADDS to selection across separate sessions.
+/// Selection = base ∪ range, where base is the current working selection.
+#[test]
+fn test_transactional_shift_drag_persists_across_sessions() {
+    let mut state = make_list_state(
+        SelectionMode::Multi,
+        SelectionInteractionModel::Transactional,
+    );
+    let item_count = 15;
+
+    // Begin transaction
+    assert!(state.begin_transaction());
+
+    // Step 1: Ctrl+Click to select item 2
+    reduce_list(&mut state, ListAction::CtrlClick { index: 2 }, item_count);
+    assert!(state.is_selected(2), "CtrlClick should select item 2");
+    assert_eq!(state.selected_ids.len(), 1);
+
+    // Step 2: First Shift-drag session: drag from 5 to 7
+    // This should ADD range 5..7 to existing selection {2}
+    reduce_list(
+        &mut state,
+        ListAction::DragSelect {
+            anchor: 5,
+            index: 7,
+        },
+        item_count,
+    );
+
+    // Verify: selection should be {2, 5, 6, 7}
+    assert!(state.is_selected(2), "Item 2 should persist from CtrlClick");
+    assert!(state.is_selected(5), "Item 5 should be in first drag range");
+    assert!(state.is_selected(6), "Item 6 should be in first drag range");
+    assert!(state.is_selected(7), "Item 7 should be in first drag range");
+    assert_eq!(
+        state.selected_ids.len(),
+        4,
+        "Selection should be {{2,5,6,7}}, got {:?}",
+        set_to_vec(&state.selected_indices())
+    );
+
+    // End the first drag session by doing a non-Shift action
+    reduce_list(&mut state, ListAction::MoveFocusDown, item_count);
+
+    // Step 3: Second Shift-drag session: drag from 10 to 12
+    // This should ADD range 10..12 to existing selection {2, 5, 6, 7}
+    reduce_list(
+        &mut state,
+        ListAction::DragSelect {
+            anchor: 10,
+            index: 12,
+        },
+        item_count,
+    );
+
+    // Verify: selection should be {2, 5, 6, 7, 10, 11, 12}
+    let final_selection = set_to_vec(&state.selected_indices());
+    assert_eq!(
+        final_selection,
+        vec![2, 5, 6, 7, 10, 11, 12],
+        "Selection should persist across drag sessions"
+    );
+}
+
+/// Transactional mode: ShiftClick ADDS to selection across separate sessions.
+#[test]
+fn test_transactional_shift_click_persists_across_sessions() {
+    let mut state = make_list_state(
+        SelectionMode::Multi,
+        SelectionInteractionModel::Transactional,
+    );
+    let item_count = 15;
+
+    // Begin transaction
+    assert!(state.begin_transaction());
+
+    // Step 1: Ctrl+Click to select item 2
+    reduce_list(&mut state, ListAction::CtrlClick { index: 2 }, item_count);
+    assert!(state.is_selected(2));
+
+    // Step 2: Click on 5 to set anchor (without changing selection via FocusTo)
+    reduce_list(&mut state, ListAction::FocusTo { index: 5 }, item_count);
+    // Manually set anchor for the click
+    state.anchor_id = Some(ListState::index_to_id(5));
+
+    // Step 3: ShiftClick on 7 to select range 5..7
+    reduce_list(&mut state, ListAction::ShiftClick { index: 7 }, item_count);
+
+    // Verify: selection should be {2, 5, 6, 7}
+    assert!(state.is_selected(2), "Item 2 should persist");
+    assert!(state.is_selected(5));
+    assert!(state.is_selected(6));
+    assert!(state.is_selected(7));
+    assert_eq!(state.selected_ids.len(), 4);
+
+    // End session by moving focus
+    reduce_list(&mut state, ListAction::MoveFocusDown, item_count);
+
+    // Set new anchor at 10
+    reduce_list(&mut state, ListAction::FocusTo { index: 10 }, item_count);
+    state.anchor_id = Some(ListState::index_to_id(10));
+
+    // Step 4: ShiftClick on 12 to add range 10..12
+    reduce_list(&mut state, ListAction::ShiftClick { index: 12 }, item_count);
+
+    // Verify: selection should be {2, 5, 6, 7, 10, 11, 12}
+    let final_selection = set_to_vec(&state.selected_indices());
+    assert_eq!(
+        final_selection,
+        vec![2, 5, 6, 7, 10, 11, 12],
+        "Selection should persist across ShiftClick sessions"
+    );
+}
+
+// ============================================================================
 // Performance Guard Test
 // ============================================================================
 

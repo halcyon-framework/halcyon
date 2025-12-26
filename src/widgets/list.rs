@@ -2891,26 +2891,21 @@ pub mod demo {
             // ===================================================================
             // INV-ITEM-STATELESS-1: Background color from layered composition.
             //
-            // Layered model (NOT priority-branching):
-            //   base semantic state + hover modifier + pressed modifier
+            // Layered model (deterministic priority):
+            //   1. zebra (lowest) - alternating row colors
+            //   2. selected - accent color when item is selected
+            //   3. hovered - lighten modifier (additive)
+            //   4. pressed - darken modifier (multiplicative)
+            //   5. focused - OUTLINE indicator (on top, always visible)
             //
-            // Base layer (exactly one):
-            //   - selected → selection base color
-            //   - focused → focus base color
-            //   - alternating → row stripe color
-            //
-            // Modifier layers (additive):
-            //   - hover → lighten base (does NOT replace selection)
-            //   - pressed → darken (dominates hover, preserves selection identity)
+            // Key: focused uses outline/stroke, NOT fill replacement.
+            // This ensures focused is visible even when selected+hovered.
             // ===================================================================
 
-            // Step 1: Determine base color from semantic state (exact order)
+            // Step 1: Base color from zebra or selected state
             let base_color = if ui_state.selected {
-                // Selected: accent color (selection identity)
+                // Selected: blue accent (selection identity)
                 Color::new(0.20, 0.40, 0.60, 1.0)
-            } else if ui_state.focused {
-                // Focused but not selected: subtle focus indicator
-                Color::new(0.18, 0.18, 0.24, 1.0)
             } else if logical_index % 2 == 0 {
                 // Alternating background (even)
                 Color::new(0.12, 0.12, 0.16, 1.0)
@@ -2921,11 +2916,11 @@ pub mod demo {
 
             // Step 2: Apply hover modifier (lighten base, never replace)
             let hover_modified = if ui_state.hovered {
-                // Hover lightens the base by adding ~0.06 to each channel
+                // Hover lightens the base by adding ~0.08 to each channel
                 Color::new(
-                    (base_color.r + 0.06).min(1.0),
-                    (base_color.g + 0.06).min(1.0),
-                    (base_color.b + 0.06).min(1.0),
+                    (base_color.r + 0.08).min(1.0),
+                    (base_color.g + 0.08).min(1.0),
+                    (base_color.b + 0.08).min(1.0),
                     base_color.a,
                 )
             } else {
@@ -2945,7 +2940,17 @@ pub mod demo {
             } else {
                 hover_modified
             };
-            cx.scene.push_rect(rect, bg_color, 0);
+
+            // Step 4: Draw background with optional focused outline
+            if ui_state.focused {
+                // Focused: draw with visible border outline (always visible, even when selected)
+                // Cyan outline distinct from selection blue and hover
+                let focus_outline_color = Color::new(0.4, 0.8, 1.0, 1.0);
+                cx.scene
+                    .push_border_rect(rect, bg_color, focus_outline_color, 2.0, 0);
+            } else {
+                cx.scene.push_rect(rect, bg_color, 0);
+            }
 
             // Draw text showing both indices
             let text = format!("Slot {:2} → Item {:6}", self.slot_index, logical_index);

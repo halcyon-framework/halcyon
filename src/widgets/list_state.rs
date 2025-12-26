@@ -1045,21 +1045,22 @@ pub fn reduce_list(
         // ====================================================================
         // Shift+Click — INV-P2
         // R3: Uses persistent anchor (anchor_id), not drag anchor.
-        // R3/R4: ALWAYS starts fresh session with persistent anchor (base ∪ range).
-        // This ensures ShiftClick after drag uses the original click anchor.
+        // Symmetric with DragSelect / Extend*:
+        // - If no active session: begin_range_session with persistent anchor
+        // - Else: continue session
         // ====================================================================
         ListAction::ShiftClick { index } => {
             if index < item_count {
-                // R3: ALWAYS start fresh session with persistent anchor.
-                // This ensures ShiftClick after drag uses the original anchor, not drag anchor.
-                state.end_range_session();
-                let anchor = state
-                    .anchor_index()
-                    .or(state.focused_index())
-                    .unwrap_or(index);
-                state.begin_range_session(anchor);
+                // If no active session, start one with persistent anchor
+                if !state.range_session_active {
+                    let anchor = state
+                        .anchor_index()
+                        .or(state.focused_index())
+                        .unwrap_or(index);
+                    state.begin_range_session(anchor);
+                }
                 state.focused_id = Some(ListState::index_to_id(index));
-                // R4: Apply range session (base ∪ range)
+                // Apply range session (base ∪ range)
                 result.selection_changed = state.apply_range_session(index, item_count);
             }
         }
@@ -1079,25 +1080,23 @@ pub fn reduce_list(
 
         // ====================================================================
         // RFC-HAL-135: Drag Select — INV-LIST-SEL-DRAG-MOVE-1
-        // R3: Every drag is a FRESH range session from drag anchor.
-        // Drag REPLACES selection with just the drag range (empty base).
+        // Each NEW drag (different anchor) starts a fresh session.
+        // Moves within the same drag continue the session.
         // ====================================================================
         ListAction::DragSelect { anchor, index } => {
             if anchor < item_count && index < item_count {
-                // R3: Every drag operation starts a FRESH range session with EMPTY base.
-                // Drag replaces selection entirely, doesn't merge with previous.
-                state.end_range_session();
-                // Start fresh session with drag anchor and empty base
-                state.range_session_active = true;
-                state.range_base_selection.clear(); // Empty base for drag
-                state.range_anchor_id = Some(ListState::index_to_id(anchor));
-                if state.anchor_id.is_none() {
-                    state.anchor_id = Some(ListState::index_to_id(anchor));
+                let anchor_id = ListState::index_to_id(anchor);
+                // Detect new drag: no session OR anchor changed
+                let is_new_drag =
+                    !state.range_session_active || state.range_anchor_id != Some(anchor_id);
+                if is_new_drag {
+                    // End previous session (if any) and start fresh
+                    state.end_range_session();
+                    state.begin_range_session(anchor);
                 }
-                state.range_last_range = None;
                 // Focus follows drag end
                 state.focused_id = Some(ListState::index_to_id(index));
-                // Apply range session (empty base ∪ range = just range)
+                // Apply range session (base ∪ range)
                 result.selection_changed = state.apply_range_session(index, item_count);
             }
         }
