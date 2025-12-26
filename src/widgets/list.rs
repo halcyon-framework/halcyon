@@ -574,13 +574,13 @@ impl List {
         self.item_count = count;
         // Default: all items visible
         self.visible_range = 0..count;
-        // Resize height caches for variable-height mode
+        // Resize height caches for variable-height mode (dormant in List v1)
         self.measured_heights.resize(count, 0.0);
         self.cumulative_y.resize(count + 1, 0.0);
 
-        // If fallback_height is already set, build cumulative_y table immediately
-        // so update_visible_range_from_scroll can work before first layout
-        if count > 0 && self.fallback_height > 0.0 {
+        // RFC-HAL-118A: Build cumulative_y table if item_height is set
+        // This is required for scroll-driven virtualization
+        if count > 0 && self.item_height > 0.0 {
             self.rebuild_cumulative_y();
         }
     }
@@ -615,8 +615,15 @@ impl List {
     // Stage 5: Scroll-Driven Visible Range
 
     /// Set the uniform item height for scroll-driven virtualization.
+    ///
+    /// RFC-HAL-118A: List v1 uses uniform row height for all items.
     pub fn set_item_height(&mut self, height: f32) {
         self.item_height = height;
+
+        // RFC-HAL-118A: Rebuild cumulative_y table if item_count is already set
+        if self.item_count > 0 && height > 0.0 {
+            self.rebuild_cumulative_y();
+        }
     }
 
     /// Get the configured item height.
@@ -780,15 +787,14 @@ impl List {
         }
     }
 
-    /// Get effective height for an item (measured or fallback).
+    /// Get effective height for an item.
     ///
-    /// RFC-HAL-134 INV-VIRT-HGT-3: Unknown heights use fallback, never zero.
-    fn effective_height(&self, index: usize) -> f32 {
-        if index < self.measured_heights.len() && self.measured_heights[index] > 0.0 {
-            self.measured_heights[index]
-        } else {
-            self.fallback_height
-        }
+    /// RFC-HAL-118A: List v1 enforces uniform row height. Variable-height is forbidden.
+    /// This function ALWAYS returns item_height (the configured row height).
+    /// The measured_heights infrastructure is dormant scaffolding for future List v2.
+    fn effective_height(&self, _index: usize) -> f32 {
+        // RFC-HAL-118A: List v1 is uniform-height only. No per-item variance.
+        self.item_height
     }
 
     fn item_y_position(&self, index: usize) -> f32 {
@@ -808,15 +814,12 @@ impl List {
         }
     }
 
-    /// Get effective height for display (uses fallback if not measured).
-    /// RFC-HAL-134: Used for binary search and positioning.
-    fn item_display_height(&self, index: usize) -> f32 {
-        let measured = self.item_measured_height(index);
-        if measured > 0.0 {
-            measured
-        } else {
-            self.fallback_height
-        }
+    /// Get effective height for display.
+    ///
+    /// RFC-HAL-118A: List v1 enforces uniform row height.
+    fn item_display_height(&self, _index: usize) -> f32 {
+        // RFC-HAL-118A: List v1 is uniform-height only.
+        self.item_height
     }
 
     /// Compute total content height from measured heights.
@@ -1411,6 +1414,20 @@ impl List {
         self.current_phase = ListPhase::LayoutApply;
     }
 
+    /// RFC-HAL-118A Test helper: Get effective height for an item.
+    /// Used to verify uniform-height enforcement.
+    #[doc(hidden)]
+    pub fn test_effective_height(&self, index: usize) -> f32 {
+        self.effective_height(index)
+    }
+
+    /// RFC-HAL-118A Test helper: Get total content height.
+    /// Should be exactly item_count * row_height for List v1.
+    #[doc(hidden)]
+    pub fn test_total_content_height(&self) -> f32 {
+        self.item_count as f32 * self.item_height
+    }
+
     /// RFC-HAL-134 Test helper: Force transition to ScrollCompute phase.
     /// Used to reset phase after testing.
     #[doc(hidden)]
@@ -1868,6 +1885,21 @@ impl Widget for List {
 
             if !updates.is_empty() {
                 for (index, new_height) in updates {
+                    // RFC-HAL-118A: List v1 forbids variable-height items.
+                    // Any height report that differs from fallback_height is a contract violation.
+                    #[cfg(debug_assertions)]
+                    {
+                        let tolerance = 0.5; // Allow minor floating-point variance
+                        debug_assert!(
+                            (new_height - self.fallback_height).abs() < tolerance,
+                            "RFC-HAL-118A VIOLATION: Variable-height item detected at index {}. \
+                             Reported height {} differs from row_height {}. \
+                             List v1 requires uniform row height.",
+                            index,
+                            new_height,
+                            self.fallback_height
+                        );
+                    }
                     // INV-HEIGHT-UPDATE-2: Bounds check
                     debug_assert!(
                         index < self.item_count,

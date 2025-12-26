@@ -278,7 +278,12 @@ fn test_inv_virt_hgt_1_measured_height_no_reversion() {
 /// 2. Measure some items with specific heights
 /// 3. Verify cumulative_y[i] == sum(effective_height(0..i))
 /// 4. Verify cumulative_y[i] <= cumulative_y[i+1] for all i
+///
+/// NOTE: This test is IGNORED because RFC-HAL-118A forbids variable-height in List v1.
+/// The variable-height infrastructure is dormant scaffolding for future List v2.
+/// This test validates dormant functionality.
 #[test]
+#[ignore = "RFC-HAL-118A: Variable-height forbidden in List v1 - dormant scaffolding test"]
 fn test_inv_virt_hgt_7_8_cumulative_prefix_sum_monotonic() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
@@ -607,17 +612,20 @@ fn test_inv_virt_hgt_2_4_index_caching_and_fallback() {
 /// INV-VIRT-HGT-5: Fallback height MUST be used consistently in all computations.
 ///
 /// Test sequence:
-/// 1. Create list with known fallback
+/// 1. Create list with known row height
 /// 2. Leave all items unmeasured
 /// 3. Run layout
-/// 4. Verify cumulative_y uses fallback consistently
+/// 4. Verify cumulative_y uses row height consistently
+///
+/// NOTE: RFC-HAL-118A enforces uniform row height in List v1.
+/// This test now verifies the uniform height behavior.
 #[test]
 fn test_inv_virt_hgt_5_consistent_fallback_usage() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
     list.set_item_count(4);
-    list.set_fallback_height(35.0); // All items will use this
+    list.set_item_height(35.0); // RFC-HAL-118A: All items use uniform row height
     list.set_viewport_height(200.0);
 
     let list_node = tree.create_root(Box::new(list), None, 0);
@@ -644,25 +652,25 @@ fn test_inv_virt_hgt_5_consistent_fallback_usage() {
         );
     }
 
-    // Verify cumulative_y uses fallback consistently
+    // Verify cumulative_y uses row height consistently (RFC-HAL-118A)
     let (list_widget, _, _) = tree.take_widget(list_node).unwrap();
     if let Some(list) = list_widget.as_any().downcast_ref::<List>() {
         let cumulative = list.test_cumulative_y();
-        let fallback = list.fallback_height();
+        let row_height = list.item_height();
 
-        assert_eq!(fallback, 35.0, "Fallback should be 35.0");
+        assert_eq!(row_height, 35.0, "Row height should be 35.0");
 
-        // Expected: cumulative[i] = i * fallback
+        // Expected: cumulative[i] = i * row_height (RFC-HAL-118A: uniform height)
         // [0] = 0, [1] = 35, [2] = 70, [3] = 105, [4] = 140
         for i in 0..=4 {
-            let expected = i as f32 * fallback;
+            let expected = i as f32 * row_height;
             assert!(
                 (cumulative[i] - expected).abs() < 0.01,
-                "INV-VIRT-HGT-5: cumulative_y[{}] should be {} ({}*{}), got {}",
+                "RFC-HAL-118A: cumulative_y[{}] should be {} ({}*{}), got {}",
                 i,
                 expected,
                 i,
-                fallback,
+                row_height,
                 cumulative[i]
             );
         }

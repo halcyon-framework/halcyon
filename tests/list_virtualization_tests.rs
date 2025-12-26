@@ -1207,7 +1207,10 @@ fn test_virtualization_idempotent_full_cycle() {
 /// 4. Simulate measuring an item in view (via pending_height_updates)
 /// 5. Run layout (which applies measurement)
 /// 6. Assert visible_range unchanged in same frame
+///
+/// NOTE: This test is IGNORED because RFC-HAL-118A forbids variable-height in List v1.
 #[test]
+#[ignore = "RFC-HAL-118A: Variable-height forbidden in List v1"]
 fn test_variable_height_measure_does_not_change_visible_range() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
@@ -1310,7 +1313,10 @@ fn test_variable_height_measure_does_not_change_visible_range() {
 /// 1. Create variable-height list with some measured heights
 /// 2. Call update_visible_range_from_scroll twice with same offset
 /// 3. Assert visible_range identical both times
+///
+/// NOTE: This test is IGNORED because RFC-HAL-118A forbids variable-height in List v1.
 #[test]
+#[ignore = "RFC-HAL-118A: Variable-height forbidden in List v1"]
 fn test_variable_height_determinism() {
     let mut list = List::new(SelectionMode::Single);
     list.set_item_count(100);
