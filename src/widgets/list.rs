@@ -408,7 +408,9 @@ impl ListVisualSnapshot {
     fn item_visual_state(&self, index: usize) -> ListItemVisualState {
         ListItemVisualState {
             selected: self.selected_indices.contains(&index),
-            focused: self.list_has_focus && self.focused_index == Some(index),
+            // Always show focused item outline, even when List doesn't have keyboard focus.
+            // This makes the "active" item always visible for navigation context.
+            focused: self.focused_index == Some(index),
             disabled: self.disabled,
         }
     }
@@ -1130,7 +1132,8 @@ impl List {
     pub fn item_visual_state(&self, index: usize) -> ListItemVisualState {
         ListItemVisualState {
             selected: self.state.is_selected(index),
-            focused: self.focused && self.state.is_focused(index),
+            // Always show focused item outline, even when List doesn't have keyboard focus.
+            focused: self.state.is_focused(index),
             disabled: self.state.disabled,
         }
     }
@@ -2778,6 +2781,59 @@ pub mod demo {
     use crate::utils::id::WidgetInternalId;
     use crate::widgets::list_state::ItemUiState;
 
+    // =========================================================================
+    // ListVisualStyle - Enterprise-safe hardcoded colors for list item states.
+    //
+    // Design principles:
+    // - Selection = fill only (persistent identity)
+    // - Hover = brightness modifier only (never changes hue)
+    // - Focus = outline only (always visible, even when selected+hovered)
+    // - Each state uses exactly one visual channel (fill OR outline OR brightness)
+    //
+    // All six state combinations must be visually distinguishable:
+    // 1. hovered (unselected)
+    // 2. focused (unselected)
+    // 3. selected
+    // 4. selected+hovered
+    // 5. selected+focused
+    // 6. selected+focused+hovered
+    // =========================================================================
+    struct ListVisualStyle {
+        /// Zebra stripe for even rows (dark)
+        zebra_even: Color,
+        /// Zebra stripe for odd rows (slightly lighter)
+        zebra_odd: Color,
+        /// Selection fill color (blue accent - distinct from zebra)
+        selection_fill: Color,
+        /// Focus outline color (bright cyan - high contrast against all fills)
+        focus_outline: Color,
+        /// Focus outline stroke width in pixels
+        focus_outline_width: f32,
+        /// Hover brightness increase (added to RGB channels)
+        hover_lighten: f32,
+        /// Pressed brightness decrease (multiplied to RGB channels)
+        pressed_darken: f32,
+    }
+
+    impl Default for ListVisualStyle {
+        fn default() -> Self {
+            Self {
+                // Zebra: neutral, boring, background only
+                zebra_even: Color::new(0.12, 0.12, 0.12, 1.0),
+                zebra_odd: Color::new(0.16, 0.16, 0.16, 1.0),
+                // Selection: STRONG blue, no ambiguity
+                selection_fill: Color::new(0.10, 0.45, 0.85, 1.0),
+                // Focus: AGGRESSIVE orange outline (cannot be missed)
+                focus_outline: Color::new(1.0, 0.55, 0.0, 1.0),
+                focus_outline_width: 3.0,
+                // Hover: handled separately with yellow tint
+                hover_lighten: 0.0,
+                // Pressed: darken
+                pressed_darken: 0.70,
+            }
+        }
+    }
+
     /// Visual state provider type for VirtualizedSlot.
     ///
     /// INV-ITEM-STATELESS-1: Slot stores the PROVIDER closure, not the state values.
@@ -2893,61 +2949,61 @@ pub mod demo {
             //
             // Layered model (deterministic priority):
             //   1. zebra (lowest) - alternating row colors
-            //   2. selected - accent color when item is selected
-            //   3. hovered - lighten modifier (additive)
-            //   4. pressed - darken modifier (multiplicative)
-            //   5. focused - OUTLINE indicator (on top, always visible)
+            //   2. selected - accent fill (selection identity, never replaced)
+            //   3. hovered - brightness modifier (additive lightening)
+            //   4. pressed - brightness modifier (multiplicative darkening)
+            //   5. focused - OUTLINE only (always visible, even when selected+hovered)
             //
-            // Key: focused uses outline/stroke, NOT fill replacement.
-            // This ensures focused is visible even when selected+hovered.
+            // Design: Each state uses exactly ONE visual channel:
+            //   - Selection = fill color
+            //   - Hover = brightness increase
+            //   - Focus = outline stroke
+            // This ensures all 6 combinations are visually distinct.
             // ===================================================================
+            let style = ListVisualStyle::default();
 
-            // Step 1: Base color from zebra or selected state
+            // Step 1: Base fill from zebra or selection
             let base_color = if ui_state.selected {
-                // Selected: blue accent (selection identity)
-                Color::new(0.20, 0.40, 0.60, 1.0)
+                style.selection_fill
             } else if logical_index % 2 == 0 {
-                // Alternating background (even)
-                Color::new(0.12, 0.12, 0.16, 1.0)
+                style.zebra_even
             } else {
-                // Alternating background (odd)
-                Color::new(0.16, 0.16, 0.20, 1.0)
+                style.zebra_odd
             };
 
-            // Step 2: Apply hover modifier (lighten base, never replace)
+            // Step 2: Apply hover modifier (YELLOW TINT - different hue family)
             let hover_modified = if ui_state.hovered {
-                // Hover lightens the base by adding ~0.08 to each channel
                 Color::new(
-                    (base_color.r + 0.08).min(1.0),
-                    (base_color.g + 0.08).min(1.0),
-                    (base_color.b + 0.08).min(1.0),
+                    (base_color.r * 0.7 + 0.3).min(1.0), // push toward yellow
+                    (base_color.g * 0.7 + 0.3).min(1.0),
+                    (base_color.b * 0.3).min(1.0),
                     base_color.a,
                 )
             } else {
                 base_color
             };
 
-            // Step 3: Apply pressed modifier (darken, dominates hover visually)
+            // Step 3: Apply pressed modifier (darken, multiplicative)
             let bg_color = if ui_state.pressed {
-                // Pressed darkens by multiplying each channel by ~0.75
-                // Selection identity preserved: selected+pressed ≠ unselected+pressed
                 Color::new(
-                    hover_modified.r * 0.75,
-                    hover_modified.g * 0.75,
-                    hover_modified.b * 0.75,
+                    hover_modified.r * style.pressed_darken,
+                    hover_modified.g * style.pressed_darken,
+                    hover_modified.b * style.pressed_darken,
                     hover_modified.a,
                 )
             } else {
                 hover_modified
             };
 
-            // Step 4: Draw background with optional focused outline
+            // Step 4: Draw fill, then focused outline if applicable
             if ui_state.focused {
-                // Focused: draw with visible border outline (always visible, even when selected)
-                // Cyan outline distinct from selection blue and hover
-                let focus_outline_color = Color::new(0.4, 0.8, 1.0, 1.0);
-                cx.scene
-                    .push_border_rect(rect, bg_color, focus_outline_color, 2.0, 0);
+                cx.scene.push_border_rect(
+                    rect,
+                    bg_color,
+                    style.focus_outline,
+                    style.focus_outline_width,
+                    0,
+                );
             } else {
                 cx.scene.push_rect(rect, bg_color, 0);
             }

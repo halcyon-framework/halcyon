@@ -1487,11 +1487,34 @@ impl WgpuRenderer {
                     self.add_rect(rect, color, &mut vertices, &mut indices);
                 }
                 PrimitiveData::BorderRect {
-                    rect, fill_color, ..
+                    rect,
+                    fill_color,
+                    border_color,
+                    border_width,
                 } => {
-                    // Render fill only for now; border path will be added by
-                    // dedicated border pipeline in a later RFC.
+                    // Draw fill first
                     self.add_rect(rect, fill_color, &mut vertices, &mut indices);
+                    // Draw border as 4 rectangles (inside stroke)
+                    let bw = *border_width;
+                    if bw > 0.0 {
+                        // Top border
+                        let top = RectF::new(rect.x, rect.y, rect.width, bw);
+                        self.add_rect(&top, border_color, &mut vertices, &mut indices);
+                        // Bottom border
+                        let bottom = RectF::new(rect.x, rect.y + rect.height - bw, rect.width, bw);
+                        self.add_rect(&bottom, border_color, &mut vertices, &mut indices);
+                        // Left border
+                        let left = RectF::new(rect.x, rect.y + bw, bw, rect.height - 2.0 * bw);
+                        self.add_rect(&left, border_color, &mut vertices, &mut indices);
+                        // Right border
+                        let right = RectF::new(
+                            rect.x + rect.width - bw,
+                            rect.y + bw,
+                            bw,
+                            rect.height - 2.0 * bw,
+                        );
+                        self.add_rect(&right, border_color, &mut vertices, &mut indices);
+                    }
                 }
                 PrimitiveData::RoundedRect { rect, color, .. } => {
                     // For now rounded rects are rendered as plain rects;
