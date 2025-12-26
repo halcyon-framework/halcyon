@@ -401,7 +401,7 @@ impl Flex {
         cx: &mut LayoutContext,
         constraints: Constraints,
         children: &[NodeId],
-    ) -> Size {
+    ) -> LayoutResult {
         // Same box model setup as in layout_no_wrap
         let margin = Margins::zero();
         let border = Borders::none();
@@ -461,7 +461,7 @@ impl Flex {
         // Early-out: no children
         if measured_items.is_empty() {
             let bm = compute_box_model(Size::zero(), margin, border, padding);
-            return constraints.constrain(bm.size);
+            return LayoutResult::fit(constraints.constrain(bm.size));
         }
 
         // ---------- 2) GROUP INTO LINES ----------
@@ -830,9 +830,19 @@ impl Flex {
             line_final_mains.into_iter().fold(0.0, f32::max) // widest line
         };
 
-        let content_size = size_from_axes(final_main, cross_size_final, self.axis);
-        let final_bm = compute_box_model(content_size, margin, border, padding);
-        constraints.constrain(final_bm.size)
+        // RFC-HAL-131A INV-EXTENT-1: Report true content extent for scroll projection.
+        // `size` = constrained to viewport (what we render as)
+        // `content_size` = full wrapped extent (what ScrollArea needs)
+        let constrained_content = size_from_axes(final_main, cross_size_final, self.axis);
+        let constrained_bm = compute_box_model(constrained_content, margin, border, padding);
+        let constrained_size = constraints.constrain(constrained_bm.size);
+
+        // Full content size uses unclamped cross dimension
+        let full_content = size_from_axes(final_main, updated_cross_total, self.axis);
+        let full_bm = compute_box_model(full_content, margin, border, padding);
+        let full_content_size = full_bm.size;
+
+        LayoutResult::new(constrained_size, full_content_size)
     }
 }
 
@@ -852,12 +862,17 @@ impl Widget for Flex {
         constraints: Constraints,
         children: &[NodeId],
     ) -> LayoutResult {
-        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
-        let size = match self.wrap {
-            FlexWrap::NoWrap => self.layout_no_wrap(cx, constraints, children),
-            FlexWrap::Wrap => self.layout_wrap(cx, constraints, children),
-        };
-        LayoutResult::fit(size)
+        match self.wrap {
+            FlexWrap::NoWrap => {
+                // Non-wrapped: content fits in size (no overflow)
+                let size = self.layout_no_wrap(cx, constraints, children);
+                LayoutResult::fit(size)
+            }
+            FlexWrap::Wrap => {
+                // Wrapped: may overflow, returns LayoutResult with proper content_size
+                self.layout_wrap(cx, constraints, children)
+            }
+        }
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
