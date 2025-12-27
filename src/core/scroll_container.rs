@@ -121,6 +121,30 @@ impl ScrollContainer {
         self.viewport_size = size;
     }
 
+    /// Clamp both target and visual offsets to current valid range.
+    ///
+    /// Stage 2.5: Scroll Metrics Revalidation on Resize.
+    ///
+    /// This method is specifically for resize scenarios where:
+    /// - Viewport or content size has changed
+    /// - max_scroll may have decreased
+    /// - Both target and visual offsets may now exceed the valid range
+    ///
+    /// Unlike update_visual() which lerps visual toward target, this method
+    /// clamps visual immediately. This prevents the scrollbar from showing
+    /// an invalid position until the next frame update.
+    ///
+    /// Call this after setting new viewport/content sizes when scroll
+    /// position must be validated immediately (before paint).
+    #[inline]
+    pub fn clamp_offsets_on_resize(&mut self) {
+        let max = self.max_scroll();
+        self.scroll_offset_target.0 = self.scroll_offset_target.0.clamp(0.0, max.0);
+        self.scroll_offset_target.1 = self.scroll_offset_target.1.clamp(0.0, max.1);
+        self.scroll_offset_visual.0 = self.scroll_offset_visual.0.clamp(0.0, max.0);
+        self.scroll_offset_visual.1 = self.scroll_offset_visual.1.clamp(0.0, max.1);
+    }
+
     /// Maximum scroll offset in each axis.
     /// Returns (max_x, max_y) where each is (content_size - viewport_size).max(0).
     pub fn max_scroll(&self) -> (f32, f32) {

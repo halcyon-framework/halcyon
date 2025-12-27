@@ -856,10 +856,21 @@ impl Widget for ScrollArea {
 
         self.state.set_content_extent(content_size);
 
+        // Stage 2.5: Clamp state.logical_offset to new valid range on resize.
+        // This ensures scrollbar paint uses a valid offset immediately, without
+        // waiting for the next scroll input. Fixes thumb snap-to-bottom on resize.
+        self.state.clamp_offset_on_resize();
+
         // Sync geometry to smooth container for frame-driven visual smoothing.
         // smooth mirrors state extents so update_visual() clamps correctly.
         self.smooth.set_viewport_size(viewport_size);
         self.smooth.set_content_size(content_size);
+
+        // Stage 2.5: Clamp smooth offsets to new valid range on resize.
+        // This ensures scroll_offset() returns a valid visual position immediately,
+        // preventing content from rendering at an invalid scroll offset.
+        self.smooth.clamp_offsets_on_resize();
+
         // Sync target offset: state.logical_offset is authoritative (input target).
         let offset = self.state.logical_offset;
         self.smooth.set_target_offset((offset.x, offset.y));

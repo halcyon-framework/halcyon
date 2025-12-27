@@ -787,6 +787,25 @@ impl ScrollState {
         // Removed: self.clamp_offset() - clamping now happens only in scroll input handlers
     }
 
+    /// Clamp logical_offset to current valid range without clearing anchor.
+    ///
+    /// Stage 2.5: Scroll Metrics Revalidation on Resize.
+    ///
+    /// This method is specifically for resize scenarios where:
+    /// - Viewport or content size has changed
+    /// - max_scroll may have decreased
+    /// - logical_offset may now exceed the valid range
+    /// - Anchor should be preserved (not cleared)
+    ///
+    /// INV-STATE-2: Ensures offset stays in [0, max_scroll] per axis.
+    ///
+    /// Call this after setting new viewport/content extents when the scroll
+    /// position must be validated immediately (not deferred to next input).
+    #[inline]
+    pub fn clamp_offset_on_resize(&mut self) {
+        self.clamp_offset();
+    }
+
     /// Set logical offset directly (absolute mode).
     ///
     /// INV-STATE-1: Clears anchor - offset becomes authoritative.
