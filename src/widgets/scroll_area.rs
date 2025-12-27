@@ -788,6 +788,13 @@ impl Widget for ScrollArea {
         // 3. Compute max_scroll = content_size - viewport_size
         // 4. Return viewport size (NOT content size)
 
+        // Stage 2.8: Detect "final pass" (tight constraints from Flex allocation).
+        // Flex calls layout twice: measurement pass (loose) then allocation pass (tight).
+        // Only update scroll metrics on the final/tight pass to avoid premature clamping.
+        let is_tight_w = (constraints.min_width - constraints.max_width).abs() < 0.01;
+        let is_tight_h = (constraints.min_height - constraints.max_height).abs() < 0.01;
+        let is_final_pass = is_tight_w && is_tight_h;
+
         let viewport_size = if let Some(config) = self.configured_viewport {
             Size::new(
                 config.width.min(constraints.max_width),
@@ -800,8 +807,6 @@ impl Widget for ScrollArea {
         // Track old extents for drag cancellation check
         let old_viewport = self.state.viewport_extent;
         let old_content = self.state.content_extent;
-
-        self.state.set_viewport_extent(viewport_size);
 
         // INV-LAYOUT-AUTHORITY-1: Layout constraints are authoritative.
         // Content receives viewport height as max_height, enabling constraint-driven
@@ -854,26 +859,32 @@ impl Widget for ScrollArea {
             RectF::new(0.0, 0.0, child_rect_width, child_rect_height),
         );
 
-        self.state.set_content_extent(content_size);
+        // Stage 2.8: Only update scroll metrics on the final/tight pass.
+        // In measurement passes (loose constraints), skip all state mutations to avoid
+        // premature clamping based on incorrect max_scroll values.
+        if is_final_pass {
+            self.state.set_viewport_extent(viewport_size);
+            self.state.set_content_extent(content_size);
 
-        // Stage 2.5: Clamp state.logical_offset to new valid range on resize.
-        // This ensures scrollbar paint uses a valid offset immediately, without
-        // waiting for the next scroll input. Fixes thumb snap-to-bottom on resize.
-        self.state.clamp_offset_on_resize();
+            // Stage 2.5: Clamp state.logical_offset to new valid range on resize.
+            // This ensures scrollbar paint uses a valid offset immediately, without
+            // waiting for the next scroll input. Fixes thumb snap-to-bottom on resize.
+            self.state.clamp_offset_on_resize();
 
-        // Sync geometry to smooth container for frame-driven visual smoothing.
-        // smooth mirrors state extents so update_visual() clamps correctly.
-        self.smooth.set_viewport_size(viewport_size);
-        self.smooth.set_content_size(content_size);
+            // Sync geometry to smooth container for frame-driven visual smoothing.
+            // smooth mirrors state extents so update_visual() clamps correctly.
+            self.smooth.set_viewport_size(viewport_size);
+            self.smooth.set_content_size(content_size);
 
-        // Stage 2.5: Clamp smooth offsets to new valid range on resize.
-        // This ensures scroll_offset() returns a valid visual position immediately,
-        // preventing content from rendering at an invalid scroll offset.
-        self.smooth.clamp_offsets_on_resize();
+            // Stage 2.5: Clamp smooth offsets to new valid range on resize.
+            // This ensures scroll_offset() returns a valid visual position immediately,
+            // preventing content from rendering at an invalid scroll offset.
+            self.smooth.clamp_offsets_on_resize();
 
-        // Sync target offset: state.logical_offset is authoritative (input target).
-        let offset = self.state.logical_offset;
-        self.smooth.set_target_offset((offset.x, offset.y));
+            // Sync target offset: state.logical_offset is authoritative (input target).
+            let offset = self.state.logical_offset;
+            self.smooth.set_target_offset((offset.x, offset.y));
+        }
 
         // RFC-HAL-086 Stage 10: Cancel active drags when content size ACTUALLY changes.
         // During drag, we capture track geometry at mouse-down. If content changes
@@ -918,8 +929,9 @@ impl Widget for ScrollArea {
         // - At scroll_y == max: viewport.bottom == content.bottom
         //
         // These are TEMPORARY debug assertions for verification.
+        // Stage 2.8: Only check on final pass, since state is only updated then.
         #[cfg(debug_assertions)]
-        {
+        if is_final_pass {
             let max_scroll = self.state.max_scroll();
 
             // Verify max_scroll formula: max_scroll_y = content_height - viewport_height
@@ -945,6 +957,31 @@ impl Widget for ScrollArea {
             // At max_scroll, viewport.top = max_scroll_y, viewport.bottom = max_scroll_y + viewport_height
             // = (content_height - viewport_height) + viewport_height = content_height
             // So viewport.bottom == content.bottom.
+        }
+
+        // =========================================================================
+        // HAL_DEBUG_SCROLL: Viewport height source diagnostics (Stage 2.7/2.8)
+        // =========================================================================
+        #[cfg(debug_assertions)]
+        {
+            if std::env::var_os("HAL_DEBUG_SCROLL").is_some() {
+                let max_scroll = self.state.max_scroll();
+                let logical_y = self.state.logical_offset.y;
+                let vis_offset = self.smooth.visual_offset();
+                let tgt_offset = self.smooth.target_offset();
+                eprintln!(
+                    "[HAL_DEBUG_SCROLL] ScrollArea layout: final={} c_min_h={:.1} c_max_h={:.1} viewport_h={:.1} content_h={:.1} max_y={:.1} logical_y={:.1} vis_y={:.1} tgt_y={:.1}",
+                    if is_final_pass { 1 } else { 0 },
+                    constraints.min_height,
+                    constraints.max_height,
+                    viewport_size.height,
+                    content_size.height,
+                    max_scroll.y,
+                    logical_y,
+                    vis_offset.1,
+                    tgt_offset.1,
+                );
+            }
         }
 
         // RFC-HAL-131A: Return LayoutResult with scroll info for position computation.
