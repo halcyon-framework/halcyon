@@ -224,6 +224,20 @@ impl Color {
     pub const WHITE: Color = Color::rgb(1.0, 1.0, 1.0);
     pub const BLACK: Color = Color::rgb(0.0, 0.0, 0.0);
     pub const TRANSPARENT: Color = Color::rgba(0.0, 0.0, 0.0, 0.0);
+
+    /// Create a premultiplied-alpha color.
+    ///
+    /// Use this for any overlay or transparent color passed to the rect pipeline.
+    /// The pipeline uses premultiplied alpha blending; passing straight-alpha
+    /// colors causes incorrect blending (e.g., white bleed on hover overlays).
+    pub fn premul(r: f32, g: f32, b: f32, a: f32) -> Self {
+        Self {
+            r: r * a,
+            g: g * a,
+            b: b * a,
+            a,
+        }
+    }
 }
 
 /// Z-order for scene nodes (higher = rendered later = on top)

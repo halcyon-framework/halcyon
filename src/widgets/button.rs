@@ -193,7 +193,8 @@ impl Widget for Button {
         let hover_alpha = self.hover_t.get();
         if hover_alpha > 0.001 && self.state != ButtonState::Pressed {
             // White overlay for hover highlight effect (8% max opacity - subtle)
-            let overlay_color = Color::rgba(1.0, 1.0, 1.0, hover_alpha * 0.08);
+            // MUST use premultiplied alpha - pipeline uses premul blending
+            let overlay_color = Color::premul(1.0, 1.0, 1.0, hover_alpha * 0.08);
             cx.scene
                 .push_rounded_rect(rect, overlay_color, cx.theme.geometry.button.radius, 3);
         }
@@ -203,7 +204,9 @@ impl Widget for Button {
         let pressed_alpha = self.pressed_t.get();
         if pressed_alpha > 0.001 {
             // Dark overlay for pressed "inward" effect (30% max opacity)
-            let overlay_color = Color::rgba(0.0, 0.0, 0.0, pressed_alpha * 0.30);
+            // MUST use premultiplied alpha - pipeline uses premul blending
+            // (Black * alpha = 0, but explicit for consistency)
+            let overlay_color = Color::premul(0.0, 0.0, 0.0, pressed_alpha * 0.30);
             cx.scene
                 .push_rounded_rect(rect, overlay_color, cx.theme.geometry.button.radius, 4);
         }
