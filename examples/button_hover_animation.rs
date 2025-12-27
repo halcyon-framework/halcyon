@@ -1,6 +1,6 @@
-// RFC-HAL-021 Stage 5: Button Hover Animation Example
-// Demonstrates hover animation using the capability injection pipeline.
-// Single button, logs hover enter/leave, visual confirmation only.
+// RFC-HAL-021 Stage 5/6: Button Animation Example
+// Demonstrates hover and pressed animations using the capability injection pipeline.
+// Single button, visual confirmation only.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
@@ -13,13 +13,13 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== RFC-HAL-021 Stage 5: Button Hover Animation ===");
-    println!("Move mouse over button to see smooth hover animation.");
-    println!("Watch console for hover enter/leave logs.");
+    println!("=== RFC-HAL-021: Button Animation Demo ===");
+    println!("Hover: White overlay fades in/out (0.12s)");
+    println!("Press: Dark overlay appears on click (0.08s)");
     println!("Press Escape to exit.");
-    println!("===================================================\n");
+    println!("===========================================\n");
 
-    let app = App::new(AppConfig::new("Button Hover Animation").with_size(400.0, 300.0));
+    let app = App::new(AppConfig::new("Button Animation Demo").with_size(400.0, 300.0));
     app.run(ButtonHoverScreen::new());
 }
 
@@ -65,7 +65,7 @@ impl Screen for ButtonHoverScreen {
                 .add_child(center_row, Box::new(Label::new("placeholder")), None, 1);
         let label_node = cx
             .tree
-            .add_child(button_node, Box::new(Label::new("Hover Me")), None, 0);
+            .add_child(button_node, Box::new(Label::new("Click Me")), None, 0);
         replace_widget!(
             cx.tree,
             button_node,
@@ -87,7 +87,7 @@ impl Screen for ButtonHoverScreen {
         // Help text
         cx.tree.add_child(
             root,
-            Box::new(Label::new("Hover over button | Escape to exit")),
+            Box::new(Label::new("Hover and click button | Escape to exit")),
             None,
             3,
         );

@@ -30,8 +30,8 @@ pub struct Button {
     pub padding: Padding,
     pub state: ButtonState,
     pub on_click: Option<Box<dyn FnMut()>>,
-    // Internal state for hit-testing
-    bounds: Size,
+    /// Internal state for hit-testing. Exposed for testing.
+    pub bounds: Size,
     /// RFC-HAL-038: Whether this button currently has keyboard focus
     focused: bool,
     /// RFC-HAL-021: Cached hover animation value [0.0, 1.0]
@@ -40,6 +40,12 @@ pub struct Button {
     /// RFC-HAL-021: Handle to active hover animation (if any)
     /// Uses Cell for interior mutability during paint (to clear finished animations)
     hover_anim: Cell<Option<TransitionHandle>>,
+    /// RFC-HAL-021-A: Cached pressed animation value [0.0, 1.0]
+    /// Visual-only, no semantic coupling. Exposed for testing.
+    pub pressed_t: Cell<f32>,
+    /// RFC-HAL-021-A: Handle to active pressed animation (if any)
+    /// Exposed for testing.
+    pub pressed_anim: Cell<Option<TransitionHandle>>,
 }
 
 impl Button {
@@ -54,6 +60,8 @@ impl Button {
             focused: false,
             hover_t: Cell::new(0.0),
             hover_anim: Cell::new(None),
+            pressed_t: Cell::new(0.0),
+            pressed_anim: Cell::new(None),
         }
     }
 
@@ -136,6 +144,15 @@ impl Widget for Button {
             }
         }
 
+        // RFC-HAL-021-A: Consume pressed animation value
+        if let Some(handle) = self.pressed_anim.get() {
+            if let Some(value) = cx.get_animation::<f32>(handle) {
+                self.pressed_t.set(value);
+            } else {
+                self.pressed_anim.set(None);
+            }
+        }
+
         // RFC-HAL-011 Section 3.6: Draw background based on state
         let bg_color = match self.state {
             ButtonState::Normal => cx.theme.colors.button_background,
@@ -174,6 +191,16 @@ impl Widget for Button {
             let overlay_color = Color::rgba(1.0, 1.0, 1.0, hover_alpha * 0.25);
             cx.scene
                 .push_rounded_rect(rect, overlay_color, cx.theme.geometry.button.radius, 3);
+        }
+
+        // RFC-HAL-021-A: Draw animated pressed overlay (on top of hover)
+        // Darker inward effect to distinguish from hover
+        let pressed_alpha = self.pressed_t.get();
+        if pressed_alpha > 0.001 {
+            // Dark overlay for pressed "inward" effect (30% max opacity)
+            let overlay_color = Color::rgba(0.0, 0.0, 0.0, pressed_alpha * 0.30);
+            cx.scene
+                .push_rounded_rect(rect, overlay_color, cx.theme.geometry.button.radius, 4);
         }
 
         // Paint text with proper vertical centering
@@ -223,6 +250,16 @@ impl Widget for Button {
                     if let Some(button) = pe.button {
                         cx.capture_pointer(button);
                     }
+
+                    // RFC-HAL-021-A: Start pressed-in visual transition (visual only)
+                    let anim = Animation {
+                        from: self.pressed_t.get(),
+                        to: 1.0,
+                        duration: 0.08, // ≤100ms per spec
+                        easing: Easing::EaseOut,
+                    };
+                    self.pressed_anim.set(cx.start_animation(anim));
+
                     true
                 }
                 PointerEventKind::Move => {
@@ -248,6 +285,14 @@ impl Widget for Button {
                             self.state = ButtonState::Pressed;
                         } else {
                             self.state = ButtonState::Normal;
+                            // RFC-HAL-021-A: Clear pressed visual when leaving bounds
+                            let anim = Animation {
+                                from: self.pressed_t.get(),
+                                to: 0.0,
+                                duration: 0.06, // Quick fade, ≤100ms
+                                easing: Easing::EaseIn,
+                            };
+                            self.pressed_anim.set(cx.start_animation(anim));
                         }
 
                         return true; // Consume while captured
@@ -294,6 +339,16 @@ impl Widget for Button {
 
                     // Always reset to Normal on Up
                     self.state = ButtonState::Normal;
+
+                    // RFC-HAL-021-A: Start pressed-out visual transition
+                    let anim = Animation {
+                        from: self.pressed_t.get(),
+                        to: 0.0,
+                        duration: 0.08, // ≤100ms per spec
+                        easing: Easing::EaseIn,
+                    };
+                    self.pressed_anim.set(cx.start_animation(anim));
+
                     true
                 }
                 _ => false,

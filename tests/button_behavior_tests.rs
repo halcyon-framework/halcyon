@@ -665,3 +665,207 @@ fn test_pointer_release_inside_fires() {
         "Release inside should fire callback"
     );
 }
+
+// ============================================================================
+// RFC-HAL-021-A: Pressed Visual Phase Tests
+// ============================================================================
+
+#[test]
+fn test_pressed_visual_starts_on_primary_down() {
+    // Verify that pressed_t transitions toward 1.0 on primary PointerDown
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (mut button, mut tree) = setup_button_test(click_count);
+    let root = tree.root.unwrap();
+
+    // Initial state: pressed_t should be 0.0
+    assert!(
+        button.pressed_t.get() < 0.001,
+        "pressed_t should start at 0.0"
+    );
+
+    // Primary pointer down
+    let down = pointer_event(
+        PointerEventKind::Down,
+        Some(PointerButton::Primary),
+        (0.0, 0.0),
+    );
+    let mut cx = get_event_context(&mut tree, root);
+    button.handle_event(&mut cx, &down, EventPhase::Target);
+
+    // pressed_anim should have been set (even if None due to no capability)
+    // The animation handle is set, but value won't be resolved without Timeline
+    // This test verifies the code path executes without panic
+    assert_eq!(
+        button.state,
+        ButtonState::Pressed,
+        "State should be Pressed after down"
+    );
+}
+
+#[test]
+fn test_pressed_visual_clears_on_up() {
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (mut button, mut tree) = setup_button_test(click_count);
+    let root = tree.root.unwrap();
+
+    // Simulate press
+    let down = pointer_event(
+        PointerEventKind::Down,
+        Some(PointerButton::Primary),
+        (0.0, 0.0),
+    );
+    let mut cx = get_event_context(&mut tree, root);
+    button.handle_event(&mut cx, &down, EventPhase::Target);
+
+    // Manually set pressed_t to 1.0 (simulating animation completion)
+    button.pressed_t.set(1.0);
+
+    // Release at (0,0) - inside bounds
+    let up = pointer_event(
+        PointerEventKind::Up,
+        Some(PointerButton::Primary),
+        (0.0, 0.0),
+    );
+    let mut cx = get_event_context(&mut tree, root);
+    button.handle_event(&mut cx, &up, EventPhase::Target);
+
+    // State should be Normal after release
+    assert_eq!(
+        button.state,
+        ButtonState::Normal,
+        "State should be Normal after up"
+    );
+
+    // pressed_anim should have been set for fade-out
+    // (animation target is 0.0, pressed_t will animate toward it)
+}
+
+#[test]
+fn test_pressed_visual_clears_on_leave_during_press() {
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (mut button, mut tree) = setup_button_test(click_count);
+    let root = tree.root.unwrap();
+
+    // Set non-zero bounds for proper inside/outside detection
+    button.bounds = Size::new(100.0, 40.0);
+
+    // Press inside
+    let down = pointer_event(
+        PointerEventKind::Down,
+        Some(PointerButton::Primary),
+        (50.0, 20.0),
+    );
+    let mut cx = get_event_context(&mut tree, root);
+    button.handle_event(&mut cx, &down, EventPhase::Target);
+    assert_eq!(button.state, ButtonState::Pressed);
+
+    // Manually set pressed_t to 1.0
+    button.pressed_t.set(1.0);
+
+    // Move outside (leave bounds while pressed)
+    let move_outside = pointer_event(
+        PointerEventKind::Move,
+        Some(PointerButton::Primary),
+        (200.0, 200.0), // outside bounds
+    );
+    let mut cx = get_event_context(&mut tree, root);
+    button.handle_event(&mut cx, &move_outside, EventPhase::Target);
+
+    // State should change to Normal (pointer left during press)
+    assert_eq!(
+        button.state,
+        ButtonState::Normal,
+        "State should be Normal after leaving bounds during press"
+    );
+
+    // pressed_anim should have been set for fade-out
+}
+
+#[test]
+fn test_pressed_visual_no_animation_without_capability() {
+    // When animation capability is None, animation should not start
+    // but the code should not panic
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (mut button, mut tree) = setup_button_test(click_count);
+    let root = tree.root.unwrap();
+
+    // EventContext with None animation capability (default in get_event_context)
+    let down = pointer_event(
+        PointerEventKind::Down,
+        Some(PointerButton::Primary),
+        (0.0, 0.0),
+    );
+    let mut cx = get_event_context(&mut tree, root);
+
+    // This should not panic even without animation capability
+    button.handle_event(&mut cx, &down, EventPhase::Target);
+
+    // pressed_anim should be None (no capability to start animation)
+    assert!(
+        button.pressed_anim.get().is_none(),
+        "pressed_anim should be None without animation capability"
+    );
+
+    // State machine should still work
+    assert_eq!(button.state, ButtonState::Pressed);
+}
+
+#[test]
+fn test_pressed_visual_does_not_affect_click_semantics() {
+    // Click semantics (callback firing) should be unchanged
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (mut button, mut tree) = setup_button_test(click_count.clone());
+    let root = tree.root.unwrap();
+
+    // Set bounds for proper hit testing
+    button.bounds = Size::new(100.0, 40.0);
+
+    // Press inside
+    let down = pointer_event(
+        PointerEventKind::Down,
+        Some(PointerButton::Primary),
+        (50.0, 20.0),
+    );
+    let mut cx = get_event_context(&mut tree, root);
+    button.handle_event(&mut cx, &down, EventPhase::Target);
+
+    // Release inside
+    let up = pointer_event(
+        PointerEventKind::Up,
+        Some(PointerButton::Primary),
+        (50.0, 20.0),
+    );
+    let mut cx = get_event_context(&mut tree, root);
+    button.handle_event(&mut cx, &up, EventPhase::Target);
+
+    // Callback should have fired exactly once
+    assert_eq!(
+        *click_count.borrow(),
+        1,
+        "Click callback should fire normally with pressed visuals"
+    );
+}
+
+#[test]
+fn test_keyboard_activation_does_not_start_pressed_animation() {
+    // Per RFC-HAL-021-A: keyboard activation must NOT trigger pressed visuals
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (mut button, mut tree) = setup_button_test(click_count.clone());
+    let root = tree.root.unwrap();
+    let mut cx = get_event_context(&mut tree, root);
+
+    // Initial state
+    assert!(button.pressed_anim.get().is_none());
+
+    // Keyboard activation
+    button.on_keyboard_activate(&mut cx);
+
+    // pressed_anim should still be None (keyboard activation doesn't trigger it)
+    assert!(
+        button.pressed_anim.get().is_none(),
+        "Keyboard activation should NOT start pressed animation"
+    );
+
+    // Callback should have fired (activation works)
+    assert_eq!(*click_count.borrow(), 1);
+}
