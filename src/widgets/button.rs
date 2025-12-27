@@ -121,6 +121,12 @@ impl Widget for Button {
             );
             cx.tree.restore_widget(self.child, child_widget, new_rect);
 
+            // DEBUG: Stamp layout epoch (Button bypasses layout_child, must stamp manually)
+            #[cfg(debug_assertions)]
+            if let Some(node) = cx.tree.node_mut(self.child) {
+                node.layout_epoch = crate::core::app::current_layout_epoch();
+            }
+
             size
         } else {
             Size::zero()

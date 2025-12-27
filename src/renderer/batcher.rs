@@ -1456,7 +1456,7 @@ impl BatchBuilder {
 }
 
 /// Calculate vertex and index count for a primitive
-fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
+pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
     match data {
         PrimitiveData::Rect { .. } => (4, 6), // Quad: 4 vertices, 2 triangles
         PrimitiveData::BorderRect { border_width, .. } => {

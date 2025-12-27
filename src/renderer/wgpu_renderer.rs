@@ -17,7 +17,9 @@ use crate::core::math::RectF;
 #[cfg(target_arch = "wasm32")]
 use crate::platform::native_font_backend_glyphon::GlyphonBackend;
 use crate::renderer::FrameEpoch;
-use crate::renderer::batcher::{Batcher, FrameBatches, PipelineId, PrimitiveData};
+use crate::renderer::batcher::{
+    Batcher, FrameBatches, PipelineId, PrimitiveData, primitive_vertex_index_count,
+};
 use crate::renderer::glyph_atlas::GlyphAtlas;
 use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId};
 use crate::renderer::path_renderer::PathRenderer;
@@ -1481,7 +1483,13 @@ impl WgpuRenderer {
         let mut vertices = Vec::with_capacity(frame_batches.total_vertices as usize);
         let mut indices = Vec::with_capacity(frame_batches.total_indices as usize);
 
-        for prim in self.batcher.primitives() {
+        for (prim_idx, prim) in self.batcher.primitives().iter().enumerate() {
+            // Debug invariant: capture counts before emission
+            #[cfg(debug_assertions)]
+            let (v_before, i_before) = (vertices.len() as u32, indices.len() as u32);
+            #[cfg(debug_assertions)]
+            let (expected_v, expected_i) = primitive_vertex_index_count(&prim.data);
+
             match &prim.data {
                 PrimitiveData::Rect { rect, color } => {
                     self.add_rect(rect, color, &mut vertices, &mut indices);
@@ -1539,6 +1547,30 @@ impl WgpuRenderer {
                 }
                 PrimitiveData::Polyline { .. } => {
                     // TODO (Stage 2+): Polyline rendering
+                }
+            }
+
+            // Debug invariant: verify counts after emission
+            #[cfg(debug_assertions)]
+            {
+                let actual_v = vertices.len() as u32 - v_before;
+                let actual_i = indices.len() as u32 - i_before;
+                if (actual_v, actual_i) != (expected_v, expected_i) {
+                    panic!(
+                        "PRIMITIVE COUNT MISMATCH at index {}!\n\
+                         Primitive: {:?}\n\
+                         Order key: {}\n\
+                         Expected: ({} vertices, {} indices)\n\
+                         Actual: ({} vertices, {} indices)\n\
+                         This causes GPU buffer corruption!",
+                        prim_idx,
+                        std::mem::discriminant(&prim.data),
+                        prim.order_key,
+                        expected_v,
+                        expected_i,
+                        actual_v,
+                        actual_i
+                    );
                 }
             }
         }

@@ -226,6 +226,13 @@ impl Widget for ListItem {
                 let result = child_widget.layout(cx, constraints, &child_children);
                 let child_rect = RectF::new(0.0, 0.0, result.size.width, result.size.height);
                 cx.tree.restore_widget(child_id, child_widget, child_rect);
+
+                // DEBUG: Stamp layout epoch (ListItem bypasses layout_child, must stamp manually)
+                #[cfg(debug_assertions)]
+                if let Some(node) = cx.tree.node_mut(child_id) {
+                    node.layout_epoch = crate::core::app::current_layout_epoch();
+                }
+
                 self.bounds = result.size;
                 result.size.height
             } else {

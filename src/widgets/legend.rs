@@ -131,6 +131,12 @@ impl Widget for Legend {
                 RectF::new(self.padding.left, content_y, content_max_width, size.height);
             cx.tree
                 .restore_widget(self.content, content_widget, content_rect);
+
+            // DEBUG: Stamp layout epoch (Legend bypasses layout_child, must stamp manually)
+            #[cfg(debug_assertions)]
+            if let Some(node) = cx.tree.node_mut(self.content) {
+                node.layout_epoch = crate::core::app::current_layout_epoch();
+            }
         }
 
         // 7. Compute final size

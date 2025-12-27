@@ -63,6 +63,21 @@ fn increment_layout_epoch() {
     LAYOUT_EPOCH.with(|e| e.set(e.get().wrapping_add(1)));
 }
 
+/// DEBUG: Stamp layout epoch for an entire subtree (used when skipping layout).
+/// When a widget skips layout due to being clean with unchanged constraints,
+/// its entire subtree must also be stamped to pass paint assertions.
+#[cfg(debug_assertions)]
+pub fn stamp_subtree_epoch(tree: &mut WidgetTree, node_id: NodeId) {
+    let epoch = current_layout_epoch();
+    let children = tree.children(node_id);
+    if let Some(node) = tree.node_mut(node_id) {
+        node.layout_epoch = epoch;
+    }
+    for child_id in children {
+        stamp_subtree_epoch(tree, child_id);
+    }
+}
+
 /// RFC-HAL-131A Stage 16: Check if anchor resolution is currently active.
 ///
 /// Used by realization code (e.g., List::layout()) to assert that realization
@@ -936,14 +951,21 @@ fn layout_node(
 ) -> Size {
     // RFC-HAL-026: Check if we can skip layout (clean widget with same constraints)
     {
-        if let Some(node) = tree.node(node_id) {
+        let skip_result = tree.node(node_id).and_then(|node| {
             if !node.dirty_layout {
                 if let Some(last) = node.last_constraints {
                     if constraints == last {
-                        return node.cached_size;
+                        return Some(node.cached_size);
                     }
                 }
             }
+            None
+        });
+        if let Some(cached_size) = skip_result {
+            // DEBUG: Stamp epoch for entire subtree on skip - all descendants are valid
+            #[cfg(debug_assertions)]
+            stamp_subtree_epoch(tree, node_id);
+            return cached_size;
         }
     }
 

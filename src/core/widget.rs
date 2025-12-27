@@ -66,14 +66,21 @@ impl<'a> LayoutContext<'a> {
         constraints: Constraints,
     ) -> Size {
         // RFC-HAL-026: Check if we can skip layout (clean widget with same constraints)
-        if let Some(node) = self.tree.node(child_id) {
+        let skip_result = self.tree.node(child_id).and_then(|node| {
             if !node.dirty_layout {
                 if let Some(last) = node.last_constraints {
                     if constraints == last {
-                        return node.cached_size;
+                        return Some(node.cached_size);
                     }
                 }
             }
+            None
+        });
+        if let Some(cached_size) = skip_result {
+            // DEBUG: Stamp epoch for entire subtree on skip - all descendants are valid
+            #[cfg(debug_assertions)]
+            crate::core::app::stamp_subtree_epoch(self.tree, child_id);
+            return cached_size;
         }
 
         // Take widget out of tree
