@@ -1459,7 +1459,15 @@ impl BatchBuilder {
 fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
     match data {
         PrimitiveData::Rect { .. } => (4, 6), // Quad: 4 vertices, 2 triangles
-        PrimitiveData::BorderRect { .. } => (4, 6), // Same as rect (border rendered as separate pass in future)
+        PrimitiveData::BorderRect { border_width, .. } => {
+            // BorderRect renders as: 1 fill rect + 4 border rects (if border_width > 0)
+            // Each rect = 4 vertices, 6 indices
+            if *border_width > 0.0 {
+                (20, 30) // 5 rects: fill + top + bottom + left + right
+            } else {
+                (4, 6) // Just the fill rect
+            }
+        }
         PrimitiveData::RoundedRect { .. } => (4, 6), // Same for now (SDF shader would handle corners)
         PrimitiveData::Text { .. } => (0, 0),        // Text handled separately
         PrimitiveData::Image { .. } => (4, 6),       // Same as rect
