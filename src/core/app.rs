@@ -1,4 +1,4 @@
-use crate::core::event::RawInputEvent;
+use crate::core::event::{FusedInputEvent, RawInputEvent};
 use crate::core::event_router::EventRouter;
 use crate::core::input_fusion::InputFusion;
 use crate::core::layout::Constraints;
@@ -1483,9 +1483,14 @@ pub fn run_ui_loop<F>(
 
             // Fallback: normal widget routing
             // RFC-HAL-038 Stage 2: Pass root for Tab navigation
-            // RFC-HAL-021 Stage 3: Animation capability optional (None for now; injection TBD)
+            // RFC-HAL-021 Stage 4: Inject animation capability ONLY for PointerMove (hover)
             // INV-TL-2: Router accepts animation capability but does not own or create it
-            event_router.route_input_event(&mut widget_tree, event, Some(active_root), None);
+            let animation = if matches!(event, FusedInputEvent::PointerMove { .. }) {
+                Some(transition_layer.animation_context())
+            } else {
+                None
+            };
+            event_router.route_input_event(&mut widget_tree, event, Some(active_root), animation);
         }
 
         // 7. RFC-HAL-018 Stage 9: Process queued navigation commands
@@ -3260,13 +3265,19 @@ impl App {
                                     {
                                         continue;
                                     }
-                                    // RFC-HAL-021 Stage 3: Animation capability optional
+                                    // RFC-HAL-021 Stage 4: Inject animation capability ONLY for PointerMove
                                     // INV-TL-2: Router accepts but does not own animation
+                                    let animation =
+                                        if matches!(event, FusedInputEvent::PointerMove { .. }) {
+                                            Some(transition_layer.animation_context())
+                                        } else {
+                                            None
+                                        };
                                     event_router.route_input_event(
                                         &mut widget_tree,
                                         event,
                                         Some(active_root),
-                                        None,
+                                        animation,
                                     );
                                 }
 

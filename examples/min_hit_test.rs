@@ -3,6 +3,7 @@
 // Container positioned at y=100 in FlexColumn via fixed-height spacer
 // No GUI - pure layout/paint/hit-test verification
 
+use halcyon::core::animation::Timeline;
 use halcyon::prelude::*;
 use halcyon::replace_widget;
 
@@ -45,7 +46,9 @@ fn main() {
     println!("\n--- PHASE 2: PAINT TRAVERSAL ---\n");
 
     // Paint traversal (logs will show absolute coordinate computation)
-    let _scene = paint_tree(&tree, root, &theme, &mut text_engine_stub, 0);
+    // RFC-HAL-021 Stage 3: Create a timeline for paint (no animations in this example)
+    let timeline = Timeline::new();
+    let _scene = paint_tree(&tree, root, &theme, &mut text_engine_stub, 0, &timeline);
     println!("Paint complete\n");
 
     println!("\n--- PHASE 3: HIT-TESTING ---\n");

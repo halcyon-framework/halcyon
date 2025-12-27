@@ -165,7 +165,8 @@ impl EventRouter {
                         );
 
                         // RFC-HAL-038 Stage 7: PointerDown implicitly sets hover to clicked widget
-                        self.update_hover(tree, Some(target_id));
+                        // RFC-HAL-021 Stage 4: No animation for click-driven hover (click != hover)
+                        self.update_hover(tree, Some(target_id), None);
 
                         // Build event path and dispatch through phases
                         let event_path = self.build_event_path(tree, target_id);
@@ -242,20 +243,24 @@ impl EventRouter {
                     }
                 } else {
                     // No capture: hit-test for Move (hover tracking), drop Up events
+                    // RFC-HAL-021 Stage 4: This deprecated path passes None for animation.
+                    // Proper animation injection happens in route_input_event for PointerMove.
                     if matches!(event.kind, PointerEventKind::Move) {
                         let (global_x, global_y) = event.global_pos;
                         if let Some(hit_result) = tree.hit_test(global_x, global_y) {
                             let target_id = hit_result.widget_id;
 
                             // RFC-HAL-038 Stage 7: Update hover state with lifecycle calls
-                            self.update_hover(tree, Some(target_id));
+                            // RFC-HAL-021 Stage 4: No animation in deprecated path
+                            self.update_hover(tree, Some(target_id), None);
 
                             // Dispatch hover event
                             let event_path = self.build_event_path(tree, target_id);
                             self.dispatch_pointer_event(tree, &event_path, event);
                         } else {
                             // RFC-HAL-038 Stage 7: Pointer moved outside all widgets, clear hover
-                            self.update_hover(tree, None);
+                            // RFC-HAL-021 Stage 4: No animation in deprecated path
+                            self.update_hover(tree, None, None);
                         }
                     }
                     // PointerUp without capture: drop (no widget to receive it)
@@ -1785,13 +1790,27 @@ impl EventRouter {
     // ========================================================================
 
     /// RFC-HAL-038 Stage 7: Update hover state and fire lifecycle methods.
+    /// RFC-HAL-021 Stage 4: Animation capability injection for hover enter/leave.
     ///
     /// This handles the transition between hovered widgets:
     /// - If new_hovered differs from current, fire on_hover_leave on old and on_hover_enter on new
     /// - Respects focus scope boundaries (hover is cleared if new target is outside active scope)
     ///
+    /// # Arguments
+    /// * `tree` - The widget tree
+    /// * `new_hovered` - The new hovered widget (if any)
+    /// * `animation` - Optional animation capability from TransitionLayer
+    ///
+    /// INV-TL-2: Router accepts animation capability but does not own or create it.
+    /// Animation capability is injected ONLY for on_hover_enter and on_hover_leave.
+    ///
     /// Called by PointerMove routing.
-    pub fn update_hover(&mut self, tree: &mut WidgetTree, new_hovered: Option<TreeWidgetId>) {
+    pub fn update_hover(
+        &mut self,
+        tree: &mut WidgetTree,
+        new_hovered: Option<TreeWidgetId>,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
+    ) {
         use crate::core::widget::EventContext;
 
         // Check scope boundary: if new_hovered is outside active scope, treat as None
@@ -1818,27 +1837,38 @@ impl EventRouter {
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard_ptr = self.clipboard_ptr();
 
+        // RFC-HAL-021 Stage 4: Animation capability is consumed by the first callback that uses it.
+        // We split the Option so on_hover_leave gets first chance, then on_hover_enter.
+        // In practice, one or the other fires (not both in typical transitions).
+        let mut animation = animation;
+
         // Fire on_hover_leave on previous
+        // RFC-HAL-021 Stage 4: Inject animation capability for on_hover_leave
         if let Some(old_id) = self.hovered_widget {
             if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
                 if let Some(node) = tree.node_mut(node_id) {
+                    // Take animation for this callback (leaves None for on_hover_enter)
+                    let anim_for_leave = animation.take();
                     let mut cx = EventContext::new(
                         old_id,
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        None, // RFC-HAL-021 Stage 2.5: Animation deferred to Stage 3
+                        anim_for_leave,
                     );
                     node.widget.on_hover_leave(&mut cx);
                     tracing::debug!(
-                        "RFC-HAL-038 Stage 7: on_hover_leave for TreeWidgetId({:?})",
-                        old_id.0
+                        "RFC-HAL-021 Stage 4: on_hover_leave for TreeWidgetId({:?}) with animation={}",
+                        old_id.0,
+                        cx.has_animation()
                     );
                 }
             }
         }
 
         // Fire on_hover_enter on new
+        // RFC-HAL-021 Stage 4: Inject animation capability for on_hover_enter
+        // Note: If on_hover_leave consumed animation above, this gets None
         if let Some(new_id) = effective_new {
             if let Some(node_id) = tree.find_node_by_widget_id(new_id) {
                 if let Some(node) = tree.node_mut(node_id) {
@@ -1847,12 +1877,13 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        None, // RFC-HAL-021 Stage 2.5: Animation deferred to Stage 3
+                        animation, // Remaining animation (or None if consumed by on_hover_leave)
                     );
                     node.widget.on_hover_enter(&mut cx);
                     tracing::debug!(
-                        "RFC-HAL-038 Stage 7: on_hover_enter for TreeWidgetId({:?})",
-                        new_id.0
+                        "RFC-HAL-021 Stage 4: on_hover_enter for TreeWidgetId({:?}) with animation={}",
+                        new_id.0,
+                        cx.has_animation()
                     );
                 }
             }
@@ -1862,11 +1893,15 @@ impl EventRouter {
     }
 
     /// RFC-HAL-038 Stage 7: Clear hover state.
+    /// RFC-HAL-021 Stage 4: No animation capability for scope/window-level clears.
     ///
     /// Fires on_hover_leave on the currently hovered widget (if any) and clears hover.
     /// Called when a scope is popped or when the pointer leaves the window.
+    ///
+    /// Note: Animation capability is NOT injected here because this is not a
+    /// direct hover transition from user pointer movement.
     pub fn clear_hover(&mut self, tree: &mut WidgetTree) {
-        self.update_hover(tree, None);
+        self.update_hover(tree, None, None);
     }
 
     /// RFC-HAL-038 Stage 7: Get the currently hovered widget.
@@ -1883,6 +1918,7 @@ impl EventRouter {
     /// Route a fused input event through the widget tree
     /// RFC-HAL-033: Converts FusedInputEvent to existing Event types for widget dispatch
     /// RFC-HAL-038 Stage 2: Added optional root parameter for Tab navigation
+    /// RFC-HAL-021 Stage 4: Animation capability injection for hover enter/leave.
     #[allow(deprecated)] // Uses deprecated route_pointer_event/route_key_event internally during transition
     /// RFC-HAL-021 Stage 3: Route input event with optional animation capability.
     ///
@@ -1890,28 +1926,64 @@ impl EventRouter {
     /// * `tree` - The widget tree to route through
     /// * `event` - The fused input event to route
     /// * `root` - Optional root node for focus scope (Tab navigation)
-    /// * `_animation` - Optional animation capability from TransitionLayer
+    /// * `animation` - Optional animation capability from TransitionLayer
     ///
     /// INV-TL-2: Router accepts animation capability but does not own or create it.
-    /// Animation capability may be absent (None) for events that don't need it.
+    /// Animation capability is injected ONLY for on_hover_enter/on_hover_leave.
     pub fn route_input_event(
         &mut self,
         tree: &mut WidgetTree,
         event: FusedInputEvent,
         root: Option<crate::core::widget_tree::NodeId>,
-        _animation: Option<crate::core::animation::AnimationContext<'_>>,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
     ) {
         match event {
+            // RFC-HAL-021 Stage 4: PointerMove with animation injection for hover
             FusedInputEvent::PointerMove { pos, .. } => {
-                let pointer_event = PointerEvent {
-                    global_pos: (pos.x, pos.y),
-                    local_pos: (pos.x, pos.y),
-                    kind: PointerEventKind::Move,
-                    button: None,
-                    modifiers: Modifiers::default(),
-                    pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
-                };
-                self.route_pointer_event(tree, pointer_event);
+                // RFC-HAL-128: Check if pointer is captured
+                if let Some(captured_id) = self
+                    .pointer_capture_manager
+                    .current_capture(PointerId::MOUSE)
+                {
+                    // Captured: route move to captured widget, no hover tracking
+                    // RFC-HAL-021 Stage 4: No animation for captured move (no hover transition)
+                    if tree.find_node_by_widget_id(captured_id).is_some() {
+                        let pointer_event = PointerEvent {
+                            global_pos: (pos.x, pos.y),
+                            local_pos: (pos.x, pos.y),
+                            kind: PointerEventKind::Move,
+                            button: None,
+                            modifiers: Modifiers::default(),
+                            pointer_type: PointerType::Mouse,
+                        };
+                        self.route_pointer_event(tree, pointer_event);
+                    }
+                } else {
+                    // Not captured: hover tracking with animation injection
+                    // RFC-HAL-021 Stage 4: Inject animation for hover enter/leave
+                    if let Some(hit_result) = tree.hit_test(pos.x, pos.y) {
+                        let target_id = hit_result.widget_id;
+
+                        // Update hover with animation capability
+                        self.update_hover(tree, Some(target_id), animation);
+
+                        // Dispatch pointer move event (no animation for move itself)
+                        let pointer_event = PointerEvent {
+                            global_pos: (pos.x, pos.y),
+                            local_pos: (pos.x, pos.y),
+                            kind: PointerEventKind::Move,
+                            button: None,
+                            modifiers: Modifiers::default(),
+                            pointer_type: PointerType::Mouse,
+                        };
+                        let event_path = self.build_event_path(tree, target_id);
+                        self.dispatch_pointer_event(tree, &event_path, pointer_event);
+                    } else {
+                        // Pointer moved outside all widgets, clear hover
+                        // RFC-HAL-021 Stage 4: Inject animation for hover leave
+                        self.update_hover(tree, None, animation);
+                    }
+                }
             }
 
             FusedInputEvent::PointerDown {

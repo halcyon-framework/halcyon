@@ -507,6 +507,14 @@ impl<'a> EventContext<'a> {
         self.animation.as_mut().map(|ctx| ctx.start(animation))
     }
 
+    /// RFC-HAL-021 Stage 4: Check if animation capability is available.
+    ///
+    /// Returns true if this EventContext has animation capability injected.
+    /// Hover enter/leave events receive capability; other events do not.
+    pub fn has_animation(&self) -> bool {
+        self.animation.is_some()
+    }
+
     /// RFC-HAL-026: Mark this widget as needing layout from event handler
     /// Propagates dirty flag up to ancestors
     pub fn invalidate_layout(&mut self) {
