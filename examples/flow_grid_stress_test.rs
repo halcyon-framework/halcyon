@@ -41,7 +41,7 @@ struct FlowGridStressScreen {
 impl FlowGridStressScreen {
     fn new() -> Self {
         Self {
-            needs_rebuild: true,
+            needs_rebuild: false,
             placeholder: Label::new(""),
         }
     }
