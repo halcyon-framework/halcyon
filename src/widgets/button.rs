@@ -189,12 +189,14 @@ impl Widget for Button {
 
         // RFC-HAL-021: Draw animated hover overlay using hover_t as alpha
         // Only draw hover overlay when NOT in Pressed state (pressed takes visual priority)
-        // This prevents double-overlay (white + black) that washes out button appearance
+        // This prevents double-overlay that washes out button appearance
         let hover_alpha = self.hover_t.get();
         if hover_alpha > 0.001 && self.state != ButtonState::Pressed {
-            // White overlay for hover highlight effect (8% max opacity - subtle)
-            // MUST use premultiplied alpha - pipeline uses premul blending
-            let overlay_color = Color::premul(1.0, 1.0, 1.0, hover_alpha * 0.08);
+            // Stronger, clearly visible hover darkening
+            // Quadratic ramp gives faster visual response without harsh snap
+            let a = hover_alpha * hover_alpha * 0.27;
+            let overlay_color = Color::premul(0.0, 0.0, 0.0, a);
+
             cx.scene
                 .push_rounded_rect(rect, overlay_color, cx.theme.geometry.button.radius, 3);
         }
