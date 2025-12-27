@@ -156,27 +156,23 @@ impl Widget for Button {
         }
 
         // RFC-HAL-011 Section 3.6: Draw background based on state
+        // Hover uses overlay modulation only (not background replacement) for grid stability
         let bg_color = match self.state {
-            ButtonState::Normal => cx.theme.colors.button_background,
-            ButtonState::Hovered => cx.theme.colors.button_hover,
             ButtonState::Pressed => cx.theme.colors.button_active,
+            _ => cx.theme.colors.button_background,
         };
 
-        // RFC-HAL-038: Draw focus ring if focused
+        // RFC-HAL-038: Draw focus ring if focused (outline only, not filled)
+        // Focus ring is drawn AFTER background at higher z-index as a border stroke
         if self.focused {
-            // Draw outer focus ring (slightly larger, contrasting color)
-            let focus_ring_rect = RectF::new(
-                rect.x - 2.0,
-                rect.y - 2.0,
-                rect.width + 4.0,
-                rect.height + 4.0,
-            );
             let focus_color = Color::rgba(0.3, 0.5, 0.9, 1.0); // Blue focus ring
-            cx.scene.push_rounded_rect(
-                focus_ring_rect,
+            // Use border_rect with transparent fill to get stroke-only effect
+            cx.scene.push_border_rect(
+                rect,
+                Color::rgba(0.0, 0.0, 0.0, 0.0), // transparent fill
                 focus_color,
-                cx.theme.geometry.button.radius + 2.0,
-                1,
+                2.0, // 2px border width
+                5,   // z-index above overlays
             );
         }
 
@@ -186,11 +182,12 @@ impl Widget for Button {
             .push_rounded_rect(rect, bg_color, cx.theme.geometry.button.radius, 2);
 
         // RFC-HAL-021: Draw animated hover overlay using hover_t as alpha
-        // This provides smooth visual feedback during hover transitions
+        // Only draw hover overlay when NOT in Pressed state (pressed takes visual priority)
+        // This prevents double-overlay (white + black) that washes out button appearance
         let hover_alpha = self.hover_t.get();
-        if hover_alpha > 0.001 {
-            // White overlay for hover highlight effect (25% max opacity)
-            let overlay_color = Color::rgba(1.0, 1.0, 1.0, hover_alpha * 0.25);
+        if hover_alpha > 0.001 && self.state != ButtonState::Pressed {
+            // White overlay for hover highlight effect (8% max opacity - subtle)
+            let overlay_color = Color::rgba(1.0, 1.0, 1.0, hover_alpha * 0.08);
             cx.scene
                 .push_rounded_rect(rect, overlay_color, cx.theme.geometry.button.radius, 3);
         }
