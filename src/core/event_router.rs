@@ -46,8 +46,6 @@ pub struct EventRouter {
     last_projected_hit: Option<crate::core::input_projection::ProjectedHitResult>,
     /// Current modifier state (updated from KeyDown/KeyUp events)
     current_modifiers: Modifiers,
-    /// RFC-HAL-021: Animation timeline pointer (set before routing, used during dispatch)
-    timeline_ptr: *mut crate::core::animation::Timeline,
 }
 
 impl EventRouter {
@@ -63,18 +61,12 @@ impl EventRouter {
             clipboard: crate::platform::clipboard::Clipboard::new(),
             last_projected_hit: None,
             current_modifiers: Modifiers::default(),
-            timeline_ptr: std::ptr::null_mut(),
         }
     }
 
     /// RFC-HAL-101 Stage-4: Set the current frame time before routing events.
     pub fn set_frame_time_ms(&mut self, frame_time_ms: u64) {
         self.frame_time_ms = frame_time_ms;
-    }
-
-    /// RFC-HAL-021: Set the timeline pointer before routing events.
-    pub fn set_timeline(&mut self, timeline: *mut crate::core::animation::Timeline) {
-        self.timeline_ptr = timeline;
     }
 
     /// RFC-HAL-056: Get clipboard pointer for EventContext
@@ -517,7 +509,7 @@ impl EventRouter {
                     tree_ptr,
                     self.frame_time_ms,
                     clipboard_ptr,
-                    self.timeline_ptr,
+                    None, // RFC-HAL-021 Stage 2.5: Animation capability optional
                 );
                 let handled = node.widget.handle_event(&mut cx, event, phase);
 
@@ -706,7 +698,7 @@ impl EventRouter {
                                 tree_ptr,
                                 self.frame_time_ms,
                                 clipboard_ptr,
-                                self.timeline_ptr,
+                                None, // RFC-HAL-021 Stage 2.5: Animation not needed for gesture cancel
                             );
                             node.widget.on_gesture_cancel(&mut cx, *loser_kind);
                             tracing::debug!(
@@ -726,7 +718,7 @@ impl EventRouter {
                             tree_ptr,
                             self.frame_time_ms,
                             clipboard_ptr,
-                            self.timeline_ptr,
+                            None, // RFC-HAL-021 Stage 2.5: Animation not needed for gesture commit
                         );
                         node.widget.on_gesture_commit(&mut cx, winner_kind);
                         tracing::debug!(
@@ -841,7 +833,7 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        self.timeline_ptr,
+                        None, // RFC-HAL-021 Stage 2.5: Animation not needed for gesture cancel
                     );
                     node.widget.on_gesture_cancel(&mut cx, *kind);
                     tracing::debug!(
@@ -1093,7 +1085,7 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        self.timeline_ptr,
+                        None, // RFC-HAL-021 Stage 2.5: Animation optional
                     );
 
                     match action {
@@ -1136,7 +1128,7 @@ impl EventRouter {
                     tree_ptr,
                     self.frame_time_ms,
                     clipboard_ptr,
-                    self.timeline_ptr,
+                    None, // RFC-HAL-021 Stage 2.5: Animation optional
                 );
 
                 // INV-NO-IMPLICIT-REALIZE-1: handle_projected_action must not trigger realization
@@ -1229,7 +1221,7 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        self.timeline_ptr,
+                        None, // RFC-HAL-021 Stage 2.5: Animation not needed for blur
                     );
                     node.widget.on_blur(&mut cx);
                     tracing::debug!(
@@ -1249,7 +1241,7 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        self.timeline_ptr,
+                        None, // RFC-HAL-021 Stage 2.5: Animation not needed for focus
                     );
                     node.widget.on_focus(&mut cx);
                     tracing::debug!(
@@ -1285,7 +1277,7 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        self.timeline_ptr,
+                        None, // RFC-HAL-021 Stage 2.5: Animation not needed for blur
                     );
                     node.widget.on_blur(&mut cx);
                     tracing::debug!(
@@ -1775,7 +1767,7 @@ impl EventRouter {
                 tree_ptr,
                 self.frame_time_ms,
                 clipboard_ptr,
-                self.timeline_ptr,
+                None, // RFC-HAL-021 Stage 2.5: Animation optional
             );
             node.widget.on_keyboard_activate(&mut cx);
             tracing::debug!(
@@ -1835,7 +1827,7 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        self.timeline_ptr,
+                        None, // RFC-HAL-021 Stage 2.5: Animation deferred to Stage 3
                     );
                     node.widget.on_hover_leave(&mut cx);
                     tracing::debug!(
@@ -1855,7 +1847,7 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        self.timeline_ptr,
+                        None, // RFC-HAL-021 Stage 2.5: Animation deferred to Stage 3
                     );
                     node.widget.on_hover_enter(&mut cx);
                     tracing::debug!(
@@ -1892,11 +1884,15 @@ impl EventRouter {
     /// RFC-HAL-033: Converts FusedInputEvent to existing Event types for widget dispatch
     /// RFC-HAL-038 Stage 2: Added optional root parameter for Tab navigation
     #[allow(deprecated)] // Uses deprecated route_pointer_event/route_key_event internally during transition
+    /// RFC-HAL-021 Stage 2.5: Route input event with optional animation capability.
+    /// Timeline is passed as parameter to avoid global state.
+    /// Currently unused - animation capability deferred to Stage 3.
     pub fn route_input_event(
         &mut self,
         tree: &mut WidgetTree,
         event: FusedInputEvent,
         root: Option<crate::core::widget_tree::NodeId>,
+        _timeline: Option<&mut crate::core::animation::Timeline>,
     ) {
         match event {
             FusedInputEvent::PointerMove { pos, .. } => {

@@ -243,7 +243,7 @@ fn test_primary_press_captures_and_focuses() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
 
     // Widget A should have focus
     assert_eq!(
@@ -293,7 +293,7 @@ fn test_capture_prevents_focus_steal() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
 
     assert_eq!(router.focus_manager.focused(), Some(id_a));
     assert!(router.pointer_capture.is_captured());
@@ -306,7 +306,7 @@ fn test_capture_prevents_focus_steal() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_b, Some(root));
+    router.route_input_event(&mut tree, click_b, Some(root), None);
 
     // Focus should STILL be on A (capture prevents focus-steal)
     assert_eq!(
@@ -347,7 +347,7 @@ fn test_right_click_during_capture_does_nothing() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
 
     assert_eq!(router.focus_manager.focused(), Some(id_a));
     events.borrow_mut().clear();
@@ -360,7 +360,7 @@ fn test_right_click_during_capture_does_nothing() {
         button: PointerButton::Secondary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, right_click_b, Some(root));
+    router.route_input_event(&mut tree, right_click_b, Some(root), None);
 
     // Focus still on A
     assert_eq!(
@@ -397,7 +397,7 @@ fn test_drag_outside_does_not_blur() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
 
     assert_eq!(router.focus_manager.focused(), Some(id_a));
     events.borrow_mut().clear();
@@ -410,7 +410,7 @@ fn test_drag_outside_does_not_blur() {
         delta: (250.0, 70.0),
         button: PointerButton::Primary,
     };
-    router.route_input_event(&mut tree, drag_outside, Some(root));
+    router.route_input_event(&mut tree, drag_outside, Some(root), None);
 
     // Focus should still be on A
     assert_eq!(
@@ -445,7 +445,7 @@ fn test_release_ends_capture_but_keeps_focus() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
 
     assert_eq!(router.focus_manager.focused(), Some(id_a));
     assert!(router.pointer_capture.is_captured());
@@ -458,7 +458,7 @@ fn test_release_ends_capture_but_keeps_focus() {
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
     };
-    router.route_input_event(&mut tree, release, Some(root));
+    router.route_input_event(&mut tree, release, Some(root), None);
 
     // Capture should be released
     assert!(

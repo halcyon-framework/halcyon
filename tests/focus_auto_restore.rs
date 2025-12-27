@@ -257,7 +257,7 @@ fn test_restore_after_window_reactivate() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
 
     assert_eq!(router.focus_manager.focused(), Some(id_a));
     assert!(events.borrow().contains(&"A: focus".to_string()));
@@ -268,7 +268,7 @@ fn test_restore_after_window_reactivate() {
         time: Instant::now(),
         focused: false,
     };
-    router.route_input_event(&mut tree, focus_lost, Some(root));
+    router.route_input_event(&mut tree, focus_lost, Some(root), None);
 
     // Focus cleared, blur fired
     assert_eq!(router.focus_manager.focused(), None);
@@ -284,7 +284,7 @@ fn test_restore_after_window_reactivate() {
         time: Instant::now(),
         focused: true,
     };
-    router.route_input_event(&mut tree, focus_gained, Some(root));
+    router.route_input_event(&mut tree, focus_gained, Some(root), None);
 
     // Focus restored to A
     assert_eq!(
@@ -316,7 +316,7 @@ fn test_restore_fails_if_widget_deleted() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Window deactivates
@@ -324,7 +324,7 @@ fn test_restore_fails_if_widget_deleted() {
         time: Instant::now(),
         focused: false,
     };
-    router.route_input_event(&mut tree, focus_lost, Some(root));
+    router.route_input_event(&mut tree, focus_lost, Some(root), None);
     assert_eq!(router.focus_manager.focused(), None);
 
     // Delete widget A from tree
@@ -335,7 +335,7 @@ fn test_restore_fails_if_widget_deleted() {
         time: Instant::now(),
         focused: true,
     };
-    router.route_input_event(&mut tree, focus_gained, Some(root));
+    router.route_input_event(&mut tree, focus_gained, Some(root), None);
 
     // Focus should NOT be restored (widget deleted)
     assert_eq!(
@@ -387,7 +387,7 @@ fn test_restore_fails_if_widget_not_focusable_anymore() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Window deactivates
@@ -395,7 +395,7 @@ fn test_restore_fails_if_widget_not_focusable_anymore() {
         time: Instant::now(),
         focused: false,
     };
-    router.route_input_event(&mut tree, focus_lost, Some(root));
+    router.route_input_event(&mut tree, focus_lost, Some(root), None);
     assert_eq!(router.focus_manager.focused(), None);
 
     // Make widget A no longer focusable
@@ -406,7 +406,7 @@ fn test_restore_fails_if_widget_not_focusable_anymore() {
         time: Instant::now(),
         focused: true,
     };
-    router.route_input_event(&mut tree, focus_gained, Some(root));
+    router.route_input_event(&mut tree, focus_gained, Some(root), None);
 
     // Focus should NOT be restored (widget no longer focusable)
     assert_eq!(
@@ -457,7 +457,7 @@ fn test_restore_blocked_by_focus_scope() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Window deactivates
@@ -465,7 +465,7 @@ fn test_restore_blocked_by_focus_scope() {
         time: Instant::now(),
         focused: false,
     };
-    router.route_input_event(&mut tree, focus_lost, Some(root));
+    router.route_input_event(&mut tree, focus_lost, Some(root), None);
     assert_eq!(router.focus_manager.focused(), None);
 
     // Simulate modal opening: push focus scope
@@ -477,7 +477,7 @@ fn test_restore_blocked_by_focus_scope() {
         time: Instant::now(),
         focused: true,
     };
-    router.route_input_event(&mut tree, focus_gained, Some(root));
+    router.route_input_event(&mut tree, focus_gained, Some(root), None);
 
     // Focus should NOT be restored (scope is active)
     assert_eq!(
@@ -540,7 +540,7 @@ fn test_restore_skipped_if_user_reassigned_focus_early() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Window deactivates
@@ -548,7 +548,7 @@ fn test_restore_skipped_if_user_reassigned_focus_early() {
         time: Instant::now(),
         focused: false,
     };
-    router.route_input_event(&mut tree, focus_lost, Some(root));
+    router.route_input_event(&mut tree, focus_lost, Some(root), None);
     assert_eq!(router.focus_manager.focused(), None);
 
     // User focuses widget B before window reactivation
@@ -563,7 +563,7 @@ fn test_restore_skipped_if_user_reassigned_focus_early() {
         time: Instant::now(),
         focused: true,
     };
-    router.route_input_event(&mut tree, focus_gained, Some(root));
+    router.route_input_event(&mut tree, focus_gained, Some(root), None);
 
     // Focus should STILL be on B (not overwritten by restore)
     assert_eq!(
@@ -603,7 +603,7 @@ fn test_restore_once_only() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Window deactivates
@@ -611,7 +611,7 @@ fn test_restore_once_only() {
         time: Instant::now(),
         focused: false,
     };
-    router.route_input_event(&mut tree, focus_lost, Some(root));
+    router.route_input_event(&mut tree, focus_lost, Some(root), None);
     assert_eq!(router.focus_manager.focused(), None);
 
     // Window reactivates (first time) - focus restored
@@ -619,7 +619,7 @@ fn test_restore_once_only() {
         time: Instant::now(),
         focused: true,
     };
-    router.route_input_event(&mut tree, focus_gained, Some(root));
+    router.route_input_event(&mut tree, focus_gained, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Clear focus manually (simulating user pressing ESC)
@@ -632,7 +632,7 @@ fn test_restore_once_only() {
         time: Instant::now(),
         focused: true,
     };
-    router.route_input_event(&mut tree, focus_gained2, Some(root));
+    router.route_input_event(&mut tree, focus_gained2, Some(root), None);
 
     // Focus should NOT be restored (memory was consumed on first restore)
     assert_eq!(

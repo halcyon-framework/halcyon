@@ -247,7 +247,7 @@ fn test_click_focus_switch() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
 
     // A should now be focused
     assert_eq!(router.focus_manager.focused(), Some(id_a));
@@ -275,7 +275,7 @@ fn test_click_focus_switch() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_b, Some(root));
+    router.route_input_event(&mut tree, click_b, Some(root), None);
 
     // B should now be focused
     assert_eq!(router.focus_manager.focused(), Some(id_b));
@@ -316,7 +316,7 @@ fn test_keyboard_routing_to_focused() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Clear events from focus change
@@ -329,7 +329,7 @@ fn test_keyboard_routing_to_focused() {
         modifiers: Modifiers::default(),
         repeat: false,
     };
-    router.route_input_event(&mut tree, key_event, Some(root));
+    router.route_input_event(&mut tree, key_event, Some(root), None);
 
     // Only widget A should receive the key event
     {
@@ -363,7 +363,7 @@ fn test_keyboard_not_routed_without_focus() {
         modifiers: Modifiers::default(),
         repeat: false,
     };
-    router.route_input_event(&mut tree, key_event, Some(root));
+    router.route_input_event(&mut tree, key_event, Some(root), None);
 
     // Neither widget should receive the key event
     {
@@ -394,7 +394,7 @@ fn test_focus_clear() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Clear events from focus
@@ -467,7 +467,7 @@ fn test_click_nonfocusable_keeps_focus() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     events.borrow_mut().clear();
@@ -482,7 +482,7 @@ fn test_click_nonfocusable_keeps_focus() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_c, Some(root));
+    router.route_input_event(&mut tree, click_c, Some(root), None);
 
     // A should still be focused (clicking non-focusable doesn't clear focus)
     assert_eq!(router.focus_manager.focused(), Some(id_a));
@@ -515,14 +515,14 @@ fn test_click_already_focused_no_retrigger() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a.clone(), Some(root));
+    router.route_input_event(&mut tree, click_a.clone(), Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Clear events
     events.borrow_mut().clear();
 
     // Click A again
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
 
     // Still focused on A
     assert_eq!(router.focus_manager.focused(), Some(id_a));

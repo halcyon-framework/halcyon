@@ -456,6 +456,37 @@ impl Timeline {
 }
 
 // ============================================================================
+// AnimationContext (Stage 2.5: Capability Wrapper)
+// ============================================================================
+
+/// Narrow capability wrapper for animation start operations.
+///
+/// This struct encapsulates mutable access to the Timeline for starting
+/// animations. It is explicitly provisional and not part of the core routing
+/// architecture.
+///
+/// RFC-HAL-021: Animation is a utility, not a first-class routing primitive.
+/// This wrapper keeps animation-start capability isolated and optional.
+pub struct AnimationContext<'a> {
+    timeline: &'a mut Timeline,
+}
+
+impl<'a> AnimationContext<'a> {
+    /// Create a new AnimationContext wrapping a mutable Timeline reference.
+    pub fn new(timeline: &'a mut Timeline) -> Self {
+        Self { timeline }
+    }
+
+    /// Start an animation and return a handle.
+    ///
+    /// The handle can be used with `Timeline::get()` or `PaintContext::get_animation()`
+    /// to retrieve the current interpolated value.
+    pub fn start<T: Interpolatable>(&mut self, animation: Animation<T>) -> TransitionHandle {
+        self.timeline.start(animation)
+    }
+}
+
+// ============================================================================
 // Tests
 // ============================================================================
 

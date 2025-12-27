@@ -814,7 +814,7 @@ fn test_projected_focus_to_layout_to_scroll_pipeline() {
                 tree_ptr,
                 0, // frame_time_ms
                 std::ptr::null_mut(),
-                std::ptr::null_mut(), // timeline
+                None, // RFC-HAL-021 Stage 2.5: Animation capability optional
             );
 
             let result = list.handle_projected_action(

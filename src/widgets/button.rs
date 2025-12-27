@@ -366,14 +366,15 @@ impl Widget for Button {
             tracing::debug!("Button {:?}: hover enter", self.id.0);
             self.state = ButtonState::Hovered;
 
-            // RFC-HAL-021: Start hover fade-in animation
+            // RFC-HAL-021 Stage 2.5: Start hover fade-in animation
+            // start_animation returns Option - may be None if animation unavailable
             let anim = Animation {
                 from: self.hover_t.get(),
                 to: 1.0,
                 duration: 0.12,
                 easing: Easing::EaseOut,
             };
-            self.hover_anim.set(Some(cx.start_animation(anim)));
+            self.hover_anim.set(cx.start_animation(anim));
         }
     }
 
@@ -384,14 +385,15 @@ impl Widget for Button {
             tracing::debug!("Button {:?}: hover leave", self.id.0);
             self.state = ButtonState::Normal;
 
-            // RFC-HAL-021: Start hover fade-out animation
+            // RFC-HAL-021 Stage 2.5: Start hover fade-out animation
+            // start_animation returns Option - may be None if animation unavailable
             let anim = Animation {
                 from: self.hover_t.get(),
                 to: 0.0,
                 duration: 0.12,
                 easing: Easing::EaseIn,
             };
-            self.hover_anim.set(Some(cx.start_animation(anim)));
+            self.hover_anim.set(cx.start_animation(anim));
         }
     }
 }

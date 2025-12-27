@@ -347,8 +347,10 @@ pub struct EventContext<'a> {
     /// INV-GA5: Commit only happens when explicitly requested.
     pending_gesture_commit: bool,
 
-    /// RFC-HAL-021: Animation timeline for starting animations
-    timeline: *mut crate::core::animation::Timeline,
+    /// RFC-HAL-021 Stage 2.5: Optional animation capability.
+    /// Animation is a utility, not a first-class routing primitive.
+    /// This capability may be absent in layout-only paths or tests.
+    animation: Option<crate::core::animation::AnimationContext<'a>>,
 }
 
 impl<'a> EventContext<'a> {
@@ -357,7 +359,7 @@ impl<'a> EventContext<'a> {
         tree: *mut WidgetTree,
         frame_time_ms: u64,
         clipboard: *mut crate::platform::clipboard::Clipboard,
-        timeline: *mut crate::core::animation::Timeline,
+        animation: Option<crate::core::animation::AnimationContext<'a>>,
     ) -> Self {
         Self {
             widget_id,
@@ -377,8 +379,8 @@ impl<'a> EventContext<'a> {
             fused_modifiers: None,
             // RFC-HAL-128 Stage 3: No commit request initially
             pending_gesture_commit: false,
-            // RFC-HAL-021: Animation timeline
-            timeline,
+            // RFC-HAL-021 Stage 2.5: Optional animation capability
+            animation,
         }
     }
 
@@ -389,7 +391,7 @@ impl<'a> EventContext<'a> {
         tree: *mut WidgetTree,
         frame_time_ms: u64,
         clipboard: *mut crate::platform::clipboard::Clipboard,
-        timeline: *mut crate::core::animation::Timeline,
+        animation: Option<crate::core::animation::AnimationContext<'a>>,
         global_pos: Option<crate::core::math::Point>,
         local_pos: Option<crate::core::math::Point>,
         delta: Option<(f32, f32)>,
@@ -414,8 +416,8 @@ impl<'a> EventContext<'a> {
             fused_modifiers: modifiers,
             // RFC-HAL-128 Stage 3: No commit request initially
             pending_gesture_commit: false,
-            // RFC-HAL-021: Animation timeline
-            timeline,
+            // RFC-HAL-021 Stage 2.5: Optional animation capability
+            animation,
         }
     }
 
@@ -491,16 +493,18 @@ impl<'a> EventContext<'a> {
         self.frame_time_ms
     }
 
-    /// RFC-HAL-021: Start an animation on the timeline.
+    /// RFC-HAL-021 Stage 2.5: Start an animation on the timeline.
     ///
     /// Returns a TransitionHandle that can be used to query the animated value.
     /// The widget should store this handle and the current value in its state.
+    ///
+    /// Returns `None` if animation capability is not available (e.g., in tests
+    /// or layout-only paths). Widgets should handle this gracefully.
     pub fn start_animation<T: crate::core::animation::Interpolatable>(
         &mut self,
         animation: crate::core::animation::Animation<T>,
-    ) -> crate::core::animation::TransitionHandle {
-        // Safety: timeline pointer is valid for duration of event dispatch
-        unsafe { (*self.timeline).start(animation) }
+    ) -> Option<crate::core::animation::TransitionHandle> {
+        self.animation.as_mut().map(|ctx| ctx.start(animation))
     }
 
     /// RFC-HAL-026: Mark this widget as needing layout from event handler

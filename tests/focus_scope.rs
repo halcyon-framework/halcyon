@@ -340,11 +340,11 @@ fn test_scope_traps_tab_forward() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_scope_a, Some(setup.root));
+    router.route_input_event(&mut tree, click_scope_a, Some(setup.root), None);
     assert_eq!(router.focus_manager.focused(), Some(setup.id_scope_a));
 
     // Tab: scope_a → scope_b (within scope)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root), None);
     assert_eq!(
         router.focus_manager.focused(),
         Some(setup.id_scope_b),
@@ -352,7 +352,7 @@ fn test_scope_traps_tab_forward() {
     );
 
     // Tab: scope_b → scope_a (wrap within scope, not to global)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root), None);
     assert_eq!(
         router.focus_manager.focused(),
         Some(setup.id_scope_a),
@@ -381,11 +381,11 @@ fn test_scope_traps_tab_backward() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_scope_a, Some(setup.root));
+    router.route_input_event(&mut tree, click_scope_a, Some(setup.root), None);
     assert_eq!(router.focus_manager.focused(), Some(setup.id_scope_a));
 
     // Shift+Tab: scope_a → scope_b (wrap backward within scope)
-    router.route_input_event(&mut tree, tab_key_event(true), Some(setup.root));
+    router.route_input_event(&mut tree, tab_key_event(true), Some(setup.root), None);
     assert_eq!(
         router.focus_manager.focused(),
         Some(setup.id_scope_b),
@@ -393,7 +393,7 @@ fn test_scope_traps_tab_backward() {
     );
 
     // Shift+Tab: scope_b → scope_a (backward within scope)
-    router.route_input_event(&mut tree, tab_key_event(true), Some(setup.root));
+    router.route_input_event(&mut tree, tab_key_event(true), Some(setup.root), None);
     assert_eq!(
         router.focus_manager.focused(),
         Some(setup.id_scope_a),
@@ -419,18 +419,18 @@ fn test_scope_release_restores_global_tab_order() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_global_a, Some(setup.root));
+    router.route_input_event(&mut tree, click_global_a, Some(setup.root), None);
     assert_eq!(router.focus_manager.focused(), Some(setup.id_global_a));
 
     // Tab should go to global_b, then scope_a, then scope_b, then wrap to global_a
-    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root), None);
     assert_eq!(router.focus_manager.focused(), Some(setup.id_global_b));
 
     // Now push scope, do some Tab navigation, then pop
     router.push_focus_scope(setup.scope_node);
 
     // Tab within scope (focus should move to first focusable in scope)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root), None);
     assert_eq!(router.focus_manager.focused(), Some(setup.id_scope_a));
 
     // Pop scope (focus was inside scope, so it should be cleared)
@@ -442,7 +442,7 @@ fn test_scope_release_restores_global_tab_order() {
     );
 
     // Tab should now work globally again (first focusable)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root), None);
     assert_eq!(
         router.focus_manager.focused(),
         Some(setup.id_global_a),
@@ -519,14 +519,14 @@ fn test_nested_scopes_select_innermost() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_inner_a, Some(root));
+    router.route_input_event(&mut tree, click_inner_a, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_inner_a));
 
     // Tab should only cycle within inner scope (inner_a → inner_b → inner_a)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_inner_b));
 
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
     assert_eq!(
         router.focus_manager.focused(),
         Some(id_inner_a),
@@ -540,7 +540,7 @@ fn test_nested_scopes_select_innermost() {
     assert_eq!(router.focus_manager.focused(), None);
 
     // Tab should now focus outer_a (first in outer scope)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
     assert_eq!(
         router.focus_manager.focused(),
         Some(id_outer_a),
@@ -568,7 +568,7 @@ fn test_focus_clears_when_scope_popped() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_scope_a, Some(setup.root));
+    router.route_input_event(&mut tree, click_scope_a, Some(setup.root), None);
     assert_eq!(router.focus_manager.focused(), Some(setup.id_scope_a));
 
     // Pop scope - focus was inside, should be cleared
@@ -598,7 +598,7 @@ fn test_click_moves_focus_into_scope() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_global, Some(setup.root));
+    router.route_input_event(&mut tree, click_global, Some(setup.root), None);
     assert_eq!(router.focus_manager.focused(), Some(setup.id_global_a));
 
     // Push scope (simulating modal open)
@@ -612,7 +612,7 @@ fn test_click_moves_focus_into_scope() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_scope_b, Some(setup.root));
+    router.route_input_event(&mut tree, click_scope_b, Some(setup.root), None);
 
     // Focus should have moved to scope_b
     assert_eq!(
@@ -624,7 +624,7 @@ fn test_click_moves_focus_into_scope() {
     setup.events.borrow_mut().clear();
 
     // Tab should cycle within scope
-    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root), None);
     assert_eq!(router.focus_manager.focused(), Some(setup.id_scope_a));
 }
 
@@ -648,7 +648,7 @@ fn test_click_outside_scope_does_not_break_scope_navigation() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_scope_a, Some(setup.root));
+    router.route_input_event(&mut tree, click_scope_a, Some(setup.root), None);
     assert_eq!(router.focus_manager.focused(), Some(setup.id_scope_a));
 
     // Click on global_a (outside scope)
@@ -661,14 +661,14 @@ fn test_click_outside_scope_does_not_break_scope_navigation() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_global, Some(setup.root));
+    router.route_input_event(&mut tree, click_global, Some(setup.root), None);
 
     // Focus moved to global_a
     assert_eq!(router.focus_manager.focused(), Some(setup.id_global_a));
 
     // Tab should still cycle within scope (because scope is still active)
     // This tests that clicking outside doesn't break the scope stack
-    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root), None);
 
     // Tab should find the first focusable in scope chain (scope_a)
     // because the scope is still pushed on the stack
@@ -813,14 +813,14 @@ fn test_modal_scope_respects_is_focus_scope() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click, Some(root));
+    router.route_input_event(&mut tree, click, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_scope_child_a));
 
     // Tab should cycle within scope_modal only
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_scope_child_b));
 
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
     assert_eq!(
         router.focus_manager.focused(),
         Some(id_scope_child_a),
@@ -907,15 +907,15 @@ fn test_action_palette_modal_is_focus_scope() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click, Some(root));
+    router.route_input_event(&mut tree, click, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_palette_a));
 
     // Tab should stay inside palette
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_palette_b));
 
     // Shift+Tab should wrap within palette
-    router.route_input_event(&mut tree, tab_key_event(true), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(true), Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_palette_a));
 
     // Simulate palette closing - empty modal list
@@ -927,7 +927,7 @@ fn test_action_palette_modal_is_focus_scope() {
     );
 
     // Tab should now work globally
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
     assert_eq!(
         router.focus_manager.focused(),
         Some(id_base),
@@ -1022,7 +1022,7 @@ fn send_click(router: &mut EventRouter, tree: &mut WidgetTree, pos: Point, root:
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(tree, down, root);
+    router.route_input_event(tree, down, root, None);
 
     let up = FusedInputEvent::PointerUp {
         time: Instant::now(),
@@ -1030,7 +1030,7 @@ fn send_click(router: &mut EventRouter, tree: &mut WidgetTree, pos: Point, root:
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
     };
-    router.route_input_event(tree, up, root);
+    router.route_input_event(tree, up, root, None);
 }
 
 /// Setup for directional navigation tests:
@@ -1099,7 +1099,7 @@ fn test_arrow_keys_move_focus() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_e, Some(setup.root));
+    router.route_input_event(&mut tree, click_e, Some(setup.root), None);
     assert_eq!(
         router.focus_manager.focused(),
         Some(setup.ids[4]),
@@ -1107,7 +1107,12 @@ fn test_arrow_keys_move_focus() {
     );
 
     // Arrow Up: E → B
-    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Up), Some(setup.root));
+    router.route_input_event(
+        &mut tree,
+        arrow_key_event(KeyCode::Up),
+        Some(setup.root),
+        None,
+    );
     assert_eq!(
         router.focus_manager.focused(),
         Some(setup.ids[1]),
@@ -1115,7 +1120,12 @@ fn test_arrow_keys_move_focus() {
     );
 
     // Arrow Down: B → E
-    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Down), Some(setup.root));
+    router.route_input_event(
+        &mut tree,
+        arrow_key_event(KeyCode::Down),
+        Some(setup.root),
+        None,
+    );
     assert_eq!(
         router.focus_manager.focused(),
         Some(setup.ids[4]),
@@ -1123,7 +1133,12 @@ fn test_arrow_keys_move_focus() {
     );
 
     // Arrow Left: E → D
-    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Left), Some(setup.root));
+    router.route_input_event(
+        &mut tree,
+        arrow_key_event(KeyCode::Left),
+        Some(setup.root),
+        None,
+    );
     assert_eq!(
         router.focus_manager.focused(),
         Some(setup.ids[3]),
@@ -1131,7 +1146,12 @@ fn test_arrow_keys_move_focus() {
     );
 
     // Arrow Right: D → E
-    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Right), Some(setup.root));
+    router.route_input_event(
+        &mut tree,
+        arrow_key_event(KeyCode::Right),
+        Some(setup.root),
+        None,
+    );
     assert_eq!(
         router.focus_manager.focused(),
         Some(setup.ids[4]),
@@ -1154,7 +1174,7 @@ fn test_arrow_no_movement_at_edge() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(setup.root));
+    router.route_input_event(&mut tree, click_a, Some(setup.root), None);
     assert_eq!(
         router.focus_manager.focused(),
         Some(setup.ids[0]),
@@ -1162,7 +1182,12 @@ fn test_arrow_no_movement_at_edge() {
     );
 
     // Arrow Up: A has nothing above
-    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Up), Some(setup.root));
+    router.route_input_event(
+        &mut tree,
+        arrow_key_event(KeyCode::Up),
+        Some(setup.root),
+        None,
+    );
     assert_eq!(
         router.focus_manager.focused(),
         Some(setup.ids[0]),
@@ -1170,7 +1195,12 @@ fn test_arrow_no_movement_at_edge() {
     );
 
     // Arrow Left: A has nothing to the left
-    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Left), Some(setup.root));
+    router.route_input_event(
+        &mut tree,
+        arrow_key_event(KeyCode::Left),
+        Some(setup.root),
+        None,
+    );
     assert_eq!(
         router.focus_manager.focused(),
         Some(setup.ids[0]),
@@ -1185,7 +1215,7 @@ fn test_arrow_no_movement_at_edge() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_i, Some(setup.root));
+    router.route_input_event(&mut tree, click_i, Some(setup.root), None);
     assert_eq!(
         router.focus_manager.focused(),
         Some(setup.ids[8]),
@@ -1193,7 +1223,12 @@ fn test_arrow_no_movement_at_edge() {
     );
 
     // Arrow Down: I has nothing below
-    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Down), Some(setup.root));
+    router.route_input_event(
+        &mut tree,
+        arrow_key_event(KeyCode::Down),
+        Some(setup.root),
+        None,
+    );
     assert_eq!(
         router.focus_manager.focused(),
         Some(setup.ids[8]),
@@ -1201,7 +1236,12 @@ fn test_arrow_no_movement_at_edge() {
     );
 
     // Arrow Right: I has nothing to the right
-    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Right), Some(setup.root));
+    router.route_input_event(
+        &mut tree,
+        arrow_key_event(KeyCode::Right),
+        Some(setup.root),
+        None,
+    );
     assert_eq!(
         router.focus_manager.focused(),
         Some(setup.ids[8]),
@@ -1227,11 +1267,16 @@ fn test_directional_keys_stay_within_scope() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_scope_a, Some(setup.root));
+    router.route_input_event(&mut tree, click_scope_a, Some(setup.root), None);
     assert_eq!(router.focus_manager.focused(), Some(setup.id_scope_a));
 
     // Arrow Up: Should not move to global widgets
-    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Up), Some(setup.root));
+    router.route_input_event(
+        &mut tree,
+        arrow_key_event(KeyCode::Up),
+        Some(setup.root),
+        None,
+    );
     assert_eq!(
         router.focus_manager.focused(),
         Some(setup.id_scope_a),
@@ -1239,7 +1284,12 @@ fn test_directional_keys_stay_within_scope() {
     );
 
     // Arrow Right: Should move to scope_b (within scope)
-    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Right), Some(setup.root));
+    router.route_input_event(
+        &mut tree,
+        arrow_key_event(KeyCode::Right),
+        Some(setup.root),
+        None,
+    );
     assert_eq!(
         router.focus_manager.focused(),
         Some(setup.id_scope_b),
@@ -1247,7 +1297,12 @@ fn test_directional_keys_stay_within_scope() {
     );
 
     // Arrow Left: Should move back to scope_a
-    router.route_input_event(&mut tree, arrow_key_event(KeyCode::Left), Some(setup.root));
+    router.route_input_event(
+        &mut tree,
+        arrow_key_event(KeyCode::Left),
+        Some(setup.root),
+        None,
+    );
     assert_eq!(
         router.focus_manager.focused(),
         Some(setup.id_scope_a),
@@ -1280,7 +1335,7 @@ fn test_esc_pops_focus_scope() {
     assert!(router.focus_manager.active_scope().is_some());
 
     // ESC should pop the scope
-    router.route_input_event(&mut tree, esc_key_event(), Some(setup.root));
+    router.route_input_event(&mut tree, esc_key_event(), Some(setup.root), None);
 
     assert_eq!(
         router.focus_manager.active_scope(),
@@ -1333,7 +1388,7 @@ fn test_esc_pops_only_top_scope() {
     assert_eq!(router.focus_manager.active_scope(), Some(inner_scope));
 
     // First ESC pops inner scope
-    router.route_input_event(&mut tree, esc_key_event(), Some(root));
+    router.route_input_event(&mut tree, esc_key_event(), Some(root), None);
     assert_eq!(router.focus_manager.scope_depth(), 1);
     assert_eq!(
         router.focus_manager.active_scope(),
@@ -1342,7 +1397,7 @@ fn test_esc_pops_only_top_scope() {
     );
 
     // Second ESC pops outer scope
-    router.route_input_event(&mut tree, esc_key_event(), Some(root));
+    router.route_input_event(&mut tree, esc_key_event(), Some(root), None);
     assert_eq!(router.focus_manager.scope_depth(), 0);
     assert_eq!(
         router.focus_manager.active_scope(),
@@ -1370,7 +1425,7 @@ fn test_esc_clears_focus_when_no_scope() {
     assert!(router.focus_manager.active_scope().is_none());
 
     // ESC should clear focus
-    router.route_input_event(&mut tree, esc_key_event(), Some(setup.root));
+    router.route_input_event(&mut tree, esc_key_event(), Some(setup.root), None);
 
     assert_eq!(
         router.focus_manager.focused(),
@@ -1391,7 +1446,7 @@ fn test_esc_does_nothing_when_no_focus_or_scope() {
     assert!(router.focus_manager.active_scope().is_none());
 
     // ESC should do nothing (not panic, return false internally)
-    router.route_input_event(&mut tree, esc_key_event(), Some(setup.root));
+    router.route_input_event(&mut tree, esc_key_event(), Some(setup.root), None);
 
     // Still no focus, no scope
     assert!(router.focus_manager.focused().is_none());
@@ -1583,11 +1638,11 @@ fn test_space_activates_focused_widget() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click, Some(root));
+    router.route_input_event(&mut tree, click, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Press Space
-    router.route_input_event(&mut tree, space_key_event(false), Some(root));
+    router.route_input_event(&mut tree, space_key_event(false), Some(root), None);
 
     // Widget A should have been activated
     let activations = activations.borrow();
@@ -1627,11 +1682,11 @@ fn test_enter_activates_focused_widget() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click, Some(root));
+    router.route_input_event(&mut tree, click, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Press Enter
-    router.route_input_event(&mut tree, enter_key_event(false), Some(root));
+    router.route_input_event(&mut tree, enter_key_event(false), Some(root), None);
 
     // Widget A should have been activated
     let activations = activations.borrow();
@@ -1672,12 +1727,12 @@ fn test_no_activation_when_not_accepting() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click, Some(root));
+    router.route_input_event(&mut tree, click, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Press Enter and Space
-    router.route_input_event(&mut tree, enter_key_event(false), Some(root));
-    router.route_input_event(&mut tree, space_key_event(false), Some(root));
+    router.route_input_event(&mut tree, enter_key_event(false), Some(root), None);
+    router.route_input_event(&mut tree, space_key_event(false), Some(root), None);
 
     // No activations should have occurred
     let activations = activations.borrow();
@@ -1736,11 +1791,11 @@ fn test_keyboard_activation_respects_scope() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_b, Some(root));
+    router.route_input_event(&mut tree, click_b, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_scope_b));
 
     // Press Enter - should activate B
-    router.route_input_event(&mut tree, enter_key_event(false), Some(root));
+    router.route_input_event(&mut tree, enter_key_event(false), Some(root), None);
 
     {
         let acts = activations.borrow();
@@ -1760,11 +1815,11 @@ fn test_keyboard_activation_respects_scope() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_global_a));
 
     // Press Space - should activate A
-    router.route_input_event(&mut tree, space_key_event(false), Some(root));
+    router.route_input_event(&mut tree, space_key_event(false), Some(root), None);
 
     {
         let acts = activations.borrow();
@@ -1808,16 +1863,16 @@ fn test_no_repeat_activation() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click, Some(root));
+    router.route_input_event(&mut tree, click, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Initial press (repeat=false) - should activate
-    router.route_input_event(&mut tree, enter_key_event(false), Some(root));
+    router.route_input_event(&mut tree, enter_key_event(false), Some(root), None);
 
     // Repeat presses (repeat=true) - should NOT activate
-    router.route_input_event(&mut tree, enter_key_event(true), Some(root));
-    router.route_input_event(&mut tree, enter_key_event(true), Some(root));
-    router.route_input_event(&mut tree, enter_key_event(true), Some(root));
+    router.route_input_event(&mut tree, enter_key_event(true), Some(root), None);
+    router.route_input_event(&mut tree, enter_key_event(true), Some(root), None);
+    router.route_input_event(&mut tree, enter_key_event(true), Some(root), None);
 
     // Only one activation should have occurred
     let activations = activations.borrow();
@@ -1863,13 +1918,13 @@ fn test_esc_and_activation_separation() {
     assert_eq!(router.focus_manager.focused(), Some(id_scope_a));
 
     // ESC pops scope and clears focus
-    router.route_input_event(&mut tree, esc_key_event(), Some(root));
+    router.route_input_event(&mut tree, esc_key_event(), Some(root), None);
     assert!(router.focus_manager.focused().is_none());
     assert!(router.focus_manager.active_scope().is_none());
 
     // Now Enter/Space should not activate anything (no focus)
-    router.route_input_event(&mut tree, enter_key_event(false), Some(root));
-    router.route_input_event(&mut tree, space_key_event(false), Some(root));
+    router.route_input_event(&mut tree, enter_key_event(false), Some(root), None);
+    router.route_input_event(&mut tree, space_key_event(false), Some(root), None);
 
     // No activations should have occurred
     let activations = activations.borrow();

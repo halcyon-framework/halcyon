@@ -319,7 +319,7 @@ fn send_click(router: &mut EventRouter, tree: &mut WidgetTree, pos: Point, root:
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(tree, down, root);
+    router.route_input_event(tree, down, root, None);
 
     let up = FusedInputEvent::PointerUp {
         time: Instant::now(),
@@ -327,7 +327,7 @@ fn send_click(router: &mut EventRouter, tree: &mut WidgetTree, pos: Point, root:
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
     };
-    router.route_input_event(tree, up, root);
+    router.route_input_event(tree, up, root, None);
 }
 
 // ============================================================================
@@ -347,7 +347,7 @@ fn test_focus_blurs_on_window_deactivate() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
 
     assert_eq!(
         router.focus_manager.focused(),
@@ -365,7 +365,7 @@ fn test_focus_blurs_on_window_deactivate() {
         time: Instant::now(),
         focused: false,
     };
-    router.route_input_event(&mut tree, focus_lost, Some(root));
+    router.route_input_event(&mut tree, focus_lost, Some(root), None);
 
     // Widget A should no longer have focus
     assert_eq!(
@@ -399,7 +399,7 @@ fn test_focus_restored_on_window_activate() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Lose focus (window deactivate)
@@ -407,7 +407,7 @@ fn test_focus_restored_on_window_activate() {
         time: Instant::now(),
         focused: false,
     };
-    router.route_input_event(&mut tree, focus_lost, Some(root));
+    router.route_input_event(&mut tree, focus_lost, Some(root), None);
     assert_eq!(router.focus_manager.focused(), None);
 
     events.borrow_mut().clear();
@@ -417,7 +417,7 @@ fn test_focus_restored_on_window_activate() {
         time: Instant::now(),
         focused: true,
     };
-    router.route_input_event(&mut tree, focus_gained, Some(root));
+    router.route_input_event(&mut tree, focus_gained, Some(root), None);
 
     // RFC-HAL-038 Stage 10: Focus should be auto-restored
     assert_eq!(
@@ -453,7 +453,7 @@ fn test_esc_blurs_focused_widget() {
         modifiers: Modifiers::default(),
         repeat: false,
     };
-    router.route_input_event(&mut tree, esc_down, Some(root));
+    router.route_input_event(&mut tree, esc_down, Some(root), None);
 
     // Focus should be cleared
     assert_eq!(
@@ -488,7 +488,7 @@ fn test_esc_does_not_clear_when_no_focus() {
         modifiers: Modifiers::default(),
         repeat: false,
     };
-    router.route_input_event(&mut tree, esc_down, Some(root));
+    router.route_input_event(&mut tree, esc_down, Some(root), None);
 
     // Still no focus (nothing happened)
     assert_eq!(
@@ -564,7 +564,7 @@ fn test_esc_pops_scope_preserves_outside_focus() {
         modifiers: Modifiers::default(),
         repeat: false,
     };
-    router.route_input_event(&mut tree, esc_down, Some(root));
+    router.route_input_event(&mut tree, esc_down, Some(root), None);
 
     // Scope should be popped
     assert!(
@@ -624,7 +624,7 @@ fn test_capture_release_does_not_blur() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
 
     assert_eq!(
         router.focus_manager.focused(),
@@ -652,7 +652,7 @@ fn test_capture_release_does_not_blur() {
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
     };
-    router.route_input_event(&mut tree, release, Some(root));
+    router.route_input_event(&mut tree, release, Some(root), None);
 
     // Capture should be released
     assert!(

@@ -170,7 +170,7 @@ fn test_left_click_assigns_focus() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, left_click, Some(root));
+    router.route_input_event(&mut tree, left_click, Some(root), None);
 
     // Widget A should now have focus
     assert_eq!(
@@ -199,7 +199,7 @@ fn test_right_click_does_not_assign_focus() {
         button: PointerButton::Secondary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, right_click, Some(root));
+    router.route_input_event(&mut tree, right_click, Some(root), None);
 
     // Focus should still be None
     assert_eq!(
@@ -228,7 +228,7 @@ fn test_auxiliary_click_does_not_assign_focus() {
         button: PointerButton::Auxiliary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, middle_click, Some(root));
+    router.route_input_event(&mut tree, middle_click, Some(root), None);
 
     // Focus should still be None
     assert_eq!(
@@ -255,7 +255,7 @@ fn test_right_click_elsewhere_keeps_focus() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, left_click, Some(root));
+    router.route_input_event(&mut tree, left_click, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Now right-click on widget B
@@ -266,7 +266,7 @@ fn test_right_click_elsewhere_keeps_focus() {
         button: PointerButton::Secondary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, right_click, Some(root));
+    router.route_input_event(&mut tree, right_click, Some(root), None);
 
     // Widget A should STILL have focus (right-click doesn't transfer or clear)
     assert_eq!(
@@ -293,7 +293,7 @@ fn test_left_click_on_non_focusable_keeps_focus() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, left_click, Some(root));
+    router.route_input_event(&mut tree, left_click, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Now left-click on the non-focusable container (outside both widgets)
@@ -304,7 +304,7 @@ fn test_left_click_on_non_focusable_keeps_focus() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_container, Some(root));
+    router.route_input_event(&mut tree, click_container, Some(root), None);
 
     // Widget A should still have focus (clicking non-focusable doesn't clear)
     assert_eq!(
@@ -332,7 +332,7 @@ fn test_left_click_transfers_focus() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Left-click on widget B
@@ -343,7 +343,7 @@ fn test_left_click_transfers_focus() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_b, Some(root));
+    router.route_input_event(&mut tree, click_b, Some(root), None);
 
     // Focus should transfer to widget B
     assert_eq!(

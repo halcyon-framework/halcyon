@@ -230,7 +230,7 @@ fn test_hover_enter_and_leave_basic() {
     assert!(router.hovered().is_none());
 
     // Move into widget_a
-    router.route_input_event(&mut tree, pointer_move_event(50.0, 30.0), Some(root));
+    router.route_input_event(&mut tree, pointer_move_event(50.0, 30.0), Some(root), None);
 
     // Should have hover enter
     let evts = events.borrow();
@@ -242,7 +242,12 @@ fn test_hover_enter_and_leave_basic() {
     assert!(router.hovered().is_some());
 
     // Move outside all widgets (but still in root container area)
-    router.route_input_event(&mut tree, pointer_move_event(200.0, 200.0), Some(root));
+    router.route_input_event(
+        &mut tree,
+        pointer_move_event(200.0, 200.0),
+        Some(root),
+        None,
+    );
 
     // Should have hover leave
     let evts = events.borrow();
@@ -287,10 +292,10 @@ fn test_hover_changes_between_siblings() {
     let mut router = EventRouter::new();
 
     // Move into widget_a
-    router.route_input_event(&mut tree, pointer_move_event(50.0, 30.0), Some(root));
+    router.route_input_event(&mut tree, pointer_move_event(50.0, 30.0), Some(root), None);
 
     // Move directly to widget_b (no gap)
-    router.route_input_event(&mut tree, pointer_move_event(180.0, 30.0), Some(root));
+    router.route_input_event(&mut tree, pointer_move_event(180.0, 30.0), Some(root), None);
 
     // Should see: enter_a, leave_a, enter_b
     let evts = events.borrow();
@@ -344,10 +349,10 @@ fn test_hover_respects_scope_boundaries() {
     router.push_focus_scope(scope_node);
 
     // First hover over scoped widget (inside scope)
-    router.route_input_event(&mut tree, pointer_move_event(50.0, 120.0), Some(root));
+    router.route_input_event(&mut tree, pointer_move_event(50.0, 120.0), Some(root), None);
 
     // Now try to hover over global widget (outside scope)
-    router.route_input_event(&mut tree, pointer_move_event(50.0, 30.0), Some(root));
+    router.route_input_event(&mut tree, pointer_move_event(50.0, 30.0), Some(root), None);
 
     // Should see: enter_scoped, leave_scoped (hover clears, global is outside scope)
     let evts = events.borrow();
@@ -394,7 +399,7 @@ fn test_hover_clears_on_scope_pop() {
     router.push_focus_scope(scope_node);
 
     // Hover over scoped widget
-    router.route_input_event(&mut tree, pointer_move_event(50.0, 120.0), Some(root));
+    router.route_input_event(&mut tree, pointer_move_event(50.0, 120.0), Some(root), None);
     assert!(router.hovered().is_some());
 
     // Pop scope (simulating modal close)
@@ -439,11 +444,16 @@ fn test_hover_clears_on_move_outside() {
     let mut router = EventRouter::new();
 
     // Hover over widget
-    router.route_input_event(&mut tree, pointer_move_event(50.0, 30.0), Some(root));
+    router.route_input_event(&mut tree, pointer_move_event(50.0, 30.0), Some(root), None);
     assert!(router.hovered().is_some());
 
     // Move to empty area (only root container, no child widgets)
-    router.route_input_event(&mut tree, pointer_move_event(300.0, 200.0), Some(root));
+    router.route_input_event(
+        &mut tree,
+        pointer_move_event(300.0, 200.0),
+        Some(root),
+        None,
+    );
 
     // Hover is now on root (container), which did fire leave on widget
     let evts = events.borrow();
@@ -497,24 +507,34 @@ fn test_button_visual_hover_correctness() {
     assert_eq!(get_state(&tree), ButtonState::Normal);
 
     // Move into button → Hovered
-    router.route_input_event(&mut tree, pointer_move_event(50.0, 30.0), Some(root));
+    router.route_input_event(&mut tree, pointer_move_event(50.0, 30.0), Some(root), None);
     assert_eq!(get_state(&tree), ButtonState::Hovered);
 
     // Move out → Normal
-    router.route_input_event(&mut tree, pointer_move_event(200.0, 200.0), Some(root));
+    router.route_input_event(
+        &mut tree,
+        pointer_move_event(200.0, 200.0),
+        Some(root),
+        None,
+    );
     assert_eq!(get_state(&tree), ButtonState::Normal);
 
     // Move back in → Hovered
-    router.route_input_event(&mut tree, pointer_move_event(50.0, 30.0), Some(root));
+    router.route_input_event(&mut tree, pointer_move_event(50.0, 30.0), Some(root), None);
     assert_eq!(get_state(&tree), ButtonState::Hovered);
 
     // Press → Pressed
-    router.route_input_event(&mut tree, pointer_down_event(50.0, 30.0), Some(root));
+    router.route_input_event(&mut tree, pointer_down_event(50.0, 30.0), Some(root), None);
     assert_eq!(get_state(&tree), ButtonState::Pressed);
 
     // Move out while pressed → stays Pressed (per spec)
     // Note: Button's on_hover_leave respects pressed state
-    router.route_input_event(&mut tree, pointer_move_event(200.0, 200.0), Some(root));
+    router.route_input_event(
+        &mut tree,
+        pointer_move_event(200.0, 200.0),
+        Some(root),
+        None,
+    );
     // The button internal logic handles this via PointerMove during capture
     // For this test, we verify the hover leave doesn't reset pressed state
     // (the state may be Normal here because we moved outside during capture)
@@ -527,6 +547,6 @@ fn test_button_visual_hover_correctness() {
     );
 
     // Release outside → Normal
-    router.route_input_event(&mut tree, pointer_up_event(200.0, 200.0), Some(root));
+    router.route_input_event(&mut tree, pointer_up_event(200.0, 200.0), Some(root), None);
     assert_eq!(get_state(&tree), ButtonState::Normal);
 }

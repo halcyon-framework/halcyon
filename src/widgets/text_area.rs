@@ -2872,7 +2872,7 @@ impl TextArea {
             std::ptr::null_mut(),
             0,
             std::ptr::null_mut(),
-            std::ptr::null_mut(),
+            None, // RFC-HAL-021 Stage 2.5: Animation capability optional
         );
         self.handle_scrollbar_down(&mut cx, &pe)
     }
@@ -2892,7 +2892,7 @@ impl TextArea {
             std::ptr::null_mut(),
             0,
             std::ptr::null_mut(),
-            std::ptr::null_mut(),
+            None, // RFC-HAL-021 Stage 2.5: Animation capability optional
         );
         self.handle_scrollbar_h_down(&mut cx, &pe)
     }

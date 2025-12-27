@@ -230,21 +230,21 @@ fn test_tab_focus_forward() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     events.borrow_mut().clear();
 
     // Tab: A → B
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_b));
 
     // Tab: B → C
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_c));
 
     // Tab: C → A (wrap around)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Verify lifecycle events
@@ -292,21 +292,21 @@ fn test_tab_focus_backward() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_c, Some(root));
+    router.route_input_event(&mut tree, click_c, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_c));
 
     events.borrow_mut().clear();
 
     // Shift+Tab: C → B
-    router.route_input_event(&mut tree, tab_key_event(true), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(true), Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_b));
 
     // Shift+Tab: B → A
-    router.route_input_event(&mut tree, tab_key_event(true), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(true), Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Shift+Tab: A → C (wrap around)
-    router.route_input_event(&mut tree, tab_key_event(true), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(true), Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_c));
 }
 
@@ -324,7 +324,7 @@ fn test_tab_when_none_focused() {
     assert_eq!(router.focus_manager.focused(), None);
 
     // Tab with no focus → first focusable (A)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // Clear focus
@@ -334,7 +334,7 @@ fn test_tab_when_none_focused() {
     events.borrow_mut().clear();
 
     // Shift+Tab with no focus → last focusable (C)
-    router.route_input_event(&mut tree, tab_key_event(true), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(true), Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_c));
 }
 
@@ -375,13 +375,13 @@ fn test_tab_single_focusable() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root));
+    router.route_input_event(&mut tree, click_a, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     events.borrow_mut().clear();
 
     // Tab on single focusable → stays on A (no-op, but still valid)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 
     // No blur/focus events because we're moving to the same widget
@@ -414,7 +414,7 @@ fn test_focus_removed_node() {
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_b, Some(root));
+    router.route_input_event(&mut tree, click_b, Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_b));
 
     // Find B's NodeId
@@ -432,7 +432,7 @@ fn test_focus_removed_node() {
     );
 
     // Tab should now focus first available (A)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
     assert_eq!(router.focus_manager.focused(), Some(id_a));
 }
 
@@ -455,10 +455,10 @@ fn test_tab_empty_focus_chain() {
     let mut router = EventRouter::new();
 
     // Tab with no focusable widgets → nothing happens
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
     assert_eq!(router.focus_manager.focused(), None);
 
     // Shift+Tab with no focusable widgets → nothing happens
-    router.route_input_event(&mut tree, tab_key_event(true), Some(root));
+    router.route_input_event(&mut tree, tab_key_event(true), Some(root), None);
     assert_eq!(router.focus_manager.focused(), None);
 }

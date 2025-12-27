@@ -86,14 +86,14 @@ fn setup_button_test(click_count: Rc<RefCell<u32>>) -> (Button, WidgetTree) {
 
 fn get_event_context(tree: &mut WidgetTree, root: NodeId) -> EventContext<'_> {
     let tree_id = tree.node(root).unwrap().id;
-    // Create EventContext with valid TreeWidgetId, null tree pointer, 0 frame time, null clipboard, null timeline
-    // (We don't actually use the tree pointer, frame time, clipboard, or timeline in these tests)
+    // Create EventContext with valid TreeWidgetId, null tree pointer, 0 frame time, null clipboard, no animation
+    // (We don't actually use the tree pointer, frame time, clipboard, or animation in these tests)
     EventContext::new(
         tree_id,
         std::ptr::null_mut(),
         0,
         std::ptr::null_mut(),
-        std::ptr::null_mut(),
+        None, // RFC-HAL-021 Stage 2.5: Animation capability optional
     )
 }
 

@@ -219,6 +219,7 @@ fn send_escape(router: &mut EventRouter, tree: &mut WidgetTree, root: NodeId) {
             repeat: false,
         },
         Some(root),
+        None,
     );
 }
 

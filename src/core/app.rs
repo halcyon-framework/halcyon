@@ -1473,8 +1473,6 @@ pub fn run_ui_loop<F>(
 
         // RFC-HAL-101 Stage-4: Set frame time for caret blinking
         event_router.set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
-        // RFC-HAL-021: Set timeline pointer for animation starting
-        event_router.set_timeline(&mut timeline as *mut _);
 
         for event in fused_events.drain(..) {
             if app_root.handle_fused_input_modal_first(&event, &mut widget_tree) {
@@ -1484,7 +1482,8 @@ pub fn run_ui_loop<F>(
 
             // Fallback: normal widget routing
             // RFC-HAL-038 Stage 2: Pass root for Tab navigation
-            event_router.route_input_event(&mut widget_tree, event, Some(active_root));
+            // RFC-HAL-021 Stage 2.5: Animation capability optional (deferred to Stage 3)
+            event_router.route_input_event(&mut widget_tree, event, Some(active_root), None);
         }
 
         // 7. RFC-HAL-018 Stage 9: Process queued navigation commands
@@ -3249,8 +3248,6 @@ impl App {
                                 // RFC-HAL-101 Stage-4: Set frame time for caret blinking
                                 event_router
                                     .set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
-                                // RFC-HAL-021: Set timeline pointer for animation starting
-                                event_router.set_timeline(&mut timeline as *mut _);
 
                                 // Route events through AppRoot first
                                 for event in fused_events.drain(..) {
@@ -3259,10 +3256,12 @@ impl App {
                                     {
                                         continue;
                                     }
+                                    // RFC-HAL-021 Stage 2.5: Animation capability optional
                                     event_router.route_input_event(
                                         &mut widget_tree,
                                         event,
                                         Some(active_root),
+                                        None,
                                     );
                                 }
 
