@@ -958,3 +958,127 @@ fn test_multiple_buttons_no_startup_visual_contamination() {
         );
     }
 }
+
+// ============================================================================
+// PRE-STAGE-8 FIX: Ghost Button Regression Test
+// ============================================================================
+// Context: When on_hover_leave was called WITHOUT animation capability,
+// hover_t remained at its previous value (e.g., 1.0) instead of snapping to 0.
+// This caused "ghost buttons" that rendered with hover overlay but didn't respond
+// to clicks because they weren't actually in hovered state.
+//
+// Root cause: cx.start_animation() returns None when capability is absent,
+// but the code only set hover_anim without updating hover_t.
+//
+// Fix: When animation capability is absent, snap hover_t directly to target value.
+
+#[test]
+fn regression_ghost_button_hover_leave_without_animation() {
+    // REGRESSION: Ghost button caused by hover_t not resetting on hover_leave
+    // when animation capability is unavailable.
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (mut button, mut tree) = setup_button_test(click_count);
+    let root = tree.root.unwrap();
+
+    // EventContext with NO animation capability (the bug trigger)
+    let mut cx = get_event_context(&mut tree, root);
+
+    // Simulate hover_t at 1.0 (button was hovered)
+    button.hover_t.set(1.0);
+    button.state = ButtonState::Hovered;
+
+    // Call on_hover_leave WITHOUT animation capability
+    // (This is what happens when clicking on a different widget)
+    button.on_hover_leave(&mut cx);
+
+    // CRITICAL: hover_t MUST be 0.0, not stuck at 1.0
+    // Before fix: hover_t would remain at 1.0 (ghost button)
+    // After fix: hover_t snaps to 0.0 immediately
+    assert!(
+        button.hover_t.get() < 0.001,
+        "REGRESSION: hover_t must be 0.0 after on_hover_leave without animation capability. \
+         Got {} - this would cause a ghost button!",
+        button.hover_t.get()
+    );
+
+    // hover_anim should be None (no animation started)
+    assert!(
+        button.hover_anim.get().is_none(),
+        "hover_anim should be None when animation capability is absent"
+    );
+
+    // State should be Normal
+    assert_eq!(button.state, ButtonState::Normal);
+}
+
+#[test]
+fn regression_ghost_button_hover_enter_without_animation() {
+    // Complementary test: on_hover_enter without animation should also snap to 1.0
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (mut button, mut tree) = setup_button_test(click_count);
+    let root = tree.root.unwrap();
+
+    // EventContext with NO animation capability
+    let mut cx = get_event_context(&mut tree, root);
+
+    // Ensure hover_t starts at 0
+    button.hover_t.set(0.0);
+    button.state = ButtonState::Normal;
+
+    // Call on_hover_enter WITHOUT animation capability
+    button.on_hover_enter(&mut cx);
+
+    // hover_t MUST be 1.0 (snapped immediately)
+    assert!(
+        (button.hover_t.get() - 1.0).abs() < 0.001,
+        "hover_t must be 1.0 after on_hover_enter without animation capability. Got {}",
+        button.hover_t.get()
+    );
+
+    // State should be Hovered
+    assert_eq!(button.state, ButtonState::Hovered);
+}
+
+#[test]
+fn regression_ghost_button_pressed_release_without_animation() {
+    // REGRESSION: pressed_t not resetting on PointerUp without animation capability
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (mut button, mut tree) = setup_button_test(click_count);
+    let root = tree.root.unwrap();
+
+    // Set bounds for hit testing
+    button.bounds = Size::new(100.0, 40.0);
+
+    // Press button (PointerDown)
+    let down = pointer_event(
+        PointerEventKind::Down,
+        Some(PointerButton::Primary),
+        (50.0, 20.0),
+    );
+    let mut cx = get_event_context(&mut tree, root);
+    button.handle_event(&mut cx, &down, EventPhase::Target);
+
+    // pressed_t should be 1.0 (snapped immediately due to no animation)
+    assert!(
+        (button.pressed_t.get() - 1.0).abs() < 0.001,
+        "pressed_t must be 1.0 after PointerDown without animation. Got {}",
+        button.pressed_t.get()
+    );
+
+    // Release button (PointerUp)
+    let up = pointer_event(
+        PointerEventKind::Up,
+        Some(PointerButton::Primary),
+        (50.0, 20.0),
+    );
+    let mut cx = get_event_context(&mut tree, root);
+    button.handle_event(&mut cx, &up, EventPhase::Target);
+
+    // CRITICAL: pressed_t MUST be 0.0, not stuck at 1.0
+    assert!(
+        button.pressed_t.get() < 0.001,
+        "REGRESSION: pressed_t must be 0.0 after PointerUp without animation. \
+         Got {} - this would cause a stuck pressed visual!",
+        button.pressed_t.get()
+    );
+}

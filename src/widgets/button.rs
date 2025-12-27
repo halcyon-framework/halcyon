@@ -260,7 +260,13 @@ impl Widget for Button {
                         duration: 0.08, // ≤100ms per spec
                         easing: Easing::EaseOut,
                     };
-                    self.pressed_anim.set(cx.start_animation(anim));
+                    // PRE-STAGE-8 FIX: When animation unavailable, set value directly.
+                    if let Some(handle) = cx.start_animation(anim) {
+                        self.pressed_anim.set(Some(handle));
+                    } else {
+                        self.pressed_t.set(1.0);
+                        self.pressed_anim.set(None);
+                    }
 
                     true
                 }
@@ -294,7 +300,13 @@ impl Widget for Button {
                                 duration: 0.06, // Quick fade, ≤100ms
                                 easing: Easing::EaseIn,
                             };
-                            self.pressed_anim.set(cx.start_animation(anim));
+                            // PRE-STAGE-8 FIX: When animation unavailable, set value directly.
+                            if let Some(handle) = cx.start_animation(anim) {
+                                self.pressed_anim.set(Some(handle));
+                            } else {
+                                self.pressed_t.set(0.0);
+                                self.pressed_anim.set(None);
+                            }
                         }
 
                         return true; // Consume while captured
@@ -349,7 +361,13 @@ impl Widget for Button {
                         duration: 0.08, // ≤100ms per spec
                         easing: Easing::EaseIn,
                     };
-                    self.pressed_anim.set(cx.start_animation(anim));
+                    // PRE-STAGE-8 FIX: When animation unavailable, set value directly.
+                    if let Some(handle) = cx.start_animation(anim) {
+                        self.pressed_anim.set(Some(handle));
+                    } else {
+                        self.pressed_t.set(0.0);
+                        self.pressed_anim.set(None);
+                    }
 
                     true
                 }
@@ -431,7 +449,15 @@ impl Widget for Button {
                 duration: 0.12,
                 easing: Easing::EaseOut,
             };
-            self.hover_anim.set(cx.start_animation(anim));
+            // PRE-STAGE-8 FIX: When animation unavailable, set value directly.
+            // Without this, hover_t could stay at 0 forever if capability is None.
+            if let Some(handle) = cx.start_animation(anim) {
+                self.hover_anim.set(Some(handle));
+            } else {
+                // No animation capability - snap to target immediately
+                self.hover_t.set(1.0);
+                self.hover_anim.set(None);
+            }
         }
     }
 
@@ -450,7 +476,15 @@ impl Widget for Button {
                 duration: 0.12,
                 easing: Easing::EaseIn,
             };
-            self.hover_anim.set(cx.start_animation(anim));
+            // PRE-STAGE-8 FIX: When animation unavailable, set value directly.
+            // Without this, hover_t would stay at non-zero forever (ghost button).
+            if let Some(handle) = cx.start_animation(anim) {
+                self.hover_anim.set(Some(handle));
+            } else {
+                // No animation capability - snap to target immediately
+                self.hover_t.set(0.0);
+                self.hover_anim.set(None);
+            }
         }
     }
 
