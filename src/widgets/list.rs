@@ -23,6 +23,7 @@ use crate::core::event::{
 use crate::core::input_projection::{FocusAnchorHint, InputProjectionProvider, LogicalItemId};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
+use crate::core::scene::Color;
 use crate::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -2305,8 +2306,19 @@ impl Widget for List {
         LayoutResult::new(self.bounds, content_size)
     }
 
-    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
-        // List is a layout-only container; children are painted by tree traversal.
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // INV-LIST-PAINT-COVERAGE-1: List must always paint a full background rect
+        // covering its entire content area, regardless of realization state.
+        //
+        // This ensures no black gaps appear during:
+        // - Fast scroll (realization lags behind scroll offset)
+        // - Item click (state change may cause realization to be briefly empty)
+        //
+        // The background scrolls with content (same as realized items), but since it
+        // covers the FULL content height, any unrealized gaps show this background
+        // instead of black. Realized items paint on top via tree traversal.
+        const LIST_BACKGROUND: Color = Color::new(0.12, 0.12, 0.12, 1.0);
+        cx.scene.push_rect(rect, LIST_BACKGROUND, 0);
     }
 
     fn id(&self) -> WidgetInternalId {

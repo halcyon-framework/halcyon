@@ -1,276 +1,188 @@
-**RFC-HAL-021: Halcyon — Animations & Transitions Engine**
+# RFC-HAL-021: Animations & Transitions Engine
+
 **Author:** Daedalus
-**Date:** 2025-11-17
-**Status:** Draft
-**Scope:** Time-based animations, property tweening, interpolators, transitions, and integration with the scene graph.
-**Purpose:** Add polish, clarity, and smoothness without introducing bloat or complexity.
-**Non-Goal:** Turning Halcyon into a “motion graphics” engine. This is minimal, tasteful, and controlled.
+**Date:** 2025-12-27
+**Status:** Draft (Proposed rewrite)
+**Layer:** Core runtime utility (time-driven value interpolation)
+**Scope:** Value interpolation, easing, transition helpers, screen transition layer integration
+**Depends on:** RFC-HAL-001, RFC-HAL-002, RFC-HAL-042, RFC-HAL-043
+**Explicitly does NOT depend on:** RFC-HAL-131A/B (scroll/virtualization), input fusion, gesture arbitration
+**Non-goals:** gesture physics, inertia, momentum, scroll behavior, structural tree mutation, layout policy
 
 ---
 
-# 1. Philosophy
+## 1. Purpose
 
-Halcyon’s animation system must be:
+Halcyon needs subtle, deterministic motion for readability and UI clarity:
 
-* **Retained-mode friendly**
-* **Scene-graph native**
-* **Zero-magic**
-* **Stateless at the widget API level**
-* **Low-overhead**
-* **Trading-safe (no lag, no blocking)**
-* **Purely opt-in**
+* hover fades
+* small scale/alpha transitions
+* panel expand/collapse visuals
+* screen push/pop transitions
+* transient highlights (blink/fade)
 
-The animation engine is not for flashy UI nonsense.
-It’s for subtle things:
+This RFC defines a minimal animation subsystem that:
 
-* fade-in panel
-* scale button on hover
-* smooth expand/collapse
-* scroll inertia
-* transitions between screens
-* chart overlay fades
-
-This RFC defines a microscopic core that supports all of that.
+* is trading-safe
+* never owns authoritative state
+* never introduces a second scheduler/timebase
+* is pure utility: “value over time”
 
 ---
 
-# 2. Core Concepts
+## 2. Architectural Positioning
 
-### 2.1. Animation is just “property over time”
+**Animation is a consumer of time, not a producer of frames.**
 
-A single animation is:
+* Time authority: engine ticker / frame timing (RFC-HAL-043)
+* Phase authority: frame phases in the Constitution (RFC-HAL-002)
+* Ownership authority: App/WidgetTree ownership model (RFC-HAL-001)
+
+The animation system is an engine-owned runtime component. Widgets may start/stop animations, but animations never “run the engine”.
+
+---
+
+## 3. Binding Invariants (Constitution-grade)
+
+These invariants are the contract. Any future feature that violates them requires a new RFC (or constitutional amendment if it crosses RFC-HAL-002 boundaries).
+
+### ANIM-INV-1: Non-Ownership of Authoritative State
+
+The animation system MUST NOT own or mutate authoritative engine state, including:
+
+* scroll state (offset/anchor/content extent)
+* focus state
+* selection state
+* navigation stack
+* widget tree structure
+* layout constraints, layout cache ownership, or layout policy
+
+Animation outputs are values; ownership remains with the caller’s state.
+
+### ANIM-INV-2: No Gesture / No Physics
+
+The animation system MUST NOT implement, emulate, or encode gesture lifetimes or physics:
+
+* inertia, momentum, velocity, friction, decay
+* gesture start/update/end lifetimes
+* input arbitration or priority
+
+Gestures and scroll are handled elsewhere. Animation is not a gesture engine.
+
+### ANIM-INV-3: Single Time Authority
+
+The animation system MUST use only the engine’s monotonic time source (ticker time from RFC-HAL-043).
+It MUST NOT:
+
+* spawn threads
+* sleep
+* create OS timers
+* schedule frames
+* create a competing clock
+
+### ANIM-INV-4: Phase-Safe Snapshot Consumption
+
+Timeline update occurs at a phase boundary chosen by the engine (pre-layout for the frame).
+After layout begins, animation state is read-only for the remainder of the frame.
+Renderer MUST NOT query or mutate animation state.
+
+### ANIM-INV-5: Identity Through IDs, Not References
+
+Animation handles MUST be ID-based.
+They MUST NOT store references to widgets, nodes, or tree structures across frames.
+
+### ANIM-INV-6: No Structural Effects
+
+Animations MUST NOT cause structural changes:
+
+* no insert/remove/reparent
+* no realization/virtualization side-effects
+* no triggering extra layout passes directly
+
+Animations may only affect visual properties that are already legal to vary per frame.
+
+### ANIM-INV-7: Determinism
+
+Given identical:
+
+* start value
+* end value
+* easing
+* duration
+* start timestamp
+* query timestamp
+  the output MUST be identical.
+  No frame-rate dependence, no accumulated drift.
+
+### ANIM-INV-8: Opt-In Only
+
+No implicit or global animation is permitted.
+Animations occur only when explicitly started by code.
+
+### ANIM-INV-9: Allocation Discipline
+
+Per-frame timeline update MUST NOT allocate.
+Starting/stopping animations MAY allocate depending on implementation, but the intended path is: no allocations after warm-up.
+
+---
+
+## 4. Concepts
+
+### 4.1 Animation = value interpolation over time
+
+An animation is defined by:
+
+* start value `from`
+* end value `to`
+* duration
+* easing curve
+* start timestamp
+
+### 4.2 Timeline = engine-owned registry of active animations
+
+The Timeline:
+
+* stores active animations
+* advances them based on `now`
+* makes current values queryable by handle
+* retires finished animations
+
+Timeline is not exposed as a global singleton. It is owned by the engine runtime.
+
+### 4.3 Handles = ID references to active animations
+
+Widgets retain handles in their own internal state (WidgetTree state) if they want to keep querying.
+
+---
+
+## 5. Data Model
+
+### 5.1 AnimationId / Handle
 
 ```rust
-struct Animation<T> {
-    from: T,
-    to: T,
-    duration: f32,   // seconds
-    easing: Easing,
-    start_time: f64, // monotonic timestamp
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AnimationId(pub u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TransitionHandle {
+    pub id: AnimationId,
 }
 ```
 
-Supported `T` types:
-
-* `f32`
-* `f64`
-* `Vec2`
-* `Color`
-* (extensions later)
-
-### 2.2. Timeline
-
-A runtime-owned component that:
-
-* tracks all running animations
-* updates them every frame based on time
-* kills finished animations
-* returns interpolated values
+### 5.2 Easing
 
 ```rust
-struct Timeline {
-    animations: Vec<ActiveAnimation>,
+#[derive(Clone, Copy, Debug)]
+pub enum Easing {
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+    CubicBezier { p1: (f32, f32), p2: (f32, f32) },
 }
 ```
 
-### 2.3. TransitionHandle
-
-Widget internal state holds references to running animations:
-
-```rust
-struct TransitionHandle {
-    id: AnimationId,
-}
-```
-
-So widgets can be told:
-
-```
-start transition
-update via timeline
-stop when done
-```
-
----
-
-# 3. Easing Functions
-
-We support 5 essentials:
-
-* Linear
-* EaseIn
-* EaseOut
-* EaseInOut
-* CubicBezier(p1, p2)
-
-Implementation is tiny.
-Cubic bezier handles 95% of design needs.
-
----
-
-# 4. How Animations Integrate with Widget Tree
-
-Widgets remain declarative.
-
-Animation state lives in widget *internal state*:
-
-Example: button hover:
-
-```rust
-struct ButtonState {
-    hover_progress: f32,     // 0..1
-    hover_anim: Option<TransitionHandle>,
-}
-```
-
-On pointer enter:
-
-```rust
-self.hover_anim = Some(
-    timeline.start(Animation {
-        from: self.hover_progress,
-        to: 1.0,
-        duration: 0.12,
-        easing: EaseOut,
-    })
-);
-```
-
-On pointer leave:
-
-```rust
-self.hover_anim = Some(
-    timeline.start(Animation {
-        from: self.hover_progress,
-        to: 0.0,
-        duration: 0.12,
-        easing: EaseIn,
-    })
-);
-```
-
-During paint:
-
-```rust
-let alpha = self.hover_progress;
-builder.rect(x, y, w, h, theme.primary.with_alpha(alpha), radius);
-```
-
-### Widget never computes time.
-
-### Widget never spawns threads.
-
-### Widget only has interpolated value.
-
----
-
-# 5. Rendering Integration
-
-Timeline ticks at the beginning of frame:
-
-```
-fn render_frame(dt):
-    timeline.update(now)
-    widget_tree.rebuild()
-    widget_tree.layout()
-    widget_tree.paint()
-    renderer.draw()
-```
-
-Animations influence:
-
-* opacity
-* color
-* scale
-* position
-* border / radius
-* scroll offsets
-* size transitions
-
-Since Halcyon uses a retained scene graph, animation results are just normal properties in paint stage.
-
----
-
-# 6. Transitions (Screen-to-Screen)
-
-Screen transitions (push/pop):
-
-* fade in
-* slide in
-* slide out
-* fade out
-* scale + fade
-
-Implemented by wrapping screen widget in a `TransitionLayer` widget:
-
-```
-TransitionLayer {
-    child,
-    progress: f32
-}
-```
-
-Screen push:
-
-```
-progress 0 → 1 over 0.25s
-child moves in while fading
-```
-
-Screen pop:
-
-```
-progress 1 → 0 over 0.25s
-child slides out
-```
-
-You get auto-animated navigation.
-
----
-
-# 7. Scroll Inertia
-
-ScrollArea can use animation engine to provide buttery smooth scroll:
-
-On mouse wheel:
-
-```
-velocity += event.delta
-start deceleration animation
-```
-
-Timeline computes interpolated scroll offset
-→ smooth inertia.
-
----
-
-# 8. Spec: Timeline API
-
-```rust
-pub struct AnimationId(u64);
-
-pub struct Timeline {
-    next_id: u64,
-    active: Vec<ActiveAnimation>,
-}
-
-impl Timeline {
-    pub fn start<T: Interpolatable>(
-        &mut self,
-        anim: Animation<T>,
-    ) -> TransitionHandle;
-
-    pub fn update(&mut self, now: f64);
-
-    pub fn get_value<T>(&self, handle: &TransitionHandle) -> Option<T>;
-}
-```
-
-Animations that expire are removed automatically.
-
----
-
-# 9. Interpolatable Trait
+### 5.3 Interpolatable
 
 ```rust
 pub trait Interpolatable: Clone {
@@ -278,97 +190,226 @@ pub trait Interpolatable: Clone {
 }
 ```
 
-We implement for:
+Required implementations (minimum):
 
-* f32
-* f64
-* Vec2
-* Color
-
-Color interpolation uses linear space.
+* `f32`
+* `f64`
+* `Vec2` (Halcyon’s vector type)
+* `Color` (linear-space interpolation)
 
 ---
 
-# 10. Trading-Specific Use Cases
+## 6. Timeline API (Minimal)
 
-### 10.1. Order-Flow / Charting
+```rust
+pub struct Animation<T> {
+    pub from: T,
+    pub to: T,
+    pub duration: f32, // seconds, > 0
+    pub easing: Easing,
+    pub start_time: f64, // monotonic seconds
+}
 
-Halcyon’s animation system will power:
+pub struct Timeline {
+    next_id: u64,
+    active: Vec<ActiveAnimation>, // internal typed storage
+}
 
-* fade-in selection rectangles
-* highlight hovered candles
-* smooth crosshair transitions
-* smooth chart panning (if chosen)
-* hover fade on wick/body outlines
-* animated object insertion (trendlines, markers)
+impl Timeline {
+    pub fn start<T: Interpolatable + 'static>(&mut self, anim: Animation<T>) -> TransitionHandle;
 
-### 10.2 Ladder / DOM
+    pub fn cancel(&mut self, handle: TransitionHandle);
 
-* flashing price levels
-* fade-out fill indicators
-* animated highlight of sweep
-* smooth movement of best bid/ask columns
+    pub fn update(&mut self, now: f64);
 
-### 10.3 Panels & Workspace
+    pub fn get<T: Interpolatable + 'static>(&self, handle: TransitionHandle) -> Option<T>;
 
-* smooth panel resize
-* tab transitions
-* docking / undocking effects
-* tooltip fade-in
+    pub fn is_active(&self, handle: TransitionHandle) -> bool;
+}
+```
 
-All optional but extremely helpful for readability.
+Notes:
 
----
-
-# 11. Performance Requirements
-
-**Must be trading-safe:**
-
-* 240 FPS stable
-* Zero allocations during animation
-* Linear interpolation is trivial cost
-* Timeline list is tiny (<100 animations)
-* GPU cost: none (just new colors/sizes each frame)
-
-The scene graph diff will pick up changed primitives.
+* `update(now)` is called by the engine once per frame at the designated phase boundary.
+* `get(handle)` is read-only and returns a value snapshot.
+* Finished animations are removed during `update`.
+* If a handle is queried after completion, `get` returns `None`.
 
 ---
 
-# 12. Implementation Checklist (Claude Code)
+## 7. Engine Integration
 
-### Core Engine
+### 7.1 Frame ordering
 
-* [ ] Add `Timeline`, `ActiveAnimation`, `AnimationId`
-* [ ] Add `Interpolatable` trait
-* [ ] Implement easing functions
-* [ ] Implement `start()`, `update()`, `get_value()`
+The engine already owns time and frame loop (RFC-HAL-043). The animation engine plugs in as a passive step:
 
-### Integrate with Halcyon Runtime
+```
+tick(now):
+    run_due_timers(now)            // RFC-HAL-043
+    decide_frame(now)              // RFC-HAL-043
+    (if frame allowed)
+        timeline.update(now_secs)  // RFC-HAL-021
+        apply_deferred_mutations() // RFC-HAL-002 Phase 2
+        rebuild()                  // Phase 3
+        layout()                   // Phase 4
+        scene_build()              // Phase 5
+        render()                   // Phase 6
+```
 
-* [ ] Add timeline to `AppRunner` or `HalcyonRuntime`
-* [ ] Tick `timeline.update(now)` each frame
-* [ ] Inject interpolated values into widget state during `paint`
+Key rule: timeline update happens before layout so that layout/paint see stable values for the frame (ANIM-INV-4).
 
-### Widget Integration
+### 7.2 Where Timeline lives
 
-* [ ] Add `ButtonState` with hover animation
-* [ ] Add `TransitionLayer` widget for screen transitions
-* [ ] Add scroll inertia in `ScrollArea`
-
-### Example
-
-* [ ] Add example with a growing/shrinking panel
-* [ ] Add fade-in/fade-out text example
-* [ ] Add hover-animated button
+Timeline is stored in the engine runtime (AppRunner / runtime object).
+Widgets do not own a Timeline instance. They only store handles and cached values.
 
 ---
 
-# 13. Result
+## 8. Widget Usage Pattern
 
-Once RFC-HAL-020 is implemented:
+### 8.1 Widget stores only values and handles
 
-* Halcyon becomes smooth without being flashy.
-* No magic, no performance drift, no accidental complexity.
-* Every animation is explicitly created and fully controlled.
-* Trading-critical widgets benefit from clarity and subtle motion cues.
-* Future complicated components (dock panels, chart overlays) slide in effortlessly.
+Example state:
+
+```rust
+struct ButtonState {
+    hover_t: f32, // 0..1 cached value for rendering
+    hover_anim: Option<TransitionHandle>,
+}
+```
+
+### 8.2 Start / replace animation (hover)
+
+On pointer enter:
+
+* start animation from current cached value to 1.0
+* store handle
+* request redraw (normal invalidation path)
+
+On pointer leave:
+
+* start animation from current cached value to 0.0
+* store new handle
+
+### 8.3 Value refresh during frame
+
+During rebuild or paint prep (where widget reads runtime services), the widget may do:
+
+* if it has a handle and Timeline returns a value, update cached `hover_t`
+* otherwise clear handle
+
+**The widget never computes time.**
+It simply consumes the interpolated value snapshot.
+
+---
+
+## 9. Screen Transitions
+
+### 9.1 TransitionLayer widget
+
+A TransitionLayer wraps another widget tree (screen root) and applies:
+
+* alpha fade
+* translation
+* scale
+  based on a single `progress` value `0..1`.
+
+```rust
+struct TransitionLayer {
+    progress: f32, // derived from Timeline handle
+    // child widget
+}
+```
+
+### 9.2 Navigation integration
+
+Navigation remains event-driven and applied via deferred mutation (RFC-HAL-002).
+Transitions do not change navigation semantics. They only change visuals.
+
+A push/pop sequence:
+
+* engine initiates transition progress animation
+* screen stack mutation remains constitutionally correct
+* visual layer blends old/new screen during the transition window
+
+This RFC only defines the motion tool; navigation policy remains elsewhere.
+
+---
+
+## 10. What This RFC Explicitly Does NOT Do
+
+### 10.1 No scroll inertia
+
+Scroll inertia is not desired and not implemented here.
+Any smoothness for scrolling comes from:
+
+* the OS delivering scroll deltas smoothly (trackpad, touchpad)
+* Halcyon applying deltas deterministically per event/tick
+* optional stable per-frame integration inside the scroll subsystem (not here)
+
+This RFC will not create conflicting scroll behavior.
+
+### 10.2 No implicit animations
+
+No “animate all layout changes”.
+No “auto tween between states”.
+No theme-driven motion defaults.
+
+### 10.3 No scheduler
+
+Timeline does not wake the engine. It does not request frames directly.
+Frame emission is governed by RFC-HAL-043.
+
+---
+
+## 11. Performance Requirements
+
+* Timeline update is O(active animations).
+* No allocations during `update`.
+* Typical active animations count should remain small (<100).
+* Easing evaluation must be constant time.
+* Cubic bezier evaluation should be efficient and deterministic.
+
+---
+
+## 12. Implementation Checklist
+
+### Core
+
+* Add `Timeline`, `AnimationId`, `TransitionHandle`
+* Add `Interpolatable` implementations: `f32`, `f64`, `Vec2`, `Color`
+* Implement `Easing` evaluation
+
+### Engine wiring
+
+* Store Timeline in runtime
+* Call `timeline.update(now)` at the defined frame phase boundary (pre-layout)
+* Ensure no renderer access to Timeline
+
+### Minimal demo / proof
+
+* Hover fade button (alpha)
+* Panel expand/collapse (height or scale)
+* Screen push transition (fade + slide)
+
+---
+
+## 13. Acceptance Criteria
+
+RFC-HAL-021 is satisfied when all are true:
+
+1. Timeline exists and is engine-owned.
+2. Widgets can start an animation and receive interpolated values by handle.
+3. No gesture concepts exist in the animation module.
+4. Timeline update is phase-safe and allocation-free per frame.
+5. Screen transitions can be expressed as a wrapper layer consuming a `progress` value.
+6. No scroll inertia, no physics, no hidden scheduler.
+
+---
+
+## 14. Authoritative Statement
+
+**AUTH-021:**
+Halcyon animations are a deterministic value interpolation utility, driven by the engine’s monotonic time, consuming no ownership of authoritative state, and producing only frame-stable value snapshots for visual presentation.
+
+---

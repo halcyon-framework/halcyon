@@ -538,7 +538,10 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
     for &node_id in tree.scroll_anchor_nodes() {
         if let Some(node) = tree.node(node_id) {
             if let Some(scroll) = node.widget.as_any().downcast_ref::<ScrollArea>() {
-                let scroll_y = scroll.target_scroll_y();
+                // INV-LIST-VISUAL-SYNC-1: Use visual_scroll_y (NOT target_scroll_y).
+                // The scroll transform uses visual_offset, so visible_range must match.
+                // Using target would cause mismatch during smooth scrolling.
+                let scroll_y = scroll.visual_scroll_y();
                 work.push((node_id, scroll_y, scroll.content));
             }
         }
@@ -594,7 +597,10 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
     for &node_id in tree.scroll_anchor_nodes() {
         if let Some(node) = tree.node(node_id) {
             if let Some(scroll) = node.widget.as_any().downcast_ref::<ScrollArea>() {
-                let scroll_y = scroll.target_scroll_y();
+                // INV-LIST-VISUAL-SYNC-1: Use visual_scroll_y (NOT target_scroll_y).
+                // The scroll transform uses visual_offset, so visible_range must match.
+                // Using target would cause mismatch during smooth scrolling.
+                let scroll_y = scroll.visual_scroll_y();
                 work.push((node_id, scroll_y, scroll.content));
             }
         }
