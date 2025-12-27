@@ -24,5 +24,6 @@ pub mod text_engine;
 pub mod text_linebreaker;
 pub mod text_shaper;
 pub mod theme;
+pub mod transition;
 pub mod widget;
 pub mod widget_tree;

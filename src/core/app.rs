@@ -1,4 +1,3 @@
-use crate::core::animation::Timeline;
 use crate::core::event::RawInputEvent;
 use crate::core::event_router::EventRouter;
 use crate::core::input_fusion::InputFusion;
@@ -10,6 +9,7 @@ use crate::core::scheduler::HighFreqScheduler;
 use crate::core::scroll_link::ScrollLinkCoordinator;
 use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
+use crate::core::transition::TransitionLayer;
 use crate::core::widget::{LayoutContext, PaintContext};
 use crate::core::widget_tree::{NodeId, OverflowMode, WidgetDirty, WidgetTree};
 use crate::prelude::ScrollArea;
@@ -873,8 +873,8 @@ pub fn run_single_frame(
 ) {
     // Build scene (layout + paint)
     // Note: frame_time_ms = 0 since this is a single-frame render without ticker
-    // RFC-HAL-021: Empty timeline for single-frame render (no animations)
-    let empty_timeline = crate::core::animation::Timeline::new();
+    // RFC-HAL-021 Stage 3: Empty TransitionLayer for single-frame render (no animations)
+    let transition_layer = crate::core::transition::TransitionLayer::new();
     let scene = {
         let text_engine = renderer.text_engine_mut();
         build_scene(
@@ -884,7 +884,7 @@ pub fn run_single_frame(
             theme,
             text_engine,
             0,
-            &empty_timeline,
+            transition_layer.timeline(),
         )
     };
 
@@ -1385,8 +1385,9 @@ pub fn run_ui_loop<F>(
     let mut scheduler = HighFreqScheduler::default_120hz();
     // RFC-HAL-133: Scroll link coordinator for synchronized scrolling
     let mut scroll_link = ScrollLinkCoordinator::new();
-    // RFC-HAL-021: Animation timeline for value interpolation
-    let mut timeline = Timeline::new();
+    // RFC-HAL-021 Stage 3: TransitionLayer owns animation timelines and policy
+    // INV-TL-4: TransitionLayer is the sole animation policy owner
+    let mut transition_layer = TransitionLayer::new();
     let mut frame_id: u64 = 0;
     let mut fused_events = Vec::new();
 
@@ -1432,11 +1433,11 @@ pub fn run_ui_loop<F>(
         let dt_secs = frame_time.dt.as_secs_f32();
         widget_tree.update_scroll_animations(dt_secs);
 
-        // 4.55 RFC-HAL-021: Update animation timeline BEFORE layout.
-        //      ANIM-INV-3: Uses engine's monotonic time (ticker.frame_time_ms).
+        // 4.55 RFC-HAL-021 Stage 3: Advance TransitionLayer BEFORE layout.
+        //      INV-TL-3: Timeline does not request frames; caller decides when to call.
         //      ANIM-INV-4: Must complete before layout begins.
         let now_secs = ticker.frame_time_ms(frame_time.now) as f64 / 1000.0;
-        timeline.update(now_secs);
+        transition_layer.advance(now_secs);
 
         // 4.6 RFC-HAL-088 Stage 3: Recompute positions and viewports for hit-testing
         //     This ensures hit-test regions match what's currently displayed.
@@ -1482,7 +1483,8 @@ pub fn run_ui_loop<F>(
 
             // Fallback: normal widget routing
             // RFC-HAL-038 Stage 2: Pass root for Tab navigation
-            // RFC-HAL-021 Stage 2.5: Animation capability optional (deferred to Stage 3)
+            // RFC-HAL-021 Stage 3: Animation capability optional (None for now; injection TBD)
+            // INV-TL-2: Router accepts animation capability but does not own or create it
             event_router.route_input_event(&mut widget_tree, event, Some(active_root), None);
         }
 
@@ -1526,7 +1528,8 @@ pub fn run_ui_loop<F>(
         // 10. Build scene
         // Note: active_root already computed for Tab navigation at step 6
         // RFC-HAL-101 Stage-4C: Pass frame_time_ms for caret blinking
-        // RFC-HAL-021: Pass timeline for animation value consumption
+        // RFC-HAL-021 Stage 3: Pass timeline from TransitionLayer for animation value consumption
+        // INV-TL-1: Widgets query values via handles, not references
         let frame_time_ms = ticker.frame_time_ms(frame_time.now);
         let scene = build_scene(
             &mut widget_tree,
@@ -1535,7 +1538,7 @@ pub fn run_ui_loop<F>(
             &theme,
             text_engine.as_mut(),
             frame_time_ms,
-            &timeline,
+            transition_layer.timeline(),
         );
 
         // 11. Create and publish SceneFrame to swapchain (RFC-HAL-045)
@@ -3113,8 +3116,9 @@ impl App {
         let mut fused_events = Vec::new();
         let mut last_cursor_pos = (0.0, 0.0);
         let mut current_modifiers = Modifiers::default();
-        // RFC-HAL-021: Animation timeline
-        let mut timeline = crate::core::animation::Timeline::new();
+        // RFC-HAL-021 Stage 3: TransitionLayer owns animation timelines and policy
+        // INV-TL-4: TransitionLayer is the sole animation policy owner
+        let mut transition_layer = crate::core::transition::TransitionLayer::new();
 
         event_loop
             .run(move |event, elwt| {
@@ -3256,7 +3260,8 @@ impl App {
                                     {
                                         continue;
                                     }
-                                    // RFC-HAL-021 Stage 2.5: Animation capability optional
+                                    // RFC-HAL-021 Stage 3: Animation capability optional
+                                    // INV-TL-2: Router accepts but does not own animation
                                     event_router.route_input_event(
                                         &mut widget_tree,
                                         event,
@@ -3293,9 +3298,10 @@ impl App {
                                 }
 
                                 // Build and render scene
-                                // RFC-HAL-021: Update timeline and pass to build_scene
+                                // RFC-HAL-021 Stage 3: Advance TransitionLayer and pass timeline to build_scene
+                                // INV-TL-3: Timeline does not request frames; caller decides when to call
                                 let now_secs = ticker.frame_time_ms(frame_time.now) as f64 / 1000.0;
-                                timeline.update(now_secs);
+                                transition_layer.advance(now_secs);
                                 let frame_time_ms = ticker.frame_time_ms(frame_time.now);
                                 let scene = build_scene(
                                     &mut widget_tree,
@@ -3304,7 +3310,7 @@ impl App {
                                     &theme,
                                     renderer.text_engine_mut(),
                                     frame_time_ms,
-                                    &timeline,
+                                    transition_layer.timeline(),
                                 );
 
                                 if let Err(e) = renderer.render(&scene) {

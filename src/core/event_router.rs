@@ -1884,15 +1884,22 @@ impl EventRouter {
     /// RFC-HAL-033: Converts FusedInputEvent to existing Event types for widget dispatch
     /// RFC-HAL-038 Stage 2: Added optional root parameter for Tab navigation
     #[allow(deprecated)] // Uses deprecated route_pointer_event/route_key_event internally during transition
-    /// RFC-HAL-021 Stage 2.5: Route input event with optional animation capability.
-    /// Timeline is passed as parameter to avoid global state.
-    /// Currently unused - animation capability deferred to Stage 3.
+    /// RFC-HAL-021 Stage 3: Route input event with optional animation capability.
+    ///
+    /// # Arguments
+    /// * `tree` - The widget tree to route through
+    /// * `event` - The fused input event to route
+    /// * `root` - Optional root node for focus scope (Tab navigation)
+    /// * `_animation` - Optional animation capability from TransitionLayer
+    ///
+    /// INV-TL-2: Router accepts animation capability but does not own or create it.
+    /// Animation capability may be absent (None) for events that don't need it.
     pub fn route_input_event(
         &mut self,
         tree: &mut WidgetTree,
         event: FusedInputEvent,
         root: Option<crate::core::widget_tree::NodeId>,
-        _timeline: Option<&mut crate::core::animation::Timeline>,
+        _animation: Option<crate::core::animation::AnimationContext<'_>>,
     ) {
         match event {
             FusedInputEvent::PointerMove { pos, .. } => {
