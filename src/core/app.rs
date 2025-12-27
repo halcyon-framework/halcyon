@@ -1432,12 +1432,6 @@ pub fn run_ui_loop<F>(
             ticker.notify_reason(FrameReason::Animation);
         }
 
-        // RFC-HAL-021: Signal animation if timeline has active animations.
-        // This ensures continuous frames while animations are running.
-        if timeline.has_active_animations() {
-            ticker.notify_reason(FrameReason::Animation);
-        }
-
         // 5. Process input fusion (flush coalesced events)
         input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
 
