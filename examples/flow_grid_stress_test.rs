@@ -25,6 +25,7 @@ fn main() {
     );
     println!("Window: 800x600");
     println!("Resize window to see buttons reflow into different column counts");
+    println!("Hover over buttons to see RFC-HAL-021 smooth hover animations");
     println!("==============================");
 
     let app =

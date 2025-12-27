@@ -170,8 +170,8 @@ impl Widget for Button {
         // This provides smooth visual feedback during hover transitions
         let hover_alpha = self.hover_t.get();
         if hover_alpha > 0.001 {
-            // Subtle white overlay for hover highlight effect
-            let overlay_color = Color::rgba(1.0, 1.0, 1.0, hover_alpha * 0.1);
+            // White overlay for hover highlight effect (25% max opacity)
+            let overlay_color = Color::rgba(1.0, 1.0, 1.0, hover_alpha * 0.25);
             cx.scene
                 .push_rounded_rect(rect, overlay_color, cx.theme.geometry.button.radius, 3);
         }
