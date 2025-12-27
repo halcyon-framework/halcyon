@@ -86,9 +86,15 @@ fn setup_button_test(click_count: Rc<RefCell<u32>>) -> (Button, WidgetTree) {
 
 fn get_event_context(tree: &mut WidgetTree, root: NodeId) -> EventContext<'_> {
     let tree_id = tree.node(root).unwrap().id;
-    // Create EventContext with valid TreeWidgetId, null tree pointer, 0 frame time, null clipboard
-    // (We don't actually use the tree pointer, frame time, or clipboard in these tests)
-    EventContext::new(tree_id, std::ptr::null_mut(), 0, std::ptr::null_mut())
+    // Create EventContext with valid TreeWidgetId, null tree pointer, 0 frame time, null clipboard, null timeline
+    // (We don't actually use the tree pointer, frame time, clipboard, or timeline in these tests)
+    EventContext::new(
+        tree_id,
+        std::ptr::null_mut(),
+        0,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+    )
 }
 
 // ============================================================================
@@ -571,7 +577,8 @@ fn test_paint_does_not_emit_callback() {
     let theme = Theme::dark();
     let mut text_engine = FontManagerTextEngine::new();
     let mut scene = SceneBuilder::new();
-    let mut cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0);
+    let timeline = halcyon::core::animation::Timeline::new();
+    let mut cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0, &timeline);
     let rect = RectF::new(0.0, 0.0, 100.0, 40.0);
 
     button.paint(&mut cx, rect, &[]);

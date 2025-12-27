@@ -2872,6 +2872,7 @@ impl TextArea {
             std::ptr::null_mut(),
             0,
             std::ptr::null_mut(),
+            std::ptr::null_mut(),
         );
         self.handle_scrollbar_down(&mut cx, &pe)
     }
@@ -2890,6 +2891,7 @@ impl TextArea {
             crate::utils::id::TreeWidgetId(0),
             std::ptr::null_mut(),
             0,
+            std::ptr::null_mut(),
             std::ptr::null_mut(),
         );
         self.handle_scrollbar_h_down(&mut cx, &pe)

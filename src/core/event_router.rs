@@ -46,6 +46,8 @@ pub struct EventRouter {
     last_projected_hit: Option<crate::core::input_projection::ProjectedHitResult>,
     /// Current modifier state (updated from KeyDown/KeyUp events)
     current_modifiers: Modifiers,
+    /// RFC-HAL-021: Animation timeline pointer (set before routing, used during dispatch)
+    timeline_ptr: *mut crate::core::animation::Timeline,
 }
 
 impl EventRouter {
@@ -61,12 +63,18 @@ impl EventRouter {
             clipboard: crate::platform::clipboard::Clipboard::new(),
             last_projected_hit: None,
             current_modifiers: Modifiers::default(),
+            timeline_ptr: std::ptr::null_mut(),
         }
     }
 
     /// RFC-HAL-101 Stage-4: Set the current frame time before routing events.
     pub fn set_frame_time_ms(&mut self, frame_time_ms: u64) {
         self.frame_time_ms = frame_time_ms;
+    }
+
+    /// RFC-HAL-021: Set the timeline pointer before routing events.
+    pub fn set_timeline(&mut self, timeline: *mut crate::core::animation::Timeline) {
+        self.timeline_ptr = timeline;
     }
 
     /// RFC-HAL-056: Get clipboard pointer for EventContext
@@ -504,8 +512,13 @@ impl EventRouter {
                         phase
                     );
                 }
-                let mut cx =
-                    EventContext::new(widget_id, tree_ptr, self.frame_time_ms, clipboard_ptr);
+                let mut cx = EventContext::new(
+                    widget_id,
+                    tree_ptr,
+                    self.frame_time_ms,
+                    clipboard_ptr,
+                    self.timeline_ptr,
+                );
                 let handled = node.widget.handle_event(&mut cx, event, phase);
 
                 // Process capture/focus requests from widget
@@ -693,6 +706,7 @@ impl EventRouter {
                                 tree_ptr,
                                 self.frame_time_ms,
                                 clipboard_ptr,
+                                self.timeline_ptr,
                             );
                             node.widget.on_gesture_cancel(&mut cx, *loser_kind);
                             tracing::debug!(
@@ -712,6 +726,7 @@ impl EventRouter {
                             tree_ptr,
                             self.frame_time_ms,
                             clipboard_ptr,
+                            self.timeline_ptr,
                         );
                         node.widget.on_gesture_commit(&mut cx, winner_kind);
                         tracing::debug!(
@@ -826,6 +841,7 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
+                        self.timeline_ptr,
                     );
                     node.widget.on_gesture_cancel(&mut cx, *kind);
                     tracing::debug!(
@@ -1072,8 +1088,13 @@ impl EventRouter {
             // Convert projected action to appropriate event/call
             if let Some(node_id) = tree.find_node_by_widget_id(realized_id) {
                 if let Some(node) = tree.node_mut(node_id) {
-                    let mut cx =
-                        EventContext::new(realized_id, tree_ptr, self.frame_time_ms, clipboard_ptr);
+                    let mut cx = EventContext::new(
+                        realized_id,
+                        tree_ptr,
+                        self.frame_time_ms,
+                        clipboard_ptr,
+                        self.timeline_ptr,
+                    );
 
                     match action {
                         ProjectedAction::Select { .. } | ProjectedAction::Focus => {
@@ -1110,8 +1131,13 @@ impl EventRouter {
         // Find container and dispatch
         if let Some(node_id) = tree.find_node_by_widget_id(container_id) {
             if let Some(node) = tree.node_mut(node_id) {
-                let mut cx =
-                    EventContext::new(container_id, tree_ptr, self.frame_time_ms, clipboard_ptr);
+                let mut cx = EventContext::new(
+                    container_id,
+                    tree_ptr,
+                    self.frame_time_ms,
+                    clipboard_ptr,
+                    self.timeline_ptr,
+                );
 
                 // INV-NO-IMPLICIT-REALIZE-1: handle_projected_action must not trigger realization
                 let handled =
@@ -1198,8 +1224,13 @@ impl EventRouter {
         if let Some(old_id) = old_focus {
             if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
                 if let Some(node) = tree.node_mut(node_id) {
-                    let mut cx =
-                        EventContext::new(old_id, tree_ptr, self.frame_time_ms, clipboard_ptr);
+                    let mut cx = EventContext::new(
+                        old_id,
+                        tree_ptr,
+                        self.frame_time_ms,
+                        clipboard_ptr,
+                        self.timeline_ptr,
+                    );
                     node.widget.on_blur(&mut cx);
                     tracing::debug!(
                         "RFC-HAL-038: on_blur called for TreeWidgetId({:?})",
@@ -1213,8 +1244,13 @@ impl EventRouter {
         if let Some(new_id) = new_focus {
             if let Some(node_id) = tree.find_node_by_widget_id(new_id) {
                 if let Some(node) = tree.node_mut(node_id) {
-                    let mut cx =
-                        EventContext::new(new_id, tree_ptr, self.frame_time_ms, clipboard_ptr);
+                    let mut cx = EventContext::new(
+                        new_id,
+                        tree_ptr,
+                        self.frame_time_ms,
+                        clipboard_ptr,
+                        self.timeline_ptr,
+                    );
                     node.widget.on_focus(&mut cx);
                     tracing::debug!(
                         "RFC-HAL-038: on_focus called for TreeWidgetId({:?})",
@@ -1244,8 +1280,13 @@ impl EventRouter {
             let tree_ptr = tree as *mut WidgetTree;
             if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
                 if let Some(node) = tree.node_mut(node_id) {
-                    let mut cx =
-                        EventContext::new(old_id, tree_ptr, self.frame_time_ms, clipboard_ptr);
+                    let mut cx = EventContext::new(
+                        old_id,
+                        tree_ptr,
+                        self.frame_time_ms,
+                        clipboard_ptr,
+                        self.timeline_ptr,
+                    );
                     node.widget.on_blur(&mut cx);
                     tracing::debug!(
                         "RFC-HAL-038: on_blur called for TreeWidgetId({:?}) (focus cleared)",
@@ -1729,7 +1770,13 @@ impl EventRouter {
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard_ptr = self.clipboard_ptr();
         if let Some(node) = tree.node_mut(node_id) {
-            let mut cx = EventContext::new(focused_id, tree_ptr, self.frame_time_ms, clipboard_ptr);
+            let mut cx = EventContext::new(
+                focused_id,
+                tree_ptr,
+                self.frame_time_ms,
+                clipboard_ptr,
+                self.timeline_ptr,
+            );
             node.widget.on_keyboard_activate(&mut cx);
             tracing::debug!(
                 "RFC-HAL-038 Stage 6: Activated TreeWidgetId({:?}) via keyboard",
@@ -1783,8 +1830,13 @@ impl EventRouter {
         if let Some(old_id) = self.hovered_widget {
             if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
                 if let Some(node) = tree.node_mut(node_id) {
-                    let mut cx =
-                        EventContext::new(old_id, tree_ptr, self.frame_time_ms, clipboard_ptr);
+                    let mut cx = EventContext::new(
+                        old_id,
+                        tree_ptr,
+                        self.frame_time_ms,
+                        clipboard_ptr,
+                        self.timeline_ptr,
+                    );
                     node.widget.on_hover_leave(&mut cx);
                     tracing::debug!(
                         "RFC-HAL-038 Stage 7: on_hover_leave for TreeWidgetId({:?})",
@@ -1798,8 +1850,13 @@ impl EventRouter {
         if let Some(new_id) = effective_new {
             if let Some(node_id) = tree.find_node_by_widget_id(new_id) {
                 if let Some(node) = tree.node_mut(node_id) {
-                    let mut cx =
-                        EventContext::new(new_id, tree_ptr, self.frame_time_ms, clipboard_ptr);
+                    let mut cx = EventContext::new(
+                        new_id,
+                        tree_ptr,
+                        self.frame_time_ms,
+                        clipboard_ptr,
+                        self.timeline_ptr,
+                    );
                     node.widget.on_hover_enter(&mut cx);
                     tracing::debug!(
                         "RFC-HAL-038 Stage 7: on_hover_enter for TreeWidgetId({:?})",

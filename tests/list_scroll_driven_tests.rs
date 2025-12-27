@@ -27,7 +27,13 @@ fn make_event_context() -> halcyon::core::widget::EventContext<'static> {
         0,
     );
     let tree_id = tree.node(root).unwrap().id;
-    halcyon::core::widget::EventContext::new(tree_id, std::ptr::null_mut(), 0, std::ptr::null_mut())
+    halcyon::core::widget::EventContext::new(
+        tree_id,
+        std::ptr::null_mut(),
+        0,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+    )
 }
 
 // ============================================================================

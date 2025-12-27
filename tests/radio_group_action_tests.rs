@@ -298,7 +298,8 @@ fn paint_emits_nothing() {
     let theme = Theme::dark();
     let mut text_engine = FontManagerTextEngine::new();
     let mut scene = SceneBuilder::new();
-    let mut paint_cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0);
+    let timeline = halcyon::core::animation::Timeline::new();
+    let mut paint_cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0, &timeline);
     let rect = RectF::new(0.0, 0.0, 100.0, 60.0);
     group.paint(&mut paint_cx, rect, &[]);
 

@@ -272,6 +272,8 @@ pub struct PaintContext<'a> {
     pub text_engine: &'a mut dyn TextEngine,
     /// RFC-HAL-101 Stage-4C: Frame time in milliseconds for caret blinking
     frame_time_ms: u64,
+    /// RFC-HAL-021: Animation timeline for reading interpolated values
+    timeline: &'a crate::core::animation::Timeline,
 }
 
 impl<'a> PaintContext<'a> {
@@ -281,6 +283,7 @@ impl<'a> PaintContext<'a> {
         theme: &'a Theme,
         text_engine: &'a mut dyn TextEngine,
         frame_time_ms: u64,
+        timeline: &'a crate::core::animation::Timeline,
     ) -> Self {
         Self {
             tree,
@@ -288,12 +291,24 @@ impl<'a> PaintContext<'a> {
             theme,
             text_engine,
             frame_time_ms,
+            timeline,
         }
     }
 
     /// RFC-HAL-101 Stage-4C: Get frame time in milliseconds for animations.
     pub fn frame_time_ms(&self) -> u64 {
         self.frame_time_ms
+    }
+
+    /// RFC-HAL-021: Get an animation value from the timeline.
+    ///
+    /// Returns the current interpolated value for the given handle, or None
+    /// if the animation has completed or was cancelled.
+    pub fn get_animation<T: crate::core::animation::Interpolatable>(
+        &self,
+        handle: crate::core::animation::TransitionHandle,
+    ) -> Option<T> {
+        self.timeline.get(handle)
     }
 }
 
@@ -331,6 +346,9 @@ pub struct EventContext<'a> {
     /// RFC-HAL-128 Stage 3: Pending gesture commit request.
     /// INV-GA5: Commit only happens when explicitly requested.
     pending_gesture_commit: bool,
+
+    /// RFC-HAL-021: Animation timeline for starting animations
+    timeline: *mut crate::core::animation::Timeline,
 }
 
 impl<'a> EventContext<'a> {
@@ -339,6 +357,7 @@ impl<'a> EventContext<'a> {
         tree: *mut WidgetTree,
         frame_time_ms: u64,
         clipboard: *mut crate::platform::clipboard::Clipboard,
+        timeline: *mut crate::core::animation::Timeline,
     ) -> Self {
         Self {
             widget_id,
@@ -358,6 +377,8 @@ impl<'a> EventContext<'a> {
             fused_modifiers: None,
             // RFC-HAL-128 Stage 3: No commit request initially
             pending_gesture_commit: false,
+            // RFC-HAL-021: Animation timeline
+            timeline,
         }
     }
 
@@ -368,6 +389,7 @@ impl<'a> EventContext<'a> {
         tree: *mut WidgetTree,
         frame_time_ms: u64,
         clipboard: *mut crate::platform::clipboard::Clipboard,
+        timeline: *mut crate::core::animation::Timeline,
         global_pos: Option<crate::core::math::Point>,
         local_pos: Option<crate::core::math::Point>,
         delta: Option<(f32, f32)>,
@@ -392,6 +414,8 @@ impl<'a> EventContext<'a> {
             fused_modifiers: modifiers,
             // RFC-HAL-128 Stage 3: No commit request initially
             pending_gesture_commit: false,
+            // RFC-HAL-021: Animation timeline
+            timeline,
         }
     }
 
@@ -465,6 +489,18 @@ impl<'a> EventContext<'a> {
     /// Used for caret blinking and other time-based widget state.
     pub fn frame_time_ms(&self) -> u64 {
         self.frame_time_ms
+    }
+
+    /// RFC-HAL-021: Start an animation on the timeline.
+    ///
+    /// Returns a TransitionHandle that can be used to query the animated value.
+    /// The widget should store this handle and the current value in its state.
+    pub fn start_animation<T: crate::core::animation::Interpolatable>(
+        &mut self,
+        animation: crate::core::animation::Animation<T>,
+    ) -> crate::core::animation::TransitionHandle {
+        // Safety: timeline pointer is valid for duration of event dispatch
+        unsafe { (*self.timeline).start(animation) }
     }
 
     /// RFC-HAL-026: Mark this widget as needing layout from event handler

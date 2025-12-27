@@ -758,6 +758,7 @@ pub fn post_layout_populate_input_projections(tree: &mut WidgetTree) {
 /// Note: Input processing must be done BEFORE calling this function.
 ///
 /// RFC-HAL-101 Stage-4C: Added frame_time_ms for caret blinking.
+/// RFC-HAL-021: Added timeline for animation value consumption during paint.
 pub fn build_scene(
     widget_tree: &mut WidgetTree,
     root: NodeId,
@@ -765,6 +766,7 @@ pub fn build_scene(
     theme: &Theme,
     text_engine: &mut dyn TextEngine,
     frame_time_ms: u64,
+    timeline: &crate::core::animation::Timeline,
 ) -> SceneGraph {
     // =========================================================================
     // RFC-HAL-131A/C ENGINE LAW: Frame Pipeline Ordering
@@ -827,7 +829,14 @@ pub fn build_scene(
     post_layout_sync_scroll_to_lists(widget_tree);
 
     // 5. Build scene
-    let scene = paint_tree(widget_tree, root, theme, text_engine, frame_time_ms);
+    let scene = paint_tree(
+        widget_tree,
+        root,
+        theme,
+        text_engine,
+        frame_time_ms,
+        timeline,
+    );
 
     // RFC-HAL-021: Mark layout phase ended (debug invariant ANIM-INV-4).
     // Timeline can now be mutated again in the next frame.
@@ -864,9 +873,19 @@ pub fn run_single_frame(
 ) {
     // Build scene (layout + paint)
     // Note: frame_time_ms = 0 since this is a single-frame render without ticker
+    // RFC-HAL-021: Empty timeline for single-frame render (no animations)
+    let empty_timeline = crate::core::animation::Timeline::new();
     let scene = {
         let text_engine = renderer.text_engine_mut();
-        build_scene(widget_tree, root, constraints, theme, text_engine, 0)
+        build_scene(
+            widget_tree,
+            root,
+            constraints,
+            theme,
+            text_engine,
+            0,
+            &empty_timeline,
+        )
     };
 
     // Render
@@ -1083,9 +1102,17 @@ pub fn paint_tree(
     theme: &Theme,
     text_engine: &mut dyn TextEngine,
     frame_time_ms: u64,
+    timeline: &crate::core::animation::Timeline,
 ) -> SceneGraph {
     let mut scene_builder = SceneBuilder::new();
-    let mut cx = PaintContext::new(tree, &mut scene_builder, theme, text_engine, frame_time_ms);
+    let mut cx = PaintContext::new(
+        tree,
+        &mut scene_builder,
+        theme,
+        text_engine,
+        frame_time_ms,
+        timeline,
+    );
 
     // RFC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
     // RFC-HAL-035: Start with ancestor_dirty=false; root determines its own dirtiness
@@ -1446,6 +1473,8 @@ pub fn run_ui_loop<F>(
 
         // RFC-HAL-101 Stage-4: Set frame time for caret blinking
         event_router.set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
+        // RFC-HAL-021: Set timeline pointer for animation starting
+        event_router.set_timeline(&mut timeline as *mut _);
 
         for event in fused_events.drain(..) {
             if app_root.handle_fused_input_modal_first(&event, &mut widget_tree) {
@@ -1498,6 +1527,7 @@ pub fn run_ui_loop<F>(
         // 10. Build scene
         // Note: active_root already computed for Tab navigation at step 6
         // RFC-HAL-101 Stage-4C: Pass frame_time_ms for caret blinking
+        // RFC-HAL-021: Pass timeline for animation value consumption
         let frame_time_ms = ticker.frame_time_ms(frame_time.now);
         let scene = build_scene(
             &mut widget_tree,
@@ -1506,6 +1536,7 @@ pub fn run_ui_loop<F>(
             &theme,
             text_engine.as_mut(),
             frame_time_ms,
+            &timeline,
         );
 
         // 11. Create and publish SceneFrame to swapchain (RFC-HAL-045)
@@ -3083,6 +3114,8 @@ impl App {
         let mut fused_events = Vec::new();
         let mut last_cursor_pos = (0.0, 0.0);
         let mut current_modifiers = Modifiers::default();
+        // RFC-HAL-021: Animation timeline
+        let mut timeline = crate::core::animation::Timeline::new();
 
         event_loop
             .run(move |event, elwt| {
@@ -3216,6 +3249,8 @@ impl App {
                                 // RFC-HAL-101 Stage-4: Set frame time for caret blinking
                                 event_router
                                     .set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
+                                // RFC-HAL-021: Set timeline pointer for animation starting
+                                event_router.set_timeline(&mut timeline as *mut _);
 
                                 // Route events through AppRoot first
                                 for event in fused_events.drain(..) {
@@ -3259,6 +3294,9 @@ impl App {
                                 }
 
                                 // Build and render scene
+                                // RFC-HAL-021: Update timeline and pass to build_scene
+                                let now_secs = ticker.frame_time_ms(frame_time.now) as f64 / 1000.0;
+                                timeline.update(now_secs);
                                 let frame_time_ms = ticker.frame_time_ms(frame_time.now);
                                 let scene = build_scene(
                                     &mut widget_tree,
@@ -3267,6 +3305,7 @@ impl App {
                                     &theme,
                                     renderer.text_engine_mut(),
                                     frame_time_ms,
+                                    &timeline,
                                 );
 
                                 if let Err(e) = renderer.render(&scene) {

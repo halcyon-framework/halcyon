@@ -1,5 +1,9 @@
 // RFC-HAL-011: Button (Interactive Control)
+// RFC-HAL-021: Hover animation support
 
+use std::cell::Cell;
+
+use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{
     Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints,
@@ -30,6 +34,12 @@ pub struct Button {
     bounds: Size,
     /// RFC-HAL-038: Whether this button currently has keyboard focus
     focused: bool,
+    /// RFC-HAL-021: Cached hover animation value [0.0, 1.0]
+    /// Uses Cell for interior mutability during paint (RFC-HAL-021 value consumption)
+    hover_t: Cell<f32>,
+    /// RFC-HAL-021: Handle to active hover animation (if any)
+    /// Uses Cell for interior mutability during paint (to clear finished animations)
+    hover_anim: Cell<Option<TransitionHandle>>,
 }
 
 impl Button {
@@ -42,6 +52,8 @@ impl Button {
             on_click: None,
             bounds: Size::zero(),
             focused: false,
+            hover_t: Cell::new(0.0),
+            hover_anim: Cell::new(None),
         }
     }
 
@@ -113,8 +125,18 @@ impl Widget for Button {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-011 Section 3.6: Draw background based on state
+        // RFC-HAL-021: Consume animation value and update cached hover_t
+        if let Some(handle) = self.hover_anim.get() {
+            if let Some(value) = cx.get_animation::<f32>(handle) {
+                // Animation in progress: update cached value
+                self.hover_t.set(value);
+            } else {
+                // Animation completed: clear handle, keep final hover_t
+                self.hover_anim.set(None);
+            }
+        }
 
+        // RFC-HAL-011 Section 3.6: Draw background based on state
         let bg_color = match self.state {
             ButtonState::Normal => cx.theme.colors.button_background,
             ButtonState::Hovered => cx.theme.colors.button_hover,
@@ -143,6 +165,16 @@ impl Widget for Button {
         // rect is already absolute coordinates from paint_node()
         cx.scene
             .push_rounded_rect(rect, bg_color, cx.theme.geometry.button.radius, 2);
+
+        // RFC-HAL-021: Draw animated hover overlay using hover_t as alpha
+        // This provides smooth visual feedback during hover transitions
+        let hover_alpha = self.hover_t.get();
+        if hover_alpha > 0.001 {
+            // Subtle white overlay for hover highlight effect
+            let overlay_color = Color::rgba(1.0, 1.0, 1.0, hover_alpha * 0.1);
+            cx.scene
+                .push_rounded_rect(rect, overlay_color, cx.theme.geometry.button.radius, 3);
+        }
 
         // Paint text with proper vertical centering
         // Get text info from child Label if available
@@ -325,22 +357,41 @@ impl Widget for Button {
 
     // ========================================================================
     // RFC-HAL-038 Stage 7: Hover Lifecycle
+    // RFC-HAL-021: Hover animation integration
     // ========================================================================
 
-    fn on_hover_enter(&mut self, _cx: &mut EventContext) {
+    fn on_hover_enter(&mut self, cx: &mut EventContext) {
         // Only enter hover if not currently pressed (pressed state takes priority)
         if self.state != ButtonState::Pressed {
             tracing::debug!("Button {:?}: hover enter", self.id.0);
             self.state = ButtonState::Hovered;
+
+            // RFC-HAL-021: Start hover fade-in animation
+            let anim = Animation {
+                from: self.hover_t.get(),
+                to: 1.0,
+                duration: 0.12,
+                easing: Easing::EaseOut,
+            };
+            self.hover_anim.set(Some(cx.start_animation(anim)));
         }
     }
 
-    fn on_hover_leave(&mut self, _cx: &mut EventContext) {
+    fn on_hover_leave(&mut self, cx: &mut EventContext) {
         // Only leave hover if not currently pressed (pressed state takes priority)
         // Per spec: "Move out while pressed → stay Pressed"
         if self.state != ButtonState::Pressed {
             tracing::debug!("Button {:?}: hover leave", self.id.0);
             self.state = ButtonState::Normal;
+
+            // RFC-HAL-021: Start hover fade-out animation
+            let anim = Animation {
+                from: self.hover_t.get(),
+                to: 0.0,
+                duration: 0.12,
+                easing: Easing::EaseIn,
+            };
+            self.hover_anim.set(Some(cx.start_animation(anim)));
         }
     }
 }

@@ -566,5 +566,11 @@ fn make_event_context() -> halcyon::core::widget::EventContext<'static> {
     // Create a root widget so the tree has valid node IDs
     let root = tree.create_root(Box::new(Label::new("dummy")), None, 0);
     let tree_id = tree.node(root).unwrap().id;
-    halcyon::core::widget::EventContext::new(tree_id, std::ptr::null_mut(), 0, std::ptr::null_mut())
+    halcyon::core::widget::EventContext::new(
+        tree_id,
+        std::ptr::null_mut(),
+        0,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+    )
 }

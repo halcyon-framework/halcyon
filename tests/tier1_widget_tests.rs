@@ -229,7 +229,13 @@ fn test_button_state_machine() {
     assert_eq!(button.state, ButtonState::Normal);
 
     // Simulate PointerDown event
-    let mut cx = EventContext::new(dummy_tree_id, std::ptr::null_mut(), 0, std::ptr::null_mut());
+    let mut cx = EventContext::new(
+        dummy_tree_id,
+        std::ptr::null_mut(),
+        0,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+    );
     let down_event = Event::Pointer(PointerEvent {
         global_pos: (50.0, 50.0),
         local_pos: (50.0, 50.0),
@@ -244,7 +250,13 @@ fn test_button_state_machine() {
     assert!(cx.is_capture_requested().is_some());
 
     // Simulate PointerUp event
-    let mut cx = EventContext::new(dummy_tree_id, std::ptr::null_mut(), 0, std::ptr::null_mut());
+    let mut cx = EventContext::new(
+        dummy_tree_id,
+        std::ptr::null_mut(),
+        0,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+    );
     let up_event = Event::Pointer(PointerEvent {
         global_pos: (50.0, 50.0),
         local_pos: (50.0, 50.0),

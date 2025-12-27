@@ -187,7 +187,8 @@ fn paint_uses_shared_state() {
     let theme = Theme::dark();
     let mut text_engine = FontManagerTextEngine::new();
 
-    let mut cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0);
+    let timeline = halcyon::core::animation::Timeline::new();
+    let mut cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0, &timeline);
     let rect = RectF::new(0.0, 0.0, 200.0, 60.0);
 
     // Paint should complete without panic
@@ -217,7 +218,8 @@ fn paint_does_not_mutate_state() {
     let theme = Theme::dark();
     let mut text_engine = FontManagerTextEngine::new();
 
-    let mut cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0);
+    let timeline = halcyon::core::animation::Timeline::new();
+    let mut cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0, &timeline);
     let rect = RectF::new(0.0, 0.0, 200.0, 60.0);
 
     group.paint(&mut cx, rect, &[]);
@@ -240,7 +242,8 @@ fn paint_does_not_mutate_members() {
     let theme = Theme::dark();
     let mut text_engine = FontManagerTextEngine::new();
 
-    let mut cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0);
+    let timeline = halcyon::core::animation::Timeline::new();
+    let mut cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0, &timeline);
     let rect = RectF::new(0.0, 0.0, 200.0, 60.0);
 
     group.paint(&mut cx, rect, &[]);
