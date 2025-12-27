@@ -1,3 +1,4 @@
+use crate::core::animation::Timeline;
 use crate::core::event::RawInputEvent;
 use crate::core::event_router::EventRouter;
 use crate::core::input_fusion::InputFusion;
@@ -808,6 +809,11 @@ pub fn build_scene(
     // 0b. Pre-layout scroll→List sync (ensures visible_range matches scroll_y BEFORE layout)
     pre_layout_sync_scroll_to_lists(widget_tree);
 
+    // RFC-HAL-021: Mark layout phase started (debug invariant ANIM-INV-4).
+    // After this point, Timeline must not be mutated until paint completes.
+    #[cfg(debug_assertions)]
+    crate::core::animation::debug_mark_layout_started();
+
     // 1. Layout
     layout_tree(widget_tree, root, constraints, theme, text_engine);
 
@@ -822,6 +828,11 @@ pub fn build_scene(
 
     // 5. Build scene
     let scene = paint_tree(widget_tree, root, theme, text_engine, frame_time_ms);
+
+    // RFC-HAL-021: Mark layout phase ended (debug invariant ANIM-INV-4).
+    // Timeline can now be mutated again in the next frame.
+    #[cfg(debug_assertions)]
+    crate::core::animation::debug_mark_layout_ended();
 
     // RFC-HAL-086 Stage 8: Extract overlay hit regions from scene for hit-testing
     widget_tree.set_overlay_hit_regions_from_scene(&scene);
@@ -1347,6 +1358,8 @@ pub fn run_ui_loop<F>(
     let mut scheduler = HighFreqScheduler::default_120hz();
     // RFC-HAL-133: Scroll link coordinator for synchronized scrolling
     let mut scroll_link = ScrollLinkCoordinator::new();
+    // RFC-HAL-021: Animation timeline for value interpolation
+    let mut timeline = Timeline::new();
     let mut frame_id: u64 = 0;
     let mut fused_events = Vec::new();
 
@@ -1392,6 +1405,12 @@ pub fn run_ui_loop<F>(
         let dt_secs = frame_time.dt.as_secs_f32();
         widget_tree.update_scroll_animations(dt_secs);
 
+        // 4.55 RFC-HAL-021: Update animation timeline BEFORE layout.
+        //      ANIM-INV-3: Uses engine's monotonic time (ticker.frame_time_ms).
+        //      ANIM-INV-4: Must complete before layout begins.
+        let now_secs = ticker.frame_time_ms(frame_time.now) as f64 / 1000.0;
+        timeline.update(now_secs);
+
         // 4.6 RFC-HAL-088 Stage 3: Recompute positions and viewports for hit-testing
         //     This ensures hit-test regions match what's currently displayed.
         {
@@ -1410,6 +1429,12 @@ pub fn run_ui_loop<F>(
         // RFC-HAL-101 Stage-4C: Signal animation if any widget needs continuous frames
         // (e.g., TextField caret blinking while focused)
         if widget_tree.any_widget_needs_animation() {
+            ticker.notify_reason(FrameReason::Animation);
+        }
+
+        // RFC-HAL-021: Signal animation if timeline has active animations.
+        // This ensures continuous frames while animations are running.
+        if timeline.has_active_animations() {
             ticker.notify_reason(FrameReason::Animation);
         }
 
