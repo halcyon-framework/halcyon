@@ -7,7 +7,7 @@
 **Scope:** Value interpolation, easing, transition helpers, screen transition layer integration
 **Depends on:** RFC-HAL-001, RFC-HAL-002, RFC-HAL-042, RFC-HAL-043
 **Explicitly does NOT depend on:** RFC-HAL-131A/B (scroll/virtualization), input fusion, gesture arbitration
-**Non-goals:** gesture physics, inertia, momentum, scroll behavior, structural tree mutation, layout policy
+**Non-goals:** gesture physics, inertia, momentum, scroll behavior, structural tree mutation, layout policy, final animation storage strategy (typed timelines, enum storage, or monomorphized registries)
 
 ---
 
@@ -394,7 +394,47 @@ Frame emission is governed by RFC-HAL-043.
 
 ---
 
-## 13. Acceptance Criteria
+## 13. Deferred Design Constraints (Binding)
+
+This section documents **known, deferred design concerns** that are explicitly accepted for the current implementation scope but are **non-final**. These constraints are binding—they cannot be silently bypassed or "grown into" without explicit RFC amendment.
+
+### 13.1 Current Storage Strategy: Type-Erased (Any + TypeId)
+
+The current Timeline implementation uses **type-erased storage** via `Box<dyn Any>` with `TypeId` discrimination. This approach:
+
+* **Is accepted** for the current scope (visual, per-widget value interpolation)
+* **Is explicitly non-final** and known to have limitations
+* Requires runtime type checks on every `get<T>()` call
+* Prevents compile-time type safety for animation retrieval
+* May have performance implications at scale
+
+### 13.2 Hard Triggers Requiring Storage Redesign
+
+The following scenarios **REQUIRE** revisiting the storage design via an RFC-HAL-021 amendment **before implementation**:
+
+1. **Layout-affecting animations** — Animations that influence widget size, position, or constraints
+2. **Scale beyond O(100) concurrent animations** — Performance-critical scenarios requiring more than ~100 simultaneous animations
+3. **Cross-widget animation reuse or sharing** — Animations consumed by multiple widgets or shared animation state
+4. **Public animation APIs** — Exposing animation types or Timeline access to external crates
+5. **Large payload types** — Animations carrying types larger than typical primitives (f32, Color, Point)
+6. **Lifecycle/ownership-affecting animations** — Animations that influence widget mount/unmount, realization, or ownership transfer
+
+### 13.3 Forbidden Extension Pattern
+
+**Extending animation behavior beyond visual, per-widget value interpolation without addressing storage strategy is FORBIDDEN.**
+
+Any expansion must:
+
+1. Identify which trigger(s) from §13.2 apply
+2. Propose a storage strategy (typed timelines, enum storage, monomorphized registries, or other)
+3. Amend RFC-HAL-021 with the chosen approach
+4. Implement only after amendment approval
+
+This constraint ensures the type-erased approach does not silently become load-bearing for use cases it was never designed to support.
+
+---
+
+## 14. Acceptance Criteria
 
 RFC-HAL-021 is satisfied when all are true:
 
@@ -405,9 +445,13 @@ RFC-HAL-021 is satisfied when all are true:
 5. Screen transitions can be expressed as a wrapper layer consuming a `progress` value.
 6. No scroll inertia, no physics, no hidden scheduler.
 
+### 14.1 Mandatory Amendment Gate
+
+Any expansion of animation scope beyond visual, per-widget value interpolation **requires an explicit amendment to RFC-HAL-021 addressing storage strategy** (see §13). This gate is automatic—reviewers must reject changes that trigger §13.2 conditions without a corresponding RFC amendment.
+
 ---
 
-## 14. Authoritative Statement
+## 15. Authoritative Statement
 
 **AUTH-021:**
 Halcyon animations are a deterministic value interpolation utility, driven by the engine’s monotonic time, consuming no ownership of authoritative state, and producing only frame-stable value snapshots for visual presentation.
