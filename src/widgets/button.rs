@@ -36,10 +36,12 @@ pub struct Button {
     focused: bool,
     /// RFC-HAL-021: Cached hover animation value [0.0, 1.0]
     /// Uses Cell for interior mutability during paint (RFC-HAL-021 value consumption)
-    hover_t: Cell<f32>,
+    /// Exposed for testing.
+    pub hover_t: Cell<f32>,
     /// RFC-HAL-021: Handle to active hover animation (if any)
     /// Uses Cell for interior mutability during paint (to clear finished animations)
-    hover_anim: Cell<Option<TransitionHandle>>,
+    /// Exposed for testing.
+    pub hover_anim: Cell<Option<TransitionHandle>>,
     /// RFC-HAL-021-A: Cached pressed animation value [0.0, 1.0]
     /// Visual-only, no semantic coupling. Exposed for testing.
     pub pressed_t: Cell<f32>,
@@ -450,5 +452,21 @@ impl Widget for Button {
             };
             self.hover_anim.set(cx.start_animation(anim));
         }
+    }
+
+    // ========================================================================
+    // RFC-HAL-021 Stage 7: Mount-Time Animation Reset
+    // ANIM-INV-10: All animation-backed visual state MUST be initialized
+    // to neutral values at widget mount time.
+    // ========================================================================
+
+    fn on_mount(&mut self) {
+        // Reset all animation caches to neutral (zero) values.
+        // This ensures no visual contamination from prior state or
+        // uninitialized memory on first paint.
+        self.hover_t.set(0.0);
+        self.hover_anim.set(None);
+        self.pressed_t.set(0.0);
+        self.pressed_anim.set(None);
     }
 }

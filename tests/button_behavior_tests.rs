@@ -869,3 +869,92 @@ fn test_keyboard_activation_does_not_start_pressed_animation() {
     // Callback should have fired (activation works)
     assert_eq!(*click_count.borrow(), 1);
 }
+
+// ============================================================================
+// RFC-HAL-021 Stage 7: Animation Visual State Initialization (ANIM-INV-10)
+// ============================================================================
+
+#[test]
+fn test_button_on_mount_resets_animation_state() {
+    // ANIM-INV-10: All animation-backed visual state MUST be initialized
+    // to neutral values at widget mount time.
+    let click_count = Rc::new(RefCell::new(0u32));
+    let (mut button, _tree) = setup_button_test(click_count);
+
+    // Simulate some "contaminated" state that might exist from prior usage
+    button.hover_t.set(0.5);
+    button.pressed_t.set(0.3);
+    // (hover_anim and pressed_anim can't be set without real Timeline)
+
+    // Call on_mount - this should reset all animation state
+    button.on_mount();
+
+    // Verify all animation caches are neutral (zero)
+    assert!(
+        button.hover_t.get() < 0.001,
+        "on_mount must reset hover_t to 0.0"
+    );
+    assert!(
+        button.pressed_t.get() < 0.001,
+        "on_mount must reset pressed_t to 0.0"
+    );
+    assert!(
+        button.hover_anim.get().is_none(),
+        "on_mount must clear hover_anim"
+    );
+    assert!(
+        button.pressed_anim.get().is_none(),
+        "on_mount must clear pressed_anim"
+    );
+}
+
+#[test]
+fn test_multiple_buttons_no_startup_visual_contamination() {
+    // ANIM-INV-10: No widget may render non-neutral visuals before first input.
+    // This test simulates a FlowGrid-like scenario with multiple buttons.
+    let mut tree = WidgetTree::new();
+
+    // Create root container
+    let root = tree.create_root(Box::new(TestContainer::new()), None, 0);
+
+    // Create multiple buttons (simulating FlowGrid stress test)
+    let mut buttons: Vec<Button> = Vec::new();
+    for i in 0..10 {
+        let label = tree.add_child(root, Box::new(Label::new(&format!("Btn{}", i))), None, 0);
+        let mut button = Button::new(label).with_padding(8.0);
+        // Call on_mount as the framework would
+        button.on_mount();
+        buttons.push(button);
+    }
+
+    // Verify ALL buttons have neutral animation state
+    for (i, button) in buttons.iter().enumerate() {
+        assert!(
+            button.hover_t.get() < 0.001,
+            "Button {} hover_t should be 0.0 at mount",
+            i
+        );
+        assert!(
+            button.pressed_t.get() < 0.001,
+            "Button {} pressed_t should be 0.0 at mount",
+            i
+        );
+        assert!(
+            button.hover_anim.get().is_none(),
+            "Button {} hover_anim should be None at mount",
+            i
+        );
+        assert!(
+            button.pressed_anim.get().is_none(),
+            "Button {} pressed_anim should be None at mount",
+            i
+        );
+        // These are the alpha values used in paint() - both must be < 0.001
+        // to avoid rendering overlays
+        assert!(
+            button.hover_t.get() < 0.001 && button.pressed_t.get() < 0.001,
+            "Button {} would render visual contamination (hover/pressed overlay)",
+            i
+        );
+    }
+}

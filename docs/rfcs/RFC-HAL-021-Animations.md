@@ -124,6 +124,22 @@ Animations occur only when explicitly started by code.
 Per-frame timeline update MUST NOT allocate.
 Starting/stopping animations MAY allocate depending on implementation, but the intended path is: no allocations after warm-up.
 
+### ANIM-INV-10: Neutral Visual State at Mount
+
+All animation-backed visual state MUST be initialized to neutral values at widget mount time.
+
+Specifically:
+* Cached animation values (hover_t, pressed_t, etc.) MUST be zeroed
+* Animation handles MUST be cleared (set to None)
+* No widget may render non-neutral visuals before first input event
+
+This invariant:
+* Forbids relying on paint or first input to "correct" initial state
+* Prevents startup visual contamination (e.g., white buttons appearing hovered)
+* Applies to all widgets with animation-backed visuals
+
+Enforcement: Widgets with animation state MUST implement `on_mount()` to reset all animation caches to neutral.
+
 ---
 
 ## 4. Concepts
