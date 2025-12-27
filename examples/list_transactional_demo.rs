@@ -14,7 +14,7 @@
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
-use halcyon::core::layout::Alignment;
+use halcyon::core::layout::{Alignment, FlexParams};
 use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::NodeId;
 use halcyon::widgets::fixed_spacer::FixedSpacer;
@@ -150,9 +150,13 @@ impl Screen for TransactionalDemo {
         list.set_slot_factory(slot_factory);
 
         // ScrollArea + List
+        // INV-SCROLL-VIEWPORT-1: ScrollArea must expand to fill remaining space after header/footer.
+        // Without FlexParams::flexible(1.0), ScrollArea won't properly fill the available height,
+        // causing viewport/content mismatch and all downstream scroll bugs.
         let scroll_area = ScrollArea::new(halcyon::core::widget_tree::NodeId(0))
             .with_content_size(INITIAL_WIDTH - 40.0, ITEM_COUNT as f32 * ITEM_HEIGHT);
         let scroll_area_id = cx.tree.add_child(root, Box::new(scroll_area), None, 4);
+        cx.tree.set_flex(scroll_area_id, FlexParams::flexible(1.0));
 
         let list_id = cx.tree.add_child(scroll_area_id, Box::new(list), None, 0);
 

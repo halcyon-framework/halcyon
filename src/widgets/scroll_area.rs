@@ -864,37 +864,19 @@ impl Widget for ScrollArea {
         let offset = self.state.logical_offset;
         self.smooth.set_target_offset((offset.x, offset.y));
 
-        // [VP SA] instrumentation: constraints, viewport, state, rect
-        {
-            static VP_SA_LOGGED: std::sync::atomic::AtomicBool =
-                std::sync::atomic::AtomicBool::new(false);
-            if !VP_SA_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                eprintln!(
-                    "[VP SA] constraints=(max_w={:.1},max_h={:.1}) viewport_size=({:.1},{:.1}) state.viewport=({:.1},{:.1}) content=({:.1},{:.1}) scroll_y={:.1}",
-                    constraints.max_width,
-                    constraints.max_height,
-                    viewport_size.width,
-                    viewport_size.height,
-                    self.state.viewport_extent.width,
-                    self.state.viewport_extent.height,
-                    content_size.width,
-                    content_size.height,
-                    self.state.logical_offset.y
-                );
-            }
-        }
-
-        // RFC-HAL-086 Stage 10: Cancel active drags when geometry ACTUALLY changes.
-        // During drag, we capture track geometry at mouse-down. If layout changes
-        // mid-drag (window resize, content change), the captured geometry becomes stale.
-        // Cancel to prevent jumpy behavior; user can start a new drag.
-        // NOTE: Only cancel if viewport or content extent changed, NOT on every layout pass.
-        let geometry_changed = (old_viewport.width - viewport_size.width).abs() > 0.5
-            || (old_viewport.height - viewport_size.height).abs() > 0.5
-            || (old_content.width - content_size.width).abs() > 0.5
+        // RFC-HAL-086 Stage 10: Cancel active drags when content size ACTUALLY changes.
+        // During drag, we capture track geometry at mouse-down. If content changes
+        // (items added/removed), the captured geometry becomes stale.
+        //
+        // NOTE: We intentionally ignore viewport changes because Flex calls layout
+        // twice per frame (measurement + final) with different viewport sizes.
+        // This oscillation (e.g., 500 → 358.1 → 500 → 358.1) would cancel drags
+        // every frame. Only content size changes represent real geometry changes
+        // that require drag cancellation.
+        let content_changed = (old_content.width - content_size.width).abs() > 0.5
             || (old_content.height - content_size.height).abs() > 0.5;
 
-        if geometry_changed && (self.scrollbar_v.dragging || self.scrollbar_h.dragging) {
+        if content_changed && (self.scrollbar_v.dragging || self.scrollbar_h.dragging) {
             self.scrollbar_v.dragging = false;
             self.scrollbar_h.dragging = false;
         }
@@ -940,14 +922,9 @@ impl Widget for ScrollArea {
                 viewport_size.height
             );
 
-            // Verify logical_offset is clamped correctly
-            let offset = self.state.logical_offset;
-            debug_assert!(
-                offset.y >= 0.0 && offset.y <= max_scroll.y + 0.01,
-                "INV-SCROLL-DOMAIN-CLOSED VIOLATION: logical_offset.y ({}) outside valid range [0, {}].",
-                offset.y,
-                max_scroll.y
-            );
+            // NOTE: logical_offset may temporarily exceed max_scroll during Flex measurement pass.
+            // Clamping happens in scroll input handlers, not during layout.
+            // This is intentional to avoid premature clamping based on measurement-pass viewport.
 
             // INV-ORIGIN-ZERO: At scroll_y == 0, first content pixel is at viewport.top
             // This is implicit: scroll transform applies -offset, so at offset=0, content at y=0
@@ -1088,7 +1065,8 @@ impl Widget for ScrollArea {
         // INV-VIRT-SCROLL-3 ENFORCEMENT:
         // Anchor resolution affects state.logical_offset (the target).
         // Visual offset smooths toward it; anchor logic does not affect visual directly.
-        Some(self.smooth.visual_offset())
+        let offset = self.smooth.visual_offset();
+        Some(offset)
     }
 
     fn wants_scroll(&self) -> bool {

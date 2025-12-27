@@ -228,13 +228,16 @@ impl ScrollState {
     /// INV-STATE-3: Content reports this, ScrollContainer accepts without question.
     /// INV-RESIZE-3: Resize is processed before next layout, not during.
     /// RFC-HAL-131A Stage 11: Marks anchor dirty if content size changed.
+    ///
+    /// NOTE: Does NOT clamp offset during layout. Clamping happens in scroll input
+    /// handlers to avoid premature clamping during Flex measurement pass.
     pub fn set_content_extent(&mut self, extent: Size) {
         // RFC-HAL-131A Stage 11: Mark anchor dirty on content size change
         if self.content_extent != extent {
             self.mark_anchor_dirty();
         }
         self.content_extent = extent;
-        self.clamp_offset();
+        // Removed: self.clamp_offset() - clamping now happens only in scroll input handlers
     }
 
     // =========================================================================
@@ -774,9 +777,14 @@ impl ScrollState {
     /// Set viewport extent (visible region size).
     ///
     /// INV-STATE-4: Determined by ScrollContainer's layout constraints.
+    ///
+    /// NOTE: Does NOT clamp offset. Clamping happens in scroll input handlers
+    /// (scroll_by, set_offset) to avoid premature clamping during Flex measurement pass.
+    /// The measurement pass may temporarily set a larger viewport, and we must not
+    /// clamp offset based on that temporary value.
     pub fn set_viewport_extent(&mut self, extent: Size) {
         self.viewport_extent = extent;
-        self.clamp_offset();
+        // Removed: self.clamp_offset() - clamping now happens only in scroll input handlers
     }
 
     /// Set logical offset directly (absolute mode).

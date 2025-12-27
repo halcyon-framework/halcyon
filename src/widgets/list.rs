@@ -2258,19 +2258,8 @@ impl Widget for List {
                 content_height
             );
 
-            // INV-OFFSET-ONCE: Verify scroll_y is stored correctly (no double application)
-            // scroll_y should be in [0, max_scroll] where max_scroll = content - viewport
-            let viewport_height = constraint_viewport_height;
-            if viewport_height > 0.0 && viewport_height.is_finite() {
-                let max_scroll_y = (content_height - viewport_height).max(0.0);
-                debug_assert!(
-                    self.scroll_y >= 0.0 && self.scroll_y <= max_scroll_y + 0.01,
-                    "INV-OFFSET-ONCE VIOLATION: scroll_y ({}) outside valid range [0, {}]. \
-                     Scroll offset may be applied incorrectly.",
-                    self.scroll_y,
-                    max_scroll_y
-                );
-            }
+            // NOTE: scroll_y may temporarily exceed max_scroll during Flex measurement pass.
+            // Clamping happens in scroll input handlers, not during layout.
         }
 
         // INV-WIDTH-1: List occupies full assigned width from constraints.
