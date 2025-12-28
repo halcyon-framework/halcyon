@@ -1,0 +1,210 @@
+# RFC-HAL-145: Layout Transitions and Reflow — Authority Model
+
+**Status:** Binding
+**Layer:** Layout & Geometry Engine
+**Scope:** Authority, ownership, and legality of layout transitions and reflow
+**Depends on:** RFC-HAL-008, RFC-HAL-026, RFC-HAL-078, RFC-HAL-142, RFC-HAL-142A
+**Constrains:** Engine-level semantics only (no widget policy invention)
+
+---
+
+## SECTION A — Problem Statement
+
+Modern UI systems allow **multiple subsystems to mutate geometry implicitly**:
+
+* layout engine recomputes sizes
+* animations tween rects
+* transitions interpolate layout
+* scrolling offsets geometry
+* widgets “adjust” themselves
+
+This leads to:
+
+* geometry races
+* non-deterministic reflow
+* hit-testing desync
+* animation/layout conflicts
+* impossible-to-debug visual glitches
+
+Halcyon already has:
+
+* a layout engine (RFC-HAL-008)
+* dirty-based invalidation (RFC-HAL-026)
+* layout transitions (RFC-HAL-078)
+
+What is missing is a **binding authority model** answering one question:
+
+> **Who is allowed to own geometry over time?**
+
+This RFC defines that authority and makes violations illegal.
+
+---
+
+## SECTION B — Design Principles
+
+**PRINCIPLE-1: Geometry has an owner**
+At any moment in time, geometry is owned by exactly one subsystem.
+
+**PRINCIPLE-2: Reflow is not animation**
+Layout recomputation and visual interpolation are distinct phases.
+
+**PRINCIPLE-3: Time is explicit**
+If geometry changes over time, temporal ownership must be declared.
+
+**PRINCIPLE-4: No silent overrides**
+No subsystem may “adjust” geometry without authority.
+
+**PRINCIPLE-5: Determinism first**
+Given identical inputs, geometry evolution must be reproducible.
+
+---
+
+## SECTION C — Geometry Authority Domains
+
+Halcyon recognizes exactly four geometry authority domains:
+
+1. **Layout Authority**
+   Owns geometry during structural reflow.
+
+2. **Transition Authority**
+   Owns interpolation between two authorized layout states.
+
+3. **Animation Authority**
+   Owns non-layout-affecting visual motion only.
+
+4. **Scroll / Viewport Authority**
+   Owns viewport-relative transforms only.
+
+At any instant, **exactly one** domain owns a rect.
+
+---
+
+## SECTION D — Layout Authority
+
+Layout authority belongs exclusively to the layout engine.
+
+**INV-LAYOUT-AUTH-ONLY**
+Only the layout engine may produce canonical rects.
+
+**INV-LAYOUT-ATOMIC**
+Layout recomputation produces a complete rect set atomically.
+
+**INV-LAYOUT-NO-TWEEN**
+Layout authority MUST NOT interpolate over time.
+
+Layout outputs are **discrete states**, not animations.
+
+---
+
+## SECTION E — Transition Authority
+
+Layout transitions interpolate **between two layout-authorized rect states**.
+
+**INV-TRANSITION-EXPLICIT**
+Transition authority is entered only when a layout transition is declared.
+
+**INV-TRANSITION-BOUNDED**
+Transitions interpolate only between:
+
+* previous layout rect
+* next layout rect
+
+**INV-TRANSITION-NO-RECOMPUTE**
+Transitions MUST NOT trigger layout recomputation.
+
+---
+
+## SECTION F — Animation Authority
+
+Animation authority applies only to **visual transforms**.
+
+**INV-ANIM-NO-LAYOUT**
+Animations MUST NOT mutate layout rects.
+
+**INV-ANIM-PURE-PROJECTION**
+Animated geometry is a visual projection, not canonical state.
+
+Animations may coexist with transitions but never override them.
+
+---
+
+## SECTION G — Scroll and Viewport Authority
+
+Scroll authority applies to viewport-relative transforms.
+
+**INV-SCROLL-VIEWPORT-ONLY**
+Scroll MUST NOT mutate layout rects.
+
+**INV-SCROLL-POST-LAYOUT**
+Scroll is applied after layout and transitions.
+
+Scroll authority never becomes canonical geometry.
+
+---
+
+## SECTION H — Reflow Rules
+
+Reflow is a **structural event**.
+
+**INV-REFLOW-TRIGGERS**
+Reflow may occur only due to:
+
+* content change
+* constraint change
+* explicit invalidation
+
+**INV-REFLOW-CANCELS-TRANSITION**
+Active layout transitions MUST be cancelled or re-based on reflow.
+
+---
+
+## SECTION I — Forbidden Behaviors
+
+The following are categorically forbidden:
+
+* animating layout rects directly
+* recomputing layout during a transition tick
+* scrolling by mutating layout geometry
+* widgets nudging their own rects
+* multiple subsystems writing geometry in one frame
+
+---
+
+## SECTION J — Interaction with Existing RFCs
+
+* RFC-HAL-008 defines layout computation
+* RFC-HAL-026 defines invalidation mechanics
+* RFC-HAL-078 defines layout transitions
+* RFC-HAL-142 / 142A enforce state separation
+
+RFC-HAL-145 adds **authority law**, not new features.
+
+---
+
+## SECTION K — Performance and Predictability
+
+**INV-GEOM-OWNERSHIP-O1**
+Geometry ownership checks MUST be constant-time.
+
+**INV-GEOM-NO-HIDDEN-WORK**
+Transitions and animations MUST NOT trigger hidden layout work.
+
+---
+
+## SECTION L — Acceptance Criteria
+
+RFC-HAL-145 is satisfied when:
+
+* [ ] Only layout engine produces canonical rects
+* [ ] Transitions interpolate between known layout states
+* [ ] Animations never affect layout
+* [ ] Scroll never mutates geometry
+* [ ] Geometry ownership is unambiguous at all times
+
+---
+
+## SECTION M — Authoritative Statements
+
+**AUTH-145-1:** “Layout computes truth; transitions interpolate truth.”
+**AUTH-145-2:** “Nothing moves geometry without owning time.”
+**AUTH-145-3:** “If two systems touch the same rect, one of them is wrong.”
