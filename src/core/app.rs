@@ -835,13 +835,19 @@ pub fn build_scene(
     layout_tree(widget_tree, root, constraints, theme, text_engine);
 
     // 2. Post-layout input projection population (RFC-HAL-131C)
+    tracing::info!("[SCROLL-WRITE] === post_layout_populate_input_projections START ===");
     post_layout_populate_input_projections(widget_tree);
+    tracing::info!("[SCROLL-WRITE] === post_layout_populate_input_projections END ===");
 
     // 3. Post-layout anchor resolution (RFC-HAL-131A Stage 14)
+    tracing::info!("[SCROLL-WRITE] === post_layout_resolve_scroll_anchors START ===");
     post_layout_resolve_scroll_anchors(widget_tree);
+    tracing::info!("[SCROLL-WRITE] === post_layout_resolve_scroll_anchors END ===");
 
     // 4. Post-layout scroll→List sync (RFC-HAL-134)
+    tracing::info!("[SCROLL-WRITE] === post_layout_sync_scroll_to_lists START ===");
     post_layout_sync_scroll_to_lists(widget_tree);
+    tracing::info!("[SCROLL-WRITE] === post_layout_sync_scroll_to_lists END ===");
 
     // 5. Build scene
     let scene = paint_tree(

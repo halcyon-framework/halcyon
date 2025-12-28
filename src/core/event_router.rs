@@ -2249,7 +2249,13 @@ impl EventRouter {
                 if key_code == KeyCode::Tab {
                     if let Some(root_id) = root {
                         let reverse = modifiers.shift;
+                        // [SCROLL-WRITE] Temporary diagnostic logging
+                        tracing::info!(
+                            "[SCROLL-WRITE] === TAB NAVIGATION START (reverse={}) ===",
+                            reverse
+                        );
                         self.handle_tab_navigation(tree, root_id, reverse);
+                        tracing::info!("[SCROLL-WRITE] === TAB NAVIGATION END ===");
                         // Tab handled, skip normal routing
                         return;
                     }
@@ -2258,6 +2264,11 @@ impl EventRouter {
 
                 // RFC-HAL-131E: Intercept Up/Down for projected focus navigation
                 if matches!(key_code, KeyCode::Up | KeyCode::Down) {
+                    // [SCROLL-WRITE] Temporary diagnostic logging
+                    tracing::info!(
+                        "[SCROLL-WRITE] === ARROW {:?} NAVIGATION START ===",
+                        key_code
+                    );
                     if let Some(hit) = self.last_projected_hit.clone() {
                         // Verify container still has focus
                         if self.focus_manager.focused() == Some(hit.container_id) {

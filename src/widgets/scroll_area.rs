@@ -354,6 +354,10 @@ impl ScrollArea {
                     rect.y + rect.height - viewport_height
                 } else {
                     // Already visible: no change
+                    tracing::info!(
+                        "[SCROLL-WRITE] ScrollArea::resolve_reveal_rect → SKIP (already visible) rect.y={:.1}",
+                        rect.y
+                    );
                     return;
                 }
             }
@@ -370,6 +374,14 @@ impl ScrollArea {
                 rect.y + (rect.height - viewport_height) / 2.0
             }
         };
+
+        // [SCROLL-WRITE] Temporary diagnostic logging
+        tracing::info!(
+            "[SCROLL-WRITE] ScrollArea::resolve_reveal_rect → {:.1} -> {:.1} [reveal_rect align={:?}]",
+            current_scroll,
+            target_scroll,
+            align
+        );
 
         // Clamp to valid scroll range and apply
         let max_scroll = (content_height - viewport_height).max(0.0);
@@ -405,6 +417,12 @@ impl ScrollArea {
     ///
     /// INV-ANCHOR-CREATE-1: Calling twice replaces the existing anchor.
     pub fn set_anchor_at_viewport_y(&mut self, target_id: u64, viewport_y: f32) {
+        // [SCROLL-WRITE] Temporary diagnostic logging
+        tracing::info!(
+            "[SCROLL-WRITE] ScrollArea::set_anchor_at_viewport_y → target_id={} viewport_y={:.1} [focus_anchor_set]",
+            target_id,
+            viewport_y
+        );
         let anchor = ScrollAnchor::new(
             AnchorId::new(target_id),
             Point::new(0.0, 0.0),
@@ -772,6 +790,14 @@ impl ScrollArea {
     /// // Then paint...
     /// ```
     pub fn post_layout_resolve_anchors(&mut self, resolver: &dyn AnchorResolver) {
+        // [SCROLL-WRITE] Temporary diagnostic logging
+        let has_anchor = self.state.anchor.is_some();
+        let is_dirty = self.state.is_anchor_dirty();
+        tracing::info!(
+            "[SCROLL-WRITE] ScrollArea::post_layout_resolve_anchors → has_anchor={} is_dirty={} [post_layout_anchor_check]",
+            has_anchor,
+            is_dirty
+        );
         // INV-ANCHOR-PIPELINE-1: This is the single pipeline hook.
         // Delegates to resolve_anchor_if_needed, which handles dirty checking.
         self.resolve_anchor_if_needed(resolver);
