@@ -279,7 +279,17 @@ fn paint_does_not_mutate_button() {
     };
 
     let timeline = halcyon::core::animation::Timeline::new();
-    let mut cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0, &timeline);
+    let active_layout_transitions =
+        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    let mut cx = PaintContext::new(
+        &tree,
+        &mut scene,
+        &theme,
+        &mut text_engine,
+        0,
+        &timeline,
+        &active_layout_transitions,
+    );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
 
     button.paint_with_group(&mut cx, rect, &group);
@@ -310,7 +320,17 @@ fn paint_does_not_mutate_group_state() {
     let group_snapshot = group.clone();
 
     let timeline = halcyon::core::animation::Timeline::new();
-    let mut cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0, &timeline);
+    let active_layout_transitions =
+        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    let mut cx = PaintContext::new(
+        &tree,
+        &mut scene,
+        &theme,
+        &mut text_engine,
+        0,
+        &timeline,
+        &active_layout_transitions,
+    );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
 
     button.paint_with_group(&mut cx, rect, &group);

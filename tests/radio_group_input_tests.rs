@@ -390,7 +390,17 @@ fn paint_unaffected_by_input() {
     let mut text_engine = FontManagerTextEngine::new();
     let mut scene = SceneBuilder::new();
     let timeline = halcyon::core::animation::Timeline::new();
-    let mut paint_cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0, &timeline);
+    let active_layout_transitions =
+        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    let mut paint_cx = PaintContext::new(
+        &tree,
+        &mut scene,
+        &theme,
+        &mut text_engine,
+        0,
+        &timeline,
+        &active_layout_transitions,
+    );
     group.paint(&mut paint_cx, rect, &[]);
 
     // State should be unchanged after paint

@@ -48,7 +48,18 @@ fn main() {
     // Paint traversal (logs will show absolute coordinate computation)
     // RFC-HAL-021 Stage 3: Create a timeline for paint (no animations in this example)
     let timeline = Timeline::new();
-    let _scene = paint_tree(&tree, root, &theme, &mut text_engine_stub, 0, &timeline);
+    // RFC-HAL-078 Stage 3: Empty ActiveLayoutTransitions for single-frame paint
+    let active_layout_transitions =
+        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    let _scene = paint_tree(
+        &tree,
+        root,
+        &theme,
+        &mut text_engine_stub,
+        0,
+        &timeline,
+        &active_layout_transitions,
+    );
     println!("Paint complete\n");
 
     println!("\n--- PHASE 3: HIT-TESTING ---\n");

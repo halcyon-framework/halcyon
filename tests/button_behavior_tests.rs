@@ -579,7 +579,17 @@ fn test_paint_does_not_emit_callback() {
     let mut text_engine = FontManagerTextEngine::new();
     let mut scene = SceneBuilder::new();
     let timeline = halcyon::core::animation::Timeline::new();
-    let mut cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0, &timeline);
+    let active_layout_transitions =
+        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    let mut cx = PaintContext::new(
+        &tree,
+        &mut scene,
+        &theme,
+        &mut text_engine,
+        0,
+        &timeline,
+        &active_layout_transitions,
+    );
     let rect = RectF::new(0.0, 0.0, 100.0, 40.0);
 
     button.paint(&mut cx, rect, &[]);

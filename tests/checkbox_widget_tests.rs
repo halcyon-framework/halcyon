@@ -199,7 +199,17 @@ fn paint_does_not_mutate_state() {
     let mut text_engine = FontManagerTextEngine::new();
 
     let timeline = halcyon::core::animation::Timeline::new();
-    let mut cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0, &timeline);
+    let active_layout_transitions =
+        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    let mut cx = PaintContext::new(
+        &tree,
+        &mut scene,
+        &theme,
+        &mut text_engine,
+        0,
+        &timeline,
+        &active_layout_transitions,
+    );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
 
     // Paint
@@ -222,7 +232,17 @@ fn paint_does_not_mutate_state_with_focus() {
     let mut text_engine = FontManagerTextEngine::new();
 
     let timeline = halcyon::core::animation::Timeline::new();
-    let mut cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0, &timeline);
+    let active_layout_transitions =
+        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    let mut cx = PaintContext::new(
+        &tree,
+        &mut scene,
+        &theme,
+        &mut text_engine,
+        0,
+        &timeline,
+        &active_layout_transitions,
+    );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
 
     checkbox.paint(&mut cx, rect, &[]);
@@ -648,7 +668,17 @@ fn paint_does_not_emit() {
     let mut text_engine = FontManagerTextEngine::new();
 
     let timeline = halcyon::core::animation::Timeline::new();
-    let mut cx = PaintContext::new(&tree, &mut scene, &theme, &mut text_engine, 0, &timeline);
+    let active_layout_transitions =
+        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    let mut cx = PaintContext::new(
+        &tree,
+        &mut scene,
+        &theme,
+        &mut text_engine,
+        0,
+        &timeline,
+        &active_layout_transitions,
+    );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
     checkbox.paint(&mut cx, rect, &[]);
 
