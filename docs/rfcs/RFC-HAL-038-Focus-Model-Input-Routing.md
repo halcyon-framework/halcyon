@@ -2,7 +2,7 @@
 
 **Author:** Daedalus
 **Date:** 2025-11-24
-**Status:** Implemented
+**Status:** Implemented / Locked
 **Category:** Core / Input / Architecture
 **Target:** `core::event.rs`, `core::event_router.rs`, `core::widget.rs`, `core::widget_tree.rs`, `widgets/*`, `tests/`
 
@@ -602,7 +602,34 @@ No code, just exact steps and targets.
 
 ---
 
-## 12. Summary
+## 12. Locked Invariants
+
+The following invariants are established by this RFC and MUST NOT be violated.
+
+### INV-FOCUS-VIEWPORT-ENTRY
+
+TAB focus entry operates at **widget level only**.
+
+When no widget is currently focused:
+- TAB focuses the **first visible focusable widget** in viewport
+- Visibility = **screen-space intersection**, not content-space
+
+List items are **not** part of TAB navigation. Internal widget navigation (e.g., arrow keys within lists) is activated **only after widget focus** has been established.
+
+This is intentional and required for scalability and encapsulation.
+
+### INV-FOCUS-COORDSPACE
+
+All visibility tests for focus entry MUST be done in **screen space**.
+
+- Screen space = `absolute_paint_rect - cumulative_scroll_offset`
+- Viewport = root/window paint rect
+
+Mixing content-space and screen-space is forbidden.
+
+---
+
+## 13. Summary
 
 This RFC gives Halcyon a **real focus system**:
 

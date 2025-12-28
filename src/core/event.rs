@@ -571,8 +571,6 @@ impl FocusManager {
         viewport: RectF,
         reverse: bool,
     ) -> Option<TreeWidgetId> {
-        let debug_enabled = std::env::var("HAL_DEBUG_FOCUS_VIEWPORT_ENTRY").is_ok();
-
         let mut visible_focusables: Vec<(TreeWidgetId, RectF, NodeId)> = Vec::new();
 
         // Collect focusable widgets that intersect the viewport (in screen space)
@@ -583,25 +581,7 @@ impl FocusManager {
             &mut visible_focusables,
         );
 
-        if debug_enabled {
-            let effective_root_rect = tree.node(search_root).map(|n| n.absolute_paint_rect);
-            eprintln!(
-                "[INV-FOCUS-VIEWPORT-ENTRY] effective_root={:?} effective_root_rect={:?} viewport={:?}",
-                search_root, effective_root_rect, viewport
-            );
-            eprintln!(
-                "[INV-FOCUS-VIEWPORT-ENTRY] total_focusables_collected={} visible_in_viewport={}",
-                visible_focusables.len(),
-                visible_focusables.len()
-            );
-        }
-
         if visible_focusables.is_empty() {
-            if debug_enabled {
-                eprintln!(
-                    "[INV-FOCUS-VIEWPORT-ENTRY] no visible focusables, falling back to tree order"
-                );
-            }
             return None;
         }
 
@@ -621,32 +601,11 @@ impl FocusManager {
             }
         });
 
-        if debug_enabled {
-            eprintln!("[INV-FOCUS-VIEWPORT-ENTRY] candidates after sort (first 10):");
-            for (i, (id, screen_rect, node_id)) in visible_focusables.iter().take(10).enumerate() {
-                let content_rect = tree.node(*node_id).map(|n| n.absolute_paint_rect);
-                let scroll_off = tree.cumulative_scroll_offset(*node_id);
-                eprintln!(
-                    "  [{}] widget_id={:?} node={:?} screen_rect={:?} content_rect={:?} scroll_off={:?}",
-                    i, id, node_id, screen_rect, content_rect, scroll_off
-                );
-            }
-        }
-
-        let result = if reverse {
+        if reverse {
             visible_focusables.last().map(|(id, _, _)| *id)
         } else {
             visible_focusables.first().map(|(id, _, _)| *id)
-        };
-
-        if debug_enabled {
-            eprintln!(
-                "[INV-FOCUS-VIEWPORT-ENTRY] chosen_target={:?} reverse={}",
-                result, reverse
-            );
         }
-
-        result
     }
 
     /// DFS helper to collect focusable widgets that intersect the viewport in SCREEN SPACE.

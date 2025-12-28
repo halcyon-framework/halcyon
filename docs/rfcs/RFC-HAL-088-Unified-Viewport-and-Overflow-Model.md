@@ -1,6 +1,6 @@
 # **RFC-HAL-088 — Unified Viewport, Overflow, and Scroll Boundary Model**
 
-**Status:** Draft
+**Status:** Implemented
 **Depends on:**
 
 * RFC-HAL-008 (Layout Engine)
