@@ -168,24 +168,23 @@ impl Widget for Button {
             _ => cx.theme.colors.button_background,
         };
 
-        // RFC-HAL-038: Draw focus ring if focused (outline only, not filled)
-        // Focus ring is drawn AFTER background at higher z-index as a border stroke
-        if self.focused {
-            let focus_color = Color::rgba(0.3, 0.5, 0.9, 1.0); // Blue focus ring
-            // Use border_rect with transparent fill to get stroke-only effect
-            cx.scene.push_border_rect(
-                rect,
-                Color::rgba(0.0, 0.0, 0.0, 0.0), // transparent fill
-                focus_color,
-                2.0, // 2px border width
-                5,   // z-index above overlays
-            );
-        }
-
         // Draw background with border radius from theme
         // rect is already absolute coordinates from paint_node()
         cx.scene
             .push_rounded_rect(rect, bg_color, cx.theme.geometry.button.radius, 2);
+
+        // RFC-HAL-038: Draw focus ring AFTER background
+        // Clean white outline - visible against dark button, doesn't interfere with states
+        if self.focused {
+            let focus_color = Color::rgba(1.0, 1.0, 1.0, 0.9); // Bright white
+            cx.scene.push_border_rect(
+                rect,
+                Color::rgba(0.0, 0.0, 0.0, 0.0), // transparent fill
+                focus_color,
+                2.5,
+                6, // z-index above overlays
+            );
+        }
 
         // RFC-HAL-021: Draw animated hover overlay using hover_t as alpha
         // Only draw hover overlay when NOT in Pressed state (pressed takes visual priority)
