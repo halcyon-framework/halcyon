@@ -513,6 +513,13 @@ impl EventRouter {
         // RFC-HAL-056: Get clipboard pointer
         let clipboard_ptr = self.clipboard_ptr();
 
+        // RFC-HAL-038 / INV-INTERACTION-STATE-5: Check if widget has pointer capture
+        // This is used by widgets to determine scroll consumption authority.
+        let has_capture = self
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE)
+            == Some(widget_id);
+
         if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
             if let Some(node) = tree.node_mut(node_id) {
                 if matches!(event, Event::Pointer(_)) {
@@ -528,6 +535,7 @@ impl EventRouter {
                     self.frame_time_ms,
                     clipboard_ptr,
                     None, // RFC-HAL-021 Stage 2.5: Animation capability optional
+                    has_capture,
                 );
                 let handled = node.widget.handle_event(&mut cx, event, phase);
 
@@ -717,6 +725,7 @@ impl EventRouter {
                                 self.frame_time_ms,
                                 clipboard_ptr,
                                 None, // RFC-HAL-021 Stage 2.5: Animation not needed for gesture cancel
+                                false, // Capture not relevant for lifecycle callbacks
                             );
                             node.widget.on_gesture_cancel(&mut cx, *loser_kind);
                             tracing::debug!(
@@ -737,6 +746,7 @@ impl EventRouter {
                             self.frame_time_ms,
                             clipboard_ptr,
                             None, // RFC-HAL-021 Stage 2.5: Animation not needed for gesture commit
+                            false, // Capture not relevant for lifecycle callbacks
                         );
                         node.widget.on_gesture_commit(&mut cx, winner_kind);
                         tracing::debug!(
@@ -851,7 +861,8 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        None, // RFC-HAL-021 Stage 2.5: Animation not needed for gesture cancel
+                        None,  // RFC-HAL-021 Stage 2.5: Animation not needed for gesture cancel
+                        false, // Capture not relevant for lifecycle callbacks
                     );
                     node.widget.on_gesture_cancel(&mut cx, *kind);
                     tracing::debug!(
@@ -1103,7 +1114,8 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        None, // RFC-HAL-021 Stage 2.5: Animation optional
+                        None,  // RFC-HAL-021 Stage 2.5: Animation optional
+                        false, // Capture not relevant for projected actions
                     );
 
                     match action {
@@ -1146,7 +1158,8 @@ impl EventRouter {
                     tree_ptr,
                     self.frame_time_ms,
                     clipboard_ptr,
-                    None, // RFC-HAL-021 Stage 2.5: Animation optional
+                    None,  // RFC-HAL-021 Stage 2.5: Animation optional
+                    false, // Capture not relevant for projected actions
                 );
 
                 // INV-NO-IMPLICIT-REALIZE-1: handle_projected_action must not trigger realization
@@ -1239,7 +1252,8 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        None, // RFC-HAL-021 Stage 2.5: Animation not needed for blur
+                        None,  // RFC-HAL-021 Stage 2.5: Animation not needed for blur
+                        false, // Capture not relevant for lifecycle callbacks
                     );
                     node.widget.on_blur(&mut cx);
                     tracing::debug!(
@@ -1259,7 +1273,8 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        None, // RFC-HAL-021 Stage 2.5: Animation not needed for focus
+                        None,  // RFC-HAL-021 Stage 2.5: Animation not needed for focus
+                        false, // Capture not relevant for lifecycle callbacks
                     );
                     node.widget.on_focus(&mut cx);
                     tracing::debug!(
@@ -1299,7 +1314,8 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        None, // RFC-HAL-021 Stage 2.5: Animation not needed for blur
+                        None,  // RFC-HAL-021 Stage 2.5: Animation not needed for blur
+                        false, // Capture not relevant for lifecycle callbacks
                     );
                     node.widget.on_blur(&mut cx);
                     tracing::debug!(
@@ -1833,7 +1849,8 @@ impl EventRouter {
                 tree_ptr,
                 self.frame_time_ms,
                 clipboard_ptr,
-                None, // RFC-HAL-021 Stage 2.5: Animation optional
+                None,  // RFC-HAL-021 Stage 2.5: Animation optional
+                false, // Capture not relevant for lifecycle callbacks
             );
             node.widget.on_keyboard_activate(&mut cx);
             tracing::debug!(
@@ -1916,6 +1933,7 @@ impl EventRouter {
                         self.frame_time_ms,
                         clipboard_ptr,
                         anim_for_leave,
+                        false, // Capture not relevant for lifecycle callbacks
                     );
                     node.widget.on_hover_leave(&mut cx);
                     tracing::debug!(
@@ -1939,6 +1957,7 @@ impl EventRouter {
                         self.frame_time_ms,
                         clipboard_ptr,
                         animation, // Remaining animation (or None if consumed by on_hover_leave)
+                        false,     // Capture not relevant for lifecycle callbacks
                     );
                     node.widget.on_hover_enter(&mut cx);
                     tracing::debug!(

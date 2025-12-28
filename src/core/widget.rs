@@ -358,6 +358,10 @@ pub struct EventContext<'a> {
     /// Animation is a utility, not a first-class routing primitive.
     /// This capability may be absent in layout-only paths or tests.
     animation: Option<crate::core::animation::AnimationContext<'a>>,
+
+    /// RFC-HAL-038 / INV-INTERACTION-STATE-5: Whether this widget has pointer capture.
+    /// Used by widgets to check capture state before consuming scroll input.
+    has_pointer_capture: bool,
 }
 
 impl<'a> EventContext<'a> {
@@ -367,6 +371,7 @@ impl<'a> EventContext<'a> {
         frame_time_ms: u64,
         clipboard: *mut crate::platform::clipboard::Clipboard,
         animation: Option<crate::core::animation::AnimationContext<'a>>,
+        has_pointer_capture: bool,
     ) -> Self {
         Self {
             widget_id,
@@ -388,6 +393,8 @@ impl<'a> EventContext<'a> {
             pending_gesture_commit: false,
             // RFC-HAL-021 Stage 2.5: Optional animation capability
             animation,
+            // RFC-HAL-038 / INV-INTERACTION-STATE-5: Capture state for scroll authority
+            has_pointer_capture,
         }
     }
 
@@ -399,6 +406,7 @@ impl<'a> EventContext<'a> {
         frame_time_ms: u64,
         clipboard: *mut crate::platform::clipboard::Clipboard,
         animation: Option<crate::core::animation::AnimationContext<'a>>,
+        has_pointer_capture: bool,
         global_pos: Option<crate::core::math::Point>,
         local_pos: Option<crate::core::math::Point>,
         delta: Option<(f32, f32)>,
@@ -425,6 +433,8 @@ impl<'a> EventContext<'a> {
             pending_gesture_commit: false,
             // RFC-HAL-021 Stage 2.5: Optional animation capability
             animation,
+            // RFC-HAL-038 / INV-INTERACTION-STATE-5: Capture state for scroll authority
+            has_pointer_capture,
         }
     }
 
@@ -456,6 +466,16 @@ impl<'a> EventContext<'a> {
     /// Check if release was requested
     pub fn is_release_requested(&self) -> bool {
         self.release_capture
+    }
+
+    /// RFC-HAL-038 / INV-INTERACTION-STATE-5: Check if this widget has pointer capture.
+    ///
+    /// Widgets MUST check this before consuming scroll input. A widget that does not
+    /// have capture MUST NOT consume scroll events.
+    ///
+    /// Scrollbar drag establishes capture (via capture_pointer()). Wheel scroll does not.
+    pub fn has_pointer_capture(&self) -> bool {
+        self.has_pointer_capture
     }
 
     // ========================================================================

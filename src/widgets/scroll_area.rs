@@ -1122,6 +1122,14 @@ impl Widget for ScrollArea {
 
                 match pe.kind {
                     PointerEventKind::Scroll { delta_x, delta_y } => {
+                        // RFC-HAL-038 / INV-INTERACTION-STATE-5: Scroll requires capture.
+                        // A widget MUST NOT consume scroll input unless it is in capture state.
+                        // If not captured, return false (do not handle).
+                        // If captured (e.g., during scrollbar drag), consume and scroll.
+                        if !cx.has_pointer_capture() {
+                            return false;
+                        }
+
                         // RFC-HAL-131A: Use scroll_by for incremental scroll
                         self.state.scroll_by(Point::new(-delta_x, -delta_y));
                         // Sync target to smooth container for frame-driven convergence
