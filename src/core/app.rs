@@ -15,6 +15,7 @@ use crate::core::widget_tree::{NodeId, OverflowMode, WidgetDirty, WidgetTree};
 use crate::prelude::ScrollArea;
 use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::runtime::ActionRegistry;
+use crate::utils::id::TreeWidgetId;
 use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -760,13 +761,118 @@ pub fn post_layout_populate_input_projections(tree: &mut WidgetTree) {
     }
 }
 
+/// Reveal a focused widget by scrolling the nearest ancestor ScrollArea.
+///
+/// Called after layout to ensure focused widgets are visible in their scroll container.
+/// This is the engine-level "focus follow scroll" mechanism for non-List widgets.
+///
+/// Requirements:
+/// - `focus_widget_id`: The widget that just gained focus
+/// - Finds the nearest ancestor ScrollArea (if any)
+/// - Computes widget rect in ScrollArea's content coordinate space
+/// - Calls resolve_reveal_rect() with ScrollAlign::Nearest
+///
+/// Input arbitration:
+/// - If the ScrollArea is in drag mode (active scroll gesture), skip reveal
+/// - If the ScrollArea has a pending anchor this frame, skip reveal
+pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id: TreeWidgetId) {
+    use crate::core::event::ScrollAlign;
+    use crate::core::scroll_container::ScrollInputMode;
+    use crate::core::widget::Widget;
+
+    let Some(focus_node_id) = tree.find_node_by_widget_id(focus_widget_id) else {
+        return;
+    };
+
+    // Get the focused widget's absolute rect (computed during layout)
+    let focus_rect = {
+        let Some(node) = tree.node(focus_node_id) else {
+            return;
+        };
+        node.absolute_paint_rect
+    };
+
+    // Walk up the tree to find the nearest ancestor ScrollArea
+    let mut current_id = tree.parent(focus_node_id);
+    let mut scroll_area_id: Option<NodeId> = None;
+
+    while let Some(node_id) = current_id {
+        if let Some(node) = tree.node(node_id) {
+            if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
+                scroll_area_id = Some(node_id);
+                break;
+            }
+            current_id = node.parent;
+        } else {
+            break;
+        }
+    }
+
+    let Some(scroll_node_id) = scroll_area_id else {
+        // No ancestor ScrollArea found - nothing to do
+        return;
+    };
+
+    // Get ScrollArea info: absolute rect, whether it's in drag mode, has pending anchor
+    let (scroll_abs_rect, in_drag_mode, has_pending_anchor) = {
+        let Some(scroll_node) = tree.node(scroll_node_id) else {
+            return;
+        };
+        let Some(scroll) = scroll_node.widget.as_any().downcast_ref::<ScrollArea>() else {
+            return;
+        };
+
+        let in_drag = scroll_node
+            .widget
+            .scroll_container()
+            .map(|c| c.input_mode() == ScrollInputMode::Drag)
+            .unwrap_or(false);
+        let has_anchor = scroll.is_anchor_dirty();
+
+        (scroll_node.absolute_paint_rect, in_drag, has_anchor)
+    };
+
+    // Input arbitration: Skip if active scroll gesture in progress
+    if in_drag_mode {
+        return;
+    }
+
+    // Skip if ScrollArea has pending anchor this frame
+    if has_pending_anchor {
+        return;
+    }
+
+    // Compute the focused widget rect in ScrollArea's content coordinate space.
+    //
+    // absolute_paint_rect is computed during LAYOUT (not paint), so scroll transforms
+    // have NOT been applied. It represents the widget's position in content space,
+    // offset by the ScrollArea's screen position.
+    //
+    // Content-relative position = focus_rect - scroll_abs_rect
+    // (No need to add scroll offset - that's only relevant during paint)
+    let content_rect = RectF::new(
+        focus_rect.x - scroll_abs_rect.x,
+        focus_rect.y - scroll_abs_rect.y,
+        focus_rect.width,
+        focus_rect.height,
+    );
+
+    // Call resolve_reveal_rect on the ScrollArea
+    if let Some(scroll_node) = tree.node_mut(scroll_node_id) {
+        if let Some(scroll) = scroll_node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+            scroll.resolve_reveal_rect(content_rect, ScrollAlign::Nearest);
+        }
+    }
+}
+
 /// RFC-HAL-044: Builds a scene graph without rendering.
 ///
 /// This is a pure CPU operation that:
 /// 1. Performs layout pass (computes widget sizes and positions)
 /// 2. Post-layout input projection population (RFC-HAL-131C)
 /// 3. Post-layout anchor resolution (RFC-HAL-131A Stage 14)
-/// 4. Performs paint pass (builds scene graph from widget tree)
+/// 4. Post-layout focus reveal (scrolls focused widget into view)
+/// 5. Performs paint pass (builds scene graph from widget tree)
 ///
 /// Returns the completed SceneGraph ready for rendering on another thread.
 ///
@@ -782,6 +888,7 @@ pub fn build_scene(
     text_engine: &mut dyn TextEngine,
     frame_time_ms: u64,
     timeline: &crate::core::animation::Timeline,
+    pending_focus_reveal: Option<TreeWidgetId>,
 ) -> SceneGraph {
     // =========================================================================
     // RFC-HAL-131A/C ENGINE LAW: Frame Pipeline Ordering
@@ -794,8 +901,9 @@ pub fn build_scene(
     //   1. layout_tree()                           — compute widget geometry
     //   2. post_layout_populate_input_projections()— build input projection snapshots
     //   3. post_layout_resolve_scroll_anchors()    — resolve scroll anchors
-    //   4. post_layout_sync_scroll_to_lists()      — sync scroll offset to List widgets (for anchor changes)
-    //   5. paint_tree()                            — build scene graph
+    //   4. post_layout_reveal_focused_widget()     — scroll focused widget into view (non-List)
+    //   5. post_layout_sync_scroll_to_lists()      — sync scroll offset to List widgets (for anchor changes)
+    //   6. paint_tree()                            — build scene graph
     //
     // PRE-LAYOUT INTENT RESOLUTION (step 0a): Resolves ScrollIntents from keyboard
     // navigation to ScrollArea offsets BEFORE pre_layout_sync runs. This ensures
@@ -835,21 +943,20 @@ pub fn build_scene(
     layout_tree(widget_tree, root, constraints, theme, text_engine);
 
     // 2. Post-layout input projection population (RFC-HAL-131C)
-    tracing::info!("[SCROLL-WRITE] === post_layout_populate_input_projections START ===");
     post_layout_populate_input_projections(widget_tree);
-    tracing::info!("[SCROLL-WRITE] === post_layout_populate_input_projections END ===");
 
     // 3. Post-layout anchor resolution (RFC-HAL-131A Stage 14)
-    tracing::info!("[SCROLL-WRITE] === post_layout_resolve_scroll_anchors START ===");
     post_layout_resolve_scroll_anchors(widget_tree);
-    tracing::info!("[SCROLL-WRITE] === post_layout_resolve_scroll_anchors END ===");
 
-    // 4. Post-layout scroll→List sync (RFC-HAL-134)
-    tracing::info!("[SCROLL-WRITE] === post_layout_sync_scroll_to_lists START ===");
+    // 4. Post-layout focus reveal (scroll focused widget into view)
+    if let Some(focus_id) = pending_focus_reveal {
+        post_layout_reveal_focused_widget(widget_tree, focus_id);
+    }
+
+    // 5. Post-layout scroll→List sync (RFC-HAL-134)
     post_layout_sync_scroll_to_lists(widget_tree);
-    tracing::info!("[SCROLL-WRITE] === post_layout_sync_scroll_to_lists END ===");
 
-    // 5. Build scene
+    // 6. Build scene
     let scene = paint_tree(
         widget_tree,
         root,
@@ -906,6 +1013,7 @@ pub fn run_single_frame(
             text_engine,
             0,
             transition_layer.timeline(),
+            None, // No focus reveal in single-frame render
         )
     };
 
@@ -1564,6 +1672,8 @@ pub fn run_ui_loop<F>(
         // RFC-HAL-021 Stage 3: Pass timeline from TransitionLayer for animation value consumption
         // INV-TL-1: Widgets query values via handles, not references
         let frame_time_ms = ticker.frame_time_ms(frame_time.now);
+        // Take pending focus reveal for post-layout scroll adjustment
+        let pending_focus_reveal = event_router.take_pending_focus_reveal();
         let scene = build_scene(
             &mut widget_tree,
             active_root,
@@ -1572,6 +1682,7 @@ pub fn run_ui_loop<F>(
             text_engine.as_mut(),
             frame_time_ms,
             transition_layer.timeline(),
+            pending_focus_reveal,
         );
 
         // 11. Create and publish SceneFrame to swapchain (RFC-HAL-045)
@@ -3342,6 +3453,8 @@ impl App {
                                 let now_secs = ticker.frame_time_ms(frame_time.now) as f64 / 1000.0;
                                 transition_layer.advance(now_secs);
                                 let frame_time_ms = ticker.frame_time_ms(frame_time.now);
+                                // Take pending focus reveal for post-layout scroll adjustment
+                                let pending_focus_reveal = event_router.take_pending_focus_reveal();
                                 let scene = build_scene(
                                     &mut widget_tree,
                                     active_root,
@@ -3350,6 +3463,7 @@ impl App {
                                     renderer.text_engine_mut(),
                                     frame_time_ms,
                                     transition_layer.timeline(),
+                                    pending_focus_reveal,
                                 );
 
                                 if let Err(e) = renderer.render(&scene) {

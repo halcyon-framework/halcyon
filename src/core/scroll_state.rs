@@ -701,18 +701,8 @@ impl ScrollState {
 
         // INV-ANCHOR-JUMP-3: Single mutation - clamp to [0, max_scroll]
         let max = self.max_scroll();
-        let old_offset = self.logical_offset;
         self.logical_offset.x = target_x.clamp(0.0, max.x);
         self.logical_offset.y = target_y.clamp(0.0, max.y);
-
-        // [SCROLL-WRITE] Temporary diagnostic logging
-        tracing::info!(
-            "[SCROLL-WRITE] ScrollState::jump_to_anchor → ({:.1}, {:.1}) -> ({:.1}, {:.1}) [anchor_resolution]",
-            old_offset.x,
-            old_offset.y,
-            self.logical_offset.x,
-            self.logical_offset.y
-        );
 
         // INV-ANCHOR-JUMP-4: Anchor NOT cleared
         // INV-ANCHOR-JUMP-5: No side effects - we only touched logical_offset
@@ -813,20 +803,7 @@ impl ScrollState {
     /// position must be validated immediately (not deferred to next input).
     #[inline]
     pub fn clamp_offset_on_resize(&mut self) {
-        let old_offset = self.logical_offset;
         self.clamp_offset();
-        // [SCROLL-WRITE] Temporary diagnostic logging (only if changed)
-        if (old_offset.x - self.logical_offset.x).abs() > 0.01
-            || (old_offset.y - self.logical_offset.y).abs() > 0.01
-        {
-            tracing::info!(
-                "[SCROLL-WRITE] ScrollState::clamp_offset_on_resize → ({:.1}, {:.1}) -> ({:.1}, {:.1}) [resize_clamp]",
-                old_offset.x,
-                old_offset.y,
-                self.logical_offset.x,
-                self.logical_offset.y
-            );
-        }
     }
 
     /// Set logical offset directly (absolute mode).
@@ -835,46 +812,23 @@ impl ScrollState {
     /// INV-STATE-2: Value is clamped to valid range.
     /// INV-SCROLL-CORE-6: Programmatic scroll mutates offset only.
     pub fn set_offset(&mut self, offset: Point) {
-        let old_offset = self.logical_offset;
         self.anchor = None;
         self.logical_offset = offset;
         self.clamp_offset();
-        // [SCROLL-WRITE] Temporary diagnostic logging
-        tracing::info!(
-            "[SCROLL-WRITE] ScrollState::set_offset → ({:.1}, {:.1}) -> ({:.1}, {:.1}) [set_offset]",
-            old_offset.x,
-            old_offset.y,
-            self.logical_offset.x,
-            self.logical_offset.y
-        );
     }
 
     /// Set X offset only (absolute mode).
     pub fn set_offset_x(&mut self, x: f32) {
-        let old_x = self.logical_offset.x;
         self.anchor = None;
         let max = self.max_scroll();
         self.logical_offset.x = x.clamp(0.0, max.x);
-        // [SCROLL-WRITE] Temporary diagnostic logging
-        tracing::info!(
-            "[SCROLL-WRITE] ScrollState::set_offset_x → {:.1} -> {:.1} [set_offset_x]",
-            old_x,
-            self.logical_offset.x
-        );
     }
 
     /// Set Y offset only (absolute mode).
     pub fn set_offset_y(&mut self, y: f32) {
-        let old_y = self.logical_offset.y;
         self.anchor = None;
         let max = self.max_scroll();
         self.logical_offset.y = y.clamp(0.0, max.y);
-        // [SCROLL-WRITE] Temporary diagnostic logging
-        tracing::info!(
-            "[SCROLL-WRITE] ScrollState::set_offset_y → {:.1} -> {:.1} [set_offset_y]",
-            old_y,
-            self.logical_offset.y
-        );
     }
 
     /// Scroll by delta (absolute mode).
@@ -882,21 +836,10 @@ impl ScrollState {
     /// INV-STATE-1: Clears anchor - offset becomes authoritative.
     /// INV-STATE-2: Result is clamped to valid range.
     pub fn scroll_by(&mut self, delta: Point) {
-        let old_offset = self.logical_offset;
         self.anchor = None;
         self.logical_offset.x += delta.x;
         self.logical_offset.y += delta.y;
         self.clamp_offset();
-        // [SCROLL-WRITE] Temporary diagnostic logging
-        tracing::info!(
-            "[SCROLL-WRITE] ScrollState::scroll_by → ({:.1}, {:.1}) -> ({:.1}, {:.1}) [scroll_by delta=({:.1}, {:.1})]",
-            old_offset.x,
-            old_offset.y,
-            self.logical_offset.x,
-            self.logical_offset.y,
-            delta.x,
-            delta.y
-        );
     }
 
     /// Scroll by delta on X axis only.

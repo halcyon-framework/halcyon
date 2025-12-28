@@ -46,6 +46,9 @@ pub struct EventRouter {
     last_projected_hit: Option<crate::core::input_projection::ProjectedHitResult>,
     /// Current modifier state (updated from KeyDown/KeyUp events)
     current_modifiers: Modifiers,
+    /// Focus reveal: Widget that gained focus this frame, needs scroll reveal post-layout.
+    /// Set by request_focus_for_widget(), consumed by post_layout_reveal_focused_widget().
+    pending_focus_reveal: Option<TreeWidgetId>,
 }
 
 impl EventRouter {
@@ -61,12 +64,22 @@ impl EventRouter {
             clipboard: crate::platform::clipboard::Clipboard::new(),
             last_projected_hit: None,
             current_modifiers: Modifiers::default(),
+            pending_focus_reveal: None,
         }
     }
 
     /// RFC-HAL-101 Stage-4: Set the current frame time before routing events.
     pub fn set_frame_time_ms(&mut self, frame_time_ms: u64) {
         self.frame_time_ms = frame_time_ms;
+    }
+
+    /// Take the pending focus reveal widget ID (if any).
+    ///
+    /// Returns the widget that gained focus this frame and needs scroll reveal.
+    /// The value is consumed (set to None) after taking.
+    /// Called by post_layout_reveal_focused_widget() in the frame pipeline.
+    pub fn take_pending_focus_reveal(&mut self) -> Option<TreeWidgetId> {
+        self.pending_focus_reveal.take()
     }
 
     /// RFC-HAL-056: Get clipboard pointer for EventContext
@@ -1255,6 +1268,10 @@ impl EventRouter {
                     );
                 }
             }
+
+            // Schedule focus reveal for post-layout scroll adjustment.
+            // This will be consumed by post_layout_reveal_focused_widget().
+            self.pending_focus_reveal = Some(new_id);
         }
 
         // RFC-HAL-131E: Invalidate projected hit when focus leaves the container
@@ -2249,13 +2266,7 @@ impl EventRouter {
                 if key_code == KeyCode::Tab {
                     if let Some(root_id) = root {
                         let reverse = modifiers.shift;
-                        // [SCROLL-WRITE] Temporary diagnostic logging
-                        tracing::info!(
-                            "[SCROLL-WRITE] === TAB NAVIGATION START (reverse={}) ===",
-                            reverse
-                        );
                         self.handle_tab_navigation(tree, root_id, reverse);
-                        tracing::info!("[SCROLL-WRITE] === TAB NAVIGATION END ===");
                         // Tab handled, skip normal routing
                         return;
                     }
@@ -2264,11 +2275,6 @@ impl EventRouter {
 
                 // RFC-HAL-131E: Intercept Up/Down for projected focus navigation
                 if matches!(key_code, KeyCode::Up | KeyCode::Down) {
-                    // [SCROLL-WRITE] Temporary diagnostic logging
-                    tracing::info!(
-                        "[SCROLL-WRITE] === ARROW {:?} NAVIGATION START ===",
-                        key_code
-                    );
                     if let Some(hit) = self.last_projected_hit.clone() {
                         // Verify container still has focus
                         if self.focus_manager.focused() == Some(hit.container_id) {
