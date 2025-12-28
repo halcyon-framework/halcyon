@@ -243,6 +243,36 @@ impl Color {
 /// Z-order for scene nodes (higher = rendered later = on top)
 pub type ZIndex = u32;
 
+// ============================================================================
+// INV-PAINT-LAYERS-FOCUS: Canonical Paint Layers
+// ============================================================================
+//
+// Paint layers define semantic z-ordering for UI elements. Widgets MUST use
+// these constants rather than hardcoded z-index values.
+//
+// Invariant:
+// - Focus indicators MUST render ABOVE widget content
+// - Focus indicators MUST render BELOW scrollbars, overlays, and system affordances
+// - No widget may hardcode z-index values that escape its semantic layer
+//
+// Layer ordering (low to high):
+//   CONTENT < FOCUS < SCROLLBAR < OVERLAY
+// ============================================================================
+
+/// Base layer for widget content (backgrounds, fills)
+pub const LAYER_CONTENT: ZIndex = 2;
+
+/// Layer for focus indicators (focus rings, outlines)
+/// INV-PAINT-LAYERS-FOCUS: Above content, below scrollbars
+pub const LAYER_FOCUS: ZIndex = 5;
+
+/// Layer for scrollbar affordances (thumb, track)
+/// INV-PAINT-LAYERS-FOCUS: Above focus indicators
+pub const LAYER_SCROLLBAR: ZIndex = 7;
+
+/// Layer for system overlays (tooltips, popups, dialogs)
+pub const LAYER_OVERLAY: ZIndex = 10;
+
 /// Scene node ID for scene graph
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SceneNodeId(pub usize);

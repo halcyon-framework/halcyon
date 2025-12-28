@@ -9,7 +9,7 @@ use crate::core::layout::{
     Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints,
 };
 use crate::core::math::{RectF, Size};
-use crate::core::scene::Color;
+use crate::core::scene::{Color, LAYER_FOCUS};
 use crate::core::text_engine::text_top_y_in_rect;
 use crate::core::widget::WidgetDowncast;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
@@ -175,6 +175,9 @@ impl Widget for Button {
 
         // RFC-HAL-038: Draw focus ring AFTER background
         // Clean white outline - visible against dark button, doesn't interfere with states
+        //
+        // INV-PAINT-LAYERS-FOCUS: Focus ring uses LAYER_FOCUS to ensure it renders
+        // above widget content but below scrollbars and system overlays.
         if self.focused {
             let focus_color = Color::rgba(1.0, 1.0, 1.0, 0.9); // Bright white
             cx.scene.push_border_rect(
@@ -182,7 +185,7 @@ impl Widget for Button {
                 Color::rgba(0.0, 0.0, 0.0, 0.0), // transparent fill
                 focus_color,
                 2.5,
-                6, // z-index above overlays
+                LAYER_FOCUS,
             );
         }
 

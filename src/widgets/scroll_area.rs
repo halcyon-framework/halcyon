@@ -32,6 +32,7 @@
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
+use crate::core::scene::LAYER_SCROLLBAR;
 use crate::core::scroll_container::ScrollContainer;
 use crate::core::scroll_link::ScrollAxis;
 use crate::core::scroll_state::{
@@ -1253,8 +1254,9 @@ impl ScrollArea {
             );
             let thumb_color = self.scrollbar_v.thumb_color();
             let corner_radius = self.scrollbar_v.config.corner_radius;
+            // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
             cx.scene
-                .push_rounded_rect(abs_thumb, thumb_color, corner_radius, 3);
+                .push_rounded_rect(abs_thumb, thumb_color, corner_radius, LAYER_SCROLLBAR);
         }
 
         // Horizontal scrollbar
@@ -1291,8 +1293,9 @@ impl ScrollArea {
             );
             let thumb_color = self.scrollbar_h.thumb_color();
             let corner_radius = self.scrollbar_h.config.corner_radius;
+            // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
             cx.scene
-                .push_rounded_rect(abs_thumb, thumb_color, corner_radius, 3);
+                .push_rounded_rect(abs_thumb, thumb_color, corner_radius, LAYER_SCROLLBAR);
         }
     }
 
