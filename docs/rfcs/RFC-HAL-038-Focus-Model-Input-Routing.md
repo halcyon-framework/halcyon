@@ -629,6 +629,170 @@ Mixing content-space and screen-space is forbidden.
 
 ---
 
+## 12.1 Focus vs Visual Reveal — Binding Semantics
+
+This section establishes binding law for the separation between structural
+focus (navigational ownership) and visual reveal (scroll-into-view behavior).
+These invariants are engine-grade, survive refactors, and override widget
+preferences. Violations are engine bugs.
+
+---
+
+### INV-FOCUS-STRUCTURAL-1 — Focus is navigational
+
+Focus represents **navigational ownership only**.
+
+Focus establishes:
+- Which widget receives keyboard events
+- Which widget draws focus indicators
+- Navigation traversal position (Tab/Shift+Tab)
+
+Focus MUST NOT:
+- Capture scroll
+- Consume scroll input
+- Mutate widget state beyond focus indicator
+- Adjust viewport position (directly)
+
+Focus is an input routing mechanism, not a visual positioning mechanism.
+
+---
+
+### INV-FOCUS-VISUAL-1 — Focus does not imply reveal
+
+Structural focus alone MUST NOT cause scrolling or viewport adjustment.
+
+The act of gaining focus is separate from the act of scrolling into view.
+Focus-follow-scroll is an explicit, opt-in behavior — not an automatic
+consequence of focus acquisition.
+
+---
+
+### INV-FOCUS-VISUAL-2 — Visual focus target is widget-defined
+
+Only widgets that explicitly declare a **visual focus target** may request
+focus-follow-scroll.
+
+The engine MUST NOT infer or guess which widgets want scroll reveal.
+Widgets opt in explicitly by:
+- Declaring themselves as leaf interactive widgets
+- Being part of an explicit reveal registration
+
+Default expectation:
+- Leaf interactive widgets (Button, TextField, Checkbox) → opt-in to reveal
+- Container widgets (ScrollArea, List, FlowGrid, Panel) → opt-out
+
+---
+
+### INV-FOCUS-VISUAL-3 — Containers never self-reveal
+
+Container widgets MUST NOT trigger focus-follow-scroll for their own rect.
+
+Containers include but are not limited to:
+- ScrollArea
+- List
+- FlowGrid
+- Composite layouts
+- Panels and panes
+
+Containers may:
+- Manage internal visibility via their own mechanisms (anchor systems, virtualization)
+- Forward reveal requests to their children
+
+Containers MUST NOT:
+- Scroll themselves into view when they gain focus
+- Request reveal for their own bounding rect
+
+---
+
+## 12.2 Interaction States: Focus vs Capture — Binding Semantics
+
+This section establishes binding law for the distinction between focus and
+capture as separate interaction states. These invariants are engine-grade.
+
+---
+
+### INV-INTERACTION-STATE-1 — Focus and capture are distinct
+
+Focus and capture are **separate interaction states** with non-overlapping authority.
+
+| State   | Purpose                    | Authority                          |
+|---------|----------------------------|------------------------------------|
+| Focus   | Navigational ownership     | Keyboard routing, focus indicators |
+| Capture | Interaction ownership      | Exclusive input consumption        |
+
+Focus enables navigation.
+Capture enables interaction.
+
+They MUST NEVER be conflated or treated as synonyms.
+
+---
+
+### INV-INTERACTION-STATE-2 — Capture is explicit
+
+A widget may enter capture state ONLY via an explicit user action.
+
+Explicit capture actions:
+- Pointer down inside widget bounds
+- Scrollbar thumb grab
+- Explicit activation gesture (Enter key on certain widget types)
+
+FORBIDDEN:
+- Implicit capture on focus
+- Implicit capture on hover
+- Implicit capture on scroll
+
+Focus alone does not grant capture. Capture must be earned through
+explicit user intent.
+
+---
+
+### INV-INTERACTION-STATE-3 — Capture is exclusive
+
+While a widget is in capture state:
+
+- Input routing is exclusive to the captured widget
+- Navigation outside the widget is suspended (Tab does not change focus)
+- Scroll does not bubble or escape to ancestors
+- Pointer events outside the widget may still be delivered (for drag tracking)
+
+Capture creates an interaction "bubble" that isolates the widget from
+normal input routing until capture is released.
+
+---
+
+### INV-INTERACTION-STATE-4 — Escape semantics are layered
+
+Escape key behavior follows a strict hierarchy:
+
+1. **First Escape**: Exits capture state
+   - Widget returns to focused-but-not-captured state
+   - Focus remains on the widget
+   - Normal navigation resumes
+
+2. **Subsequent Escape**: Affects navigation context
+   - May clear focus
+   - May exit focus scope
+   - Behavior is context-dependent (out of scope for this RFC)
+
+Widgets MUST NOT clear focus when exiting capture unless explicitly
+specified by widget-specific semantics.
+
+---
+
+### INV-INTERACTION-STATE-5 — Scroll requires capture
+
+A widget MUST NOT consume scroll input unless it is in capture state.
+
+Scroll consumption authority hierarchy:
+1. Captured widget has exclusive scroll authority
+2. Without capture, scroll routes to captured ancestor (if any)
+3. Without any capture, scroll routes via hit-testing to deepest scrollable
+
+A focused-but-not-captured widget does NOT consume scroll.
+This prevents accidental scroll hijacking by focused widgets.
+
+---
+
 ## 13. Summary
 
 This RFC gives Halcyon a **real focus system**:

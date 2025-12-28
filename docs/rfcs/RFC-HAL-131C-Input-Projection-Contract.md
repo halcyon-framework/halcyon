@@ -263,6 +263,65 @@ calculations for a nested ScrollArea.
 
 ---
 
+## SECTION J.3 — Scroll & Interaction Projection Consistency (Binding)
+
+This section establishes binding law for how input projections interact with
+scroll capture and interaction state. These invariants are engine-grade,
+survive refactors, and override widget preferences.
+
+---
+
+### INV-PROJECTION-SCROLL-1 — Projections do not change scroll target
+
+Input projections MUST NOT implicitly change the scroll target.
+
+Hit-testing through a projection returns the logical item identity.
+It does NOT establish scroll capture, scroll authority, or scroll routing.
+
+Scroll target is established by explicit user action, not by projection
+query results.
+
+---
+
+### INV-PROJECTION-CAPTURE-1 — Projections respect capture owner
+
+Projection hit-testing MUST respect the current scroll capture owner.
+
+If a widget has scroll capture:
+- Projection queries still return accurate logical identities
+- But scroll routing ignores projection results
+- Captured widget receives all scroll input regardless of pointer position
+
+Projection is informational. Capture is authoritative.
+
+---
+
+### INV-PROJECTION-HOVER-1 — Hover projections do not imply authority
+
+Hover projections MUST NEVER imply capture or scroll authority.
+
+A pointer hovering over a projected item:
+- Updates hover state for visual feedback
+- Does NOT capture scroll
+- Does NOT consume scroll input
+- Does NOT establish scroll routing
+
+Hover is visual. Capture requires explicit action.
+
+---
+
+### INV-PROJECTION-IMMUTABLE-1 — Projections are read-only for input
+
+Input processing MUST NOT mutate projection state.
+
+Projections are computed during layout and frozen for the frame.
+Input queries read projections. Input processing does not write them.
+
+Any mutation to projection occurs in the next layout pass, not during
+input handling.
+
+---
+
 ## SECTION K — Authoritative Statements
 
 **AUTH-131C-1: "Input operates on projection, not realization."**

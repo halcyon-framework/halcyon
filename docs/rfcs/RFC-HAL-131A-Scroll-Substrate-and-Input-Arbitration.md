@@ -255,6 +255,95 @@ INV-LIFECYCLE-4
     Cancellation returns to pre-gesture state (for continuous/inertial).
 
 ────────────────────────────────────────────────────────────────────────────────
+SECTION G.5: Scroll Intent, Capture, and Arbitration — Binding Law
+────────────────────────────────────────────────────────────────────────────────
+
+This section establishes binding architectural law for scroll intent, capture,
+and arbitration. These invariants are engine-grade, survive refactors, and
+override widget preferences. Violations are engine bugs, not UX issues.
+
+────────────────────────────────────────────────────────────────────────────────
+
+G.5.1 Scroll Intent
+
+INV-SCROLL-INTENT-1 — Scroll intent is singular
+
+    At any moment, exactly ONE scroll target may consume scroll input.
+
+    Scroll intent must not be implicitly reinterpreted.
+    Hover and focus do NOT establish scroll authority.
+
+    ALLOWED:
+    - Explicit capture establishes scroll target
+    - Captured widget exclusively receives scroll deltas
+
+    FORBIDDEN:
+    - Implicit scroll redirection
+    - Scroll bubbling between widgets during active capture
+    - Automatic reassignment of scroll target
+
+────────────────────────────────────────────────────────────────────────────────
+
+INV-SCROLL-INTENT-2 — Scroll capture is explicit
+
+    A widget may capture scroll input ONLY after an explicit user action
+    indicating intent to interact with that widget.
+
+    Explicit actions include:
+    - Pointer down inside the widget
+    - Scrollbar drag initiation
+    - Explicit "enter / activate" gesture (keyboard Enter on focused scrollable)
+
+    FORBIDDEN:
+    - Capture on hover
+    - Capture on focus alone
+    - Capture on pointer movement without button press
+    - Capture solely because a widget is scrollable
+
+────────────────────────────────────────────────────────────────────────────────
+
+INV-SCROLL-INTENT-3 — Captured scroll is exclusive
+
+    While scroll is captured by a widget:
+
+    - All scroll deltas route exclusively to that widget
+    - No bubbling to parent or ancestor scroll areas
+    - No fallback behavior
+
+    If scroll bounds are reached, NO other scroll target moves.
+    The capturing widget "swallows" all scroll intent until release.
+
+────────────────────────────────────────────────────────────────────────────────
+
+INV-SCROLL-INTENT-4 — Scroll release is explicit
+
+    Scroll capture is released ONLY by an explicit release action:
+
+    - Pointer up
+    - Gesture end (trackpad lift, touch end)
+    - Explicit exit from interaction mode (Escape, focus loss by user action)
+
+    FORBIDDEN:
+    - Reaching scroll limits does NOT release capture
+    - Timeout-based release
+    - Implicit release on any non-user-initiated condition
+
+────────────────────────────────────────────────────────────────────────────────
+
+G.5.2 User Scroll Dominance
+
+INV-SCROLL-ARBITRATION-1 — User scroll dominates programmatic scroll
+
+    Programmatic scroll (including focus-related reveal, anchor resolution,
+    scroll_to, scroll_by) must NOT preempt an active user scroll interaction.
+
+    If a scroll gesture is active (drag, wheel momentum, trackpad inertia):
+    - Programmatic scroll requests MUST be skipped or deferred
+    - No exception for "urgent" or "critical" reveals
+
+    User physical input has absolute priority over engine-initiated scroll.
+
+────────────────────────────────────────────────────────────────────────────────
 SECTION H: IME/Text Safety
 ────────────────────────────────────────────────────────────────────────────────
 
@@ -309,6 +398,48 @@ FORBID-SCROLL-REALIZATION
 FORBID-SCROLL-LATE-RESOLVE
     Anchor resolution occurring at paint time or after layout.
     Correct: Anchor MUST be resolved to logical_offset before layout begins.
+
+────────────────────────────────────────────────────────────────────────────────
+
+I.2 Explicitly Forbidden UX Behaviors (Binding)
+
+The following behaviors are explicitly forbidden. These are not suggestions
+or preferences — they are architectural violations. Code exhibiting these
+behaviors is defective and must be fixed.
+
+FORBID-SCROLL-HIJACK-HOVER
+    Scroll hijacking on hover.
+    A widget must not capture scroll input simply because the pointer is over it.
+    Scroll capture requires explicit user action (pointer down, drag start).
+
+FORBID-VALUE-CHANGE-WHEEL
+    Accidental value changes via mouse wheel.
+    Widgets with adjustable values (sliders, spinboxes, dropdowns) must not
+    change their value on wheel input unless they have explicit scroll capture.
+    Hovering over a widget and scrolling must not mutate widget state.
+
+FORBID-NESTED-SCROLL-INTERCEPT
+    Nested scroll interception without capture.
+    Inner scrollable widgets must not intercept scroll deltas intended for
+    outer containers unless the inner widget has explicit scroll capture.
+
+FORBID-SCROLL-LEAK-AT-BOUNDS
+    Scroll leaking when inner widget reaches bounds.
+    When a captured widget reaches its scroll limits, scroll deltas must NOT
+    leak to parent containers. The capturing widget swallows all scroll until
+    capture is explicitly released.
+
+FORBID-CONTAINER-SELF-REVEAL
+    Containers scrolling themselves into view on focus.
+    Container widgets (ScrollArea, List, FlowGrid, panels) must NOT trigger
+    focus-follow-scroll for their own rect. Only leaf interactive widgets
+    may request scroll reveal. Container focus is navigational only.
+
+FORBID-TIMING-HACKS
+    Timing-based scroll hacks.
+    First-tick masking, delayed release, frame-count guards, and similar
+    temporal workarounds are forbidden. Scroll behavior must be deterministic
+    and frame-timing-independent.
 
 ────────────────────────────────────────────────────────────────────────────────
 SECTION J: Global Architectural Invariants
