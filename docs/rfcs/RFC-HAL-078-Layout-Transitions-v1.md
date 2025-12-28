@@ -1,345 +1,377 @@
-# **RFC-HAL-078 — Layout Transitions v1 (Smooth Cross-Layout Interpolation)**
+# RFC-HAL-078 — Layout Transitions v1
 
-**RFC-HAL-078**
-**Layout Transitions v1 — Smooth Geometry Animation Layer**
-**Author:** Halcyon Architect
-**Status:** Draft
-**Version:** 1.0
-
-**Depends On:**
-
-* RFC-HAL-046 Widget Model v2
-* RFC-HAL-033 Input Fusion Layer
-* RFC-HAL-032 Hit-Test Acceleration
-* RFC-HAL-074 Style Runtime Engine
-* RFC-HAL-075 SIMD Merge Engine
-* RFC-HAL-076 StyleCache v2
-* RFC-HAL-077 Style Animations v1
-* RFC-HAL-115 Unified Timing & Animation Clock
-
-**Implements:**
-A **geometry interpolation framework** that animates layout results across frames without breaking determinism or forcing full-tree relayout.
+**Status:** Binding
+**Layer:** Core / Layout / Transition
+**Scope:** Engine-level geometry transitions only
+**Audience:** Engine implementers
+**Policy:** No widget-level policy, no style animation policy
 
 ---
 
-# **1. Motivation**
+## 1. Motivation
 
-Halcyon layout is deterministic and fast — but abrupt.
+Modern UI systems frequently suffer from **visual discontinuities** during structural layout changes:
 
-Modern UI frameworks implement:
+* list insertions/removals snapping
+* tree expand/collapse popping
+* panels resizing abruptly
+* reflow caused by content changes appearing as teleports
 
-* smooth resize transitions
-* panel expand/collapse
-* accordion animations
-* list insert/remove animations
-* modal fade+slide
-* reflow with continuity
+These issues are not caused by incorrect layout, but by the absence of a **temporal continuity layer** between successive layout solutions.
 
-However, naïve interpolation breaks:
+The purpose of Layout Transitions is to introduce **purely visual interpolation of geometry** across frames, **without modifying layout semantics, routing, focus, capture, or input authority**.
 
-* hit-test logic
-* spatial grid acceleration
-* focus routing
-* pointer events
-
-078 introduces layout-level transitions that:
-
-* maintain strict determinism
-* avoid secondary layout passes
-* don’t interfere with widget logic
-* keep hit-testing stable
-* allow multi-frame geometry movement
+This RFC defines the **engine-level contract** for layout transitions. It explicitly does **not** define widget APIs, animation policies, durations, or stylistic effects.
 
 ---
 
-# **2. Core Concept: LayoutTransitionLayer**
+## 2. Core Principle
 
-Widgets produce layout rectangles:
+> **Layout transitions are paint-only geometry interpolation between two authoritative layout states.**
 
-```
-RectF { x, y, width, height }
-```
-
-078 adds a **transition layer** that maps:
-
-```
-FinalLayoutRect = lerp(prev_layout_rect, target_layout_rect, t)
-```
-
-Each widget receives a new state field:
-
-```
-struct LayoutTransition {
-    from: RectF,        // previous frame rect
-    to: RectF,          // current layout engine result
-    started_at: TimePoint,
-    duration: f32,
-    easing: EasingCurve,
-    mode: TransitionMode,
-}
-```
-
-And every frame, before paint:
-
-```
-effective_rect = interpolate_rect(transition)
-```
-
-Hit-testing still uses `to` (target layout) — never the interpolated rect.
+The layout engine remains the single source of truth.
+Transitions never feed back into layout, routing, or input logic.
 
 ---
 
-# **3. Transition Modes**
+## 3. Definitions
 
-```
-enum TransitionMode {
-    Entrance,   // appearing widgets
-    Exit,       // disappearing widgets
-    Move,       // reorder / drag
-    Resize,     // smooth width/height change
-}
-```
+* **from_rect**
+  Geometry produced by the previous authoritative layout.
 
-This enables:
+* **to_rect**
+  Geometry produced by the current authoritative layout.
 
-* adding items to list with slide-down
-* removing items with slide-up or fade-out
-* smooth movement when reordering
-* smooth resizing of panels
+* **interpolated_rect**
+  A visual-only rect derived from `(from_rect → to_rect)` as a function of time.
 
----
+* **target geometry**
+  The authoritative geometry (`to_rect`) used for all non-paint decisions.
 
-# **4. Application Rules**
-
-### **4.1 Transitions attach when:**
-
-* widget appears
-* widget disappears
-* widget changes position
-* widget changes size
-
-### **4.2 Conditions to *not* animate**
-
-* during drag/gesture
-* during hit-test critical operations
-* when widget is explicitly marked “no-animate-layout”
-* if parent is animating scroll offset
-* if layout result is unstable (oscillating)
+* **ghost**
+  An engine-owned paint record representing a widget that no longer exists in the layout tree but is still visually transitioning out.
 
 ---
 
-# **5. Geometry Interpolation (Lerp Rules)**
+## 4. High-Level Flow
 
-```
-fn lerp_rect(a: RectF, b: RectF, t: f32) -> RectF
-```
+For each frame:
 
-Interpolates:
-
-* x
-* y
-* width
-* height
-
-Using independent easing per dimension:
-
-* Move animations → ease(x), ease(y)
-* Resize animations → ease(width), ease(height)
-
-No rounding.
-Performed in **absolute logical space**.
+1. Routing and input resolution operate on **target geometry**.
+2. Layout produces authoritative `to_rect` values.
+3. Transition system matches nodes between frames.
+4. Transition system evaluates interpolated geometry.
+5. Paint uses interpolated geometry (or ghosts) where applicable.
+6. When no transitions remain, system becomes a no-op.
 
 ---
 
-# **6. Hit-Testing & Widget Tree Behavior**
+## 5. Phase Placement (Authoritative)
 
-### **6.1 Hit Testing never uses interpolated values**
-
-Hit testing always references **target rect** (`to`).
-
-This avoids:
-
-* drift
-* visual/hit mismatch
-* broken spatial grid
-* inconsistent pointer tracking
-
-### **6.2 WidgetTree stores two rects**
+Layout transitions operate across **strict engine phases**:
 
 ```
-stored_rect: final absolute logical rect for hit-test
-transition_rect: optional animated rect
+raw input
+→ input fusion
+→ routing
+→ transition evaluation (pre-layout)
+→ layout
+→ transition capture (post-layout)
+→ paint
+→ present
 ```
 
-Only `transition_rect` goes to SceneBuilder.
+No phase reordering is permitted.
 
 ---
 
-# **7. Scene Integration**
+## 6. Binding Invariants (LAW)
 
-Renderer receives:
+### LT-INV-1 — Target geometry is authoritative
 
-```
-SceneNode::Rect { rect: transition_rect }
-SceneNode::Text { position: transition_rect.xy }
-SceneNode::Clip { rect: transition_rect }
-```
+The layout engine’s `to_rect` is the **only geometry allowed** to influence:
 
-No other changes required.
+* hit-testing
+* routing
+* focus decisions
+* capture decisions
+* spatial acceleration structures
+* scroll substrate math
+* accessibility mapping
 
-Animations are purely pre-paint.
-
----
-
-# **8. Avoiding Layout Looping (“stable reflow invariant”)**
-
-Animating layout often causes layout-feedback loops.
-078 prevents this via:
-
-### **8.1 Layout always uses static target rects**
-
-No interpolation fed back into layout.
-Only base target rect ever used.
-
-### **8.2 Transition computed after layout has fully stabilized**
-
-Flow:
-
-```
-layout pass → target rects  
-compare with previous rects  
-create transitions  
-paint with interpolated rects
-```
-
-Never the other way around.
+**Interpolated geometry is paint-only.**
 
 ---
 
-# **9. Declarative Syntax Integration (RFC-072)**
+### LT-INV-2 — No layout feedback
 
-```
-ListItem {
-    on:enter {
-        layout-transition: 150ms ease-out move;
-    }
+Interpolated geometry **must never** be used as input to:
 
-    on:exit {
-        layout-transition: 120ms ease-in slide-up;
-    }
+* layout computation
+* constraint resolution
+* size measurement
+* intrinsic sizing
+* scroll offset calculation
 
-    on:reorder {
-        layout-transition: 180ms ease-out move;
-    }
-}
-```
-
-Compiler expands into LayoutTransition structs.
+Layout is a pure function of widget state + constraints + style.
 
 ---
 
-# **10. Multi-Child Layout Support**
+### LT-INV-3 — Phase legality
 
-Useful for:
+* Pre-layout snapshot capture:
 
-* Flex reflows
-* Grid transitions
-* Stack inserts/removals
-* Animated List
-* Accordions
-* Multi-pane editors
+    * may read last-frame geometry
+    * may write transition bookkeeping
+    * may not mutate widget state
 
-078 defines a stable matching algorithm:
+* Transition evaluation:
 
-### **10.1 Matching children by WidgetId**
+    * may interpolate geometry
+    * may not mutate widget semantic state
+    * may not run during layout or paint
 
-Children are matched descending:
+* Layout:
 
-1. Reuse widget.id
-2. If disappeared → animate exit
-3. If appeared → animate entrance
-4. If moved → animate move
-5. If resized → animate size
+    * may not read interpolated geometry
 
-### **10.2 Reorder-friendly**
+* Paint:
 
-078 ensures widgets get coherent movement, not chaotic reflow jitter.
+    * may read interpolated geometry
+    * may not start, stop, or mutate transitions
 
 ---
 
-# **11. Scroll Integration**
+### LT-INV-4 — Single time authority
 
-Scrolling is non-layout animation and must not conflict.
+All transition evaluation must use **engine frame time** only.
+
+* No `Instant::now()`
+* No OS timestamps
+* No wall-clock sampling
+
+Time source must be the same as all other engine animations.
+
+---
+
+### LT-INV-5 — Identity matching is strict
+
+Transition matching rules:
+
+* Primary key: **TreeWidgetId**
+* Scope: **sibling set under the same parent**
+* Matching is deterministic or dropped
 
 Rules:
 
-* scrolling modifies **viewport offset**
-* layout transitions modify **child geometry inside viewport**
-* transitions always happen in logical space before scroll offset applied
+* Duplicate IDs in a sibling set → affected nodes are excluded
+* Missing IDs → excluded
+* Parent mismatch → excluded
+* No heuristics
+* No fuzzy matching
+
+If identity cannot be proven, **no transition occurs**.
 
 ---
 
-# **12. Testing Matrix**
+### LT-INV-6 — Transition state is non-authoritative
 
-### Unit Tests
-
-* rect interpolation
-* easing
-* move vs resize
-* entrance vs exit
-* zero-duration
-* nested transitions
-* stable matching
-
-### Integration Tests
-
-* animated list
-* grid transitions
-* flex wrap changes
-* drag + reorder
-* theme change with simultaneous layout change
-
-### Stress Tests
-
-* 10k animated widgets
-* rapid mass insert/remove
-* reorder storms
+* Transition system does not own widget state
+* Transition system does not mutate widget state
+* Transition state is engine-internal bookkeeping only
 
 ---
 
-# **13. Implementation Plan**
+### LT-INV-7 — Exit transitions require ghosts
 
-### **Phase 1 – Core layer**
+A disappearing widget may animate **only if**:
 
-* LayoutTransition struct
-* interpolation routines
-* easing support reuse from 077
+* its last painted geometry is captured
+* a ghost paint record is created
 
-### **Phase 2 – WidgetTree integration**
+Ghost record must include:
 
-* prev_rect → new_rect → diff
-* attach transitions
+* last rect
+* clip chain
+* paint payload handle (or cached scene fragment reference)
 
-### **Phase 3 – SceneBuilder integration**
+Ghosts are engine-owned and not part of the widget tree.
 
-* use interpolated rect for paint
-* use target rect for hit-test
+---
 
-### **Phase 4 – Declarative syntax**
+### LT-INV-8 — Ghost lifetime
 
-* `layout-transition:` rules
-* compiler mapping
+A ghost is destroyed when **any** of the following occurs:
 
-### **Phase 5 – Performance tuning**
+* its transition completes
+* its clip context becomes invalid
+* global transitions are disabled
+* frame budget enforcement requires eviction (future extension)
 
-* SIMD lerp
-* batch interpolation for 100k nodes
-* memory layout flattening
+No ghost may persist indefinitely.
 
-### **Phase 6 – Visual tests**
+---
 
-* list
-* flex
-* grid
-* accordion
-* panel expansion
+### LT-INV-9 — Clip correctness
+
+* Interpolated paint uses **target clip chain**
+* Ghosts use the clip chain captured at creation
+* Clip chains must never be recomputed from interpolated geometry
+
+---
+
+### LT-INV-10 — Input coherence during motion
+
+* Routing, capture, focus use **target geometry**
+* Hover/pressed visuals may follow interpolated geometry **only if** no contradiction occurs
+
+If contradiction would occur (pointer appears over item visually but is not hit-testable):
+
+> Visuals must snap to target geometry.
+
+Input correctness overrides visual smoothness.
+
+---
+
+### LT-INV-11 — Continuous frame scheduling
+
+If **any** layout transition (including ghosts) is active:
+
+* the engine **must** request continuous frames
+* idle throttling must be suspended until completion
+
+---
+
+### LT-INV-12 — Zero cost when idle
+
+When no layout transitions are active:
+
+* no per-frame heap allocation
+* no full-tree scans beyond existing layout/paint passes
+* transition system must be a fast no-op
+
+---
+
+### LT-INV-13 — Deterministic completion
+
+Transition progress is a pure function of:
+
+```
+(start_time, duration, easing, frame_time.now)
+```
+
+No frame-rate dependent stepping.
+
+---
+
+## 7. Transition Eligibility Rules
+
+A node may transition only if:
+
+* it existed in the previous frame
+* it exists in the current frame
+* its identity matches under LT-INV-5
+* its layout rect changed
+
+Nodes that appear or disappear use **entry/exit rules**.
+
+---
+
+## 8. Entry Transitions (v1 behavior)
+
+v1 does **not** define entry transitions by default.
+
+* Newly appearing nodes render directly at `to_rect`
+* Future RFCs may define optional entry behavior
+
+---
+
+## 9. Exit Transitions (v1 behavior)
+
+* Exiting nodes may animate via ghosts
+* Ghosts are paint-only
+* Ghosts do not participate in routing or input
+* Ghosts respect captured clip chains
+
+---
+
+## 10. Scroll Interaction Semantics
+
+* Transitions operate in **logical (pre-scroll) space**
+* Scroll offset is applied **after** interpolation
+* Transition system must not modify scroll state
+* Scroll virtualization may exclude off-screen nodes from transitions (future RFC)
+
+---
+
+## 11. Performance Contract
+
+* Transition bookkeeping must scale with:
+
+    * number of transitioned nodes
+    * not total scene size
+* No O(n) scans per frame unless layout already does so
+* Buffer reuse is mandatory
+
+---
+
+## 12. Explicit Non-Goals (v1)
+
+This RFC does **not** define:
+
+* durations
+* easing curves
+* style interpolation
+* opacity animation
+* transform animation
+* widget APIs
+* user preferences
+* accessibility animation policies
+
+Those are layered on top.
+
+---
+
+## 13. Dependencies (Updated)
+
+Hard dependencies:
+
+* Unified frame timing
+* Engine ticker / frame loop
+* Stable widget identity
+* Layout epochs
+* Scene build pipeline
+
+Non-dependencies:
+
+* Style animation system
+* Reactive signals
+* Widget policy layers
+
+---
+
+## 14. Failure Mode Philosophy
+
+When in doubt:
+
+> **Drop the transition. Never guess.**
+
+Visual smoothness must never compromise correctness, determinism, or input integrity.
+
+---
+
+## 15. Summary
+
+Layout Transitions v1 introduce **visual continuity** without touching **semantic truth**.
+
+They are:
+
+* deterministic
+* engine-driven
+* identity-strict
+* input-correct
+* paint-only
+* zero-cost when idle
+
+This RFC defines the **law** that all future layout transition behavior must obey.
+
