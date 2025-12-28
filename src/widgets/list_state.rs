@@ -484,6 +484,26 @@ impl ListState {
         self.range_last_range = None;
     }
 
+    /// Finalize a range gesture completely, preventing any implicit extension.
+    ///
+    /// INV-RANGE-LIFECYCLE-1 — Range gesture finalization:
+    /// After a range gesture completes (e.g., Shift+Drag ends):
+    /// - Range session terminates (via end_range_session)
+    /// - Focus is cleared (prevents keyboard-initiated implicit extension)
+    /// - In transactional mode, anchor is cleared (prevents Shift+Click fallback)
+    ///
+    /// This makes implicit extension impossible: no focus, no anchor (in txn mode),
+    /// no range session. Subsequent range gestures must establish their own anchors.
+    fn finalize_range_gesture(&mut self) {
+        self.end_range_session();
+        // INV-RANGE-FINALIZE-1: Clear focus to prevent implicit extension
+        self.focused_id = None;
+        // INV-TRX-ANCHOR-1: In transactional mode, clear anchor to prevent Shift+Click fallback
+        if self.is_transactional() && self.transaction_active {
+            self.anchor_id = None;
+        }
+    }
+
     // =========================================================================
     // RFC-HAL-136: Transactional Selection Methods
     // =========================================================================
@@ -1127,20 +1147,12 @@ pub fn reduce_list(
         }
 
         // ====================================================================
-        // RFC-HAL-136: Drag End — INV-TRX-ANCHOR-1
+        // RFC-HAL-135: Drag End — INV-RANGE-LIFECYCLE-1
         // Called when a Shift+Drag gesture completes (pointer up after drag).
-        // In transactional mode, clears the anchor to prevent subsequent
-        // Shift+Click from implicitly extending from the drag position.
+        // Centralizes all range finalization in finalize_range_gesture().
         // ====================================================================
         ListAction::DragEnd => {
-            state.end_range_session();
-            // INV-TRX-ANCHOR-1: In transactional mode, clear anchor after drag.
-            // This prevents subsequent Shift+Click from extending from the drag anchor.
-            if state.is_transactional() && state.is_transaction_active() {
-                state.anchor_id = None;
-            }
-            // INV-RANGE-FINALIZE-1: Clear active item so subsequent Shift+Click does not extend implicitly.
-            state.focused_id = None;
+            state.finalize_range_gesture();
         }
 
         // ====================================================================

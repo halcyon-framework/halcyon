@@ -1113,3 +1113,299 @@ fn test_immediate_mode_shift_click_replaces_selection() {
         "Immediate mode: selection should be replaced"
     );
 }
+
+// ============================================================================
+// INV-RANGE-LIFECYCLE-1: Range Isolation Regression Tests
+// ============================================================================
+
+/// INV-RANGE-LIFECYCLE-1: Two separate range gestures cannot extend from each other.
+/// After finalize_range_gesture(), the previous range's anchor/focus cannot
+/// be reused by subsequent range gestures.
+///
+/// This test is the canonical regression guard for range lifecycle.
+#[test]
+fn test_inv_range_lifecycle_1_separate_ranges_isolated_transactional() {
+    let mut state = make_list_state(
+        SelectionMode::Multi,
+        SelectionInteractionModel::Transactional,
+    );
+    let item_count = 30;
+
+    // Begin transaction
+    assert!(state.begin_transaction());
+
+    // ========================================
+    // FIRST RANGE GESTURE: Shift+Drag 5 → 7
+    // ========================================
+    reduce_list(
+        &mut state,
+        ListAction::DragSelect {
+            anchor: 5,
+            index: 7,
+        },
+        item_count,
+    );
+    assert!(state.is_selected(5));
+    assert!(state.is_selected(6));
+    assert!(state.is_selected(7));
+
+    // Finalize the first range gesture
+    reduce_list(&mut state, ListAction::DragEnd, item_count);
+
+    // STATE CHECK: After DragEnd, we must have:
+    // - No focus (INV-RANGE-FINALIZE-1)
+    // - No anchor in transactional mode (INV-TRX-ANCHOR-1)
+    // - No range session active
+    assert!(
+        state.focused_index().is_none(),
+        "INV-RANGE-LIFECYCLE-1: Focus must be None after finalize_range_gesture()"
+    );
+    assert!(
+        state.anchor_index().is_none(),
+        "INV-RANGE-LIFECYCLE-1: anchor_id must be None after finalize_range_gesture() in txn mode"
+    );
+    assert!(
+        state.range_anchor_index().is_none(),
+        "INV-RANGE-LIFECYCLE-1: range_anchor_id must be None after finalize_range_gesture()"
+    );
+    assert!(
+        !state.is_range_session_active(),
+        "INV-RANGE-LIFECYCLE-1: range_session_active must be false"
+    );
+
+    // ========================================
+    // SECOND RANGE GESTURE: Shift+Drag 20 → 22
+    // ========================================
+    reduce_list(
+        &mut state,
+        ListAction::DragSelect {
+            anchor: 20,
+            index: 22,
+        },
+        item_count,
+    );
+
+    // The second range MUST NOT have extended from the first range's endpoint (7)
+    // Items 8-19 must NOT be selected
+    for i in 8..20 {
+        assert!(
+            !state.is_selected(i),
+            "INV-RANGE-LIFECYCLE-1 VIOLATION: Item {} was selected (ghost extension from first range)",
+            i
+        );
+    }
+
+    // The second range MUST cover 20-22
+    assert!(state.is_selected(20), "Second range should include 20");
+    assert!(state.is_selected(21), "Second range should include 21");
+    assert!(state.is_selected(22), "Second range should include 22");
+
+    // First range MUST persist (INV-TRX-ADD-1)
+    assert!(state.is_selected(5), "First range should persist (5)");
+    assert!(state.is_selected(6), "First range should persist (6)");
+    assert!(state.is_selected(7), "First range should persist (7)");
+
+    // Final selection: exactly {5,6,7} ∪ {20,21,22}
+    let selection = set_to_vec(&state.selected_indices());
+    assert_eq!(
+        selection,
+        vec![5, 6, 7, 20, 21, 22],
+        "INV-RANGE-LIFECYCLE-1: Selection must be exactly the union of two isolated ranges"
+    );
+}
+
+/// INV-RANGE-LIFECYCLE-1: Two separate range gestures in immediate mode.
+/// Same invariant applies, but selection is replaced (not added).
+#[test]
+fn test_inv_range_lifecycle_1_separate_ranges_isolated_immediate() {
+    let mut state = make_list_state(SelectionMode::Multi, SelectionInteractionModel::Immediate);
+    let item_count = 30;
+
+    // ========================================
+    // FIRST RANGE GESTURE: Shift+Drag 5 → 7
+    // ========================================
+    reduce_list(
+        &mut state,
+        ListAction::DragSelect {
+            anchor: 5,
+            index: 7,
+        },
+        item_count,
+    );
+    assert_eq!(
+        set_to_vec(&state.selected_indices()),
+        vec![5, 6, 7],
+        "First range should select 5-7"
+    );
+
+    // Finalize the first range gesture
+    reduce_list(&mut state, ListAction::DragEnd, item_count);
+
+    // STATE CHECK: After DragEnd (immediate mode)
+    // - Focus cleared (INV-RANGE-FINALIZE-1)
+    // - anchor_id NOT cleared (only cleared in transactional mode)
+    // - range_anchor_id cleared
+    assert!(
+        state.focused_index().is_none(),
+        "INV-RANGE-LIFECYCLE-1: Focus must be None after finalize_range_gesture()"
+    );
+    assert!(
+        state.range_anchor_index().is_none(),
+        "INV-RANGE-LIFECYCLE-1: range_anchor_id must be None after finalize_range_gesture()"
+    );
+
+    // ========================================
+    // SECOND RANGE GESTURE: Shift+Drag 20 → 22
+    // ========================================
+    reduce_list(
+        &mut state,
+        ListAction::DragSelect {
+            anchor: 20,
+            index: 22,
+        },
+        item_count,
+    );
+
+    // Immediate mode: selection is REPLACED, not added
+    // The second range MUST NOT have extended from the first range's endpoint
+    // Items 8-19 must NOT be selected
+    for i in 8..20 {
+        assert!(
+            !state.is_selected(i),
+            "INV-RANGE-LIFECYCLE-1 VIOLATION: Item {} was selected (ghost extension)",
+            i
+        );
+    }
+
+    // First range is REPLACED in immediate mode
+    assert!(
+        !state.is_selected(5),
+        "Immediate mode: first range replaced (5)"
+    );
+    assert!(
+        !state.is_selected(6),
+        "Immediate mode: first range replaced (6)"
+    );
+    assert!(
+        !state.is_selected(7),
+        "Immediate mode: first range replaced (7)"
+    );
+
+    // Only second range present
+    let selection = set_to_vec(&state.selected_indices());
+    assert_eq!(
+        selection,
+        vec![20, 21, 22],
+        "Immediate mode: only second range should be selected"
+    );
+}
+
+/// INV-RANGE-LIFECYCLE-1: ShiftClick after DragEnd cannot extend from old focus.
+/// This tests the Shift+Click path (not Shift+Drag) after a drag gesture.
+#[test]
+fn test_inv_range_lifecycle_1_shift_click_after_drag_isolated() {
+    let mut state = make_list_state(
+        SelectionMode::Multi,
+        SelectionInteractionModel::Transactional,
+    );
+    let item_count = 30;
+
+    // Begin transaction
+    assert!(state.begin_transaction());
+
+    // FIRST GESTURE: Shift+Drag 5 → 7
+    reduce_list(
+        &mut state,
+        ListAction::DragSelect {
+            anchor: 5,
+            index: 7,
+        },
+        item_count,
+    );
+    reduce_list(&mut state, ListAction::DragEnd, item_count);
+
+    // Focus and anchor are cleared
+    assert!(state.focused_index().is_none());
+    assert!(state.anchor_index().is_none());
+
+    // SECOND GESTURE: ShiftClick on 20 (no anchor set)
+    // Per INV-TRX-ANCHOR-2: If no anchor exists, ShiftClick uses clicked index as anchor
+    // This produces a degenerate range of length 1 (just item 20)
+    reduce_list(&mut state, ListAction::ShiftClick { index: 20 }, item_count);
+
+    // The ShiftClick MUST NOT extend from the old drag focus (7)
+    // Items 8-19 must NOT be selected
+    for i in 8..20 {
+        assert!(
+            !state.is_selected(i),
+            "INV-RANGE-LIFECYCLE-1 VIOLATION: ShiftClick extended from old focus (item {})",
+            i
+        );
+    }
+
+    // Item 20 should be selected (degenerate range)
+    assert!(
+        state.is_selected(20),
+        "ShiftClick target should be selected"
+    );
+
+    // First range persists (transactional mode)
+    assert!(state.is_selected(5));
+    assert!(state.is_selected(6));
+    assert!(state.is_selected(7));
+}
+
+/// INV-RANGE-LIFECYCLE-1: Keyboard range after DragEnd cannot extend from old focus.
+#[test]
+fn test_inv_range_lifecycle_1_keyboard_range_after_drag_isolated() {
+    let mut state = make_list_state(
+        SelectionMode::Multi,
+        SelectionInteractionModel::Transactional,
+    );
+    let item_count = 30;
+
+    // Begin transaction
+    assert!(state.begin_transaction());
+
+    // FIRST GESTURE: Shift+Drag 5 → 7
+    reduce_list(
+        &mut state,
+        ListAction::DragSelect {
+            anchor: 5,
+            index: 7,
+        },
+        item_count,
+    );
+    reduce_list(&mut state, ListAction::DragEnd, item_count);
+
+    // Focus is cleared - can't do Shift+Arrow without focus
+    assert!(state.focused_index().is_none());
+
+    // Re-establish focus at position 20 (via plain navigation)
+    reduce_list(&mut state, ListAction::FocusTo { index: 20 }, item_count);
+    assert_eq!(state.focused_index(), Some(20));
+
+    // Now do Shift+Arrow (ExtendDown) to extend range
+    reduce_list(&mut state, ListAction::ExtendDown, item_count);
+    reduce_list(&mut state, ListAction::ExtendDown, item_count);
+
+    // The keyboard range should be 20-22, NOT 7-22
+    // Items 8-19 must NOT be selected
+    for i in 8..20 {
+        assert!(
+            !state.is_selected(i),
+            "INV-RANGE-LIFECYCLE-1 VIOLATION: Keyboard range extended from old drag (item {})",
+            i
+        );
+    }
+
+    // Keyboard range should be 20-22
+    assert!(state.is_selected(20));
+    assert!(state.is_selected(21));
+    assert!(state.is_selected(22));
+
+    // First drag range persists
+    assert!(state.is_selected(5));
+    assert!(state.is_selected(6));
+    assert!(state.is_selected(7));
+}

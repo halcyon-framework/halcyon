@@ -188,6 +188,18 @@ After completing any range selection (Shift+Drag):
 Shift+Drag defines a **range gesture**, not a persistent anchor.
 Completion terminates all implicit extension sources.
 
+**INV-RANGE-LIFECYCLE-1**
+Range lifecycle is centralized in `finalize_range_gesture()`:
+
+* Called on: DragEnd (Shift+Drag completion)
+* Effects:
+  * `end_range_session()` clears: `range_session_active`, `range_anchor_id`, `range_base_selection`
+  * `focused_id = None` (prevents keyboard-initiated implicit extension)
+  * In transactional mode: `anchor_id = None` (prevents Shift+Click fallback)
+
+After `finalize_range_gesture()`, implicit extension is impossible.
+Subsequent range gestures must establish their own anchors.
+
 ---
 
 ## SECTION E — Drag Constraints
