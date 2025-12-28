@@ -1293,9 +1293,17 @@ impl EventRouter {
                 }
             }
 
-            // Schedule focus reveal for post-layout scroll adjustment.
-            // This will be consumed by post_layout_reveal_focused_widget().
-            self.pending_focus_reveal = Some(new_id);
+            // INV-FOCUS-ENTRY-SCROLL-NEUTRALITY (RFC-HAL-038):
+            // Focus acquisition MUST NOT mutate scroll state unless an explicit
+            // reveal request exists. When old_focus is None (focus entry), there
+            // is no prior focus context, so no reveal should occur.
+            // Pointer-originated focus entry has zero scroll authority.
+            //
+            // Only schedule reveal when CHANGING focus (old_focus.is_some()),
+            // not when establishing focus for the first time.
+            if old_focus.is_some() {
+                self.pending_focus_reveal = Some(new_id);
+            }
         }
 
         // RFC-HAL-131E: Invalidate projected hit when focus leaves the container

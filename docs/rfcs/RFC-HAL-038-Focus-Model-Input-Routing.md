@@ -862,6 +862,27 @@ Focus alone does not grant scroll authority.
 
 ---
 
+### INV-FOCUS-ENTRY-SCROLL-NEUTRALITY
+
+Focus acquisition MUST NOT mutate scroll state unless an explicit reveal is requested.
+
+More precisely:
+- When focus transitions from None → Some(widget), scroll state MUST remain unchanged
+- Pointer-originated focus entry has zero scroll authority
+- Only focus CHANGES (old_focus.is_some()) may trigger reveal
+- Focus entry (first focus acquisition) MUST be scroll-neutral
+
+This invariant prevents the "scroll to top on first click" bug where clicking
+a visible item in an unfocused list causes scroll reset. The fix is in
+`request_focus_for_widget()`: only schedule `pending_focus_reveal` when
+`old_focus.is_some()`, not when focus is first established.
+
+Keyboard navigation after focus is established still scrolls as expected
+because arrow key navigation creates explicit reveal requests through
+scroll intent, which is separate from focus reveal.
+
+---
+
 ## 13. Summary
 
 This RFC gives Halcyon a **real focus system**:

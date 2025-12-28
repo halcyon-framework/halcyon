@@ -813,8 +813,8 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
         return;
     };
 
-    // Get ScrollArea info: absolute rect, whether it's in drag mode, has pending anchor
-    let (scroll_abs_rect, in_drag_mode, has_pending_anchor) = {
+    // Get ScrollArea info: absolute rect, whether it's in drag mode, has pending anchor, scroll offset
+    let (scroll_abs_rect, in_drag_mode, has_pending_anchor, scroll_offset) = {
         let Some(scroll_node) = tree.node(scroll_node_id) else {
             return;
         };
@@ -829,7 +829,14 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
             .unwrap_or(false);
         let has_anchor = scroll.is_anchor_dirty();
 
-        (scroll_node.absolute_paint_rect, in_drag, has_anchor)
+        // Get current visual scroll offset for visibility check
+        let offset = scroll_node
+            .widget
+            .scroll_container()
+            .map(|c| c.visual_offset())
+            .unwrap_or((0.0, 0.0));
+
+        (scroll_node.absolute_paint_rect, in_drag, has_anchor, offset)
     };
 
     // Input arbitration: Skip if active scroll gesture in progress
@@ -856,6 +863,21 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
         focus_rect.width,
         focus_rect.height,
     );
+
+    // INV-FOCUS-NO-SCROLL-IF-VISIBLE: If widget is fully visible in viewport, skip scroll.
+    // Viewport in content space spans from scroll_offset to scroll_offset + viewport_size.
+    let viewport_left = scroll_offset.0;
+    let viewport_top = scroll_offset.1;
+    let viewport_right = scroll_offset.0 + scroll_abs_rect.width;
+    let viewport_bottom = scroll_offset.1 + scroll_abs_rect.height;
+
+    if content_rect.x >= viewport_left
+        && content_rect.right() <= viewport_right
+        && content_rect.y >= viewport_top
+        && content_rect.bottom() <= viewport_bottom
+    {
+        return;
+    }
 
     // Call resolve_reveal_rect on the ScrollArea
     if let Some(scroll_node) = tree.node_mut(scroll_node_id) {
