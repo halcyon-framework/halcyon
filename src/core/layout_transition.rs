@@ -295,7 +295,32 @@ const fn dominant_system_name(rule: ConflictRuleId) -> &'static str {
 // 3. If shared scroll context, mark child (B) for denial
 // 4. Keep ancestor (A) - deterministic outcome (order-independent)
 //
+// PERFORMANCE BOUND (LT-INV-NESTED-BOUND):
+// - This algorithm is O(n²) over candidates entering nested resolution.
+// - Candidates reaching this point have already passed Stage 1 eligibility
+//   (rect changed, present in both frames, not duplicate) and Stage 1.75
+//   basic conflict filtering (not inside scroll container, not virtualized,
+//   not overlay participant, not anchor compensated).
+// - In practice, most widgets fail basic conflict checks (scroll containers
+//   deny all descendants). The maximum expected candidates is bounded by
+//   simultaneous top-level layout changes across independent subtrees.
+// - MAX_NESTED_CANDIDATES guards against pathological scenarios.
+//
 // ============================================================================
+
+/// RFC-HAL-078B: Maximum candidates entering nested conflict resolution.
+///
+/// This bound guards against O(n²) pathological growth. In normal operation,
+/// basic conflict filtering (CONFLICT-1 through CONFLICT-4) eliminates most
+/// candidates before reaching nested resolution. This limit is architectural
+/// insurance, not a normal operating limit.
+///
+/// If this assertion fires, investigate:
+/// 1. Whether basic conflict flags are computed correctly
+/// 2. Whether there's a subtree bypassing scroll container detection
+/// 3. Whether this is a legitimate layout transition storm (rare)
+#[cfg(debug_assertions)]
+const MAX_NESTED_CANDIDATES: usize = 128;
 
 /// RFC-HAL-078B CONFLICT-COND-1: NodeId mapping for nested transition detection.
 ///
@@ -310,6 +335,7 @@ pub type WidgetNodeIdMap = HashMap<TreeWidgetId, crate::core::widget_tree::NodeI
 ///
 /// INVARIANTS:
 /// - O(n²) worst case over remaining candidates (after basic filtering)
+/// - LT-INV-NESTED-BOUND: candidate count bounded by MAX_NESTED_CANDIDATES
 /// - Deterministic: always denies child, never ancestor
 /// - Order-independent: same result regardless of candidate ordering
 ///
@@ -322,6 +348,16 @@ pub fn resolve_nested_conflicts<F>(
 ) where
     F: Fn(TreeWidgetId, TreeWidgetId) -> Option<bool>,
 {
+    // LT-INV-NESTED-BOUND: Guard against pathological O(n²) growth.
+    // If this fires, basic conflict filtering is likely misconfigured.
+    debug_assert!(
+        candidates.len() <= MAX_NESTED_CANDIDATES,
+        "RFC-HAL-078B: Too many candidates ({}) entering nested resolution (max {}). \
+         Basic conflict filtering should have eliminated most candidates.",
+        candidates.len(),
+        MAX_NESTED_CANDIDATES
+    );
+
     // Collect TreeWidgetIds to check for denial
     let mut denied_ids: HashSet<TreeWidgetId> = HashSet::new();
 
@@ -340,7 +376,17 @@ pub fn resolve_nested_conflicts<F>(
             // is_ancestor_fn returns Some(true) if ancestor relationship exists AND shared scroll context
             if let Some(shares_scroll) = is_ancestor_fn(ancestor_id, descendant_id) {
                 if shares_scroll {
-                    // CONFLICT-COND-1: Deny child transition when sharing scroll context
+                    // CONFLICT-COND-1: Deny child transition when sharing scroll context.
+                    //
+                    // SEMANTIC INVARIANT: Parent visual motion implicitly carries children via
+                    // the scene graph transform hierarchy. If we allow both parent and child to
+                    // have independent layout transitions, the child moves TWICE: once from its
+                    // own transition and once from being carried by the parent. This causes
+                    // visual drift and violates single-authority-per-axis.
+                    //
+                    // Resolution: Keep the ancestor transition (it already moves the child
+                    // visually), deny the child transition (prevents double motion).
+                    // This is deterministic and order-independent.
                     denied_ids.insert(descendant_id);
                 }
             }
@@ -363,6 +409,8 @@ pub fn resolve_nested_conflicts<F>(
 }
 
 /// RFC-HAL-078B CONFLICT-COND-1: Resolve nested transition conflicts (release build).
+///
+/// Same invariants as debug version (LT-INV-NESTED-BOUND applies).
 #[cfg(not(debug_assertions))]
 pub fn resolve_nested_conflicts<F>(
     candidates: &mut Vec<LayoutTransitionCandidate>,
@@ -370,6 +418,9 @@ pub fn resolve_nested_conflicts<F>(
 ) where
     F: Fn(TreeWidgetId, TreeWidgetId) -> Option<bool>,
 {
+    // LT-INV-NESTED-BOUND: In release, we trust basic filtering has bounded candidates.
+    // The bound is architecturally enforced, not runtime-checked.
+
     // Collect TreeWidgetIds to check for denial
     let mut denied_ids: HashSet<TreeWidgetId> = HashSet::new();
 
@@ -384,8 +435,10 @@ pub fn resolve_nested_conflicts<F>(
             let descendant_id = candidates[j].id;
 
             // Check if ancestor_id is ancestor of descendant_id AND they share scroll context
+            // (See debug version for full SEMANTIC INVARIANT explanation)
             if let Some(shares_scroll) = is_ancestor_fn(ancestor_id, descendant_id) {
                 if shares_scroll {
+                    // Parent carries child visually; deny child to prevent double motion.
                     denied_ids.insert(descendant_id);
                 }
             }

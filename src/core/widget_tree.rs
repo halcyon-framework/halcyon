@@ -440,8 +440,16 @@ impl WidgetTree {
 
     /// RFC-HAL-078B: Iterate over all active nodes.
     ///
+    /// **ENGINE-INTERNAL / CONFLICT-LAW ONLY**
+    ///
+    /// This helper exists exclusively for layout transition conflict resolution
+    /// (RFC-HAL-078B CONFLICT-COND-1). It must NOT be used for:
+    /// - Widget behavior or policy logic
+    /// - Runtime mutation of tree structure
+    /// - General-purpose tree enumeration
+    ///
     /// Returns an iterator of (NodeId, &WidgetNode) pairs for all non-empty slots.
-    /// Used for building TreeWidgetId -> NodeId mappings.
+    /// Used for building TreeWidgetId -> NodeId mappings during nested conflict detection.
     pub fn iter_nodes(&self) -> impl Iterator<Item = (NodeId, &WidgetNode)> {
         self.nodes
             .iter()
@@ -1951,6 +1959,18 @@ impl WidgetTree {
         // RFC-HAL-078B CONFLICT-4: Build set of NodeIds for scroll containers with pending anchor resolution.
         // Widgets inside these scroll containers have their transitions denied because anchor
         // preservation has higher priority than animation.
+        //
+        // INVARIANT (LT-INV-ANCHOR-IMMUTABLE): Anchor resolution state is sampled ONCE per frame
+        // here and treated as immutable for the remainder of conflict resolution. Engine phase
+        // ordering guarantees this:
+        //   1. update_scroll_animations() completes (may set anchor dirty flags)
+        //   2. compute_conflict_flags() samples anchor state HERE (once)
+        //   3. resolve_conflicts() uses sampled flags (no re-query)
+        //   4. resolve_nested_conflicts() uses sampled flags (no re-query)
+        //   5. bind_candidates() binds transitions (anchor state not consulted again)
+        //
+        // Mutation of anchor state during conflict resolution would violate determinism.
+        // This is architecturally prevented by phase ordering, not runtime assertion.
         let anchor_compensated_scroll_containers: HashSet<NodeId> = self
             .nodes
             .iter()
@@ -2055,6 +2075,14 @@ impl WidgetTree {
 
     /// RFC-HAL-078B CONFLICT-COND-1: Find the scroll container for a given node.
     ///
+    /// **ENGINE-INTERNAL / CONFLICT-LAW ONLY**
+    ///
+    /// This helper exists exclusively for layout transition conflict resolution
+    /// (RFC-HAL-078B CONFLICT-COND-1). It must NOT be used for:
+    /// - Widget behavior or policy logic
+    /// - Scroll routing decisions (use ScrollArea::get_scroll_state instead)
+    /// - General-purpose tree traversal
+    ///
     /// Returns the NodeId of the nearest scroll container ancestor (including self).
     /// Returns None if the node is not inside a scroll container.
     #[inline]
@@ -2076,6 +2104,14 @@ impl WidgetTree {
     }
 
     /// RFC-HAL-078B CONFLICT-COND-1: Check if node_a is an ancestor of node_b.
+    ///
+    /// **ENGINE-INTERNAL / CONFLICT-LAW ONLY**
+    ///
+    /// This helper exists exclusively for layout transition conflict resolution
+    /// (RFC-HAL-078B CONFLICT-COND-1). It must NOT be used for:
+    /// - Widget behavior or policy logic
+    /// - Focus traversal logic
+    /// - General-purpose tree hierarchy checks
     ///
     /// Returns true if node_a appears in node_b's parent chain.
     /// Returns false if they are the same node or if node_a is not an ancestor.
