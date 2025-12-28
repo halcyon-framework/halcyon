@@ -793,6 +793,75 @@ This prevents accidental scroll hijacking by focused widgets.
 
 ---
 
+## 12.3 Focus Acquisition and Scroll Stability — Binding Semantics
+
+This section establishes binding law for when focus acquisition may trigger
+scrolling. These invariants prevent the "jump on click" bug where clicking
+a visible item causes unexpected scroll repositioning.
+
+---
+
+### INV-FOCUS-NO-SCROLL-IF-VISIBLE
+
+On focus acquisition, auto-reveal MAY run.
+
+Auto-reveal MUST first check:
+- Nearest scroll viewport geometry
+- Target widget bounding rect
+
+If the widget is **fully visible** within the viewport → **NO SCROLL**.
+
+Auto-reveal is ONLY permitted when the target widget is partially or fully
+outside the viewport bounds.
+
+---
+
+### INV-FOCUS-AUTO-REVEAL-SCOPE
+
+Auto-reveal may only scroll the **minimal amount** required to make the
+widget fully visible.
+
+FORBIDDEN:
+- Align-to-top when bottom edge is cut off
+- Align-to-center when top edge is cut off
+- Any repositioning beyond what visibility requires
+
+The `ScrollAlign::Nearest` algorithm is the reference implementation:
+- If above viewport → align top
+- If below viewport → align bottom
+- If visible → no scroll
+
+---
+
+### INV-CLICK-NO-FOCUS-REPOSITION
+
+Pointer click that assigns focus MUST NOT reposition scroll.
+
+Click semantics = activation, NOT navigation.
+
+When a user clicks an item:
+- The item is already visible (by definition — you cannot click what you cannot see)
+- Focus may transfer to the clicked item
+- Scroll position MUST remain unchanged
+
+This invariant is enforced by suppressing scroll intent for pointer-originated
+focus changes. See `ListAction::Click` and related variants in `list.rs`.
+
+---
+
+### INV-FOCUS-NO-IMPLICIT-CAPTURE
+
+Focus acquisition MUST NOT establish scroll capture.
+
+Scroll capture is reserved for explicit interaction:
+- Wheel gesture capture (RFC-HAL-038 scroll authority)
+- Scrollbar drag
+- Explicit activation
+
+Focus alone does not grant scroll authority.
+
+---
+
 ## 13. Summary
 
 This RFC gives Halcyon a **real focus system**:

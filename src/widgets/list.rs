@@ -1516,13 +1516,53 @@ impl List {
 
         // Stage 7: Auto-scroll on focus change (intent-based)
         // INV-SCROLL-INTENT-1: Store intent, don't mutate scroll position
+        // INV-CLICK-NO-FOCUS-REPOSITION: Pointer click that assigns focus MUST NOT scroll.
+        // Click = activation, not navigation. Only keyboard navigation triggers scroll.
         let focus_after = self.state.focused_id;
         if focus_after != focus_before {
-            if let Some(index) = self.state.focused_index() {
-                self.pending_scroll_intent = Some(ScrollIntent::RevealIndex {
-                    logical_index: index,
-                    align: ScrollAlign::Nearest,
-                });
+            // INV-FOCUS-NO-SCROLL-IF-VISIBLE: Only trigger scroll intent for keyboard navigation.
+            // Pointer-click actions target items that are already visible (user clicked them),
+            // so no scroll is needed. This prevents the "jump on click" bug.
+            let should_scroll = match action {
+                // Pointer-click actions: item is already visible, no scroll
+                ListAction::Click { .. }
+                | ListAction::ShiftClick { .. }
+                | ListAction::CtrlClick { .. }
+                | ListAction::DragSelect { .. }
+                | ListAction::FocusTo { .. } => false,
+                // Keyboard navigation: item might be off-screen, scroll if needed
+                ListAction::FocusUp
+                | ListAction::FocusDown
+                | ListAction::FocusHome
+                | ListAction::FocusEnd
+                | ListAction::FocusPageUp { .. }
+                | ListAction::FocusPageDown { .. }
+                | ListAction::ExtendUp
+                | ListAction::ExtendDown
+                | ListAction::ExtendHome
+                | ListAction::ExtendEnd
+                | ListAction::ExtendPageUp { .. }
+                | ListAction::ExtendPageDown { .. }
+                | ListAction::MoveFocusUp
+                | ListAction::MoveFocusDown
+                | ListAction::MoveFocusHome
+                | ListAction::MoveFocusEnd
+                | ListAction::MoveFocusPageUp { .. }
+                | ListAction::MoveFocusPageDown { .. } => true,
+                // Actions that don't change focus: no scroll
+                ListAction::ToggleFocused
+                | ListAction::Activate
+                | ListAction::ClearSelection
+                | ListAction::ClickEmptySpace => false,
+            };
+
+            if should_scroll {
+                if let Some(index) = self.state.focused_index() {
+                    self.pending_scroll_intent = Some(ScrollIntent::RevealIndex {
+                        logical_index: index,
+                        align: ScrollAlign::Nearest,
+                    });
+                }
             }
         }
     }
