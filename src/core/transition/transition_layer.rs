@@ -14,7 +14,7 @@
 //
 // ============================================================================
 
-use crate::core::animation::{AnimationContext, Timeline};
+use crate::core::animation::{AnimationContext, Timeline, TransitionHandle};
 
 /// TransitionLayer: engine-owned subsystem for animation lifetimes and policy.
 ///
@@ -89,6 +89,14 @@ impl TransitionLayer {
     /// INV-TL-1: Widgets query values via handles, not references.
     pub fn timeline(&self) -> &Timeline {
         &self.timeline
+    }
+
+    /// RFC-HAL-078 Stage 2: Cancel an animation by handle.
+    ///
+    /// Used by layout transition binding to cancel existing transitions
+    /// before starting replacements (no blending).
+    pub fn cancel_animation(&mut self, handle: TransitionHandle) {
+        self.timeline.cancel(handle);
     }
 }
 

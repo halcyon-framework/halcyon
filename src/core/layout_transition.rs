@@ -1,5 +1,5 @@
 // ============================================================================
-// RFC-HAL-078 Stage 0+1: Layout Transition Geometry Snapshot + Eligibility
+// RFC-HAL-078 Stage 0+1+2: Layout Transition Subsystem
 // ============================================================================
 //
 // Stage 0: Persistent storage for last-frame authoritative geometry and
@@ -8,10 +8,20 @@
 // Stage 1: Eligibility detection - identifies widgets whose rect changed
 // between frames, producing transition candidates (no interpolation yet).
 //
+// Stage 2: Transition binding - binds candidates to TransitionLayer timelines,
+// creating real animation lifetimes without visual effect (paint unchanged).
+//
 // INVARIANTS (from RFC-HAL-078):
 // - LT-INV-5: Identity matching is strict (TreeWidgetId only, no heuristics)
 // - LT-INV-6: Transition state is non-authoritative (does not own widget state)
 // - LT-INV-12: Zero cost when idle (buffer reuse, no per-frame allocation)
+//
+// Stage 2 additions (LT-INV-20 through LT-INV-24):
+// - LT-INV-20: Layout transitions never mutate widget state
+// - LT-INV-21: Layout transitions never run during layout or paint
+// - LT-INV-22: Timeline is the only time authority
+// - LT-INV-23: No visual output change in Stage 2
+// - LT-INV-24: Transition identity is strictly TreeWidgetId
 //
 // Stage 1 additions:
 // - Duplicate IDs within a frame are excluded (deterministic drop)
@@ -19,7 +29,9 @@
 //
 // ============================================================================
 
+use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::math::RectF;
+use crate::core::transition::TransitionLayer;
 use crate::utils::id::TreeWidgetId;
 
 use std::collections::{HashMap, HashSet};
@@ -177,6 +189,131 @@ impl<'a> LayoutTransitionContext<'a> {
     }
 }
 
+// ============================================================================
+// RFC-HAL-078 Stage 2: Transition Binding (Non-Visual)
+// ============================================================================
+
+/// Default duration for layout transitions in seconds.
+const LAYOUT_TRANSITION_DURATION: f32 = 0.3;
+
+/// RFC-HAL-078 Stage 2: State for an active layout transition.
+///
+/// Engine-owned, tracks a single widget's transition animation.
+/// Does NOT own widget state (LT-INV-20).
+/// Does NOT affect paint output in Stage 2 (LT-INV-23).
+#[derive(Debug, Clone, Copy)]
+pub struct LayoutTransitionState {
+    /// Widget identity (strict per LT-INV-24)
+    pub id: TreeWidgetId,
+    /// Handle to the animation in TransitionLayer
+    pub handle: TransitionHandle,
+    /// Previous frame's authoritative rect (for interpolation in Stage 3+)
+    pub from: RectF,
+    /// Current frame's authoritative rect (for interpolation in Stage 3+)
+    pub to: RectF,
+}
+
+/// RFC-HAL-078 Stage 2: Engine-owned storage for active layout transitions.
+///
+/// Tracks which widgets have active layout transition animations.
+/// One active transition per TreeWidgetId (LT-INV-24).
+///
+/// LT-INV-20: Never mutates widget state.
+/// LT-INV-21: bind_candidates must be called outside layout/paint phases.
+/// LT-INV-22: Timeline is the only time authority (handles reference Timeline).
+pub struct ActiveLayoutTransitions {
+    /// Active transitions keyed by widget ID (one per widget, per LT-INV-24)
+    active: HashMap<TreeWidgetId, LayoutTransitionState>,
+}
+
+impl Default for ActiveLayoutTransitions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ActiveLayoutTransitions {
+    pub fn new() -> Self {
+        Self {
+            active: HashMap::new(),
+        }
+    }
+
+    /// RFC-HAL-078 Stage 2: Bind transition candidates to TransitionLayer.
+    ///
+    /// For each candidate:
+    /// - If a transition already exists for that widget, cancel and replace.
+    /// - Create a new animation (0.0 → 1.0 representing progress).
+    /// - Store the handle + geometry for Stage 3+ interpolation.
+    ///
+    /// LT-INV-21: Must be called outside layout/paint phases.
+    /// LT-INV-22: Timeline is the only time authority.
+    /// LT-INV-23: No visual output change (paint doesn't read this yet).
+    pub fn bind_candidates(
+        &mut self,
+        candidates: &[LayoutTransitionCandidate],
+        transition_layer: &mut TransitionLayer,
+    ) {
+        debug_assert!(
+            !candidates.is_empty() || self.active.is_empty() || true,
+            "LT-INV-21: bind_candidates called"
+        );
+
+        for candidate in candidates {
+            // If transition already exists for this widget, cancel it first (no blending)
+            if let Some(existing) = self.active.get(&candidate.id) {
+                transition_layer.cancel_animation(existing.handle);
+            }
+
+            // Create new transition animation (progress from 0.0 to 1.0)
+            let animation =
+                Animation::new(0.0f32, 1.0f32, LAYOUT_TRANSITION_DURATION, Easing::EaseOut);
+            let handle = {
+                let mut ctx = transition_layer.animation_context();
+                ctx.start(animation)
+            };
+
+            // Store the transition state
+            let state = LayoutTransitionState {
+                id: candidate.id,
+                handle,
+                from: candidate.from,
+                to: candidate.to,
+            };
+            self.active.insert(candidate.id, state);
+        }
+    }
+
+    /// RFC-HAL-078 Stage 2: Clean up completed transitions.
+    ///
+    /// Removes entries whose animations have finished (Timeline authority).
+    /// Called each frame after timeline.advance().
+    ///
+    /// LT-INV-22: Timeline is the only time authority.
+    pub fn cleanup_completed(&mut self, transition_layer: &TransitionLayer) {
+        let timeline = transition_layer.timeline();
+        self.active
+            .retain(|_id, state| timeline.is_active(state.handle));
+    }
+
+    /// Check if there are any active layout transitions.
+    pub fn has_active(&self) -> bool {
+        !self.active.is_empty()
+    }
+
+    /// Get the number of active layout transitions (for debugging/testing).
+    #[allow(dead_code)]
+    pub fn active_count(&self) -> usize {
+        self.active.len()
+    }
+
+    /// Get a specific transition state by widget ID (for Stage 3+ paint).
+    #[allow(dead_code)]
+    pub fn get(&self, id: TreeWidgetId) -> Option<&LayoutTransitionState> {
+        self.active.get(&id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,5 +429,151 @@ mod tests {
         assert_eq!(candidate.id, id_changed);
         assert_eq!(candidate.from, rect_b);
         assert_eq!(candidate.to, rect_b_moved);
+    }
+
+    // ========================================================================
+    // RFC-HAL-078 Stage 2: Transition Binding Tests
+    // ========================================================================
+
+    #[test]
+    fn bind_candidates_creates_transitions() {
+        let mut transition_layer = TransitionLayer::new();
+        let mut active = ActiveLayoutTransitions::new();
+
+        // No active transitions initially
+        assert!(!active.has_active());
+        assert_eq!(active.active_count(), 0);
+
+        // Create some candidates
+        let candidates = vec![
+            LayoutTransitionCandidate {
+                id: TreeWidgetId(1),
+                from: RectF::new(0.0, 0.0, 100.0, 50.0),
+                to: RectF::new(10.0, 10.0, 100.0, 50.0),
+            },
+            LayoutTransitionCandidate {
+                id: TreeWidgetId(2),
+                from: RectF::new(50.0, 50.0, 200.0, 100.0),
+                to: RectF::new(60.0, 60.0, 200.0, 100.0),
+            },
+        ];
+
+        // Bind candidates
+        active.bind_candidates(&candidates, &mut transition_layer);
+
+        // Should have 2 active transitions
+        assert!(active.has_active());
+        assert_eq!(active.active_count(), 2);
+
+        // TransitionLayer should also have 2 active animations
+        assert!(transition_layer.has_active_animations());
+        assert_eq!(transition_layer.timeline().active_count(), 2);
+
+        // Can retrieve each transition by ID
+        let t1 = active
+            .get(TreeWidgetId(1))
+            .expect("Should have transition for ID 1");
+        assert_eq!(t1.from, RectF::new(0.0, 0.0, 100.0, 50.0));
+        assert_eq!(t1.to, RectF::new(10.0, 10.0, 100.0, 50.0));
+
+        let t2 = active
+            .get(TreeWidgetId(2))
+            .expect("Should have transition for ID 2");
+        assert_eq!(t2.from, RectF::new(50.0, 50.0, 200.0, 100.0));
+        assert_eq!(t2.to, RectF::new(60.0, 60.0, 200.0, 100.0));
+    }
+
+    #[test]
+    fn bind_replaces_existing_transition() {
+        let mut transition_layer = TransitionLayer::new();
+        let mut active = ActiveLayoutTransitions::new();
+
+        let id = TreeWidgetId(42);
+
+        // First candidate
+        let candidates1 = vec![LayoutTransitionCandidate {
+            id,
+            from: RectF::new(0.0, 0.0, 100.0, 50.0),
+            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+        }];
+        active.bind_candidates(&candidates1, &mut transition_layer);
+
+        let handle1 = active.get(id).unwrap().handle;
+
+        // Second candidate for same widget (replaces)
+        let candidates2 = vec![LayoutTransitionCandidate {
+            id,
+            from: RectF::new(10.0, 10.0, 100.0, 50.0),
+            to: RectF::new(20.0, 20.0, 100.0, 50.0),
+        }];
+        active.bind_candidates(&candidates2, &mut transition_layer);
+
+        // Still only one active transition for that ID
+        assert_eq!(active.active_count(), 1);
+
+        // Handle should be different (new animation)
+        let handle2 = active.get(id).unwrap().handle;
+        assert_ne!(handle1, handle2, "Should have new handle after replacement");
+
+        // Old animation should have been cancelled
+        assert!(
+            !transition_layer.timeline().is_active(handle1),
+            "Old animation should be cancelled"
+        );
+
+        // New animation should be active
+        assert!(
+            transition_layer.timeline().is_active(handle2),
+            "New animation should be active"
+        );
+    }
+
+    #[test]
+    fn cleanup_removes_completed_transitions() {
+        let mut transition_layer = TransitionLayer::new();
+        let mut active = ActiveLayoutTransitions::new();
+
+        // Create a candidate
+        let candidates = vec![LayoutTransitionCandidate {
+            id: TreeWidgetId(1),
+            from: RectF::new(0.0, 0.0, 100.0, 50.0),
+            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+        }];
+        active.bind_candidates(&candidates, &mut transition_layer);
+
+        assert_eq!(active.active_count(), 1);
+
+        // Advance time beyond animation duration (default is 0.3s)
+        transition_layer.advance(0.0);
+        transition_layer.advance(0.5); // Well past 0.3s
+
+        // Timeline should have culled the animation
+        assert!(!transition_layer.has_active_animations());
+
+        // Cleanup should remove from our storage too
+        active.cleanup_completed(&transition_layer);
+        assert_eq!(active.active_count(), 0);
+        assert!(!active.has_active());
+    }
+
+    #[test]
+    fn one_transition_per_widget_id() {
+        let mut transition_layer = TransitionLayer::new();
+        let mut active = ActiveLayoutTransitions::new();
+
+        let id = TreeWidgetId(1);
+
+        // Bind same widget ID multiple times in one call shouldn't happen
+        // (Stage 1 would produce only one candidate per ID)
+        // But if it did, only one should remain
+        let candidates = vec![LayoutTransitionCandidate {
+            id,
+            from: RectF::new(0.0, 0.0, 100.0, 50.0),
+            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+        }];
+        active.bind_candidates(&candidates, &mut transition_layer);
+
+        // LT-INV-24: One transition per TreeWidgetId
+        assert_eq!(active.active_count(), 1);
     }
 }

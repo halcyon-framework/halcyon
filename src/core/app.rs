@@ -2,7 +2,7 @@ use crate::core::event::{FusedInputEvent, RawInputEvent};
 use crate::core::event_router::EventRouter;
 use crate::core::input_fusion::InputFusion;
 use crate::core::layout::Constraints;
-use crate::core::layout_transition::LayoutTransitionCandidate;
+use crate::core::layout_transition::{ActiveLayoutTransitions, LayoutTransitionCandidate};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::overlay_root::{DismissPolicy, OverlayRoot};
 use crate::core::scene::{SceneBuilder, SceneFrame, SceneGraph, SceneSwapchain};
@@ -1534,6 +1534,8 @@ pub fn run_ui_loop<F>(
     let mut fused_events = Vec::new();
     // RFC-HAL-078 Stage 1: Frame-local scratch buffer for transition candidates (reused)
     let mut layout_transition_candidates: Vec<LayoutTransitionCandidate> = Vec::new();
+    // RFC-HAL-078 Stage 2: Engine-owned storage for active layout transitions
+    let mut active_layout_transitions = ActiveLayoutTransitions::new();
 
     loop {
         // 1. Drain all available RawInputEvents, handle resize
@@ -1587,6 +1589,10 @@ pub fn run_ui_loop<F>(
         let now_secs = ticker.frame_time_ms(frame_time.now) as f64 / 1000.0;
         transition_layer.advance(now_secs);
 
+        // RFC-HAL-078 Stage 2: Clean up completed layout transitions
+        // LT-INV-22: Timeline is the only time authority.
+        active_layout_transitions.cleanup_completed(&transition_layer);
+
         // 4.6 RFC-HAL-088 Stage 3: Recompute positions and viewports for hit-testing
         //     This ensures hit-test regions match what's currently displayed.
         {
@@ -1598,8 +1604,13 @@ pub fn run_ui_loop<F>(
 
         // RFC-HAL-078 Stage 1: Collect transition candidates (frame-local, inert)
         // Geometry is fully recorded; collect widgets whose rect changed.
-        // Result is dropped - not fed to paint yet (Stage 2+).
         widget_tree.collect_layout_transition_candidates(&mut layout_transition_candidates);
+
+        // RFC-HAL-078 Stage 2: Bind candidates to TransitionLayer (creates real animations)
+        // LT-INV-21: Called outside layout/paint phases.
+        // LT-INV-23: No visual output change (paint doesn't read this yet).
+        active_layout_transitions
+            .bind_candidates(&layout_transition_candidates, &mut transition_layer);
 
         // RFC-HAL-086 Stage 12: Signal animation needed if any scroll is active
         // This ensures drag mode gets continuous frames (not just input-driven).
