@@ -1139,6 +1139,8 @@ pub fn reduce_list(
             if state.is_transactional() && state.is_transaction_active() {
                 state.anchor_id = None;
             }
+            // INV-RANGE-FINALIZE-1: Clear active item so subsequent Shift+Click does not extend implicitly.
+            state.focused_id = None;
         }
 
         // ====================================================================

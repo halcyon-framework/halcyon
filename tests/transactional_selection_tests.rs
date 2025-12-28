@@ -993,9 +993,9 @@ fn test_inv_trx_anchor_2_explicit_anchor_after_drag() {
 // INV-TRX-FOCUS-1: Focus vs Selection Separation Tests
 // ============================================================================
 
-/// INV-TRX-FOCUS-1: Clearing anchor does not affect focus or selection.
+/// INV-RANGE-FINALIZE-1: After range selection, focus cleared but selection preserved.
 #[test]
-fn test_inv_trx_focus_1_drag_end_preserves_focus_and_selection() {
+fn test_inv_range_finalize_1_drag_end_clears_focus_preserves_selection() {
     let mut state = make_list_state(
         SelectionMode::Multi,
         SelectionInteractionModel::Transactional,
@@ -1015,31 +1015,30 @@ fn test_inv_trx_focus_1_drag_end_preserves_focus_and_selection() {
         item_count,
     );
 
-    // Focus should be at drag end (7)
+    // Focus should be at drag end (7) BEFORE DragEnd
     assert_eq!(
         state.focused_index(),
         Some(7),
-        "Focus should be at drag end"
+        "Focus should be at drag end before DragEnd"
     );
 
     // Selection should be 5-7
     let selection_before = set_to_vec(&state.selected_indices());
 
-    // DragEnd clears anchor but...
+    // DragEnd clears anchor AND focus
     reduce_list(&mut state, ListAction::DragEnd, item_count);
 
-    // INV-TRX-FOCUS-1: Focus must NOT change
-    assert_eq!(
-        state.focused_index(),
-        Some(7),
-        "INV-TRX-FOCUS-1 VIOLATION: Focus changed after DragEnd"
+    // INV-RANGE-FINALIZE-1: Focus must be cleared
+    assert!(
+        state.focused_index().is_none(),
+        "INV-RANGE-FINALIZE-1 VIOLATION: Focus not cleared after DragEnd"
     );
 
-    // INV-TRX-FOCUS-1: Selection must NOT change
+    // Selection must NOT change
     let selection_after = set_to_vec(&state.selected_indices());
     assert_eq!(
         selection_before, selection_after,
-        "INV-TRX-FOCUS-1 VIOLATION: Selection changed after DragEnd"
+        "Selection should be preserved after DragEnd"
     );
 }
 
