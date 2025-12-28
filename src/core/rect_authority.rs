@@ -104,11 +104,7 @@ pub fn current_authority() -> RectAuthority {
 ///
 /// This function is called by set_rect and restore_widget to enforce
 /// that all rect mutations occur within an authorized scope.
-///
-/// Note: In unit tests (#[cfg(test)]), enforcement is relaxed to allow
-/// direct widget tree manipulation without requiring layout authority.
-/// Integration tests and production code have full enforcement.
-#[cfg(all(debug_assertions, not(test)))]
+#[cfg(debug_assertions)]
 pub fn assert_rect_mutation_authorized(context: &str) {
     CURRENT_AUTHORITY.with(|a| {
         let authority = a.get();
@@ -128,14 +124,6 @@ pub fn assert_rect_mutation_authorized(context: &str) {
             authority
         );
     });
-}
-
-/// In unit tests, enforcement is relaxed to allow direct widget tree manipulation.
-/// The guard system still works for tests that want to explicitly test authority.
-#[cfg(all(debug_assertions, test))]
-pub fn assert_rect_mutation_authorized(_context: &str) {
-    // Relaxed in unit tests - tests can use LayoutAuthorityGuard::enter() if they
-    // want to explicitly test with authority enabled.
 }
 
 // ============================================================================
@@ -255,8 +243,6 @@ mod tests {
     }
 
     /// Test that authority state transitions work correctly.
-    /// Note: In unit tests, assert_rect_mutation_authorized is a no-op,
-    /// so we test the state machine directly rather than the assertion.
     #[test]
     fn test_authority_state_transitions() {
         // Reset state to ensure clean start (no authority active)

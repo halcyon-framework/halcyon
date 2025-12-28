@@ -5,6 +5,7 @@
 
 use crate::core::app::process_linked_scroll_intents;
 use crate::core::math::Point;
+use crate::core::rect_authority::LayoutAuthorityGuard;
 use crate::core::scroll_link::{ScrollIntent, ScrollLinkCoordinator};
 use crate::core::scroll_state::{AnchorId, ScrollAnchor, ScrollGroupId};
 use crate::core::widget_tree::{NodeId, WidgetTree};
@@ -12,6 +13,7 @@ use crate::prelude::ScrollArea;
 
 #[test]
 fn test_process_linked_scroll_intents_no_recursive_emission() {
+    let _guard = LayoutAuthorityGuard::enter();
     // RFC-HAL-133 Phase 2 Caveat Closure: Prove that the REAL engine path
     // `process_linked_scroll_intents()` does not cause recursive emission.
     //

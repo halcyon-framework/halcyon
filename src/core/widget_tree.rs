@@ -2201,6 +2201,7 @@ impl Widget for DummyWidget {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::rect_authority::LayoutAuthorityGuard;
 
     /// Test widget for absolute position tests
     /// RFC-HAL-087 Stage 3: Uses WidgetInternalId for widget-internal ID
@@ -2246,6 +2247,7 @@ mod tests {
     /// Test A: A tree with parent and children → absolute positions computed correctly
     #[test]
     fn test_absolute_positions_tree() {
+        let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
         // Create root at origin
@@ -2293,6 +2295,7 @@ mod tests {
     /// Test B: Changing child rect changes absolute_xy
     #[test]
     fn test_absolute_positions_after_rect_change() {
+        let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
         // Create root
@@ -2329,6 +2332,7 @@ mod tests {
     /// RFC-HAL-024 Stage 4: Verify hit_test uses absolute_paint_rect
     #[test]
     fn test_hit_test_uses_absolute_paint_rect() {
+        let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
         // Root at (0, 0, 200, 100)
@@ -2379,6 +2383,7 @@ mod tests {
     /// Test A: absolute_paint_rect matches absolute position + size
     #[test]
     fn test_absolute_paint_rect_matches_position_and_size() {
+        let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
         // Create root at (0, 0, 200, 100)
@@ -2426,6 +2431,7 @@ mod tests {
     /// RFC-HAL-088 Stage 3: A child fully outside its clipped parent's area is not hittable.
     #[test]
     fn test_rfc088_clip_parent_blocks_child_hit() {
+        let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
         // Root (Visible) at (0, 0, 300, 300)
@@ -2475,6 +2481,7 @@ mod tests {
     /// RFC-HAL-088 Stage 3: Nested clip scopes correctly constrain hits.
     #[test]
     fn test_rfc088_nested_clip_scopes() {
+        let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
         // Root (Visible) at (0, 0, 400, 400)
@@ -2528,6 +2535,7 @@ mod tests {
     /// RFC-HAL-088 Stage 3: Non-clipping (Visible) parents preserve original behavior.
     #[test]
     fn test_rfc088_visible_parent_preserves_old_behavior() {
+        let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
         // Root (Visible) at (0, 0, 200, 200)
@@ -2576,6 +2584,7 @@ mod tests {
     /// RFC-HAL-088 Stage 4: Basic scrollport - scroll container clips children to its viewport.
     #[test]
     fn test_rfc088_scrollport_basic() {
+        let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
         // Root at (0, 0, 800, 600) - window
@@ -2626,6 +2635,7 @@ mod tests {
     /// RFC-HAL-088 Stage 4: Nested scrollports propagate correctly.
     #[test]
     fn test_rfc088_scrollport_nested() {
+        let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
         // Root at (0, 0, 800, 600)
@@ -2669,6 +2679,7 @@ mod tests {
     /// RFC-HAL-088 Stage 4: Non-scroll widgets remain unaffected.
     #[test]
     fn test_rfc088_scrollport_nonscroll_unchanged() {
+        let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
         // Root at (0, 0, 400, 400)
@@ -2807,6 +2818,7 @@ mod tests {
     /// RFC-HAL-088 Stage 5: Scroll container emits clip node with viewport rect.
     #[test]
     fn test_rfc088_clip_node_for_scroll_container() {
+        let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
         // Root at (0, 0, 800, 600)
@@ -2862,6 +2874,7 @@ mod tests {
     /// RFC-HAL-088 Stage 5: Overflow::Clip node emits clip node with viewport rect.
     #[test]
     fn test_rfc088_clip_node_for_overflow_clip() {
+        let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
         // Root at (0, 0, 800, 600)
@@ -2925,6 +2938,7 @@ mod tests {
     /// RFC-HAL-088 Stage 5: Nested scroll containers create nested clip nodes.
     #[test]
     fn test_rfc088_clip_node_nesting() {
+        let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
         // Root at (0, 0, 800, 600)
@@ -2993,6 +3007,7 @@ mod tests {
     /// RFC-HAL-088 Stage 5: Widget with both scroll and overflow doesn't emit duplicate clips.
     #[test]
     fn test_rfc088_clip_node_no_duplicate_push() {
+        let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
         // Root at (0, 0, 800, 600)

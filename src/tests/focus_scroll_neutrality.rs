@@ -15,6 +15,7 @@
 use crate::core::event_router::EventRouter;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
+use crate::core::rect_authority::LayoutAuthorityGuard;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, WidgetTree};
 use crate::prelude::ScrollArea;
@@ -71,6 +72,7 @@ impl Widget for FocusableWidget {
 /// This prevents pointer-originated focus entry from causing unwanted scroll jumps.
 #[test]
 fn test_first_focus_does_not_set_pending_reveal() {
+    let _guard = LayoutAuthorityGuard::enter();
     // 1. Create EventRouter and WidgetTree
     let mut router = EventRouter::new();
     let mut tree = WidgetTree::new();
@@ -132,6 +134,7 @@ fn test_first_focus_does_not_set_pending_reveal() {
 /// This is the expected behavior for keyboard navigation between items.
 #[test]
 fn test_focus_change_does_set_pending_reveal() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut router = EventRouter::new();
     let mut tree = WidgetTree::new();
 
@@ -178,6 +181,7 @@ fn test_focus_change_does_set_pending_reveal() {
 /// The key assertion is that pending_focus_reveal is None on first focus.
 #[test]
 fn test_first_focus_scroll_offset_unchanged() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut router = EventRouter::new();
     let mut tree = WidgetTree::new();
 
@@ -240,6 +244,7 @@ fn test_first_focus_scroll_offset_unchanged() {
 /// container that previously had no focus.
 #[test]
 fn test_programmatic_focus_on_scrolled_unfocused_container() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut router = EventRouter::new();
     let mut tree = WidgetTree::new();
 

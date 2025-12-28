@@ -2611,6 +2611,7 @@ mod tests {
     use super::*;
     use crate::core::layout::{Constraints, LayoutResult};
     use crate::core::math::{Point, RectF, Size};
+    use crate::core::rect_authority::LayoutAuthorityGuard;
     use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
     use crate::core::widget_tree::{NodeId, WidgetTree};
     use crate::utils::id::{TreeWidgetId, WidgetInternalId};
@@ -2677,6 +2678,7 @@ mod tests {
     /// RFC-HAL-024 Stage 6: Verify local_pos is computed from absolute_paint_rect
     #[test]
     fn test_local_pos_from_absolute_paint_rect() {
+        let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
         let events = Rc::new(RefCell::new(Vec::new()));
 
@@ -2747,6 +2749,7 @@ mod tests {
     /// RFC-HAL-024 Stage 6: Verify hit_test result is used for routing
     #[test]
     fn test_hit_test_determines_target() {
+        let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
         let events = Rc::new(RefCell::new(Vec::new()));
 
