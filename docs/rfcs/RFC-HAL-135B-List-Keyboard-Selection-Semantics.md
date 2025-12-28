@@ -59,8 +59,9 @@ Anchor behavior must match RFC-HAL-135A:
 **Result:**
 
 * Focus moves by ±1 item
-* Selection unchanged
-* Anchor unchanged
+* Selection MUST NOT change
+* Anchor MUST NOT change
+* Range anchors MUST NOT be established or reused
 * Activation = no
 
 ---
@@ -70,8 +71,9 @@ Anchor behavior must match RFC-HAL-135A:
 **Result:**
 
 * Focus jumps accordingly
-* Selection unchanged
-* Anchor unchanged
+* Selection MUST NOT change
+* Anchor MUST NOT change
+* Range anchors MUST NOT be established or reused
 * Activation = no
 
 ---
@@ -204,6 +206,18 @@ Focus movement alone must never affect anchor.
 ### FORBID-LIST-KBD-3 — Activation via Shift
 
 Any Shift-modified keyboard gesture suppresses activation.
+
+---
+
+### FORBID-LIST-IMPLICIT-EXTEND-1 — Focus as implicit anchor after range completion
+
+Focus MUST NOT be used as implicit anchor after range completion.
+
+After any range selection completes via **Shift+Drag (DragEnd)**:
+
+* Focus is cleared (per INV-RANGE-FINALIZE-1)
+* Subsequent Shift+Click MUST NOT fall back to focus
+* Anchor only via explicit user action
 
 ---
 

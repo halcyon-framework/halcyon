@@ -161,6 +161,58 @@ Drag MUST NOT change persistent anchor semantics defined in RFC-135.
 
 ---
 
+### E.3 Transactional Range Semantics (Binding)
+
+#### Range Addition
+
+**INV-TRX-ADD-1**
+In transactional mode:
+
+* Shift+Drag **adds** to working selection
+* Shift+Click **adds** to working selection
+
+Selection is never replaced by range operations in transactional mode.
+
+---
+
+#### Anchor Cleanup
+
+**INV-TRX-ANCHOR-1**
+After DragEnd in transactional mode:
+
+* `anchor_id == None`
+* `range_anchor_id == None`
+
+All anchors MUST be cleared when a range operation completes.
+
+---
+
+#### Anchor Establishment
+
+**INV-TRX-ANCHOR-2**
+In transactional mode:
+
+* Shift+Click MUST NOT fall back to focus
+* Anchor MUST be established only via explicit user action
+* If no anchor exists, Shift+Click uses the clicked index as anchor (degenerate range of length 1)
+
+---
+
+#### Range Finalization (Cross-Reference)
+
+**INV-RANGE-FINALIZE-1** (defined in RFC-HAL-135)
+
+After completing any range selection (Shift+Drag):
+
+* Range session ends
+* Drag anchor cleared
+* Focused/active item MUST be cleared
+* Selection preserved
+
+DragEnd clears focus, preserves selection. This invariant applies in both immediate and transactional modes.
+
+---
+
 ## SECTION F — Commit Semantics
 
 ### F.1 Commit Action

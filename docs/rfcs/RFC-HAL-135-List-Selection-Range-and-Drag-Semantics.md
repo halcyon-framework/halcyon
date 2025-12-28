@@ -170,11 +170,23 @@ Primary PointerUp after Shift+Drag.
 
 * Drag active = false
 * Drag anchor cleared
+* **Focused/active item MUST be cleared**
 * Selection remains
 * No activation
 
 **INV-LIST-SEL-DRAG-END-1**
-Drag completion must not modify persistent anchor.
+Drag completion MUST NOT modify persistent anchor.
+
+**INV-RANGE-FINALIZE-1**
+After completing any range selection (Shift+Drag):
+
+* Range session ends
+* Drag anchor cleared
+* Focused/active item MUST be cleared
+* Selection preserved
+
+Shift+Drag defines a **range gesture**, not a persistent anchor.
+Completion terminates all implicit extension sources.
 
 ---
 
