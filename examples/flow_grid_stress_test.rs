@@ -49,12 +49,15 @@ impl FlowGridStressScreen {
 
 impl Screen for FlowGridStressScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        // Root container - Flex that fills window (gives tight constraints to children)
+        // INV-SCROLL-TIGHT-CONSTRAINTS (RFC-HAL-088 Section 15):
+        // ScrollArea MUST be wrapped in Flex to receive tight constraints.
+        // Without this, ScrollArea only gets loose constraints (min=0, max=inf),
+        // never hits final-pass, and max_scroll stays 0 → scrolling breaks.
         let root = cx.mount_child(Box::new(Flex::column()));
         let tree = &mut cx.tree;
         tree.set_flex(root, FlexParams::flexible(1.0));
 
-        // ScrollArea inside Flex - will get tight constraints triggering final-pass
+        // ScrollArea inside Flex - gets tight constraints on Flex's allocation pass
         let scroll_area = tree.add_child(root, Box::new(ScrollArea::new(NodeId(0))), None, 0);
         tree.set_flex(scroll_area, FlexParams::flexible(1.0));
 

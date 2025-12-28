@@ -413,3 +413,58 @@ architectural dependencies.
 - `test_rfc088_clip_node_for_overflow_clip`: Overflow=Clip emits ClipNode with viewport
 - `test_rfc088_clip_node_nesting`: Nested scroll containers create nested ClipNodes
 - `test_rfc088_clip_node_no_duplicate_push`: Single clip per widget (OR condition, not AND)
+
+---
+
+# **15. Invariant: ScrollArea Requires Tight Constraints Final Pass**
+
+## Problem
+
+`ScrollArea` only finalizes scroll metrics (max_scroll, content extent, etc.) when it receives a **final/tight** layout pass (`constraints.min == constraints.max`). When `ScrollArea` is mounted as a screen root (or otherwise receives only loose constraints), it will **never** hit final-pass → `max_scroll` stays `0` even when `content_h > viewport_h`. This silently breaks wheel scrolling.
+
+## Invariant Statement (INV-SCROLL-TIGHT-CONSTRAINTS)
+
+**ScrollArea MUST receive at least one tight-constraint layout pass per frame when content exceeds viewport.**
+
+Finalization of scroll metrics occurs only on final/tight pass. Embedders/screens must structure layout so ScrollArea gets at least one tight pass per frame. Mounting ScrollArea as screen-root without a tight parent is **invalid** and will not scroll.
+
+## Correct Structure
+
+```rust
+// Root container - Flex that fills window (gives tight constraints to children)
+let root = cx.mount_child(Box::new(Flex::column()));
+tree.set_flex(root, FlexParams::flexible(1.0));
+
+// ScrollArea inside Flex - will get tight constraints triggering final-pass
+let scroll_area = tree.add_child(root, Box::new(ScrollArea::new(NodeId(0))), None, 0);
+tree.set_flex(scroll_area, FlexParams::flexible(1.0));
+```
+
+## Invalid Structure
+
+```rust
+// WRONG: ScrollArea as screen root - only receives loose constraints
+let scroll_area = cx.mount_child(Box::new(ScrollArea::new(flow_grid)));
+// max_scroll will stay 0, scrolling will not work
+```
+
+## Debug-Build Detection
+
+In debug builds, ScrollArea checks for this invariant violation and emits a warning when:
+- Content exceeds viewport (content_h > viewport_h or content_w > viewport_w)
+- No tight pass was received for the frame
+
+**Enable with:** `HAL_WARN_SCROLL_TIGHT_CONSTRAINTS=1`
+
+Warning format:
+```
+[INV-SCROLL-TIGHT-CONSTRAINTS] ScrollArea content exceeds viewport but no tight pass received.
+Scrolling will NOT work. Fix: Wrap ScrollArea in Flex/other parent that gives tight constraints.
+viewport_h=600.0 content_h=978.0 c_min_h=0.0 c_max_h=inf final=0
+```
+
+The warning is rate-limited to once per ScrollArea instance until a final pass successfully occurs.
+
+## Why This Design
+
+Stage 2.8 of RFC-HAL-086 established that scroll state updates are gated to final passes to avoid premature clamping during Flex measurement passes. This is correct behavior, but creates a silent failure mode when the embedding structure never produces tight constraints. This section locks the invariant so future developers understand the requirement.

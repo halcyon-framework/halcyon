@@ -45,6 +45,18 @@ use crate::widgets::scrollbar::{ScrollbarH, ScrollbarV};
 /// Scrolling container for large content.
 ///
 /// RFC-HAL-131A: ScrollArea owns canonical ScrollState. No smoothing; logical_offset is visual.
+///
+/// # Invariant: ScrollArea Requires Tight Constraints Final Pass
+///
+/// ScrollArea only finalizes scroll metrics (max_scroll, content extent, etc.) when it
+/// receives a **final/tight** layout pass (constraints.min == constraints.max). When
+/// ScrollArea is mounted as a screen root or otherwise receives only loose constraints,
+/// it will **never** hit final-pass → `max_scroll` stays `0` even when `content_h > viewport_h`.
+///
+/// **Embedders must structure layout so ScrollArea gets at least one tight pass per frame.**
+///
+/// Example fix: Wrap ScrollArea in a Flex container with `FlexParams::flexible(1.0)`.
+/// See RFC-HAL-088 Section 15 for full documentation.
 pub struct ScrollArea {
     id: WidgetInternalId,
     pub content: NodeId,
@@ -69,6 +81,10 @@ pub struct ScrollArea {
     /// Input events update state.logical_offset (the target), frame loop smooths
     /// visual_offset toward it via update_visual(). scroll_offset() returns visual.
     smooth: ScrollContainer,
+    /// Debug-only: Track if we've warned about missing tight constraints.
+    /// Rate-limits the warning to once per instance until a final pass occurs.
+    #[cfg(debug_assertions)]
+    warned_no_tight_constraints: bool,
 }
 
 impl ScrollArea {
@@ -86,6 +102,8 @@ impl ScrollArea {
             scroll_group: None,
             link_frame_token: 0,
             smooth: ScrollContainer::new(),
+            #[cfg(debug_assertions)]
+            warned_no_tight_constraints: false,
         }
     }
 
@@ -981,6 +999,51 @@ impl Widget for ScrollArea {
                     vis_offset.1,
                     tgt_offset.1,
                 );
+            }
+        }
+
+        // =========================================================================
+        // INV-SCROLL-TIGHT-CONSTRAINTS: Debug-only invariant check
+        // =========================================================================
+        //
+        // ScrollArea only finalizes scroll metrics on final/tight passes.
+        // If content exceeds viewport but we never get a tight pass, scrolling
+        // will silently break (max_scroll stays 0).
+        //
+        // This check fires a warning when:
+        // - content_h > viewport_h (vertical) OR content_w > viewport_w (horizontal)
+        // - this pass is NOT a final/tight pass
+        // - we haven't already warned for this instance (rate-limiting)
+        //
+        // Gated by HAL_WARN_SCROLL_TIGHT_CONSTRAINTS=1 to avoid noise in normal debug runs.
+        // =========================================================================
+        #[cfg(debug_assertions)]
+        {
+            // On final pass, clear the warning flag (state has been updated correctly)
+            if is_final_pass {
+                self.warned_no_tight_constraints = false;
+            } else {
+                // Check if content exceeds viewport and we haven't warned yet
+                let content_exceeds_v = content_size.height > viewport_size.height + 0.5;
+                let content_exceeds_h =
+                    self.enable_scrollbar_h && content_size.width > viewport_size.width + 0.5;
+
+                if (content_exceeds_v || content_exceeds_h) && !self.warned_no_tight_constraints {
+                    // Only warn if env var is set
+                    if std::env::var_os("HAL_WARN_SCROLL_TIGHT_CONSTRAINTS").is_some() {
+                        tracing::warn!(
+                            "[INV-SCROLL-TIGHT-CONSTRAINTS] ScrollArea content exceeds viewport but no tight pass received. \
+                             Scrolling will NOT work. Fix: Wrap ScrollArea in Flex/other parent that gives tight constraints. \
+                             viewport_h={:.1} content_h={:.1} c_min_h={:.1} c_max_h={:.1} final={}",
+                            viewport_size.height,
+                            content_size.height,
+                            constraints.min_height,
+                            constraints.max_height,
+                            if is_final_pass { 1 } else { 0 }
+                        );
+                    }
+                    self.warned_no_tight_constraints = true;
+                }
             }
         }
 
