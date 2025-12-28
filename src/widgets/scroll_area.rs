@@ -1200,6 +1200,14 @@ impl Widget for ScrollArea {
     fn scroll_container_mut(&mut self) -> Option<&mut ScrollContainer> {
         Some(&mut self.smooth)
     }
+
+    /// RFC-HAL-078B: Returns true if this scroll container has pending anchor resolution.
+    ///
+    /// CONFLICT-4: Widgets inside scroll containers with pending anchor resolution
+    /// are denied layout transitions because anchor preservation takes priority.
+    fn has_pending_anchor_resolution(&self) -> bool {
+        self.state.is_anchor_dirty()
+    }
 }
 
 impl ScrollArea {

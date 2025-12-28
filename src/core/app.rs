@@ -6,6 +6,7 @@ use crate::core::layout::Constraints;
 use crate::core::layout_transition::ConflictDenialRecord;
 use crate::core::layout_transition::{
     ActiveLayoutTransitions, ConflictFlags, LayoutTransitionCandidate, resolve_conflicts,
+    resolve_nested_conflicts,
 };
 use crate::core::math::{Point, RectF, Size};
 use crate::core::overlay_root::{DismissPolicy, OverlayRoot};
@@ -1648,6 +1649,47 @@ pub fn run_ui_loop<F>(
         );
         #[cfg(not(debug_assertions))]
         resolve_conflicts(&mut layout_transition_candidates, &conflict_flags);
+
+        // RFC-HAL-078B CONFLICT-COND-1: Resolve nested transition conflicts
+        // Denies child transitions when ancestor/child share scroll context
+        {
+            // Build TreeWidgetId -> NodeId map for remaining candidates
+            let widget_to_node: std::collections::HashMap<TreeWidgetId, NodeId> = widget_tree
+                .iter_nodes()
+                .filter_map(|(node_id, node)| Some((node.id, node_id)))
+                .collect();
+
+            // Closure to check if ancestor_id is ancestor of descendant_id AND they share scroll context
+            let is_ancestor_shares_scroll =
+                |ancestor_wid: TreeWidgetId, descendant_wid: TreeWidgetId| -> Option<bool> {
+                    let ancestor_nid = widget_to_node.get(&ancestor_wid)?;
+                    let descendant_nid = widget_to_node.get(&descendant_wid)?;
+
+                    // Check ancestor relationship
+                    if !widget_tree.is_ancestor_of(*ancestor_nid, *descendant_nid) {
+                        return Some(false);
+                    }
+
+                    // Check if they share scroll context
+                    let ancestor_scroll = widget_tree.find_scroll_container(*ancestor_nid);
+                    let descendant_scroll = widget_tree.find_scroll_container(*descendant_nid);
+
+                    // Shared scroll context if both have the same scroll container
+                    match (ancestor_scroll, descendant_scroll) {
+                        (Some(a), Some(d)) => Some(a == d),
+                        _ => Some(false), // No shared scroll = allowed
+                    }
+                };
+
+            #[cfg(debug_assertions)]
+            resolve_nested_conflicts(
+                &mut layout_transition_candidates,
+                is_ancestor_shares_scroll,
+                &mut conflict_denial_records,
+            );
+            #[cfg(not(debug_assertions))]
+            resolve_nested_conflicts(&mut layout_transition_candidates, is_ancestor_shares_scroll);
+        }
 
         // RFC-HAL-078 Stage 2: Bind candidates to TransitionLayer (creates real animations)
         // LT-INV-21: Called outside layout/paint phases.

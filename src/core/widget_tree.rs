@@ -438,6 +438,17 @@ impl WidgetTree {
         self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut())
     }
 
+    /// RFC-HAL-078B: Iterate over all active nodes.
+    ///
+    /// Returns an iterator of (NodeId, &WidgetNode) pairs for all non-empty slots.
+    /// Used for building TreeWidgetId -> NodeId mappings.
+    pub fn iter_nodes(&self) -> impl Iterator<Item = (NodeId, &WidgetNode)> {
+        self.nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, opt)| opt.as_ref().map(|node| (NodeId(idx), node)))
+    }
+
     /// Get immutable access to one node and mutable access to a different node.
     ///
     /// Used by engine phases requiring disjoint node access (e.g., post-layout
@@ -1937,6 +1948,28 @@ impl WidgetTree {
             .map(|r| r.widget_id)
             .collect();
 
+        // RFC-HAL-078B CONFLICT-4: Build set of NodeIds for scroll containers with pending anchor resolution.
+        // Widgets inside these scroll containers have their transitions denied because anchor
+        // preservation has higher priority than animation.
+        let anchor_compensated_scroll_containers: HashSet<NodeId> = self
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, node_opt)| {
+                let node = node_opt.as_ref()?;
+                // Only consider scroll containers (have layout_scroll_offset)
+                if node.layout_scroll_offset.is_none() {
+                    return None;
+                }
+                // Check if this scroll container has pending anchor resolution
+                if node.widget.has_pending_anchor_resolution() {
+                    Some(NodeId(idx))
+                } else {
+                    None
+                }
+            })
+            .collect();
+
         // Iterate all active nodes
         for idx in 0..self.nodes.len() {
             let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) else {
@@ -1954,10 +1987,11 @@ impl WidgetTree {
             // Check if overlay participant
             let is_overlay_participant = overlay_ids.contains(&widget_id);
 
-            // For now, anchor compensation is not tracked separately
-            // It would require scroll state analysis which is expensive
-            // CONFLICT-4 can be refined in future if needed
-            let has_anchor_compensation = false;
+            // RFC-HAL-078B CONFLICT-4: Check if inside a scroll container with pending anchor resolution
+            let has_anchor_compensation = self.has_anchor_compensated_ancestor(
+                NodeId(idx),
+                &anchor_compensated_scroll_containers,
+            );
 
             out.insert(
                 widget_id,
@@ -1984,6 +2018,80 @@ impl WidgetTree {
                 if node.layout_scroll_offset.is_some() {
                     return true;
                 }
+                current = node.parent;
+            } else {
+                break;
+            }
+        }
+
+        false
+    }
+
+    /// RFC-HAL-078B CONFLICT-4: Check if a node or any ancestor is in the anchor-compensated set.
+    ///
+    /// Walks the parent chain until root is reached or a compensated scroll container is found.
+    /// Returns true if this node is inside a scroll container with pending anchor resolution.
+    #[inline]
+    fn has_anchor_compensated_ancestor(
+        &self,
+        node_id: NodeId,
+        anchor_compensated_scroll_containers: &HashSet<NodeId>,
+    ) -> bool {
+        let mut current = Some(node_id);
+
+        while let Some(id) = current {
+            if anchor_compensated_scroll_containers.contains(&id) {
+                return true;
+            }
+            if let Some(node) = self.node(id) {
+                current = node.parent;
+            } else {
+                break;
+            }
+        }
+
+        false
+    }
+
+    /// RFC-HAL-078B CONFLICT-COND-1: Find the scroll container for a given node.
+    ///
+    /// Returns the NodeId of the nearest scroll container ancestor (including self).
+    /// Returns None if the node is not inside a scroll container.
+    #[inline]
+    pub fn find_scroll_container(&self, node_id: NodeId) -> Option<NodeId> {
+        let mut current = Some(node_id);
+
+        while let Some(id) = current {
+            if let Some(node) = self.node(id) {
+                if node.layout_scroll_offset.is_some() {
+                    return Some(id);
+                }
+                current = node.parent;
+            } else {
+                break;
+            }
+        }
+
+        None
+    }
+
+    /// RFC-HAL-078B CONFLICT-COND-1: Check if node_a is an ancestor of node_b.
+    ///
+    /// Returns true if node_a appears in node_b's parent chain.
+    /// Returns false if they are the same node or if node_a is not an ancestor.
+    #[inline]
+    pub fn is_ancestor_of(&self, ancestor: NodeId, descendant: NodeId) -> bool {
+        if ancestor == descendant {
+            return false;
+        }
+
+        let mut current = self.node(descendant).and_then(|n| n.parent);
+
+        while let Some(id) = current {
+            if id == ancestor {
+                return true;
+            }
+            if let Some(node) = self.node(id) {
                 current = node.parent;
             } else {
                 break;

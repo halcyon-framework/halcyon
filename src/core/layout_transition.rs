@@ -279,6 +279,123 @@ const fn dominant_system_name(rule: ConflictRuleId) -> &'static str {
     }
 }
 
+// ============================================================================
+// RFC-HAL-078B CONFLICT-COND-1: Nested Layout Transition Detection
+// ============================================================================
+//
+// Multiple layout transitions in ancestor/child relationships are allowed only if:
+// - they do not share scroll context
+// - neither participates in overlay routing (handled by basic conflict check)
+//
+// Otherwise, child transitions are denied.
+//
+// Algorithm:
+// 1. For each candidate pair (A, B), check if A is ancestor of B
+// 2. If ancestor relationship exists, check if they share scroll context
+// 3. If shared scroll context, mark child (B) for denial
+// 4. Keep ancestor (A) - deterministic outcome (order-independent)
+//
+// ============================================================================
+
+/// RFC-HAL-078B CONFLICT-COND-1: NodeId mapping for nested transition detection.
+///
+/// Maps TreeWidgetId to NodeId for parent chain traversal.
+pub type WidgetNodeIdMap = HashMap<TreeWidgetId, crate::core::widget_tree::NodeId>;
+
+/// RFC-HAL-078B CONFLICT-COND-1: Resolve nested transition conflicts.
+///
+/// This is a second pass after basic conflict filtering. It detects ancestor/child
+/// relationships among remaining candidates and denies child transitions when they
+/// share a scroll context with their ancestor.
+///
+/// INVARIANTS:
+/// - O(n²) worst case over remaining candidates (after basic filtering)
+/// - Deterministic: always denies child, never ancestor
+/// - Order-independent: same result regardless of candidate ordering
+///
+/// Takes a function to check scroll container sharing to avoid direct WidgetTree dependency.
+#[cfg(debug_assertions)]
+pub fn resolve_nested_conflicts<F>(
+    candidates: &mut Vec<LayoutTransitionCandidate>,
+    is_ancestor_fn: F,
+    denial_records: &mut Vec<ConflictDenialRecord>,
+) where
+    F: Fn(TreeWidgetId, TreeWidgetId) -> Option<bool>,
+{
+    // Collect TreeWidgetIds to check for denial
+    let mut denied_ids: HashSet<TreeWidgetId> = HashSet::new();
+
+    // Check each pair of candidates for nested relationship
+    // O(n²) but n is typically small (filtered candidates only)
+    for i in 0..candidates.len() {
+        for j in 0..candidates.len() {
+            if i == j {
+                continue;
+            }
+
+            let ancestor_id = candidates[i].id;
+            let descendant_id = candidates[j].id;
+
+            // Check if ancestor_id is ancestor of descendant_id AND they share scroll context
+            // is_ancestor_fn returns Some(true) if ancestor relationship exists AND shared scroll context
+            if let Some(shares_scroll) = is_ancestor_fn(ancestor_id, descendant_id) {
+                if shares_scroll {
+                    // CONFLICT-COND-1: Deny child transition when sharing scroll context
+                    denied_ids.insert(descendant_id);
+                }
+            }
+        }
+    }
+
+    // Filter out denied candidates and record denials
+    candidates.retain(|candidate| {
+        if denied_ids.contains(&candidate.id) {
+            denial_records.push(ConflictDenialRecord {
+                widget_id: candidate.id,
+                rule: ConflictRuleId::NestedTransitionScrollContext,
+                dominant_system: "nested_scroll",
+            });
+            false
+        } else {
+            true
+        }
+    });
+}
+
+/// RFC-HAL-078B CONFLICT-COND-1: Resolve nested transition conflicts (release build).
+#[cfg(not(debug_assertions))]
+pub fn resolve_nested_conflicts<F>(
+    candidates: &mut Vec<LayoutTransitionCandidate>,
+    is_ancestor_fn: F,
+) where
+    F: Fn(TreeWidgetId, TreeWidgetId) -> Option<bool>,
+{
+    // Collect TreeWidgetIds to check for denial
+    let mut denied_ids: HashSet<TreeWidgetId> = HashSet::new();
+
+    // Check each pair of candidates for nested relationship
+    for i in 0..candidates.len() {
+        for j in 0..candidates.len() {
+            if i == j {
+                continue;
+            }
+
+            let ancestor_id = candidates[i].id;
+            let descendant_id = candidates[j].id;
+
+            // Check if ancestor_id is ancestor of descendant_id AND they share scroll context
+            if let Some(shares_scroll) = is_ancestor_fn(ancestor_id, descendant_id) {
+                if shares_scroll {
+                    denied_ids.insert(descendant_id);
+                }
+            }
+        }
+    }
+
+    // Filter out denied candidates
+    candidates.retain(|candidate| !denied_ids.contains(&candidate.id));
+}
+
 /// RFC-HAL-078 Stage 1: A candidate for layout transition animation.
 ///
 /// Represents a widget whose rect changed between frames. Engine-internal only.
@@ -1181,6 +1298,189 @@ mod tests {
             assert_eq!(candidates.len(), 2);
             assert_eq!(candidates[0].id, TreeWidgetId(1));
             assert_eq!(candidates[1].id, TreeWidgetId(3));
+        }
+    }
+
+    // ========================================================================
+    // RFC-HAL-078B CONFLICT-COND-1: Nested Transition Tests
+    // ========================================================================
+
+    #[test]
+    fn nested_transitions_allowed_when_no_shared_scroll() {
+        // CONFLICT-COND-1: Nested transitions are allowed if they don't share scroll context
+        let mut candidates = vec![
+            LayoutTransitionCandidate {
+                id: TreeWidgetId(1), // ancestor
+                from: RectF::new(0.0, 0.0, 100.0, 50.0),
+                to: RectF::new(10.0, 10.0, 100.0, 50.0),
+            },
+            LayoutTransitionCandidate {
+                id: TreeWidgetId(2), // descendant
+                from: RectF::new(50.0, 50.0, 100.0, 50.0),
+                to: RectF::new(60.0, 60.0, 100.0, 50.0),
+            },
+        ];
+
+        // Closure that simulates: 1 is ancestor of 2, but they don't share scroll context
+        let is_ancestor_fn = |ancestor: TreeWidgetId, descendant: TreeWidgetId| -> Option<bool> {
+            if ancestor == TreeWidgetId(1) && descendant == TreeWidgetId(2) {
+                Some(false) // Ancestor relationship but NO shared scroll
+            } else {
+                Some(false)
+            }
+        };
+
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records = Vec::new();
+            resolve_nested_conflicts(&mut candidates, is_ancestor_fn, &mut denial_records);
+
+            // Both should remain - no shared scroll context
+            assert_eq!(candidates.len(), 2);
+            assert!(denial_records.is_empty());
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            resolve_nested_conflicts(&mut candidates, is_ancestor_fn);
+            assert_eq!(candidates.len(), 2);
+        }
+    }
+
+    #[test]
+    fn nested_transitions_denied_when_shared_scroll() {
+        // CONFLICT-COND-1: Child transitions denied when sharing scroll context with ancestor
+        let mut candidates = vec![
+            LayoutTransitionCandidate {
+                id: TreeWidgetId(1), // ancestor
+                from: RectF::new(0.0, 0.0, 100.0, 50.0),
+                to: RectF::new(10.0, 10.0, 100.0, 50.0),
+            },
+            LayoutTransitionCandidate {
+                id: TreeWidgetId(2), // descendant
+                from: RectF::new(50.0, 50.0, 100.0, 50.0),
+                to: RectF::new(60.0, 60.0, 100.0, 50.0),
+            },
+        ];
+
+        // Closure that simulates: 1 is ancestor of 2 AND they share scroll context
+        let is_ancestor_fn = |ancestor: TreeWidgetId, descendant: TreeWidgetId| -> Option<bool> {
+            if ancestor == TreeWidgetId(1) && descendant == TreeWidgetId(2) {
+                Some(true) // Ancestor relationship AND shared scroll
+            } else {
+                Some(false)
+            }
+        };
+
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records = Vec::new();
+            resolve_nested_conflicts(&mut candidates, is_ancestor_fn, &mut denial_records);
+
+            // Only ancestor (1) should remain, child (2) denied
+            assert_eq!(candidates.len(), 1);
+            assert_eq!(candidates[0].id, TreeWidgetId(1));
+
+            // Should have denial record for child
+            assert_eq!(denial_records.len(), 1);
+            assert_eq!(denial_records[0].widget_id, TreeWidgetId(2));
+            assert_eq!(
+                denial_records[0].rule,
+                ConflictRuleId::NestedTransitionScrollContext
+            );
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            resolve_nested_conflicts(&mut candidates, is_ancestor_fn);
+            assert_eq!(candidates.len(), 1);
+            assert_eq!(candidates[0].id, TreeWidgetId(1));
+        }
+    }
+
+    #[test]
+    fn nested_transitions_deterministic_order() {
+        // CONFLICT-COND-1: Order-independent - always denies child, never ancestor
+        // Test with reversed order of candidates
+        let mut candidates = vec![
+            LayoutTransitionCandidate {
+                id: TreeWidgetId(2), // descendant listed first
+                from: RectF::new(50.0, 50.0, 100.0, 50.0),
+                to: RectF::new(60.0, 60.0, 100.0, 50.0),
+            },
+            LayoutTransitionCandidate {
+                id: TreeWidgetId(1), // ancestor listed second
+                from: RectF::new(0.0, 0.0, 100.0, 50.0),
+                to: RectF::new(10.0, 10.0, 100.0, 50.0),
+            },
+        ];
+
+        // Closure that simulates: 1 is ancestor of 2 AND they share scroll context
+        let is_ancestor_fn = |ancestor: TreeWidgetId, descendant: TreeWidgetId| -> Option<bool> {
+            if ancestor == TreeWidgetId(1) && descendant == TreeWidgetId(2) {
+                Some(true) // Ancestor relationship AND shared scroll
+            } else {
+                Some(false)
+            }
+        };
+
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records = Vec::new();
+            resolve_nested_conflicts(&mut candidates, is_ancestor_fn, &mut denial_records);
+
+            // Only ancestor (1) should remain, child (2) denied - same result regardless of order
+            assert_eq!(candidates.len(), 1);
+            assert_eq!(candidates[0].id, TreeWidgetId(1));
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            resolve_nested_conflicts(&mut candidates, is_ancestor_fn);
+            assert_eq!(candidates.len(), 1);
+            assert_eq!(candidates[0].id, TreeWidgetId(1));
+        }
+    }
+
+    #[test]
+    fn nested_transitions_unrelated_widgets_unaffected() {
+        // CONFLICT-COND-1: Unrelated widgets (neither ancestor nor descendant) are unaffected
+        let mut candidates = vec![
+            LayoutTransitionCandidate {
+                id: TreeWidgetId(1),
+                from: RectF::new(0.0, 0.0, 100.0, 50.0),
+                to: RectF::new(10.0, 10.0, 100.0, 50.0),
+            },
+            LayoutTransitionCandidate {
+                id: TreeWidgetId(2),
+                from: RectF::new(50.0, 50.0, 100.0, 50.0),
+                to: RectF::new(60.0, 60.0, 100.0, 50.0),
+            },
+            LayoutTransitionCandidate {
+                id: TreeWidgetId(3),
+                from: RectF::new(100.0, 100.0, 100.0, 50.0),
+                to: RectF::new(110.0, 110.0, 100.0, 50.0),
+            },
+        ];
+
+        // No ancestor relationships between any of them
+        let is_ancestor_fn =
+            |_ancestor: TreeWidgetId, _descendant: TreeWidgetId| -> Option<bool> { Some(false) };
+
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records = Vec::new();
+            resolve_nested_conflicts(&mut candidates, is_ancestor_fn, &mut denial_records);
+
+            // All should remain - no nested relationships
+            assert_eq!(candidates.len(), 3);
+            assert!(denial_records.is_empty());
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            resolve_nested_conflicts(&mut candidates, is_ancestor_fn);
+            assert_eq!(candidates.len(), 3);
         }
     }
 }

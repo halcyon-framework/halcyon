@@ -724,6 +724,19 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         None
     }
 
+    /// RFC-HAL-078B: Query if this scroll container has pending anchor resolution.
+    ///
+    /// Used by conflict resolution to detect viewport anchor compensation.
+    /// Returns true if this widget is a scroll container with an anchor that
+    /// needs resolution (which will cause offset compensation).
+    ///
+    /// CONFLICT-4: Widgets inside scroll containers with pending anchor resolution
+    /// have their layout transitions denied because anchor preservation has
+    /// higher priority than animation.
+    fn has_pending_anchor_resolution(&self) -> bool {
+        false
+    }
+
     /// Whether this widget wants to receive scroll events
     /// Used by event routing to bubble scroll events to the right target
     fn wants_scroll(&self) -> bool {
