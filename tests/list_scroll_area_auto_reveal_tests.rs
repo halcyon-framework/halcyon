@@ -104,6 +104,30 @@ impl ListScrollAreaBinding {
         self.resolve_pending_intent();
     }
 
+    /// Navigate to an item via keyboard (triggers scroll on focus change).
+    ///
+    /// INV-CLICK-NO-FOCUS-REPOSITION: Pointer clicks do NOT trigger scroll.
+    /// Only keyboard navigation triggers scroll, so tests must use this method.
+    fn focus_to_via_keyboard(&mut self, target_index: usize) {
+        // First, ensure we have focus on something (start at 0)
+        if self.list.focused_index().is_none() {
+            self.key_down(KeyCode::Down); // Focus first item
+            self.sync_visible_range();
+        }
+
+        while let Some(current) = self.list.focused_index() {
+            if current == target_index {
+                break;
+            }
+            if current < target_index {
+                self.key_down(KeyCode::Down);
+            } else {
+                self.key_down(KeyCode::Up);
+            }
+            self.sync_visible_range();
+        }
+    }
+
     fn scroll_y(&self) -> f32 {
         self.scroll_area.target_scroll_y()
     }
@@ -129,8 +153,9 @@ fn test_focus_below_viewport_scrolls() {
     assert_eq!(binding.scroll_y(), 0.0, "Initial scroll should be 0");
     assert_eq!(binding.visible_range(), 0..5);
 
-    // Click item 10 (outside visible range 0..5)
-    binding.click_item(10);
+    // INV-CLICK-NO-FOCUS-REPOSITION: Pointer clicks do NOT trigger scroll.
+    // Use keyboard navigation to reach item 10 (outside visible range 0..5).
+    binding.focus_to_via_keyboard(10);
 
     // Verify scroll offset changed
     // Item 10: top=240, bottom=264. Viewport=100. Nearest aligns bottom.
@@ -147,12 +172,12 @@ fn test_focus_below_viewport_scrolls() {
 fn test_focus_above_viewport_scrolls() {
     let mut binding = ListScrollAreaBinding::new(100, 24.0, 100.0);
 
-    // Scroll down first by focusing on item 20
-    binding.click_item(20);
-    binding.sync_visible_range();
+    // INV-CLICK-NO-FOCUS-REPOSITION: Pointer clicks do NOT trigger scroll.
+    // Scroll down first by navigating to item 20 via keyboard.
+    binding.focus_to_via_keyboard(20);
 
-    // Now click item 5 (above current visible range)
-    binding.click_item(5);
+    // Now navigate up to item 5 (above current visible range)
+    binding.focus_to_via_keyboard(5);
 
     // Item 5: top=120. Nearest aligns top.
     // Expected: 120
@@ -182,11 +207,9 @@ fn test_focus_inside_viewport_no_scroll() {
 fn test_scroll_offset_updates_visible_range() {
     let mut binding = ListScrollAreaBinding::new(100, 24.0, 100.0);
 
-    // Focus outside viewport triggers scroll
-    binding.click_item(20);
-
-    // Simulate parent syncing visible range after scroll
-    binding.sync_visible_range();
+    // INV-CLICK-NO-FOCUS-REPOSITION: Pointer clicks do NOT trigger scroll.
+    // Focus outside viewport via keyboard triggers scroll.
+    binding.focus_to_via_keyboard(20);
 
     // New visible range should include item 20
     let range = binding.visible_range();
@@ -233,17 +256,15 @@ fn test_no_infinite_loop_on_focus_change() {
     // If we resolve the intent, it doesn't fire again.
     let mut binding = ListScrollAreaBinding::new(100, 24.0, 100.0);
 
-    // Focus on item 10 (outside viewport)
-    binding.click_item(10);
-
-    // Simulate visible_range update from scroll
-    binding.sync_visible_range();
+    // INV-CLICK-NO-FOCUS-REPOSITION: Pointer clicks do NOT trigger scroll.
+    // Focus on item 10 (outside viewport) via keyboard.
+    binding.focus_to_via_keyboard(10);
 
     // Verify item 10 is now visible
     assert!(binding.visible_range().contains(&10));
 
-    // Click same item again - no focus change = no new intent
-    binding.list.handle_item_click(10, Default::default());
+    // Navigate to same item again (no-op) - no focus change = no new intent
+    binding.focus_to_via_keyboard(10);
     assert!(
         binding.list.take_pending_scroll_intent().is_none(),
         "No new intent when focus unchanged"
@@ -283,9 +304,9 @@ fn test_end_key_scrolls_to_last_item() {
 fn test_home_key_scrolls_to_first_item() {
     let mut binding = ListScrollAreaBinding::new(100, 24.0, 100.0);
 
-    // First scroll down
-    binding.click_item(50);
-    binding.sync_visible_range();
+    // INV-CLICK-NO-FOCUS-REPOSITION: Pointer clicks do NOT trigger scroll.
+    // First scroll down via keyboard navigation.
+    binding.focus_to_via_keyboard(50);
 
     assert!(binding.scroll_y() > 0.0, "Should have scrolled");
 

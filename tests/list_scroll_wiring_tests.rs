@@ -34,10 +34,18 @@ fn test_focus_change_produces_scroll_intent() {
     // Initially no intent
     assert!(list.take_pending_scroll_intent().is_none());
 
-    // Click item 10 (focus change)
-    list.handle_item_click(10, Default::default());
+    // INV-CLICK-NO-FOCUS-REPOSITION: Pointer clicks do NOT produce scroll intent.
+    // Use keyboard navigation to produce focus change with scroll intent.
+    let down_event = KeyEvent {
+        key_code: KeyCode::Down,
+        modifiers: Modifiers::default(),
+        is_down: true,
+        is_repeat: false,
+        text: None,
+    };
+    list.handle_keyboard(&down_event); // Focus moves to index 0
 
-    // Should have intent with index 10 and Nearest alignment
+    // Should have intent with index 0 and Nearest alignment
     let intent = list.take_pending_scroll_intent();
     assert!(intent.is_some());
     match intent.unwrap() {
@@ -45,7 +53,7 @@ fn test_focus_change_produces_scroll_intent() {
             logical_index,
             align,
         } => {
-            assert_eq!(logical_index, 10);
+            assert_eq!(logical_index, 0);
             assert_eq!(align, ScrollAlign::Nearest);
         }
         _ => panic!("Expected RevealIndex intent"),
@@ -184,12 +192,22 @@ fn test_multiple_focus_changes_only_last_intent_stored() {
     let mut list = create_list_with_viewport(100, 24.0, 100.0);
     list.set_visible_range(0..5);
 
-    // Multiple focus changes without consuming intent
-    list.handle_item_click(5, Default::default());
-    list.handle_item_click(10, Default::default());
-    list.handle_item_click(15, Default::default());
+    // INV-CLICK-NO-FOCUS-REPOSITION: Pointer clicks do NOT produce scroll intent.
+    // Use keyboard navigation to test multiple focus changes.
+    let down_event = KeyEvent {
+        key_code: KeyCode::Down,
+        modifiers: Modifiers::default(),
+        is_down: true,
+        is_repeat: false,
+        text: None,
+    };
 
-    // Only the last intent should be stored
+    // Multiple focus changes without consuming intent
+    list.handle_keyboard(&down_event); // focus 0
+    list.handle_keyboard(&down_event); // focus 1
+    list.handle_keyboard(&down_event); // focus 2
+
+    // Only the last intent should be stored (index 2)
     let intent = list.take_pending_scroll_intent();
     assert!(intent.is_some());
     match intent.unwrap() {
@@ -197,7 +215,7 @@ fn test_multiple_focus_changes_only_last_intent_stored() {
             logical_index,
             align,
         } => {
-            assert_eq!(logical_index, 15);
+            assert_eq!(logical_index, 2);
             assert_eq!(align, ScrollAlign::Nearest);
         }
         _ => panic!("Expected RevealIndex intent"),
