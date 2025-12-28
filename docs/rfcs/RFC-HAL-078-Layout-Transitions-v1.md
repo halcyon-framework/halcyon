@@ -1,6 +1,6 @@
 # RFC-HAL-078 — Layout Transitions v1
 
-**Status:** Binding
+**Status:** Binding / Implemented
 **Layer:** Core / Layout / Transition
 **Scope:** Engine-level geometry transitions only
 **Audience:** Engine implementers

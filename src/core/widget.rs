@@ -281,6 +281,9 @@ pub struct PaintContext<'a> {
     frame_time_ms: u64,
     /// RFC-HAL-021: Animation timeline for reading interpolated values
     timeline: &'a crate::core::animation::Timeline,
+    /// RFC-HAL-078 Stage 3: Active layout transitions for paint-time interpolation
+    /// LT-INV-31: Interpolation is paint-only
+    active_layout_transitions: &'a crate::core::layout_transition::ActiveLayoutTransitions,
 }
 
 impl<'a> PaintContext<'a> {
@@ -291,6 +294,7 @@ impl<'a> PaintContext<'a> {
         text_engine: &'a mut dyn TextEngine,
         frame_time_ms: u64,
         timeline: &'a crate::core::animation::Timeline,
+        active_layout_transitions: &'a crate::core::layout_transition::ActiveLayoutTransitions,
     ) -> Self {
         Self {
             tree,
@@ -299,6 +303,7 @@ impl<'a> PaintContext<'a> {
             text_engine,
             frame_time_ms,
             timeline,
+            active_layout_transitions,
         }
     }
 
@@ -316,6 +321,39 @@ impl<'a> PaintContext<'a> {
         handle: crate::core::animation::TransitionHandle,
     ) -> Option<T> {
         self.timeline.get(handle)
+    }
+
+    /// RFC-HAL-078 Stage 3: Get the visual rect for paint (may be interpolated).
+    ///
+    /// If the widget has an active layout transition, returns the interpolated
+    /// rect based on animation progress. Otherwise, returns the authoritative rect.
+    ///
+    /// LT-INV-30: Layout remains authoritative - this only affects paint.
+    /// LT-INV-31: Interpolation is paint-only.
+    /// LT-INV-34: Falls back to authoritative rect if animation finished.
+    pub(crate) fn visual_rect_for_paint(
+        &self,
+        widget_id: TreeWidgetId,
+        authoritative_rect: RectF,
+    ) -> RectF {
+        // Check if there's an active layout transition for this widget
+        if let Some(transition) = self.active_layout_transitions.get(widget_id) {
+            // Get the animation progress (0.0 to 1.0, already eased by Timeline)
+            if let Some(t) = self.timeline.get::<f32>(transition.handle) {
+                // LT-INV-34: Skip interpolation if animation finished (t >= 1.0)
+                if t >= 1.0 {
+                    return authoritative_rect;
+                }
+                // Interpolate between from and to rects
+                return crate::core::layout_transition::lerp_rect(
+                    transition.from,
+                    transition.to,
+                    t,
+                );
+            }
+        }
+        // No active transition or animation finished - use authoritative rect
+        authoritative_rect
     }
 }
 

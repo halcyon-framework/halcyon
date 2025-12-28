@@ -1,5 +1,5 @@
 // ============================================================================
-// RFC-HAL-078 Stage 0+1+2: Layout Transition Subsystem
+// RFC-HAL-078 Stage 0+1+2+3: Layout Transition Subsystem
 // ============================================================================
 //
 // Stage 0: Persistent storage for last-frame authoritative geometry and
@@ -10,6 +10,9 @@
 //
 // Stage 2: Transition binding - binds candidates to TransitionLayer timelines,
 // creating real animation lifetimes without visual effect (paint unchanged).
+//
+// Stage 3: Visual application - applies interpolated geometry at paint time,
+// making transitions visually animate. Layout, input, hit-testing unchanged.
 //
 // INVARIANTS (from RFC-HAL-078):
 // - LT-INV-5: Identity matching is strict (TreeWidgetId only, no heuristics)
@@ -22,6 +25,13 @@
 // - LT-INV-22: Timeline is the only time authority
 // - LT-INV-23: No visual output change in Stage 2
 // - LT-INV-24: Transition identity is strictly TreeWidgetId
+//
+// Stage 3 additions (LT-INV-30 through LT-INV-34):
+// - LT-INV-30: Layout remains authoritative at all times
+// - LT-INV-31: Interpolation is paint-only
+// - LT-INV-32: Input & hit-testing use non-interpolated geometry
+// - LT-INV-33: No mutation of WidgetTree during paint
+// - LT-INV-34: Visual interpolation is skipped if animation finished
 //
 // Stage 1 additions:
 // - Duplicate IDs within a frame are excluded (deterministic drop)
@@ -195,6 +205,36 @@ impl<'a> LayoutTransitionContext<'a> {
 
 /// Default duration for layout transitions in seconds.
 const LAYOUT_TRANSITION_DURATION: f32 = 0.3;
+
+// ============================================================================
+// RFC-HAL-078 Stage 3: Visual Application (Rect Interpolation)
+// ============================================================================
+//
+// INVARIANTS (Stage 3):
+// - LT-INV-30: Layout remains authoritative at all times
+// - LT-INV-31: Interpolation is paint-only
+// - LT-INV-32: Input & hit-testing use non-interpolated geometry
+// - LT-INV-33: No mutation of WidgetTree during paint
+// - LT-INV-34: Visual interpolation is skipped if animation finished
+//
+// ============================================================================
+
+/// RFC-HAL-078 Stage 3: Linear interpolation of RectF.
+///
+/// Interpolates x, y, width, height independently.
+/// Uses exact floats - no epsilon, no snapping, no easing.
+/// Easing is already applied in Timeline.
+///
+/// LT-INV-31: This is a pure function with no side effects.
+#[inline]
+pub fn lerp_rect(from: RectF, to: RectF, t: f32) -> RectF {
+    RectF::new(
+        from.x + (to.x - from.x) * t,
+        from.y + (to.y - from.y) * t,
+        from.width + (to.width - from.width) * t,
+        from.height + (to.height - from.height) * t,
+    )
+}
 
 /// RFC-HAL-078 Stage 2: State for an active layout transition.
 ///
@@ -575,5 +615,103 @@ mod tests {
 
         // LT-INV-24: One transition per TreeWidgetId
         assert_eq!(active.active_count(), 1);
+    }
+
+    // ========================================================================
+    // RFC-HAL-078 Stage 3: Visual Application Tests
+    // ========================================================================
+
+    #[test]
+    fn lerp_rect_at_zero() {
+        // LT-INV-31: lerp_rect is a pure function
+        let from = RectF::new(0.0, 0.0, 100.0, 50.0);
+        let to = RectF::new(10.0, 20.0, 200.0, 100.0);
+
+        let result = lerp_rect(from, to, 0.0);
+
+        // At t=0.0, result should equal from
+        assert_eq!(result.x, from.x);
+        assert_eq!(result.y, from.y);
+        assert_eq!(result.width, from.width);
+        assert_eq!(result.height, from.height);
+    }
+
+    #[test]
+    fn lerp_rect_at_one() {
+        // LT-INV-31: lerp_rect is a pure function
+        let from = RectF::new(0.0, 0.0, 100.0, 50.0);
+        let to = RectF::new(10.0, 20.0, 200.0, 100.0);
+
+        let result = lerp_rect(from, to, 1.0);
+
+        // At t=1.0, result should equal to
+        assert_eq!(result.x, to.x);
+        assert_eq!(result.y, to.y);
+        assert_eq!(result.width, to.width);
+        assert_eq!(result.height, to.height);
+    }
+
+    #[test]
+    fn lerp_rect_at_midpoint() {
+        // LT-INV-31: lerp_rect is a pure function
+        let from = RectF::new(0.0, 0.0, 100.0, 50.0);
+        let to = RectF::new(10.0, 20.0, 200.0, 100.0);
+
+        let result = lerp_rect(from, to, 0.5);
+
+        // At t=0.5, result should be midpoint of each component
+        assert!(
+            (result.x - 5.0).abs() < 0.001,
+            "x should be 5.0, got {}",
+            result.x
+        );
+        assert!(
+            (result.y - 10.0).abs() < 0.001,
+            "y should be 10.0, got {}",
+            result.y
+        );
+        assert!(
+            (result.width - 150.0).abs() < 0.001,
+            "width should be 150.0, got {}",
+            result.width
+        );
+        assert!(
+            (result.height - 75.0).abs() < 0.001,
+            "height should be 75.0, got {}",
+            result.height
+        );
+    }
+
+    #[test]
+    fn lerp_rect_components_independent() {
+        // LT-INV-31: Each component interpolates independently
+        let from = RectF::new(0.0, 100.0, 50.0, 200.0);
+        let to = RectF::new(100.0, 0.0, 150.0, 100.0);
+
+        let result = lerp_rect(from, to, 0.25);
+
+        // At t=0.25, each component should be 25% toward target
+        // x: 0.0 + (100.0 - 0.0) * 0.25 = 25.0
+        // y: 100.0 + (0.0 - 100.0) * 0.25 = 75.0
+        // width: 50.0 + (150.0 - 50.0) * 0.25 = 75.0
+        // height: 200.0 + (100.0 - 200.0) * 0.25 = 175.0
+        assert!((result.x - 25.0).abs() < 0.001);
+        assert!((result.y - 75.0).abs() < 0.001);
+        assert!((result.width - 75.0).abs() < 0.001);
+        assert!((result.height - 175.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn lerp_rect_negative_values() {
+        // Ensure lerp_rect handles negative coordinates correctly
+        let from = RectF::new(-50.0, -100.0, 100.0, 200.0);
+        let to = RectF::new(50.0, 100.0, 200.0, 100.0);
+
+        let result = lerp_rect(from, to, 0.5);
+
+        assert!((result.x - 0.0).abs() < 0.001);
+        assert!((result.y - 0.0).abs() < 0.001);
+        assert!((result.width - 150.0).abs() < 0.001);
+        assert!((result.height - 150.0).abs() < 0.001);
     }
 }

@@ -881,6 +881,7 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
 ///
 /// RFC-HAL-101 Stage-4C: Added frame_time_ms for caret blinking.
 /// RFC-HAL-021: Added timeline for animation value consumption during paint.
+/// RFC-HAL-078 Stage 3: Added active_layout_transitions for paint-time interpolation.
 pub fn build_scene(
     widget_tree: &mut WidgetTree,
     root: NodeId,
@@ -889,6 +890,7 @@ pub fn build_scene(
     text_engine: &mut dyn TextEngine,
     frame_time_ms: u64,
     timeline: &crate::core::animation::Timeline,
+    active_layout_transitions: &ActiveLayoutTransitions,
     pending_focus_reveal: Option<TreeWidgetId>,
 ) -> SceneGraph {
     // =========================================================================
@@ -958,6 +960,7 @@ pub fn build_scene(
     post_layout_sync_scroll_to_lists(widget_tree);
 
     // 6. Build scene
+    // RFC-HAL-078 Stage 3: Pass active_layout_transitions for paint-time interpolation
     let scene = paint_tree(
         widget_tree,
         root,
@@ -965,6 +968,7 @@ pub fn build_scene(
         text_engine,
         frame_time_ms,
         timeline,
+        active_layout_transitions,
     );
 
     // RFC-HAL-021: Mark layout phase ended (debug invariant ANIM-INV-4).
@@ -1003,7 +1007,9 @@ pub fn run_single_frame(
     // Build scene (layout + paint)
     // Note: frame_time_ms = 0 since this is a single-frame render without ticker
     // RFC-HAL-021 Stage 3: Empty TransitionLayer for single-frame render (no animations)
+    // RFC-HAL-078 Stage 3: Empty ActiveLayoutTransitions for single-frame render
     let transition_layer = crate::core::transition::TransitionLayer::new();
+    let active_layout_transitions = ActiveLayoutTransitions::new();
     let scene = {
         let text_engine = renderer.text_engine_mut();
         build_scene(
@@ -1014,6 +1020,7 @@ pub fn run_single_frame(
             text_engine,
             0,
             transition_layer.timeline(),
+            &active_layout_transitions,
             None, // No focus reveal in single-frame render
         )
     };
@@ -1238,6 +1245,7 @@ pub fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId, pare
 /// Caller MUST have called `compute_absolute_paint_rects()` after layout.
 ///
 /// RFC-HAL-101 Stage-4C: Added frame_time_ms for caret blinking.
+/// RFC-HAL-078 Stage 3: Added active_layout_transitions for paint-time interpolation.
 pub fn paint_tree(
     tree: &WidgetTree,
     root: NodeId,
@@ -1245,6 +1253,7 @@ pub fn paint_tree(
     text_engine: &mut dyn TextEngine,
     frame_time_ms: u64,
     timeline: &crate::core::animation::Timeline,
+    active_layout_transitions: &ActiveLayoutTransitions,
 ) -> SceneGraph {
     let mut scene_builder = SceneBuilder::new();
     let mut cx = PaintContext::new(
@@ -1254,6 +1263,7 @@ pub fn paint_tree(
         text_engine,
         frame_time_ms,
         timeline,
+        active_layout_transitions,
     );
 
     // RFC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
@@ -1307,6 +1317,9 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // Scroll transforms are now in the scene graph via ScrollNode, not baked into positions.
     let abs_rect = node.absolute_paint_rect;
 
+    // RFC-HAL-078 Stage 3: Store widget ID for paint-time interpolation lookup
+    let widget_id = node.id;
+
     // RFC-HAL-088 Stage 5: Check if node needs viewport-based clipping
     // Emit clip node if overflow == Clip OR node is a scroll container
     let rfc088_clip = node.overflow == OverflowMode::Clip || node.layout_scroll_offset.is_some();
@@ -1331,10 +1344,17 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
         (None, None, None)
     };
 
-    // SPEC Section 6: Call widget.paint with ABSOLUTE rect
+    // RFC-HAL-078 Stage 3: Compute visual rect for paint (may be interpolated)
+    // LT-INV-30: Layout remains authoritative (abs_rect unchanged)
+    // LT-INV-31: Interpolation is paint-only (only affects visual_rect)
+    // LT-INV-32: Input & hit-testing use non-interpolated geometry
+    let visual_rect = cx.visual_rect_for_paint(widget_id, abs_rect);
+
+    // SPEC Section 6: Call widget.paint with visual rect (may be interpolated)
     // Widget must paint ONLY itself, NOT its children
+    // LT-INV-33: No mutation of WidgetTree during paint
     if let Some(node) = cx.tree.node(node_id) {
-        node.widget.paint(cx, abs_rect, &children);
+        node.widget.paint(cx, visual_rect, &children);
     }
 
     // RFC-HAL-088 Stage 5: Emit viewport clip for overflow=Clip or scroll containers
@@ -1703,6 +1723,7 @@ pub fn run_ui_loop<F>(
         // Note: active_root already computed for Tab navigation at step 6
         // RFC-HAL-101 Stage-4C: Pass frame_time_ms for caret blinking
         // RFC-HAL-021 Stage 3: Pass timeline from TransitionLayer for animation value consumption
+        // RFC-HAL-078 Stage 3: Pass active_layout_transitions for paint-time interpolation
         // INV-TL-1: Widgets query values via handles, not references
         let frame_time_ms = ticker.frame_time_ms(frame_time.now);
         // Take pending focus reveal for post-layout scroll adjustment
@@ -1715,6 +1736,7 @@ pub fn run_ui_loop<F>(
             text_engine.as_mut(),
             frame_time_ms,
             transition_layer.timeline(),
+            &active_layout_transitions,
             pending_focus_reveal,
         );
 
@@ -3296,6 +3318,8 @@ impl App {
         // RFC-HAL-021 Stage 3: TransitionLayer owns animation timelines and policy
         // INV-TL-4: TransitionLayer is the sole animation policy owner
         let mut transition_layer = crate::core::transition::TransitionLayer::new();
+        // RFC-HAL-078 Stage 3: Engine-owned storage for active layout transitions
+        let active_layout_transitions = ActiveLayoutTransitions::new();
 
         event_loop
             .run(move |event, elwt| {
@@ -3482,6 +3506,7 @@ impl App {
 
                                 // Build and render scene
                                 // RFC-HAL-021 Stage 3: Advance TransitionLayer and pass timeline to build_scene
+                                // RFC-HAL-078 Stage 3: Pass active_layout_transitions for paint-time interpolation
                                 // INV-TL-3: Timeline does not request frames; caller decides when to call
                                 let now_secs = ticker.frame_time_ms(frame_time.now) as f64 / 1000.0;
                                 transition_layer.advance(now_secs);
@@ -3496,6 +3521,7 @@ impl App {
                                     renderer.text_engine_mut(),
                                     frame_time_ms,
                                     transition_layer.timeline(),
+                                    &active_layout_transitions,
                                     pending_focus_reveal,
                                 );
 
