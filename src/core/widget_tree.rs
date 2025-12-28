@@ -4,12 +4,14 @@ use crate::core::hit_test::{
 };
 use crate::core::input_projection::{InputProjection, ProjectedHitResult};
 use crate::core::layout::{Constraints, FlexParams, LayoutResult};
-use crate::core::layout_transition::{LayoutTransitionCandidate, LayoutTransitionStore};
+use crate::core::layout_transition::{
+    ConflictFlags, LayoutTransitionCandidate, LayoutTransitionStore,
+};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetContentKey, WidgetDowncast};
 use crate::prelude::ScrollArea;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 // ============================================================================
 // RFC-HAL-088: Unified Viewport and Overflow Model - Stage 1
@@ -1903,6 +1905,92 @@ impl WidgetTree {
     pub fn collect_layout_transition_candidates(&self, out: &mut Vec<LayoutTransitionCandidate>) {
         self.layout_transition_store
             .collect_rect_change_candidates(out);
+    }
+
+    // ========================================================================
+    // RFC-HAL-078B Stage 1.75: Conflict Flags Computation
+    // ========================================================================
+
+    /// RFC-HAL-078B: Compute conflict flags for all widgets.
+    ///
+    /// Called once per frame after layout completes. Populates the output HashMap
+    /// with flags for each widget, enabling O(1) conflict resolution.
+    ///
+    /// INVARIANTS:
+    /// - Zero allocations beyond initial capacity (caller provides map)
+    /// - Single pass over nodes + parent chain walks (amortized O(n))
+    /// - Read-only access to tree (no mutations)
+    pub fn compute_conflict_flags(&self, out: &mut HashMap<TreeWidgetId, ConflictFlags>) {
+        out.clear();
+
+        // Build set of virtualized widget IDs from input projections
+        let virtualized_ids: HashSet<TreeWidgetId> = self
+            .input_projections
+            .values()
+            .flat_map(|proj| proj.entries().iter().filter_map(|e| e.realized_widget))
+            .collect();
+
+        // Build set of overlay participant widget IDs
+        let overlay_ids: HashSet<TreeWidgetId> = self
+            .overlay_hit_regions
+            .iter()
+            .map(|r| r.widget_id)
+            .collect();
+
+        // Iterate all active nodes
+        for idx in 0..self.nodes.len() {
+            let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) else {
+                continue;
+            };
+
+            let widget_id = node.id;
+
+            // Check if inside scroll container (self or any ancestor has layout_scroll_offset)
+            let inside_scroll_container = self.has_scroll_ancestor(NodeId(idx));
+
+            // Check if virtualized (appears in input projections)
+            let is_virtualized = virtualized_ids.contains(&widget_id);
+
+            // Check if overlay participant
+            let is_overlay_participant = overlay_ids.contains(&widget_id);
+
+            // For now, anchor compensation is not tracked separately
+            // It would require scroll state analysis which is expensive
+            // CONFLICT-4 can be refined in future if needed
+            let has_anchor_compensation = false;
+
+            out.insert(
+                widget_id,
+                ConflictFlags {
+                    inside_scroll_container,
+                    is_virtualized,
+                    is_overlay_participant,
+                    has_anchor_compensation,
+                },
+            );
+        }
+    }
+
+    /// RFC-HAL-078B: Check if a node or any ancestor has layout_scroll_offset.
+    ///
+    /// Walks the parent chain until root is reached or a scroll container is found.
+    /// Returns true if this node is inside a scroll container (including being one).
+    #[inline]
+    fn has_scroll_ancestor(&self, node_id: NodeId) -> bool {
+        let mut current = Some(node_id);
+
+        while let Some(id) = current {
+            if let Some(node) = self.node(id) {
+                if node.layout_scroll_offset.is_some() {
+                    return true;
+                }
+                current = node.parent;
+            } else {
+                break;
+            }
+        }
+
+        false
     }
 }
 

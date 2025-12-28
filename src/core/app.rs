@@ -2,7 +2,11 @@ use crate::core::event::{FusedInputEvent, RawInputEvent};
 use crate::core::event_router::EventRouter;
 use crate::core::input_fusion::InputFusion;
 use crate::core::layout::Constraints;
-use crate::core::layout_transition::{ActiveLayoutTransitions, LayoutTransitionCandidate};
+#[cfg(debug_assertions)]
+use crate::core::layout_transition::ConflictDenialRecord;
+use crate::core::layout_transition::{
+    ActiveLayoutTransitions, ConflictFlags, LayoutTransitionCandidate, resolve_conflicts,
+};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::overlay_root::{DismissPolicy, OverlayRoot};
 use crate::core::scene::{SceneBuilder, SceneFrame, SceneGraph, SceneSwapchain};
@@ -18,6 +22,7 @@ use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::runtime::ActionRegistry;
 use crate::utils::id::TreeWidgetId;
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -1556,6 +1561,11 @@ pub fn run_ui_loop<F>(
     let mut layout_transition_candidates: Vec<LayoutTransitionCandidate> = Vec::new();
     // RFC-HAL-078 Stage 2: Engine-owned storage for active layout transitions
     let mut active_layout_transitions = ActiveLayoutTransitions::new();
+    // RFC-HAL-078B Stage 1.75: Conflict flags for conflict resolution (reused buffer)
+    let mut conflict_flags: HashMap<TreeWidgetId, ConflictFlags> = HashMap::new();
+    // RFC-HAL-078B Stage 1.75: Debug denial records (debug-only)
+    #[cfg(debug_assertions)]
+    let mut conflict_denial_records: Vec<ConflictDenialRecord> = Vec::new();
 
     loop {
         // 1. Drain all available RawInputEvents, handle resize
@@ -1625,6 +1635,19 @@ pub fn run_ui_loop<F>(
         // RFC-HAL-078 Stage 1: Collect transition candidates (frame-local, inert)
         // Geometry is fully recorded; collect widgets whose rect changed.
         widget_tree.collect_layout_transition_candidates(&mut layout_transition_candidates);
+
+        // RFC-HAL-078B Stage 1.75: Conflict resolution (filter candidates by conflict rules)
+        // PRINCIPLE-1: Single visual authority per axis
+        // PRINCIPLE-4: Conflicts resolve by denial, not blending
+        widget_tree.compute_conflict_flags(&mut conflict_flags);
+        #[cfg(debug_assertions)]
+        resolve_conflicts(
+            &mut layout_transition_candidates,
+            &conflict_flags,
+            &mut conflict_denial_records,
+        );
+        #[cfg(not(debug_assertions))]
+        resolve_conflicts(&mut layout_transition_candidates, &conflict_flags);
 
         // RFC-HAL-078 Stage 2: Bind candidates to TransitionLayer (creates real animations)
         // LT-INV-21: Called outside layout/paint phases.

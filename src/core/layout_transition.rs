@@ -46,6 +46,239 @@ use crate::utils::id::TreeWidgetId;
 
 use std::collections::{HashMap, HashSet};
 
+// ============================================================================
+// RFC-HAL-078B: Layout Transition Conflict Law (Stage 1.75)
+// ============================================================================
+//
+// Conflict resolution occurs AFTER authorization (Stage 1.5 / RFC-HAL-078A)
+// but BEFORE transition binding (Stage 2).
+//
+// PRINCIPLES (from RFC-HAL-078B):
+// - PRINCIPLE-1: Single visual authority per axis
+// - PRINCIPLE-2: Layout is always authoritative
+// - PRINCIPLE-3: Conflict resolution is global, not widget-local
+// - PRINCIPLE-4: Conflicts resolve by denial, not blending
+//
+// PERFORMANCE INVARIANTS:
+// - O(n) over authorized candidates
+// - Zero allocations (caller owns buffers)
+// - No tree traversal beyond parent chain lookup
+// - Frame-local only
+//
+// ============================================================================
+
+/// RFC-HAL-078B: Identifies which conflict rule caused a transition denial.
+///
+/// Each variant corresponds to a hard denial rule from RFC-HAL-078B Section 6.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConflictRuleId {
+    /// CONFLICT-1: Layout transition vs visual scroll transform.
+    /// Widget is inside a scroll container that applies render-time transforms.
+    ScrollTransform,
+    /// CONFLICT-2: Layout transition vs virtualization projection.
+    /// Widget's rect originates from recycled/projected virtualization.
+    VirtualizationProjection,
+    /// CONFLICT-3: Layout transition vs overlay participation.
+    /// Widget participates in tooltip, popover, menu, or transient overlay.
+    OverlayParticipation,
+    /// CONFLICT-4: Layout transition vs viewport anchoring compensation.
+    /// Rect movement is compensated by scroll anchoring.
+    ViewportAnchoring,
+    /// CONFLICT-5: Layout transition vs render-time rect mutation.
+    /// Render-time system mutates rects directly (e.g., Batcher scroll).
+    RenderTimeRectMutation,
+    /// CONFLICT-COND-1: Nested layout transitions share scroll context.
+    /// Ancestor/child transitions in same scroll container.
+    NestedTransitionScrollContext,
+}
+
+/// RFC-HAL-078B: Result of conflict resolution for a single candidate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransitionConflictResult {
+    /// Candidate is allowed to proceed to Stage 2 binding.
+    Allowed,
+    /// Candidate is denied due to conflict with another system.
+    Denied { rule: ConflictRuleId },
+}
+
+/// RFC-HAL-078B: Debug information for a denied transition.
+///
+/// Debug-only. No runtime cost in release builds.
+#[derive(Debug, Clone, Copy)]
+#[cfg(debug_assertions)]
+pub struct ConflictDenialRecord {
+    /// Widget that was denied
+    pub widget_id: TreeWidgetId,
+    /// The conflict rule that caused denial
+    pub rule: ConflictRuleId,
+    /// The dominant system that took precedence
+    pub dominant_system: &'static str,
+}
+
+/// RFC-HAL-078B: Context for conflict resolution.
+///
+/// Provides read-only access to tree state needed for conflict detection.
+/// Does not own any data - references are borrowed for the resolution pass.
+pub struct ConflictContext<'a> {
+    /// Maps TreeWidgetId to (NodeId, has_scroll_ancestor, is_virtualized, is_overlay)
+    /// Precomputed once per frame to avoid repeated tree walks.
+    pub widget_flags: &'a HashMap<TreeWidgetId, ConflictFlags>,
+}
+
+/// RFC-HAL-078B: Precomputed conflict flags for a single widget.
+///
+/// These flags are computed once per frame during layout and stored
+/// for O(1) lookup during conflict resolution.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ConflictFlags {
+    /// True if widget or any ancestor has layout_scroll_offset.
+    /// Used for CONFLICT-1 and CONFLICT-5 detection.
+    pub inside_scroll_container: bool,
+    /// True if widget is realized through virtualization projection.
+    /// Used for CONFLICT-2 detection.
+    pub is_virtualized: bool,
+    /// True if widget participates in overlay rendering.
+    /// Used for CONFLICT-3 detection.
+    pub is_overlay_participant: bool,
+    /// True if widget is affected by scroll anchor compensation.
+    /// Used for CONFLICT-4 detection.
+    pub has_anchor_compensation: bool,
+}
+
+// ============================================================================
+// RFC-HAL-078B Stage 1.75: Conflict Resolution Functions
+// ============================================================================
+
+/// RFC-HAL-078B: Check a single candidate for conflicts.
+///
+/// Returns Allowed if the candidate passes all conflict rules,
+/// or Denied with the first conflict rule that fails.
+///
+/// PRINCIPLE-4: Conflicts resolve by denial, not blending.
+/// Order of checks follows precedence table (Section 8).
+#[inline]
+pub fn check_candidate_conflicts(
+    _candidate: &LayoutTransitionCandidate,
+    flags: Option<&ConflictFlags>,
+) -> TransitionConflictResult {
+    // If no flags found, the widget is unknown - deny by default (don't guess)
+    let Some(flags) = flags else {
+        // RFC-HAL-078B: "If data is missing, deny, do not guess"
+        return TransitionConflictResult::Denied {
+            rule: ConflictRuleId::ScrollTransform, // Conservative: assume scroll context
+        };
+    };
+
+    // CONFLICT-1: Scroll transform takes precedence over layout transition
+    // Reason: Scroll already defines motion semantics. Dual motion is illegal.
+    if flags.inside_scroll_container {
+        return TransitionConflictResult::Denied {
+            rule: ConflictRuleId::ScrollTransform,
+        };
+    }
+
+    // CONFLICT-2: Virtualization projection - identity continuity is not real
+    // Reason: Rects are recycled, widget identity is ephemeral.
+    if flags.is_virtualized {
+        return TransitionConflictResult::Denied {
+            rule: ConflictRuleId::VirtualizationProjection,
+        };
+    }
+
+    // CONFLICT-3: Overlay participation - semantic lifetime override
+    // Reason: Overlay lifetimes are semantic, not spatial.
+    if flags.is_overlay_participant {
+        return TransitionConflictResult::Denied {
+            rule: ConflictRuleId::OverlayParticipation,
+        };
+    }
+
+    // CONFLICT-4: Viewport anchoring compensation
+    // Reason: Anchor preservation has higher priority than animation.
+    if flags.has_anchor_compensation {
+        return TransitionConflictResult::Denied {
+            rule: ConflictRuleId::ViewportAnchoring,
+        };
+    }
+
+    // CONFLICT-5: Render-time rect mutation
+    // This is covered by inside_scroll_container check (same underlying cause)
+
+    // All checks passed - candidate is allowed
+    TransitionConflictResult::Allowed
+}
+
+/// RFC-HAL-078B Stage 1.75: Resolve conflicts for all candidates.
+///
+/// Filters the input candidates in-place, retaining only those that pass
+/// all conflict rules. Denied candidates are removed from the list.
+///
+/// INVARIANTS:
+/// - O(n) over candidates
+/// - Zero allocations (in-place filtering)
+/// - Frame-local only
+/// - Deterministic output
+///
+/// In debug builds, records denial reasons for observability.
+#[cfg(debug_assertions)]
+pub fn resolve_conflicts(
+    candidates: &mut Vec<LayoutTransitionCandidate>,
+    conflict_flags: &HashMap<TreeWidgetId, ConflictFlags>,
+    denial_records: &mut Vec<ConflictDenialRecord>,
+) {
+    denial_records.clear();
+
+    candidates.retain(|candidate| {
+        let flags = conflict_flags.get(&candidate.id);
+        let result = check_candidate_conflicts(candidate, flags);
+
+        match result {
+            TransitionConflictResult::Allowed => true,
+            TransitionConflictResult::Denied { rule } => {
+                // Record denial for debug observability
+                denial_records.push(ConflictDenialRecord {
+                    widget_id: candidate.id,
+                    rule,
+                    dominant_system: dominant_system_name(rule),
+                });
+                false
+            }
+        }
+    });
+}
+
+/// RFC-HAL-078B Stage 1.75: Resolve conflicts for all candidates (release build).
+///
+/// Same as debug version but without denial recording for zero overhead.
+#[cfg(not(debug_assertions))]
+pub fn resolve_conflicts(
+    candidates: &mut Vec<LayoutTransitionCandidate>,
+    conflict_flags: &HashMap<TreeWidgetId, ConflictFlags>,
+) {
+    candidates.retain(|candidate| {
+        let flags = conflict_flags.get(&candidate.id);
+        matches!(
+            check_candidate_conflicts(candidate, flags),
+            TransitionConflictResult::Allowed
+        )
+    });
+}
+
+/// RFC-HAL-078B: Get the name of the dominant system for a conflict rule.
+///
+/// Used for debug observability (Section 10).
+#[cfg(debug_assertions)]
+const fn dominant_system_name(rule: ConflictRuleId) -> &'static str {
+    match rule {
+        ConflictRuleId::ScrollTransform => "scroll",
+        ConflictRuleId::VirtualizationProjection => "virtualization",
+        ConflictRuleId::OverlayParticipation => "overlay",
+        ConflictRuleId::ViewportAnchoring => "scroll_anchoring",
+        ConflictRuleId::RenderTimeRectMutation => "render_batcher",
+        ConflictRuleId::NestedTransitionScrollContext => "nested_scroll",
+    }
+}
+
 /// RFC-HAL-078 Stage 1: A candidate for layout transition animation.
 ///
 /// Represents a widget whose rect changed between frames. Engine-internal only.
@@ -713,5 +946,241 @@ mod tests {
         assert!((result.y - 0.0).abs() < 0.001);
         assert!((result.width - 150.0).abs() < 0.001);
         assert!((result.height - 150.0).abs() < 0.001);
+    }
+
+    // ========================================================================
+    // RFC-HAL-078B Stage 1.75: Conflict Resolution Tests
+    // ========================================================================
+
+    #[test]
+    fn conflict_allowed_when_no_conflicts() {
+        // Widget with no conflict flags should be allowed
+        let candidate = LayoutTransitionCandidate {
+            id: TreeWidgetId(1),
+            from: RectF::new(0.0, 0.0, 100.0, 50.0),
+            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+        };
+        let flags = ConflictFlags {
+            inside_scroll_container: false,
+            is_virtualized: false,
+            is_overlay_participant: false,
+            has_anchor_compensation: false,
+        };
+
+        let result = check_candidate_conflicts(&candidate, Some(&flags));
+        assert_eq!(result, TransitionConflictResult::Allowed);
+    }
+
+    #[test]
+    fn conflict_denied_when_inside_scroll_container() {
+        // CONFLICT-1: Widget inside scroll container should be denied
+        let candidate = LayoutTransitionCandidate {
+            id: TreeWidgetId(1),
+            from: RectF::new(0.0, 0.0, 100.0, 50.0),
+            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+        };
+        let flags = ConflictFlags {
+            inside_scroll_container: true,
+            is_virtualized: false,
+            is_overlay_participant: false,
+            has_anchor_compensation: false,
+        };
+
+        let result = check_candidate_conflicts(&candidate, Some(&flags));
+        assert_eq!(
+            result,
+            TransitionConflictResult::Denied {
+                rule: ConflictRuleId::ScrollTransform
+            }
+        );
+    }
+
+    #[test]
+    fn conflict_denied_when_virtualized() {
+        // CONFLICT-2: Widget from virtualization projection should be denied
+        let candidate = LayoutTransitionCandidate {
+            id: TreeWidgetId(1),
+            from: RectF::new(0.0, 0.0, 100.0, 50.0),
+            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+        };
+        let flags = ConflictFlags {
+            inside_scroll_container: false,
+            is_virtualized: true,
+            is_overlay_participant: false,
+            has_anchor_compensation: false,
+        };
+
+        let result = check_candidate_conflicts(&candidate, Some(&flags));
+        assert_eq!(
+            result,
+            TransitionConflictResult::Denied {
+                rule: ConflictRuleId::VirtualizationProjection
+            }
+        );
+    }
+
+    #[test]
+    fn conflict_denied_when_overlay_participant() {
+        // CONFLICT-3: Widget in overlay layer should be denied
+        let candidate = LayoutTransitionCandidate {
+            id: TreeWidgetId(1),
+            from: RectF::new(0.0, 0.0, 100.0, 50.0),
+            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+        };
+        let flags = ConflictFlags {
+            inside_scroll_container: false,
+            is_virtualized: false,
+            is_overlay_participant: true,
+            has_anchor_compensation: false,
+        };
+
+        let result = check_candidate_conflicts(&candidate, Some(&flags));
+        assert_eq!(
+            result,
+            TransitionConflictResult::Denied {
+                rule: ConflictRuleId::OverlayParticipation
+            }
+        );
+    }
+
+    #[test]
+    fn conflict_denied_when_anchor_compensated() {
+        // CONFLICT-4: Widget with anchor compensation should be denied
+        let candidate = LayoutTransitionCandidate {
+            id: TreeWidgetId(1),
+            from: RectF::new(0.0, 0.0, 100.0, 50.0),
+            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+        };
+        let flags = ConflictFlags {
+            inside_scroll_container: false,
+            is_virtualized: false,
+            is_overlay_participant: false,
+            has_anchor_compensation: true,
+        };
+
+        let result = check_candidate_conflicts(&candidate, Some(&flags));
+        assert_eq!(
+            result,
+            TransitionConflictResult::Denied {
+                rule: ConflictRuleId::ViewportAnchoring
+            }
+        );
+    }
+
+    #[test]
+    fn conflict_denied_when_flags_missing() {
+        // If flags are missing, deny by default (don't guess)
+        let candidate = LayoutTransitionCandidate {
+            id: TreeWidgetId(1),
+            from: RectF::new(0.0, 0.0, 100.0, 50.0),
+            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+        };
+
+        let result = check_candidate_conflicts(&candidate, None);
+        assert!(matches!(result, TransitionConflictResult::Denied { .. }));
+    }
+
+    #[test]
+    fn conflict_precedence_scroll_before_virtualization() {
+        // CONFLICT-1 (scroll) should take precedence over CONFLICT-2 (virtualization)
+        let candidate = LayoutTransitionCandidate {
+            id: TreeWidgetId(1),
+            from: RectF::new(0.0, 0.0, 100.0, 50.0),
+            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+        };
+        let flags = ConflictFlags {
+            inside_scroll_container: true,
+            is_virtualized: true,
+            is_overlay_participant: true,
+            has_anchor_compensation: true,
+        };
+
+        let result = check_candidate_conflicts(&candidate, Some(&flags));
+        assert_eq!(
+            result,
+            TransitionConflictResult::Denied {
+                rule: ConflictRuleId::ScrollTransform
+            }
+        );
+    }
+
+    #[test]
+    fn resolve_conflicts_filters_candidates() {
+        // Test that resolve_conflicts properly filters out denied candidates
+        let mut candidates = vec![
+            LayoutTransitionCandidate {
+                id: TreeWidgetId(1),
+                from: RectF::new(0.0, 0.0, 100.0, 50.0),
+                to: RectF::new(10.0, 10.0, 100.0, 50.0),
+            },
+            LayoutTransitionCandidate {
+                id: TreeWidgetId(2),
+                from: RectF::new(50.0, 50.0, 100.0, 50.0),
+                to: RectF::new(60.0, 60.0, 100.0, 50.0),
+            },
+            LayoutTransitionCandidate {
+                id: TreeWidgetId(3),
+                from: RectF::new(100.0, 100.0, 100.0, 50.0),
+                to: RectF::new(110.0, 110.0, 100.0, 50.0),
+            },
+        ];
+
+        let mut flags = HashMap::new();
+        // Widget 1: allowed (no conflicts)
+        flags.insert(
+            TreeWidgetId(1),
+            ConflictFlags {
+                inside_scroll_container: false,
+                is_virtualized: false,
+                is_overlay_participant: false,
+                has_anchor_compensation: false,
+            },
+        );
+        // Widget 2: denied (inside scroll)
+        flags.insert(
+            TreeWidgetId(2),
+            ConflictFlags {
+                inside_scroll_container: true,
+                is_virtualized: false,
+                is_overlay_participant: false,
+                has_anchor_compensation: false,
+            },
+        );
+        // Widget 3: allowed (no conflicts)
+        flags.insert(
+            TreeWidgetId(3),
+            ConflictFlags {
+                inside_scroll_container: false,
+                is_virtualized: false,
+                is_overlay_participant: false,
+                has_anchor_compensation: false,
+            },
+        );
+
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records = Vec::new();
+            resolve_conflicts(&mut candidates, &flags, &mut denial_records);
+
+            // Should have 2 candidates remaining (widgets 1 and 3)
+            assert_eq!(candidates.len(), 2);
+            assert_eq!(candidates[0].id, TreeWidgetId(1));
+            assert_eq!(candidates[1].id, TreeWidgetId(3));
+
+            // Should have 1 denial record (widget 2)
+            assert_eq!(denial_records.len(), 1);
+            assert_eq!(denial_records[0].widget_id, TreeWidgetId(2));
+            assert_eq!(denial_records[0].rule, ConflictRuleId::ScrollTransform);
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            resolve_conflicts(&mut candidates, &flags);
+
+            // Should have 2 candidates remaining (widgets 1 and 3)
+            assert_eq!(candidates.len(), 2);
+            assert_eq!(candidates[0].id, TreeWidgetId(1));
+            assert_eq!(candidates[1].id, TreeWidgetId(3));
+        }
     }
 }
