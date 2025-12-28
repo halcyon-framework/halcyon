@@ -49,9 +49,14 @@ impl FlowGridStressScreen {
 
 impl Screen for FlowGridStressScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        // Create ScrollArea as the screen root
-        let scroll_area = cx.mount_child(Box::new(ScrollArea::new(NodeId(0))));
+        // Root container - Flex that fills window (gives tight constraints to children)
+        let root = cx.mount_child(Box::new(Flex::column()));
         let tree = &mut cx.tree;
+        tree.set_flex(root, FlexParams::flexible(1.0));
+
+        // ScrollArea inside Flex - will get tight constraints triggering final-pass
+        let scroll_area = tree.add_child(root, Box::new(ScrollArea::new(NodeId(0))), None, 0);
+        tree.set_flex(scroll_area, FlexParams::flexible(1.0));
 
         // Create FlowGrid as the scrollable content
         let flow_grid = tree.add_child(

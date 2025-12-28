@@ -107,7 +107,43 @@ impl Widget for FlowGrid {
         }
 
         // RFC-HAL-086 Stage 2: Delegate to internal Flex (returns LayoutResult)
-        self.flex.layout(cx, constraints, children)
+        let result = self.flex.layout(cx, constraints, children);
+
+        // Compute actual content height from child positions (post-Flex layout)
+        let mut max_child_bottom: f32 = 0.0;
+        for &child_id in children {
+            if let Some(node) = cx.tree.node(child_id) {
+                let child_bottom = node.rect.y + node.rect.height;
+                if child_bottom > max_child_bottom {
+                    max_child_bottom = child_bottom;
+                }
+            }
+        }
+
+        // HAL_DEBUG_FLOWGRID: Diagnostic for content height reporting
+        #[cfg(debug_assertions)]
+        if std::env::var_os("HAL_DEBUG_FLOWGRID").is_some() {
+            eprintln!(
+                "[HAL_DEBUG_FLOWGRID] FlowGrid layout: flex_size_h={:.1} flex_content_h={:.1} computed_content_h={:.1} max_h={:.1}",
+                result.size.height,
+                result.content_size.height,
+                max_child_bottom,
+                constraints.max_height,
+            );
+        }
+
+        // Override both size.height AND content_size.height with actual computed
+        // content height from children. This ensures ScrollArea receives the real
+        // scrollable extent, even when it exceeds constraints.max_height.
+        //
+        // For wrapped content like FlowGrid, the natural content height is the
+        // sum of all wrapped rows, which may be much larger than the viewport.
+        // Unlike single-row Flex, we need to report this actual height so
+        // ScrollArea can compute correct max_scroll.
+        LayoutResult::new(
+            crate::core::math::Size::new(result.size.width, max_child_bottom),
+            crate::core::math::Size::new(result.content_size.width, max_child_bottom),
+        )
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
