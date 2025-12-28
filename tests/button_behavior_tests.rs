@@ -93,7 +93,8 @@ fn get_event_context(tree: &mut WidgetTree, root: NodeId) -> EventContext<'_> {
         std::ptr::null_mut(),
         0,
         std::ptr::null_mut(),
-        None, // RFC-HAL-021 Stage 2.5: Animation capability optional
+        None,  // RFC-HAL-021 Stage 2.5: Animation capability optional
+        false, // has_pointer_capture
     )
 }
 

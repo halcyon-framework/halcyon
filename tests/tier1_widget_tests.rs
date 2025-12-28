@@ -234,7 +234,8 @@ fn test_button_state_machine() {
         std::ptr::null_mut(),
         0,
         std::ptr::null_mut(),
-        None, // RFC-HAL-021 Stage 2.5: Animation capability optional
+        None,  // RFC-HAL-021 Stage 2.5: Animation capability optional
+        false, // has_pointer_capture
     );
     let down_event = Event::Pointer(PointerEvent {
         global_pos: (50.0, 50.0),
@@ -255,7 +256,8 @@ fn test_button_state_machine() {
         std::ptr::null_mut(),
         0,
         std::ptr::null_mut(),
-        None, // RFC-HAL-021 Stage 2.5: Animation capability optional
+        None,  // RFC-HAL-021 Stage 2.5: Animation capability optional
+        false, // has_pointer_capture
     );
     let up_event = Event::Pointer(PointerEvent {
         global_pos: (50.0, 50.0),

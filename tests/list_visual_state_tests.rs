@@ -571,6 +571,7 @@ fn make_event_context() -> halcyon::core::widget::EventContext<'static> {
         std::ptr::null_mut(),
         0,
         std::ptr::null_mut(),
-        None, // RFC-HAL-021 Stage 2.5: Animation capability optional
+        None,  // RFC-HAL-021 Stage 2.5: Animation capability optional
+        false, // has_pointer_capture
     )
 }

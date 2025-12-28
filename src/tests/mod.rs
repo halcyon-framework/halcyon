@@ -22,6 +22,8 @@
 //!
 //! ## Current Tests
 //!
+//! - `focus_scroll_neutrality`: RFC-HAL-038 INV-FOCUS-ENTRY-SCROLL-NEUTRALITY
+//!   (tests that first focus does not trigger scroll reveal)
 //! - `linked_scroll_engine`: RFC-HAL-133 Phase 2 engine-path verification
 //!   (tests private `process_linked_scroll_intents()`)
 //! - `list_item_rebind`: RFC-HAL-134 Phase 8 transient state clearing
@@ -29,5 +31,6 @@
 
 #![cfg(test)]
 
+mod focus_scroll_neutrality;
 mod linked_scroll_engine;
 mod list_item_rebind;
