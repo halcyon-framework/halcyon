@@ -1402,6 +1402,9 @@ impl EventRouter {
     /// RFC-HAL-038 Stage 3: If a focus scope is active, Tab navigation is
     /// constrained to that scope's subtree (handled inside rebuild_focus_chain).
     ///
+    /// INV-FOCUS-VIEWPORT-ENTRY: When no widget is focused (focus entry via TAB),
+    /// the target is the first *visible* focusable widget in the viewport, not tree order.
+    ///
     /// # Arguments
     /// * `tree` - The widget tree
     /// * `root` - The root node for focus chain enumeration
@@ -1412,6 +1415,47 @@ impl EventRouter {
         root: crate::core::widget_tree::NodeId,
         reverse: bool,
     ) -> bool {
+        // RFC-HAL-038 Stage 3: Use active scope as effective root if present
+        let effective_root = self.focus_manager.active_scope().unwrap_or(root);
+
+        // INV-FOCUS-VIEWPORT-ENTRY: Check if this is focus entry (no current focus)
+        let is_focus_entry = self.focus_manager.focused().is_none();
+
+        if is_focus_entry {
+            // Focus entry: use viewport-aware selection
+            //
+            // INV-FOCUS-COORDSPACE: Use the ACTUAL ROOT's rect as viewport (window bounds),
+            // not the effective_root (focus scope). The viewport must be in screen space.
+            let viewport = tree
+                .node(root)
+                .map(|n| n.absolute_paint_rect)
+                .unwrap_or_default();
+
+            // Try viewport-aware selection first
+            // Search within effective_root but compare against window viewport
+            if let Some(target_id) =
+                self.focus_manager
+                    .first_visible_focusable(tree, effective_root, viewport, reverse)
+            {
+                self.request_focus_for_widget(tree, target_id);
+                return true;
+            }
+
+            // Fallback: no visible focusables, use tree-order (existing behavior)
+            self.focus_manager.rebuild_focus_chain(tree, root);
+            let target = if reverse {
+                self.focus_manager.tab_prev()
+            } else {
+                self.focus_manager.tab_next()
+            };
+            if let Some(target_id) = target {
+                self.request_focus_for_widget(tree, target_id);
+                return true;
+            }
+            return false;
+        }
+
+        // Focus traversal: use existing tree-order navigation
         // Rebuild focus chain before navigation
         // RFC-HAL-038 Stage 3: rebuild_focus_chain uses active_scope() as
         // effective root if a scope is active

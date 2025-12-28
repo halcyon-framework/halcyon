@@ -1,4 +1,4 @@
-use crate::core::math::Point;
+use crate::core::math::{Point, RectF};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::TreeWidgetId;
 
@@ -540,6 +540,156 @@ impl FocusManager {
     pub fn focus_chain(&self) -> &[TreeWidgetId] {
         &self.focus_chain
     }
+
+    // ========================================================================
+    // INV-FOCUS-VIEWPORT-ENTRY: Viewport-Aware TAB Focus Entry
+    // ========================================================================
+    //
+    // When focus is entered via TAB (no widget currently focused), the target
+    // MUST be the first *visible* focusable widget in the active viewport.
+    // Tree order MUST NOT be used for initial TAB focus.
+    //
+    // INV-FOCUS-COORDSPACE: Visibility checks MUST use screen-space rectangles.
+    // - Viewport = window bounds (root's absolute_paint_rect)
+    // - Candidate screen_rect = absolute_paint_rect - cumulative_scroll_offset
+    //
+    // Visual order = sort by y (top-to-bottom), then x (left-to-right).
+    // ========================================================================
+
+    /// INV-FOCUS-VIEWPORT-ENTRY: Get the first visible focusable widget for TAB entry.
+    ///
+    /// Collects focusable widgets whose **screen-space rect** intersects the viewport.
+    /// Screen-space rect = absolute_paint_rect translated by cumulative scroll offset.
+    ///
+    /// Sorts them by visual order (y then x), and returns the first (or last for reverse).
+    ///
+    /// Returns None if no visible focusable widgets exist.
+    pub fn first_visible_focusable(
+        &self,
+        tree: &crate::core::widget_tree::WidgetTree,
+        search_root: NodeId,
+        viewport: RectF,
+        reverse: bool,
+    ) -> Option<TreeWidgetId> {
+        let debug_enabled = std::env::var("HAL_DEBUG_FOCUS_VIEWPORT_ENTRY").is_ok();
+
+        let mut visible_focusables: Vec<(TreeWidgetId, RectF, NodeId)> = Vec::new();
+
+        // Collect focusable widgets that intersect the viewport (in screen space)
+        Self::collect_visible_focusables_screen_space(
+            tree,
+            search_root,
+            viewport,
+            &mut visible_focusables,
+        );
+
+        if debug_enabled {
+            let effective_root_rect = tree.node(search_root).map(|n| n.absolute_paint_rect);
+            eprintln!(
+                "[INV-FOCUS-VIEWPORT-ENTRY] effective_root={:?} effective_root_rect={:?} viewport={:?}",
+                search_root, effective_root_rect, viewport
+            );
+            eprintln!(
+                "[INV-FOCUS-VIEWPORT-ENTRY] total_focusables_collected={} visible_in_viewport={}",
+                visible_focusables.len(),
+                visible_focusables.len()
+            );
+        }
+
+        if visible_focusables.is_empty() {
+            if debug_enabled {
+                eprintln!(
+                    "[INV-FOCUS-VIEWPORT-ENTRY] no visible focusables, falling back to tree order"
+                );
+            }
+            return None;
+        }
+
+        // Sort by visual order: primary y (top-to-bottom), secondary x (left-to-right)
+        // Use screen_rect for sorting (already in screen space)
+        visible_focusables.sort_by(|a, b| {
+            let y_cmp =
+                a.1.y
+                    .partial_cmp(&b.1.y)
+                    .unwrap_or(std::cmp::Ordering::Equal);
+            if y_cmp == std::cmp::Ordering::Equal {
+                a.1.x
+                    .partial_cmp(&b.1.x)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            } else {
+                y_cmp
+            }
+        });
+
+        if debug_enabled {
+            eprintln!("[INV-FOCUS-VIEWPORT-ENTRY] candidates after sort (first 10):");
+            for (i, (id, screen_rect, node_id)) in visible_focusables.iter().take(10).enumerate() {
+                let content_rect = tree.node(*node_id).map(|n| n.absolute_paint_rect);
+                let scroll_off = tree.cumulative_scroll_offset(*node_id);
+                eprintln!(
+                    "  [{}] widget_id={:?} node={:?} screen_rect={:?} content_rect={:?} scroll_off={:?}",
+                    i, id, node_id, screen_rect, content_rect, scroll_off
+                );
+            }
+        }
+
+        let result = if reverse {
+            visible_focusables.last().map(|(id, _, _)| *id)
+        } else {
+            visible_focusables.first().map(|(id, _, _)| *id)
+        };
+
+        if debug_enabled {
+            eprintln!(
+                "[INV-FOCUS-VIEWPORT-ENTRY] chosen_target={:?} reverse={}",
+                result, reverse
+            );
+        }
+
+        result
+    }
+
+    /// DFS helper to collect focusable widgets that intersect the viewport in SCREEN SPACE.
+    ///
+    /// INV-FOCUS-COORDSPACE: Computes screen_rect = absolute_paint_rect - scroll_offset
+    /// so that visibility check compares rects in the same coordinate space.
+    fn collect_visible_focusables_screen_space(
+        tree: &crate::core::widget_tree::WidgetTree,
+        node_id: NodeId,
+        viewport: RectF,
+        result: &mut Vec<(TreeWidgetId, RectF, NodeId)>,
+    ) {
+        if let Some(node) = tree.node(node_id) {
+            // Get content-space rect
+            let content_rect = node.absolute_paint_rect;
+
+            // Compute screen-space rect by subtracting cumulative scroll offset
+            // Screen position = content position - scroll offset
+            let (scroll_x, scroll_y) = tree.cumulative_scroll_offset(node_id);
+            let screen_rect = RectF::new(
+                content_rect.x - scroll_x,
+                content_rect.y - scroll_y,
+                content_rect.width,
+                content_rect.height,
+            );
+
+            // Check if this widget is focusable AND visible in viewport (screen space)
+            if node.widget.focusable() && rects_intersect(screen_rect, viewport) {
+                result.push((node.id, screen_rect, node_id));
+            }
+
+            // Recurse into children
+            let children = tree.children(node_id);
+            for child_id in children {
+                Self::collect_visible_focusables_screen_space(tree, child_id, viewport, result);
+            }
+        }
+    }
+}
+
+/// Check if two rectangles intersect.
+fn rects_intersect(a: RectF, b: RectF) -> bool {
+    a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
 }
 
 impl Default for FocusManager {
