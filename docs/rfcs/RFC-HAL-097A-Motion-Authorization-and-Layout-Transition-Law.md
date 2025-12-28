@@ -1,0 +1,221 @@
+**RFC-HAL-097A — Motion Authorization & Layout Transition Law**
+
+**Status:** PROPOSED
+**Layer:** Engine Law / Motion Authorization
+**Scope:** All motion that affects spatial position, size, or layout continuity
+**Depends On:**
+
+* RFC-HAL-078 — Layout Transitions (core mechanism)
+* RFC-HAL-078A — Layout Transition Authorization
+* RFC-HAL-078B — Layout Transition Conflict Law
+* RFC-HAL-097 — Motion & Micro-Animation Rules
+
+---
+
+## 1. Purpose
+
+This RFC defines **when motion is legally allowed to occur**.
+
+It does **not** define:
+
+* timing
+* easing
+* curves
+* durations
+* stylistic rules
+
+Those remain fully owned by **RFC-HAL-097**.
+
+This RFC exists to prevent **illegal motion**, **double authority**, and **spatial lies**.
+
+---
+
+## 2. Core Principle
+
+> **Motion is not an entitlement. Motion is a privilege granted by authority.**
+
+Any motion that changes:
+
+* widget position
+* widget size
+* widget bounds
+* perceived spatial continuity
+
+**must be authorized** before it is executed.
+
+Unauthorized motion is **architecturally illegal**, even if visually subtle.
+
+---
+
+## 3. Motion Classes
+
+This RFC classifies motion into two legal categories:
+
+### 3.1 Non-Spatial Motion (Always Allowed)
+
+Motion that does **not** affect layout geometry:
+
+* opacity
+* color
+* shadow opacity
+* border color
+* glow
+* underline
+* caret blink
+* shimmer
+* progress fill
+
+These motions:
+
+* do not require layout transition authorization
+* do not participate in conflict resolution
+* are governed solely by RFC-HAL-097
+
+---
+
+### 3.2 Spatial Motion (Authorization Required)
+
+Any motion that affects:
+
+* x / y position
+* width / height
+* bounds
+* clipping region
+* perceived spatial continuity
+
+Including but not limited to:
+
+* layout transitions
+* height expand / collapse
+* slide-in / slide-out
+* offset-based reveal
+* elevation that changes hit geometry
+* any transform that substitutes for layout movement
+
+All such motion **must** pass through the Layout Transition Pipeline.
+
+---
+
+## 4. Mandatory Authorization Path
+
+All spatial motion **must** satisfy the following pipeline:
+
+```
+Rect Change
+  → RFC-HAL-078 Stage 1: Candidate Detection
+  → RFC-HAL-078A: Authorization
+  → RFC-HAL-078B: Conflict Resolution
+  → RFC-HAL-078 Stage 2+: Binding & Execution
+```
+
+If a motion cannot enter this pipeline, it **must not exist**.
+
+---
+
+## 5. Hard Prohibitions
+
+The following are strictly forbidden:
+
+### 5.1 Render-Time Rect Mutation
+
+No system may:
+
+* mutate rects during paint
+* apply layout-affecting transforms at render time
+* simulate motion by bypassing layout ownership
+
+All spatial motion must originate from layout authority.
+
+---
+
+### 5.2 Dual Authority Motion
+
+A widget may not be simultaneously affected by:
+
+* scroll transforms **and**
+* layout transitions
+
+or:
+
+* virtualization projection **and**
+* spatial animation
+
+Conflicts resolve by **denial**, not blending.
+
+---
+
+### 5.3 Semantic Lifetime Overrides
+
+Widgets participating in:
+
+* overlays
+* tooltips
+* popovers
+* menus
+* transient UI layers
+
+may not receive layout transitions unless explicitly authorized by a future RFC.
+
+---
+
+## 6. Relationship to RFC-HAL-097
+
+RFC-HAL-097 defines **how motion looks**.
+RFC-HAL-097A defines **whether motion is allowed to exist**.
+
+Rules from RFC-HAL-097 **only apply after** authorization succeeds.
+
+If authorization fails:
+
+* no easing
+* no duration
+* no fallback animation
+* no silent downgrade
+
+The motion simply does not occur.
+
+---
+
+## 7. Determinism Guarantee
+
+This RFC enforces:
+
+* single spatial authority per axis
+* deterministic motion outcomes
+* identical behavior across frame rates
+* zero ambiguity in motion ownership
+
+There is no “best effort” motion.
+
+---
+
+## 8. Performance Invariants
+
+* O(n) over transition candidates
+* no per-frame tree scans beyond precomputed flags
+* zero allocations in hot paths
+* frame-local state only
+* no impact on steady-state rendering
+
+Authorization must be cheaper than animation itself.
+
+---
+
+## 9. Non-Goals
+
+This RFC does **not**:
+
+* define new animation APIs
+* add new motion types
+* permit additional effects
+* soften restrictions from RFC-HAL-097
+* introduce heuristics or guesses
+
+---
+
+## 10. Final Law
+
+> **If motion changes space, it must be authorized.
+> If it is not authorized, it must not happen.**
+
+No exceptions.
