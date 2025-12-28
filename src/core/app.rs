@@ -1596,6 +1596,11 @@ pub fn run_ui_loop<F>(
             ticker.notify_reason(FrameReason::Animation);
         }
 
+        // RFC-HAL-021 / RFC-HAL-078: keep frames alive while transitions are active
+        if transition_layer.has_active_animations() {
+            ticker.notify_reason(FrameReason::Animation);
+        }
+
         // 5. Process input fusion (flush coalesced events)
         input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
 
