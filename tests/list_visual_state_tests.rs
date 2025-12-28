@@ -69,19 +69,26 @@ fn test_item_visual_state_multi_selection() {
 }
 
 #[test]
-fn test_item_visual_state_focused_requires_list_focus() {
+fn test_item_visual_state_focused_shows_regardless_of_list_focus() {
+    // 7aff691: "Fix focused item always showing outline (removed list_has_focus gate)"
+    // The focused item outline is always visible for navigation context,
+    // independent of whether the List widget has keyboard focus.
     let mut list = List::new(SelectionMode::Single);
     list.set_item_count(5);
 
-    // Click item 2 (this sets focused_index but list doesn't have focus)
+    // Click item 2 (this sets focused_index)
     list.handle_item_click(2, Default::default());
 
-    // List doesn't have focus, so visual focused should be false
+    // Focused visual state shows even when list doesn't have widget focus
     let vs = list.item_visual_state(2);
     assert!(
-        !vs.focused,
-        "Item should not show focused when list doesn't have focus"
+        vs.focused,
+        "Item should show focused regardless of list widget focus (7aff691)"
     );
+
+    // Non-focused item should not show focused
+    let vs0 = list.item_visual_state(0);
+    assert!(!vs0.focused, "Item 0 should not show focused");
 }
 
 #[test]
@@ -105,7 +112,10 @@ fn test_item_visual_state_focused_true_when_list_has_focus() {
 }
 
 #[test]
-fn test_item_visual_state_focus_lost_on_blur() {
+fn test_item_visual_state_focused_persists_through_blur() {
+    // 7aff691: "Fix focused item always showing outline (removed list_has_focus gate)"
+    // The focused item visual state persists through blur because it indicates
+    // the navigation cursor position, not keyboard focus.
     let mut list = List::new(SelectionMode::Single);
     list.set_item_count(5);
 
@@ -115,14 +125,16 @@ fn test_item_visual_state_focus_lost_on_blur() {
     list.on_focus(&mut make_event_context());
     assert!(list.item_visual_state(2).focused);
 
-    // Now blur the list
+    // Blur the list
     list.on_blur(&mut make_event_context());
+
+    // Focused visual state persists (7aff691: always shows navigation cursor)
     assert!(
-        !list.item_visual_state(2).focused,
-        "Focus should clear on blur"
+        list.item_visual_state(2).focused,
+        "Focused visual state persists through blur (7aff691)"
     );
 
-    // But the focused_index is still there (focus vs focused_index are different)
+    // focused_index is preserved
     assert_eq!(list.focused_index(), Some(2));
 }
 
