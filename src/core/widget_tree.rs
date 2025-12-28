@@ -8,6 +8,8 @@ use crate::core::layout_transition::{
     ConflictFlags, LayoutTransitionCandidate, LayoutTransitionStore,
 };
 use crate::core::math::{Point, RectF, Size};
+#[cfg(debug_assertions)]
+use crate::core::rect_authority::assert_rect_mutation_authorized;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetContentKey, WidgetDowncast};
 use crate::prelude::ScrollArea;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
@@ -642,8 +644,15 @@ impl WidgetTree {
         result
     }
 
-    /// Set rect for a node (called during layout)
+    /// Set rect for a node (called during layout).
+    ///
+    /// RFC-HAL-141: Rect mutations require layout authority.
+    /// This function will panic in debug builds if called outside the layout phase.
     pub fn set_rect(&mut self, node_id: NodeId, rect: RectF) {
+        // RFC-HAL-141 INV-RECT-AUTH-ENFORCED: Verify rect mutation is authorized
+        #[cfg(debug_assertions)]
+        assert_rect_mutation_authorized("WidgetTree::set_rect");
+
         if let Some(node) = self.node_mut(node_id) {
             node.rect = rect;
         }
@@ -1200,11 +1209,18 @@ impl WidgetTree {
     /// RFC-HAL-087: The node keeps its tree-managed TreeWidgetId (from alloc_widget_id).
     /// Only the widget instance and rect are replaced. Node.id is NEVER modified.
     ///
+    /// RFC-HAL-141: Rect mutations require layout authority.
+    /// This function will panic in debug builds if called outside the layout phase.
+    ///
     /// # Identity Invariant
     /// Widget-internal IDs (WidgetInternalId) differ from tree-managed IDs (TreeWidgetId).
     /// This is expected and harmless - the tree-managed ID is the source of truth
     /// for event routing, hit-testing, and scene graph overlay nodes.
     pub fn restore_widget(&mut self, node_id: NodeId, widget: Box<dyn Widget>, rect: RectF) {
+        // RFC-HAL-141 INV-RECT-AUTH-ENFORCED: Verify rect mutation is authorized
+        #[cfg(debug_assertions)]
+        assert_rect_mutation_authorized("WidgetTree::restore_widget");
+
         // RFC-HAL-087 Stage 2: Capture node.id for verification after mutable borrow ends
         #[cfg(debug_assertions)]
         let tree_widget_id = self

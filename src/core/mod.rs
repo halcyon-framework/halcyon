@@ -14,6 +14,7 @@ pub mod layout_transition;
 pub mod math;
 pub mod overlay_root;
 pub mod paragraph;
+pub mod rect_authority;
 pub mod scene;
 pub mod scheduler;
 pub mod scroll_container;

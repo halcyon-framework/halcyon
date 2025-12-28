@@ -1409,3 +1409,99 @@ fn test_inv_range_lifecycle_1_keyboard_range_after_drag_isolated() {
     assert!(state.is_selected(6));
     assert!(state.is_selected(7));
 }
+
+// ============================================================================
+// INV-TRX-ESC-1: ESC in transactional mode keeps transaction active
+// ============================================================================
+
+/// INV-TRX-ESC-1: After ESC (cancel) in transactional mode, Shift+Drag must still be additive.
+///
+/// This tests the exact sequence:
+/// 1. Transactional mode
+/// 2. Select items {1,2}
+/// 3. Press ESC (cancel_transaction)
+/// 4. Shift+Drag 5 → 7
+/// 5. Assert selection == {5,6,7}
+/// 6. Shift+Drag 10 → 12
+/// 7. Assert selection == {5,6,7,10,11,12}
+///
+/// Before fix: ESC left transaction_active == false, causing Shift+Drag to use
+/// immediate mode semantics (replacement instead of additive).
+#[test]
+fn test_inv_trx_esc_1_shift_drag_additive_after_cancel() {
+    let mut state = make_list_state(
+        SelectionMode::Multi,
+        SelectionInteractionModel::Transactional,
+    );
+    let item_count = 20;
+
+    // Step 1: Begin transaction
+    assert!(state.begin_transaction());
+    assert!(
+        state.is_transaction_active(),
+        "Transaction should be active"
+    );
+
+    // Step 2: Select items {1,2} via toggle
+    reduce_list(&mut state, ListAction::FocusTo { index: 1 }, item_count);
+    reduce_list(&mut state, ListAction::ToggleFocused, item_count);
+    reduce_list(&mut state, ListAction::MoveFocusDown, item_count);
+    reduce_list(&mut state, ListAction::ToggleFocused, item_count);
+    assert!(state.is_selected(1), "Item 1 should be selected");
+    assert!(state.is_selected(2), "Item 2 should be selected");
+
+    // Step 3: Press ESC (cancel_transaction)
+    assert!(state.cancel_transaction());
+
+    // INV-TRX-ESC-1: Transaction must remain active after cancel in transactional mode
+    assert!(
+        state.is_transaction_active(),
+        "INV-TRX-ESC-1 VIOLATION: transaction_active is false after cancel in transactional mode"
+    );
+
+    // Selection should be cleared (restored to committed, which was empty)
+    assert!(
+        state.selected_indices().is_empty(),
+        "Selection should be empty after cancel"
+    );
+
+    // Step 4: Shift+Drag 5 → 7
+    reduce_list(
+        &mut state,
+        ListAction::DragSelect {
+            anchor: 5,
+            index: 7,
+        },
+        item_count,
+    );
+    reduce_list(&mut state, ListAction::DragEnd, item_count);
+
+    // Step 5: Assert selection == {5,6,7}
+    let selection = set_to_vec(&state.selected_indices());
+    assert_eq!(
+        selection,
+        vec![5, 6, 7],
+        "After first Shift+Drag, selection should be {{5,6,7}}"
+    );
+
+    // Step 6: Shift+Drag 10 → 12
+    reduce_list(
+        &mut state,
+        ListAction::DragSelect {
+            anchor: 10,
+            index: 12,
+        },
+        item_count,
+    );
+    reduce_list(&mut state, ListAction::DragEnd, item_count);
+
+    // Step 7: Assert selection == {5,6,7,10,11,12}
+    // INV-TRX-ESC-1: Shift+Drag MUST be additive in transactional mode, even after cancel
+    let selection = set_to_vec(&state.selected_indices());
+    assert_eq!(
+        selection,
+        vec![5, 6, 7, 10, 11, 12],
+        "INV-TRX-ESC-1 VIOLATION: Shift+Drag was not additive after cancel. Expected {{5,6,7,10,11,12}}, got {:?}",
+        selection
+    );
+}

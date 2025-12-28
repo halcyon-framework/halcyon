@@ -573,12 +573,14 @@ impl ListState {
     /// INV-SEL-TXN-LIFE-2: Termination only via explicit commit/cancel/mode switch.
     /// INV-SEL-TXN-STATE-4: Cancel restores working selection to committed selection.
     /// INV-SEL-TXN-CANCEL-1: Transactional selection MUST be cancellable.
+    /// INV-TRX-ESC-1: In transactional mode, cancel leaves system in active transactional state.
     ///
     /// Effects:
     /// - discard working selection
     /// - restore last committed state
     /// - leave focus unchanged
     /// - clear range anchor
+    /// - in transactional mode: remain in active transaction (INV-TRX-ESC-1)
     ///
     /// Returns true if a transaction was cancelled, false if none was active.
     pub fn cancel_transaction(&mut self) -> bool {
@@ -588,7 +590,15 @@ impl ListState {
 
         // INV-SEL-TXN-STATE-4: Restore working to committed
         self.selected_ids = self.committed_selection.clone();
-        self.transaction_active = false;
+
+        // INV-TRX-ESC-1: In transactional mode, remain in active transactional state.
+        // The invariant requires: interaction_model == Transactional → transaction_active == true.
+        // Only mode switch (set_interaction_model) may set transaction_active = false.
+        // Cancel in transactional mode resets working selection but keeps transaction active.
+        if !self.is_transactional() {
+            self.transaction_active = false;
+        }
+
         // R5: End range session on transaction cancel
         self.end_range_session();
         self.anchor_id = None;
@@ -1226,6 +1236,13 @@ pub fn reduce_list(
             result.selection_changed = had_selection;
         }
     }
+
+    // INV-TRX-ESC-1: Transactional mode must never have transaction_active == false.
+    // This invariant ensures Shift+Drag always uses additive semantics in transactional mode.
+    debug_assert!(
+        !(state.is_transactional() && !state.transaction_active),
+        "INV-TRX-ESC-1 violated: transactional mode without active transaction"
+    );
 
     result
 }

@@ -123,21 +123,18 @@ impl Screen for ActionPaletteModal {
         let _dim_layer_id = cx.mount_child(Box::new(DimLayerWidget::new()));
 
         // Stage 8: Mount palette second (appears on top)
-        let palette_id = cx.mount_child(Box::new(ActionPalette::new()));
+        let _palette_id = cx.mount_child(Box::new(ActionPalette::new()));
 
-        // Stage 8: Center the palette (600x400 as defined in ActionPalette::layout)
+        // RFC-HAL-141: Rect mutations are forbidden during build().
+        // ScreenHost::layout will position children at (0,0) anyway.
+        // We compute the centered rect here only for hit-testing purposes.
+        // TODO: The actual palette renders at (0,0), creating a hit-test mismatch.
+        //       Proper fix requires a centering layout container or overlay positioning.
         let palette_width = 600.0;
         let palette_height = 400.0;
         let x = (window_width - palette_width) / 2.0;
         let y = (window_height - palette_height) / 2.0;
-        let palette_rect = RectF::new(x, y, palette_width, palette_height);
-
-        if let Some(palette_node) = cx.tree.node_mut(palette_id) {
-            palette_node.rect = palette_rect;
-        }
-
-        // Store palette rect for hit-testing
-        self.palette_rect = palette_rect;
+        self.palette_rect = RectF::new(x, y, palette_width, palette_height);
 
         &mut self.palette
     }

@@ -10,6 +10,7 @@ use crate::core::layout_transition::{
 };
 use crate::core::math::{Point, RectF, Size};
 use crate::core::overlay_root::{DismissPolicy, OverlayRoot};
+use crate::core::rect_authority::LayoutAuthorityGuard;
 use crate::core::scene::{SceneBuilder, SceneFrame, SceneGraph, SceneSwapchain};
 use crate::core::scheduler::HighFreqScheduler;
 use crate::core::scroll_link::ScrollLinkCoordinator;
@@ -948,6 +949,10 @@ pub fn build_scene(
     #[cfg(debug_assertions)]
     crate::core::animation::debug_mark_layout_started();
 
+    // RFC-HAL-141: Enter layout authority scope.
+    // All rect mutations must happen within this scope.
+    let _layout_authority = LayoutAuthorityGuard::enter();
+
     // 1. Layout
     layout_tree(widget_tree, root, constraints, theme, text_engine);
 
@@ -964,6 +969,10 @@ pub fn build_scene(
 
     // 5. Post-layout scroll→List sync (RFC-HAL-134)
     post_layout_sync_scroll_to_lists(widget_tree);
+
+    // RFC-HAL-141: Exit layout authority scope before paint.
+    // Paint phase must not mutate rects.
+    drop(_layout_authority);
 
     // 6. Build scene
     // RFC-HAL-078 Stage 3: Pass active_layout_transitions for paint-time interpolation
