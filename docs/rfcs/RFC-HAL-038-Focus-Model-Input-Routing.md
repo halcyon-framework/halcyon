@@ -862,7 +862,9 @@ Focus alone does not grant scroll authority.
 
 ---
 
-### INV-FOCUS-ENTRY-SCROLL-NEUTRALITY
+### INV-FOCUS-ENTRY-SCROLL-NEUTRALITY (Engine-Global)
+
+**Scope:** Engine-global. Applies to ALL widgets, ALL containers, ALL focus sources.
 
 Focus acquisition MUST NOT mutate scroll state unless an explicit reveal is requested.
 
@@ -880,6 +882,9 @@ a visible item in an unfocused list causes scroll reset. The fix is in
 Keyboard navigation after focus is established still scrolls as expected
 because arrow key navigation creates explicit reveal requests through
 scroll intent, which is separate from focus reveal.
+
+**Enforcement:** Debug assertion in `request_focus_for_widget()` verifies this
+invariant in debug/test builds. See `src/core/event_router.rs`.
 
 ---
 

@@ -1304,6 +1304,16 @@ impl EventRouter {
             if old_focus.is_some() {
                 self.pending_focus_reveal = Some(new_id);
             }
+
+            // INV-FOCUS-ENTRY-SCROLL-NEUTRALITY: Debug assertion (debug/test builds only)
+            // Engine-global invariant: focus entry (old_focus == None) MUST NOT set pending_focus_reveal.
+            // This applies to ALL widgets, ALL containers, ALL focus sources.
+            // See RFC-HAL-038 §12.3.
+            debug_assert!(
+                !(old_focus.is_none() && self.pending_focus_reveal.is_some()),
+                "INV-FOCUS-ENTRY-SCROLL-NEUTRALITY violated: pending_focus_reveal was set \
+                 when old_focus was None. Focus entry must be scroll-neutral."
+            );
         }
 
         // RFC-HAL-131E: Invalidate projected hit when focus leaves the container

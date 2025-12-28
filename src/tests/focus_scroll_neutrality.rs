@@ -231,3 +231,86 @@ fn test_first_focus_scroll_offset_unchanged() {
         offset_before, offset_after
     );
 }
+
+/// Negative test: Programmatic focus assignment on an unfocused, scrolled container.
+///
+/// This test verifies that programmatic focus assignment (not just pointer-originated)
+/// also respects INV-FOCUS-ENTRY-SCROLL-NEUTRALITY. The scroll offset must remain
+/// unchanged when focus is programmatically assigned to a widget inside a scrolled
+/// container that previously had no focus.
+#[test]
+fn test_programmatic_focus_on_scrolled_unfocused_container() {
+    let mut router = EventRouter::new();
+    let mut tree = WidgetTree::new();
+
+    // Create ScrollArea with focusable child
+    let scroll_area = ScrollArea::new(NodeId(1)).enable_vertical_scrollbar(true);
+    let root_id = tree.create_root(Box::new(scroll_area), None, 0);
+    tree.set_rect(root_id, RectF::new(0.0, 0.0, 400.0, 300.0));
+
+    // Focusable child positioned at y=500 (below initial viewport)
+    let child = FocusableWidget::new(true);
+    let child_id = tree.add_child(root_id, Box::new(child), None, 0);
+    tree.set_rect(child_id, RectF::new(0.0, 500.0, 400.0, 50.0));
+
+    crate::core::app::compute_absolute_positions(&mut tree, root_id, Point::zero());
+    crate::core::app::compute_absolute_paint_rects(&mut tree, root_id, Point::zero());
+
+    // Programmatically scroll down to y=400 (child now visible at y=100 in viewport)
+    if let Some(node) = tree.node_mut(root_id) {
+        if let Some(container) = node.widget.scroll_container_mut() {
+            container.scroll_by(0.0, 400.0);
+        }
+    }
+
+    // Record scroll offset after scrolling
+    let offset_before = tree
+        .node(root_id)
+        .unwrap()
+        .widget
+        .scroll_container()
+        .map(|c| c.visual_offset())
+        .unwrap_or((0.0, 0.0));
+
+    // Precondition: focus is None
+    assert!(
+        router.focus_manager.focused().is_none(),
+        "Precondition: focus must be None before programmatic focus"
+    );
+
+    // Programmatically focus the child (simulates any code path that calls request_focus_for_widget)
+    let child_widget_id = TreeWidgetId(tree.node(child_id).unwrap().widget.id().0);
+    router.request_focus_for_widget(&mut tree, child_widget_id);
+
+    // ASSERTION 1: pending_focus_reveal must be None (invariant check)
+    let pending = router.take_pending_focus_reveal();
+    assert!(
+        pending.is_none(),
+        "INV-FOCUS-ENTRY-SCROLL-NEUTRALITY: Programmatic focus on unfocused container \
+         must not set pending_focus_reveal. Got: {:?}",
+        pending
+    );
+
+    // ASSERTION 2: Scroll offset must be unchanged
+    let offset_after = tree
+        .node(root_id)
+        .unwrap()
+        .widget
+        .scroll_container()
+        .map(|c| c.visual_offset())
+        .unwrap_or((0.0, 0.0));
+
+    assert_eq!(
+        offset_before, offset_after,
+        "Programmatic focus on unfocused scrolled container must not change scroll offset. \
+         Before: {:?}, After: {:?}",
+        offset_before, offset_after
+    );
+
+    // Verify focus was assigned
+    assert_eq!(
+        router.focus_manager.focused(),
+        Some(child_widget_id),
+        "Focus must be assigned to the widget after programmatic focus"
+    );
+}

@@ -399,6 +399,11 @@ FORBID-SCROLL-LATE-RESOLVE
     Anchor resolution occurring at paint time or after layout.
     Correct: Anchor MUST be resolved to logical_offset before layout begins.
 
+FORBID-SCROLL-FOCUS-ENTRY
+    Scroll mutations originating from focus entry.
+    Scroll state MUST NOT change when focus transitions from None → Some(widget).
+    Cross-reference: RFC-HAL-038 / INV-FOCUS-ENTRY-SCROLL-NEUTRALITY.
+
 ────────────────────────────────────────────────────────────────────────────────
 
 I.2 Explicitly Forbidden UX Behaviors (Binding)
