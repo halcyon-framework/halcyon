@@ -211,18 +211,21 @@ fn test_range_selection_single_mode_falls_back_to_single() {
 
 #[test]
 fn test_focus_movement_clears_and_selects() {
+    // RFC-HAL-135B K.1: Arrow navigation moves focus only, selection unchanged.
+    // Renamed semantically but keeping test name for history.
     let mut state = ListState::new(SelectionMode::Single);
     let item_count = 5;
 
     // Start with no focus
     reduce_list(&mut state, ListAction::FocusDown, item_count);
     assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(0));
-    assert_eq!(selected_indices(&state), set_of(&[0]));
+    // RFC-HAL-135B K.10: No selection mutation when arrow from no-focus
+    assert!(selected_indices(&state).is_empty());
 
-    // Move down
+    // Move down - selection still unchanged (RFC-HAL-135B K.1)
     reduce_list(&mut state, ListAction::FocusDown, item_count);
     assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(1));
-    assert_eq!(selected_indices(&state), set_of(&[1]));
+    assert!(selected_indices(&state).is_empty());
 }
 
 #[test]
@@ -247,24 +250,28 @@ fn test_focus_down_from_bottom_stays_at_bottom() {
 
 #[test]
 fn test_focus_home() {
+    // RFC-HAL-135B K.2: Home moves focus only, selection unchanged.
     let mut state = ListState::new(SelectionMode::Single);
     let item_count = 5;
     state.focused_id = Some(LogicalItemId::new(3));
 
     reduce_list(&mut state, ListAction::FocusHome, item_count);
     assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(0));
-    assert_eq!(selected_indices(&state), set_of(&[0]));
+    // Selection unchanged per RFC-HAL-135B K.2
+    assert!(selected_indices(&state).is_empty());
 }
 
 #[test]
 fn test_focus_end() {
+    // RFC-HAL-135B K.2: End moves focus only, selection unchanged.
     let mut state = ListState::new(SelectionMode::Single);
     let item_count = 5;
     state.focused_id = Some(LogicalItemId::new(1));
 
     reduce_list(&mut state, ListAction::FocusEnd, item_count);
     assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(4));
-    assert_eq!(selected_indices(&state), set_of(&[4]));
+    // Selection unchanged per RFC-HAL-135B K.2
+    assert!(selected_indices(&state).is_empty());
 }
 
 #[test]
@@ -689,18 +696,19 @@ fn test_selection_change_emits_only_on_delta() {
 }
 
 #[test]
-fn test_focus_movement_to_same_item_still_emits_if_selection_changes() {
+fn test_focus_movement_to_same_item_does_not_change_selection() {
+    // RFC-HAL-135B K.1: Arrow navigation does NOT change selection.
     let mut state = ListState::new(SelectionMode::Single);
     let item_count = 5;
 
     state.focused_id = Some(LogicalItemId::new(0));
 
-    // FocusUp at top stays at 0, but if selection wasn't there, it changes
+    // FocusUp at top stays at 0, selection stays empty (RFC-HAL-135B K.1)
     let result = reduce_list(&mut state, ListAction::FocusUp, item_count);
-    assert!(result.selection_changed); // Selection went from {} to {0}
-    assert_eq!(selected_indices(&state), set_of(&[0]));
+    assert!(!result.selection_changed); // No selection change per RFC
+    assert!(selected_indices(&state).is_empty());
 
-    // FocusUp again: stays at 0, selection already {0}
+    // FocusUp again: stays at 0, still no selection change
     let result = reduce_list(&mut state, ListAction::FocusUp, item_count);
     assert!(!result.selection_changed);
 }
@@ -742,6 +750,7 @@ fn test_extend_up_without_prior_anchor() {
 
 #[test]
 fn scenario_keyboard_navigation_with_range_selection() {
+    // RFC-HAL-135B: Tests Shift+Arrow range extension then plain arrow navigation.
     let mut state = ListState::new(SelectionMode::Multi);
     let item_count = 10;
 
@@ -751,7 +760,7 @@ fn scenario_keyboard_navigation_with_range_selection() {
     assert_eq!(selected_indices(&state), set_of(&[5]));
     assert_eq!(anchor_index(&state), Some(5));
 
-    // Shift+Down twice
+    // Shift+Down twice (K.5: extends range)
     reduce_list(&mut state, ListAction::ExtendDown, item_count);
     assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(6));
     assert_eq!(selected_indices(&state), set_of(&[5, 6]));
@@ -760,14 +769,16 @@ fn scenario_keyboard_navigation_with_range_selection() {
     assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(7));
     assert_eq!(selected_indices(&state), set_of(&[5, 6, 7]));
 
-    // Anchor unchanged
+    // Anchor unchanged during range extension
     assert_eq!(anchor_index(&state), Some(5));
 
-    // Plain Down: clears selection, selects new focus
+    // Plain Down: moves focus only, selection/anchor unchanged (RFC-HAL-135B K.1)
     reduce_list(&mut state, ListAction::FocusDown, item_count);
     assert_eq!(state.focused_id.map(|id| id.0 as usize), Some(8));
-    assert_eq!(selected_indices(&state), set_of(&[8]));
-    assert_eq!(anchor_index(&state), Some(8)); // Anchor updated
+    // Selection unchanged per RFC-HAL-135B K.1
+    assert_eq!(selected_indices(&state), set_of(&[5, 6, 7]));
+    // Anchor unchanged per FORBID-LIST-KBD-2
+    assert_eq!(anchor_index(&state), Some(5));
 }
 
 #[test]

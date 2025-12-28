@@ -665,13 +665,13 @@ impl ListState {
 /// All selection logic lives in the reducer.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ListAction {
-    /// Move focus up by one item. No modifier: clears and selects focused.
+    /// Move focus up by one item. RFC-HAL-135B K.1: selection/anchor unchanged.
     FocusUp,
-    /// Move focus down by one item. No modifier: clears and selects focused.
+    /// Move focus down by one item. RFC-HAL-135B K.1: selection/anchor unchanged.
     FocusDown,
-    /// Move focus to first item. No modifier: clears and selects focused.
+    /// Move focus to first item. RFC-HAL-135B K.2: selection/anchor unchanged.
     FocusHome,
-    /// Move focus to last item. No modifier: clears and selects focused.
+    /// Move focus to last item. RFC-HAL-135B K.2: selection/anchor unchanged.
     FocusEnd,
 
     /// Move focus up, extending selection from anchor (Shift+Up).
@@ -683,9 +683,9 @@ pub enum ListAction {
     /// Move focus to last, extending selection from anchor (Shift+End).
     ExtendEnd,
 
-    /// Move focus up by one page. No modifier: clears and selects focused.
+    /// Move focus up by one page. RFC-HAL-135B K.2: selection/anchor unchanged.
     FocusPageUp { page_size: usize },
-    /// Move focus down by one page. No modifier: clears and selects focused.
+    /// Move focus down by one page. RFC-HAL-135B K.2: selection/anchor unchanged.
     FocusPageDown { page_size: usize },
     /// Move focus up by page, extending selection from anchor (Shift+PageUp).
     ExtendPageUp { page_size: usize },
@@ -796,8 +796,10 @@ pub fn reduce_list(
 
     match action {
         // ====================================================================
-        // Focus Movement (no modifier) — INV-K3
+        // Focus Movement (no modifier) — RFC-HAL-135B K.1/K.2
         // R5: Terminate range session on non-Shift focus action.
+        // FORBID-LIST-KBD-1: Arrow keys must not select implicitly.
+        // Selection and anchor unchanged.
         // ====================================================================
         ListAction::FocusUp => {
             // R5: End any active range session
@@ -809,7 +811,7 @@ pub fn reduce_list(
                 None => item_count - 1,
             };
             state.focused_id = Some(ListState::index_to_id(new_focus));
-            result.selection_changed = apply_single_selection(state, new_focus);
+            // RFC-HAL-135B K.1: Selection unchanged, anchor unchanged
         }
 
         ListAction::FocusDown => {
@@ -822,14 +824,14 @@ pub fn reduce_list(
                 None => 0,
             };
             state.focused_id = Some(ListState::index_to_id(new_focus));
-            result.selection_changed = apply_single_selection(state, new_focus);
+            // RFC-HAL-135B K.1: Selection unchanged, anchor unchanged
         }
 
         ListAction::FocusHome => {
             // R5: End any active range session
             state.end_range_session();
             state.focused_id = Some(ListState::index_to_id(0));
-            result.selection_changed = apply_single_selection(state, 0);
+            // RFC-HAL-135B K.2: Selection unchanged, anchor unchanged
         }
 
         ListAction::FocusEnd => {
@@ -837,7 +839,7 @@ pub fn reduce_list(
             state.end_range_session();
             let last = item_count - 1;
             state.focused_id = Some(ListState::index_to_id(last));
-            result.selection_changed = apply_single_selection(state, last);
+            // RFC-HAL-135B K.2: Selection unchanged, anchor unchanged
         }
 
         ListAction::FocusPageUp { page_size } => {
@@ -849,7 +851,7 @@ pub fn reduce_list(
                 None => 0,
             };
             state.focused_id = Some(ListState::index_to_id(new_focus));
-            result.selection_changed = apply_single_selection(state, new_focus);
+            // RFC-HAL-135B K.2: Selection unchanged, anchor unchanged
         }
 
         ListAction::FocusPageDown { page_size } => {
@@ -861,7 +863,7 @@ pub fn reduce_list(
                 None => page_size.min(item_count - 1),
             };
             state.focused_id = Some(ListState::index_to_id(new_focus));
-            result.selection_changed = apply_single_selection(state, new_focus);
+            // RFC-HAL-135B K.2: Selection unchanged, anchor unchanged
         }
 
         // ====================================================================
@@ -1045,22 +1047,24 @@ pub fn reduce_list(
         // ====================================================================
         // Shift+Click — INV-P2
         // R3: Uses persistent anchor (anchor_id), not drag anchor.
-        // Symmetric with DragSelect / Extend*:
-        // - If no active session: begin_range_session with persistent anchor
-        // - Else: continue session
+        // RFC-HAL-135 T15: After drag, Shift+Click extends from PERSISTENT anchor.
+        // Shift+Click REPLACES selection with range(anchor..target).
         // ====================================================================
         ListAction::ShiftClick { index } => {
             if index < item_count {
-                // If no active session, start one with persistent anchor
-                if !state.range_session_active {
-                    let anchor = state
-                        .anchor_index()
-                        .or(state.focused_index())
-                        .unwrap_or(index);
-                    state.begin_range_session(anchor);
-                }
+                // Always end existing session and start fresh with persistent anchor
+                // RFC-HAL-135 T15: Shift+Click after drag uses persistent anchor, not drag anchor
+                state.end_range_session();
+                let anchor = state
+                    .anchor_index()
+                    .or(state.focused_index())
+                    .unwrap_or(index);
+                // Shift+Click REPLACES selection with range, not union
+                // (Same semantics as DragSelect per RFC-HAL-135)
+                state.selected_ids.clear();
+                state.begin_range_session(anchor);
                 state.focused_id = Some(ListState::index_to_id(index));
-                // Apply range session (base ∪ range)
+                // Apply range session (with empty base = just range)
                 result.selection_changed = state.apply_range_session(index, item_count);
             }
         }
@@ -1082,6 +1086,7 @@ pub fn reduce_list(
         // RFC-HAL-135: Drag Select — INV-LIST-SEL-DRAG-MOVE-1
         // Each NEW drag (different anchor) starts a fresh session.
         // Moves within the same drag continue the session.
+        // RFC-HAL-135 D.5: Selection = range(drag_anchor...hovered), NOT base ∪ range.
         // ====================================================================
         ListAction::DragSelect { anchor, index } => {
             if anchor < item_count && index < item_count {
@@ -1092,11 +1097,14 @@ pub fn reduce_list(
                 if is_new_drag {
                     // End previous session (if any) and start fresh
                     state.end_range_session();
+                    // RFC-HAL-135 D.5: Shift+Drag REPLACES selection with range only.
+                    // Clear selection so base is empty, resulting in selection = range.
+                    state.selected_ids.clear();
                     state.begin_range_session(anchor);
                 }
                 // Focus follows drag end
                 state.focused_id = Some(ListState::index_to_id(index));
-                // Apply range session (base ∪ range)
+                // Apply range session (with empty base = just range)
                 result.selection_changed = state.apply_range_session(index, item_count);
             }
         }

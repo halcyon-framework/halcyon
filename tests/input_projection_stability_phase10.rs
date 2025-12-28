@@ -525,9 +525,10 @@ fn test_focus_to_does_not_change_selection() {
     assert!(!state.is_selected(10), "Item 10 must not be selected");
 }
 
-/// Test: FocusDown without Shift changes selection.
+/// Test: FocusDown without Shift does NOT change selection.
 ///
-/// Plain arrow navigation (no Shift) moves focus AND updates selection.
+/// RFC-HAL-135B K.1: Arrow navigation moves focus only, selection unchanged.
+/// FORBID-LIST-KBD-1: Arrow keys must not select implicitly.
 #[test]
 fn test_focus_navigation_updates_selection_in_single_mode() {
     let mut state = ListState::new(SelectionMode::Single);
@@ -538,17 +539,17 @@ fn test_focus_navigation_updates_selection_in_single_mode() {
     assert!(state.is_selected(5));
     assert_eq!(state.focused_index(), Some(5));
 
-    // FocusDown (no Shift) moves focus AND selection
+    // FocusDown (no Shift) moves focus only (RFC-HAL-135B K.1)
     let result = reduce_list(&mut state, ListAction::FocusDown, item_count);
 
     // Focus moved
     assert_eq!(state.focused_index(), Some(6));
 
-    // Selection also moved (in Single mode)
+    // Selection unchanged (RFC-HAL-135B K.1, FORBID-LIST-KBD-1)
     assert!(
-        result.selection_changed,
-        "FocusDown should change selection"
+        !result.selection_changed,
+        "FocusDown should not change selection (RFC-HAL-135B K.1)"
     );
-    assert!(!state.is_selected(5));
-    assert!(state.is_selected(6));
+    assert!(state.is_selected(5), "Selection should remain on item 5");
+    assert!(!state.is_selected(6), "Item 6 should not be selected");
 }

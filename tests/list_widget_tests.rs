@@ -68,6 +68,7 @@ fn construction_with_none_mode() {
 
 #[test]
 fn keyboard_focus_down_from_none() {
+    // RFC-HAL-135B K.10: Arrow from no-focus establishes focus, no selection mutation.
     let mut list = List::new(SelectionMode::Single);
     list.set_item_count(5);
 
@@ -79,11 +80,16 @@ fn keyboard_focus_down_from_none() {
         Some(0),
         "FocusDown from None should go to first"
     );
-    assert_eq!(list.selection(), set_of(&[0]), "Should select focused item");
+    // RFC-HAL-135B K.10: No selection mutation occurs
+    assert!(
+        list.selection().is_empty(),
+        "Arrow key should not select (FORBID-LIST-KBD-1)"
+    );
 }
 
 #[test]
 fn keyboard_focus_up_from_none() {
+    // RFC-HAL-135B K.10: Arrow from no-focus establishes focus, no selection mutation.
     let mut list = List::new(SelectionMode::Single);
     list.set_item_count(5);
 
@@ -95,7 +101,11 @@ fn keyboard_focus_up_from_none() {
         Some(4),
         "FocusUp from None should go to last"
     );
-    assert_eq!(list.selection(), set_of(&[4]));
+    // RFC-HAL-135B K.10: No selection mutation occurs
+    assert!(
+        list.selection().is_empty(),
+        "Arrow key should not select (FORBID-LIST-KBD-1)"
+    );
 }
 
 #[test]
@@ -132,6 +142,7 @@ fn keyboard_focus_up_decrements() {
 
 #[test]
 fn keyboard_focus_home() {
+    // RFC-HAL-135B K.2: Home moves focus only, no selection mutation.
     let mut list = List::new(SelectionMode::Single);
     list.set_item_count(5);
 
@@ -143,11 +154,16 @@ fn keyboard_focus_home() {
     // Home
     list.handle_keyboard(&make_key_event(KeyCode::Home, false, false));
     assert_eq!(list.focused_index(), Some(0));
-    assert_eq!(list.selection(), set_of(&[0]));
+    // RFC-HAL-135B K.2: Selection unchanged
+    assert!(
+        list.selection().is_empty(),
+        "Home should not select (FORBID-LIST-KBD-1)"
+    );
 }
 
 #[test]
 fn keyboard_focus_end() {
+    // RFC-HAL-135B K.2: End moves focus only, no selection mutation.
     let mut list = List::new(SelectionMode::Single);
     list.set_item_count(5);
 
@@ -158,7 +174,11 @@ fn keyboard_focus_end() {
     // End
     list.handle_keyboard(&make_key_event(KeyCode::End, false, false));
     assert_eq!(list.focused_index(), Some(4));
-    assert_eq!(list.selection(), set_of(&[4]));
+    // RFC-HAL-135B K.2: Selection unchanged
+    assert!(
+        list.selection().is_empty(),
+        "End should not select (FORBID-LIST-KBD-1)"
+    );
 }
 
 // ============================================================================
@@ -865,12 +885,10 @@ fn fixed_height_jump_visible_range_is_direct() {
 }
 
 #[test]
-fn variable_height_jump_uses_final_offset_only_via_layout() {
-    // Prove that variable-height virtualization derives its instantiation window
-    // only from the final scroll offset when exercised through the real layout pipeline.
-    //
-    // Variable-height path: layout() uses binary search on cumulative_y.
-    // This test exercises that path by running layout passes.
+fn uniform_height_jump_uses_final_offset_only_via_layout() {
+    // RFC-HAL-118A: List v1 is uniform-height only.
+    // This test verifies that scroll-to-index works correctly with uniform heights.
+    // The cumulative_y table is built from item_height, enabling direct offset lookup.
 
     use halcyon::core::layout::Constraints;
     use halcyon::core::theme::Theme;
@@ -919,6 +937,7 @@ fn variable_height_jump_uses_final_offset_only_via_layout() {
 
     let item_count = 10_000;
     let viewport_height = 600.0;
+    let item_height = 24.0; // RFC-HAL-118A: uniform row height
 
     // Create widget tree, theme, and text engine
     let mut tree = WidgetTree::new();
@@ -927,15 +946,10 @@ fn variable_height_jump_uses_final_offset_only_via_layout() {
 
     let mut list = List::new(SelectionMode::Single);
     list.set_item_count(item_count);
-    // Do NOT set item_height - forces variable-height mode
+    list.set_item_height(item_height); // RFC-HAL-118A: uniform height mode
     list.set_viewport_height(viewport_height);
 
-    // Preload height cache with non-uniform heights for indices 0..200
-    for i in 0..200 {
-        list.test_push_height_update(i, 20.0 + (i as f32 % 7.0));
-    }
-
-    // First layout pass at scroll_y = 0 (applies height updates, builds cumulative_y)
+    // First layout pass at scroll_y = 0 (builds cumulative_y from item_height)
     let constraints = Constraints::new(0.0, 800.0, 0.0, viewport_height);
     {
         let mut cx = halcyon::core::widget::LayoutContext::new(&mut tree, &mut text_engine, &theme);
@@ -985,10 +999,13 @@ fn variable_height_jump_uses_final_offset_only_via_layout() {
         item_count
     );
 
-    // Verify cumulative_y was used (non-zero for items with heights)
+    // Verify cumulative_y was built correctly (8000 * 24.0 = 192000.0)
+    let expected_y = 8_000.0 * item_height;
     assert!(
-        target_scroll_y > 0.0,
-        "cumulative_y[8000] should be > 0 after layout"
+        (target_scroll_y - expected_y).abs() < 0.01,
+        "cumulative_y[8000] should be {} (got {})",
+        expected_y,
+        target_scroll_y
     );
 }
 
