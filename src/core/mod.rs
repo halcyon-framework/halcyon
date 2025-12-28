@@ -10,6 +10,7 @@ pub mod hit_test;
 pub mod input_fusion;
 pub mod input_projection;
 pub mod layout;
+pub mod layout_transition;
 pub mod math;
 pub mod overlay_root;
 pub mod paragraph;

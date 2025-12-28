@@ -4,6 +4,7 @@ use crate::core::hit_test::{
 };
 use crate::core::input_projection::{InputProjection, ProjectedHitResult};
 use crate::core::layout::{Constraints, FlexParams, LayoutResult};
+use crate::core::layout_transition::LayoutTransitionStore;
 use crate::core::math::{Point, RectF, Size};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetContentKey, WidgetDowncast};
 use crate::prelude::ScrollArea;
@@ -209,6 +210,10 @@ pub struct WidgetTree {
     /// INV-PROJECTION-SNAPSHOT-1: Computed during layout_tree(), read-only after.
     /// Maps container NodeId -> InputProjection for all registered virtualizing containers.
     input_projections: HashMap<NodeId, InputProjection>,
+    /// RFC-HAL-078 Stage 0: Persistent storage for last-frame authoritative geometry.
+    /// Updated during compute_absolute_paint_rects, queried for transition detection.
+    /// LT-INV-12: Zero cost when idle (buffer reuse, no per-frame allocation).
+    layout_transition_store: LayoutTransitionStore,
 }
 
 impl WidgetTree {
@@ -227,6 +232,7 @@ impl WidgetTree {
             pending_widget_removals: Vec::new(),
             scroll_anchor_nodes: Vec::new(),
             input_projections: HashMap::new(),
+            layout_transition_store: LayoutTransitionStore::new(),
         }
     }
 
@@ -1866,6 +1872,28 @@ impl WidgetTree {
         for child_id in children {
             self.compute_viewports_dfs(child_id, child_clip, child_inside_scrollport);
         }
+    }
+
+    // ========================================================================
+    // RFC-HAL-078 Stage 0: Layout Transition Geometry Snapshot
+    // ========================================================================
+
+    /// RFC-HAL-078 Stage 0: Begin a new frame for layout transition tracking.
+    ///
+    /// Swaps previous/current geometry buffers and clears current.
+    /// Must be called once per frame BEFORE layout begins.
+    /// LT-INV-12: Reuses buffer capacity (no allocation if capacity sufficient).
+    pub fn begin_layout_transition_frame(&mut self) {
+        self.layout_transition_store.begin_frame();
+    }
+
+    /// RFC-HAL-078 Stage 0: Record a widget's authoritative geometry.
+    ///
+    /// Called during compute_absolute_paint_rects for each node.
+    /// LT-INV-5: Keyed strictly by TreeWidgetId.
+    #[inline]
+    pub fn record_layout_transition(&mut self, id: TreeWidgetId, rect: RectF) {
+        self.layout_transition_store.record(id, rect);
     }
 }
 

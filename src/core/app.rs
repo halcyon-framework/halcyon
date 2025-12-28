@@ -1185,17 +1185,18 @@ pub fn compute_absolute_positions(tree: &mut WidgetTree, node_id: NodeId, parent
 ///
 /// Note: Does NOT use `absolute_xy`. This function is independent of `compute_absolute_positions`.
 pub fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId, parent_abs: Point) {
-    // Get this node's rect and children in a single immutable borrow.
-    let (rect, children) = {
+    // Get this node's rect, widget_id, and children in a single immutable borrow.
+    let (rect, widget_id, children) = {
         let node = match tree.node(node_id) {
             Some(n) => n,
             None => return,
         };
 
         let rect = node.rect;
+        let widget_id = node.id;
         let children = tree.children(node_id);
 
-        (rect, children)
+        (rect, widget_id, children)
     };
 
     // Compute this node's absolute paint rect from parent_abs + relative rect.
@@ -1211,6 +1212,10 @@ pub fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId, pare
     if let Some(node) = tree.node_mut(node_id) {
         node.absolute_paint_rect = abs_rect;
     }
+
+    // RFC-HAL-078 Stage 0: Record authoritative geometry for transition tracking.
+    // LT-INV-5: Keyed strictly by TreeWidgetId.
+    tree.record_layout_transition(widget_id, abs_rect);
 
     // RFC-HAL-086 Stage 7: Children use parent's absolute position directly.
     // Scroll offset is NOT applied here - it's applied during scene building/batching.
@@ -1559,6 +1564,10 @@ pub fn run_ui_loop<F>(
 
         // RFC-HAL-133: Begin linked scroll frame (clears seen tokens)
         scroll_link.begin_frame();
+
+        // RFC-HAL-078 Stage 0: Begin layout transition frame (swap geometry buffers)
+        // Must occur before any compute_absolute_paint_rects calls.
+        widget_tree.begin_layout_transition_frame();
 
         // 4. RFC-HAL-046: Run high-frequency scheduler (animations, charts)
         scheduler.run(&frame_time);
