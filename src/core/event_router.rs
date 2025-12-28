@@ -49,10 +49,10 @@ pub struct EventRouter {
     /// Focus reveal: Widget that gained focus this frame, needs scroll reveal post-layout.
     /// Set by request_focus_for_widget(), consumed by post_layout_reveal_focused_widget().
     pending_focus_reveal: Option<TreeWidgetId>,
-    /// RFC-HAL-038: Track if capture was established by wheel scroll gesture.
-    /// When true, capture is released on the next non-scroll pointer event.
-    /// This distinguishes wheel-gesture capture from pointer-down capture.
-    scroll_gesture_capture_active: bool,
+    /// RFC-HAL-038: Scroll capture owner (NOT pointer capture).
+    /// When Some(widget_id), that widget has exclusive scroll authority.
+    /// Released only on PointerDown/PointerUp, NOT on PointerMove.
+    scroll_capture_owner: Option<TreeWidgetId>,
 }
 
 impl EventRouter {
@@ -69,7 +69,7 @@ impl EventRouter {
             last_projected_hit: None,
             current_modifiers: Modifiers::default(),
             pending_focus_reveal: None,
-            scroll_gesture_capture_active: false,
+            scroll_capture_owner: None,
         }
     }
 
@@ -518,12 +518,16 @@ impl EventRouter {
         // RFC-HAL-056: Get clipboard pointer
         let clipboard_ptr = self.clipboard_ptr();
 
-        // RFC-HAL-038 / INV-INTERACTION-STATE-5: Check if widget has pointer capture
-        // This is used by widgets to determine scroll consumption authority.
+        // RFC-HAL-038 / INV-INTERACTION-STATE-5: Check if widget has scroll authority.
+        // has_capture is true if:
+        // 1. Widget has pointer capture, OR
+        // 2. Widget is scroll_capture_owner AND this is a scroll event
+        let is_scroll_event = matches!(event, Event::Pointer(pe) if matches!(pe.kind, PointerEventKind::Scroll { .. }));
         let has_capture = self
             .pointer_capture_manager
             .current_capture(PointerId::MOUSE)
-            == Some(widget_id);
+            == Some(widget_id)
+            || (is_scroll_event && self.scroll_capture_owner == Some(widget_id));
 
         if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
             if let Some(node) = tree.node_mut(node_id) {
@@ -2025,15 +2029,9 @@ impl EventRouter {
         match event {
             // RFC-HAL-021 Stage 4: PointerMove with animation injection for hover
             FusedInputEvent::PointerMove { pos, .. } => {
-                // RFC-HAL-038: Release scroll gesture capture on non-scroll pointer event.
-                // This ends the wheel scroll gesture, allowing hover to work again.
-                if self.scroll_gesture_capture_active {
-                    self.pointer_capture_manager
-                        .cancel_capture(PointerId::MOUSE);
-                    self.pointer_capture.release();
-                    self.scroll_gesture_capture_active = false;
-                    tracing::debug!("RFC-HAL-038: Scroll gesture capture released on PointerMove");
-                }
+                // RFC-HAL-038: Do NOT release scroll_capture_owner on PointerMove.
+                // Wheel scrolling happens while pointer moves (trackpad especially).
+                // Only PointerDown/PointerUp release scroll capture.
 
                 // RFC-HAL-128: Check if pointer is captured
                 if let Some(captured_id) = self
@@ -2087,13 +2085,11 @@ impl EventRouter {
                 click_count,
                 ..
             } => {
-                // RFC-HAL-038: Release scroll gesture capture on non-scroll pointer event.
-                if self.scroll_gesture_capture_active {
-                    self.pointer_capture_manager
-                        .cancel_capture(PointerId::MOUSE);
-                    self.pointer_capture.release();
-                    self.scroll_gesture_capture_active = false;
-                    tracing::debug!("RFC-HAL-038: Scroll gesture capture released on PointerDown");
+                // RFC-HAL-038: Release scroll_capture_owner on PointerDown.
+                // Click ends wheel scroll authority.
+                if self.scroll_capture_owner.is_some() {
+                    tracing::debug!("RFC-HAL-038: Scroll capture released on PointerDown");
+                    self.scroll_capture_owner = None;
                 }
 
                 // RFC-HAL-038 Stage 7: Only assign focus on Primary (left) button
@@ -2163,13 +2159,11 @@ impl EventRouter {
             }
 
             FusedInputEvent::PointerUp { pos, button, .. } => {
-                // RFC-HAL-038: Release scroll gesture capture on non-scroll pointer event.
-                if self.scroll_gesture_capture_active {
-                    self.pointer_capture_manager
-                        .cancel_capture(PointerId::MOUSE);
-                    self.pointer_capture.release();
-                    self.scroll_gesture_capture_active = false;
-                    tracing::debug!("RFC-HAL-038: Scroll gesture capture released on PointerUp");
+                // RFC-HAL-038: Release scroll_capture_owner on PointerUp.
+                // Button release ends wheel scroll authority.
+                if self.scroll_capture_owner.is_some() {
+                    tracing::debug!("RFC-HAL-038: Scroll capture released on PointerUp");
+                    self.scroll_capture_owner = None;
                 }
 
                 let pointer_event = PointerEvent {
@@ -2189,13 +2183,8 @@ impl EventRouter {
             }
 
             FusedInputEvent::DragUpdate { current, .. } => {
-                // RFC-HAL-038: Release scroll gesture capture on non-scroll pointer event.
-                if self.scroll_gesture_capture_active {
-                    self.pointer_capture_manager
-                        .cancel_capture(PointerId::MOUSE);
-                    self.pointer_capture.release();
-                    self.scroll_gesture_capture_active = false;
-                }
+                // RFC-HAL-038: Do NOT release scroll_capture_owner on DragUpdate.
+                // DragUpdate is a move during pointer capture; scroll capture is separate.
 
                 // Route as a move event - widget with capture will receive it
                 let pointer_event = PointerEvent {
@@ -2215,13 +2204,8 @@ impl EventRouter {
                 cancelled,
                 ..
             } => {
-                // RFC-HAL-038: Release scroll gesture capture on non-scroll pointer event.
-                if self.scroll_gesture_capture_active {
-                    self.pointer_capture_manager
-                        .cancel_capture(PointerId::MOUSE);
-                    self.pointer_capture.release();
-                    self.scroll_gesture_capture_active = false;
-                }
+                // RFC-HAL-038: Do NOT release scroll_capture_owner on DragEnd.
+                // DragEnd relates to pointer capture, not scroll capture.
 
                 // If cancelled, we may want to notify the captured widget
                 // For now, just route as pointer up
@@ -2249,25 +2233,25 @@ impl EventRouter {
             FusedInputEvent::Scroll { pos, delta, .. } => {
                 // RFC-HAL-038 / INV-INTERACTION-STATE-5: Wheel scroll gesture capture.
                 //
-                // Phase 1 - Gesture Start (no capture held):
+                // This uses scroll_capture_owner, NOT pointer capture.
+                // Scroll authority is a separate mechanism from pointer capture.
+                //
+                // Phase 1 - Gesture Start (no scroll_capture_owner):
                 //   - Hit-test to find scroll target
                 //   - Find first scrollable widget in path (wants_scroll())
-                //   - Request capture for that widget
+                //   - Set scroll_capture_owner = Some(widget_id)
                 //   - DO NOT scroll on this event (capture establishment only)
                 //
-                // Phase 2 - Gesture Continuation (capture held):
-                //   - Route scroll to captured widget normally
+                // Phase 2 - Gesture Continuation (scroll_capture_owner is Some):
+                //   - Route scroll directly to scroll_capture_owner
+                //   - has_pointer_capture() returns true for this widget during scroll dispatch
                 //
-                // Capture release: handled by non-scroll pointer events (Move/Down/Up)
-                // when scroll_gesture_capture_active is true.
+                // Capture release: handled ONLY by PointerDown/PointerUp (NOT PointerMove).
 
-                if let Some(captured_id) = self
-                    .pointer_capture_manager
-                    .current_capture(PointerId::MOUSE)
-                {
-                    // Phase 2: Capture held - route scroll to captured widget.
-                    // The captured widget will now accept the scroll (has_pointer_capture() == true).
-                    if tree.find_node_by_widget_id(captured_id).is_some() {
+                if let Some(owner_id) = self.scroll_capture_owner {
+                    // Phase 2: Scroll capture held - route scroll directly to owner.
+                    // dispatch_to_widget will set has_capture=true for this scroll event.
+                    if tree.find_node_by_widget_id(owner_id).is_some() {
                         let pointer_event = PointerEvent {
                             global_pos: (pos.x, pos.y),
                             local_pos: (pos.x, pos.y),
@@ -2279,10 +2263,12 @@ impl EventRouter {
                             modifiers: Modifiers::default(),
                             pointer_type: PointerType::Mouse,
                         };
-                        self.route_pointer_event(tree, pointer_event);
+                        // Build event path from owner and dispatch
+                        let event_path = self.build_event_path(tree, owner_id);
+                        self.dispatch_pointer_event(tree, &event_path, pointer_event);
                     }
                 } else {
-                    // Phase 1: No capture - establish scroll gesture capture.
+                    // Phase 1: No scroll capture - establish scroll_capture_owner.
                     // Hit-test and find first scrollable widget.
                     if let Some(hit_result) = tree.hit_test(pos.x, pos.y) {
                         let target_id = hit_result.widget_id;
@@ -2298,27 +2284,12 @@ impl EventRouter {
                                     .unwrap_or(false);
 
                                 if wants_scroll {
-                                    // Request capture for this scrollable widget.
-                                    // INV-PC1: Explicit capture request.
-                                    if let Err(e) = self
-                                        .pointer_capture_manager
-                                        .request_capture(PointerId::MOUSE, widget_id)
-                                    {
-                                        tracing::warn!(
-                                            "RFC-HAL-038: Scroll gesture capture denied for {:?}: {:?}",
-                                            widget_id.0,
-                                            e
-                                        );
-                                    } else {
-                                        // Keep legacy pointer_capture in sync.
-                                        self.pointer_capture
-                                            .capture(widget_id, PointerButton::Primary);
-                                        self.scroll_gesture_capture_active = true;
-                                        tracing::debug!(
-                                            "RFC-HAL-038: Scroll gesture capture established for {:?}",
-                                            widget_id.0
-                                        );
-                                    }
+                                    // Set scroll_capture_owner (NOT pointer capture).
+                                    self.scroll_capture_owner = Some(widget_id);
+                                    tracing::debug!(
+                                        "RFC-HAL-038: Scroll capture established for {:?}",
+                                        widget_id.0
+                                    );
                                     // DO NOT scroll on this event - capture establishment only.
                                     return;
                                 }
