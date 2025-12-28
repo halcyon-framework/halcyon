@@ -418,20 +418,24 @@ fn test_immediate_mode_click_still_selects() {
     assert_eq!(state.selected_ids.len(), 1);
 }
 
-/// Verify arrow keys in Immediate mode still update selection.
+/// RFC-HAL-135B K.1: Verify arrow keys in Immediate mode move focus only (no selection change).
 #[test]
-fn test_immediate_mode_arrows_update_selection() {
+fn test_immediate_mode_arrows_focus_only() {
     let mut state = make_list_state(SelectionMode::Multi, SelectionInteractionModel::Immediate);
     let item_count = 5;
 
     // Click to start
     reduce_list(&mut state, ListAction::Click { index: 2 }, item_count);
     assert!(state.is_selected(2));
+    assert_eq!(state.focused_index(), Some(2));
 
-    // FocusDown (not MoveFocusDown) should change selection
+    // RFC-HAL-135B K.1: FocusDown moves focus but does NOT change selection
     reduce_list(&mut state, ListAction::FocusDown, item_count);
-    assert!(!state.is_selected(2));
-    assert!(state.is_selected(3));
+    assert!(
+        state.is_selected(2),
+        "RFC-HAL-135B K.1: Selection should NOT change on arrow"
+    );
+    assert_eq!(state.focused_index(), Some(3), "Focus should move down");
 }
 
 /// Verify Immediate mode doesn't use transactions.
@@ -740,4 +744,373 @@ fn test_performance_guard_data_only_operations() {
 
     // Selection should be restored
     assert_eq!(state.selected_ids.len(), 50);
+}
+
+// ============================================================================
+// INV-TRX-ADD-1: Transactional Additivity Tests
+// ============================================================================
+
+/// INV-TRX-ADD-1: Shift+Drag ADDS to existing selection in transactional mode.
+#[test]
+fn test_inv_trx_add_1_shift_drag_adds_to_selection() {
+    let mut state = make_list_state(
+        SelectionMode::Multi,
+        SelectionInteractionModel::Transactional,
+    );
+    let item_count = 20;
+
+    // Begin transaction
+    assert!(state.begin_transaction());
+
+    // Setup: select items 0, 1 via toggle
+    reduce_list(&mut state, ListAction::FocusTo { index: 0 }, item_count);
+    reduce_list(&mut state, ListAction::ToggleFocused, item_count);
+    reduce_list(&mut state, ListAction::MoveFocusDown, item_count);
+    reduce_list(&mut state, ListAction::ToggleFocused, item_count);
+    assert!(state.is_selected(0), "Item 0 should be selected");
+    assert!(state.is_selected(1), "Item 1 should be selected");
+
+    // Shift+Drag from 5 to 7 (simulated via DragSelect)
+    reduce_list(
+        &mut state,
+        ListAction::DragSelect {
+            anchor: 5,
+            index: 7,
+        },
+        item_count,
+    );
+
+    // INV-TRX-ADD-1: Existing selection (0, 1) MUST persist
+    assert!(
+        state.is_selected(0),
+        "INV-TRX-ADD-1 VIOLATION: Item 0 was cleared by drag"
+    );
+    assert!(
+        state.is_selected(1),
+        "INV-TRX-ADD-1 VIOLATION: Item 1 was cleared by drag"
+    );
+    // New range (5, 6, 7) MUST be added
+    assert!(state.is_selected(5), "Item 5 should be added by drag");
+    assert!(state.is_selected(6), "Item 6 should be added by drag");
+    assert!(state.is_selected(7), "Item 7 should be added by drag");
+
+    let selection = set_to_vec(&state.selected_indices());
+    assert_eq!(
+        selection,
+        vec![0, 1, 5, 6, 7],
+        "Selection should be union of {{0,1}} and {{5,6,7}}"
+    );
+}
+
+/// INV-TRX-ADD-1: ShiftClick ADDS to existing selection in transactional mode.
+#[test]
+fn test_inv_trx_add_1_shift_click_adds_to_selection() {
+    let mut state = make_list_state(
+        SelectionMode::Multi,
+        SelectionInteractionModel::Transactional,
+    );
+    let item_count = 20;
+
+    // Begin transaction
+    assert!(state.begin_transaction());
+
+    // Setup: select items 0, 1 via toggle
+    reduce_list(&mut state, ListAction::FocusTo { index: 0 }, item_count);
+    reduce_list(&mut state, ListAction::ToggleFocused, item_count);
+    reduce_list(&mut state, ListAction::MoveFocusDown, item_count);
+    reduce_list(&mut state, ListAction::ToggleFocused, item_count);
+
+    // Set anchor at 5 (via explicit focus + manual anchor set)
+    reduce_list(&mut state, ListAction::FocusTo { index: 5 }, item_count);
+    state.anchor_id = Some(ListState::index_to_id(5));
+
+    // ShiftClick on 7 to select range 5..7
+    reduce_list(&mut state, ListAction::ShiftClick { index: 7 }, item_count);
+
+    // INV-TRX-ADD-1: Existing selection (0, 1) MUST persist
+    assert!(
+        state.is_selected(0),
+        "INV-TRX-ADD-1 VIOLATION: Item 0 was cleared by ShiftClick"
+    );
+    assert!(
+        state.is_selected(1),
+        "INV-TRX-ADD-1 VIOLATION: Item 1 was cleared by ShiftClick"
+    );
+    // New range (5, 6, 7) MUST be added
+    assert!(state.is_selected(5));
+    assert!(state.is_selected(6));
+    assert!(state.is_selected(7));
+}
+
+// ============================================================================
+// INV-TRX-ANCHOR-1: Range Anchor Isolation Tests
+// ============================================================================
+
+/// INV-TRX-ANCHOR-1: DragEnd clears anchor in transactional mode.
+#[test]
+fn test_inv_trx_anchor_1_drag_end_clears_anchor() {
+    let mut state = make_list_state(
+        SelectionMode::Multi,
+        SelectionInteractionModel::Transactional,
+    );
+    let item_count = 20;
+
+    // Begin transaction
+    assert!(state.begin_transaction());
+
+    // Shift+Drag from 5 to 7
+    reduce_list(
+        &mut state,
+        ListAction::DragSelect {
+            anchor: 5,
+            index: 7,
+        },
+        item_count,
+    );
+
+    // Anchor should be set during drag
+    // (Note: range_anchor_id is set, and anchor_id may be set via begin_range_session)
+
+    // Dispatch DragEnd to finalize the drag
+    reduce_list(&mut state, ListAction::DragEnd, item_count);
+
+    // INV-TRX-ANCHOR-1: Anchor MUST be cleared after drag
+    assert!(
+        state.anchor_index().is_none(),
+        "INV-TRX-ANCHOR-1 VIOLATION: anchor_id not cleared after DragEnd"
+    );
+    assert!(
+        state.range_anchor_index().is_none(),
+        "INV-TRX-ANCHOR-1 VIOLATION: range_anchor_id not cleared after DragEnd"
+    );
+}
+
+/// INV-TRX-ANCHOR-1: Subsequent Shift+Click does NOT extend from previous drag.
+#[test]
+fn test_inv_trx_anchor_1_shift_click_no_implicit_extension() {
+    let mut state = make_list_state(
+        SelectionMode::Multi,
+        SelectionInteractionModel::Transactional,
+    );
+    let item_count = 20;
+
+    // Begin transaction
+    assert!(state.begin_transaction());
+
+    // Step 1: Shift+Drag from 5 to 7
+    reduce_list(
+        &mut state,
+        ListAction::DragSelect {
+            anchor: 5,
+            index: 7,
+        },
+        item_count,
+    );
+    let selection_after_drag = set_to_vec(&state.selected_indices());
+    assert_eq!(
+        selection_after_drag,
+        vec![5, 6, 7],
+        "Drag should select 5-7"
+    );
+
+    // Step 2: DragEnd to finalize (clears anchor)
+    reduce_list(&mut state, ListAction::DragEnd, item_count);
+
+    // Step 3: ShiftClick on 12 WITHOUT setting a new anchor
+    // Focus is at 7 (from drag), but anchor should be cleared
+    reduce_list(&mut state, ListAction::ShiftClick { index: 12 }, item_count);
+
+    // INV-TRX-ANCHOR-1: ShiftClick should NOT extend from the old drag position (7)
+    // Without an explicit anchor, ShiftClick should use index as anchor, selecting only index 12
+    // Plus the existing selection from drag (5-7) should persist (INV-TRX-ADD-1)
+
+    // Check that we don't have items 8-11 selected (would indicate extension from 7)
+    assert!(
+        !state.is_selected(8)
+            && !state.is_selected(9)
+            && !state.is_selected(10)
+            && !state.is_selected(11),
+        "INV-TRX-ANCHOR-1 VIOLATION: ShiftClick extended from previous drag focus"
+    );
+
+    // Item 12 should be selected (the click target)
+    assert!(state.is_selected(12), "Clicked item 12 should be selected");
+
+    // Previous drag selection should persist (INV-TRX-ADD-1)
+    assert!(
+        state.is_selected(5) && state.is_selected(6) && state.is_selected(7),
+        "Drag selection should persist"
+    );
+}
+
+// ============================================================================
+// INV-TRX-ANCHOR-2: Explicit Anchor Only Tests
+// ============================================================================
+
+/// INV-TRX-ANCHOR-2: After DragEnd, new anchor only via explicit click.
+#[test]
+fn test_inv_trx_anchor_2_explicit_anchor_after_drag() {
+    let mut state = make_list_state(
+        SelectionMode::Multi,
+        SelectionInteractionModel::Transactional,
+    );
+    let item_count = 20;
+
+    // Begin transaction
+    assert!(state.begin_transaction());
+
+    // Shift+Drag then DragEnd
+    reduce_list(
+        &mut state,
+        ListAction::DragSelect {
+            anchor: 5,
+            index: 7,
+        },
+        item_count,
+    );
+    reduce_list(&mut state, ListAction::DragEnd, item_count);
+
+    // Anchor should be cleared
+    assert!(state.anchor_index().is_none());
+
+    // Set new anchor via explicit focus + manual anchor set (simulating click)
+    reduce_list(&mut state, ListAction::FocusTo { index: 10 }, item_count);
+    state.anchor_id = Some(ListState::index_to_id(10));
+
+    // Now ShiftClick should extend from the new explicit anchor (10)
+    reduce_list(&mut state, ListAction::ShiftClick { index: 14 }, item_count);
+
+    // Should have 10-14 selected (new range) plus 5-7 (persisted from drag)
+    let selection = set_to_vec(&state.selected_indices());
+    assert_eq!(
+        selection,
+        vec![5, 6, 7, 10, 11, 12, 13, 14],
+        "Should have drag range + new explicit range"
+    );
+}
+
+// ============================================================================
+// INV-TRX-FOCUS-1: Focus vs Selection Separation Tests
+// ============================================================================
+
+/// INV-TRX-FOCUS-1: Clearing anchor does not affect focus or selection.
+#[test]
+fn test_inv_trx_focus_1_drag_end_preserves_focus_and_selection() {
+    let mut state = make_list_state(
+        SelectionMode::Multi,
+        SelectionInteractionModel::Transactional,
+    );
+    let item_count = 20;
+
+    // Begin transaction
+    assert!(state.begin_transaction());
+
+    // Shift+Drag from 5 to 7
+    reduce_list(
+        &mut state,
+        ListAction::DragSelect {
+            anchor: 5,
+            index: 7,
+        },
+        item_count,
+    );
+
+    // Focus should be at drag end (7)
+    assert_eq!(
+        state.focused_index(),
+        Some(7),
+        "Focus should be at drag end"
+    );
+
+    // Selection should be 5-7
+    let selection_before = set_to_vec(&state.selected_indices());
+
+    // DragEnd clears anchor but...
+    reduce_list(&mut state, ListAction::DragEnd, item_count);
+
+    // INV-TRX-FOCUS-1: Focus must NOT change
+    assert_eq!(
+        state.focused_index(),
+        Some(7),
+        "INV-TRX-FOCUS-1 VIOLATION: Focus changed after DragEnd"
+    );
+
+    // INV-TRX-FOCUS-1: Selection must NOT change
+    let selection_after = set_to_vec(&state.selected_indices());
+    assert_eq!(
+        selection_before, selection_after,
+        "INV-TRX-FOCUS-1 VIOLATION: Selection changed after DragEnd"
+    );
+}
+
+// ============================================================================
+// Immediate Mode Unchanged Tests (Regression Guard)
+// ============================================================================
+
+/// Verify immediate mode DragSelect still REPLACES selection (not ADD).
+#[test]
+fn test_immediate_mode_drag_select_replaces_selection() {
+    let mut state = make_list_state(SelectionMode::Multi, SelectionInteractionModel::Immediate);
+    let item_count = 20;
+
+    // Setup: select items 0, 1
+    reduce_list(&mut state, ListAction::Click { index: 0 }, item_count);
+    reduce_list(&mut state, ListAction::CtrlClick { index: 1 }, item_count);
+    assert!(state.is_selected(0));
+    assert!(state.is_selected(1));
+
+    // Shift+Drag from 5 to 7
+    reduce_list(
+        &mut state,
+        ListAction::DragSelect {
+            anchor: 5,
+            index: 7,
+        },
+        item_count,
+    );
+
+    // Immediate mode: selection should be REPLACED (only 5-7)
+    assert!(
+        !state.is_selected(0),
+        "Immediate mode: item 0 should be cleared by drag"
+    );
+    assert!(
+        !state.is_selected(1),
+        "Immediate mode: item 1 should be cleared by drag"
+    );
+    assert!(state.is_selected(5));
+    assert!(state.is_selected(6));
+    assert!(state.is_selected(7));
+
+    let selection = set_to_vec(&state.selected_indices());
+    assert_eq!(
+        selection,
+        vec![5, 6, 7],
+        "Immediate mode: selection should be replaced"
+    );
+}
+
+/// Verify immediate mode ShiftClick still REPLACES selection (not ADD).
+#[test]
+fn test_immediate_mode_shift_click_replaces_selection() {
+    let mut state = make_list_state(SelectionMode::Multi, SelectionInteractionModel::Immediate);
+    let item_count = 20;
+
+    // Setup: select items 0, 1
+    reduce_list(&mut state, ListAction::Click { index: 0 }, item_count);
+    reduce_list(&mut state, ListAction::CtrlClick { index: 1 }, item_count);
+
+    // Set anchor at 5
+    reduce_list(&mut state, ListAction::Click { index: 5 }, item_count);
+
+    // ShiftClick on 7
+    reduce_list(&mut state, ListAction::ShiftClick { index: 7 }, item_count);
+
+    // Immediate mode: selection should be REPLACED (only 5-7)
+    let selection = set_to_vec(&state.selected_indices());
+    assert_eq!(
+        selection,
+        vec![5, 6, 7],
+        "Immediate mode: selection should be replaced"
+    );
 }

@@ -718,6 +718,10 @@ pub enum ListAction {
     /// INV-LIST-SEL-DRAG-MOVE-1: uses drag_anchor, not persistent anchor.
     DragSelect { anchor: usize, index: usize },
 
+    /// RFC-HAL-136: End a Shift+Drag gesture.
+    /// INV-TRX-ANCHOR-1: In transactional mode, clears range anchor to prevent implicit extension.
+    DragEnd,
+
     /// Toggle selection of focused item (Space key in Multi mode).
     ToggleFocused,
 
@@ -1048,23 +1052,33 @@ pub fn reduce_list(
         // Shift+Click — INV-P2
         // R3: Uses persistent anchor (anchor_id), not drag anchor.
         // RFC-HAL-135 T15: After drag, Shift+Click extends from PERSISTENT anchor.
-        // Shift+Click REPLACES selection with range(anchor..target).
+        // RFC-HAL-135: Shift+Click REPLACES selection with range(anchor..target).
+        // RFC-HAL-136 INV-TRX-ADD-1: In transactional mode, ADD to selection instead.
+        // RFC-HAL-136 INV-TRX-ANCHOR-2: In transactional mode, don't use focus as fallback.
         // ====================================================================
         ListAction::ShiftClick { index } => {
             if index < item_count {
                 // Always end existing session and start fresh with persistent anchor
                 // RFC-HAL-135 T15: Shift+Click after drag uses persistent anchor, not drag anchor
                 state.end_range_session();
-                let anchor = state
-                    .anchor_index()
-                    .or(state.focused_index())
-                    .unwrap_or(index);
-                // Shift+Click REPLACES selection with range, not union
-                // (Same semantics as DragSelect per RFC-HAL-135)
-                state.selected_ids.clear();
+                // INV-TRX-ANCHOR-2: In transactional mode, don't use focus as anchor fallback.
+                // This prevents implicit extension from a previous drag's focus position.
+                let anchor = if state.is_transactional() && state.is_transaction_active() {
+                    state.anchor_index().unwrap_or(index)
+                } else {
+                    state
+                        .anchor_index()
+                        .or(state.focused_index())
+                        .unwrap_or(index)
+                };
+                // RFC-HAL-135: In immediate mode, REPLACE selection with range.
+                // RFC-HAL-136 INV-TRX-ADD-1: In transactional mode, ADD to selection.
+                if !state.is_transactional() || !state.is_transaction_active() {
+                    state.selected_ids.clear();
+                }
                 state.begin_range_session(anchor);
                 state.focused_id = Some(ListState::index_to_id(index));
-                // Apply range session (with empty base = just range)
+                // Apply range session (base ∪ range in transactional, range only in immediate)
                 result.selection_changed = state.apply_range_session(index, item_count);
             }
         }
@@ -1087,6 +1101,7 @@ pub fn reduce_list(
         // Each NEW drag (different anchor) starts a fresh session.
         // Moves within the same drag continue the session.
         // RFC-HAL-135 D.5: Selection = range(drag_anchor...hovered), NOT base ∪ range.
+        // RFC-HAL-136 INV-TRX-ADD-1: In transactional mode, ADD to selection instead.
         // ====================================================================
         ListAction::DragSelect { anchor, index } => {
             if anchor < item_count && index < item_count {
@@ -1097,15 +1112,32 @@ pub fn reduce_list(
                 if is_new_drag {
                     // End previous session (if any) and start fresh
                     state.end_range_session();
-                    // RFC-HAL-135 D.5: Shift+Drag REPLACES selection with range only.
-                    // Clear selection so base is empty, resulting in selection = range.
-                    state.selected_ids.clear();
+                    // RFC-HAL-135 D.5: In immediate mode, REPLACE selection with range only.
+                    // RFC-HAL-136 INV-TRX-ADD-1: In transactional mode, ADD to selection.
+                    if !state.is_transactional() || !state.is_transaction_active() {
+                        state.selected_ids.clear();
+                    }
                     state.begin_range_session(anchor);
                 }
                 // Focus follows drag end
                 state.focused_id = Some(ListState::index_to_id(index));
-                // Apply range session (with empty base = just range)
+                // Apply range session (base ∪ range in transactional, range only in immediate)
                 result.selection_changed = state.apply_range_session(index, item_count);
+            }
+        }
+
+        // ====================================================================
+        // RFC-HAL-136: Drag End — INV-TRX-ANCHOR-1
+        // Called when a Shift+Drag gesture completes (pointer up after drag).
+        // In transactional mode, clears the anchor to prevent subsequent
+        // Shift+Click from implicitly extending from the drag position.
+        // ====================================================================
+        ListAction::DragEnd => {
+            state.end_range_session();
+            // INV-TRX-ANCHOR-1: In transactional mode, clear anchor after drag.
+            // This prevents subsequent Shift+Click from extending from the drag anchor.
+            if state.is_transactional() && state.is_transaction_active() {
+                state.anchor_id = None;
             }
         }
 

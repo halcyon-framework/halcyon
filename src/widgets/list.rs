@@ -1525,10 +1525,12 @@ impl List {
             // so no scroll is needed. This prevents the "jump on click" bug.
             let should_scroll = match action {
                 // Pointer-click actions: item is already visible, no scroll
+                // DragEnd: just clears anchor, no focus change, no scroll needed
                 ListAction::Click { .. }
                 | ListAction::ShiftClick { .. }
                 | ListAction::CtrlClick { .. }
                 | ListAction::DragSelect { .. }
+                | ListAction::DragEnd
                 | ListAction::FocusTo { .. } => false,
                 // Keyboard navigation: item might be off-screen, scroll if needed
                 ListAction::FocusUp
@@ -1785,6 +1787,10 @@ impl List {
                 self.dispatch(ListAction::ShiftClick { index: idx });
             }
             return true; // Was a Shift+Click
+        } else if was_drag && did_extend {
+            // INV-TRX-ANCHOR-1: Dispatch DragEnd after actual drag.
+            // In transactional mode, this clears the anchor.
+            self.dispatch(ListAction::DragEnd);
         }
         false // Was a drag
     }
@@ -2543,6 +2549,11 @@ impl Widget for List {
                                         // ShiftClick uses persistent anchor from ListState
                                         self.dispatch(ListAction::ShiftClick { index: idx });
                                     }
+                                } else {
+                                    // INV-TRX-ANCHOR-1: Dispatch DragEnd after actual drag.
+                                    // In transactional mode, this clears the anchor to prevent
+                                    // subsequent Shift+Click from extending from the drag.
+                                    self.dispatch(ListAction::DragEnd);
                                 }
 
                                 // INV-LIST-ACTIVATE-2: Shift gestures never activate
