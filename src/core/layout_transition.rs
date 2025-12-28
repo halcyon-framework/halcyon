@@ -1,22 +1,42 @@
 // ============================================================================
-// RFC-HAL-078 Stage 0: Layout Transition Geometry Snapshot
+// RFC-HAL-078 Stage 0+1: Layout Transition Geometry Snapshot + Eligibility
 // ============================================================================
 //
-// Provides persistent storage for last-frame authoritative geometry and
-// a frame-local context for accessing it. Stage 0 is structural only:
-// no interpolation, no detection, no behavior change.
+// Stage 0: Persistent storage for last-frame authoritative geometry and
+// a frame-local context for accessing it.
+//
+// Stage 1: Eligibility detection - identifies widgets whose rect changed
+// between frames, producing transition candidates (no interpolation yet).
 //
 // INVARIANTS (from RFC-HAL-078):
 // - LT-INV-5: Identity matching is strict (TreeWidgetId only, no heuristics)
 // - LT-INV-6: Transition state is non-authoritative (does not own widget state)
 // - LT-INV-12: Zero cost when idle (buffer reuse, no per-frame allocation)
 //
+// Stage 1 additions:
+// - Duplicate IDs within a frame are excluded (deterministic drop)
+// - Candidates require: present in both frames, rect changed, not duplicate
+//
 // ============================================================================
 
 use crate::core::math::RectF;
 use crate::utils::id::TreeWidgetId;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+/// RFC-HAL-078 Stage 1: A candidate for layout transition animation.
+///
+/// Represents a widget whose rect changed between frames. Engine-internal only.
+/// Does not imply animation will occur - just that eligibility criteria are met.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LayoutTransitionCandidate {
+    /// Widget identity (strict, no heuristics per LT-INV-5)
+    pub id: TreeWidgetId,
+    /// Previous frame's authoritative rect
+    pub from: RectF,
+    /// Current frame's authoritative rect
+    pub to: RectF,
+}
 
 /// RFC-HAL-078: Engine-owned persistent storage for last-frame geometry.
 ///
@@ -25,11 +45,15 @@ use std::collections::HashMap;
 ///
 /// LT-INV-5: Identity matching is strict (TreeWidgetId only, no heuristics).
 /// LT-INV-12: Zero cost when idle (buffer reuse, no per-frame allocation).
+///
+/// Stage 1: Also tracks duplicate IDs within a frame for deterministic exclusion.
 pub struct LayoutTransitionStore {
     /// Current frame's geometry (being captured)
     current: HashMap<TreeWidgetId, RectF>,
     /// Previous frame's geometry (for comparison in Stage 1+)
     previous: HashMap<TreeWidgetId, RectF>,
+    /// Stage 1: IDs recorded more than once this frame (excluded from eligibility)
+    duplicate_current: HashSet<TreeWidgetId>,
 }
 
 impl Default for LayoutTransitionStore {
@@ -43,6 +67,7 @@ impl LayoutTransitionStore {
         Self {
             current: HashMap::new(),
             previous: HashMap::new(),
+            duplicate_current: HashSet::new(),
         }
     }
 
@@ -53,15 +78,21 @@ impl LayoutTransitionStore {
     pub fn begin_frame(&mut self) {
         std::mem::swap(&mut self.previous, &mut self.current);
         self.current.clear();
+        self.duplicate_current.clear();
     }
 
     /// Record a widget's authoritative geometry.
     ///
     /// Called during `compute_absolute_paint_rects` for each node.
-    /// Stage 0: Just records, does not compare or detect transitions.
+    ///
+    /// Stage 1: If the same ID is recorded twice in one frame, it is marked as
+    /// duplicate and excluded from eligibility. No panic, no log - deterministic drop.
     #[inline]
     pub fn record(&mut self, id: TreeWidgetId, rect: RectF) {
-        self.current.insert(id, rect);
+        if self.current.insert(id, rect).is_some() {
+            // Duplicate ID this frame - mark for exclusion from eligibility
+            self.duplicate_current.insert(id);
+        }
     }
 
     /// Check if we have previous geometry for any widget.
@@ -83,6 +114,35 @@ impl LayoutTransitionStore {
     /// Returns None if the widget hasn't been recorded yet this frame.
     pub fn get_current(&self, id: TreeWidgetId) -> Option<RectF> {
         self.current.get(&id).copied()
+    }
+
+    /// RFC-HAL-078 Stage 1: Collect widgets eligible for layout transition.
+    ///
+    /// A candidate is produced when:
+    /// - Widget existed in previous frame (has previous rect)
+    /// - Widget exists in current frame (has current rect)
+    /// - Rects differ (exact float comparison, no epsilon)
+    /// - ID was not recorded more than once this frame (not a duplicate)
+    ///
+    /// Caller provides and reuses the output buffer to avoid per-frame allocation.
+    /// This iterates the current map (O(n) over recorded widgets), not a tree walk.
+    pub fn collect_rect_change_candidates(&self, out: &mut Vec<LayoutTransitionCandidate>) {
+        out.clear();
+        for (&id, &to) in &self.current {
+            // Skip duplicates (deterministic drop)
+            if self.duplicate_current.contains(&id) {
+                continue;
+            }
+            // Must exist in previous frame
+            let Some(from) = self.previous.get(&id).copied() else {
+                continue;
+            };
+            // Must have changed (exact comparison)
+            if from == to {
+                continue;
+            }
+            out.push(LayoutTransitionCandidate { id, from, to });
+        }
     }
 }
 
@@ -178,23 +238,59 @@ mod tests {
     }
 
     #[test]
-    fn test_buffer_reuse() {
+    fn duplicate_ids_are_excluded() {
         let mut store = LayoutTransitionStore::new();
 
-        // Record many widgets
-        for i in 0..100 {
-            store.record(TreeWidgetId(i), RectF::new(i as f32, 0.0, 10.0, 10.0));
-        }
+        // Frame 1: Record widget normally
+        let id = TreeWidgetId(42);
+        let rect1 = RectF::new(0.0, 0.0, 100.0, 50.0);
+        store.record(id, rect1);
 
-        // Note capacity before begin_frame
-        let capacity_before = store.current.capacity();
-
-        // Begin new frame (clear doesn't deallocate)
+        // Frame 2: Record same ID twice (duplicate)
         store.begin_frame();
+        let rect2 = RectF::new(10.0, 20.0, 100.0, 50.0);
+        let rect3 = RectF::new(20.0, 30.0, 100.0, 50.0);
+        store.record(id, rect2);
+        store.record(id, rect3); // Duplicate!
 
-        // Current should have same capacity (buffer reuse)
-        // Note: HashMap doesn't guarantee capacity preservation, but clear() typically does
-        assert!(store.current.capacity() >= 0); // Just verify it exists
-        assert!(store.previous.len() == 100);
+        // Should produce no candidates - duplicate ID excluded
+        let mut candidates = Vec::new();
+        store.collect_rect_change_candidates(&mut candidates);
+        assert!(
+            candidates.is_empty(),
+            "Duplicate ID should be excluded from candidates"
+        );
+    }
+
+    #[test]
+    fn only_changed_rects_produce_candidates() {
+        let mut store = LayoutTransitionStore::new();
+
+        // Frame 1: Record two widgets
+        let id_unchanged = TreeWidgetId(1);
+        let id_changed = TreeWidgetId(2);
+        let id_new = TreeWidgetId(3);
+        let rect_a = RectF::new(0.0, 0.0, 100.0, 50.0);
+        let rect_b = RectF::new(50.0, 50.0, 200.0, 100.0);
+        store.record(id_unchanged, rect_a);
+        store.record(id_changed, rect_b);
+
+        // Frame 2: unchanged stays same, changed moves, new appears
+        store.begin_frame();
+        let rect_b_moved = RectF::new(60.0, 70.0, 200.0, 100.0);
+        let rect_c = RectF::new(100.0, 100.0, 50.0, 50.0);
+        store.record(id_unchanged, rect_a); // Same rect
+        store.record(id_changed, rect_b_moved); // Different rect
+        store.record(id_new, rect_c); // New widget (no previous)
+
+        let mut candidates = Vec::new();
+        store.collect_rect_change_candidates(&mut candidates);
+
+        // Should have exactly one candidate: id_changed
+        assert_eq!(candidates.len(), 1, "Should have exactly one candidate");
+        let candidate = &candidates[0];
+        assert_eq!(candidate.id, id_changed);
+        assert_eq!(candidate.from, rect_b);
+        assert_eq!(candidate.to, rect_b_moved);
     }
 }

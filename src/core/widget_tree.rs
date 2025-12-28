@@ -4,7 +4,7 @@ use crate::core::hit_test::{
 };
 use crate::core::input_projection::{InputProjection, ProjectedHitResult};
 use crate::core::layout::{Constraints, FlexParams, LayoutResult};
-use crate::core::layout_transition::LayoutTransitionStore;
+use crate::core::layout_transition::{LayoutTransitionCandidate, LayoutTransitionStore};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetContentKey, WidgetDowncast};
 use crate::prelude::ScrollArea;
@@ -1894,6 +1894,15 @@ impl WidgetTree {
     #[inline]
     pub fn record_layout_transition(&mut self, id: TreeWidgetId, rect: RectF) {
         self.layout_transition_store.record(id, rect);
+    }
+
+    /// RFC-HAL-078 Stage 1: Collect widgets eligible for layout transition.
+    ///
+    /// Caller provides and reuses the output buffer to avoid per-frame allocation.
+    /// Called after layout completes; result is frame-local (dropped before next frame).
+    pub fn collect_layout_transition_candidates(&self, out: &mut Vec<LayoutTransitionCandidate>) {
+        self.layout_transition_store
+            .collect_rect_change_candidates(out);
     }
 }
 
