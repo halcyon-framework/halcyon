@@ -111,23 +111,11 @@ impl ZoneLayout {
         self.leading_width + self.scrollable_width + self.trailing_width
     }
 
-    /// Get the X origin for the scrollable zone.
-    ///
-    /// RFC-HAL-118K: X-offsets are computed relative to zone origins.
-    /// The scrollable zone starts after the leading zone.
-    #[inline]
-    pub fn scrollable_zone_x(&self) -> f32 {
-        self.leading_width
-    }
-
-    /// Get the X origin for the trailing zone.
-    ///
-    /// RFC-HAL-118K: The trailing zone starts after leading + scrollable.
-    /// Note: In actual rendering, trailing zone is anchored to viewport right edge.
-    #[inline]
-    pub fn trailing_zone_x(&self) -> f32 {
-        self.leading_width + self.scrollable_width
-    }
+    // INV-LISTVIEW-GEOM-4: No X-offset helpers on ZoneLayout.
+    // X offsets are computed exclusively in compute_visible_geometry()
+    // and stored only in ComputedColumnGeometry.
+    // Former helpers scrollable_zone_x() and trailing_zone_x() were removed
+    // to prevent accidental X-offset computation outside the sanctioned path.
 }
 
 /// Precomputed column geometry for a single paint frame.
@@ -136,6 +124,14 @@ impl ZoneLayout {
 /// This struct holds zone layout plus precomputed X offsets for each visible column.
 ///
 /// Allocated once per paint call. Not cached across frames.
+///
+/// INV-LISTVIEW-GEOM-1:
+/// All column X positioning during paint MUST come from ComputedColumnGeometry.
+/// No per-column offset math is permitted in paint paths.
+///
+/// INV-LISTVIEW-GEOM-4:
+/// ComputedColumnGeometry is the sole carrier of resolved X offsets.
+/// No other helpers or locals may cache or derive X positions.
 #[derive(Debug)]
 pub struct ComputedColumnGeometry {
     /// Zone-level layout (leading/scrollable/trailing widths).
@@ -780,6 +776,20 @@ impl Widget for ListView {
         // O(n) total, zero allocations inside per-column loops.
         let geometry = self.compute_visible_geometry();
 
+        // INV-LISTVIEW-GEOM-3: Geometry is computed once per paint frame and passed downward.
+        // No recomputation inside header/footer loops.
+        #[cfg(debug_assertions)]
+        {
+            debug_assert!(
+                geometry.x_offsets.len() == self.visible_columns().count(),
+                "INV-LISTVIEW-GEOM-3 VIOLATION: geometry and visible column count diverged"
+            );
+            debug_assert!(
+                geometry.x_offsets.windows(2).all(|w| w[1] >= w[0]),
+                "INV-LISTVIEW-GEOM-2 VIOLATION: X offsets must be monotonic and precomputed"
+            );
+        }
+
         // 1-2. Paint header (background + cells) - CLIPPED to header region only
         // INV-LISTVIEW-PAINT-2: Must not paint over body region
         if self.header_height > 0.0 {
@@ -1107,9 +1117,11 @@ mod tests {
         assert_eq!(zone_layout.horizontal_extent(), 490.0);
     }
 
-    /// RFC-HAL-118K: Zone origins are computed correctly.
+    /// RFC-HAL-118K: Zone widths are computed correctly.
+    /// INV-LISTVIEW-GEOM-4: X origins are NOT exposed on ZoneLayout.
+    /// X offsets are only available via ComputedColumnGeometry.
     #[test]
-    fn test_zone_layout_origins() {
+    fn test_zone_layout_widths() {
         let columns = vec![
             ListViewColumn::new(ColumnId::new(1), 80.0, Box::new(|_, _, _, _| {}))
                 .with_zone(ColumnZone::Leading),
@@ -1119,11 +1131,18 @@ mod tests {
         let view = ListView::new(columns);
         let zone_layout = view.compute_zone_layout();
 
-        // Leading zone starts at 0
-        // Scrollable zone starts after leading zone
-        assert_eq!(zone_layout.scrollable_zone_x(), 80.0);
-        // Trailing zone starts after scrollable zone
-        assert_eq!(zone_layout.trailing_zone_x(), 280.0); // 80 + 200
+        // Zone widths are exposed (not X origins)
+        assert_eq!(zone_layout.leading_width, 80.0);
+        assert_eq!(zone_layout.scrollable_width, 200.0);
+        assert_eq!(zone_layout.trailing_width, 0.0);
+        assert_eq!(zone_layout.horizontal_extent(), 280.0);
+
+        // X origins are available ONLY via ComputedColumnGeometry
+        let geometry = view.compute_visible_geometry();
+        // Column 1 (Leading): x=0
+        assert_eq!(geometry.x_offsets[0], 0.0);
+        // Column 2 (Scrollable): x=80 (after leading zone)
+        assert_eq!(geometry.x_offsets[1], 80.0);
     }
 
     /// RFC-HAL-118K: compute_visible_geometry() produces zone-aware x_offsets.
