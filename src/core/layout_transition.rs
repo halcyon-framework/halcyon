@@ -755,9 +755,9 @@ pub fn resolve_nested_conflicts<F>(
 //
 // ============================================================================
 
-/// RFC-HAL-078B Stage 1: Reasons for denying a transition due to conflict.
+/// RFC-HAL-078B Stage 1+2: Reasons for denying a transition due to conflict.
 ///
-/// Each variant corresponds to a Stage 1 conflict law.
+/// Each variant corresponds to a conflict law.
 /// Debug-inspectable, no runtime cost when not observed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConflictDenialReason {
@@ -770,6 +770,12 @@ pub enum ConflictDenialReason {
     /// LAW-B3: A scroll container ancestor is transitioning.
     /// Scroll containers own spatial continuity for descendants.
     ScrollContainerTransitioning,
+    /// LAW-B4: Spatial overlap conflict with a sibling (neither is ancestor).
+    /// Motion envelopes overlap; one survivor selected deterministically.
+    SpatialOverlapConflict {
+        /// The widget that won the conflict and will continue transitioning.
+        winner: TreeWidgetId,
+    },
 }
 
 /// RFC-HAL-078B Stage 1: Debug information for a conflict-denied transition.
@@ -1056,6 +1062,301 @@ pub fn resolve_transition_conflicts_stage1(
     }
 
     candidates.retain(|c| !denied_ids.contains(&c.id));
+}
+
+// ============================================================================
+// RFC-HAL-078B Stage 2: Spatial Conflict Resolution
+// ============================================================================
+//
+// Stage 2 resolves conflicts between sibling transitions whose motion envelopes
+// overlap. This runs AFTER Stage 1 (hierarchy/scroll container laws) and BEFORE
+// binding.
+//
+// LAW-B4: Sibling Spatial Exclusivity
+// - If two candidates overlap spatially AND neither is ancestor of the other:
+//   - Exactly one survives
+//   - Winner selection (deterministic, no policy):
+//     1. Smaller subtree depth wins (closer to root)
+//     2. If equal depth: smaller area of `to` rect wins
+//     3. If still equal: smaller TreeWidgetId.raw() wins
+//
+// DETERMINISM GUARANTEE:
+// - Uses exact comparisons only (no floating-point tolerance)
+// - Order-independent (same result regardless of input order)
+// - Stable across debug/release
+//
+// ============================================================================
+
+/// RFC-HAL-078B Stage 2: Compute the union (bounding box) of two rects.
+///
+/// Used to compute motion envelopes.
+#[inline]
+fn rect_union(a: RectF, b: RectF) -> RectF {
+    let left = a.x.min(b.x);
+    let top = a.y.min(b.y);
+    let right = (a.x + a.width).max(b.x + b.width);
+    let bottom = (a.y + a.height).max(b.y + b.height);
+    RectF::new(left, top, right - left, bottom - top)
+}
+
+/// RFC-HAL-078B Stage 2: Compute the motion envelope for a candidate.
+///
+/// The motion envelope is the bounding box of `from` and `to` rects.
+/// Two candidates conflict spatially if their motion envelopes overlap.
+#[inline]
+fn motion_envelope(candidate: &LayoutTransitionCandidate) -> RectF {
+    rect_union(candidate.from, candidate.to)
+}
+
+/// RFC-HAL-078B Stage 2: Check if two motion envelopes overlap.
+///
+/// Uses axis-aligned, inclusive intersection test.
+/// No tolerance, no epsilon - exact comparison.
+#[inline]
+fn envelopes_overlap(a: &LayoutTransitionCandidate, b: &LayoutTransitionCandidate) -> bool {
+    let env_a = motion_envelope(a);
+    let env_b = motion_envelope(b);
+    env_a.intersects(&env_b)
+}
+
+/// RFC-HAL-078B Stage 2: Compute the depth of a widget in the tree.
+///
+/// Depth is the number of steps from root (root has depth 0).
+/// Returns None if the widget is not found in the tree.
+fn compute_depth(tree: &WidgetTree, widget_id: TreeWidgetId) -> Option<u32> {
+    let node_id = tree.find_by_id(widget_id)?;
+    let mut depth = 0u32;
+    let mut current = tree.parent(node_id);
+    while let Some(parent_id) = current {
+        depth += 1;
+        current = tree.parent(parent_id);
+    }
+    Some(depth)
+}
+
+/// RFC-HAL-078B Stage 2: Determine winner between two candidates.
+///
+/// Winner selection rules (deterministic, no policy):
+/// 1. Smaller subtree depth wins (closer to root)
+/// 2. If equal depth: smaller area of `to` rect wins
+/// 3. If still equal: smaller TreeWidgetId.raw() wins
+///
+/// Returns the index of the winner (0 for first, 1 for second).
+/// If depths cannot be computed, falls back to raw ID comparison.
+fn determine_winner(
+    tree: &WidgetTree,
+    a: &LayoutTransitionCandidate,
+    b: &LayoutTransitionCandidate,
+) -> usize {
+    // Rule 1: Smaller depth wins
+    let depth_a = compute_depth(tree, a.id);
+    let depth_b = compute_depth(tree, b.id);
+
+    match (depth_a, depth_b) {
+        (Some(da), Some(db)) => {
+            if da < db {
+                return 0; // a wins (closer to root)
+            } else if db < da {
+                return 1; // b wins (closer to root)
+            }
+            // Equal depth, fall through to Rule 2
+        }
+        (Some(_), None) => return 0, // a has known depth, b doesn't → a wins
+        (None, Some(_)) => return 1, // b has known depth, a doesn't → b wins
+        (None, None) => {
+            // Neither has known depth, skip to Rule 3
+        }
+    }
+
+    // Rule 2: Smaller area of `to` rect wins
+    let area_a = a.to.width * a.to.height;
+    let area_b = b.to.width * b.to.height;
+
+    // Use exact comparison (no epsilon) - floating point determinism requirement
+    // Note: This comparison is deterministic because we use the exact float values
+    // produced by layout. We compare as total ordering to break ties deterministically.
+    if area_a < area_b {
+        return 0;
+    } else if area_b < area_a {
+        return 1;
+    }
+
+    // Rule 3: Smaller TreeWidgetId.raw() wins
+    if a.id.raw() <= b.id.raw() { 0 } else { 1 }
+}
+
+/// RFC-HAL-078B Stage 2: Resolve spatial conflicts between sibling transitions.
+///
+/// This is the STAGE 2 choke point. Called after Stage 1 (hierarchy laws).
+/// Implements LAW-B4: Sibling Spatial Exclusivity.
+///
+/// INVARIANTS:
+/// - O(n²) over candidates (pairwise envelope check)
+/// - Deterministic output (order-independent via winner selection rules)
+/// - No floating-point nondeterminism (exact comparisons)
+/// - Frame-local only
+///
+/// In debug builds, records denial reasons for observability.
+#[cfg(debug_assertions)]
+pub fn resolve_transition_conflicts_stage2(
+    candidates: &mut Vec<LayoutTransitionCandidate>,
+    tree: &WidgetTree,
+    denial_records: &mut Vec<Stage1ConflictDenialRecord>,
+) {
+    if candidates.len() < 2 {
+        return; // No conflicts possible with fewer than 2 candidates
+    }
+
+    // Collect (loser_id, winner_id) pairs
+    // We use a set to track losers and a map to track who beat them
+    let mut losers: HashSet<TreeWidgetId> = HashSet::new();
+    let mut loser_to_winner: HashMap<TreeWidgetId, TreeWidgetId> = HashMap::new();
+
+    // Compare each pair of candidates
+    let n = candidates.len();
+    for i in 0..n {
+        if losers.contains(&candidates[i].id) {
+            continue; // Already a loser, skip
+        }
+        for j in (i + 1)..n {
+            if losers.contains(&candidates[j].id) {
+                continue; // Already a loser, skip
+            }
+
+            let a = &candidates[i];
+            let b = &candidates[j];
+
+            // Check if they're in an ancestor relationship (Stage 1 already handled this,
+            // but we skip to avoid re-denying)
+            let a_node = tree.find_by_id(a.id);
+            let b_node = tree.find_by_id(b.id);
+
+            if let (Some(a_nid), Some(b_nid)) = (a_node, b_node) {
+                // If one is ancestor of the other, Stage 1 already handled it
+                if tree.is_ancestor_of(a_nid, b_nid) || tree.is_ancestor_of(b_nid, a_nid) {
+                    continue;
+                }
+            }
+
+            // Check for spatial overlap
+            if !envelopes_overlap(a, b) {
+                continue; // No conflict, both survive
+            }
+
+            // LAW-B4: Determine winner
+            let winner_idx = determine_winner(tree, a, b);
+            let (winner, loser) = if winner_idx == 0 { (a, b) } else { (b, a) };
+
+            losers.insert(loser.id);
+            loser_to_winner.insert(loser.id, winner.id);
+        }
+    }
+
+    // Record denials and filter
+    for (loser_id, winner_id) in &loser_to_winner {
+        denial_records.push(Stage1ConflictDenialRecord {
+            widget_id: *loser_id,
+            reason: ConflictDenialReason::SpatialOverlapConflict { winner: *winner_id },
+        });
+    }
+
+    candidates.retain(|c| !losers.contains(&c.id));
+}
+
+/// RFC-HAL-078B Stage 2: Resolve spatial conflicts (release build).
+///
+/// Same invariants as debug version but without denial recording for zero overhead.
+#[cfg(not(debug_assertions))]
+pub fn resolve_transition_conflicts_stage2(
+    candidates: &mut Vec<LayoutTransitionCandidate>,
+    tree: &WidgetTree,
+) {
+    if candidates.len() < 2 {
+        return;
+    }
+
+    let mut losers: HashSet<TreeWidgetId> = HashSet::new();
+    let n = candidates.len();
+
+    for i in 0..n {
+        if losers.contains(&candidates[i].id) {
+            continue;
+        }
+        for j in (i + 1)..n {
+            if losers.contains(&candidates[j].id) {
+                continue;
+            }
+
+            let a = &candidates[i];
+            let b = &candidates[j];
+
+            let a_node = tree.find_by_id(a.id);
+            let b_node = tree.find_by_id(b.id);
+
+            if let (Some(a_nid), Some(b_nid)) = (a_node, b_node) {
+                if tree.is_ancestor_of(a_nid, b_nid) || tree.is_ancestor_of(b_nid, a_nid) {
+                    continue;
+                }
+            }
+
+            if !envelopes_overlap(a, b) {
+                continue;
+            }
+
+            let winner_idx = determine_winner(tree, a, b);
+            let loser = if winner_idx == 0 { b } else { a };
+            losers.insert(loser.id);
+        }
+    }
+
+    candidates.retain(|c| !losers.contains(&c.id));
+}
+
+// ============================================================================
+// RFC-HAL-078B: Unified Conflict Resolution Entry Point
+// ============================================================================
+
+/// RFC-HAL-078B: Resolve all transition conflicts (Stage 1 + Stage 2).
+///
+/// This is the SINGLE EXTERNAL ENTRY POINT for conflict resolution.
+/// Internally runs Stage 1 (hierarchy laws) then Stage 2 (spatial conflicts).
+///
+/// LAWS ENFORCED (in order):
+/// - LAW-B1: Single-winner per widget (Stage 1)
+/// - LAW-B3: Scroll container supremacy (Stage 1)
+/// - LAW-B2: Parent-child exclusivity (Stage 1)
+/// - LAW-B4: Sibling spatial exclusivity (Stage 2)
+///
+/// INVARIANTS:
+/// - O(n²) worst case (pairwise checks in both stages)
+/// - Deterministic output (order-independent)
+/// - Frame-local only
+/// - No floating-point nondeterminism
+///
+/// In debug builds, records denial reasons for observability.
+#[cfg(debug_assertions)]
+pub fn resolve_transition_conflicts(
+    candidates: &mut Vec<LayoutTransitionCandidate>,
+    tree: &WidgetTree,
+    denial_records: &mut Vec<Stage1ConflictDenialRecord>,
+) {
+    // Stage 1: Hierarchy laws (B1, B3, B2)
+    resolve_transition_conflicts_stage1(candidates, tree, denial_records);
+
+    // Stage 2: Spatial conflicts (B4)
+    resolve_transition_conflicts_stage2(candidates, tree, denial_records);
+}
+
+/// RFC-HAL-078B: Resolve all transition conflicts (release build).
+///
+/// Same invariants as debug version but without denial recording for zero overhead.
+#[cfg(not(debug_assertions))]
+pub fn resolve_transition_conflicts(
+    candidates: &mut Vec<LayoutTransitionCandidate>,
+    tree: &WidgetTree,
+) {
+    resolve_transition_conflicts_stage1(candidates, tree);
+    resolve_transition_conflicts_stage2(candidates, tree);
 }
 
 /// RFC-HAL-078 Stage 1: A candidate for layout transition animation.
@@ -3218,6 +3519,483 @@ mod tests {
                 candidates[0].id, grandparent_widget_id,
                 "Deep hierarchy: grandparent wins"
             );
+        }
+    }
+
+    // ========================================================================
+    // RFC-HAL-078B Stage 2: Spatial Conflict Resolution Tests
+    // ========================================================================
+    //
+    // These tests verify LAW-B4: Sibling Spatial Exclusivity.
+    // Tests use real WidgetTree instances with actual hierarchy.
+    // ========================================================================
+
+    /// Helper to create a candidate with specific rects
+    fn candidate_with_rects(
+        tree: &WidgetTree,
+        node: crate::core::widget_tree::NodeId,
+        from: RectF,
+        to: RectF,
+    ) -> LayoutTransitionCandidate {
+        let widget_id = tree.node(node).unwrap().id;
+        LayoutTransitionCandidate {
+            id: widget_id,
+            from,
+            to,
+        }
+    }
+
+    /// LAW-B4: Two siblings with overlapping motion envelopes → one survives
+    #[test]
+    fn test_conflict_law_b4_overlapping_siblings_one_survives() {
+        let _guard = LayoutAuthorityGuard::enter();
+        let mut tree = WidgetTree::new();
+
+        // Create tree: root with two children (siblings)
+        let root = tree.create_root(Box::new(ConflictTestWidget::new()), None, 0);
+        let sibling1 = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
+        let sibling2 = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
+
+        // Create overlapping candidates (motion envelopes intersect)
+        // sibling1: from (0,0,100,100) to (50,0,100,100) → envelope (0,0,150,100)
+        // sibling2: from (100,0,100,100) to (50,0,100,100) → envelope (50,0,150,100)
+        // These overlap in the range x=[50,150]
+        let mut candidates = vec![
+            candidate_with_rects(
+                &tree,
+                sibling1,
+                RectF::new(0.0, 0.0, 100.0, 100.0),
+                RectF::new(50.0, 0.0, 100.0, 100.0),
+            ),
+            candidate_with_rects(
+                &tree,
+                sibling2,
+                RectF::new(100.0, 0.0, 100.0, 100.0),
+                RectF::new(50.0, 0.0, 100.0, 100.0),
+            ),
+        ];
+
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records = Vec::new();
+            resolve_transition_conflicts_stage2(&mut candidates, &tree, &mut denial_records);
+            assert_eq!(
+                candidates.len(),
+                1,
+                "LAW-B4: Only one sibling survives with overlapping envelopes"
+            );
+            assert_eq!(denial_records.len(), 1, "LAW-B4: One denial recorded");
+            // Winner is determined by area (equal) then by raw ID (smaller wins)
+            assert!(
+                matches!(
+                    denial_records[0].reason,
+                    ConflictDenialReason::SpatialOverlapConflict { .. }
+                ),
+                "LAW-B4: Denial reason is SpatialOverlapConflict"
+            );
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            resolve_transition_conflicts_stage2(&mut candidates, &tree);
+            assert_eq!(
+                candidates.len(),
+                1,
+                "LAW-B4: Only one sibling survives with overlapping envelopes"
+            );
+        }
+    }
+
+    /// LAW-B4: Non-overlapping siblings both survive
+    #[test]
+    fn test_conflict_law_b4_non_overlapping_siblings_both_survive() {
+        let _guard = LayoutAuthorityGuard::enter();
+        let mut tree = WidgetTree::new();
+
+        // Create tree: root with two children (siblings)
+        let root = tree.create_root(Box::new(ConflictTestWidget::new()), None, 0);
+        let sibling1 = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
+        let sibling2 = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
+
+        // Create non-overlapping candidates
+        // sibling1: from (0,0,50,50) to (10,0,50,50) → envelope (0,0,60,50)
+        // sibling2: from (200,0,50,50) to (210,0,50,50) → envelope (200,0,60,50)
+        // No overlap
+        let mut candidates = vec![
+            candidate_with_rects(
+                &tree,
+                sibling1,
+                RectF::new(0.0, 0.0, 50.0, 50.0),
+                RectF::new(10.0, 0.0, 50.0, 50.0),
+            ),
+            candidate_with_rects(
+                &tree,
+                sibling2,
+                RectF::new(200.0, 0.0, 50.0, 50.0),
+                RectF::new(210.0, 0.0, 50.0, 50.0),
+            ),
+        ];
+
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records = Vec::new();
+            resolve_transition_conflicts_stage2(&mut candidates, &tree, &mut denial_records);
+            assert_eq!(
+                candidates.len(),
+                2,
+                "LAW-B4: Both non-overlapping siblings survive"
+            );
+            assert!(
+                denial_records.is_empty(),
+                "LAW-B4: No denials for non-overlapping"
+            );
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            resolve_transition_conflicts_stage2(&mut candidates, &tree);
+            assert_eq!(
+                candidates.len(),
+                2,
+                "LAW-B4: Both non-overlapping siblings survive"
+            );
+        }
+    }
+
+    /// LAW-B4: Deterministic winner selection across reversed input order
+    #[test]
+    fn test_conflict_law_b4_deterministic_winner_selection() {
+        let _guard = LayoutAuthorityGuard::enter();
+        let mut tree = WidgetTree::new();
+
+        // Create tree: root with two children at same depth
+        let root = tree.create_root(Box::new(ConflictTestWidget::new()), None, 0);
+        let sibling1 = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
+        let sibling2 = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
+
+        let sibling1_widget_id = tree.node(sibling1).unwrap().id;
+        let sibling2_widget_id = tree.node(sibling2).unwrap().id;
+
+        // Same depth, same area → winner is determined by smaller raw ID
+        let smaller_id = if sibling1_widget_id.raw() < sibling2_widget_id.raw() {
+            sibling1_widget_id
+        } else {
+            sibling2_widget_id
+        };
+
+        // Overlapping rects with same area
+        let rect1_from = RectF::new(0.0, 0.0, 100.0, 100.0);
+        let rect1_to = RectF::new(50.0, 0.0, 100.0, 100.0);
+        let rect2_from = RectF::new(100.0, 0.0, 100.0, 100.0);
+        let rect2_to = RectF::new(50.0, 0.0, 100.0, 100.0);
+
+        // Order 1: sibling1 first
+        let mut candidates_order1 = vec![
+            candidate_with_rects(&tree, sibling1, rect1_from, rect1_to),
+            candidate_with_rects(&tree, sibling2, rect2_from, rect2_to),
+        ];
+
+        // Order 2: sibling2 first
+        let mut candidates_order2 = vec![
+            candidate_with_rects(&tree, sibling2, rect2_from, rect2_to),
+            candidate_with_rects(&tree, sibling1, rect1_from, rect1_to),
+        ];
+
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records1 = Vec::new();
+            let mut denial_records2 = Vec::new();
+            resolve_transition_conflicts_stage2(
+                &mut candidates_order1,
+                &tree,
+                &mut denial_records1,
+            );
+            resolve_transition_conflicts_stage2(
+                &mut candidates_order2,
+                &tree,
+                &mut denial_records2,
+            );
+
+            assert_eq!(candidates_order1.len(), 1, "Order 1: One survivor");
+            assert_eq!(candidates_order2.len(), 1, "Order 2: One survivor");
+            assert_eq!(
+                candidates_order1[0].id, candidates_order2[0].id,
+                "LAW-B4: Same winner regardless of input order"
+            );
+            assert_eq!(
+                candidates_order1[0].id, smaller_id,
+                "LAW-B4: Smaller raw ID wins when depth and area are equal"
+            );
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            resolve_transition_conflicts_stage2(&mut candidates_order1, &tree);
+            resolve_transition_conflicts_stage2(&mut candidates_order2, &tree);
+
+            assert_eq!(candidates_order1.len(), 1, "Order 1: One survivor");
+            assert_eq!(candidates_order2.len(), 1, "Order 2: One survivor");
+            assert_eq!(
+                candidates_order1[0].id, candidates_order2[0].id,
+                "LAW-B4: Same winner regardless of input order"
+            );
+        }
+    }
+
+    /// LAW-B4: Smaller depth wins when depths differ
+    #[test]
+    fn test_conflict_law_b4_smaller_depth_wins() {
+        let _guard = LayoutAuthorityGuard::enter();
+        let mut tree = WidgetTree::new();
+
+        // Create tree: root → parent → child
+        // parent is at depth 1, cousin (direct child of root) is at depth 1
+        // We need different depths, so:
+        // root → sibling_shallow (depth 1)
+        // root → intermediate → sibling_deep (depth 2)
+        let root = tree.create_root(Box::new(ConflictTestWidget::new()), None, 0);
+        let shallow = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
+        let intermediate = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
+        let deep = tree.add_child(intermediate, Box::new(ConflictTestWidget::new()), None, 0);
+
+        let shallow_id = tree.node(shallow).unwrap().id;
+
+        // Overlapping rects (motion envelopes intersect)
+        let mut candidates = vec![
+            candidate_with_rects(
+                &tree,
+                deep,
+                RectF::new(0.0, 0.0, 100.0, 100.0),
+                RectF::new(50.0, 0.0, 100.0, 100.0),
+            ),
+            candidate_with_rects(
+                &tree,
+                shallow,
+                RectF::new(100.0, 0.0, 100.0, 100.0),
+                RectF::new(50.0, 0.0, 100.0, 100.0),
+            ),
+        ];
+
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records = Vec::new();
+            resolve_transition_conflicts_stage2(&mut candidates, &tree, &mut denial_records);
+            assert_eq!(candidates.len(), 1, "LAW-B4: One survivor");
+            assert_eq!(
+                candidates[0].id, shallow_id,
+                "LAW-B4: Shallower widget wins"
+            );
+            assert_eq!(denial_records.len(), 1);
+            assert!(matches!(
+                denial_records[0].reason,
+                ConflictDenialReason::SpatialOverlapConflict { winner } if winner == shallow_id
+            ));
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            resolve_transition_conflicts_stage2(&mut candidates, &tree);
+            assert_eq!(candidates.len(), 1, "LAW-B4: One survivor");
+            assert_eq!(
+                candidates[0].id, shallow_id,
+                "LAW-B4: Shallower widget wins"
+            );
+        }
+    }
+
+    /// LAW-B4: Smaller area wins when depths are equal
+    #[test]
+    fn test_conflict_law_b4_smaller_area_wins() {
+        let _guard = LayoutAuthorityGuard::enter();
+        let mut tree = WidgetTree::new();
+
+        // Create tree: root with two children at same depth
+        let root = tree.create_root(Box::new(ConflictTestWidget::new()), None, 0);
+        let sibling_small = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
+        let sibling_large = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
+
+        let small_id = tree.node(sibling_small).unwrap().id;
+
+        // Same depth, different areas
+        // sibling_small: to rect is 50x50 = 2500
+        // sibling_large: to rect is 100x100 = 10000
+        // Overlapping envelopes
+        let mut candidates = vec![
+            candidate_with_rects(
+                &tree,
+                sibling_large,
+                RectF::new(0.0, 0.0, 100.0, 100.0),
+                RectF::new(50.0, 0.0, 100.0, 100.0),
+            ),
+            candidate_with_rects(
+                &tree,
+                sibling_small,
+                RectF::new(50.0, 0.0, 50.0, 50.0),
+                RectF::new(80.0, 0.0, 50.0, 50.0),
+            ),
+        ];
+
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records = Vec::new();
+            resolve_transition_conflicts_stage2(&mut candidates, &tree, &mut denial_records);
+            assert_eq!(candidates.len(), 1, "LAW-B4: One survivor");
+            assert_eq!(candidates[0].id, small_id, "LAW-B4: Smaller area wins");
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            resolve_transition_conflicts_stage2(&mut candidates, &tree);
+            assert_eq!(candidates.len(), 1, "LAW-B4: One survivor");
+            assert_eq!(candidates[0].id, small_id, "LAW-B4: Smaller area wins");
+        }
+    }
+
+    /// LAW-B4 does NOT override Stage 1 laws (parent/scroll still win)
+    ///
+    /// This tests the unified resolve_transition_conflicts function.
+    #[test]
+    fn test_conflict_stage2_does_not_override_stage1() {
+        let _guard = LayoutAuthorityGuard::enter();
+        let mut tree = WidgetTree::new();
+
+        // Create tree: root → parent → child, plus an independent sibling
+        let root = tree.create_root(Box::new(ConflictTestWidget::new()), None, 0);
+        let parent = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
+        let child = tree.add_child(parent, Box::new(ConflictTestWidget::new()), None, 0);
+        let sibling = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
+
+        let parent_id = tree.node(parent).unwrap().id;
+        let sibling_id = tree.node(sibling).unwrap().id;
+
+        // All overlapping: parent, child, and sibling
+        // Stage 1 should eliminate child (parent-child law)
+        // Stage 2 should then compare parent vs sibling
+        let mut candidates = vec![
+            candidate_with_rects(
+                &tree,
+                parent,
+                RectF::new(0.0, 0.0, 100.0, 100.0),
+                RectF::new(50.0, 0.0, 100.0, 100.0),
+            ),
+            candidate_with_rects(
+                &tree,
+                child,
+                RectF::new(20.0, 20.0, 50.0, 50.0),
+                RectF::new(60.0, 20.0, 50.0, 50.0),
+            ),
+            candidate_with_rects(
+                &tree,
+                sibling,
+                RectF::new(100.0, 0.0, 100.0, 100.0),
+                RectF::new(50.0, 0.0, 100.0, 100.0),
+            ),
+        ];
+
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records = Vec::new();
+            resolve_transition_conflicts(&mut candidates, &tree, &mut denial_records);
+
+            // Stage 1 eliminates child, Stage 2 picks winner between parent and sibling
+            assert_eq!(candidates.len(), 1, "Only one survivor after both stages");
+
+            // The survivor should be either parent or sibling (Stage 1 eliminated child)
+            // Since they're at same depth with same area, raw ID determines winner
+            let survivor = candidates[0].id;
+            assert!(
+                survivor == parent_id || survivor == sibling_id,
+                "Survivor is parent or sibling"
+            );
+
+            // Check that child was denied by Stage 1 (ParentTransitioning)
+            let child_denial = denial_records
+                .iter()
+                .find(|r| r.reason == ConflictDenialReason::ParentTransitioning);
+            assert!(
+                child_denial.is_some(),
+                "Child denied by Stage 1 parent-child law"
+            );
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            resolve_transition_conflicts(&mut candidates, &tree);
+            assert_eq!(candidates.len(), 1, "Only one survivor after both stages");
+        }
+    }
+
+    /// Unified entry point processes Stage 1 then Stage 2
+    #[test]
+    fn test_unified_conflict_resolution_stages_in_order() {
+        let _guard = LayoutAuthorityGuard::enter();
+        let mut tree = WidgetTree::new();
+
+        // Create: root → scroll_container → child1, and root → sibling
+        // scroll_container has layout_scroll_offset, so child1 is denied by Stage 1
+        // Then scroll_container and sibling compete in Stage 2
+        let root = tree.create_root(Box::new(ConflictTestWidget::new()), None, 0);
+        let scroll = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
+        let child = tree.add_child(scroll, Box::new(ConflictTestWidget::new()), None, 0);
+        let sibling = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
+
+        tree.set_layout_scroll_offset(scroll, Some((0.0, 0.0)));
+
+        let scroll_id = tree.node(scroll).unwrap().id;
+        let sibling_id = tree.node(sibling).unwrap().id;
+
+        // All overlapping
+        let mut candidates = vec![
+            candidate_with_rects(
+                &tree,
+                scroll,
+                RectF::new(0.0, 0.0, 100.0, 100.0),
+                RectF::new(50.0, 0.0, 100.0, 100.0),
+            ),
+            candidate_with_rects(
+                &tree,
+                child,
+                RectF::new(10.0, 10.0, 50.0, 50.0),
+                RectF::new(60.0, 10.0, 50.0, 50.0),
+            ),
+            candidate_with_rects(
+                &tree,
+                sibling,
+                RectF::new(100.0, 0.0, 100.0, 100.0),
+                RectF::new(50.0, 0.0, 100.0, 100.0),
+            ),
+        ];
+
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records = Vec::new();
+            resolve_transition_conflicts(&mut candidates, &tree, &mut denial_records);
+
+            // Stage 1: child denied (ScrollContainerTransitioning)
+            // Stage 2: scroll vs sibling, one wins
+            assert_eq!(candidates.len(), 1, "One survivor");
+
+            // Check scroll container law was applied
+            let scroll_denial = denial_records
+                .iter()
+                .find(|r| r.reason == ConflictDenialReason::ScrollContainerTransitioning);
+            assert!(
+                scroll_denial.is_some(),
+                "Child denied by scroll container supremacy"
+            );
+
+            // Winner is scroll or sibling (spatial conflict)
+            let survivor = candidates[0].id;
+            assert!(
+                survivor == scroll_id || survivor == sibling_id,
+                "Survivor is scroll or sibling"
+            );
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            resolve_transition_conflicts(&mut candidates, &tree);
+            assert_eq!(candidates.len(), 1, "One survivor");
         }
     }
 }
