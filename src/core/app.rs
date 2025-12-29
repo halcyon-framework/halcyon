@@ -2,11 +2,10 @@ use crate::core::event::{FusedInputEvent, RawInputEvent};
 use crate::core::event_router::EventRouter;
 use crate::core::input_fusion::InputFusion;
 use crate::core::layout::Constraints;
-#[cfg(debug_assertions)]
-use crate::core::layout_transition::ConflictDenialRecord;
 use crate::core::layout_transition::{
-    ActiveLayoutTransitions, ConflictFlags, InterpolatedVisualRects, LayoutTransitionCandidate,
-    compute_interpolated_visual_rects, resolve_conflicts, resolve_nested_conflicts,
+    ActiveLayoutTransitions, AuthorizationContext, InterpolatedVisualRects,
+    LayoutTransitionCandidate, compute_interpolated_visual_rects,
+    resolve_layout_transition_candidates,
 };
 use crate::core::math::{Point, RectF, Size};
 use crate::core::overlay_root::{DismissPolicy, OverlayRoot};
@@ -1595,11 +1594,6 @@ pub fn run_ui_loop<F>(
     let mut layout_transition_candidates: Vec<LayoutTransitionCandidate> = Vec::new();
     // RFC-HAL-078 Stage 2: Engine-owned storage for active layout transitions
     let mut active_layout_transitions = ActiveLayoutTransitions::new();
-    // RFC-HAL-078B Stage 1.75: Conflict flags for conflict resolution (reused buffer)
-    let mut conflict_flags: HashMap<TreeWidgetId, ConflictFlags> = HashMap::new();
-    // RFC-HAL-078B Stage 1.75: Debug denial records (debug-only)
-    #[cfg(debug_assertions)]
-    let mut conflict_denial_records: Vec<ConflictDenialRecord> = Vec::new();
 
     loop {
         // 1. Drain all available RawInputEvents, handle resize
@@ -1670,65 +1664,27 @@ pub fn run_ui_loop<F>(
         // Geometry is fully recorded; collect widgets whose rect changed.
         widget_tree.collect_layout_transition_candidates(&mut layout_transition_candidates);
 
-        // RFC-HAL-078B Stage 1.75: Conflict resolution (filter candidates by conflict rules)
-        // PRINCIPLE-1: Single visual authority per axis
-        // PRINCIPLE-4: Conflicts resolve by denial, not blending
-        widget_tree.compute_conflict_flags(&mut conflict_flags);
-        #[cfg(debug_assertions)]
-        resolve_conflicts(
-            &mut layout_transition_candidates,
-            &conflict_flags,
-            &mut conflict_denial_records,
-        );
-        #[cfg(not(debug_assertions))]
-        resolve_conflicts(&mut layout_transition_candidates, &conflict_flags);
+        // RFC-HAL-078A+078B: Unified transition resolution — SINGLE CHOKE POINT
+        // Authorization (078A) + Conflict Resolution (078B Stage 1 + Stage 2) chained.
+        // No transition may reach binding without passing this function.
+        let resolved_candidates = {
+            // Build authorization context
+            let auth_ctx = AuthorizationContext::minimal(widget_tree.layout_transition_store());
 
-        // RFC-HAL-078B CONFLICT-COND-1: Resolve nested transition conflicts
-        // Denies child transitions when ancestor/child share scroll context
-        {
-            // Build TreeWidgetId -> NodeId map for remaining candidates
-            let widget_to_node: std::collections::HashMap<TreeWidgetId, NodeId> = widget_tree
-                .iter_nodes()
-                .filter_map(|(node_id, node)| Some((node.id, node_id)))
-                .collect();
-
-            // Closure to check if ancestor_id is ancestor of descendant_id AND they share scroll context
-            let is_ancestor_shares_scroll =
-                |ancestor_wid: TreeWidgetId, descendant_wid: TreeWidgetId| -> Option<bool> {
-                    let ancestor_nid = widget_to_node.get(&ancestor_wid)?;
-                    let descendant_nid = widget_to_node.get(&descendant_wid)?;
-
-                    // Check ancestor relationship
-                    if !widget_tree.is_ancestor_of(*ancestor_nid, *descendant_nid) {
-                        return Some(false);
-                    }
-
-                    // Check if they share scroll context
-                    let ancestor_scroll = widget_tree.find_scroll_container(*ancestor_nid);
-                    let descendant_scroll = widget_tree.find_scroll_container(*descendant_nid);
-
-                    // Shared scroll context if both have the same scroll container
-                    match (ancestor_scroll, descendant_scroll) {
-                        (Some(a), Some(d)) => Some(a == d),
-                        _ => Some(false), // No shared scroll = allowed
-                    }
-                };
-
-            #[cfg(debug_assertions)]
-            resolve_nested_conflicts(
-                &mut layout_transition_candidates,
-                is_ancestor_shares_scroll,
-                &mut conflict_denial_records,
-            );
-            #[cfg(not(debug_assertions))]
-            resolve_nested_conflicts(&mut layout_transition_candidates, is_ancestor_shares_scroll);
-        }
+            // Unified resolver: authorization → Stage 1 (hierarchy) → Stage 2 (spatial)
+            // Takes ownership of candidates, returns immutable resolved set.
+            resolve_layout_transition_candidates(
+                std::mem::take(&mut layout_transition_candidates),
+                &auth_ctx,
+                &widget_tree,
+            )
+        };
 
         // RFC-HAL-078 Stage 2: Bind candidates to TransitionLayer (creates real animations)
         // LT-INV-21: Called outside layout/paint phases.
         // LT-INV-23: No visual output change (paint doesn't read this yet).
         active_layout_transitions
-            .bind_candidates(&layout_transition_candidates, &mut transition_layer);
+            .bind_candidates(resolved_candidates.candidates(), &mut transition_layer);
 
         // RFC-HAL-086 Stage 12: Signal animation needed if any scroll is active
         // This ensures drag mode gets continuous frames (not just input-driven).

@@ -1942,6 +1942,13 @@ impl WidgetTree {
             .collect_rect_change_candidates(out);
     }
 
+    /// RFC-HAL-078A: Get reference to the layout transition store.
+    ///
+    /// Used for building AuthorizationContext in the unified resolver.
+    pub fn layout_transition_store(&self) -> &LayoutTransitionStore {
+        &self.layout_transition_store
+    }
+
     // ========================================================================
     // RFC-HAL-078B Stage 1.75: Conflict Flags Computation
     // ========================================================================

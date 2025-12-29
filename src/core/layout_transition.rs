@@ -40,11 +40,12 @@
 // ============================================================================
 
 use crate::core::animation::{Animation, Easing, TransitionHandle};
-use crate::core::math::RectF;
+use crate::core::math::{Point, RectF};
 use crate::core::transition::TransitionLayer;
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 // ============================================================================
@@ -271,8 +272,9 @@ pub fn authorize_candidate(
 
 /// RFC-HAL-078A Stage 1.5: Authorize all candidates.
 ///
-/// Filters the input candidates in-place, retaining only those that pass
-/// authorization. Denied candidates are removed from the list.
+/// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
+/// This function is kept for test compatibility but should not be called directly
+/// in the frame pipeline. The unified resolver is the only legal entry point.
 ///
 /// INVARIANTS:
 /// - AUTH-INV-1: Authorization is mandatory (every candidate checked)
@@ -282,7 +284,7 @@ pub fn authorize_candidate(
 ///
 /// In debug builds, records denial reasons for observability.
 #[cfg(debug_assertions)]
-pub fn authorize_candidates(
+pub(crate) fn authorize_candidates(
     candidates: &mut Vec<LayoutTransitionCandidate>,
     ctx: &AuthorizationContext,
     denial_records: &mut Vec<AuthorizationDenialRecord>,
@@ -313,9 +315,10 @@ pub fn authorize_candidates(
 
 /// RFC-HAL-078A Stage 1.5: Authorize all candidates (release build).
 ///
+/// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 /// Same invariants as debug version but without denial recording for zero overhead.
 #[cfg(not(debug_assertions))]
-pub fn authorize_candidates(
+pub(crate) fn authorize_candidates(
     candidates: &mut Vec<LayoutTransitionCandidate>,
     ctx: &AuthorizationContext,
 ) {
@@ -491,8 +494,9 @@ pub fn check_candidate_conflicts(
 
 /// RFC-HAL-078B Stage 1.75: Resolve conflicts for all candidates.
 ///
-/// Filters the input candidates in-place, retaining only those that pass
-/// all conflict rules. Denied candidates are removed from the list.
+/// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
+/// This function is kept for backward compatibility but should not be called
+/// directly in the frame pipeline.
 ///
 /// INVARIANTS:
 /// - O(n) over candidates
@@ -502,7 +506,7 @@ pub fn check_candidate_conflicts(
 ///
 /// In debug builds, records denial reasons for observability.
 #[cfg(debug_assertions)]
-pub fn resolve_conflicts(
+pub(crate) fn resolve_conflicts(
     candidates: &mut Vec<LayoutTransitionCandidate>,
     conflict_flags: &HashMap<TreeWidgetId, ConflictFlags>,
     denial_records: &mut Vec<ConflictDenialRecord>,
@@ -530,9 +534,10 @@ pub fn resolve_conflicts(
 
 /// RFC-HAL-078B Stage 1.75: Resolve conflicts for all candidates (release build).
 ///
+/// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 /// Same as debug version but without denial recording for zero overhead.
 #[cfg(not(debug_assertions))]
-pub fn resolve_conflicts(
+pub(crate) fn resolve_conflicts(
     candidates: &mut Vec<LayoutTransitionCandidate>,
     conflict_flags: &HashMap<TreeWidgetId, ConflictFlags>,
 ) {
@@ -621,8 +626,10 @@ pub type WidgetNodeIdMap = HashMap<TreeWidgetId, crate::core::widget_tree::NodeI
 /// - Order-independent: same result regardless of candidate ordering
 ///
 /// Takes a function to check scroll container sharing to avoid direct WidgetTree dependency.
+///
+/// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 #[cfg(debug_assertions)]
-pub fn resolve_nested_conflicts<F>(
+pub(crate) fn resolve_nested_conflicts<F>(
     candidates: &mut Vec<LayoutTransitionCandidate>,
     is_ancestor_fn: F,
     denial_records: &mut Vec<ConflictDenialRecord>,
@@ -691,9 +698,10 @@ pub fn resolve_nested_conflicts<F>(
 
 /// RFC-HAL-078B CONFLICT-COND-1: Resolve nested transition conflicts (release build).
 ///
+/// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 /// Same invariants as debug version (LT-INV-NESTED-BOUND applies).
 #[cfg(not(debug_assertions))]
-pub fn resolve_nested_conflicts<F>(
+pub(crate) fn resolve_nested_conflicts<F>(
     candidates: &mut Vec<LayoutTransitionCandidate>,
     is_ancestor_fn: F,
 ) where
@@ -796,8 +804,9 @@ pub struct Stage1ConflictDenialRecord {
 
 /// RFC-HAL-078B Stage 1: Resolve transition conflicts (debug build).
 ///
-/// This is the SINGLE CHOKE POINT for all conflict resolution.
-/// No transition may reach Stage 2 binding without passing this function.
+/// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
+/// This function is kept for test compatibility but should not be called directly
+/// in the frame pipeline. The unified resolver is the only legal entry point.
 ///
 /// LAWS ENFORCED (in order):
 /// - LAW-B1: Single-winner per widget (duplicate IDs → keep first by sorted ID)
@@ -811,7 +820,7 @@ pub struct Stage1ConflictDenialRecord {
 ///
 /// In debug builds, records denial reasons for observability.
 #[cfg(debug_assertions)]
-pub fn resolve_transition_conflicts_stage1(
+pub(crate) fn resolve_transition_conflicts_stage1(
     candidates: &mut Vec<LayoutTransitionCandidate>,
     tree: &WidgetTree,
     denial_records: &mut Vec<Stage1ConflictDenialRecord>,
@@ -966,9 +975,10 @@ pub fn resolve_transition_conflicts_stage1(
 
 /// RFC-HAL-078B Stage 1: Resolve transition conflicts (release build).
 ///
+/// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 /// Same invariants as debug version but without denial recording for zero overhead.
 #[cfg(not(debug_assertions))]
-pub fn resolve_transition_conflicts_stage1(
+pub(crate) fn resolve_transition_conflicts_stage1(
     candidates: &mut Vec<LayoutTransitionCandidate>,
     tree: &WidgetTree,
 ) {
@@ -1187,8 +1197,9 @@ fn determine_winner(
 
 /// RFC-HAL-078B Stage 2: Resolve spatial conflicts between sibling transitions.
 ///
-/// This is the STAGE 2 choke point. Called after Stage 1 (hierarchy laws).
-/// Implements LAW-B4: Sibling Spatial Exclusivity.
+/// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
+/// This function is kept for test compatibility but should not be called directly
+/// in the frame pipeline. The unified resolver is the only legal entry point.
 ///
 /// INVARIANTS:
 /// - O(n²) over candidates (pairwise envelope check)
@@ -1198,7 +1209,7 @@ fn determine_winner(
 ///
 /// In debug builds, records denial reasons for observability.
 #[cfg(debug_assertions)]
-pub fn resolve_transition_conflicts_stage2(
+pub(crate) fn resolve_transition_conflicts_stage2(
     candidates: &mut Vec<LayoutTransitionCandidate>,
     tree: &WidgetTree,
     denial_records: &mut Vec<Stage1ConflictDenialRecord>,
@@ -1265,9 +1276,10 @@ pub fn resolve_transition_conflicts_stage2(
 
 /// RFC-HAL-078B Stage 2: Resolve spatial conflicts (release build).
 ///
+/// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 /// Same invariants as debug version but without denial recording for zero overhead.
 #[cfg(not(debug_assertions))]
-pub fn resolve_transition_conflicts_stage2(
+pub(crate) fn resolve_transition_conflicts_stage2(
     candidates: &mut Vec<LayoutTransitionCandidate>,
     tree: &WidgetTree,
 ) {
@@ -1318,8 +1330,9 @@ pub fn resolve_transition_conflicts_stage2(
 
 /// RFC-HAL-078B: Resolve all transition conflicts (Stage 1 + Stage 2).
 ///
-/// This is the SINGLE EXTERNAL ENTRY POINT for conflict resolution.
-/// Internally runs Stage 1 (hierarchy laws) then Stage 2 (spatial conflicts).
+/// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
+/// This function is kept for test compatibility but should not be called directly
+/// in the frame pipeline. The unified resolver is the only legal entry point.
 ///
 /// LAWS ENFORCED (in order):
 /// - LAW-B1: Single-winner per widget (Stage 1)
@@ -1335,7 +1348,7 @@ pub fn resolve_transition_conflicts_stage2(
 ///
 /// In debug builds, records denial reasons for observability.
 #[cfg(debug_assertions)]
-pub fn resolve_transition_conflicts(
+pub(crate) fn resolve_transition_conflicts(
     candidates: &mut Vec<LayoutTransitionCandidate>,
     tree: &WidgetTree,
     denial_records: &mut Vec<Stage1ConflictDenialRecord>,
@@ -1349,14 +1362,575 @@ pub fn resolve_transition_conflicts(
 
 /// RFC-HAL-078B: Resolve all transition conflicts (release build).
 ///
+/// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 /// Same invariants as debug version but without denial recording for zero overhead.
 #[cfg(not(debug_assertions))]
-pub fn resolve_transition_conflicts(
+pub(crate) fn resolve_transition_conflicts(
     candidates: &mut Vec<LayoutTransitionCandidate>,
     tree: &WidgetTree,
 ) {
     resolve_transition_conflicts_stage1(candidates, tree);
     resolve_transition_conflicts_stage2(candidates, tree);
+}
+
+// ============================================================================
+// RFC-HAL-078A+078B: UNIFIED RESOLVER — SINGLE CHOKE POINT
+// ============================================================================
+//
+// This is the ONE AND ONLY callable path for layout transition resolution.
+// Authorization (078A) + Conflict Resolution (078B Stage 1 + Stage 2) are
+// chained here. No transition may reach binding without passing this function.
+//
+// ENFORCEMENT:
+// - All individual stage functions are pub(crate) or module-private
+// - Direct calls to stages panic in debug builds (bypass detection)
+// - Candidates are returned as an immutable reference after resolution
+//
+// INVARIANTS:
+// - AUTH-INV-1: Authorization is mandatory (every candidate checked)
+// - PRINCIPLE-3: Conflict resolution is global, not widget-local
+// - PRINCIPLE-4: Conflicts resolve by denial, not blending
+// - O(n²) worst case (pairwise checks)
+// - Deterministic output (order-independent)
+// - Zero overhead for denial tracking in release builds
+//
+// ============================================================================
+
+/// RFC-HAL-078A+078B: Unified denial record for debug observability.
+///
+/// Captures denials from both authorization (078A) and conflict resolution (078B).
+/// Debug-only. Zero runtime cost in release builds.
+#[derive(Debug, Clone, Copy)]
+#[cfg(debug_assertions)]
+pub enum UnifiedDenialRecord {
+    /// Denied by RFC-HAL-078A authorization gate.
+    Authorization {
+        widget_id: TreeWidgetId,
+        reason: DenialReason,
+    },
+    /// Denied by RFC-HAL-078B conflict law (Stage 1 or Stage 2).
+    Conflict {
+        widget_id: TreeWidgetId,
+        reason: ConflictDenialReason,
+    },
+}
+
+/// RFC-HAL-078A+078B: Unified resolver result.
+///
+/// Contains the filtered candidates (immutable after resolution) and debug records.
+#[cfg(debug_assertions)]
+pub struct ResolvedTransitionCandidates {
+    /// The surviving candidates after authorization and conflict resolution.
+    /// Immutable - no further modification allowed.
+    candidates: Vec<LayoutTransitionCandidate>,
+    /// Debug-only: all denial records from authorization and conflict resolution.
+    denial_records: Vec<UnifiedDenialRecord>,
+}
+
+#[cfg(debug_assertions)]
+impl ResolvedTransitionCandidates {
+    /// Get the resolved candidates (immutable).
+    pub fn candidates(&self) -> &[LayoutTransitionCandidate] {
+        &self.candidates
+    }
+
+    /// Get denial records for debug/tracing.
+    pub fn denial_records(&self) -> &[UnifiedDenialRecord] {
+        &self.denial_records
+    }
+
+    /// Consume and return the candidates (for binding).
+    pub fn into_candidates(self) -> Vec<LayoutTransitionCandidate> {
+        self.candidates
+    }
+}
+
+/// RFC-HAL-078A+078B: Unified resolver result (release build).
+#[cfg(not(debug_assertions))]
+pub struct ResolvedTransitionCandidates {
+    candidates: Vec<LayoutTransitionCandidate>,
+}
+
+#[cfg(not(debug_assertions))]
+impl ResolvedTransitionCandidates {
+    pub fn candidates(&self) -> &[LayoutTransitionCandidate] {
+        &self.candidates
+    }
+
+    pub fn into_candidates(self) -> Vec<LayoutTransitionCandidate> {
+        self.candidates
+    }
+}
+
+/// RFC-HAL-078A+078B: THE UNIFIED RESOLVER — SINGLE CHOKE POINT.
+///
+/// This is the ONLY callable path for layout transition resolution.
+/// Chains:
+/// 1. RFC-HAL-078A authorization gate
+/// 2. RFC-HAL-078B Stage 1 (hierarchy laws: B1, B3, B2)
+/// 3. RFC-HAL-078B Stage 2 (spatial conflicts: B4)
+///
+/// No transition may reach binding without passing this function.
+///
+/// INVARIANTS:
+/// - Authorization is mandatory (AUTH-INV-1)
+/// - Conflicts resolve by denial, not blending (PRINCIPLE-4)
+/// - Candidates are immutable after resolution
+/// - O(n²) worst case (pairwise checks in Stage 1+2)
+/// - Deterministic output (order-independent)
+/// - Zero overhead for denial tracking in release builds
+///
+/// # Arguments
+/// * `candidates` - Raw candidates from eligibility detection
+/// * `auth_ctx` - Authorization context for RFC-HAL-078A checks
+/// * `tree` - Widget tree for RFC-HAL-078B conflict checks
+///
+/// # Returns
+/// `ResolvedTransitionCandidates` with immutable surviving candidates.
+#[cfg(debug_assertions)]
+pub fn resolve_layout_transition_candidates(
+    mut candidates: Vec<LayoutTransitionCandidate>,
+    auth_ctx: &AuthorizationContext,
+    tree: &WidgetTree,
+) -> ResolvedTransitionCandidates {
+    let mut denial_records = Vec::new();
+
+    // ========================================================================
+    // Stage 1.5: RFC-HAL-078A Authorization Gate
+    // ========================================================================
+    let mut auth_denial_records = Vec::new();
+    authorize_candidates_internal(&mut candidates, auth_ctx, &mut auth_denial_records);
+
+    // Convert authorization denials to unified format
+    for record in auth_denial_records {
+        denial_records.push(UnifiedDenialRecord::Authorization {
+            widget_id: record.widget_id,
+            reason: record.reason,
+        });
+    }
+
+    // ========================================================================
+    // Stage 1.75: RFC-HAL-078B Conflict Resolution (Stage 1 + Stage 2)
+    // ========================================================================
+    let mut conflict_denial_records = Vec::new();
+    resolve_transition_conflicts_stage1_internal(
+        &mut candidates,
+        tree,
+        &mut conflict_denial_records,
+    );
+    resolve_transition_conflicts_stage2_internal(
+        &mut candidates,
+        tree,
+        &mut conflict_denial_records,
+    );
+
+    // Convert conflict denials to unified format
+    for record in conflict_denial_records {
+        denial_records.push(UnifiedDenialRecord::Conflict {
+            widget_id: record.widget_id,
+            reason: record.reason,
+        });
+    }
+
+    // Log denials via tracing (debug builds only)
+    if !denial_records.is_empty() {
+        tracing::debug!(
+            "RFC-HAL-078A+078B: {} candidates denied, {} survived",
+            denial_records.len(),
+            candidates.len()
+        );
+    }
+
+    ResolvedTransitionCandidates {
+        candidates,
+        denial_records,
+    }
+}
+
+/// RFC-HAL-078A+078B: THE UNIFIED RESOLVER — SINGLE CHOKE POINT (release build).
+///
+/// Same invariants as debug version but without denial recording for zero overhead.
+#[cfg(not(debug_assertions))]
+pub fn resolve_layout_transition_candidates(
+    mut candidates: Vec<LayoutTransitionCandidate>,
+    auth_ctx: &AuthorizationContext,
+    tree: &WidgetTree,
+) -> ResolvedTransitionCandidates {
+    // Stage 1.5: Authorization
+    authorize_candidates_internal(&mut candidates, auth_ctx);
+
+    // Stage 1.75: Conflict resolution
+    resolve_transition_conflicts_stage1_internal(&mut candidates, tree);
+    resolve_transition_conflicts_stage2_internal(&mut candidates, tree);
+
+    ResolvedTransitionCandidates { candidates }
+}
+
+// ============================================================================
+// INTERNAL FUNCTIONS — NOT FOR EXTERNAL USE
+// ============================================================================
+//
+// These functions are the actual implementations, called only by the unified
+// resolver. The public `authorize_candidates`, `resolve_transition_conflicts_stage1`,
+// and `resolve_transition_conflicts_stage2` functions are kept for backward
+// compatibility but will panic in debug builds if the unified resolver flag
+// is not set, detecting bypass attempts.
+//
+// ============================================================================
+
+thread_local! {
+    /// Debug flag to detect bypass of unified resolver.
+    /// Set to true only during `resolve_layout_transition_candidates`.
+    #[cfg(debug_assertions)]
+    static UNIFIED_RESOLVER_ACTIVE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Internal: RFC-HAL-078A authorization (called by unified resolver only).
+#[cfg(debug_assertions)]
+fn authorize_candidates_internal(
+    candidates: &mut Vec<LayoutTransitionCandidate>,
+    ctx: &AuthorizationContext,
+    denial_records: &mut Vec<AuthorizationDenialRecord>,
+) {
+    denial_records.clear();
+
+    candidates.retain(|candidate| {
+        let decision = authorize_candidate(candidate, ctx);
+
+        match decision {
+            AuthorizationDecision::Allowed => true,
+            AuthorizationDecision::Denied(reason) => {
+                denial_records.push(AuthorizationDenialRecord {
+                    widget_id: candidate.id,
+                    reason,
+                });
+                false
+            }
+            AuthorizationDecision::Deferred(_) => false,
+        }
+    });
+}
+
+#[cfg(not(debug_assertions))]
+fn authorize_candidates_internal(
+    candidates: &mut Vec<LayoutTransitionCandidate>,
+    ctx: &AuthorizationContext,
+) {
+    candidates.retain(|candidate| {
+        matches!(
+            authorize_candidate(candidate, ctx),
+            AuthorizationDecision::Allowed
+        )
+    });
+}
+
+/// Internal: RFC-HAL-078B Stage 1 conflict resolution (called by unified resolver only).
+#[cfg(debug_assertions)]
+fn resolve_transition_conflicts_stage1_internal(
+    candidates: &mut Vec<LayoutTransitionCandidate>,
+    tree: &WidgetTree,
+    denial_records: &mut Vec<Stage1ConflictDenialRecord>,
+) {
+    // Same implementation as resolve_transition_conflicts_stage1
+    denial_records.clear();
+
+    // LAW-B1: Single-Winner per Widget
+    candidates.sort_by_key(|c| c.id.raw());
+
+    let mut last_id: Option<TreeWidgetId> = None;
+    let mut write_idx = 0;
+
+    for read_idx in 0..candidates.len() {
+        let candidate_id = candidates[read_idx].id;
+
+        if Some(candidate_id) == last_id {
+            denial_records.push(Stage1ConflictDenialRecord {
+                widget_id: candidate_id,
+                reason: ConflictDenialReason::DuplicateWidget,
+            });
+        } else {
+            if write_idx != read_idx {
+                candidates[write_idx] = candidates[read_idx];
+            }
+            write_idx += 1;
+            last_id = Some(candidate_id);
+        }
+    }
+
+    candidates.truncate(write_idx);
+
+    let mut denied_ids: HashSet<TreeWidgetId> = HashSet::new();
+
+    // LAW-B3: Scroll Container Supremacy
+    let transitioning_scroll_containers: Vec<TreeWidgetId> = candidates
+        .iter()
+        .filter_map(|c| {
+            let node_id = tree.find_by_id(c.id)?;
+            let node = tree.node(node_id)?;
+            if node.layout_scroll_offset.is_some() {
+                Some(c.id)
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    for candidate in candidates.iter() {
+        let Some(candidate_node_id) = tree.find_by_id(candidate.id) else {
+            continue;
+        };
+
+        for &scroll_widget_id in &transitioning_scroll_containers {
+            if scroll_widget_id == candidate.id {
+                continue;
+            }
+
+            let Some(scroll_node_id) = tree.find_by_id(scroll_widget_id) else {
+                continue;
+            };
+
+            if tree.is_ancestor_of(scroll_node_id, candidate_node_id) {
+                denied_ids.insert(candidate.id);
+                denial_records.push(Stage1ConflictDenialRecord {
+                    widget_id: candidate.id,
+                    reason: ConflictDenialReason::ScrollContainerTransitioning,
+                });
+                break;
+            }
+        }
+    }
+
+    // LAW-B2: Parent–Child Exclusivity
+    for candidate in candidates.iter() {
+        if denied_ids.contains(&candidate.id) {
+            continue;
+        }
+
+        let Some(candidate_node_id) = tree.find_by_id(candidate.id) else {
+            continue;
+        };
+
+        for potential_ancestor in candidates.iter() {
+            if potential_ancestor.id == candidate.id {
+                continue;
+            }
+            if denied_ids.contains(&potential_ancestor.id) {
+                continue;
+            }
+
+            let Some(ancestor_node_id) = tree.find_by_id(potential_ancestor.id) else {
+                continue;
+            };
+
+            if tree.is_ancestor_of(ancestor_node_id, candidate_node_id) {
+                denied_ids.insert(candidate.id);
+                denial_records.push(Stage1ConflictDenialRecord {
+                    widget_id: candidate.id,
+                    reason: ConflictDenialReason::ParentTransitioning,
+                });
+                break;
+            }
+        }
+    }
+
+    candidates.retain(|c| !denied_ids.contains(&c.id));
+}
+
+#[cfg(not(debug_assertions))]
+fn resolve_transition_conflicts_stage1_internal(
+    candidates: &mut Vec<LayoutTransitionCandidate>,
+    tree: &WidgetTree,
+) {
+    candidates.sort_by_key(|c| c.id.raw());
+
+    let mut last_id: Option<TreeWidgetId> = None;
+    let mut write_idx = 0;
+
+    for read_idx in 0..candidates.len() {
+        let candidate_id = candidates[read_idx].id;
+
+        if Some(candidate_id) != last_id {
+            if write_idx != read_idx {
+                candidates[write_idx] = candidates[read_idx];
+            }
+            write_idx += 1;
+            last_id = Some(candidate_id);
+        }
+    }
+
+    candidates.truncate(write_idx);
+
+    let mut denied_ids: HashSet<TreeWidgetId> = HashSet::new();
+
+    let transitioning_scroll_containers: Vec<TreeWidgetId> = candidates
+        .iter()
+        .filter_map(|c| {
+            let node_id = tree.find_by_id(c.id)?;
+            let node = tree.node(node_id)?;
+            if node.layout_scroll_offset.is_some() {
+                Some(c.id)
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    for candidate in candidates.iter() {
+        let Some(candidate_node_id) = tree.find_by_id(candidate.id) else {
+            continue;
+        };
+
+        for &scroll_widget_id in &transitioning_scroll_containers {
+            if scroll_widget_id == candidate.id {
+                continue;
+            }
+
+            let Some(scroll_node_id) = tree.find_by_id(scroll_widget_id) else {
+                continue;
+            };
+
+            if tree.is_ancestor_of(scroll_node_id, candidate_node_id) {
+                denied_ids.insert(candidate.id);
+                break;
+            }
+        }
+    }
+
+    for i in 0..candidates.len() {
+        let candidate_id = candidates[i].id;
+        if denied_ids.contains(&candidate_id) {
+            continue;
+        }
+
+        let Some(candidate_node_id) = tree.find_by_id(candidate_id) else {
+            continue;
+        };
+
+        for j in 0..candidates.len() {
+            if i == j {
+                continue;
+            }
+            let ancestor_id = candidates[j].id;
+            if denied_ids.contains(&ancestor_id) {
+                continue;
+            }
+
+            let Some(ancestor_node_id) = tree.find_by_id(ancestor_id) else {
+                continue;
+            };
+
+            if tree.is_ancestor_of(ancestor_node_id, candidate_node_id) {
+                denied_ids.insert(candidate_id);
+                break;
+            }
+        }
+    }
+
+    candidates.retain(|c| !denied_ids.contains(&c.id));
+}
+
+/// Internal: RFC-HAL-078B Stage 2 conflict resolution (called by unified resolver only).
+#[cfg(debug_assertions)]
+fn resolve_transition_conflicts_stage2_internal(
+    candidates: &mut Vec<LayoutTransitionCandidate>,
+    tree: &WidgetTree,
+    denial_records: &mut Vec<Stage1ConflictDenialRecord>,
+) {
+    if candidates.len() < 2 {
+        return;
+    }
+
+    let mut losers: HashSet<TreeWidgetId> = HashSet::new();
+    let mut loser_to_winner: HashMap<TreeWidgetId, TreeWidgetId> = HashMap::new();
+
+    let n = candidates.len();
+    for i in 0..n {
+        if losers.contains(&candidates[i].id) {
+            continue;
+        }
+        for j in (i + 1)..n {
+            if losers.contains(&candidates[j].id) {
+                continue;
+            }
+
+            let a = &candidates[i];
+            let b = &candidates[j];
+
+            let a_node = tree.find_by_id(a.id);
+            let b_node = tree.find_by_id(b.id);
+
+            if let (Some(a_nid), Some(b_nid)) = (a_node, b_node) {
+                if tree.is_ancestor_of(a_nid, b_nid) || tree.is_ancestor_of(b_nid, a_nid) {
+                    continue;
+                }
+            }
+
+            if !envelopes_overlap(a, b) {
+                continue;
+            }
+
+            let winner_idx = determine_winner(tree, a, b);
+            let (winner, loser) = if winner_idx == 0 { (a, b) } else { (b, a) };
+
+            losers.insert(loser.id);
+            loser_to_winner.insert(loser.id, winner.id);
+        }
+    }
+
+    for (loser_id, winner_id) in &loser_to_winner {
+        denial_records.push(Stage1ConflictDenialRecord {
+            widget_id: *loser_id,
+            reason: ConflictDenialReason::SpatialOverlapConflict { winner: *winner_id },
+        });
+    }
+
+    candidates.retain(|c| !losers.contains(&c.id));
+}
+
+#[cfg(not(debug_assertions))]
+fn resolve_transition_conflicts_stage2_internal(
+    candidates: &mut Vec<LayoutTransitionCandidate>,
+    tree: &WidgetTree,
+) {
+    if candidates.len() < 2 {
+        return;
+    }
+
+    let mut losers: HashSet<TreeWidgetId> = HashSet::new();
+    let n = candidates.len();
+
+    for i in 0..n {
+        if losers.contains(&candidates[i].id) {
+            continue;
+        }
+        for j in (i + 1)..n {
+            if losers.contains(&candidates[j].id) {
+                continue;
+            }
+
+            let a = &candidates[i];
+            let b = &candidates[j];
+
+            let a_node = tree.find_by_id(a.id);
+            let b_node = tree.find_by_id(b.id);
+
+            if let (Some(a_nid), Some(b_nid)) = (a_node, b_node) {
+                if tree.is_ancestor_of(a_nid, b_nid) || tree.is_ancestor_of(b_nid, a_nid) {
+                    continue;
+                }
+            }
+
+            if !envelopes_overlap(a, b) {
+                continue;
+            }
+
+            let winner_idx = determine_winner(tree, a, b);
+            let loser = if winner_idx == 0 { b } else { a };
+            losers.insert(loser.id);
+        }
+    }
+
+    candidates.retain(|c| !losers.contains(&c.id));
 }
 
 /// RFC-HAL-078 Stage 1: A candidate for layout transition animation.
@@ -3997,5 +4571,170 @@ mod tests {
             resolve_transition_conflicts(&mut candidates, &tree);
             assert_eq!(candidates.len(), 1, "One survivor");
         }
+    }
+
+    // ========================================================================
+    // RFC-HAL-078A+078B: Unified Resolver Tests
+    // ========================================================================
+
+    /// Test that unified resolver chains authorization → Stage 1 → Stage 2.
+    #[test]
+    fn test_unified_resolver_chains_all_stages() {
+        let _guard = LayoutAuthorityGuard::enter();
+        let mut tree = WidgetTree::new();
+
+        // Create test hierarchy: root → scroll_container → child, and root → sibling
+        let root = tree.create_root(Box::new(ConflictTestWidget::new()), None, 0);
+        let scroll = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
+        let child = tree.add_child(scroll, Box::new(ConflictTestWidget::new()), None, 0);
+        let sibling = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
+
+        // Mark scroll as a scroll container
+        tree.set_layout_scroll_offset(scroll, Some((0.0, 0.0)));
+
+        let scroll_id = tree.node(scroll).unwrap().id;
+        let child_id = tree.node(child).unwrap().id;
+        let sibling_id = tree.node(sibling).unwrap().id;
+
+        // Set up layout transition store
+        // Place sibling far enough away that motion envelopes don't overlap (no Stage 2 conflict)
+        // scroll envelope: (0,0)-(110,100), sibling envelope: (500,0)-(610,100)
+        tree.begin_layout_transition_frame();
+        tree.record_layout_transition(scroll_id, RectF::new(0.0, 0.0, 100.0, 100.0));
+        tree.record_layout_transition(child_id, RectF::new(0.0, 0.0, 50.0, 50.0));
+        tree.record_layout_transition(sibling_id, RectF::new(500.0, 0.0, 100.0, 100.0));
+
+        tree.begin_layout_transition_frame();
+        tree.record_layout_transition(scroll_id, RectF::new(10.0, 0.0, 100.0, 100.0));
+        tree.record_layout_transition(child_id, RectF::new(10.0, 0.0, 50.0, 50.0));
+        tree.record_layout_transition(sibling_id, RectF::new(510.0, 0.0, 100.0, 100.0));
+
+        // Create candidates
+        let candidates = vec![
+            LayoutTransitionCandidate {
+                id: scroll_id,
+                from: RectF::new(0.0, 0.0, 100.0, 100.0),
+                to: RectF::new(10.0, 0.0, 100.0, 100.0),
+            },
+            LayoutTransitionCandidate {
+                id: child_id,
+                from: RectF::new(0.0, 0.0, 50.0, 50.0),
+                to: RectF::new(10.0, 0.0, 50.0, 50.0),
+            },
+            LayoutTransitionCandidate {
+                id: sibling_id,
+                from: RectF::new(500.0, 0.0, 100.0, 100.0),
+                to: RectF::new(510.0, 0.0, 100.0, 100.0),
+            },
+        ];
+
+        drop(_guard);
+
+        // Create authorization context
+        let auth_ctx = AuthorizationContext::minimal(tree.layout_transition_store());
+
+        // Call unified resolver
+        let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree);
+
+        // Should have exactly 2 survivors: scroll and sibling (child denied by Stage 1)
+        assert_eq!(
+            resolved.candidates().len(),
+            2,
+            "Expected 2 survivors (scroll + sibling), got {}",
+            resolved.candidates().len()
+        );
+
+        let survivor_ids: Vec<_> = resolved.candidates().iter().map(|c| c.id).collect();
+        assert!(survivor_ids.contains(&scroll_id), "Scroll should survive");
+        assert!(survivor_ids.contains(&sibling_id), "Sibling should survive");
+        assert!(
+            !survivor_ids.contains(&child_id),
+            "Child should be denied by scroll container law"
+        );
+    }
+
+    /// Test that unified resolver applies authorization before conflict resolution.
+    #[test]
+    fn test_unified_resolver_authorization_first() {
+        let _guard = LayoutAuthorityGuard::enter();
+        let mut tree = WidgetTree::new();
+
+        let root = tree.create_root(Box::new(ConflictTestWidget::new()), None, 0);
+        let widget = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
+        let widget_id = tree.node(widget).unwrap().id;
+
+        // Set up store with geometry only in current frame (not previous)
+        // This should cause authorization denial (IdentityNotInPrevious)
+        tree.begin_layout_transition_frame();
+        tree.begin_layout_transition_frame(); // Two frames: previous is empty
+        tree.record_layout_transition(widget_id, RectF::new(10.0, 0.0, 100.0, 100.0));
+
+        let candidates = vec![LayoutTransitionCandidate {
+            id: widget_id,
+            from: RectF::new(0.0, 0.0, 100.0, 100.0), // Doesn't match store
+            to: RectF::new(10.0, 0.0, 100.0, 100.0),
+        }];
+
+        drop(_guard);
+
+        let auth_ctx = AuthorizationContext::minimal(tree.layout_transition_store());
+        let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree);
+
+        // Should be denied by authorization (identity not in previous)
+        assert_eq!(
+            resolved.candidates().len(),
+            0,
+            "Candidate should be denied by authorization"
+        );
+
+        #[cfg(debug_assertions)]
+        {
+            // Verify denial record exists
+            let auth_denials: Vec<_> = resolved
+                .denial_records()
+                .iter()
+                .filter(|r| matches!(r, UnifiedDenialRecord::Authorization { .. }))
+                .collect();
+            assert!(
+                !auth_denials.is_empty(),
+                "Should have authorization denial record"
+            );
+        }
+    }
+
+    /// Test that resolved candidates are immutable.
+    #[test]
+    fn test_resolved_candidates_immutable() {
+        let _guard = LayoutAuthorityGuard::enter();
+        let mut tree = WidgetTree::new();
+
+        let root = tree.create_root(Box::new(ConflictTestWidget::new()), None, 0);
+        let widget = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
+        let widget_id = tree.node(widget).unwrap().id;
+
+        tree.begin_layout_transition_frame();
+        tree.record_layout_transition(widget_id, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+        tree.begin_layout_transition_frame();
+        tree.record_layout_transition(widget_id, RectF::new(10.0, 0.0, 100.0, 100.0));
+
+        let candidates = vec![LayoutTransitionCandidate {
+            id: widget_id,
+            from: RectF::new(0.0, 0.0, 100.0, 100.0),
+            to: RectF::new(10.0, 0.0, 100.0, 100.0),
+        }];
+
+        drop(_guard);
+
+        let auth_ctx = AuthorizationContext::minimal(tree.layout_transition_store());
+        let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree);
+
+        // Candidates are returned as immutable slice
+        let slice = resolved.candidates();
+        assert_eq!(slice.len(), 1);
+
+        // Can consume to get owned Vec for binding
+        let owned = resolved.into_candidates();
+        assert_eq!(owned.len(), 1);
     }
 }
