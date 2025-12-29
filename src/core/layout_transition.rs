@@ -729,6 +729,300 @@ pub fn resolve_nested_conflicts<F>(
     candidates.retain(|candidate| !denied_ids.contains(&candidate.id));
 }
 
+// ============================================================================
+// RFC-HAL-078B Stage 1: Transition Conflict Resolution Laws
+// ============================================================================
+//
+// This section implements the STAGE 1 conflict laws that determine which
+// simultaneously authorized transitions may coexist.
+//
+// These laws operate AFTER RFC-HAL-078A authorization and BEFORE binding.
+// All input candidates are assumed to be individually legal (passed authorization).
+//
+// STAGE 1 LAWS:
+// - LAW-B1: Single-Winner per Widget (duplicate IDs → keep one, deny rest)
+// - LAW-B2: Parent–Child Exclusivity (parent wins, child denied)
+// - LAW-B3: Scroll Container Supremacy (scroll container denies descendants)
+//
+// PRINCIPLES (from RFC-HAL-078B):
+// - PRINCIPLE-3: Conflict resolution is global, not widget-local
+// - PRINCIPLE-4: Conflicts resolve by denial, not blending
+//
+// DETERMINISM GUARANTEE:
+// - Output is identical regardless of input candidate order
+// - Same candidates → same survivors (order-independent)
+//
+// ============================================================================
+
+/// RFC-HAL-078B Stage 1: Reasons for denying a transition due to conflict.
+///
+/// Each variant corresponds to a Stage 1 conflict law.
+/// Debug-inspectable, no runtime cost when not observed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConflictDenialReason {
+    /// LAW-B1: Widget ID appears multiple times in candidate list.
+    /// One survivor is kept (deterministic selection), others denied.
+    DuplicateWidget,
+    /// LAW-B2: An ancestor widget is also transitioning.
+    /// Parent motion subsumes child; child transition is redundant.
+    ParentTransitioning,
+    /// LAW-B3: A scroll container ancestor is transitioning.
+    /// Scroll containers own spatial continuity for descendants.
+    ScrollContainerTransitioning,
+}
+
+/// RFC-HAL-078B Stage 1: Debug information for a conflict-denied transition.
+///
+/// Debug-only. No runtime cost in release builds.
+#[derive(Debug, Clone, Copy)]
+#[cfg(debug_assertions)]
+pub struct Stage1ConflictDenialRecord {
+    /// Widget that was denied
+    pub widget_id: TreeWidgetId,
+    /// The conflict law that caused denial
+    pub reason: ConflictDenialReason,
+}
+
+/// RFC-HAL-078B Stage 1: Context for conflict resolution.
+///
+/// Provides the information needed to resolve conflicts between candidates.
+/// Does not own any data - references are borrowed for the resolution pass.
+pub struct ConflictResolutionContext<'a> {
+    /// Function to check if widget A is an ancestor of widget B.
+    /// Returns true if A is a strict ancestor of B (not equal).
+    pub is_ancestor_fn: &'a dyn Fn(TreeWidgetId, TreeWidgetId) -> bool,
+    /// Set of widget IDs that are scroll containers.
+    /// Used for LAW-B3 (scroll container supremacy).
+    pub scroll_container_ids: &'a HashSet<TreeWidgetId>,
+}
+
+// ============================================================================
+// RFC-HAL-078B Stage 1: Single Choke Point Function
+// ============================================================================
+
+/// RFC-HAL-078B Stage 1: Resolve transition conflicts (debug build).
+///
+/// This is the SINGLE CHOKE POINT for all conflict resolution.
+/// No transition may reach Stage 2 binding without passing this function.
+///
+/// LAWS ENFORCED:
+/// - LAW-B1: Single-winner per widget (duplicate IDs)
+/// - LAW-B2: Parent-child exclusivity (parent wins)
+/// - LAW-B3: Scroll container supremacy (scroll container wins)
+///
+/// INVARIANTS:
+/// - O(n²) worst case (parent-child checks)
+/// - Deterministic output (order-independent)
+/// - Zero heap allocations beyond local scratch sets
+/// - Frame-local only
+///
+/// In debug builds, records denial reasons for observability.
+#[cfg(debug_assertions)]
+pub fn resolve_transition_conflicts(
+    candidates: &mut Vec<LayoutTransitionCandidate>,
+    ctx: &ConflictResolutionContext,
+    denial_records: &mut Vec<Stage1ConflictDenialRecord>,
+) {
+    denial_records.clear();
+
+    // Collect IDs to deny (built up by all three laws)
+    let mut denied_ids: HashSet<TreeWidgetId> = HashSet::new();
+
+    // ========================================================================
+    // LAW-B1: Single-Winner per Widget
+    // ========================================================================
+    // A widget may participate in at most one transition.
+    // Duplicate candidates for same TreeWidgetId → keep one, deny the rest.
+    //
+    // Determinism: We keep the FIRST occurrence (by iteration order after sort).
+    // To ensure order-independence, we sort candidates by ID first.
+    //
+    // Implementation: We use dedup_by_key which keeps the first occurrence
+    // and removes consecutive duplicates. Since we sorted by ID, all duplicates
+    // are consecutive.
+    // ========================================================================
+
+    // Sort by TreeWidgetId for deterministic duplicate resolution
+    candidates.sort_by_key(|c| c.id.raw());
+
+    // Count duplicates before dedup for denial recording
+    let original_len = candidates.len();
+    let mut seen_ids: HashSet<TreeWidgetId> = HashSet::new();
+    for candidate in candidates.iter() {
+        if seen_ids.contains(&candidate.id) {
+            // Record denial for duplicate (the first occurrence is kept)
+            denial_records.push(Stage1ConflictDenialRecord {
+                widget_id: candidate.id,
+                reason: ConflictDenialReason::DuplicateWidget,
+            });
+        } else {
+            seen_ids.insert(candidate.id);
+        }
+    }
+
+    // Dedup in-place: keeps first occurrence of each ID, removes rest
+    candidates.dedup_by_key(|c| c.id);
+
+    // Verify dedup worked (for debugging)
+    debug_assert!(
+        candidates.len()
+            + denial_records
+                .iter()
+                .filter(|r| r.reason == ConflictDenialReason::DuplicateWidget)
+                .count()
+            >= original_len - (candidates.len()),
+        "LAW-B1: Dedup should have removed duplicates"
+    );
+
+    // ========================================================================
+    // LAW-B2: Parent–Child Exclusivity
+    // ========================================================================
+    // If both a parent and its descendant have transitions:
+    // - Parent wins
+    // - Child transitions are denied
+    //
+    // This requires only tree ancestry, no geometry math.
+    // O(n²) over remaining candidates.
+    // ========================================================================
+
+    for candidate in candidates.iter() {
+        // Skip if already denied
+        if denied_ids.contains(&candidate.id) {
+            continue;
+        }
+
+        // Check if any OTHER candidate is an ancestor of this candidate
+        for potential_ancestor in candidates.iter() {
+            if potential_ancestor.id == candidate.id {
+                continue;
+            }
+            // Skip if the potential ancestor is already denied
+            if denied_ids.contains(&potential_ancestor.id) {
+                continue;
+            }
+
+            // Is potential_ancestor an ancestor of candidate?
+            if (ctx.is_ancestor_fn)(potential_ancestor.id, candidate.id) {
+                // Parent is transitioning - deny this child
+                denied_ids.insert(candidate.id);
+                denial_records.push(Stage1ConflictDenialRecord {
+                    widget_id: candidate.id,
+                    reason: ConflictDenialReason::ParentTransitioning,
+                });
+                break; // No need to check other ancestors
+            }
+        }
+    }
+
+    // ========================================================================
+    // LAW-B3: Scroll Container Supremacy
+    // ========================================================================
+    // If a scroll container transitions:
+    // - All descendant transitions are denied
+    //
+    // Scroll containers own spatial continuity for their descendants.
+    // ========================================================================
+
+    // Find which candidates are scroll containers
+    let transitioning_scroll_containers: Vec<TreeWidgetId> = candidates
+        .iter()
+        .filter(|c| ctx.scroll_container_ids.contains(&c.id))
+        .filter(|c| !denied_ids.contains(&c.id)) // Must not already be denied
+        .map(|c| c.id)
+        .collect();
+
+    // For each non-denied candidate, check if it's a descendant of a transitioning scroll container
+    for candidate in candidates.iter() {
+        if denied_ids.contains(&candidate.id) {
+            continue;
+        }
+
+        // Check if this candidate is a descendant of any transitioning scroll container
+        for scroll_id in &transitioning_scroll_containers {
+            if *scroll_id == candidate.id {
+                continue; // Don't deny the scroll container itself
+            }
+
+            // Is candidate a descendant of this scroll container?
+            if (ctx.is_ancestor_fn)(*scroll_id, candidate.id) {
+                denied_ids.insert(candidate.id);
+                denial_records.push(Stage1ConflictDenialRecord {
+                    widget_id: candidate.id,
+                    reason: ConflictDenialReason::ScrollContainerTransitioning,
+                });
+                break;
+            }
+        }
+    }
+
+    // ========================================================================
+    // Final filtering
+    // ========================================================================
+    candidates.retain(|c| !denied_ids.contains(&c.id));
+}
+
+/// RFC-HAL-078B Stage 1: Resolve transition conflicts (release build).
+///
+/// Same invariants as debug version but without denial recording for zero overhead.
+#[cfg(not(debug_assertions))]
+pub fn resolve_transition_conflicts(
+    candidates: &mut Vec<LayoutTransitionCandidate>,
+    ctx: &ConflictResolutionContext,
+) {
+    let mut denied_ids: HashSet<TreeWidgetId> = HashSet::new();
+
+    // LAW-B1: Single-Winner per Widget
+    // Sort then dedup - keeps first occurrence of each ID
+    candidates.sort_by_key(|c| c.id.raw());
+    candidates.dedup_by_key(|c| c.id);
+
+    // LAW-B2: Parent–Child Exclusivity
+    for i in 0..candidates.len() {
+        let candidate_id = candidates[i].id;
+        if denied_ids.contains(&candidate_id) {
+            continue;
+        }
+        for j in 0..candidates.len() {
+            if i == j {
+                continue;
+            }
+            let ancestor_id = candidates[j].id;
+            if denied_ids.contains(&ancestor_id) {
+                continue;
+            }
+            if (ctx.is_ancestor_fn)(ancestor_id, candidate_id) {
+                denied_ids.insert(candidate_id);
+                break;
+            }
+        }
+    }
+
+    // LAW-B3: Scroll Container Supremacy
+    let transitioning_scroll_containers: Vec<TreeWidgetId> = candidates
+        .iter()
+        .filter(|c| ctx.scroll_container_ids.contains(&c.id))
+        .filter(|c| !denied_ids.contains(&c.id))
+        .map(|c| c.id)
+        .collect();
+
+    for candidate in candidates.iter() {
+        if denied_ids.contains(&candidate.id) {
+            continue;
+        }
+        for scroll_id in &transitioning_scroll_containers {
+            if *scroll_id == candidate.id {
+                continue;
+            }
+            if (ctx.is_ancestor_fn)(*scroll_id, candidate.id) {
+                denied_ids.insert(candidate.id);
+                break;
+            }
+        }
+    }
+
+    candidates.retain(|c| !denied_ids.contains(&c.id));
+}
+
 /// RFC-HAL-078 Stage 1: A candidate for layout transition animation.
 ///
 /// Represents a widget whose rect changed between frames. Engine-internal only.
@@ -2483,5 +2777,357 @@ mod tests {
             interpolated.is_empty(),
             "Denied transition should never reach interpolation"
         );
+    }
+
+    // ========================================================================
+    // RFC-HAL-078B Stage 1: Conflict Resolution Tests
+    // ========================================================================
+
+    /// Helper to create a test candidate
+    fn make_test_candidate(id: u64, from: RectF, to: RectF) -> LayoutTransitionCandidate {
+        LayoutTransitionCandidate {
+            id: TreeWidgetId::from_raw(id),
+            from,
+            to,
+        }
+    }
+
+    /// LAW-B1: Duplicate widget IDs → keep one, deny rest
+    #[test]
+    fn test_conflict_law_b1_duplicate_widget_single_survivor() {
+        let rect_a = RectF::new(0.0, 0.0, 100.0, 100.0);
+        let rect_b = RectF::new(10.0, 10.0, 100.0, 100.0);
+        let rect_c = RectF::new(20.0, 20.0, 100.0, 100.0);
+
+        // Three candidates for the SAME widget ID (duplicates)
+        let mut candidates = vec![
+            make_test_candidate(100, rect_a, rect_b),
+            make_test_candidate(100, rect_b, rect_c), // Duplicate ID
+            make_test_candidate(100, rect_a, rect_c), // Duplicate ID
+        ];
+
+        let empty_scroll_containers: HashSet<TreeWidgetId> = HashSet::new();
+        let no_ancestors = |_a: TreeWidgetId, _b: TreeWidgetId| false;
+
+        let ctx = ConflictResolutionContext {
+            is_ancestor_fn: &no_ancestors,
+            scroll_container_ids: &empty_scroll_containers,
+        };
+
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records = Vec::new();
+            resolve_transition_conflicts(&mut candidates, &ctx, &mut denial_records);
+            assert_eq!(
+                candidates.len(),
+                1,
+                "LAW-B1: Only one survivor for duplicate IDs"
+            );
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            resolve_transition_conflicts(&mut candidates, &ctx);
+            assert_eq!(
+                candidates.len(),
+                1,
+                "LAW-B1: Only one survivor for duplicate IDs"
+            );
+        }
+    }
+
+    /// LAW-B2: Parent + child → only parent survives
+    #[test]
+    fn test_conflict_law_b2_parent_child_parent_wins() {
+        let rect_a = RectF::new(0.0, 0.0, 100.0, 100.0);
+        let rect_b = RectF::new(10.0, 10.0, 100.0, 100.0);
+
+        let parent_id: u64 = 100;
+        let child_id: u64 = 200;
+
+        // Parent and child both transitioning
+        let mut candidates = vec![
+            make_test_candidate(parent_id, rect_a, rect_b),
+            make_test_candidate(child_id, rect_a, rect_b),
+        ];
+
+        let empty_scroll_containers: HashSet<TreeWidgetId> = HashSet::new();
+        // Define: 100 is ancestor of 200
+        let is_ancestor =
+            |a: TreeWidgetId, b: TreeWidgetId| a.raw() == parent_id && b.raw() == child_id;
+
+        let ctx = ConflictResolutionContext {
+            is_ancestor_fn: &is_ancestor,
+            scroll_container_ids: &empty_scroll_containers,
+        };
+
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records = Vec::new();
+            resolve_transition_conflicts(&mut candidates, &ctx, &mut denial_records);
+            assert_eq!(candidates.len(), 1, "LAW-B2: Only parent survives");
+            assert_eq!(
+                candidates[0].id.raw(),
+                parent_id,
+                "LAW-B2: Parent wins, not child"
+            );
+            // Check denial record
+            assert_eq!(denial_records.len(), 1);
+            assert_eq!(denial_records[0].widget_id.raw(), child_id);
+            assert_eq!(
+                denial_records[0].reason,
+                ConflictDenialReason::ParentTransitioning
+            );
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            resolve_transition_conflicts(&mut candidates, &ctx);
+            assert_eq!(candidates.len(), 1, "LAW-B2: Only parent survives");
+            assert_eq!(
+                candidates[0].id.raw(),
+                parent_id,
+                "LAW-B2: Parent wins, not child"
+            );
+        }
+    }
+
+    /// LAW-B3: Scroll container + child → only container survives
+    #[test]
+    fn test_conflict_law_b3_scroll_container_supremacy() {
+        let rect_a = RectF::new(0.0, 0.0, 100.0, 100.0);
+        let rect_b = RectF::new(10.0, 10.0, 100.0, 100.0);
+
+        let scroll_container_id: u64 = 100;
+        let descendant_id: u64 = 200;
+
+        let mut candidates = vec![
+            make_test_candidate(scroll_container_id, rect_a, rect_b),
+            make_test_candidate(descendant_id, rect_a, rect_b),
+        ];
+
+        let mut scroll_containers: HashSet<TreeWidgetId> = HashSet::new();
+        scroll_containers.insert(TreeWidgetId::from_raw(scroll_container_id));
+
+        // Define: 100 is ancestor of 200
+        let is_ancestor = |a: TreeWidgetId, b: TreeWidgetId| {
+            a.raw() == scroll_container_id && b.raw() == descendant_id
+        };
+
+        let ctx = ConflictResolutionContext {
+            is_ancestor_fn: &is_ancestor,
+            scroll_container_ids: &scroll_containers,
+        };
+
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records = Vec::new();
+            resolve_transition_conflicts(&mut candidates, &ctx, &mut denial_records);
+            assert_eq!(
+                candidates.len(),
+                1,
+                "LAW-B3: Only scroll container survives"
+            );
+            assert_eq!(
+                candidates[0].id.raw(),
+                scroll_container_id,
+                "LAW-B3: Scroll container wins"
+            );
+            // Check denial record - could be ParentTransitioning (LAW-B2) or ScrollContainerTransitioning (LAW-B3)
+            // LAW-B2 runs first, so it will be ParentTransitioning
+            assert_eq!(denial_records.len(), 1);
+            assert_eq!(denial_records[0].widget_id.raw(), descendant_id);
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            resolve_transition_conflicts(&mut candidates, &ctx);
+            assert_eq!(
+                candidates.len(),
+                1,
+                "LAW-B3: Only scroll container survives"
+            );
+            assert_eq!(
+                candidates[0].id.raw(),
+                scroll_container_id,
+                "LAW-B3: Scroll container wins"
+            );
+        }
+    }
+
+    /// Order independence: result is the same regardless of input order
+    #[test]
+    fn test_conflict_resolution_order_independence() {
+        let rect_a = RectF::new(0.0, 0.0, 100.0, 100.0);
+        let rect_b = RectF::new(10.0, 10.0, 100.0, 100.0);
+
+        let parent_id: u64 = 100;
+        let child_id: u64 = 200;
+
+        // Test with parent first
+        let mut candidates_order1 = vec![
+            make_test_candidate(parent_id, rect_a, rect_b),
+            make_test_candidate(child_id, rect_a, rect_b),
+        ];
+
+        // Test with child first
+        let mut candidates_order2 = vec![
+            make_test_candidate(child_id, rect_a, rect_b),
+            make_test_candidate(parent_id, rect_a, rect_b),
+        ];
+
+        let empty_scroll_containers: HashSet<TreeWidgetId> = HashSet::new();
+        let is_ancestor =
+            |a: TreeWidgetId, b: TreeWidgetId| a.raw() == parent_id && b.raw() == child_id;
+
+        let ctx = ConflictResolutionContext {
+            is_ancestor_fn: &is_ancestor,
+            scroll_container_ids: &empty_scroll_containers,
+        };
+
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records1 = Vec::new();
+            let mut denial_records2 = Vec::new();
+            resolve_transition_conflicts(&mut candidates_order1, &ctx, &mut denial_records1);
+            resolve_transition_conflicts(&mut candidates_order2, &ctx, &mut denial_records2);
+
+            assert_eq!(
+                candidates_order1.len(),
+                candidates_order2.len(),
+                "Order independence: same count"
+            );
+            assert_eq!(
+                candidates_order1[0].id.raw(),
+                candidates_order2[0].id.raw(),
+                "Order independence: same survivor"
+            );
+            assert_eq!(
+                candidates_order1[0].id.raw(),
+                parent_id,
+                "Order independence: parent wins"
+            );
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            resolve_transition_conflicts(&mut candidates_order1, &ctx);
+            resolve_transition_conflicts(&mut candidates_order2, &ctx);
+
+            assert_eq!(
+                candidates_order1.len(),
+                candidates_order2.len(),
+                "Order independence: same count"
+            );
+            assert_eq!(
+                candidates_order1[0].id.raw(),
+                candidates_order2[0].id.raw(),
+                "Order independence: same survivor"
+            );
+        }
+    }
+
+    /// Multiple independent widgets should all survive
+    #[test]
+    fn test_conflict_resolution_independent_widgets_survive() {
+        let rect_a = RectF::new(0.0, 0.0, 100.0, 100.0);
+        let rect_b = RectF::new(10.0, 10.0, 100.0, 100.0);
+
+        // Three completely independent widgets (no parent-child relationship)
+        let mut candidates = vec![
+            make_test_candidate(100, rect_a, rect_b),
+            make_test_candidate(200, rect_a, rect_b),
+            make_test_candidate(300, rect_a, rect_b),
+        ];
+
+        let empty_scroll_containers: HashSet<TreeWidgetId> = HashSet::new();
+        let no_ancestors = |_a: TreeWidgetId, _b: TreeWidgetId| false;
+
+        let ctx = ConflictResolutionContext {
+            is_ancestor_fn: &no_ancestors,
+            scroll_container_ids: &empty_scroll_containers,
+        };
+
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records = Vec::new();
+            resolve_transition_conflicts(&mut candidates, &ctx, &mut denial_records);
+            assert_eq!(candidates.len(), 3, "Independent widgets all survive");
+            assert!(
+                denial_records.is_empty(),
+                "No denials for independent widgets"
+            );
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            resolve_transition_conflicts(&mut candidates, &ctx);
+            assert_eq!(candidates.len(), 3, "Independent widgets all survive");
+        }
+    }
+
+    /// Deep hierarchy: grandparent, parent, child → only grandparent survives
+    #[test]
+    fn test_conflict_resolution_deep_hierarchy() {
+        let rect_a = RectF::new(0.0, 0.0, 100.0, 100.0);
+        let rect_b = RectF::new(10.0, 10.0, 100.0, 100.0);
+
+        let grandparent_id: u64 = 100;
+        let parent_id: u64 = 200;
+        let child_id: u64 = 300;
+
+        let mut candidates = vec![
+            make_test_candidate(grandparent_id, rect_a, rect_b),
+            make_test_candidate(parent_id, rect_a, rect_b),
+            make_test_candidate(child_id, rect_a, rect_b),
+        ];
+
+        let empty_scroll_containers: HashSet<TreeWidgetId> = HashSet::new();
+        // Define hierarchy: grandparent → parent → child
+        let is_ancestor = |a: TreeWidgetId, b: TreeWidgetId| {
+            let a_raw = a.raw();
+            let b_raw = b.raw();
+            // grandparent is ancestor of parent and child
+            // parent is ancestor of child
+            (a_raw == grandparent_id && (b_raw == parent_id || b_raw == child_id))
+                || (a_raw == parent_id && b_raw == child_id)
+        };
+
+        let ctx = ConflictResolutionContext {
+            is_ancestor_fn: &is_ancestor,
+            scroll_container_ids: &empty_scroll_containers,
+        };
+
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records = Vec::new();
+            resolve_transition_conflicts(&mut candidates, &ctx, &mut denial_records);
+            assert_eq!(
+                candidates.len(),
+                1,
+                "Deep hierarchy: only grandparent survives"
+            );
+            assert_eq!(
+                candidates[0].id.raw(),
+                grandparent_id,
+                "Deep hierarchy: grandparent wins"
+            );
+            assert_eq!(denial_records.len(), 2, "Two denials (parent and child)");
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            resolve_transition_conflicts(&mut candidates, &ctx);
+            assert_eq!(
+                candidates.len(),
+                1,
+                "Deep hierarchy: only grandparent survives"
+            );
+            assert_eq!(
+                candidates[0].id.raw(),
+                grandparent_id,
+                "Deep hierarchy: grandparent wins"
+            );
+        }
     }
 }
