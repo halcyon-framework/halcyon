@@ -1,0 +1,284 @@
+# RFC-HAL-118B: ListView — Columnar List Contract
+
+**Status:** Design / Binding
+**Layer:** Widget (Tier-1 Composite)
+**Depends on:**
+
+* RFC-HAL-010 (Widget System)
+* RFC-HAL-011 (Tier-1 Widgets)
+* RFC-HAL-079 (Unified Event Flow)
+* RFC-HAL-086 (Scroll and Viewport System)
+* RFC-HAL-114 (List and ListItem Selection Model)
+* RFC-HAL-118 / RFC-HAL-118A (List / List v1 Scope)
+* RFC-HAL-135 / 135A / 135B / 136 (Selection Semantics)
+
+**Does NOT depend on:**
+Tree, hierarchy, expand/collapse, sorting, column resize, grouping, data models, view containers.
+
+---
+
+## 1. Purpose
+
+This RFC defines **ListView** as a **columnar, table-like view** built **strictly on top of List**.
+
+ListView introduces **columns and headers** only.
+It **does not** introduce hierarchy, collapse/expand, or new interaction semantics.
+
+TreeView and hierarchical views are explicitly **out of scope** and will be layered later via projection.
+
+---
+
+## 2. Core Principle
+
+> **ListView = List + column layout**
+> **Nothing more. Nothing less.**
+
+ListView is a *presentation and layout specialization*, not a behavioral widget.
+
+---
+
+## 3. Non-Goals (Hard Exclusions)
+
+ListView **MUST NOT**:
+
+* Introduce hierarchy or parent/child relationships
+* Support expand/collapse
+* Introduce column resizing
+* Introduce sorting or grouping
+* Modify selection semantics
+* Own or duplicate selection state
+* Own scroll state independently
+* Introduce data models or adapters
+* Perform policy decisions
+
+Violations invalidate this RFC.
+
+---
+
+## 4. Relationship to Other Widgets
+
+| Widget                | Role                                                |
+| --------------------- | --------------------------------------------------- |
+| List                  | Owns selection, range logic, drag, virtualization   |
+| ListView              | Defines columnar layout & headers                   |
+| TreeView              | Future composition: ListView + hierarchy projection |
+| Disclosure / Expander | Separate widget (future)                            |
+
+---
+
+## 5. Structural Definition
+
+### 5.1 Widget Identity
+
+* ListView is a **distinct widget**
+* Internally owns exactly **one List instance**
+* List identity and lifecycle remain authoritative
+
+---
+
+## 6. Row Model
+
+* ListView rows are **flat**
+* One List item = one ListView row
+* Row identity = List item identity
+* Row order = List order
+
+No transformation, filtering, or grouping is allowed.
+
+---
+
+## 7. Column Model
+
+### 7.1 Column Definition
+
+Columns are declared explicitly and immutably:
+
+```rust
+ListViewColumn {
+    id: ColumnId,
+    width: f32,
+    cell_renderer: fn(row_id, column_id, rect, &mut PaintContext)
+}
+```
+
+### 7.2 Column Invariants
+
+* Column `id` is stable
+* Column `width` is fixed (no resize)
+* Column order is fixed
+* Column renderer is pure (no state mutation)
+
+---
+
+## 8. Header Model
+
+### 8.1 Header Row
+
+* Header row is rendered by ListView
+* Header height is fixed
+* Header is **not selectable**
+* Header does **not** participate in List selection
+
+### 8.2 Scroll Behavior
+
+* Vertical scroll: header is fixed
+* Horizontal scroll (future): header scrolls with content
+
+No sticky logic beyond this.
+
+---
+
+## 9. Layout Model
+
+### 9.1 Vertical Layout
+
+* Vertical layout is delegated entirely to List
+* ListView **must not** compute row Y positions
+
+### 9.2 Horizontal Layout
+
+* Columns define horizontal segmentation
+* Cell rect = row rect ∩ column rect
+
+---
+
+## 10. Rendering Model
+
+Rendering proceeds in this order:
+
+1. Header background
+2. Header cells (per column)
+3. List background
+4. Rows (delegated to List)
+5. Per-cell rendering via column renderers
+
+ListView **does not** render selection visuals directly.
+
+---
+
+## 11. Selection Semantics
+
+### 11.1 Ownership
+
+* Selection state is owned by List
+* ListView forwards all input events unchanged
+
+### 11.2 Guarantees
+
+* Shift-click behavior identical to List
+* Drag selection identical to List
+* Transactional selection unchanged
+* No column-specific selection
+
+---
+
+## 12. Input Routing
+
+* Input routing follows RFC-HAL-079
+* Hit testing:
+
+    * Row hit → List
+    * Column awareness is layout-only
+* Header receives pointer events but does not modify selection
+
+---
+
+## 13. Virtualization
+
+* Virtualization is fully owned by List
+* ListView must not:
+
+    * Track visible ranges
+    * Cache row geometry
+    * Interfere with realization logic
+
+Cells are rendered only for realized rows.
+
+---
+
+## 14. State Model
+
+ListView owns **no persistent interaction state**.
+
+Allowed internal state:
+
+* Column definitions
+* Header metrics
+
+Forbidden:
+
+* Selection state
+* Scroll offsets
+* Focus state
+* Transaction state
+
+---
+
+## 15. API Surface (Conceptual)
+
+```rust
+ListView::new(
+    list: List,
+    columns: Vec<ListViewColumn>,
+)
+```
+
+No mutation APIs for columns in v1.
+
+---
+
+## 16. Performance Constraints
+
+* O(visible_rows × columns) rendering only
+* No per-frame allocations proportional to total row count
+* No additional hit-testing passes
+
+---
+
+## 17. Error Conditions
+
+ListView must fail fast (debug) if:
+
+* Column widths sum to NaN or negative
+* Duplicate column IDs are provided
+* Cell renderer panics
+
+---
+
+## 18. Future Extensions (Explicitly Deferred)
+
+* Column resize → separate RFC
+* Sorting → separate RFC
+* Grouping → separate RFC
+* TreeView → separate RFC
+* Sticky headers → separate RFC
+
+No placeholders permitted in code.
+
+---
+
+## 19. Compliance Checklist
+
+A ListView implementation is compliant iff:
+
+* List selection behavior is unchanged
+* List tests pass without modification
+* No hierarchy exists
+* No expand/collapse exists
+* No policy logic exists
+* Virtualization is untouched
+
+---
+
+## 20. Final Law
+
+> **ListView is not a Tree.
+> ListView is not a data model.
+> ListView is not a policy engine.
+> ListView is a columnar projection of List.**
+
+Anything else is illegal.
+
+---
+
+**End of RFC-HAL-118B**
