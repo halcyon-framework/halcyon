@@ -108,6 +108,36 @@ impl ScrollArea {
         }
     }
 
+    /// Sentinel value indicating ScrollArea should use tree children for content.
+    const CONTENT_FROM_CHILDREN: NodeId = NodeId(usize::MAX);
+
+    /// Create a ScrollArea that discovers its content from tree children.
+    ///
+    /// RFC-HAL-118B: This constructor is intended for use when the content NodeId
+    /// is not known at construction time (e.g., when ListView creates an internal
+    /// ScrollArea before the List is added to the tree).
+    ///
+    /// The ScrollArea will use the first child from the tree during layout.
+    /// If no children are found, layout will return zero size.
+    pub fn new_from_children() -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            content: Self::CONTENT_FROM_CHILDREN, // Sentinel: will use tree children instead
+            state: ScrollState::new(),
+            show_scrollbars: true,
+            enable_scrollbar_v: true,
+            enable_scrollbar_h: false,
+            configured_viewport: None,
+            scrollbar_v: ScrollbarV::new(),
+            scrollbar_h: ScrollbarH::new(),
+            scroll_group: None,
+            link_frame_token: 0,
+            smooth: ScrollContainer::new(),
+            #[cfg(debug_assertions)]
+            warned_no_tight_constraints: false,
+        }
+    }
+
     /// Set fixed viewport size (width, height)
     /// ScrollArea will always be this size, regardless of parent constraints
     pub fn with_viewport_size(mut self, width: f32, height: f32) -> Self {
@@ -799,8 +829,22 @@ impl Widget for ScrollArea {
         &mut self,
         cx: &mut LayoutContext,
         constraints: Constraints,
-        _children: &[NodeId],
+        children: &[NodeId],
     ) -> LayoutResult {
+        // RFC-HAL-118B: Support dynamic content discovery from tree children.
+        // If self.content is the sentinel, use first tree child instead.
+        // This enables ScrollArea to be created before its content is added to the tree.
+        let content = if self.content == Self::CONTENT_FROM_CHILDREN {
+            match children.first().copied() {
+                Some(child) => child,
+                None => {
+                    // No children and no explicit content - return empty
+                    return LayoutResult::new(Size::zero(), Size::zero());
+                }
+            }
+        } else {
+            self.content
+        };
         // RFC-HAL-011 Section 3.9:
         // 1. Determine viewport (configured or from constraints)
         // 2. Layout content with constrained width, infinite height
@@ -850,7 +894,7 @@ impl Widget for ScrollArea {
         // RFC-HAL-131A: Get content size from child layout result
         // RFC-HAL-134: Use engine helper to ensure pre_layout() is called.
         // INV-PHASE-TRANSITION-1: No widget calls another widget's pre_layout() directly.
-        let result = cx.layout_child_full(self.content, content_constraints);
+        let result = cx.layout_child_full(content, content_constraints);
 
         // RFC-HAL-131A: Use content_size for scroll extent (supports virtualization)
         // content_size = full logical size; size = rendered/visible size
@@ -874,7 +918,7 @@ impl Widget for ScrollArea {
         );
 
         cx.set_child_rect(
-            self.content,
+            content,
             RectF::new(0.0, 0.0, child_rect_width, child_rect_height),
         );
 

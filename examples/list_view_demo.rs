@@ -18,16 +18,17 @@ use halcyon::core::layout::{Alignment, FlexParams};
 use halcyon::core::math::{Point, RectF};
 use halcyon::core::scene::Color;
 use halcyon::core::widget::Widget;
-// NodeId removed - not needed after removing ScrollArea
 use halcyon::widgets::fixed_spacer::FixedSpacer;
 use halcyon::widgets::flex::Flex;
 use halcyon::widgets::label::Label;
 use halcyon::widgets::list::{List, SlotFactory, demo::VirtualizedSlot};
 use halcyon::widgets::list_state::SelectionMode;
 use halcyon::widgets::list_view::{ColumnId, ListView, ListViewColumn};
-// Note: External ScrollArea is NOT used here. Per RFC-HAL-118B INV-VIEWPORT-1,
-// ListView MUST NOT be wrapped by an external ScrollArea. ListView provides
-// its own internal scroll substrate for the body region.
+use halcyon::widgets::scroll_area::ScrollArea;
+// RFC-HAL-118B Section 5.4: ListView's child MUST be a ScrollArea containing the List.
+// The ScrollArea is the sole scroll authority (INV-SCROLL-AUTH-1).
+// Structure: ListView -> ScrollArea -> List
+// Header/footer are painted by ListView and remain fixed; body scrolls via ScrollArea.
 use std::rc::Rc;
 
 const ITEM_HEIGHT: f32 = 32.0;
@@ -159,12 +160,19 @@ impl Screen for ListViewDemo {
         list_view.set_header_height(HEADER_HEIGHT);
         list_view.set_footer_height(FOOTER_HEIGHT);
 
-        // RFC-HAL-118B INV-VIEWPORT-1: ListView MUST NOT be wrapped by external ScrollArea.
-        // ListView provides internal scroll substrate. Header/footer are fixed, body scrolls.
+        // RFC-HAL-118B Section 5.4: ListView's child MUST be a ScrollArea containing the List.
+        // INV-SCROLL-AUTH-1: ScrollArea is the sole scroll authority for the body region.
         let list_view_id = cx.tree.add_child(root, Box::new(list_view), None, 3);
         cx.tree.set_flex(list_view_id, FlexParams::flexible(1.0));
 
-        // Create List widget (child of ListView)
+        // Create ScrollArea as ListView's child (provides scroll and scrollbar)
+        // Using new_from_children() since List will be added after ScrollArea
+        let scroll_area = ScrollArea::new_from_children();
+        let scroll_area_id = cx
+            .tree
+            .add_child(list_view_id, Box::new(scroll_area), None, 0);
+
+        // Create List widget (child of ScrollArea)
         let mut list = List::new(SelectionMode::Multi)
             .on_selection_changed(|selection| {
                 println!("[SELECTION] Changed: {:?}", selection);
@@ -181,8 +189,8 @@ impl Screen for ListViewDemo {
             Rc::new(|slot_idx, height| Box::new(VirtualizedSlot::new(slot_idx, height)));
         list.set_slot_factory(slot_factory);
 
-        // Add List as child of ListView
-        let list_id = cx.tree.add_child(list_view_id, Box::new(list), None, 0);
+        // Add List as child of ScrollArea (not directly to ListView)
+        let list_id = cx.tree.add_child(scroll_area_id, Box::new(list), None, 0);
 
         // Set List's node_id for dynamic slot creation
         if let Some(node) = cx.tree.node_mut(list_id) {
