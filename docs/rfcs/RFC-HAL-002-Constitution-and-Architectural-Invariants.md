@@ -296,6 +296,12 @@ Transitions may modify:
 
 Rendering uses a snapshot of the animation buffer.
 
+**Authority Phase Separation (RFC-HAL-145):**
+
+* Layout, Transition, and Paint are **mutually exclusive authority phases**
+* Transition interpolation is projection-only and non-authoritative
+* See RFC-HAL-141/145 for enforcement details
+
 ---
 
 ## 4.6 WidgetTree as the Single Owner

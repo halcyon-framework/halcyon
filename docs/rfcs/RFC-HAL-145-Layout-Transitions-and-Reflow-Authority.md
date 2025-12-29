@@ -1,6 +1,6 @@
 # RFC-HAL-145: Layout Transitions and Reflow — Authority Model
 
-**Status:** Binding
+**Status:** Implemented / Binding
 **Layer:** Layout & Geometry Engine
 **Scope:** Authority, ownership, and legality of layout transitions and reflow
 **Depends on:** RFC-HAL-008, RFC-HAL-026, RFC-HAL-078, RFC-HAL-142, RFC-HAL-142A
@@ -205,6 +205,27 @@ RFC-HAL-145 is satisfied when:
 
 ## SECTION M — Authoritative Statements
 
-**AUTH-145-1:** “Layout computes truth; transitions interpolate truth.”
-**AUTH-145-2:** “Nothing moves geometry without owning time.”
-**AUTH-145-3:** “If two systems touch the same rect, one of them is wrong.”
+**AUTH-145-1:** "Layout computes truth; transitions interpolate truth."
+**AUTH-145-2:** "Nothing moves geometry without owning time."
+**AUTH-145-3:** "If two systems touch the same rect, one of them is wrong."
+
+---
+
+## SECTION N — Implementation Notes
+
+* Transition authority is enforced at runtime via `TransitionAuthorityGuard`
+* Interpolation runs in a dedicated pre-paint phase (`compute_interpolated_visual_rects`)
+* Paint phase is projection-only; reads from pre-computed `InterpolatedVisualRects`
+* Authority violations panic in debug builds
+
+---
+
+## SECTION O — Enforcement Summary
+
+| Authority   | Permitted Operations       | Forbidden Operations |
+|-------------|---------------------------|----------------------|
+| Layout      | `set_rect` only           | Interpolation        |
+| Transition  | `lerp_rect` only          | `set_rect`           |
+| Paint       | Read-only                 | Any rect mutation    |
+
+Violations panic in debug builds via `assert_rect_mutation_authorized` and `assert_rect_interpolation_authorized`.

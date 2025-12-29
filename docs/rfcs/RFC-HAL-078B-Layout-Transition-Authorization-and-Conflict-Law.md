@@ -1,6 +1,6 @@
 # RFC-HAL-078B: Layout Transition Authorization and Conflict Law
 
-**Status:** Binding
+**Status:** Design / Pending
 **Layer:** Layout → Animation → Rendering Boundary
 **Depends on:** RFC-HAL-078, RFC-HAL-078A
 **Does NOT depend on:** Style system, animation DSL, widget policy
@@ -294,3 +294,10 @@ No stacked motion.
 No hidden coupling.
 
 If two systems disagree — one is silenced.
+
+---
+
+## 16. Implementation Status
+
+Blocked until RFC-HAL-145 completion (now unblocked).
+RFC-HAL-145 execution wiring is complete; conflict resolution enforcement can proceed.

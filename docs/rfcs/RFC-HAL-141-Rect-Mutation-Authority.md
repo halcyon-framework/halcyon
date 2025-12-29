@@ -1,6 +1,6 @@
 # RFC-HAL-141: Rect Mutation Authority — Geometry Governance
 
-**Status:** Binding
+**Status:** Implemented / Binding
 **Layer:** Layout & Geometry Substrate
 **Scope:** Authorization and ownership of all rect mutations
 **Depends on:** RFC-HAL-008, RFC-HAL-024, RFC-HAL-026, RFC-HAL-078, RFC-HAL-078A, RFC-HAL-078B, RFC-HAL-140
@@ -205,6 +205,13 @@ RFC-HAL-141 is satisfied when:
 
 ## SECTION N — Authoritative Statements
 
-**AUTH-141-1:** “Geometry is law, not suggestion.”
-**AUTH-141-2:** “No rect moves without permission.”
-**AUTH-141-3:** “Time-bounded ownership prevents ghosts.”
+**AUTH-141-1:** "Geometry is law, not suggestion."
+**AUTH-141-2:** "No rect moves without permission."
+**AUTH-141-3:** "Time-bounded ownership prevents ghosts."
+
+---
+
+## SECTION O — Implementation Reference
+
+Authority enforcement is wired into the frame pipeline via RFC-HAL-145.
+See `src/core/rect_authority.rs` for `LayoutAuthorityGuard`, `TransitionAuthorityGuard`, and runtime assertion functions.

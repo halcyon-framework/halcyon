@@ -1,6 +1,6 @@
 # RFC-HAL-078A: Layout Transition Authorization & Policy Gate (v1)
 
-**Status:** Binding
+**Status:** Design / Pending
 **Layer:** Layout → Animation Boundary
 **Depends on:** RFC-HAL-078
 **Does NOT depend on:** Style, easing, widget policy, animation DSL
@@ -320,3 +320,10 @@ This RFC converts layout transitions from a **mechanical side-effect**
 into a **governed engine feature**.
 
 No surprises. No magic. No regrets.
+
+---
+
+## 18. Implementation Status
+
+Blocked until RFC-HAL-145 completion (now unblocked).
+RFC-HAL-145 execution wiring is complete; authorization enforcement can proceed.

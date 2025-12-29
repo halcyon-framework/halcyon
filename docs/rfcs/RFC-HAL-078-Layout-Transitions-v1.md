@@ -1,6 +1,6 @@
 # RFC-HAL-078 — Layout Transitions v1
 
-**Status:** Binding / Implemented
+**Status:** Design / Not Implemented
 **Layer:** Core / Layout / Transition
 **Scope:** Engine-level geometry transitions only
 **Audience:** Engine implementers
@@ -374,4 +374,12 @@ They are:
 * zero-cost when idle
 
 This RFC defines the **law** that all future layout transition behavior must obey.
+
+---
+
+## 16. Implementation Status
+
+* Execution substrate now exists (RFC-HAL-145 execution wiring complete)
+* Authorization rules (RFC-HAL-078A) pending implementation
+* Conflict resolution laws (RFC-HAL-078B) pending implementation
 

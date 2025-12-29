@@ -1,6 +1,6 @@
 # RFC-HAL-147: Animation as Authorized State Interpolation
 
-**Status:** Binding
+**Status:** Satisfied by Enforcement
 **Layer:** Animation, Geometry Projection
 **Scope:** Animation constrained to authorized geometry states only
 **Depends on:** RFC-HAL-021, RFC-HAL-078, RFC-HAL-145, RFC-HAL-146
@@ -165,6 +165,13 @@ RFC-HAL-147 is satisfied when:
 
 ## SECTION L — Authoritative Statements
 
-**AUTH-147-1:** “Animation is a lens, not a force.”
-**AUTH-147-2:** “If animation writes state, the system is already broken.”
-**AUTH-147-3:** “Geometry is decided once; animation only explains it visually.”
+**AUTH-147-1:** "Animation is a lens, not a force."
+**AUTH-147-2:** "If animation writes state, the system is already broken."
+**AUTH-147-3:** "Geometry is decided once; animation only explains it visually."
+
+---
+
+## SECTION M — Enforcement Note
+
+Animation as authorized interpolation is mechanically enforced by the transition authority system (RFC-HAL-145).
+`lerp_rect` is pure interpolation; `set_rect` is forbidden under transition authority.

@@ -1,6 +1,6 @@
 # RFC-HAL-146: Temporal Ownership of Geometry
 
-**Status:** Binding
+**Status:** Satisfied by Enforcement
 **Layer:** Geometry, Layout, Animation Timing
 **Scope:** Time-scoped ownership of geometric state and transitions
 **Depends on:** RFC-HAL-008, RFC-HAL-026, RFC-HAL-078, RFC-HAL-145
@@ -185,6 +185,13 @@ RFC-HAL-146 is satisfied when:
 
 ## SECTION L — Authoritative Statements
 
-**AUTH-146-1:** “Geometry exists in time, not just space.”
-**AUTH-146-2:** “If time is implicit, bugs are inevitable.”
-**AUTH-146-3:** “Reflow resets history.”
+**AUTH-146-1:** "Geometry exists in time, not just space."
+**AUTH-146-2:** "If time is implicit, bugs are inevitable."
+**AUTH-146-3:** "Reflow resets history."
+
+---
+
+## SECTION M — Enforcement Note
+
+Temporal ownership is mechanically enforced via `TransitionAuthorityGuard` (RFC-HAL-145).
+The frame order Layout → Transition → Paint is guaranteed by the authority system.
