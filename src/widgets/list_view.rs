@@ -378,6 +378,10 @@ impl Widget for ListView {
     /// 7. Footer cells (per column)
     ///
     /// INV-LISTVIEW-PAINT-1: ListView does NOT render selection visuals directly.
+    /// INV-LISTVIEW-PAINT-2: ListView MUST NOT paint over the body region.
+    ///
+    /// Header and footer painting is explicitly clipped to their respective regions
+    /// to ensure the body region (owned by ScrollArea -> List) is never overpainted.
     ///
     /// LIMITATION: Per-cell body rendering (step 5) is DEFERRED.
     /// List does not currently expose realized row rects. Without row position/height
@@ -386,20 +390,33 @@ impl Widget for ListView {
     /// documented rather than worked around. List handles its own row/cell rendering.
     /// Future: If List exposes realized row rects, ListView can add column-aware overlays.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // 1-2. Paint header (background + cells)
-        self.paint_header(cx, rect);
+        // 1-2. Paint header (background + cells) - CLIPPED to header region only
+        // INV-LISTVIEW-PAINT-2: Must not paint over body region
+        if self.header_height > 0.0 {
+            let header_clip = RectF::new(rect.x, rect.y, rect.width, self.header_height);
+            cx.scene.begin_clip(header_clip, None);
+            self.paint_header(cx, rect);
+            cx.scene.end_clip();
+        }
 
         // 3-4. List painting is handled by tree traversal (children paint automatically)
         // The List widget handles its own background and row rendering.
+        // Body region is NOT painted by ListView - owned entirely by ScrollArea -> List.
         //
         // 5. Per-cell body rendering: DEFERRED (see doc comment above)
         // cell_renderer is defined but not invoked here because List doesn't expose
         // realized row rects. List's own row rendering is sufficient for v1.
 
-        // 6-7. Paint footer (fixed position at bottom of visible area)
+        // 6-7. Paint footer (fixed position at bottom of visible area) - CLIPPED to footer region only
         // RFC-HAL-118B Section 9.1: FooterBand is fixed-position, does not scroll
-        let footer_y = rect.y + rect.height - self.footer_height;
-        self.paint_footer(cx, rect, footer_y);
+        // INV-LISTVIEW-PAINT-2: Must not paint over body region
+        if self.footer_height > 0.0 {
+            let footer_y = rect.y + rect.height - self.footer_height;
+            let footer_clip = RectF::new(rect.x, footer_y, rect.width, self.footer_height);
+            cx.scene.begin_clip(footer_clip, None);
+            self.paint_footer(cx, rect, footer_y);
+            cx.scene.end_clip();
+        }
     }
 
     fn id(&self) -> WidgetInternalId {

@@ -32,7 +32,7 @@ use halcyon::widgets::scroll_area::ScrollArea;
 use std::rc::Rc;
 
 const ITEM_HEIGHT: f32 = 32.0;
-const ITEM_COUNT: usize = 200;
+const ITEM_COUNT: usize = 100000;
 const HEADER_HEIGHT: f32 = 36.0;
 const FOOTER_HEIGHT: f32 = 32.0;
 const INITIAL_WIDTH: f32 = 600.0;
@@ -165,14 +165,7 @@ impl Screen for ListViewDemo {
         let list_view_id = cx.tree.add_child(root, Box::new(list_view), None, 3);
         cx.tree.set_flex(list_view_id, FlexParams::flexible(1.0));
 
-        // Create ScrollArea as ListView's child (provides scroll and scrollbar)
-        // Using new_from_children() since List will be added after ScrollArea
-        let scroll_area = ScrollArea::new_from_children();
-        let scroll_area_id = cx
-            .tree
-            .add_child(list_view_id, Box::new(scroll_area), None, 0);
-
-        // Create List widget (child of ScrollArea)
+        // Create List widget first (so we can set content_size correctly)
         let mut list = List::new(SelectionMode::Multi)
             .on_selection_changed(|selection| {
                 println!("[SELECTION] Changed: {:?}", selection);
@@ -189,8 +182,23 @@ impl Screen for ListViewDemo {
             Rc::new(|slot_idx, height| Box::new(VirtualizedSlot::new(slot_idx, height)));
         list.set_slot_factory(slot_factory);
 
-        // Add List as child of ScrollArea (not directly to ListView)
+        // Create ScrollArea with explicit content_size (matches working demos pattern)
+        // ScrollArea::new(placeholder).with_content_size() then update content after List added
+        let scroll_area = ScrollArea::new(halcyon::core::widget_tree::NodeId(0))
+            .with_content_size(INITIAL_WIDTH, ITEM_COUNT as f32 * ITEM_HEIGHT);
+        let scroll_area_id = cx
+            .tree
+            .add_child(list_view_id, Box::new(scroll_area), None, 0);
+
+        // Add List as child of ScrollArea
         let list_id = cx.tree.add_child(scroll_area_id, Box::new(list), None, 0);
+
+        // Update ScrollArea content reference (critical for proper scroll behavior)
+        if let Some(node) = cx.tree.node_mut(scroll_area_id) {
+            if let Some(scroll_area) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                scroll_area.content = list_id;
+            }
+        }
 
         // Set List's node_id for dynamic slot creation
         if let Some(node) = cx.tree.node_mut(list_id) {

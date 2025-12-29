@@ -761,6 +761,7 @@ impl Batcher {
     pub fn add_rect(&mut self, rect: RectF, color: Color, z_index: ZIndex) {
         // RFC-HAL-086 Stage 7: Apply scroll offset (content shifts by -offset)
         let scrolled_rect = self.apply_scroll_to_rect(rect);
+
         let clip_state = self.clip_state();
         let key = DrawBatchKey::rect(clip_state.hash, z_index);
         let order_key = self.next_order_key();
