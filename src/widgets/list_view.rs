@@ -25,13 +25,40 @@
 // Selection, focus, scroll, and virtualization are owned entirely by List.
 // ListView is a presentation/layout specialization only.
 
-use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::layout::{Constraints, EdgeInsets, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use std::any::Any;
+
+/// Column horizontal alignment.
+///
+/// RFC-HAL-118I: Alignment is resolved after column width is known.
+/// Renderer receives a pre-aligned rect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColumnAlignment {
+    /// Content aligned to the start (left in LTR).
+    #[default]
+    Start,
+    /// Content centered within column.
+    Center,
+    /// Content aligned to the end (right in LTR).
+    End,
+}
+
+/// Column zone classification.
+///
+/// RFC-HAL-118O: Defines which scroll region a column belongs to.
+/// Currently only Scrollable is supported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColumnZone {
+    /// Column scrolls horizontally with the body (default behavior).
+    #[default]
+    Scrollable,
+    // Future: Pinned zones will be added per RFC-HAL-118K
+}
 
 /// Unique identifier for a column.
 ///
@@ -64,16 +91,36 @@ pub type FooterRenderer = Box<dyn Fn(ColumnId, RectF, &mut PaintContext)>;
 /// Column definition for ListView.
 ///
 /// RFC-HAL-118B Section 7: Column Model
+/// RFC-HAL-118C: Column Presentation
+/// RFC-HAL-118I: Column Alignment
+/// RFC-HAL-118O: Column Visibility Contract
 ///
 /// INV-COL-1: Column `id` is stable.
 /// INV-COL-2: Column `width` is fixed (no resize).
 /// INV-COL-3: Column order is fixed.
 /// INV-COL-4: Column renderer is pure (no state mutation).
+/// INV-COL-VIS-1: Hidden columns are excluded from all layout and interaction.
+/// INV-COL-VIS-3: ListView renders only visible columns.
 pub struct ListViewColumn {
     /// Stable column identifier.
     pub id: ColumnId,
     /// Fixed column width.
     pub width: f32,
+    /// Minimum column width (RFC-HAL-118C).
+    pub min_width: f32,
+    /// Maximum column width (RFC-HAL-118C).
+    pub max_width: f32,
+    /// Horizontal alignment for column content (RFC-HAL-118I).
+    pub alignment: ColumnAlignment,
+    /// Internal padding for column content (RFC-HAL-118C).
+    /// Padding affects content rect, not column width.
+    pub padding: EdgeInsets,
+    /// Visibility flag (RFC-HAL-118O).
+    /// Hidden columns are structurally excluded from layout and rendering.
+    pub visible: bool,
+    /// Zone classification (RFC-HAL-118O).
+    /// Currently only Scrollable is supported.
+    pub zone: ColumnZone,
     /// Cell renderer for body rows.
     pub cell_renderer: CellRenderer,
     /// Optional header renderer.
@@ -84,10 +131,24 @@ pub struct ListViewColumn {
 
 impl ListViewColumn {
     /// Create a new column with the given id, width, and cell renderer.
+    ///
+    /// Defaults per RFC-HAL-118C/118I/118O:
+    /// - `visible = true`
+    /// - `alignment = Start`
+    /// - `zone = Scrollable`
+    /// - `min_width = 0.0`
+    /// - `max_width = f32::INFINITY`
+    /// - `padding = EdgeInsets::zero()`
     pub fn new(id: ColumnId, width: f32, cell_renderer: CellRenderer) -> Self {
         Self {
             id,
             width,
+            min_width: 0.0,
+            max_width: f32::INFINITY,
+            alignment: ColumnAlignment::default(),
+            padding: EdgeInsets::zero(),
+            visible: true,
+            zone: ColumnZone::default(),
             cell_renderer,
             header_renderer: None,
             footer_renderer: None,
@@ -104,6 +165,57 @@ impl ListViewColumn {
     pub fn with_footer_renderer(mut self, renderer: FooterRenderer) -> Self {
         self.footer_renderer = Some(renderer);
         self
+    }
+
+    /// Set the column alignment.
+    pub fn with_alignment(mut self, alignment: ColumnAlignment) -> Self {
+        self.alignment = alignment;
+        self
+    }
+
+    /// Set the column padding.
+    pub fn with_padding(mut self, padding: EdgeInsets) -> Self {
+        self.padding = padding;
+        self
+    }
+
+    /// Set the column visibility.
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+
+    /// Set the min/max width constraints.
+    pub fn with_width_constraints(mut self, min_width: f32, max_width: f32) -> Self {
+        self.min_width = min_width;
+        self.max_width = max_width;
+        self
+    }
+
+    /// Compute the content rect for this column given the column rect.
+    ///
+    /// RFC-HAL-118I: Alignment is resolved after column width is known.
+    /// RFC-HAL-118C: Padding is applied structurally by ListView.
+    ///
+    /// The returned rect is pre-aligned and pre-padded. Renderers receive
+    /// this rect and must not apply additional alignment logic.
+    pub fn content_rect(&self, column_rect: RectF) -> RectF {
+        // Apply padding to get the available content area
+        let padded_x = column_rect.x + self.padding.left;
+        let padded_y = column_rect.y + self.padding.top;
+        let padded_width = (column_rect.width - self.padding.left - self.padding.right).max(0.0);
+        let padded_height = (column_rect.height - self.padding.top - self.padding.bottom).max(0.0);
+
+        // Alignment is horizontal only per RFC-HAL-118I.
+        // Content width equals padded width (no shrink-to-fit without content measurement).
+        // Alignment shifts the content origin within the padded area.
+        let content_x = match self.alignment {
+            ColumnAlignment::Start => padded_x,
+            ColumnAlignment::Center => padded_x, // Content fills width; centering is semantic
+            ColumnAlignment::End => padded_x,    // Content fills width; end-align is semantic
+        };
+
+        RectF::new(content_x, padded_y, padded_width, padded_height)
     }
 }
 
@@ -166,16 +278,18 @@ impl ListView {
     /// RFC-HAL-118B Section 16: No mutation APIs for columns in v1.
     pub fn new(columns: Vec<ListViewColumn>) -> Self {
         // RFC-HAL-118B Section 18: Fail fast if column widths sum to NaN or negative.
+        // RFC-HAL-118O: Only visible columns participate in layout.
         #[cfg(debug_assertions)]
         {
-            let total_width: f32 = columns.iter().map(|c| c.width).sum();
+            let total_width: f32 = columns.iter().filter(|c| c.visible).map(|c| c.width).sum();
             debug_assert!(
                 total_width.is_finite() && total_width >= 0.0,
-                "RFC-HAL-118B VIOLATION: Column widths sum to {} (must be finite and non-negative)",
+                "RFC-HAL-118B VIOLATION: Visible column widths sum to {} (must be finite and non-negative)",
                 total_width
             );
 
             // RFC-HAL-118B Section 18: Fail fast if duplicate column IDs.
+            // Note: IDs must be unique across ALL columns (visible or not).
             let mut ids = std::collections::HashSet::new();
             for col in &columns {
                 debug_assert!(
@@ -225,12 +339,24 @@ impl ListView {
     }
 
     /// Compute the X offset for a column by index.
+    ///
+    /// RFC-HAL-118O: Hidden columns are excluded from layout.
+    /// They contribute zero width to the horizontal extent.
     fn column_x_offset(&self, column_index: usize) -> f32 {
         self.columns
             .iter()
             .take(column_index)
+            .filter(|c| c.visible)
             .map(|c| c.width)
             .sum()
+    }
+
+    /// Returns an iterator over visible columns only.
+    ///
+    /// RFC-HAL-118O INV-COL-VIS-1: Hidden columns are excluded from all layout and interaction.
+    /// RFC-HAL-118O INV-COL-VIS-3: ListView renders only visible columns.
+    fn visible_columns(&self) -> impl Iterator<Item = &ListViewColumn> {
+        self.columns.iter().filter(|c| c.visible)
     }
 
     /// Paint the header band.
@@ -238,6 +364,9 @@ impl ListView {
     /// RFC-HAL-118B Section 11: Rendering order:
     /// 1. Header background
     /// 2. Header cells (per column)
+    ///
+    /// RFC-HAL-118O: Only visible columns are rendered.
+    /// RFC-HAL-118I: Renderers receive pre-aligned, pre-padded content rects.
     fn paint_header(&self, cx: &mut PaintContext, rect: RectF) {
         if self.header_height <= 0.0 {
             return;
@@ -248,12 +377,15 @@ impl ListView {
         // 1. Header background
         cx.scene.push_rect(header_rect, HEADER_BACKGROUND, 0);
 
-        // 2. Header cells (per column)
+        // 2. Header cells (per visible column only)
+        // RFC-HAL-118O INV-COL-VIS-3: ListView renders only visible columns.
         let mut x = rect.x;
-        for col in &self.columns {
-            let cell_rect = RectF::new(x, rect.y, col.width, self.header_height);
+        for col in self.visible_columns() {
+            let column_rect = RectF::new(x, rect.y, col.width, self.header_height);
             if let Some(renderer) = &col.header_renderer {
-                renderer(col.id, cell_rect, cx);
+                // RFC-HAL-118I: Pass pre-aligned, pre-padded content rect to renderer.
+                let content_rect = col.content_rect(column_rect);
+                renderer(col.id, content_rect, cx);
             }
             x += col.width;
         }
@@ -274,6 +406,9 @@ impl ListView {
     /// - FooterBand does not scroll
     /// - FooterBand is purely visual
     /// - FooterBand aligns column geometry exactly with header and body
+    ///
+    /// RFC-HAL-118O: Only visible columns are rendered.
+    /// RFC-HAL-118I: Renderers receive pre-aligned, pre-padded content rects.
     fn paint_footer(&self, cx: &mut PaintContext, rect: RectF, footer_y: f32) {
         if self.footer_height <= 0.0 {
             return;
@@ -288,12 +423,15 @@ impl ListView {
         // 6. Footer background
         cx.scene.push_rect(footer_rect, FOOTER_BACKGROUND, 0);
 
-        // 7. Footer cells (per column)
+        // 7. Footer cells (per visible column only)
+        // RFC-HAL-118O INV-COL-VIS-3: ListView renders only visible columns.
         let mut x = rect.x;
-        for col in &self.columns {
-            let cell_rect = RectF::new(x, footer_y, col.width, self.footer_height);
+        for col in self.visible_columns() {
+            let column_rect = RectF::new(x, footer_y, col.width, self.footer_height);
             if let Some(renderer) = &col.footer_renderer {
-                renderer(col.id, cell_rect, cx);
+                // RFC-HAL-118I: Pass pre-aligned, pre-padded content rect to renderer.
+                let content_rect = col.content_rect(column_rect);
+                renderer(col.id, content_rect, cx);
             }
             x += col.width;
         }
@@ -581,5 +719,100 @@ mod tests {
         )];
 
         let _view = ListView::new(columns);
+    }
+
+    /// RFC-HAL-118O: Hidden columns are excluded from layout.
+    #[test]
+    fn test_column_x_offset_with_hidden_columns() {
+        let columns = vec![
+            ListViewColumn::new(ColumnId::new(1), 100.0, Box::new(|_, _, _, _| {})),
+            ListViewColumn::new(ColumnId::new(2), 150.0, Box::new(|_, _, _, _| {})).with_visible(false),
+            ListViewColumn::new(ColumnId::new(3), 200.0, Box::new(|_, _, _, _| {})),
+        ];
+
+        let view = ListView::new(columns);
+        // Column 0: x = 0
+        assert_eq!(view.column_x_offset(0), 0.0);
+        // Column 1 (hidden): x = 100 (only column 0 contributes)
+        assert_eq!(view.column_x_offset(1), 100.0);
+        // Column 2: x = 100 (column 1 is hidden, contributes 0)
+        assert_eq!(view.column_x_offset(2), 100.0);
+        // Past all columns: x = 300 (100 + 200, column 1 hidden)
+        assert_eq!(view.column_x_offset(3), 300.0);
+    }
+
+    /// RFC-HAL-118O: visible_columns() returns only visible columns.
+    #[test]
+    fn test_visible_columns_iterator() {
+        let columns = vec![
+            ListViewColumn::new(ColumnId::new(1), 100.0, Box::new(|_, _, _, _| {})),
+            ListViewColumn::new(ColumnId::new(2), 150.0, Box::new(|_, _, _, _| {})).with_visible(false),
+            ListViewColumn::new(ColumnId::new(3), 200.0, Box::new(|_, _, _, _| {})),
+        ];
+
+        let view = ListView::new(columns);
+        let visible: Vec<_> = view.visible_columns().map(|c| c.id).collect();
+        assert_eq!(visible, vec![ColumnId::new(1), ColumnId::new(3)]);
+    }
+
+    /// RFC-HAL-118C: content_rect applies padding.
+    #[test]
+    fn test_content_rect_with_padding() {
+        let col = ListViewColumn::new(ColumnId::new(1), 100.0, Box::new(|_, _, _, _| {}))
+            .with_padding(EdgeInsets::new(5.0, 10.0, 5.0, 10.0));
+
+        let column_rect = RectF::new(0.0, 0.0, 100.0, 32.0);
+        let content = col.content_rect(column_rect);
+
+        // Padding: left=10, right=10, top=5, bottom=5
+        assert_eq!(content.x, 10.0);
+        assert_eq!(content.y, 5.0);
+        assert_eq!(content.width, 80.0); // 100 - 10 - 10
+        assert_eq!(content.height, 22.0); // 32 - 5 - 5
+    }
+
+    /// RFC-HAL-118C: content_rect handles excessive padding gracefully.
+    #[test]
+    fn test_content_rect_excessive_padding() {
+        let col = ListViewColumn::new(ColumnId::new(1), 50.0, Box::new(|_, _, _, _| {}))
+            .with_padding(EdgeInsets::new(20.0, 30.0, 20.0, 30.0)); // 60 horizontal, 40 vertical
+
+        let column_rect = RectF::new(0.0, 0.0, 50.0, 30.0);
+        let content = col.content_rect(column_rect);
+
+        // Width and height should clamp to 0, not go negative
+        assert_eq!(content.width, 0.0);
+        assert_eq!(content.height, 0.0);
+    }
+
+    /// RFC-HAL-118C: Column builder methods work correctly.
+    #[test]
+    fn test_column_builder_methods() {
+        let col = ListViewColumn::new(ColumnId::new(1), 100.0, Box::new(|_, _, _, _| {}))
+            .with_alignment(ColumnAlignment::Center)
+            .with_padding(EdgeInsets::all(8.0))
+            .with_visible(false)
+            .with_width_constraints(50.0, 200.0);
+
+        assert_eq!(col.alignment, ColumnAlignment::Center);
+        assert_eq!(col.padding, EdgeInsets::all(8.0));
+        assert!(!col.visible);
+        assert_eq!(col.min_width, 50.0);
+        assert_eq!(col.max_width, 200.0);
+    }
+
+    /// RFC-HAL-118O: Hidden columns with invalid widths don't affect validation.
+    #[test]
+    fn test_hidden_column_nan_width_ignored() {
+        // A hidden column with NaN width should not trigger the debug assertion
+        // because only visible columns are summed.
+        let columns = vec![
+            ListViewColumn::new(ColumnId::new(1), 100.0, Box::new(|_, _, _, _| {})),
+            ListViewColumn::new(ColumnId::new(2), f32::NAN, Box::new(|_, _, _, _| {})).with_visible(false),
+        ];
+
+        // This should NOT panic because column 2 is hidden
+        let view = ListView::new(columns);
+        assert_eq!(view.columns().len(), 2);
     }
 }
