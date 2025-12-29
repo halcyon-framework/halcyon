@@ -1,6 +1,6 @@
 # RFC-HAL-078B: Layout Transition Authorization and Conflict Law
 
-**Status:** Design / Pending
+**Status:** Implemented / Binding
 **Layer:** Layout → Animation → Rendering Boundary
 **Depends on:** RFC-HAL-078, RFC-HAL-078A
 **Does NOT depend on:** Style system, animation DSL, widget policy
@@ -299,5 +299,7 @@ If two systems disagree — one is silenced.
 
 ## 16. Implementation Status
 
-Blocked until RFC-HAL-145 completion (now unblocked).
-RFC-HAL-145 execution wiring is complete; conflict resolution enforcement can proceed.
+* Stage 1 (hierarchy conflicts): implemented
+* Stage 2 (spatial conflicts): implemented
+* Conflict resolution is deterministic and order-independent
+* Enforced in `src/core/layout_transition.rs`

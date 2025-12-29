@@ -379,7 +379,7 @@ This RFC defines the **law** that all future layout transition behavior must obe
 
 ## 16. Implementation Status
 
-* Execution substrate now exists (RFC-HAL-145 execution wiring complete)
-* Authorization rules (RFC-HAL-078A) pending implementation
-* Conflict resolution laws (RFC-HAL-078B) pending implementation
+* Execution substrate: implemented (RFC-HAL-145)
+* Authorization gate: implemented (RFC-HAL-078A)
+* Conflict law: implemented (RFC-HAL-078B)
 
