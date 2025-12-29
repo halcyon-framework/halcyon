@@ -371,6 +371,10 @@ impl EventRouter {
 
     /// Dispatch pointer event through capture/target/bubble phases
     /// RFC-HAL-024 Stage 6: Uses absolute_paint_rect for local_pos computation
+    ///
+    /// INV-INPUT-PROJ-1: Input projection uses the same scroll offset as paint.
+    /// INV-INPUT-PROJ-2: Widgets inside scroll containers receive correct local coords.
+    /// INV-INPUT-PROJ-3: No double-application - scroll offset applied exactly once per widget.
     fn dispatch_pointer_event(
         &mut self,
         tree: &mut WidgetTree,

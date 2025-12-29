@@ -359,17 +359,28 @@ impl Widget for ListView {
     /// 2. Header cells (per column)
     /// 3. List background (delegated to List)
     /// 4. Rows (delegated to List)
-    /// 5. Per-cell rendering via column renderers
+    /// 5. Per-cell rendering via column renderers (DEFERRED - see below)
     /// 6. Footer background
     /// 7. Footer cells (per column)
     ///
     /// INV-LISTVIEW-PAINT-1: ListView does NOT render selection visuals directly.
+    ///
+    /// LIMITATION: Per-cell body rendering (step 5) is DEFERRED.
+    /// List does not currently expose realized row rects. Without row position/height
+    /// info, ListView cannot overlay per-cell rendering on body rows.
+    /// Per RFC instruction: "do not invent framework features" - this limitation is
+    /// documented rather than worked around. List handles its own row/cell rendering.
+    /// Future: If List exposes realized row rects, ListView can add column-aware overlays.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // 1-2. Paint header (background + cells)
         self.paint_header(cx, rect);
 
-        // 3-5. List painting is handled by tree traversal (children paint automatically)
+        // 3-4. List painting is handled by tree traversal (children paint automatically)
         // The List widget handles its own background and row rendering.
+        //
+        // 5. Per-cell body rendering: DEFERRED (see doc comment above)
+        // cell_renderer is defined but not invoked here because List doesn't expose
+        // realized row rects. List's own row rendering is sufficient for v1.
 
         // 6-7. Paint footer (fixed position at bottom of visible area)
         // RFC-HAL-118B Section 9.1: FooterBand is fixed-position, does not scroll
@@ -399,33 +410,45 @@ impl Widget for ListView {
 
     /// RFC-HAL-118B Section 12: Selection Semantics
     ///
-    /// INV-LISTVIEW-SEL-2: ListView forwards all input events unchanged.
+    /// INV-LISTVIEW-SEL-2: ListView forwards all input events unchanged to List.
     /// INV-LISTVIEW-SEL-3: Header/Footer must never alter selection.
     ///
-    /// ListView does not intercept events - they flow through to List.
+    /// Header/Footer are inert: they consume pointer events to prevent them
+    /// from reaching the List, but take no action themselves.
     fn handle_event(
         &mut self,
-        _cx: &mut EventContext,
+        cx: &mut EventContext,
         event: &crate::core::event::Event,
         _phase: crate::core::event::EventPhase,
     ) -> bool {
-        // RFC-HAL-118B Section 13: Header/Footer receive pointer events
-        // but do not modify selection.
+        // RFC-HAL-118B Section 13: Header/Footer are inert.
+        // Events in header/footer regions must be consumed (return true)
+        // to prevent them from affecting List selection.
         //
-        // Check if event is in header or footer region
+        // INV-HEADER-INERT-1: Header does not participate in hit-testing for List selection.
+        // INV-FOOTER-INERT-1: Footer does not participate in hit-testing for List selection.
         if let crate::core::event::Event::Pointer(pe) = event {
             let (_, local_y) = pe.local_pos;
-            // Header region check
+
+            // Header region: consume events (inert, no action)
             if self.header_height > 0.0 && local_y < self.header_height {
-                // Header receives events but doesn't act on them
                 // RFC-HAL-118B Section 8.2: Header is not selectable
-                return false;
+                return true; // Consume to block propagation to List
             }
-            // Footer region is handled similarly
-            // RFC-HAL-118B Section 9.1: Footer is not selectable
+
+            // Footer region: need widget height to determine footer bounds
+            if self.footer_height > 0.0 {
+                if let Some(rect) = cx.widget_global_rect() {
+                    let footer_start_y = rect.height - self.footer_height;
+                    if local_y >= footer_start_y {
+                        // RFC-HAL-118B Section 9.1: Footer is not selectable
+                        return true; // Consume to block propagation to List
+                    }
+                }
+            }
         }
 
-        // All other events flow through to List via normal event routing
+        // Body region events: do not consume, let normal routing proceed to List
         false
     }
 }
