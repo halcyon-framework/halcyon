@@ -3,7 +3,30 @@
 // Stage 3: Visual State Exposure.
 // RFC-HAL-131D: Selection/focus projection - state binds to LogicalItemId.
 //
-// Key invariants:
+// ============================================================================
+// RFC-HAL-142: Visual vs Interaction State Separation
+// ============================================================================
+//
+// This module enforces strict separation between visual and interaction state.
+//
+// INTERACTION STATE (authoritative, governs behavior):
+//   - ListState: focus, selection, anchor, transaction state
+//   - These fields determine what the system IS DOING
+//
+// VISUAL STATE (derived projections, govern appearance):
+//   - ListItemVisualState: per-item visual projection
+//   - ListVisualState: list-level visual projection
+//   - ListPointerTrackingState: pointer tracking for visual feedback
+//   - ItemUiState: combined visual projection for rendering
+//
+// Key RFC-HAL-142 invariants enforced:
+// - INV-VISUAL-DERIVED: Visual state is derived from interaction state
+// - INV-VISUAL-READONLY: Visual state MUST NOT mutate interaction state
+// - INV-INTERACT-AUTH-ONLY: Interaction state MUST NOT depend on visual state
+// - INV-STATE-STORAGE-1: Visual and interaction state in separate structs
+// - INV-STATE-UPDATE-1: Reducers mutate only interaction state
+//
+// Key invariants from RFC-HAL-114:
 // - INV-STATE-IDENTITY-1: Selection and focus bind to LogicalItemId, never widget identity.
 // - INV-STATE-SURVIVAL-1: Selection/focus survive realization and unrealization cycles.
 // - INV-REALIZATION-VIEW-1: Realized widgets reflect state; they never store it.
@@ -14,54 +37,117 @@ use crate::core::input_projection::LogicalItemId;
 use std::collections::HashSet;
 
 // ============================================================================
-// Visual State (RFC-HAL-114 Stage 3)
+// Visual State (RFC-HAL-114 Stage 3, RFC-HAL-142 Visual Layer)
+// ============================================================================
+//
+// Visual state structs are PROJECTIONS of interaction state for rendering.
+// They are read-only, derived on demand, and never stored in widgets.
+// Visuals → Interaction dependency is FORBIDDEN (RFC-HAL-142 INV-PROJECTION-ONLY).
 // ============================================================================
 
 /// Derived per-item visual state for rendering.
 ///
+/// RFC-HAL-142 VISUAL STATE: Read-only projection for paint.
+///
 /// This is a read-only snapshot. ListItem does NOT own this state.
-/// Always derived fresh from List state (no caching).
+/// Always derived fresh from List interaction state (no caching).
+///
+/// INV-VISUAL-DERIVED: All fields are projections of interaction state.
+/// INV-VISUAL-READONLY: This struct MUST NOT mutate interaction state.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub struct ListItemVisualState {
-    /// True if the item is selected.
+    /// True if the item is selected (projected from ListState.selected_ids).
     pub selected: bool,
-    /// True if the item is focused AND the List has focus.
+    /// True if the item is focused AND the List has focus (projected from ListState.focused_id).
     pub focused: bool,
-    /// True if the parent List is disabled.
+    /// True if the parent List is disabled (projected from ListState.disabled).
     pub disabled: bool,
 }
 
 /// List-level visual state for rendering.
 ///
+/// RFC-HAL-142 VISUAL STATE: Read-only projection for paint.
+///
 /// This is a read-only snapshot of List-wide state, not per-item state.
 /// Used for debug overlays and optional visual hints.
+///
+/// INV-VISUAL-DERIVED: All fields are projections of interaction state.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub struct ListVisualState {
     /// True if a transaction is currently active (RFC-HAL-136).
-    /// Used for optional debug overlay or visual hint.
+    /// Projected from ListState.transaction_active for optional debug overlay.
     pub transaction_active: bool,
 }
 
 // ============================================================================
-// Item UI State (List Interaction Foundation — Stage 1)
+// Pointer Tracking State (RFC-HAL-142 Visual Layer)
+// ============================================================================
+//
+// Pointer tracking is VISUAL STATE per RFC-HAL-142A Section B.
+// It tracks which item the pointer is over/pressing for visual feedback.
+// This state is NOT used for interaction decisions (hit-testing uses pointer position directly).
 // ============================================================================
 
-/// Read-only view of interaction state for a single item.
+/// Pointer tracking state for visual feedback.
+///
+/// RFC-HAL-142 VISUAL STATE: Tracks pointer position for visual feedback only.
+///
+/// INV-HOVER-NO-AUTHORITY: Hover MUST NOT grant focus, capture, or selection power.
+/// INV-VISUAL-READONLY: This state MUST NOT be read by reducers.
+///
+/// This struct is separated from interaction state per RFC-HAL-142A INV-STATE-STORAGE-1.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ListPointerTrackingState {
+    /// Currently hovered item (pointer over). Visual feedback only.
+    pub hovered: Option<LogicalItemId>,
+    /// Currently pressed item (pointer down, not yet released). Visual feedback only.
+    pub pressed: Option<LogicalItemId>,
+}
+
+impl ListPointerTrackingState {
+    /// Create empty pointer tracking state.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Clear all transient pointer state (on pointer leave, etc).
+    pub fn clear(&mut self) {
+        self.hovered = None;
+        self.pressed = None;
+    }
+}
+
+// ============================================================================
+// Item UI State (RFC-HAL-142 Visual Projection)
+// ============================================================================
+//
+// Combined visual projection for rendering a single item.
+// Derived on demand from multiple sources, never cached in widgets.
+// ============================================================================
+
+/// Combined visual projection for a single item.
+///
+/// RFC-HAL-142 VISUAL STATE: Read-only projection combining pointer tracking
+/// and interaction state for unified rendering.
 ///
 /// INV-ITEM-STATELESS-1: This is constructed ON DEMAND during paint/layout.
 /// NEVER stored inside slots or item widgets.
 ///
 /// Items query this during paint to determine visual appearance.
-/// The struct is derived from `ListInteractionModel`, not computed by the item.
+/// The struct combines ListPointerTrackingState (visual) and ListState (interaction)
+/// projections for convenient rendering access.
+///
+/// INV-VISUAL-DERIVED: All fields are projections, not authoritative state.
+/// INV-VISUAL-READONLY: This struct MUST NOT mutate interaction state.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub struct ItemUiState {
-    /// True if pointer is currently over this item.
+    /// True if pointer is currently over this item (from ListPointerTrackingState).
     pub hovered: bool,
-    /// True if pointer is pressed on this item.
+    /// True if pointer is pressed on this item (from ListPointerTrackingState).
     pub pressed: bool,
-    /// True if this item has keyboard focus.
+    /// True if this item has keyboard focus (from ListState.focused_id).
     pub focused: bool,
-    /// True if this item is selected.
+    /// True if this item is selected (from ListState.selected_ids).
     pub selected: bool,
 }
 
@@ -78,16 +164,21 @@ impl ItemUiState {
 }
 
 // ============================================================================
-// Selection Model (List Interaction Foundation — Stage 1)
+// Selection Model (RFC-HAL-142 Interaction Layer)
+// ============================================================================
+//
+// Selection is INTERACTION STATE - it governs behavior, not just appearance.
 // ============================================================================
 
-/// Stub selection model for items.
+/// Selection model for tracking selected items.
 ///
-/// Placeholder for future selection tracking. Currently empty.
-/// Will be expanded in later stages to track multi-select state.
+/// RFC-HAL-142 INTERACTION STATE: Authoritative selection membership.
+///
+/// This is interaction state that governs behavior (e.g., which items are acted upon
+/// by bulk operations). Visual selection highlight is DERIVED from this.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SelectionModel {
-    /// Selected item IDs (currently just a set for structural completeness).
+    /// Selected item IDs (authoritative selection state).
     selected: HashSet<LogicalItemId>,
 }
 
@@ -109,32 +200,43 @@ impl SelectionModel {
 }
 
 // ============================================================================
-// List Interaction Model (List Interaction Foundation — Stage 1)
+// List Interaction Model (DEPRECATED - RFC-HAL-142 Refactored)
+// ============================================================================
+//
+// DEPRECATED: This struct previously mixed visual and interaction state.
+// RFC-HAL-142 requires separation:
+//   - Pointer tracking (hovered, pressed) → ListPointerTrackingState (visual)
+//   - Focus and selection → ListState (interaction)
+//
+// This struct is retained for conceptual documentation only.
+// The List widget uses ListPointerTrackingState + ListState instead.
 // ============================================================================
 
-/// Central interaction state owner for List widgets.
+/// Central model combining pointer tracking and focus/selection state.
 ///
-/// INV-ITEM-STATELESS-1: All interaction state is tracked HERE, not in items/slots.
+/// DEPRECATED per RFC-HAL-142: Use ListPointerTrackingState for visual
+/// and ListState for interaction instead.
 ///
-/// Responsibilities:
-/// - Track interaction state keyed by LogicalItemId
-/// - No rendering logic
-/// - No widget references
-///
-/// This struct owns the canonical interaction state. Items NEVER store
-/// hovered, pressed, focused, or selected state — they query this model.
+/// This struct demonstrates the pre-RFC-HAL-142 pattern where visual
+/// (hovered, pressed) and interaction (focused, selection) were mixed.
+/// New code should use the separated structs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[deprecated(
+    since = "0.1.0",
+    note = "RFC-HAL-142: Use ListPointerTrackingState (visual) + ListState (interaction) instead"
+)]
 pub struct ListInteractionModel {
-    /// Currently hovered item (pointer over).
+    /// Currently hovered item (pointer over). VISUAL STATE.
     pub hovered: Option<LogicalItemId>,
-    /// Currently pressed item (pointer down, not yet released).
+    /// Currently pressed item (pointer down, not yet released). VISUAL STATE.
     pub pressed: Option<LogicalItemId>,
-    /// Currently focused item (keyboard navigation).
+    /// Currently focused item (keyboard navigation). INTERACTION STATE.
     pub focused: Option<LogicalItemId>,
-    /// Selection state (can be empty / stub for now).
+    /// Selection state. INTERACTION STATE.
     pub selection: SelectionModel,
 }
 
+#[allow(deprecated)]
 impl ListInteractionModel {
     /// Create an empty interaction model.
     pub fn new() -> Self {
@@ -213,10 +315,22 @@ pub enum SelectionInteractionModel {
 }
 
 // ============================================================================
-// Core State (RFC-HAL-114 Stage 1, RFC-HAL-131D Update)
+// Core State (RFC-HAL-114 Stage 1, RFC-HAL-131D Update, RFC-HAL-142 Interaction Layer)
+// ============================================================================
+//
+// ListState is INTERACTION STATE per RFC-HAL-142.
+// It governs behavior (focus, selection, transactions) and is authoritative.
+// Visual appearance is DERIVED from this state, never the reverse.
+//
+// RFC-HAL-142 compliance:
+// - INV-INTERACT-AUTH-ONLY: No visual state fields in this struct
+// - INV-STATE-UPDATE-1: reduce_list only mutates this struct, never visual state
+// - INV-STATE-STORAGE-1: Separated from visual state (ListPointerTrackingState, etc.)
 // ============================================================================
 
 /// List selection state (RFC-HAL-114 Stage 1, RFC-HAL-131D, RFC-HAL-136).
+///
+/// RFC-HAL-142 INTERACTION STATE: Authoritative state governing behavior.
 ///
 /// Selection is List-owned, not ListItem-owned (INV-SEL1).
 /// Focus and selection are independent (INV-STATE1).
@@ -230,6 +344,11 @@ pub enum SelectionInteractionModel {
 /// INV-SEL-TXN-STATE-2: Committed selection immutable during active transaction.
 /// INV-SEL-TXN-LIFE-4: Nested transactions are forbidden.
 /// INV-SEL-TXN-LIFE-5: At most one active transaction per widget instance.
+///
+/// RFC-HAL-142 compliance:
+/// - All fields are interaction state (focus, selection, anchors, transactions)
+/// - No visual state (hovered, pressed) in this struct
+/// - Visual appearance is derived from these fields during paint
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListState {
     /// RFC-HAL-131D: Keyboard navigation position bound to LogicalItemId (INV-STATE-IDENTITY-1).
@@ -787,12 +906,31 @@ pub struct ListReduceResult {
 }
 
 // ============================================================================
-// Core Reducer (RFC-HAL-114 Stage 1)
+// Core Reducer (RFC-HAL-114 Stage 1, RFC-HAL-142 Interaction Reducer)
+// ============================================================================
+//
+// This reducer is an INTERACTION REDUCER per RFC-HAL-142:
+// - Mutates ONLY interaction state (ListState)
+// - NEVER reads visual state (hovered, pressed, pointer tracking)
+// - NEVER mutates visual state
+//
+// Visual state is derived AFTER reducer runs, during paint phase.
+// This separation ensures:
+// - Testable logic without rendering
+// - No visual-induced behavior changes
+// - Deterministic interaction outcomes
 // ============================================================================
 
 /// Pure reducer for List selection state.
 ///
+/// RFC-HAL-142 INTERACTION REDUCER: Mutates only interaction state.
+///
 /// Mutates `state` synchronously. Returns what changed.
+///
+/// RFC-HAL-142 compliance:
+/// - INV-STATE-UPDATE-1: This reducer mutates ONLY ListState (interaction)
+/// - INV-VIS-INT-SEP-1: Visual state is NEVER read in this reducer
+/// - INV-VIS-INT-SEP-2: No behavior depends on visual state
 ///
 /// Invariants enforced:
 /// - Disabled state ignores all actions (INV-D1)

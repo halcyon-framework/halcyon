@@ -3,6 +3,25 @@
 // This module defines the canonical scroll state model.
 // Scroll is pure math + state - widget-agnostic, virtualization-agnostic.
 //
+// ============================================================================
+// RFC-HAL-142: State Classification
+// ============================================================================
+//
+// ScrollState is GEOMETRIC STATE - a third category distinct from visual/interaction.
+// It is pure mathematics: offsets, extents, anchors for viewport positioning.
+//
+// Geometric state is consumed by BOTH visual and interaction systems:
+// - Visual: paint transforms use logical_offset for scroll positioning
+// - Interaction: hit testing uses geometry to determine item under pointer
+//
+// RFC-HAL-142 compliance:
+// - ScrollState contains no visual state (no hover, no animation)
+// - ScrollState contains no interaction state (no selection, no focus)
+// - It is a neutral foundation both systems can read
+// - Mutations to ScrollState do not conflate visual and interaction concerns
+//
+// ============================================================================
+//
 // Key invariants from RFC-HAL-131A:
 // - INV-STATE-1: Exactly one of (anchor, absolute offset) is authoritative
 // - INV-STATE-2: logical_offset is always clamped to [0, max(0, content - viewport)]
