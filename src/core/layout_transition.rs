@@ -47,6 +47,286 @@ use crate::utils::id::TreeWidgetId;
 use std::collections::{HashMap, HashSet};
 
 // ============================================================================
+// RFC-HAL-078A: Layout Transition Authorization & Policy Gate (Stage 1.5)
+// ============================================================================
+//
+// Authorization occurs AFTER eligibility detection (Stage 1) but BEFORE
+// conflict resolution (Stage 1.75) and transition binding (Stage 2).
+//
+// PRINCIPLES (from RFC-HAL-078A):
+// - PRINCIPLE-1: Mechanics and policy are separate
+// - PRINCIPLE-2: Default is denial
+// - PRINCIPLE-3: Deterministic and pure
+// - PRINCIPLE-4: Engine-level only (no widget-local heuristics)
+//
+// AUTHORIZATION INVARIANTS:
+// - AUTH-INV-1: Authorization is mandatory (no transition without passing)
+// - AUTH-INV-2: Authorization is pure (no side effects)
+// - AUTH-INV-3: Authorization does not observe animation state
+// - AUTH-INV-4: Authorization is deterministic (same input → same output)
+// - AUTH-INV-5: Authorization is frame-local (no cross-frame memory)
+//
+// STAGE 1 MECHANICAL LAWS:
+// - Identity continuity: Same TreeWidgetId before/after reflow
+// - Authority legality: Transition creation must occur outside LayoutAuthority
+// - Geometry sanity: from and to rects must both be layout-authored snapshots
+//
+// ============================================================================
+
+/// RFC-HAL-078A: Authorization decision for a layout transition candidate.
+///
+/// Each candidate must be explicitly classified. No silent fallback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthorizationDecision {
+    /// Candidate is allowed to proceed to conflict resolution and binding.
+    Allowed,
+    /// Candidate is denied. Transition will not be created.
+    Denied(DenialReason),
+    /// Candidate is deferred for later evaluation (future use).
+    Deferred(DeferralReason),
+}
+
+/// RFC-HAL-078A: Reasons for denying a transition candidate.
+///
+/// Stage 1 enforcement includes identity, authority, and geometry checks.
+/// Debug-inspectable, no runtime cost when not observed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DenialReason {
+    /// AUTH-DENY-1: TreeWidgetId not present in previous frame.
+    /// Identity continuity requires presence in both frames.
+    IdentityNotInPrevious,
+    /// AUTH-DENY-2: TreeWidgetId not present in current frame.
+    /// Identity continuity requires presence in both frames.
+    IdentityNotInCurrent,
+    /// AUTH-DENY-3: Transition creation attempted under LayoutAuthority.
+    /// RFC-HAL-145: Transition operations are forbidden during layout phase.
+    LayoutAuthorityActive,
+    /// AUTH-DENY-4: From rect is not a valid layout-authored snapshot.
+    /// Geometry sanity: from rect must originate from layout.
+    FromRectInvalid,
+    /// AUTH-DENY-5: To rect is not a valid layout-authored snapshot.
+    /// Geometry sanity: to rect must originate from layout.
+    ToRectInvalid,
+    /// AUTH-DENY-6: Reparented widget (same ID but different parent path).
+    /// RFC-HAL-078A Section 7: Semantic identity changed even if ID did not.
+    ReparentedWidget,
+    /// AUTH-DENY-7: Widget has active input capture.
+    /// RFC-HAL-078A AUTH-COND-3: Non-interactive widgets only.
+    ActiveInputCapture,
+    /// AUTH-DENY-8: Virtualized node (identity continuity is false).
+    /// RFC-HAL-078A AUTH-DENY-1: Rects are recycled in virtualization.
+    VirtualizedNode,
+}
+
+/// RFC-HAL-078A: Reasons for deferring a transition candidate.
+///
+/// Deferred candidates may be re-evaluated in a future frame or stage.
+/// Placeholder for future extensions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeferralReason {
+    /// Deferred due to pending structural change.
+    PendingStructuralChange,
+    /// Deferred due to transition already in progress for this widget.
+    TransitionInProgress,
+}
+
+/// RFC-HAL-078A: Debug information for a denied transition.
+///
+/// Debug-only. No runtime cost in release builds.
+#[derive(Debug, Clone, Copy)]
+#[cfg(debug_assertions)]
+pub struct AuthorizationDenialRecord {
+    /// Widget that was denied
+    pub widget_id: TreeWidgetId,
+    /// The denial reason
+    pub reason: DenialReason,
+}
+
+/// RFC-HAL-078A: Context for authorization checks.
+///
+/// Provides read-only access to tree state needed for authorization.
+/// Does not own any data - references are borrowed for the authorization pass.
+pub struct AuthorizationContext<'a> {
+    /// Layout transition store for geometry snapshot verification.
+    pub store: &'a LayoutTransitionStore,
+    /// Set of widget IDs that have been reparented this frame.
+    /// Empty if reparenting detection is not available.
+    pub reparented_ids: &'a HashSet<TreeWidgetId>,
+    /// Set of widget IDs with active input capture.
+    /// Empty if input capture detection is not available.
+    pub captured_ids: &'a HashSet<TreeWidgetId>,
+    /// Set of widget IDs that are virtualized.
+    /// Empty if virtualization detection is not available.
+    pub virtualized_ids: &'a HashSet<TreeWidgetId>,
+}
+
+impl<'a> AuthorizationContext<'a> {
+    /// Create a minimal authorization context with just the store.
+    ///
+    /// For testing or when reparenting/capture detection is not available.
+    pub fn minimal(store: &'a LayoutTransitionStore) -> Self {
+        // We use a 'static empty set to avoid lifetime issues
+        static EMPTY_SET: std::sync::LazyLock<HashSet<TreeWidgetId>> =
+            std::sync::LazyLock::new(HashSet::new);
+        Self {
+            store,
+            reparented_ids: &EMPTY_SET,
+            captured_ids: &EMPTY_SET,
+            virtualized_ids: &EMPTY_SET,
+        }
+    }
+}
+
+// ============================================================================
+// RFC-HAL-078A Stage 1.5: Authorization Functions
+// ============================================================================
+
+/// RFC-HAL-078A: Authorize a single transition candidate.
+///
+/// This is the SINGLE CHOKE POINT for all transition authorization.
+/// No transition may reach Stage 2 without passing this function.
+///
+/// MECHANICAL LAWS ENFORCED (Stage 1):
+/// 1. Identity continuity: TreeWidgetId present in both frames
+/// 2. Authority legality: Not under LayoutAuthority
+/// 3. Geometry sanity: from and to rects are valid layout snapshots
+///
+/// AUTH-INV-2: Pure function with no side effects.
+/// AUTH-INV-4: Same input → same output.
+#[inline]
+pub fn authorize_candidate(
+    candidate: &LayoutTransitionCandidate,
+    ctx: &AuthorizationContext,
+) -> AuthorizationDecision {
+    // ========================================================================
+    // LAW 1: Authority legality
+    // Transition creation must occur OUTSIDE LayoutAuthority.
+    // RFC-HAL-145: Layout → Transition → Paint are mutually exclusive phases.
+    // ========================================================================
+    #[cfg(debug_assertions)]
+    {
+        if crate::core::rect_authority::is_layout_authority_active() {
+            return AuthorizationDecision::Denied(DenialReason::LayoutAuthorityActive);
+        }
+    }
+
+    // ========================================================================
+    // LAW 2: Identity continuity
+    // Same TreeWidgetId must exist in both previous and current frames.
+    // ========================================================================
+
+    // Check previous frame presence via store
+    if ctx.store.get_previous(candidate.id).is_none() {
+        return AuthorizationDecision::Denied(DenialReason::IdentityNotInPrevious);
+    }
+
+    // Check current frame presence via store
+    if ctx.store.get_current(candidate.id).is_none() {
+        return AuthorizationDecision::Denied(DenialReason::IdentityNotInCurrent);
+    }
+
+    // ========================================================================
+    // LAW 3: Geometry sanity
+    // from and to rects must both be layout-authored snapshots.
+    // We verify by comparing against the store's recorded geometry.
+    // ========================================================================
+
+    // Verify from rect matches stored previous geometry
+    if let Some(stored_from) = ctx.store.get_previous(candidate.id) {
+        if stored_from != candidate.from {
+            return AuthorizationDecision::Denied(DenialReason::FromRectInvalid);
+        }
+    }
+
+    // Verify to rect matches stored current geometry
+    if let Some(stored_to) = ctx.store.get_current(candidate.id) {
+        if stored_to != candidate.to {
+            return AuthorizationDecision::Denied(DenialReason::ToRectInvalid);
+        }
+    }
+
+    // ========================================================================
+    // Additional Stage 1 Checks (from RFC-HAL-078A Section 7-8)
+    // ========================================================================
+
+    // AUTH-DENY-5: Reparented widgets
+    if ctx.reparented_ids.contains(&candidate.id) {
+        return AuthorizationDecision::Denied(DenialReason::ReparentedWidget);
+    }
+
+    // AUTH-COND-3: Non-interactive widget (active input capture denied)
+    if ctx.captured_ids.contains(&candidate.id) {
+        return AuthorizationDecision::Denied(DenialReason::ActiveInputCapture);
+    }
+
+    // AUTH-DENY-1: Virtualized nodes
+    if ctx.virtualized_ids.contains(&candidate.id) {
+        return AuthorizationDecision::Denied(DenialReason::VirtualizedNode);
+    }
+
+    // All checks passed - candidate is authorized
+    AuthorizationDecision::Allowed
+}
+
+/// RFC-HAL-078A Stage 1.5: Authorize all candidates.
+///
+/// Filters the input candidates in-place, retaining only those that pass
+/// authorization. Denied candidates are removed from the list.
+///
+/// INVARIANTS:
+/// - AUTH-INV-1: Authorization is mandatory (every candidate checked)
+/// - AUTH-INV-2: Pure function (no side effects beyond filtering)
+/// - O(n) over candidates
+/// - Zero allocations (in-place filtering)
+///
+/// In debug builds, records denial reasons for observability.
+#[cfg(debug_assertions)]
+pub fn authorize_candidates(
+    candidates: &mut Vec<LayoutTransitionCandidate>,
+    ctx: &AuthorizationContext,
+    denial_records: &mut Vec<AuthorizationDenialRecord>,
+) {
+    denial_records.clear();
+
+    candidates.retain(|candidate| {
+        let decision = authorize_candidate(candidate, ctx);
+
+        match decision {
+            AuthorizationDecision::Allowed => true,
+            AuthorizationDecision::Denied(reason) => {
+                // Record denial for debug observability
+                denial_records.push(AuthorizationDenialRecord {
+                    widget_id: candidate.id,
+                    reason,
+                });
+                false
+            }
+            AuthorizationDecision::Deferred(_) => {
+                // Deferred candidates are not included in this pass
+                // Future: may be re-evaluated later
+                false
+            }
+        }
+    });
+}
+
+/// RFC-HAL-078A Stage 1.5: Authorize all candidates (release build).
+///
+/// Same invariants as debug version but without denial recording for zero overhead.
+#[cfg(not(debug_assertions))]
+pub fn authorize_candidates(
+    candidates: &mut Vec<LayoutTransitionCandidate>,
+    ctx: &AuthorizationContext,
+) {
+    candidates.retain(|candidate| {
+        matches!(
+            authorize_candidate(candidate, ctx),
+            AuthorizationDecision::Allowed
+        )
+    });
+}
+
+// ============================================================================
 // RFC-HAL-078B: Layout Transition Conflict Law (Stage 1.75)
 // ============================================================================
 //
@@ -1750,6 +2030,458 @@ mod tests {
         assert_eq!(
             transition.to.x, 10.0,
             "Original to rect should be unchanged"
+        );
+    }
+
+    // ========================================================================
+    // RFC-HAL-078A Stage 1.5: Authorization Tests
+    // ========================================================================
+
+    #[test]
+    fn test_authorization_allowed_when_valid() {
+        // RFC-HAL-078A: Authorized candidate passes all checks
+        let mut store = LayoutTransitionStore::new();
+
+        // Frame 1: Record widget
+        let id = TreeWidgetId(42);
+        let rect1 = RectF::new(0.0, 0.0, 100.0, 50.0);
+        store.record(id, rect1);
+
+        // Frame 2: Record moved widget
+        store.begin_frame();
+        let rect2 = RectF::new(10.0, 10.0, 100.0, 50.0);
+        store.record(id, rect2);
+
+        // Create candidate matching store geometry
+        let candidate = LayoutTransitionCandidate {
+            id,
+            from: rect1,
+            to: rect2,
+        };
+
+        let ctx = AuthorizationContext::minimal(&store);
+        let decision = authorize_candidate(&candidate, &ctx);
+
+        assert_eq!(
+            decision,
+            AuthorizationDecision::Allowed,
+            "Valid candidate should be authorized"
+        );
+    }
+
+    #[test]
+    fn test_authorization_denied_identity_not_in_previous() {
+        // RFC-HAL-078A: Identity continuity requires presence in previous frame
+        let mut store = LayoutTransitionStore::new();
+
+        // Frame 1: Empty (widget not present)
+        // Frame 2: Widget appears
+        store.begin_frame();
+        let id = TreeWidgetId(42);
+        let rect = RectF::new(10.0, 10.0, 100.0, 50.0);
+        store.record(id, rect);
+
+        // Create candidate for widget that wasn't in previous frame
+        let candidate = LayoutTransitionCandidate {
+            id,
+            from: RectF::new(0.0, 0.0, 100.0, 50.0), // Fabricated from rect
+            to: rect,
+        };
+
+        let ctx = AuthorizationContext::minimal(&store);
+        let decision = authorize_candidate(&candidate, &ctx);
+
+        assert_eq!(
+            decision,
+            AuthorizationDecision::Denied(DenialReason::IdentityNotInPrevious),
+            "Widget not in previous frame should be denied"
+        );
+    }
+
+    #[test]
+    fn test_authorization_denied_identity_not_in_current() {
+        // RFC-HAL-078A: Identity continuity requires presence in current frame
+        let mut store = LayoutTransitionStore::new();
+
+        // Frame 1: Widget present
+        let id = TreeWidgetId(42);
+        let rect = RectF::new(0.0, 0.0, 100.0, 50.0);
+        store.record(id, rect);
+
+        // Frame 2: Widget not present (disappeared)
+        store.begin_frame();
+        // Note: We don't record id in frame 2
+
+        // Create candidate for widget that disappeared
+        let candidate = LayoutTransitionCandidate {
+            id,
+            from: rect,
+            to: RectF::new(10.0, 10.0, 100.0, 50.0), // Fabricated to rect
+        };
+
+        let ctx = AuthorizationContext::minimal(&store);
+        let decision = authorize_candidate(&candidate, &ctx);
+
+        assert_eq!(
+            decision,
+            AuthorizationDecision::Denied(DenialReason::IdentityNotInCurrent),
+            "Widget not in current frame should be denied"
+        );
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn test_authorization_denied_under_layout_authority() {
+        use crate::core::rect_authority::LayoutAuthorityGuard;
+
+        // RFC-HAL-078A: Transition creation forbidden under LayoutAuthority
+        let mut store = LayoutTransitionStore::new();
+
+        // Frame 1: Record widget
+        let id = TreeWidgetId(42);
+        let rect1 = RectF::new(0.0, 0.0, 100.0, 50.0);
+        store.record(id, rect1);
+
+        // Frame 2: Record moved widget
+        store.begin_frame();
+        let rect2 = RectF::new(10.0, 10.0, 100.0, 50.0);
+        store.record(id, rect2);
+
+        // Create valid candidate
+        let candidate = LayoutTransitionCandidate {
+            id,
+            from: rect1,
+            to: rect2,
+        };
+
+        // Enter layout authority - transition authorization should be denied
+        let _guard = LayoutAuthorityGuard::enter();
+
+        let ctx = AuthorizationContext::minimal(&store);
+        let decision = authorize_candidate(&candidate, &ctx);
+
+        assert_eq!(
+            decision,
+            AuthorizationDecision::Denied(DenialReason::LayoutAuthorityActive),
+            "Authorization under LayoutAuthority should be denied"
+        );
+    }
+
+    #[test]
+    fn test_authorization_denied_from_rect_mismatch() {
+        // RFC-HAL-078A: Geometry sanity - from rect must match stored previous
+        let mut store = LayoutTransitionStore::new();
+
+        // Frame 1: Record widget
+        let id = TreeWidgetId(42);
+        let rect1 = RectF::new(0.0, 0.0, 100.0, 50.0);
+        store.record(id, rect1);
+
+        // Frame 2: Record moved widget
+        store.begin_frame();
+        let rect2 = RectF::new(10.0, 10.0, 100.0, 50.0);
+        store.record(id, rect2);
+
+        // Create candidate with WRONG from rect (doesn't match stored previous)
+        let candidate = LayoutTransitionCandidate {
+            id,
+            from: RectF::new(5.0, 5.0, 100.0, 50.0), // Wrong - should be rect1
+            to: rect2,
+        };
+
+        let ctx = AuthorizationContext::minimal(&store);
+        let decision = authorize_candidate(&candidate, &ctx);
+
+        assert_eq!(
+            decision,
+            AuthorizationDecision::Denied(DenialReason::FromRectInvalid),
+            "Mismatched from rect should be denied"
+        );
+    }
+
+    #[test]
+    fn test_authorization_denied_to_rect_mismatch() {
+        // RFC-HAL-078A: Geometry sanity - to rect must match stored current
+        let mut store = LayoutTransitionStore::new();
+
+        // Frame 1: Record widget
+        let id = TreeWidgetId(42);
+        let rect1 = RectF::new(0.0, 0.0, 100.0, 50.0);
+        store.record(id, rect1);
+
+        // Frame 2: Record moved widget
+        store.begin_frame();
+        let rect2 = RectF::new(10.0, 10.0, 100.0, 50.0);
+        store.record(id, rect2);
+
+        // Create candidate with WRONG to rect (doesn't match stored current)
+        let candidate = LayoutTransitionCandidate {
+            id,
+            from: rect1,
+            to: RectF::new(15.0, 15.0, 100.0, 50.0), // Wrong - should be rect2
+        };
+
+        let ctx = AuthorizationContext::minimal(&store);
+        let decision = authorize_candidate(&candidate, &ctx);
+
+        assert_eq!(
+            decision,
+            AuthorizationDecision::Denied(DenialReason::ToRectInvalid),
+            "Mismatched to rect should be denied"
+        );
+    }
+
+    #[test]
+    fn test_authorization_denied_reparented_widget() {
+        // RFC-HAL-078A AUTH-DENY-5: Reparented widgets denied
+        let mut store = LayoutTransitionStore::new();
+
+        // Setup valid geometry
+        let id = TreeWidgetId(42);
+        let rect1 = RectF::new(0.0, 0.0, 100.0, 50.0);
+        store.record(id, rect1);
+        store.begin_frame();
+        let rect2 = RectF::new(10.0, 10.0, 100.0, 50.0);
+        store.record(id, rect2);
+
+        let candidate = LayoutTransitionCandidate {
+            id,
+            from: rect1,
+            to: rect2,
+        };
+
+        // Mark widget as reparented
+        let mut reparented = HashSet::new();
+        reparented.insert(id);
+
+        let ctx = AuthorizationContext {
+            store: &store,
+            reparented_ids: &reparented,
+            captured_ids: &HashSet::new(),
+            virtualized_ids: &HashSet::new(),
+        };
+
+        let decision = authorize_candidate(&candidate, &ctx);
+
+        assert_eq!(
+            decision,
+            AuthorizationDecision::Denied(DenialReason::ReparentedWidget),
+            "Reparented widget should be denied"
+        );
+    }
+
+    #[test]
+    fn test_authorization_denied_active_input_capture() {
+        // RFC-HAL-078A AUTH-COND-3: Widgets with active input capture denied
+        let mut store = LayoutTransitionStore::new();
+
+        // Setup valid geometry
+        let id = TreeWidgetId(42);
+        let rect1 = RectF::new(0.0, 0.0, 100.0, 50.0);
+        store.record(id, rect1);
+        store.begin_frame();
+        let rect2 = RectF::new(10.0, 10.0, 100.0, 50.0);
+        store.record(id, rect2);
+
+        let candidate = LayoutTransitionCandidate {
+            id,
+            from: rect1,
+            to: rect2,
+        };
+
+        // Mark widget as having active input capture
+        let mut captured = HashSet::new();
+        captured.insert(id);
+
+        let ctx = AuthorizationContext {
+            store: &store,
+            reparented_ids: &HashSet::new(),
+            captured_ids: &captured,
+            virtualized_ids: &HashSet::new(),
+        };
+
+        let decision = authorize_candidate(&candidate, &ctx);
+
+        assert_eq!(
+            decision,
+            AuthorizationDecision::Denied(DenialReason::ActiveInputCapture),
+            "Widget with active input capture should be denied"
+        );
+    }
+
+    #[test]
+    fn test_authorization_denied_virtualized_node() {
+        // RFC-HAL-078A AUTH-DENY-1: Virtualized nodes denied
+        let mut store = LayoutTransitionStore::new();
+
+        // Setup valid geometry
+        let id = TreeWidgetId(42);
+        let rect1 = RectF::new(0.0, 0.0, 100.0, 50.0);
+        store.record(id, rect1);
+        store.begin_frame();
+        let rect2 = RectF::new(10.0, 10.0, 100.0, 50.0);
+        store.record(id, rect2);
+
+        let candidate = LayoutTransitionCandidate {
+            id,
+            from: rect1,
+            to: rect2,
+        };
+
+        // Mark widget as virtualized
+        let mut virtualized = HashSet::new();
+        virtualized.insert(id);
+
+        let ctx = AuthorizationContext {
+            store: &store,
+            reparented_ids: &HashSet::new(),
+            captured_ids: &HashSet::new(),
+            virtualized_ids: &virtualized,
+        };
+
+        let decision = authorize_candidate(&candidate, &ctx);
+
+        assert_eq!(
+            decision,
+            AuthorizationDecision::Denied(DenialReason::VirtualizedNode),
+            "Virtualized node should be denied"
+        );
+    }
+
+    #[test]
+    fn test_authorize_candidates_filters_correctly() {
+        // RFC-HAL-078A: authorize_candidates filters in-place
+        let mut store = LayoutTransitionStore::new();
+
+        // Setup: 3 widgets
+        let id1 = TreeWidgetId(1);
+        let id2 = TreeWidgetId(2);
+        let id3 = TreeWidgetId(3);
+
+        // Frame 1: All three widgets present
+        let rect1a = RectF::new(0.0, 0.0, 100.0, 50.0);
+        let rect2a = RectF::new(50.0, 0.0, 100.0, 50.0);
+        let rect3a = RectF::new(100.0, 0.0, 100.0, 50.0);
+        store.record(id1, rect1a);
+        store.record(id2, rect2a);
+        store.record(id3, rect3a);
+
+        // Frame 2: All three move
+        store.begin_frame();
+        let rect1b = RectF::new(10.0, 10.0, 100.0, 50.0);
+        let rect2b = RectF::new(60.0, 10.0, 100.0, 50.0);
+        let rect3b = RectF::new(110.0, 10.0, 100.0, 50.0);
+        store.record(id1, rect1b);
+        store.record(id2, rect2b);
+        store.record(id3, rect3b);
+
+        let mut candidates = vec![
+            LayoutTransitionCandidate {
+                id: id1,
+                from: rect1a,
+                to: rect1b,
+            },
+            LayoutTransitionCandidate {
+                id: id2,
+                from: rect2a,
+                to: rect2b,
+            },
+            LayoutTransitionCandidate {
+                id: id3,
+                from: rect3a,
+                to: rect3b,
+            },
+        ];
+
+        // Mark id2 as reparented (should be denied)
+        let mut reparented = HashSet::new();
+        reparented.insert(id2);
+
+        let ctx = AuthorizationContext {
+            store: &store,
+            reparented_ids: &reparented,
+            captured_ids: &HashSet::new(),
+            virtualized_ids: &HashSet::new(),
+        };
+
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records = Vec::new();
+            authorize_candidates(&mut candidates, &ctx, &mut denial_records);
+
+            // Should have 2 candidates remaining (id1 and id3)
+            assert_eq!(candidates.len(), 2);
+            assert_eq!(candidates[0].id, id1);
+            assert_eq!(candidates[1].id, id3);
+
+            // Should have 1 denial record (id2)
+            assert_eq!(denial_records.len(), 1);
+            assert_eq!(denial_records[0].widget_id, id2);
+            assert_eq!(denial_records[0].reason, DenialReason::ReparentedWidget);
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            authorize_candidates(&mut candidates, &ctx);
+            assert_eq!(candidates.len(), 2);
+            assert_eq!(candidates[0].id, id1);
+            assert_eq!(candidates[1].id, id3);
+        }
+    }
+
+    #[test]
+    fn test_denied_transition_never_reaches_interpolation() {
+        // RFC-HAL-078A: Denied transitions must not reach Stage 2/3
+        use crate::core::rect_authority::TransitionAuthorityGuard;
+
+        let mut store = LayoutTransitionStore::new();
+
+        // Setup: Widget appears in frame 2 only (not in frame 1)
+        store.begin_frame();
+        let id = TreeWidgetId(42);
+        let rect = RectF::new(10.0, 10.0, 100.0, 50.0);
+        store.record(id, rect);
+
+        // Create invalid candidate (widget wasn't in previous frame)
+        let mut candidates = vec![LayoutTransitionCandidate {
+            id,
+            from: RectF::new(0.0, 0.0, 100.0, 50.0), // Fabricated
+            to: rect,
+        }];
+
+        let ctx = AuthorizationContext::minimal(&store);
+
+        // Authorize - should filter out the candidate
+        #[cfg(debug_assertions)]
+        {
+            let mut denial_records = Vec::new();
+            authorize_candidates(&mut candidates, &ctx, &mut denial_records);
+            assert!(candidates.is_empty(), "Denied candidate should be filtered");
+            assert_eq!(denial_records.len(), 1);
+        }
+
+        #[cfg(not(debug_assertions))]
+        {
+            authorize_candidates(&mut candidates, &ctx);
+            assert!(candidates.is_empty(), "Denied candidate should be filtered");
+        }
+
+        // Now try to bind - should have nothing to bind
+        let mut transition_layer = TransitionLayer::new();
+        let mut active = ActiveLayoutTransitions::new();
+        active.bind_candidates(&candidates, &mut transition_layer);
+
+        assert!(!active.has_active(), "No transitions should be bound");
+
+        // Compute interpolated rects - should be empty
+        let interpolated = {
+            let _guard = TransitionAuthorityGuard::enter();
+            compute_interpolated_visual_rects(&active, transition_layer.timeline())
+        };
+
+        assert!(
+            interpolated.is_empty(),
+            "Denied transition should never reach interpolation"
         );
     }
 }
