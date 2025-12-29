@@ -31,6 +31,10 @@ use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
+#[cfg(debug_assertions)]
+use crate::widgets::list::List;
+#[cfg(debug_assertions)]
+use crate::widgets::list_state::SelectionMode;
 use std::any::Any;
 
 /// Column horizontal alignment.
@@ -323,6 +327,8 @@ impl ListViewColumn {
 /// ```
 ///
 /// INV-LISTVIEW-SEL-1: Selection state is owned by List.
+/// INV-LISTVIEW-SEL-DEFAULT-1: ListView always initializes List with transactional multi-selection.
+///                             Single-selection must be explicitly requested by the host.
 /// INV-LISTVIEW-SCROLL-1: Scroll input flows through internal BodyViewport (ScrollArea).
 /// INV-LISTVIEW-FOCUS-1: Focus state is owned by List.
 /// INV-LISTVIEW-VIRT-1: Virtualization is fully owned by List.
@@ -683,6 +689,33 @@ impl Widget for ListView {
         // RFC-HAL-118B Section 5.4: The first child should be a ScrollArea containing the List.
         let scroll_area_node = children.first().copied();
         self.scroll_area_node_id = scroll_area_node;
+
+        // INV-LISTVIEW-SEL-DEFAULT-1: ListView always initializes List with transactional multi-selection.
+        // Single-selection must be explicitly requested by the host.
+        // In debug builds, validate that the List child has the expected selection configuration.
+        #[cfg(debug_assertions)]
+        if let Some(scroll_area_id) = scroll_area_node {
+            // Traverse: ListView -> ScrollArea -> List
+            let list_children = cx.tree.children(scroll_area_id);
+            if let Some(&list_id) = list_children.first() {
+                if let Some(node) = cx.tree.node(list_id) {
+                    if let Some(list) = node.widget.as_any().downcast_ref::<List>() {
+                        debug_assert!(
+                            list.selection_mode() == SelectionMode::Multi,
+                            "INV-LISTVIEW-SEL-DEFAULT-1 VIOLATION: ListView's List must use SelectionMode::Multi. \
+                             Found: {:?}. Single-selection requires explicit host override.",
+                            list.selection_mode()
+                        );
+                        debug_assert!(
+                            list.is_transactional(),
+                            "INV-LISTVIEW-SEL-DEFAULT-1 VIOLATION: ListView's List must use transactional selection \
+                             (SelectionInteractionModel::Transactional). \
+                             Call list.set_interaction_model(SelectionInteractionModel::Transactional) during setup."
+                        );
+                    }
+                }
+            }
+        }
 
         // Compute available height for body (subtract header and footer)
         let header_space = self.header_height;

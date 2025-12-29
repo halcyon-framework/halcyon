@@ -22,7 +22,7 @@ use halcyon::widgets::fixed_spacer::FixedSpacer;
 use halcyon::widgets::flex::Flex;
 use halcyon::widgets::label::Label;
 use halcyon::widgets::list::{List, SlotFactory, demo::VirtualizedSlot};
-use halcyon::widgets::list_state::SelectionMode;
+use halcyon::widgets::list_state::{SelectionInteractionModel, SelectionMode};
 use halcyon::widgets::list_view::{ColumnId, ListView, ListViewColumn};
 use halcyon::widgets::scroll_area::ScrollArea;
 // RFC-HAL-118B Section 5.4: ListView's child MUST be a ScrollArea containing the List.
@@ -166,6 +166,7 @@ impl Screen for ListViewDemo {
         cx.tree.set_flex(list_view_id, FlexParams::flexible(1.0));
 
         // Create List widget first (so we can set content_size correctly)
+        // INV-LISTVIEW-SEL-DEFAULT-1: ListView requires transactional multi-selection.
         let mut list = List::new(SelectionMode::Multi)
             .on_selection_changed(|selection| {
                 println!("[SELECTION] Changed: {:?}", selection);
@@ -173,6 +174,7 @@ impl Screen for ListViewDemo {
             .on_activate(|index| {
                 println!("[ACTIVATE] Item {} activated", index);
             });
+        list.set_interaction_model(SelectionInteractionModel::Transactional);
 
         list.set_item_count(ITEM_COUNT);
         list.set_item_height(ITEM_HEIGHT);
