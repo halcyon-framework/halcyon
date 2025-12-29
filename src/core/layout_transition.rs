@@ -1484,6 +1484,7 @@ impl ResolvedTransitionCandidates {
 /// * `candidates` - Raw candidates from eligibility detection
 /// * `auth_ctx` - Authorization context for RFC-HAL-078A checks
 /// * `tree` - Widget tree for RFC-HAL-078B conflict checks
+/// * `frame_epoch` - Current layout epoch for telemetry (debug builds only)
 ///
 /// # Returns
 /// `ResolvedTransitionCandidates` with immutable surviving candidates.
@@ -1492,6 +1493,7 @@ pub fn resolve_layout_transition_candidates(
     mut candidates: Vec<LayoutTransitionCandidate>,
     auth_ctx: &AuthorizationContext,
     tree: &WidgetTree,
+    frame_epoch: u64,
 ) -> ResolvedTransitionCandidates {
     let mut denial_records = Vec::new();
 
@@ -1541,6 +1543,13 @@ pub fn resolve_layout_transition_candidates(
         );
     }
 
+    // Invoke telemetry hook if registered (debug builds only)
+    if !denial_records.is_empty() {
+        if let Some(hook) = DENIAL_TELEMETRY_HOOK.with(|h| h.get()) {
+            hook(frame_epoch, &denial_records);
+        }
+    }
+
     ResolvedTransitionCandidates {
         candidates,
         denial_records,
@@ -1583,6 +1592,80 @@ thread_local! {
     /// Set to true only during `resolve_layout_transition_candidates`.
     #[cfg(debug_assertions)]
     static UNIFIED_RESOLVER_ACTIVE: Cell<bool> = const { Cell::new(false) };
+
+    /// Debug-only: optional telemetry hook for denial inspection.
+    /// Receives frame epoch and all denial records for structured observability.
+    #[cfg(debug_assertions)]
+    static DENIAL_TELEMETRY_HOOK: Cell<Option<DenialTelemetryHook>> = const { Cell::new(None) };
+}
+
+// ============================================================================
+// RFC-HAL-078 DENIAL TELEMETRY (DEBUG-ONLY)
+// ============================================================================
+//
+// Provides structured observability into why layout transitions were denied.
+// Zero runtime cost in release builds.
+//
+// Usage:
+//   set_denial_telemetry_hook(Some(my_hook));
+//   // ... frame loop calls resolve_layout_transition_candidates ...
+//   set_denial_telemetry_hook(None);  // disable
+//
+// ============================================================================
+
+/// Debug-only telemetry hook type for layout transition denials.
+///
+/// Receives:
+/// - `frame_epoch`: the layout epoch from the engine frame loop
+/// - `denials`: all denial records from authorization and conflict resolution
+///
+/// The hook is called from `resolve_layout_transition_candidates` after all
+/// authorization and conflict resolution is complete, before returning.
+///
+/// # Example
+///
+/// ```ignore
+/// fn my_denial_hook(frame_epoch: u64, denials: &[UnifiedDenialRecord]) {
+///     for denial in denials {
+///         match denial {
+///             UnifiedDenialRecord::Authorization { widget_id, reason } => {
+///                 tracing::warn!("Frame {}: {:?} denied by 078A: {:?}", frame_epoch, widget_id, reason);
+///             }
+///             UnifiedDenialRecord::Conflict { widget_id, reason } => {
+///                 tracing::warn!("Frame {}: {:?} denied by 078B: {:?}", frame_epoch, widget_id, reason);
+///             }
+///         }
+///     }
+/// }
+/// ```
+#[cfg(debug_assertions)]
+pub type DenialTelemetryHook = fn(frame_epoch: u64, denials: &[UnifiedDenialRecord]);
+
+/// Register a debug-only denial telemetry hook.
+///
+/// The hook is called from `resolve_layout_transition_candidates` after all
+/// authorization and conflict resolution is complete.
+///
+/// Pass `None` to disable the hook.
+///
+/// # Thread Safety
+///
+/// The hook is thread-local. Set it per-thread if running multi-threaded tests.
+///
+/// # Zero-Cost in Release
+///
+/// This function and all telemetry infrastructure compile out in release builds.
+#[cfg(debug_assertions)]
+pub fn set_denial_telemetry_hook(hook: Option<DenialTelemetryHook>) {
+    DENIAL_TELEMETRY_HOOK.with(|h| h.set(hook));
+}
+
+/// Get the currently registered denial telemetry hook (if any).
+///
+/// Debug-only. Returns `None` if no hook is registered.
+#[cfg(debug_assertions)]
+pub fn get_denial_telemetry_hook() -> Option<DenialTelemetryHook> {
+    DENIAL_TELEMETRY_HOOK.with(|h| h.get())
 }
 
 /// Internal: RFC-HAL-078A authorization (called by unified resolver only).
@@ -4633,7 +4716,10 @@ mod tests {
         // Create authorization context
         let auth_ctx = AuthorizationContext::minimal(tree.layout_transition_store());
 
-        // Call unified resolver
+        // Call unified resolver (frame_epoch required in debug builds only)
+        #[cfg(debug_assertions)]
+        let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, 0);
+        #[cfg(not(debug_assertions))]
         let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree);
 
         // Should have exactly 2 survivors: scroll and sibling (child denied by Stage 1)
@@ -4678,6 +4764,9 @@ mod tests {
         drop(_guard);
 
         let auth_ctx = AuthorizationContext::minimal(tree.layout_transition_store());
+        #[cfg(debug_assertions)]
+        let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, 0);
+        #[cfg(not(debug_assertions))]
         let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree);
 
         // Should be denied by authorization (identity not in previous)
@@ -4727,6 +4816,9 @@ mod tests {
         drop(_guard);
 
         let auth_ctx = AuthorizationContext::minimal(tree.layout_transition_store());
+        #[cfg(debug_assertions)]
+        let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, 0);
+        #[cfg(not(debug_assertions))]
         let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree);
 
         // Candidates are returned as immutable slice
@@ -4736,5 +4828,75 @@ mod tests {
         // Can consume to get owned Vec for binding
         let owned = resolved.into_candidates();
         assert_eq!(owned.len(), 1);
+    }
+
+    /// Test that denial telemetry hook is invoked with correct data.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn test_denial_telemetry_hook_invoked() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        // Track hook invocations via thread-local
+        thread_local! {
+            static HOOK_FRAME_EPOCH: AtomicU64 = const { AtomicU64::new(0) };
+            static HOOK_DENIAL_COUNT: AtomicU64 = const { AtomicU64::new(0) };
+        }
+
+        fn test_hook(frame_epoch: u64, denials: &[UnifiedDenialRecord]) {
+            HOOK_FRAME_EPOCH.with(|e| e.store(frame_epoch, Ordering::SeqCst));
+            HOOK_DENIAL_COUNT.with(|c| c.store(denials.len() as u64, Ordering::SeqCst));
+        }
+
+        // Reset counters
+        HOOK_FRAME_EPOCH.with(|e| e.store(0, Ordering::SeqCst));
+        HOOK_DENIAL_COUNT.with(|c| c.store(0, Ordering::SeqCst));
+
+        // Register hook
+        set_denial_telemetry_hook(Some(test_hook));
+
+        let _guard = LayoutAuthorityGuard::enter();
+        let mut tree = WidgetTree::new();
+
+        let root = tree.create_root(Box::new(ConflictTestWidget::new()), None, 0);
+        let widget = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
+        let widget_id = tree.node(widget).unwrap().id;
+
+        // Set up store with geometry only in current frame (not previous)
+        // This should cause authorization denial
+        tree.begin_layout_transition_frame();
+        tree.begin_layout_transition_frame();
+        tree.record_layout_transition(widget_id, RectF::new(10.0, 0.0, 100.0, 100.0));
+
+        let candidates = vec![LayoutTransitionCandidate {
+            id: widget_id,
+            from: RectF::new(0.0, 0.0, 100.0, 100.0),
+            to: RectF::new(10.0, 0.0, 100.0, 100.0),
+        }];
+
+        drop(_guard);
+
+        let auth_ctx = AuthorizationContext::minimal(tree.layout_transition_store());
+        let _resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, 42);
+
+        // Verify hook was invoked with correct frame epoch
+        assert_eq!(
+            HOOK_FRAME_EPOCH.with(|e| e.load(Ordering::SeqCst)),
+            42,
+            "Hook should receive frame_epoch = 42"
+        );
+
+        // Verify hook received denial count
+        assert_eq!(
+            HOOK_DENIAL_COUNT.with(|c| c.load(Ordering::SeqCst)),
+            1,
+            "Hook should receive 1 denial"
+        );
+
+        // Cleanup
+        set_denial_telemetry_hook(None);
+        assert!(
+            get_denial_telemetry_hook().is_none(),
+            "Hook should be cleared"
+        );
     }
 }

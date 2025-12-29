@@ -1673,11 +1673,21 @@ pub fn run_ui_loop<F>(
 
             // Unified resolver: authorization → Stage 1 (hierarchy) → Stage 2 (spatial)
             // Takes ownership of candidates, returns immutable resolved set.
-            resolve_layout_transition_candidates(
+            // Debug builds: pass frame_epoch for telemetry hook
+            #[cfg(debug_assertions)]
+            let result = resolve_layout_transition_candidates(
                 std::mem::take(&mut layout_transition_candidates),
                 &auth_ctx,
                 &widget_tree,
-            )
+                current_layout_epoch(),
+            );
+            #[cfg(not(debug_assertions))]
+            let result = resolve_layout_transition_candidates(
+                std::mem::take(&mut layout_transition_candidates),
+                &auth_ctx,
+                &widget_tree,
+            );
+            result
         };
 
         // RFC-HAL-078 Stage 2: Bind candidates to TransitionLayer (creates real animations)
