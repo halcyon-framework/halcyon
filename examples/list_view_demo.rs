@@ -18,14 +18,15 @@ use halcyon::core::layout::{Alignment, FlexParams};
 use halcyon::core::math::{Point, RectF};
 use halcyon::core::scene::Color;
 use halcyon::core::widget::Widget;
-use halcyon::core::widget_tree::NodeId;
+// NodeId removed - not needed after removing ScrollArea
 use halcyon::widgets::fixed_spacer::FixedSpacer;
 use halcyon::widgets::flex::Flex;
 use halcyon::widgets::label::Label;
 use halcyon::widgets::list::{List, SlotFactory, demo::VirtualizedSlot};
 use halcyon::widgets::list_state::SelectionMode;
 use halcyon::widgets::list_view::{ColumnId, ListView, ListViewColumn};
-use halcyon::widgets::scroll_area::ScrollArea;
+// Note: ScrollArea is NOT used here. Per RFC-HAL-118B INV-VIEWPORT-1,
+// ListView MUST NOT be placed inside a ScrollArea. List owns scroll state.
 use std::rc::Rc;
 
 const ITEM_HEIGHT: f32 = 32.0;
@@ -157,18 +158,10 @@ impl Screen for ListViewDemo {
         list_view.set_header_height(HEADER_HEIGHT);
         list_view.set_footer_height(FOOTER_HEIGHT);
 
-        // Create ScrollArea to contain ListView
-        let scroll_area = ScrollArea::new(NodeId(0)).with_content_size(
-            INITIAL_WIDTH - 40.0,
-            HEADER_HEIGHT + (ITEM_COUNT as f32 * ITEM_HEIGHT) + FOOTER_HEIGHT,
-        );
-        let scroll_area_id = cx.tree.add_child(root, Box::new(scroll_area), None, 3);
-        cx.tree.set_flex(scroll_area_id, FlexParams::flexible(1.0));
-
-        // Add ListView as child of ScrollArea
-        let list_view_id = cx
-            .tree
-            .add_child(scroll_area_id, Box::new(list_view), None, 0);
+        // RFC-HAL-118B INV-VIEWPORT-1: ListView MUST NOT be inside ScrollArea.
+        // Header/footer are fixed. Only List rows scroll. List owns scroll state.
+        let list_view_id = cx.tree.add_child(root, Box::new(list_view), None, 3);
+        cx.tree.set_flex(list_view_id, FlexParams::flexible(1.0));
 
         // Create List widget (child of ListView)
         let mut list = List::new(SelectionMode::Multi)
@@ -189,13 +182,6 @@ impl Screen for ListViewDemo {
 
         // Add List as child of ListView
         let list_id = cx.tree.add_child(list_view_id, Box::new(list), None, 0);
-
-        // Update ScrollArea to reference ListView
-        if let Some(node) = cx.tree.node_mut(scroll_area_id) {
-            if let Some(scroll_area) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
-                scroll_area.content = list_view_id;
-            }
-        }
 
         // Set List's node_id for dynamic slot creation
         if let Some(node) = cx.tree.node_mut(list_id) {

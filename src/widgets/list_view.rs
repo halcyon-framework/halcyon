@@ -124,6 +124,8 @@ impl ListViewColumn {
 /// INV-LISTVIEW-SCROLL-1: Scroll state is owned by List.
 /// INV-LISTVIEW-FOCUS-1: Focus state is owned by List.
 /// INV-LISTVIEW-VIRT-1: Virtualization is fully owned by List.
+/// INV-VIEWPORT-1: HeaderBand and FooterBand are outside the scrollable viewport.
+///                 ListView MUST NOT be placed inside a ScrollArea.
 pub struct ListView {
     id: WidgetInternalId,
     /// Immutable column definitions.

@@ -83,6 +83,18 @@ ListView
  └── FooterBand (optional, visual-only)
 ```
 
+### 5.3 Viewport Invariant (Binding)
+
+**INV-VIEWPORT-1**: HeaderBand and FooterBand are **outside** the scrollable viewport.
+
+* HeaderBand is fixed at the top of the ListView visible area.
+* FooterBand is fixed at the bottom of the ListView visible area.
+* Only List rows scroll.
+* ListView MUST NOT be placed inside a ScrollArea. List owns its own scroll state.
+* This is a binding constraint, not an optional mode.
+
+Violations of INV-VIEWPORT-1 produce undefined behavior.
+
 ---
 
 ## 6. Row Model
