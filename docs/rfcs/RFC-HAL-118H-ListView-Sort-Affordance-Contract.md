@@ -3,7 +3,7 @@
 **Status:** Draft / Binding (once accepted)
 **Layer:** Interaction Affordance / UI Signaling
 **Scope:** Sort affordances and signaling for ListView columns
-**Depends on:** RFC-HAL-118B, RFC-HAL-118C, RFC-HAL-118G
+**Depends on:** RFC-HAL-118C, RFC-HAL-118G
 **Explicitly Does NOT Depend On:** Data model, sorting execution, query logic
 **Non-Goals:** Implementing sorting, multi-key sorting logic, filtering, persistence
 

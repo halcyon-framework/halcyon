@@ -3,8 +3,8 @@
 **Status:** Draft / Binding (once accepted)
 **Layer:** Layout / Viewport Geometry
 **Scope:** Horizontal extent, overflow, and scrolling semantics for ListView
-**Depends on:** RFC-HAL-118B, RFC-HAL-118C
-**Enables:** RFC-HAL-118E, RFC-HAL-118F
+**Depends on:** RFC-HAL-118B, RFC-HAL-118C, RFC-HAL-118I, RFC-HAL-118J
+**Enables:** RFC-HAL-118E, RFC-HAL-118F, RFC-HAL-118G, RFC-HAL-118H, RFC-HAL-118K
 **Non-Goals:** Column resizing, sorting, interaction, data semantics
 
 ---

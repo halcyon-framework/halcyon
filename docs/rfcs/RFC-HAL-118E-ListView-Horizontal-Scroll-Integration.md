@@ -3,8 +3,8 @@
 **Status:** Draft / Binding (once accepted)
 **Layer:** Scroll Integration / Viewport Wiring
 **Scope:** Horizontal scroll plumbing for ListView
-**Depends on:** RFC-HAL-118B, RFC-HAL-118C, RFC-HAL-118D
-**Enables:** RFC-HAL-118F
+**Depends on:** RFC-HAL-118B, RFC-HAL-118C, RFC-HAL-118I, RFC-HAL-118J, RFC-HAL-118D
+**Enables:** RFC-HAL-118F, RFC-HAL-118G, RFC-HAL-118H, RFC-HAL-118K
 **Non-Goals:** Column resizing, scroll physics, gestures, snapping, momentum
 
 ---

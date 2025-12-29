@@ -4,7 +4,7 @@
 **Layer:** Presentation (Visual Only)
 **Scope:** ListView column visual semantics
 **Depends on:** RFC-HAL-118B
-**Enables:** RFC-HAL-118D, RFC-HAL-118F, RFC-HAL-118H
+**Enables:** RFC-HAL-118I, RFC-HAL-118J, RFC-HAL-118D
 **Non-Goals:** Interaction, scrolling, resizing, sorting, data ownership
 
 ---

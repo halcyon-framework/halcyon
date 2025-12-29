@@ -4,7 +4,8 @@
 **Scope:** ListView only
 **Layer:** Column presentation semantics
 **Depends on:** RFC-HAL-118B, RFC-HAL-118C
-**Related:** RFC-HAL-118F, RFC-HAL-118G
+**Enables:** RFC-HAL-118D, RFC-HAL-118E, RFC-HAL-118F, RFC-HAL-118G, RFC-HAL-118H, RFC-HAL-118K
+**Related:** RFC-HAL-118J
 **Out of scope:** Sorting logic, resizing mechanics, pinning, text formatting rules
 
 ---

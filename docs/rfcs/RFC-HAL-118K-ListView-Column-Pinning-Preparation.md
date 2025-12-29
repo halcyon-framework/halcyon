@@ -3,8 +3,8 @@
 **Status:** Binding
 **Scope:** ListView only
 **Layer:** Column layout / future interaction preparation
-**Depends on:** RFC-HAL-118B, RFC-HAL-118C, RFC-HAL-118D, RFC-HAL-118E
-**Related:** RFC-HAL-118F, RFC-HAL-118G, RFC-HAL-118J
+**Depends on:** RFC-HAL-118E, RFC-HAL-118G
+**Related:** RFC-HAL-118H
 **Out of scope:** Actual pin/unpin interaction, UI affordances, drag logic, persistence
 
 ---

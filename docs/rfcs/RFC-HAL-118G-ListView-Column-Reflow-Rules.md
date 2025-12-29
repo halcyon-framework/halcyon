@@ -3,8 +3,8 @@
 **Status:** Draft / Binding (once accepted)
 **Layer:** Layout Resolution / Reflow Semantics
 **Scope:** Column positioning and reflow rules for ListView
-**Depends on:** RFC-HAL-118B, RFC-HAL-118D, RFC-HAL-118E, RFC-HAL-118F
-**Enables:** Future column visibility, pinning, virtualization alignment
+**Depends on:** RFC-HAL-118F
+**Enables:** RFC-HAL-118H, RFC-HAL-118K
 **Non-Goals:** Animations, gestures, snapping, persistence, column hiding
 
 ---

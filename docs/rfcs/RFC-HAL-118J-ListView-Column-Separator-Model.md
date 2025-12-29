@@ -4,7 +4,8 @@
 **Scope:** ListView only
 **Layer:** Column presentation / visual structure
 **Depends on:** RFC-HAL-118B, RFC-HAL-118C
-**Related:** RFC-HAL-118F, RFC-HAL-118G, RFC-HAL-118I
+**Enables:** RFC-HAL-118D, RFC-HAL-118E, RFC-HAL-118F, RFC-HAL-118G, RFC-HAL-118H, RFC-HAL-118K
+**Related:** RFC-HAL-118I
 **Out of scope:** Interactive resize mechanics, hit-testing, theming system, row separators
 
 ---

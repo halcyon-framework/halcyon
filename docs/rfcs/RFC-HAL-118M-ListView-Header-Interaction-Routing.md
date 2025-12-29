@@ -1,0 +1,271 @@
+# RFC-HAL-118M: ListView Header Interaction Routing
+
+**Status:** Draft
+**Layer:** ListView / Header Interaction Routing
+
+**Depends on:**
+
+* RFC-HAL-118B – ListView Columnar Contract
+* RFC-HAL-118L – ListView Column Hit-Zone Contract
+* RFC-HAL-118F – ListView Column Resize Contract
+* RFC-HAL-118H – ListView Sort Affordance Contract
+* RFC-HAL-118J – ListView Column Separator Model
+* RFC-HAL-038 – Focus Model & Input Routing
+* RFC-HAL-128 – Pointer Capture & Gesture Arbitration
+* RFC-HAL-009 – Event Routing & Hit-Testing
+
+---
+
+## 1. Purpose
+
+This RFC defines **how pointer and gesture events are routed inside the ListView HeaderBand**.
+
+It establishes a strict, deterministic routing pipeline that prevents interaction conflicts between:
+
+* column resize
+* sort affordance
+* separators
+* inert header regions
+* List body selection
+
+This RFC does **not** define geometry.
+Hit geometry is defined by RFC-HAL-118L.
+
+This RFC defines **event flow, capture, propagation, and cancellation**.
+
+---
+
+## 2. Scope
+
+Applies exclusively to:
+
+* ListView HeaderBand
+* Pointer-based interactions (mouse, touch, pen)
+
+Explicitly excludes:
+
+* List body interactions
+* Keyboard navigation
+* Scrolling logic
+* Accessibility semantics
+
+---
+
+## 3. Header Interaction Ownership
+
+The HeaderBand is owned by **ListView**, not by List.
+
+ListView is the sole authority for:
+
+* header pointer routing
+* capture decisions
+* suppression of body interactions
+
+List MUST NOT receive header-originated pointer events.
+
+---
+
+## 4. Event Routing Pipeline (MANDATORY)
+
+All pointer events targeting the HeaderBand MUST follow this pipeline:
+
+1. Hit-test against header hit-zones (RFC-HAL-118L)
+2. Resolve interaction mode
+3. Optionally acquire pointer capture
+4. Dispatch interaction intent
+5. Suppress propagation to List body
+
+No shortcuts. No fallthrough.
+
+---
+
+## 5. Interaction Mode Resolution
+
+Exactly **one** interaction mode may be active per pointer sequence.
+
+Resolution order is fixed and MUST match RFC-HAL-118L priority:
+
+1. Resize
+2. Separator (alias of resize)
+3. Sort
+4. Inert header background
+
+Once resolved, the mode is locked until termination.
+
+---
+
+## 6. Pointer Down Handling
+
+### 6.1 Resize Mode
+
+If PointerDown occurs in a resize gutter:
+
+* Resize mode MUST activate immediately
+* Pointer MUST be captured by ListView
+* No other header or body interaction may start
+
+---
+
+### 6.2 Sort Mode
+
+If PointerDown occurs in a sort hit-zone:
+
+* Sort intent is armed
+* No pointer capture is taken
+* Actual sort commit occurs on PointerUp inside same zone
+
+---
+
+### 6.3 Inert Header Mode
+
+If PointerDown occurs in inert header area:
+
+* Event MUST be consumed
+* No state change occurs
+* No propagation allowed
+
+---
+
+## 7. Pointer Move Handling
+
+### 7.1 Resize Mode
+
+* PointerMove MUST update resize delta
+* Movement outside header bounds MUST NOT cancel resize
+* Resize continues until explicit termination
+
+---
+
+### 7.2 Sort Mode
+
+* PointerMove MAY cancel sort arming if pointer exits sort hit-zone
+* No capture is taken
+* Visual feedback MAY update (out of scope)
+
+---
+
+### 7.3 Inert Mode
+
+* PointerMove is ignored
+
+---
+
+## 8. Pointer Up Handling
+
+### 8.1 Resize Mode
+
+Resize MUST terminate on PointerUp:
+
+* Capture is released
+* Resize commit occurs (RFC-HAL-118F)
+
+---
+
+### 8.2 Sort Mode
+
+Sort MUST commit only if:
+
+* PointerUp occurs inside original sort hit-zone
+* No cancellation occurred
+
+Otherwise, sort is aborted.
+
+---
+
+### 8.3 Inert Mode
+
+No action.
+
+---
+
+## 9. Cancellation Rules
+
+Header interactions MUST cancel on:
+
+* PointerCancel
+* Escape key
+* Loss of pointer capture (resize only)
+
+Cancellation MUST:
+
+* Reset header interaction state
+* Release capture (if held)
+* Produce no side effects
+
+---
+
+## 10. Propagation Rules (CRITICAL)
+
+Header-originated pointer events MUST NEVER:
+
+* reach List body
+* start selection
+* affect scrolling
+* affect focus outside header
+
+This is an absolute invariant.
+
+---
+
+## 11. Forbidden Behavior
+
+The following are architectural violations:
+
+* Header click selecting list rows
+* Resize gesture triggering sort
+* Sort triggering during active resize
+* Pointer capture taken for sort
+* Multiple simultaneous header modes
+* Header events bubbling into List
+
+Violations produce undefined behavior.
+
+---
+
+## 12. Invariants
+
+**INV-HDR-ROUTE-1**
+Header interaction routing is owned exclusively by ListView.
+
+**INV-HDR-ROUTE-2**
+Exactly one header interaction mode may be active per pointer sequence.
+
+**INV-HDR-ROUTE-3**
+Resize interactions always capture pointer.
+
+**INV-HDR-ROUTE-4**
+Header interactions never propagate to List body.
+
+---
+
+## 13. Relationship to Other RFCs
+
+* RFC-HAL-118L defines *where* interactions occur
+* RFC-HAL-118F defines *what resize means*
+* RFC-HAL-118H defines *what sorting means*
+* RFC-HAL-118N will define *where resulting state lives*
+
+---
+
+## 14. Rationale
+
+Header interaction bugs are not visual bugs.
+They are routing bugs.
+
+This RFC ensures header logic is:
+
+* isolated
+* deterministic
+* immune to gesture ambiguity
+
+No heuristics.
+No emergent behavior.
+No accidental coupling.
+
+---
+
+## 15. Summary
+
+This RFC freezes ListView header interaction routing as a **closed system**.
+
+Once pointer input enters the header, it **never leaks out** until resolution.
