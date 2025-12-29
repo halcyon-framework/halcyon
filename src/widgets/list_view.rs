@@ -26,8 +26,10 @@
 // ListView is a presentation/layout specialization only.
 
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{Point, RectF, Size};
 use crate::core::scene::Color;
+use crate::core::scroll_container::ScrollContainer;
+use crate::core::scroll_state::ScrollState;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -121,11 +123,12 @@ impl ListViewColumn {
 /// ```
 ///
 /// INV-LISTVIEW-SEL-1: Selection state is owned by List.
-/// INV-LISTVIEW-SCROLL-1: Scroll state is owned by List.
+/// INV-LISTVIEW-SCROLL-1: Scroll input flows through ListView's internal viewport.
 /// INV-LISTVIEW-FOCUS-1: Focus state is owned by List.
 /// INV-LISTVIEW-VIRT-1: Virtualization is fully owned by List.
 /// INV-VIEWPORT-1: HeaderBand and FooterBand are outside the scrollable viewport.
-///                 ListView MUST NOT be placed inside a ScrollArea.
+///                 ListView MUST NOT be wrapped by an external ScrollArea.
+///                 ListView provides its own internal scroll substrate for the body.
 pub struct ListView {
     id: WidgetInternalId,
     /// Immutable column definitions.
@@ -136,6 +139,12 @@ pub struct ListView {
     footer_height: f32,
     /// Cached list child node ID (set during layout).
     list_node_id: Option<NodeId>,
+    /// RFC-HAL-118B Section 5.4: Internal scroll state for body viewport.
+    scroll_state: ScrollState,
+    /// Frame-driven smooth scrolling container.
+    scroll_smooth: ScrollContainer,
+    /// Cached body viewport rect (relative to ListView origin).
+    body_viewport: RectF,
 }
 
 /// Colors for ListView rendering.
@@ -179,6 +188,9 @@ impl ListView {
             header_height: 0.0,
             footer_height: 0.0,
             list_node_id: None,
+            scroll_state: ScrollState::new(),
+            scroll_smooth: ScrollContainer::new(),
+            body_viewport: RectF::zero(),
         }
     }
 
@@ -302,6 +314,9 @@ impl Widget for ListView {
     /// INV-LISTVIEW-LAYOUT-1: Vertical layout is delegated entirely to List.
     /// INV-LISTVIEW-LAYOUT-2: ListView MUST NOT compute row Y positions.
     /// INV-LISTVIEW-LAYOUT-3: Columns define horizontal segmentation.
+    ///
+    /// RFC-HAL-118B Section 5.4: ListView provides internal scroll substrate.
+    /// Body viewport receives scroll input; header/footer are fixed.
     fn layout(
         &mut self,
         cx: &mut LayoutContext,
@@ -316,7 +331,11 @@ impl Widget for ListView {
         // Compute available height for List (subtract header and footer)
         let header_space = self.header_height;
         let footer_space = self.footer_height;
-        let list_available_height = (constraints.max_height - header_space - footer_space).max(0.0);
+        let body_height = (constraints.max_height - header_space - footer_space).max(0.0);
+        let width = constraints.max_width;
+
+        // Update body viewport (for clipping and scroll bounds)
+        self.body_viewport = RectF::new(0.0, header_space, width, body_height);
 
         // Layout the List child
         let (list_size, list_content_size) = if let Some(list_id) = list_node {
@@ -324,17 +343,18 @@ impl Widget for ListView {
                 min_width: constraints.min_width,
                 max_width: constraints.max_width,
                 min_height: 0.0,
-                max_height: list_available_height,
+                max_height: body_height,
             };
 
             let list_result = cx.layout_child_full(list_id, list_constraints);
 
-            // Position List below header
+            // Position List at body origin (header_space offset applied via body_viewport)
+            // The child is positioned at (0, header_space) but scroll offset is applied by tree traversal
             let list_rect = RectF::new(
                 0.0,
                 header_space,
-                list_result.size.width,
-                list_result.size.height,
+                list_result.size.width.max(width),
+                list_result.size.height.max(body_height),
             );
             cx.set_child_rect(list_id, list_rect);
 
@@ -343,15 +363,36 @@ impl Widget for ListView {
             (Size::zero(), Size::zero())
         };
 
-        // Total height = header + list + footer
+        // RFC-HAL-118B Section 5.4: Update scroll state for body viewport
+        let viewport_size = Size::new(width, body_height);
+        let content_size = list_content_size;
+
+        // Detect final pass (tight constraints) to update scroll metrics
+        let is_tight_w = (constraints.min_width - constraints.max_width).abs() < 0.01;
+        let is_tight_h = (constraints.min_height - constraints.max_height).abs() < 0.01;
+        let is_final_pass = is_tight_w && is_tight_h;
+
+        if is_final_pass {
+            self.scroll_state.set_viewport_extent(viewport_size);
+            self.scroll_state.set_content_extent(content_size);
+            self.scroll_state.clamp_offset_on_resize();
+
+            // Sync smooth container
+            self.scroll_smooth.set_viewport_size(viewport_size);
+            self.scroll_smooth.set_content_size(content_size);
+            self.scroll_smooth.clamp_offsets_on_resize();
+
+            let offset = self.scroll_state.logical_offset;
+            self.scroll_smooth.set_target_offset((offset.x, offset.y));
+        }
+
+        // Total height = header + body + footer
         let total_height = header_space + list_size.height + footer_space;
-        let width = constraints.max_width;
         let size = Size::new(width, total_height.min(constraints.max_height));
 
-        // Content size includes full list content for scroll calculation
-        let content_height = header_space + list_content_size.height + footer_space;
-        let content_size = Size::new(width, content_height);
-        LayoutResult::new(size, content_size)
+        // Return scroll-enabled layout result
+        let offset = self.scroll_state.logical_offset;
+        LayoutResult::scroll(size, content_size, (offset.x, offset.y))
     }
 
     /// RFC-HAL-118B Section 11: Rendering Model
@@ -415,43 +456,90 @@ impl Widget for ListView {
     /// INV-LISTVIEW-SEL-2: ListView forwards all input events unchanged to List.
     /// INV-LISTVIEW-SEL-3: Header/Footer must never alter selection.
     ///
-    /// Header/Footer are inert: they consume pointer events to prevent them
-    /// from reaching the List, but take no action themselves.
+    /// RFC-HAL-118B Section 5.4: Handle scroll input for body region.
+    /// Header/Footer are inert for pointer events but scroll wheel scrolls the body.
     fn handle_event(
         &mut self,
         cx: &mut EventContext,
         event: &crate::core::event::Event,
         _phase: crate::core::event::EventPhase,
     ) -> bool {
-        // RFC-HAL-118B Section 13: Header/Footer are inert.
-        // Events in header/footer regions must be consumed (return true)
-        // to prevent them from affecting List selection.
-        //
-        // INV-HEADER-INERT-1: Header does not participate in hit-testing for List selection.
-        // INV-FOOTER-INERT-1: Footer does not participate in hit-testing for List selection.
-        if let crate::core::event::Event::Pointer(pe) = event {
-            let (_, local_y) = pe.local_pos;
+        use crate::core::event::{Event, PointerEventKind};
 
-            // Header region: consume events (inert, no action)
-            if self.header_height > 0.0 && local_y < self.header_height {
-                // RFC-HAL-118B Section 8.2: Header is not selectable
-                return true; // Consume to block propagation to List
-            }
+        match event {
+            Event::Pointer(pe) => {
+                let (_, local_y) = pe.local_pos;
 
-            // Footer region: need widget height to determine footer bounds
-            if self.footer_height > 0.0 {
-                if let Some(rect) = cx.widget_global_rect() {
-                    let footer_start_y = rect.height - self.footer_height;
-                    if local_y >= footer_start_y {
-                        // RFC-HAL-118B Section 9.1: Footer is not selectable
-                        return true; // Consume to block propagation to List
+                // RFC-HAL-118B Section 5.4: Handle scroll wheel for body viewport
+                if let PointerEventKind::Scroll { delta_x, delta_y } = pe.kind {
+                    // Scroll requires pointer capture per RFC-HAL-038
+                    if !cx.has_pointer_capture() {
+                        return false;
+                    }
+
+                    // Apply scroll to body viewport
+                    self.scroll_state.scroll_by(Point::new(-delta_x, -delta_y));
+                    let offset = self.scroll_state.logical_offset;
+                    self.scroll_smooth.set_target_offset((offset.x, offset.y));
+                    return true;
+                }
+
+                // Header region: consume pointer events (inert, no selection)
+                if self.header_height > 0.0 && local_y < self.header_height {
+                    return true;
+                }
+
+                // Footer region: consume pointer events (inert, no selection)
+                if self.footer_height > 0.0 {
+                    if let Some(rect) = cx.widget_global_rect() {
+                        let footer_start_y = rect.height - self.footer_height;
+                        if local_y >= footer_start_y {
+                            return true;
+                        }
                     }
                 }
-            }
-        }
 
-        // Body region events: do not consume, let normal routing proceed to List
-        false
+                // Body region: let events propagate to List
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// RFC-HAL-118B Section 5.4: Scroll offset for body viewport.
+    ///
+    /// Returns the scroll offset that tree traversal applies to children.
+    /// This scrolls the List child within the body viewport.
+    fn scroll_offset(&self) -> Option<(f32, f32)> {
+        let offset = self.scroll_smooth.visual_offset();
+        Some(offset)
+    }
+
+    /// RFC-HAL-118B Section 5.4: Clip bounds for body viewport.
+    ///
+    /// Returns the body viewport rect (excluding header/footer) for clipping.
+    /// Children are clipped to this region during paint.
+    fn clip_bounds(&self) -> Option<RectF> {
+        if self.body_viewport.width > 0.0 && self.body_viewport.height > 0.0 {
+            Some(self.body_viewport)
+        } else {
+            None
+        }
+    }
+
+    /// RFC-HAL-118B Section 5.4: ListView provides scroll substrate for body.
+    fn wants_scroll(&self) -> bool {
+        true
+    }
+
+    /// Access to scroll container for frame-driven animation.
+    fn scroll_container(&self) -> Option<&ScrollContainer> {
+        Some(&self.scroll_smooth)
+    }
+
+    /// Mutable access to scroll container for frame-driven animation.
+    fn scroll_container_mut(&mut self) -> Option<&mut ScrollContainer> {
+        Some(&mut self.scroll_smooth)
     }
 }
 

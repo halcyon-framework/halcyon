@@ -25,8 +25,9 @@ use halcyon::widgets::label::Label;
 use halcyon::widgets::list::{List, SlotFactory, demo::VirtualizedSlot};
 use halcyon::widgets::list_state::SelectionMode;
 use halcyon::widgets::list_view::{ColumnId, ListView, ListViewColumn};
-// Note: ScrollArea is NOT used here. Per RFC-HAL-118B INV-VIEWPORT-1,
-// ListView MUST NOT be placed inside a ScrollArea. List owns scroll state.
+// Note: External ScrollArea is NOT used here. Per RFC-HAL-118B INV-VIEWPORT-1,
+// ListView MUST NOT be wrapped by an external ScrollArea. ListView provides
+// its own internal scroll substrate for the body region.
 use std::rc::Rc;
 
 const ITEM_HEIGHT: f32 = 32.0;
@@ -158,8 +159,8 @@ impl Screen for ListViewDemo {
         list_view.set_header_height(HEADER_HEIGHT);
         list_view.set_footer_height(FOOTER_HEIGHT);
 
-        // RFC-HAL-118B INV-VIEWPORT-1: ListView MUST NOT be inside ScrollArea.
-        // Header/footer are fixed. Only List rows scroll. List owns scroll state.
+        // RFC-HAL-118B INV-VIEWPORT-1: ListView MUST NOT be wrapped by external ScrollArea.
+        // ListView provides internal scroll substrate. Header/footer are fixed, body scrolls.
         let list_view_id = cx.tree.add_child(root, Box::new(list_view), None, 3);
         cx.tree.set_flex(list_view_id, FlexParams::flexible(1.0));
 

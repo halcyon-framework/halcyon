@@ -90,10 +90,24 @@ ListView
 * HeaderBand is fixed at the top of the ListView visible area.
 * FooterBand is fixed at the bottom of the ListView visible area.
 * Only List rows scroll.
-* ListView MUST NOT be placed inside a ScrollArea. List owns its own scroll state.
+* **ListView MUST NOT be wrapped by an external ScrollArea that scrolls the entire ListView.**
+* **ListView MUST provide its own scroll/viewport substrate for the body region** (embedding ScrollArea internally, wrapping only the List body).
 * This is a binding constraint, not an optional mode.
 
 Violations of INV-VIEWPORT-1 produce undefined behavior.
+
+### 5.4 Structural Invariant (Implementation)
+
+```
+ListView
+ ├── HeaderBand (fixed, visual-only)
+ ├── BodyViewport (ScrollArea, scrollable) → List (authoritative, interactive)
+ └── FooterBand (fixed, visual-only)
+```
+
+* BodyViewport is the ScrollArea instance that receives wheel/scroll input.
+* List is the direct child of BodyViewport.
+* Scroll state remains owned by List (virtualization), but scroll input flows through BodyViewport.
 
 ---
 
