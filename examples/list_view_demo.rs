@@ -32,7 +32,7 @@ use halcyon::widgets::scroll_area::ScrollArea;
 use std::rc::Rc;
 
 const ITEM_HEIGHT: f32 = 32.0;
-const ITEM_COUNT: usize = 100000;
+const ITEM_COUNT: usize = 1000;
 const HEADER_HEIGHT: f32 = 36.0;
 const FOOTER_HEIGHT: f32 = 32.0;
 const INITIAL_WIDTH: f32 = 600.0;
