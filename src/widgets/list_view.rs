@@ -126,6 +126,21 @@ impl ZoneLayout {
     }
 }
 
+/// Precomputed column geometry for a single paint frame.
+///
+/// RFC-HAL-118K: Geometry is computed once per paint, not per column.
+/// This struct holds zone layout plus precomputed X offsets for each visible column.
+///
+/// Allocated once per paint call. Not cached across frames.
+#[derive(Debug)]
+pub struct ComputedColumnGeometry {
+    /// Zone-level layout (leading/scrollable/trailing widths).
+    pub zone_layout: ZoneLayout,
+    /// Precomputed X offsets for each visible column in draw order.
+    /// Index i corresponds to visible column i.
+    pub x_offsets: Vec<f32>,
+}
+
 /// Unique identifier for a column.
 ///
 /// RFC-HAL-118B Section 7.2: Column `id` is stable.
@@ -431,6 +446,9 @@ impl ListView {
     ///
     /// This method computes per-zone width totals. Even though only the scrollable zone
     /// is currently active, the zone structure MUST exist for future pinning support.
+    ///
+    /// **Note**: For hot paths (painting), prefer `compute_visible_geometry()` which
+    /// computes both zone layout and x-offsets in a single pass.
     pub fn compute_zone_layout(&self) -> ZoneLayout {
         let mut leading_width: f32 = 0.0;
         let mut scrollable_width: f32 = 0.0;
@@ -464,51 +482,82 @@ impl ListView {
         self.compute_zone_layout().horizontal_extent()
     }
 
-    /// Compute zone-aware X offset for a visible column.
+    /// Compute visible column geometry in a single O(n) pass.
     ///
-    /// RFC-HAL-118K Section 4: X-offsets are computed relative to zone origins.
-    /// RFC-HAL-118O: Hidden columns are excluded from offset computation.
+    /// RFC-HAL-118K: Geometry is computed once per paint, not per column.
+    /// RFC-HAL-118O: Only visible columns participate.
     ///
-    /// Returns the X offset within the ListView's coordinate space for the
-    /// given visible column, accounting for zone boundaries.
+    /// This method:
+    /// - Iterates visible columns exactly once
+    /// - Accumulates per-zone widths
+    /// - Computes X offsets for each visible column
     ///
-    /// # Arguments
-    /// * `visible_index` - Index within visible columns (not all columns)
+    /// Returns a `ComputedColumnGeometry` with zone layout and x_offsets.
+    /// The x_offsets Vec is allocated once per call (once per paint frame).
     ///
-    /// # Returns
-    /// The X offset where this column should be rendered.
-    fn zone_column_x_offset(&self, visible_index: usize) -> f32 {
-        // Collect visible columns with their zones
-        let visible: Vec<_> = self.visible_columns().collect();
+    /// **Performance**: O(n) where n = number of visible columns. Zero allocations
+    /// inside per-column loops. One Vec allocation for the result.
+    fn compute_visible_geometry(&self) -> ComputedColumnGeometry {
+        // Count visible columns for pre-allocation
+        let visible_count = self.visible_columns().count();
 
-        // Compute zone layout first
-        let zone_layout = self.compute_zone_layout();
+        // Pre-allocate x_offsets with exact capacity
+        let mut x_offsets = Vec::with_capacity(visible_count);
 
-        // Find the target column
-        if visible_index >= visible.len() {
-            // Past all visible columns: return total extent
-            return zone_layout.horizontal_extent();
+        // Per-zone running totals
+        let mut leading_width: f32 = 0.0;
+        let mut scrollable_width: f32 = 0.0;
+        let mut trailing_width: f32 = 0.0;
+
+        // Per-zone running X within each zone
+        let mut leading_x: f32 = 0.0;
+        let mut scrollable_x: f32 = 0.0;
+        let mut trailing_x: f32 = 0.0;
+
+        // First pass: accumulate zone widths
+        for col in self.visible_columns() {
+            match col.zone {
+                ColumnZone::Leading => leading_width += col.width,
+                ColumnZone::Scrollable => scrollable_width += col.width,
+                ColumnZone::Trailing => trailing_width += col.width,
+            }
         }
 
-        let target_col = visible[visible_index];
+        // Compute zone origins
+        let scrollable_origin = leading_width;
+        let trailing_origin = leading_width + scrollable_width;
 
-        // Compute offset within the target column's zone
-        // RFC-HAL-118K: Offsets are zone-relative, then adjusted by zone origin
-        let zone_origin = match target_col.zone {
-            ColumnZone::Leading => 0.0,
-            ColumnZone::Scrollable => zone_layout.scrollable_zone_x(),
-            ColumnZone::Trailing => zone_layout.trailing_zone_x(),
-        };
+        // Second pass: compute x offsets
+        // RFC-HAL-118K: X = zone_origin + offset_within_zone
+        for col in self.visible_columns() {
+            let x = match col.zone {
+                ColumnZone::Leading => {
+                    let x = leading_x;
+                    leading_x += col.width;
+                    x
+                }
+                ColumnZone::Scrollable => {
+                    let x = scrollable_origin + scrollable_x;
+                    scrollable_x += col.width;
+                    x
+                }
+                ColumnZone::Trailing => {
+                    let x = trailing_origin + trailing_x;
+                    trailing_x += col.width;
+                    x
+                }
+            };
+            x_offsets.push(x);
+        }
 
-        // Sum widths of preceding visible columns in the SAME zone
-        let offset_within_zone: f32 = visible
-            .iter()
-            .take(visible_index)
-            .filter(|c| c.zone == target_col.zone)
-            .map(|c| c.width)
-            .sum();
-
-        zone_origin + offset_within_zone
+        ComputedColumnGeometry {
+            zone_layout: ZoneLayout {
+                leading_width,
+                scrollable_width,
+                trailing_width,
+            },
+            x_offsets,
+        }
     }
 
     /// Paint the header band.
@@ -520,7 +569,10 @@ impl ListView {
     /// RFC-HAL-118K: Rendering proceeds zone by zone (leading, scrollable, trailing).
     /// RFC-HAL-118O: Only visible columns are rendered.
     /// RFC-HAL-118I: Renderers receive pre-aligned, pre-padded content rects.
-    fn paint_header(&self, cx: &mut PaintContext, rect: RectF) {
+    ///
+    /// **Performance**: Uses precomputed geometry from `compute_visible_geometry()`.
+    /// Zero allocations inside the per-column loop.
+    fn paint_header(&self, cx: &mut PaintContext, rect: RectF, geometry: &ComputedColumnGeometry) {
         if self.header_height <= 0.0 {
             return;
         }
@@ -532,9 +584,9 @@ impl ListView {
 
         // 2. Header cells (per visible column only)
         // RFC-HAL-118O INV-COL-VIS-3: ListView renders only visible columns.
-        // RFC-HAL-118K: Use zone-aware X offsets for column positioning.
+        // RFC-HAL-118K: Use precomputed zone-aware X offsets for column positioning.
         for (visible_idx, col) in self.visible_columns().enumerate() {
-            let x = rect.x + self.zone_column_x_offset(visible_idx);
+            let x = rect.x + geometry.x_offsets[visible_idx];
             let column_rect = RectF::new(x, rect.y, col.width, self.header_height);
             if let Some(renderer) = &col.header_renderer {
                 // RFC-HAL-118I: Pass pre-aligned, pre-padded content rect to renderer.
@@ -563,7 +615,16 @@ impl ListView {
     /// RFC-HAL-118K: Rendering proceeds zone by zone (leading, scrollable, trailing).
     /// RFC-HAL-118O: Only visible columns are rendered.
     /// RFC-HAL-118I: Renderers receive pre-aligned, pre-padded content rects.
-    fn paint_footer(&self, cx: &mut PaintContext, rect: RectF, footer_y: f32) {
+    ///
+    /// **Performance**: Uses precomputed geometry from `compute_visible_geometry()`.
+    /// Zero allocations inside the per-column loop.
+    fn paint_footer(
+        &self,
+        cx: &mut PaintContext,
+        rect: RectF,
+        footer_y: f32,
+        geometry: &ComputedColumnGeometry,
+    ) {
         if self.footer_height <= 0.0 {
             return;
         }
@@ -579,9 +640,9 @@ impl ListView {
 
         // 7. Footer cells (per visible column only)
         // RFC-HAL-118O INV-COL-VIS-3: ListView renders only visible columns.
-        // RFC-HAL-118K: Use zone-aware X offsets for column positioning.
+        // RFC-HAL-118K: Use precomputed zone-aware X offsets for column positioning.
         for (visible_idx, col) in self.visible_columns().enumerate() {
-            let x = rect.x + self.zone_column_x_offset(visible_idx);
+            let x = rect.x + geometry.x_offsets[visible_idx];
             let column_rect = RectF::new(x, footer_y, col.width, self.footer_height);
             if let Some(renderer) = &col.footer_renderer {
                 // RFC-HAL-118I: Pass pre-aligned, pre-padded content rect to renderer.
@@ -682,12 +743,16 @@ impl Widget for ListView {
     /// documented rather than worked around. List handles its own row/cell rendering.
     /// Future: If List exposes realized row rects, ListView can add column-aware overlays.
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // Compute geometry ONCE for the entire paint frame.
+        // O(n) total, zero allocations inside per-column loops.
+        let geometry = self.compute_visible_geometry();
+
         // 1-2. Paint header (background + cells) - CLIPPED to header region only
         // INV-LISTVIEW-PAINT-2: Must not paint over body region
         if self.header_height > 0.0 {
             let header_clip = RectF::new(rect.x, rect.y, rect.width, self.header_height);
             cx.scene.begin_clip(header_clip, None);
-            self.paint_header(cx, rect);
+            self.paint_header(cx, rect, &geometry);
             cx.scene.end_clip();
         }
 
@@ -706,7 +771,7 @@ impl Widget for ListView {
             let footer_y = rect.y + rect.height - self.footer_height;
             let footer_clip = RectF::new(rect.x, footer_y, rect.width, self.footer_height);
             cx.scene.begin_clip(footer_clip, None);
-            self.paint_footer(cx, rect, footer_y);
+            self.paint_footer(cx, rect, footer_y, &geometry);
             cx.scene.end_clip();
         }
     }
@@ -1028,9 +1093,9 @@ mod tests {
         assert_eq!(zone_layout.trailing_zone_x(), 280.0); // 80 + 200
     }
 
-    /// RFC-HAL-118K: zone_column_x_offset() uses zone-aware positioning.
+    /// RFC-HAL-118K: compute_visible_geometry() produces zone-aware x_offsets.
     #[test]
-    fn test_zone_column_x_offset_all_scrollable() {
+    fn test_computed_geometry_all_scrollable() {
         let columns = vec![
             ListViewColumn::new(ColumnId::new(1), 100.0, Box::new(|_, _, _, _| {})),
             ListViewColumn::new(ColumnId::new(2), 150.0, Box::new(|_, _, _, _| {})),
@@ -1038,18 +1103,20 @@ mod tests {
         ];
 
         let view = ListView::new(columns);
+        let geometry = view.compute_visible_geometry();
 
         // All columns in scrollable zone, starting at 0
-        assert_eq!(view.zone_column_x_offset(0), 0.0);
-        assert_eq!(view.zone_column_x_offset(1), 100.0);
-        assert_eq!(view.zone_column_x_offset(2), 250.0);
-        // Past all columns
-        assert_eq!(view.zone_column_x_offset(3), 450.0);
+        assert_eq!(geometry.x_offsets.len(), 3);
+        assert_eq!(geometry.x_offsets[0], 0.0);
+        assert_eq!(geometry.x_offsets[1], 100.0);
+        assert_eq!(geometry.x_offsets[2], 250.0);
+        // Zone layout matches
+        assert_eq!(geometry.zone_layout.horizontal_extent(), 450.0);
     }
 
-    /// RFC-HAL-118K: zone_column_x_offset() handles mixed zones correctly.
+    /// RFC-HAL-118K: compute_visible_geometry() handles mixed zones correctly.
     #[test]
-    fn test_zone_column_x_offset_mixed_zones() {
+    fn test_computed_geometry_mixed_zones() {
         let columns = vec![
             // Leading zone: 80px
             ListViewColumn::new(ColumnId::new(1), 80.0, Box::new(|_, _, _, _| {}))
@@ -1063,20 +1130,22 @@ mod tests {
         ];
 
         let view = ListView::new(columns);
+        let geometry = view.compute_visible_geometry();
 
+        assert_eq!(geometry.x_offsets.len(), 4);
         // Visible index 0 = Leading zone column at x=0
-        assert_eq!(view.zone_column_x_offset(0), 0.0);
+        assert_eq!(geometry.x_offsets[0], 0.0);
         // Visible index 1 = First scrollable column at x=80 (after leading)
-        assert_eq!(view.zone_column_x_offset(1), 80.0);
+        assert_eq!(geometry.x_offsets[1], 80.0);
         // Visible index 2 = Second scrollable column at x=280 (80 + 200)
-        assert_eq!(view.zone_column_x_offset(2), 280.0);
+        assert_eq!(geometry.x_offsets[2], 280.0);
         // Visible index 3 = Trailing zone column at x=430 (80 + 350)
-        assert_eq!(view.zone_column_x_offset(3), 430.0);
+        assert_eq!(geometry.x_offsets[3], 430.0);
     }
 
-    /// RFC-HAL-118K/118O: zone_column_x_offset() excludes hidden columns.
+    /// RFC-HAL-118K/118O: compute_visible_geometry() excludes hidden columns.
     #[test]
-    fn test_zone_column_x_offset_with_hidden() {
+    fn test_computed_geometry_with_hidden() {
         let columns = vec![
             ListViewColumn::new(ColumnId::new(1), 100.0, Box::new(|_, _, _, _| {})),
             ListViewColumn::new(ColumnId::new(2), 150.0, Box::new(|_, _, _, _| {}))
@@ -1085,13 +1154,60 @@ mod tests {
         ];
 
         let view = ListView::new(columns);
+        let geometry = view.compute_visible_geometry();
 
+        // Only 2 visible columns
+        assert_eq!(geometry.x_offsets.len(), 2);
         // Visible index 0 = first visible column (col 1) at x=0
-        assert_eq!(view.zone_column_x_offset(0), 0.0);
+        assert_eq!(geometry.x_offsets[0], 0.0);
         // Visible index 1 = second visible column (col 3) at x=100
-        assert_eq!(view.zone_column_x_offset(1), 100.0);
-        // Past all visible columns
-        assert_eq!(view.zone_column_x_offset(2), 300.0);
+        assert_eq!(geometry.x_offsets[1], 100.0);
+        // Zone layout reflects only visible columns
+        assert_eq!(geometry.zone_layout.horizontal_extent(), 300.0);
+    }
+
+    /// RFC-HAL-118K: compute_visible_geometry() matches paint order (mixed zones + hidden).
+    /// This test ensures x_offsets are in the same order as visible_columns().
+    #[test]
+    fn test_computed_geometry_matches_paint_order() {
+        let columns = vec![
+            // Leading zone: col 1 (80px)
+            ListViewColumn::new(ColumnId::new(1), 80.0, Box::new(|_, _, _, _| {}))
+                .with_zone(ColumnZone::Leading),
+            // Scrollable zone: col 2 hidden, col 3 (200px)
+            ListViewColumn::new(ColumnId::new(2), 100.0, Box::new(|_, _, _, _| {}))
+                .with_visible(false),
+            ListViewColumn::new(ColumnId::new(3), 200.0, Box::new(|_, _, _, _| {})),
+            // Trailing zone: col 4 (60px)
+            ListViewColumn::new(ColumnId::new(4), 60.0, Box::new(|_, _, _, _| {}))
+                .with_zone(ColumnZone::Trailing),
+        ];
+
+        let view = ListView::new(columns);
+        let geometry = view.compute_visible_geometry();
+
+        // 3 visible columns: col 1 (Leading), col 3 (Scrollable), col 4 (Trailing)
+        assert_eq!(geometry.x_offsets.len(), 3);
+
+        // Verify order matches visible_columns() iterator
+        let visible_ids: Vec<_> = view.visible_columns().map(|c| c.id).collect();
+        assert_eq!(
+            visible_ids,
+            vec![ColumnId::new(1), ColumnId::new(3), ColumnId::new(4)]
+        );
+
+        // X offsets in draw order:
+        // col 1 (Leading): x=0
+        assert_eq!(geometry.x_offsets[0], 0.0);
+        // col 3 (Scrollable): x=80 (after leading zone)
+        assert_eq!(geometry.x_offsets[1], 80.0);
+        // col 4 (Trailing): x=280 (after leading + scrollable)
+        assert_eq!(geometry.x_offsets[2], 280.0);
+
+        // Zone layout
+        assert_eq!(geometry.zone_layout.leading_width, 80.0);
+        assert_eq!(geometry.zone_layout.scrollable_width, 200.0);
+        assert_eq!(geometry.zone_layout.trailing_width, 60.0);
     }
 
     /// RFC-HAL-118D: Empty ListView has zero horizontal extent.
