@@ -74,6 +74,15 @@ Violations invalidate this RFC.
 * Internally owns exactly **one List instance**
 * List identity and lifecycle remain authoritative
 
+### 5.2 Structural Invariant
+
+```
+ListView
+ ├── HeaderBand (optional, visual-only)
+ ├── List       (authoritative, interactive)
+ └── FooterBand (optional, visual-only)
+```
+
 ---
 
 ## 6. Row Model
@@ -128,21 +137,54 @@ No sticky logic beyond this.
 
 ---
 
-## 9. Layout Model
+## 9. FooterBand Model
 
-### 9.1 Vertical Layout
+### 9.1 FooterBand — Binding Semantics
+
+* FooterBand is **optional**
+* FooterBand is **fixed-position**
+* FooterBand **does not scroll**
+* FooterBand is **not selectable**
+* FooterBand **does not participate in hit-testing for List selection**
+* FooterBand **must never mutate List state**
+* FooterBand **must not own input capture**
+* FooterBand rendering is **purely visual**
+* FooterBand aligns **column geometry exactly** with header and body
+* FooterBand may be used for:
+
+    * summaries
+    * totals
+    * status indicators
+* FooterBand is always realized (non-virtualized)
+
+### 9.2 Explicit Prohibitions
+
+FooterBand must not:
+
+* affect selection
+* affect focus
+* affect scroll position
+* affect drag / range selection
+* introduce state
+* participate in layout authority beyond its own rect
+
+---
+
+## 10. Layout Model
+
+### 10.1 Vertical Layout
 
 * Vertical layout is delegated entirely to List
 * ListView **must not** compute row Y positions
 
-### 9.2 Horizontal Layout
+### 10.2 Horizontal Layout
 
 * Columns define horizontal segmentation
 * Cell rect = row rect ∩ column rect
 
 ---
 
-## 10. Rendering Model
+## 11. Rendering Model
 
 Rendering proceeds in this order:
 
@@ -151,19 +193,21 @@ Rendering proceeds in this order:
 3. List background
 4. Rows (delegated to List)
 5. Per-cell rendering via column renderers
+6. Footer background
+7. Footer cells (per column)
 
 ListView **does not** render selection visuals directly.
 
 ---
 
-## 11. Selection Semantics
+## 12. Selection Semantics
 
-### 11.1 Ownership
+### 12.1 Ownership
 
 * Selection state is owned by List
 * ListView forwards all input events unchanged
 
-### 11.2 Guarantees
+### 12.2 Guarantees
 
 * Shift-click behavior identical to List
 * Drag selection identical to List
@@ -172,7 +216,7 @@ ListView **does not** render selection visuals directly.
 
 ---
 
-## 12. Input Routing
+## 13. Input Routing
 
 * Input routing follows RFC-HAL-079
 * Hit testing:
@@ -180,10 +224,11 @@ ListView **does not** render selection visuals directly.
     * Row hit → List
     * Column awareness is layout-only
 * Header receives pointer events but does not modify selection
+* Footer receives pointer events but does not modify selection
 
 ---
 
-## 13. Virtualization
+## 14. Virtualization
 
 * Virtualization is fully owned by List
 * ListView must not:
@@ -196,7 +241,7 @@ Cells are rendered only for realized rows.
 
 ---
 
-## 14. State Model
+## 15. State Model
 
 ListView owns **no persistent interaction state**.
 
@@ -204,6 +249,7 @@ Allowed internal state:
 
 * Column definitions
 * Header metrics
+* Footer metrics
 
 Forbidden:
 
@@ -214,7 +260,7 @@ Forbidden:
 
 ---
 
-## 15. API Surface (Conceptual)
+## 16. API Surface (Conceptual)
 
 ```rust
 ListView::new(
@@ -227,7 +273,7 @@ No mutation APIs for columns in v1.
 
 ---
 
-## 16. Performance Constraints
+## 17. Performance Constraints
 
 * O(visible_rows × columns) rendering only
 * No per-frame allocations proportional to total row count
@@ -235,7 +281,7 @@ No mutation APIs for columns in v1.
 
 ---
 
-## 17. Error Conditions
+## 18. Error Conditions
 
 ListView must fail fast (debug) if:
 
@@ -245,7 +291,7 @@ ListView must fail fast (debug) if:
 
 ---
 
-## 18. Future Extensions (Explicitly Deferred)
+## 19. Future Extensions (Explicitly Deferred)
 
 * Column resize → separate RFC
 * Sorting → separate RFC
@@ -257,7 +303,7 @@ No placeholders permitted in code.
 
 ---
 
-## 19. Compliance Checklist
+## 20. Compliance Checklist
 
 A ListView implementation is compliant iff:
 
@@ -270,7 +316,7 @@ A ListView implementation is compliant iff:
 
 ---
 
-## 20. Final Law
+## 21. Final Law
 
 > **ListView is not a Tree.
 > ListView is not a data model.
