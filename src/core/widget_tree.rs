@@ -2843,8 +2843,8 @@ mod tests {
         let theme = Theme::default();
         let mut text_engine = NullTextEngine;
         let timeline = crate::core::animation::Timeline::new();
-        let active_layout_transitions =
-            crate::core::layout_transition::ActiveLayoutTransitions::new();
+        // RFC-HAL-145: Empty interpolated rects (no active transitions in this test)
+        let interpolated_rects = std::collections::HashMap::new();
         let scene = crate::core::app::paint_tree(
             &tree,
             root,
@@ -2852,7 +2852,7 @@ mod tests {
             &mut text_engine,
             0,
             &timeline,
-            &active_layout_transitions,
+            &interpolated_rects,
         );
 
         // Should have at least 1 clip node for the scroll container
@@ -2899,8 +2899,8 @@ mod tests {
         let theme = Theme::default();
         let mut text_engine = NullTextEngine;
         let timeline = crate::core::animation::Timeline::new();
-        let active_layout_transitions =
-            crate::core::layout_transition::ActiveLayoutTransitions::new();
+        // RFC-HAL-145: Empty interpolated rects (no active transitions in this test)
+        let interpolated_rects = std::collections::HashMap::new();
         let scene = crate::core::app::paint_tree(
             &tree,
             root,
@@ -2908,7 +2908,7 @@ mod tests {
             &mut text_engine,
             0,
             &timeline,
-            &active_layout_transitions,
+            &interpolated_rects,
         );
 
         // Should have at least 1 clip node for the overflow=Clip container
@@ -2968,8 +2968,8 @@ mod tests {
         let theme = Theme::default();
         let mut text_engine = NullTextEngine;
         let timeline = crate::core::animation::Timeline::new();
-        let active_layout_transitions =
-            crate::core::layout_transition::ActiveLayoutTransitions::new();
+        // RFC-HAL-145: Empty interpolated rects (no active transitions in this test)
+        let interpolated_rects = std::collections::HashMap::new();
         let scene = crate::core::app::paint_tree(
             &tree,
             root,
@@ -2977,7 +2977,7 @@ mod tests {
             &mut text_engine,
             0,
             &timeline,
-            &active_layout_transitions,
+            &interpolated_rects,
         );
 
         // Should have at least 2 clip nodes (outer and inner scroll containers)
@@ -3034,8 +3034,8 @@ mod tests {
         let theme = Theme::default();
         let mut text_engine = NullTextEngine;
         let timeline = crate::core::animation::Timeline::new();
-        let active_layout_transitions =
-            crate::core::layout_transition::ActiveLayoutTransitions::new();
+        // RFC-HAL-145: Empty interpolated rects (no active transitions in this test)
+        let interpolated_rects = std::collections::HashMap::new();
         let scene = crate::core::app::paint_tree(
             &tree,
             root,
@@ -3043,7 +3043,7 @@ mod tests {
             &mut text_engine,
             0,
             &timeline,
-            &active_layout_transitions,
+            &interpolated_rects,
         );
 
         // The condition (overflow==Clip OR layout_scroll_offset.is_some()) should

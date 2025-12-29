@@ -5,12 +5,12 @@ use crate::core::layout::Constraints;
 #[cfg(debug_assertions)]
 use crate::core::layout_transition::ConflictDenialRecord;
 use crate::core::layout_transition::{
-    ActiveLayoutTransitions, ConflictFlags, LayoutTransitionCandidate, resolve_conflicts,
-    resolve_nested_conflicts,
+    ActiveLayoutTransitions, ConflictFlags, InterpolatedVisualRects, LayoutTransitionCandidate,
+    compute_interpolated_visual_rects, resolve_conflicts, resolve_nested_conflicts,
 };
 use crate::core::math::{Point, RectF, Size};
 use crate::core::overlay_root::{DismissPolicy, OverlayRoot};
-use crate::core::rect_authority::LayoutAuthorityGuard;
+use crate::core::rect_authority::{LayoutAuthorityGuard, TransitionAuthorityGuard};
 use crate::core::scene::{SceneBuilder, SceneFrame, SceneGraph, SceneSwapchain};
 use crate::core::scheduler::HighFreqScheduler;
 use crate::core::scroll_link::ScrollLinkCoordinator;
@@ -889,6 +889,7 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
 /// RFC-HAL-101 Stage-4C: Added frame_time_ms for caret blinking.
 /// RFC-HAL-021: Added timeline for animation value consumption during paint.
 /// RFC-HAL-078 Stage 3: Added active_layout_transitions for paint-time interpolation.
+/// RFC-HAL-145: Pre-computes interpolated rects under TransitionAuthority before paint.
 pub fn build_scene(
     widget_tree: &mut WidgetTree,
     root: NodeId,
@@ -970,12 +971,34 @@ pub fn build_scene(
     // 5. Post-layout scroll→List sync (RFC-HAL-134)
     post_layout_sync_scroll_to_lists(widget_tree);
 
-    // RFC-HAL-141: Exit layout authority scope before paint.
-    // Paint phase must not mutate rects.
+    // RFC-HAL-141: Exit layout authority scope before transition/paint.
+    // Only layout phase may mutate rects via set_rect.
     drop(_layout_authority);
 
+    // =========================================================================
+    // RFC-HAL-145: Transition Interpolation Phase
+    // =========================================================================
+    // Pre-compute interpolated visual rects for all active layout transitions.
+    // This phase runs AFTER layout and BEFORE paint, under TransitionAuthority.
+    //
+    // Frame order: Layout → Transition → Paint
+    // - Layout: set_rect under LayoutAuthority (done above)
+    // - Transition: lerp_rect under TransitionAuthority (this phase)
+    // - Paint: read pre-computed rects, no authority (below)
+    //
+    // INV-AUTH-MUTUAL-EXCLUSIVE: Layout and Transition are mutually exclusive.
+    // INV-TRANSITION-NO-RECT-ASSIGN: Transition MUST NOT call set_rect.
+    // INV-TRANSITION-INTERPOLATE-ONLY: Transition may only lerp between snapshots.
+    // =========================================================================
+    let interpolated_rects = {
+        let _transition_authority = TransitionAuthorityGuard::enter();
+        compute_interpolated_visual_rects(active_layout_transitions, timeline)
+        // TransitionAuthorityGuard drops here - before paint begins
+    };
+
     // 6. Build scene
-    // RFC-HAL-078 Stage 3: Pass active_layout_transitions for paint-time interpolation
+    // RFC-HAL-145: Paint uses pre-computed interpolated rects, no authority active.
+    // INV-PAINT-NO-RECT-MUTATE: Paint phase may not mutate rects under any authority.
     let scene = paint_tree(
         widget_tree,
         root,
@@ -983,7 +1006,7 @@ pub fn build_scene(
         text_engine,
         frame_time_ms,
         timeline,
-        active_layout_transitions,
+        &interpolated_rects,
     );
 
     // RFC-HAL-021: Mark layout phase ended (debug invariant ANIM-INV-4).
@@ -1261,6 +1284,7 @@ pub fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId, pare
 ///
 /// RFC-HAL-101 Stage-4C: Added frame_time_ms for caret blinking.
 /// RFC-HAL-078 Stage 3: Added active_layout_transitions for paint-time interpolation.
+/// RFC-HAL-145: Now receives pre-computed interpolated rects (transition phase already completed).
 pub fn paint_tree(
     tree: &WidgetTree,
     root: NodeId,
@@ -1268,7 +1292,7 @@ pub fn paint_tree(
     text_engine: &mut dyn TextEngine,
     frame_time_ms: u64,
     timeline: &crate::core::animation::Timeline,
-    active_layout_transitions: &ActiveLayoutTransitions,
+    interpolated_rects: &InterpolatedVisualRects,
 ) -> SceneGraph {
     let mut scene_builder = SceneBuilder::new();
     let mut cx = PaintContext::new(
@@ -1278,7 +1302,7 @@ pub fn paint_tree(
         text_engine,
         frame_time_ms,
         timeline,
-        active_layout_transitions,
+        interpolated_rects,
     );
 
     // RFC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect

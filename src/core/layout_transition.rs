@@ -755,6 +755,75 @@ impl ActiveLayoutTransitions {
     pub fn get(&self, id: TreeWidgetId) -> Option<&LayoutTransitionState> {
         self.active.get(&id)
     }
+
+    /// RFC-HAL-145: Iterate over all active transitions.
+    ///
+    /// Used by the transition interpolation phase to pre-compute visual rects.
+    pub fn iter(&self) -> impl Iterator<Item = (&TreeWidgetId, &LayoutTransitionState)> {
+        self.active.iter()
+    }
+}
+
+// ============================================================================
+// RFC-HAL-145: Transition Interpolation Phase
+// ============================================================================
+//
+// Pre-computes interpolated visual rects for all active layout transitions.
+// This phase runs AFTER layout (under TransitionAuthority) and BEFORE paint.
+//
+// Frame order: Layout → Transition → Paint
+// - Layout: set_rect under LayoutAuthority
+// - Transition: lerp_rect under TransitionAuthority (this phase)
+// - Paint: read pre-computed rects, no authority
+//
+// INV-TRANSITION-NO-RECT-ASSIGN: Transition authority MUST NOT call set_rect
+// INV-TRANSITION-INTERPOLATE-ONLY: Transition may only lerp between snapshots
+// ============================================================================
+
+/// RFC-HAL-145: Pre-computed interpolated rects for paint.
+///
+/// Computed during the transition interpolation phase (under TransitionAuthority),
+/// consumed during paint phase (no authority). This enforces the separation
+/// between transition interpolation and paint.
+pub type InterpolatedVisualRects = HashMap<TreeWidgetId, RectF>;
+
+/// RFC-HAL-145: Compute interpolated visual rects for all active transitions.
+///
+/// MUST be called under TransitionAuthority (enforced by assertion).
+/// Returns a map from widget ID to interpolated visual rect.
+///
+/// The caller is responsible for:
+/// 1. Entering TransitionAuthorityGuard before calling
+/// 2. Exiting TransitionAuthorityGuard after calling
+/// 3. Passing the result to paint_tree
+///
+/// INV-TRANSITION-INTERPOLATE-ONLY: Only performs lerp, no rect mutation.
+pub fn compute_interpolated_visual_rects(
+    active_transitions: &ActiveLayoutTransitions,
+    timeline: &crate::core::animation::Timeline,
+) -> InterpolatedVisualRects {
+    // RFC-HAL-145: Assert we're under transition authority
+    #[cfg(debug_assertions)]
+    crate::core::rect_authority::assert_rect_interpolation_authorized(
+        "compute_interpolated_visual_rects",
+    );
+
+    let mut result = HashMap::new();
+
+    for (id, transition) in active_transitions.iter() {
+        // Get animation progress (0.0 to 1.0, already eased by Timeline)
+        if let Some(t) = timeline.get::<f32>(transition.handle) {
+            // LT-INV-34: Skip interpolation if animation finished (t >= 1.0)
+            if t >= 1.0 {
+                continue;
+            }
+            // Interpolate between from and to rects
+            let visual_rect = lerp_rect(transition.from, transition.to, t);
+            result.insert(*id, visual_rect);
+        }
+    }
+
+    result
 }
 
 #[cfg(test)]
@@ -1535,5 +1604,152 @@ mod tests {
             resolve_nested_conflicts(&mut candidates, is_ancestor_fn);
             assert_eq!(candidates.len(), 3);
         }
+    }
+
+    // ========================================================================
+    // RFC-HAL-145: Transition Interpolation Phase Tests
+    // ========================================================================
+
+    #[test]
+    fn test_compute_interpolated_visual_rects_under_transition_authority() {
+        use crate::core::rect_authority::TransitionAuthorityGuard;
+
+        let mut transition_layer = TransitionLayer::new();
+        let mut active = ActiveLayoutTransitions::new();
+
+        // Create some candidates and bind them
+        let candidates = vec![
+            LayoutTransitionCandidate {
+                id: TreeWidgetId(1),
+                from: RectF::new(0.0, 0.0, 100.0, 50.0),
+                to: RectF::new(10.0, 10.0, 100.0, 50.0),
+            },
+            LayoutTransitionCandidate {
+                id: TreeWidgetId(2),
+                from: RectF::new(50.0, 50.0, 200.0, 100.0),
+                to: RectF::new(100.0, 100.0, 200.0, 100.0),
+            },
+        ];
+        active.bind_candidates(&candidates, &mut transition_layer);
+
+        // Advance timeline a bit to get partial progress
+        transition_layer.advance(0.0);
+        transition_layer.advance(0.15); // About halfway through 0.3s duration
+
+        // RFC-HAL-145: Compute interpolated rects under TransitionAuthority
+        let interpolated = {
+            let _guard = TransitionAuthorityGuard::enter();
+            compute_interpolated_visual_rects(&active, transition_layer.timeline())
+        };
+
+        // Should have 2 interpolated rects
+        assert_eq!(interpolated.len(), 2, "Should have 2 interpolated rects");
+
+        // Both widgets should have entries (animation still in progress)
+        assert!(
+            interpolated.contains_key(&TreeWidgetId(1)),
+            "Widget 1 should have interpolated rect"
+        );
+        assert!(
+            interpolated.contains_key(&TreeWidgetId(2)),
+            "Widget 2 should have interpolated rect"
+        );
+
+        // Interpolated rects should be somewhere between from and to
+        let rect1 = interpolated.get(&TreeWidgetId(1)).unwrap();
+        assert!(
+            rect1.x > 0.0 && rect1.x < 10.0,
+            "Interpolated x should be between from and to"
+        );
+
+        let rect2 = interpolated.get(&TreeWidgetId(2)).unwrap();
+        assert!(
+            rect2.x > 50.0 && rect2.x < 100.0,
+            "Interpolated x should be between from and to"
+        );
+    }
+
+    #[test]
+    fn test_compute_interpolated_visual_rects_empty_for_completed_animations() {
+        use crate::core::rect_authority::TransitionAuthorityGuard;
+
+        let mut transition_layer = TransitionLayer::new();
+        let mut active = ActiveLayoutTransitions::new();
+
+        // Create a candidate
+        let candidates = vec![LayoutTransitionCandidate {
+            id: TreeWidgetId(1),
+            from: RectF::new(0.0, 0.0, 100.0, 50.0),
+            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+        }];
+        active.bind_candidates(&candidates, &mut transition_layer);
+
+        // Advance timeline past animation duration (0.3s)
+        transition_layer.advance(0.0);
+        transition_layer.advance(0.5);
+
+        // Clean up completed
+        active.cleanup_completed(&transition_layer);
+
+        // Compute interpolated rects
+        let interpolated = {
+            let _guard = TransitionAuthorityGuard::enter();
+            compute_interpolated_visual_rects(&active, transition_layer.timeline())
+        };
+
+        // Should be empty - animation completed and cleaned up
+        assert!(
+            interpolated.is_empty(),
+            "Completed animations should not produce interpolated rects"
+        );
+    }
+
+    #[test]
+    fn test_interpolated_rects_are_projection_only() {
+        // RFC-HAL-145: Verify interpolated rects are projection-only (not written back).
+        // This test verifies the design: InterpolatedVisualRects is a HashMap that
+        // is computed during transition phase and consumed during paint.
+        // No set_rect is called on the tree.
+
+        use crate::core::rect_authority::TransitionAuthorityGuard;
+
+        let mut transition_layer = TransitionLayer::new();
+        let mut active = ActiveLayoutTransitions::new();
+
+        // Create a candidate
+        let candidates = vec![LayoutTransitionCandidate {
+            id: TreeWidgetId(1),
+            from: RectF::new(0.0, 0.0, 100.0, 50.0),
+            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+        }];
+        active.bind_candidates(&candidates, &mut transition_layer);
+
+        // Advance timeline
+        transition_layer.advance(0.0);
+        transition_layer.advance(0.15);
+
+        // Compute interpolated rects
+        let interpolated = {
+            let _guard = TransitionAuthorityGuard::enter();
+            compute_interpolated_visual_rects(&active, transition_layer.timeline())
+        };
+
+        // Verify the result is a HashMap (projection data structure)
+        // Not stored in tree, not written back via set_rect
+        let rect = interpolated.get(&TreeWidgetId(1)).unwrap();
+
+        // The interpolated rect is a new value, not a reference to tree data
+        assert!(rect.x > 0.0, "Interpolated rect should have non-zero x");
+
+        // The original transition state is unchanged (from/to are immutable)
+        let transition = active.get(TreeWidgetId(1)).unwrap();
+        assert_eq!(
+            transition.from.x, 0.0,
+            "Original from rect should be unchanged"
+        );
+        assert_eq!(
+            transition.to.x, 10.0,
+            "Original to rect should be unchanged"
+        );
     }
 }
