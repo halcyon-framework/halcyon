@@ -24,6 +24,39 @@
 //
 // Selection, focus, scroll, and virtualization are owned entirely by List.
 // ListView is a presentation/layout specialization only.
+//
+// ============================================================================
+// LISTVIEW RESPONSIBILITY CONTRACT
+// ============================================================================
+//
+// ## ListView OWNS:
+//   - Column definitions (id, width, renderers, visibility, zone, padding)
+//   - Header band layout and painting
+//   - Footer band layout and painting
+//   - Column geometry computation (zone layout, X offsets)
+//   - Body region positioning (rect passed to ScrollArea child)
+//
+// ## ListView NEVER OWNS:
+//   - Row data, row count, row height — owned by List
+//   - Selection state — owned by List
+//   - Selection semantics (shift, ctrl, drag) — owned by List
+//   - Scroll state — owned by ScrollArea
+//   - Focus state — owned by List
+//   - Virtualization — owned by List
+//   - Cell content — renderers are host-provided
+//
+// ## ListView ASSUMES about its child List:
+//   - SelectionMode::Multi with transactional semantics (debug-asserted)
+//   - List is wrapped in a ScrollArea (structure: ListView -> ScrollArea -> List)
+//   - List handles its own row painting
+//   - List does not expose realized row rects (body cell overlay is DEFERRED)
+//
+// ## ListView NEVER INTERPRETS:
+//   - Selection state (does not read, modify, or react to selection)
+//   - Scroll position (does not translate, only positions the ScrollArea child)
+//   - Row content (columns are presentation metadata, not data bindings)
+//
+// ============================================================================
 
 use crate::core::layout::{Constraints, EdgeInsets, LayoutResult};
 use crate::core::math::{RectF, Size};
@@ -182,31 +215,76 @@ pub type FooterRenderer = Box<dyn Fn(ColumnId, RectF, &mut PaintContext)>;
 /// INV-COL-4: Column renderer is pure (no state mutation).
 /// INV-COL-VIS-1: Hidden columns are excluded from all layout and interaction.
 /// INV-COL-VIS-3: ListView renders only visible columns.
+///
+/// ## Field Status Audit (Task 005):
+///
+/// | Field           | Status              | Notes                                           |
+/// |-----------------|---------------------|-------------------------------------------------|
+/// | id              | USED                | Stable identifier, passed to renderers          |
+/// | width           | USED                | Zone layout, geometry computation               |
+/// | min_width       | INTENTIONALLY UNUSED| Reserved for RFC-HAL-118F (column resize)       |
+/// | max_width       | INTENTIONALLY UNUSED| Reserved for RFC-HAL-118F (column resize)       |
+/// | alignment       | USED                | Applied in content_rect()                       |
+/// | padding         | USED                | Applied in content_rect()                       |
+/// | visible         | USED                | Filters visible_columns()                       |
+/// | zone            | USED                | Zone layout computation                         |
+/// | cell_renderer   | INTENTIONALLY UNUSED| DEFERRED: List doesn't expose row rects         |
+/// | header_renderer | USED                | Invoked in paint_header()                       |
+/// | footer_renderer | USED                | Invoked in paint_footer()                       |
+///
 pub struct ListViewColumn {
     /// Stable column identifier.
+    /// STATUS: USED — passed to header/footer/cell renderers.
     pub id: ColumnId,
+
     /// Fixed column width.
+    /// STATUS: USED — zone layout and geometry computation.
     pub width: f32,
+
     /// Minimum column width (RFC-HAL-118C).
+    /// STATUS: INTENTIONALLY UNUSED — reserved for RFC-HAL-118F (column resize).
+    /// When resize is implemented, this constrains resize-drag min bound.
     pub min_width: f32,
+
     /// Maximum column width (RFC-HAL-118C).
+    /// STATUS: INTENTIONALLY UNUSED — reserved for RFC-HAL-118F (column resize).
+    /// When resize is implemented, this constrains resize-drag max bound.
     pub max_width: f32,
+
     /// Horizontal alignment for column content (RFC-HAL-118I).
+    /// STATUS: USED — applied in content_rect() before passing rect to renderers.
     pub alignment: ColumnAlignment,
+
     /// Internal padding for column content (RFC-HAL-118C).
+    /// STATUS: USED — applied in content_rect() before passing rect to renderers.
     /// Padding affects content rect, not column width.
     pub padding: EdgeInsets,
+
     /// Visibility flag (RFC-HAL-118O).
+    /// STATUS: USED — filters visible_columns() iterator.
     /// Hidden columns are structurally excluded from layout and rendering.
     pub visible: bool,
-    /// Zone classification (RFC-HAL-118O).
-    /// Currently only Scrollable is supported.
+
+    /// Zone classification (RFC-HAL-118K).
+    /// STATUS: USED — affects zone layout computation and x_offset calculation.
+    /// Currently only Scrollable is operationally active. Leading/Trailing are
+    /// structurally supported but pinning behavior is not yet implemented.
     pub zone: ColumnZone,
+
     /// Cell renderer for body rows.
+    /// STATUS: INTENTIONALLY UNUSED — DEFERRED.
+    /// List does not expose realized row rects. Without row position/height info,
+    /// ListView cannot overlay per-cell rendering on body rows. List handles its
+    /// own row rendering. If List exposes row rects in the future, this renderer
+    /// will be invoked per-cell during paint.
     pub cell_renderer: CellRenderer,
+
     /// Optional header renderer.
+    /// STATUS: USED — invoked in paint_header() for each visible column.
     pub header_renderer: Option<HeaderRenderer>,
+
     /// Optional footer renderer.
+    /// STATUS: USED — invoked in paint_footer() for each visible column.
     pub footer_renderer: Option<FooterRenderer>,
 }
 
@@ -765,12 +843,31 @@ impl Widget for ListView {
     /// Header and footer painting is explicitly clipped to their respective regions
     /// to ensure the body region (owned by ScrollArea -> List) is never overpainted.
     ///
-    /// LIMITATION: Per-cell body rendering (step 5) is DEFERRED.
-    /// List does not currently expose realized row rects. Without row position/height
-    /// info, ListView cannot overlay per-cell rendering on body rows.
-    /// Per RFC instruction: "do not invent framework features" - this limitation is
-    /// documented rather than worked around. List handles its own row/cell rendering.
-    /// Future: If List exposes realized row rects, ListView can add column-aware overlays.
+    /// ## Paint Path Completeness (Task 005):
+    ///
+    /// **Header Paint (COMPLETE):**
+    /// - paint_header() renders background + per-column header cells
+    /// - Clipped to header band rect
+    /// - Uses precomputed geometry (INV-LISTVIEW-GEOM-*)
+    ///
+    /// **Footer Paint (COMPLETE):**
+    /// - paint_footer() renders background + per-column footer cells
+    /// - Clipped to footer band rect
+    /// - Uses precomputed geometry (INV-LISTVIEW-GEOM-*)
+    ///
+    /// **Body Paint (EXCLUDED — by design):**
+    /// - ListView does NOT paint body rows
+    /// - Body region is entirely owned by ScrollArea -> List
+    /// - List handles row rendering via VirtualizedSlot
+    /// - ListView cannot overlay cell rendering because List does not expose
+    ///   realized row rects (row index → screen rect mapping)
+    ///
+    /// **Structural Requirement to Add Body Cell Overlay:**
+    /// 1. List would need to expose: `fn realized_rows(&self) -> &[(usize, RectF)]`
+    /// 2. ListView would iterate realized rows during paint
+    /// 3. For each row, iterate visible columns and invoke cell_renderer
+    /// 4. This is DEFERRED until List exposes row rects (if ever)
+    ///
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Compute geometry ONCE for the entire paint frame.
         // O(n) total, zero allocations inside per-column loops.
@@ -846,6 +943,26 @@ impl Widget for ListView {
     ///
     /// INV-SCROLL-AUTH-1: ListView does NOT handle scroll input.
     /// Scroll events propagate to the ScrollArea child which owns scroll authority.
+    ///
+    /// ## Interaction Surface Declaration (Task 005):
+    ///
+    /// **SUPPORTED Interactions:**
+    /// - Header pointer events: consumed (inert, no action)
+    /// - Footer pointer events: consumed (inert, no action)
+    /// - Body pointer events: propagated to ScrollArea → List
+    ///
+    /// **EXPLICITLY UNSUPPORTED Interactions (statements of fact, not TODOs):**
+    /// - Column resize: NOT IMPLEMENTED — width is fixed (INV-COL-2)
+    /// - Column reorder: NOT IMPLEMENTED — order is fixed (INV-COL-3)
+    /// - Header hit-testing (for sort/resize): NOT IMPLEMENTED — header is visual-only
+    /// - Column-driven selection: NOT IMPLEMENTED — selection is row-based via List
+    /// - Header click-to-sort: NOT IMPLEMENTED — sorting is a data-layer concern
+    /// - Column drag-to-reorder: NOT IMPLEMENTED — would require RFC-HAL-118G
+    ///
+    /// These are architectural boundaries, not missing features.
+    /// ListView is a presentation layer. Interaction beyond inert header/footer
+    /// consumption is delegated to List.
+    ///
     fn handle_event(
         &mut self,
         cx: &mut EventContext,
