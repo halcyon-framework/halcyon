@@ -6,6 +6,7 @@ edition = "2024"
 [features]
 default = []
 test-harness = []  # Enables test-only APIs for widget testing
+widget-demo = []   # Enables demo-only widgets (VirtualizedSlot, etc.) - for examples only
 
 [dependencies]
 winit = "0.30.12"
@@ -35,3 +36,16 @@ foreign-types = "0.5"
 
 [target.'cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))'.dependencies]
 freetype-rs = "0.38.0"
+
+# Examples that use demo-only widgets require widget-demo feature
+[[example]]
+name = "virtualized_list_minimal"
+required-features = ["widget-demo"]
+
+[[example]]
+name = "list_transactional_demo"
+required-features = ["widget-demo"]
+
+[[example]]
+name = "list_view_demo"
+required-features = ["widget-demo"]
