@@ -331,7 +331,11 @@ pub struct ListViewContentContainer {
     scroll_area: Deferred<NodeId>,
     /// Cached body rect for clipping.
     cached_rect: RectF,
-    /// Whether this container has been sealed (wiring complete).
+    /// Sealing complete flag.
+    ///
+    /// Intentionally separate from `scroll_area.is_sealed()` to provide atomic
+    /// "sealing complete" semantics. During `seal()`, individual Deferred members
+    /// are sealed sequentially; this flag marks completion.
     sealed: bool,
 }
 
@@ -360,11 +364,11 @@ impl ListViewContentContainer {
     /// Wire the ScrollArea NodeId (deferred wiring phase only).
     ///
     /// # Panics
-    /// Panics if called after seal.
+    /// Panics if called after seal (RFC-HAL-154).
     pub fn wire_scroll_area(&mut self, scroll_area: NodeId) {
         assert!(
-            !self.sealed,
-            "ListViewContentContainer: wire_scroll_area called after seal"
+            !self.is_sealed(),
+            "ListViewContentContainer::wire_scroll_area called after seal (RFC-HAL-154: wiring phase violation)"
         );
         self.scroll_area.set(scroll_area);
     }
@@ -384,7 +388,7 @@ impl DeferredWiring for ListViewContentContainer {
     fn seal(&mut self) {
         assert!(
             self.is_fully_wired(),
-            "ListViewContentContainer sealed before wiring completed"
+            "ListViewContentContainer::seal called before fully wired (RFC-HAL-154: wiring incomplete)"
         );
         self.scroll_area.seal();
         self.sealed = true;
@@ -411,14 +415,13 @@ impl Widget for ListViewContentContainer {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // Seal on first layout (deferred wiring complete).
-        if !self.sealed {
+        // Seal on first layout.
+        if !self.is_sealed() {
             assert!(
-                self.scroll_area.is_set(),
-                "ListViewContentContainer layout before wiring completed"
+                self.is_fully_wired(),
+                "ListViewContentContainer::layout called before fully wired (RFC-HAL-154: wiring incomplete)"
             );
-            self.scroll_area.seal();
-            self.sealed = true;
+            self.seal();
         }
 
         // INV-LV-LAYOUT-3: Body height = remaining after header/footer.
@@ -443,14 +446,11 @@ impl Widget for ListViewContentContainer {
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
-        // Debug assertion: paint must not be called before sealing.
         assert!(
-            self.sealed,
-            "ListViewContentContainer paint called before sealed"
+            self.is_sealed(),
+            "ListViewContentContainer::paint called before sealed (RFC-HAL-154: must seal before paint)"
         );
-
         // Content container paints nothing; children (ScrollArea → List) paint themselves.
-        // INV-LV-CONTAIN-4: No painted bands.
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -601,7 +601,7 @@ impl Widget for ListViewFooterContainer {
 /// INV-LV-SCROLL-2: Horizontal scroll offset applied uniformly to column geometry.
 ///
 /// Uses deferred wiring: header/content/footer are wired after tree mount,
-/// sealed on first layout. Mutation after sealing panics in debug.
+/// sealed on first layout. Mutation after sealing panics (RFC-HAL-154).
 pub struct ListView {
     id: WidgetInternalId,
     /// Header container NodeId (deferred wiring).
@@ -618,7 +618,11 @@ pub struct ListView {
     footer_height: f32,
     /// Horizontal scroll offset for column alignment.
     h_scroll_offset: f32,
-    /// Whether this widget has been sealed (wiring complete).
+    /// Sealing complete flag.
+    ///
+    /// Intentionally separate from individual Deferred members' sealed state
+    /// to provide atomic "sealing complete" semantics. During `seal()`, Deferred
+    /// members are sealed sequentially; this flag marks completion.
     sealed: bool,
 }
 
@@ -697,27 +701,36 @@ impl ListView {
     /// Wire header NodeId (deferred wiring phase only).
     ///
     /// # Panics
-    /// Panics if called after seal.
+    /// Panics if called after seal (RFC-HAL-154).
     pub fn wire_header(&mut self, header: NodeId) {
-        assert!(!self.sealed, "ListView: wire_header called after seal");
+        assert!(
+            !self.is_sealed(),
+            "ListView::wire_header called after seal (RFC-HAL-154: wiring phase violation)"
+        );
         self.header.set(header);
     }
 
     /// Wire content NodeId (deferred wiring phase only).
     ///
     /// # Panics
-    /// Panics if called after seal.
+    /// Panics if called after seal (RFC-HAL-154).
     pub fn wire_content(&mut self, content: NodeId) {
-        assert!(!self.sealed, "ListView: wire_content called after seal");
+        assert!(
+            !self.is_sealed(),
+            "ListView::wire_content called after seal (RFC-HAL-154: wiring phase violation)"
+        );
         self.content.set(content);
     }
 
     /// Wire footer NodeId (deferred wiring phase only).
     ///
     /// # Panics
-    /// Panics if called after seal.
+    /// Panics if called after seal (RFC-HAL-154).
     pub fn wire_footer(&mut self, footer: NodeId) {
-        assert!(!self.sealed, "ListView: wire_footer called after seal");
+        assert!(
+            !self.is_sealed(),
+            "ListView::wire_footer called after seal (RFC-HAL-154: wiring phase violation)"
+        );
         self.footer.set(footer);
     }
 }
@@ -730,7 +743,7 @@ impl DeferredWiring for ListView {
     fn seal(&mut self) {
         assert!(
             self.is_fully_wired(),
-            "ListView sealed before wiring completed"
+            "ListView::seal called before fully wired (RFC-HAL-154: wiring incomplete)"
         );
         self.header.seal();
         self.content.seal();
@@ -759,16 +772,13 @@ impl Widget for ListView {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // Seal on first layout (deferred wiring complete).
-        if !self.sealed {
+        // Seal on first layout.
+        if !self.is_sealed() {
             assert!(
-                self.header.is_set() && self.content.is_set() && self.footer.is_set(),
-                "ListView layout before wiring completed"
+                self.is_fully_wired(),
+                "ListView::layout called before fully wired (RFC-HAL-154: wiring incomplete)"
             );
-            self.header.seal();
-            self.content.seal();
-            self.footer.seal();
-            self.sealed = true;
+            self.seal();
         }
 
         // Get wired NodeIds.
@@ -851,11 +861,11 @@ impl Widget for ListView {
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
-        // Debug assertion: paint must not be called before sealing.
-        assert!(self.sealed, "ListView paint called before sealed");
-
-        // ListView itself paints nothing.
-        // INV-LV-CONTAIN-4: No painted bands. Children paint themselves.
+        assert!(
+            self.is_sealed(),
+            "ListView::paint called before sealed (RFC-HAL-154: must seal before paint)"
+        );
+        // ListView itself paints nothing; children paint themselves.
     }
 
     fn id(&self) -> WidgetInternalId {

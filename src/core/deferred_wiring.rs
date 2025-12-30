@@ -45,21 +45,25 @@ impl<T> Deferred<T> {
     /// Set the deferred value.
     ///
     /// # Panics
-    /// Panics if called after seal() (RFC-HAL-154: release-mode enforcement).
+    /// Panics if called after seal() (RFC-HAL-154).
     pub fn set(&mut self, v: T) {
-        assert!(!self.sealed, "Deferred value modified after seal");
+        assert!(
+            !self.sealed,
+            "Deferred::set called after seal (RFC-HAL-154: wiring phase violation)"
+        );
         self.value = Some(v);
     }
 
     /// Get the deferred value (copy).
     ///
     /// # Panics
-    /// Panics if value was never set.
+    /// Panics if value was never set (wiring incomplete).
     pub fn get(&self) -> T
     where
         T: Copy,
     {
-        self.value.expect("Deferred value not wired")
+        self.value
+            .expect("Deferred::get called before value set (wiring incomplete)")
     }
 
     /// Check if a value has been set.
@@ -70,9 +74,12 @@ impl<T> Deferred<T> {
     /// Seal the deferred value, making it immutable.
     ///
     /// # Panics
-    /// Panics if called without a value set (RFC-HAL-154: release-mode enforcement).
+    /// Panics if called without a value set (RFC-HAL-154).
     pub fn seal(&mut self) {
-        assert!(self.value.is_some(), "Deferred sealed without value");
+        assert!(
+            self.value.is_some(),
+            "Deferred::seal called before value set (RFC-HAL-154: wiring incomplete)"
+        );
         self.sealed = true;
     }
 
@@ -163,21 +170,21 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Deferred value not wired")]
+    #[should_panic(expected = "Deferred::get called before value set")]
     fn test_deferred_get_before_set_panics() {
         let d: Deferred<u32> = Deferred::new();
         let _ = d.get();
     }
 
     #[test]
-    #[should_panic(expected = "Deferred sealed without value")]
+    #[should_panic(expected = "Deferred::seal called before value set")]
     fn test_deferred_seal_without_value_panics() {
         let mut d: Deferred<u32> = Deferred::new();
         d.seal();
     }
 
     #[test]
-    #[should_panic(expected = "Deferred value modified after seal")]
+    #[should_panic(expected = "Deferred::set called after seal")]
     fn test_deferred_set_after_seal_panics() {
         let mut d: Deferred<u32> = Deferred::new();
         d.set(42);
