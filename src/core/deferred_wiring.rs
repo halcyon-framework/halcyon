@@ -42,14 +42,26 @@ impl<T> Deferred<T> {
         }
     }
 
-    /// Set the deferred value.
+    /// Create a new deferred value holder (empty, unsealed).
+    ///
+    /// Alias for `new()` per RFC-HAL-154 Section E API shape.
+    pub fn new_unset() -> Self {
+        Self::new()
+    }
+
+    /// Set the deferred value (single-assignment).
     ///
     /// # Panics
-    /// Panics if called after seal() (RFC-HAL-154).
+    /// - Panics if called after seal() (RFC-HAL-154: wiring phase violation).
+    /// - Panics if already set (RFC-HAL-154: single-assignment).
     pub fn set(&mut self, v: T) {
         assert!(
             !self.sealed,
             "Deferred::set called after seal (RFC-HAL-154: wiring phase violation)"
+        );
+        assert!(
+            self.value.is_none(),
+            "Deferred::set called twice (RFC-HAL-154: single-assignment violation)"
         );
         self.value = Some(v);
     }
@@ -74,8 +86,13 @@ impl<T> Deferred<T> {
     /// Seal the deferred value, making it immutable.
     ///
     /// # Panics
-    /// Panics if called without a value set (RFC-HAL-154).
+    /// - Panics if called without a value set (RFC-HAL-154: wiring incomplete).
+    /// - Panics if already sealed (RFC-HAL-154: double-seal).
     pub fn seal(&mut self) {
+        assert!(
+            !self.sealed,
+            "Deferred::seal called twice (RFC-HAL-154: double-seal violation)"
+        );
         assert!(
             self.value.is_some(),
             "Deferred::seal called before value set (RFC-HAL-154: wiring incomplete)"
@@ -190,5 +207,24 @@ mod tests {
         d.set(42);
         d.seal();
         d.set(100); // Should panic
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "Deferred::set called twice (RFC-HAL-154: single-assignment violation)"
+    )]
+    fn test_deferred_set_twice_panics() {
+        let mut d: Deferred<u32> = Deferred::new();
+        d.set(42);
+        d.set(100); // Should panic - single-assignment
+    }
+
+    #[test]
+    #[should_panic(expected = "Deferred::seal called twice (RFC-HAL-154: double-seal violation)")]
+    fn test_deferred_seal_twice_panics() {
+        let mut d: Deferred<u32> = Deferred::new();
+        d.set(42);
+        d.seal();
+        d.seal(); // Should panic - double-seal
     }
 }
