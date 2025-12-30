@@ -212,6 +212,8 @@ pub struct ListViewHeaderContainer {
     separator_color: Color,
     /// Background color (optional).
     background: Option<Color>,
+    /// Cached width from layout for clip_bounds.
+    cached_width: f32,
 }
 
 impl ListViewHeaderContainer {
@@ -223,6 +225,7 @@ impl ListViewHeaderContainer {
             show_separators: true,
             separator_color: Color::rgba(0.5, 0.5, 0.5, 0.5),
             background: None,
+            cached_width: 0.0,
         }
     }
 
@@ -273,6 +276,8 @@ impl Widget for ListViewHeaderContainer {
         // INV-LV-LAYOUT-2: Height is fixed, width fills available space.
         let width = constraints.max_width;
         let height = self.height.min(constraints.max_height);
+        // Cache width for clip_bounds.
+        self.cached_width = width;
         LayoutResult::fit(Size::new(width, height))
     }
 
@@ -306,7 +311,7 @@ impl Widget for ListViewHeaderContainer {
 
     fn clip_bounds(&self) -> Option<RectF> {
         // INV-LV-CONTAIN-2: Hard clip boundary exactly matching its rect.
-        Some(RectF::new(0.0, 0.0, f32::INFINITY, self.height))
+        Some(RectF::new(0.0, 0.0, self.cached_width, self.height))
     }
 }
 
@@ -421,6 +426,8 @@ pub struct ListViewFooterContainer {
     separator_color: Color,
     /// Background color (optional).
     background: Option<Color>,
+    /// Cached width from layout for clip_bounds.
+    cached_width: f32,
 }
 
 impl ListViewFooterContainer {
@@ -432,6 +439,7 @@ impl ListViewFooterContainer {
             show_separators: true,
             separator_color: Color::rgba(0.5, 0.5, 0.5, 0.5),
             background: None,
+            cached_width: 0.0,
         }
     }
 
@@ -482,6 +490,8 @@ impl Widget for ListViewFooterContainer {
         // INV-LV-LAYOUT-2: Height is fixed, width fills available space.
         let width = constraints.max_width;
         let height = self.height.min(constraints.max_height);
+        // Cache width for clip_bounds.
+        self.cached_width = width;
         LayoutResult::fit(Size::new(width, height))
     }
 
@@ -513,7 +523,7 @@ impl Widget for ListViewFooterContainer {
 
     fn clip_bounds(&self) -> Option<RectF> {
         // INV-LV-CONTAIN-2: Hard clip boundary exactly matching its rect.
-        Some(RectF::new(0.0, 0.0, f32::INFINITY, self.height))
+        Some(RectF::new(0.0, 0.0, self.cached_width, self.height))
     }
 }
 
