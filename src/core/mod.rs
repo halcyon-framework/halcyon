@@ -1,6 +1,7 @@
 pub mod action_palette_modal;
 pub mod animation;
 pub mod app;
+pub mod deferred_wiring;
 pub mod editing;
 pub mod editing_history;
 pub mod event;

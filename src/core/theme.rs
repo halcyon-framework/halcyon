@@ -250,9 +250,9 @@ impl ColorSpec {
             caret: Color::from_hex(0x5bc0ff),
 
             // Buttons
-            button_background: Color::from_hex(0x5bc0ff),
-            button_hover: Color::from_hex(0x3a3a3a),
-            button_active: Color::from_hex(0x4a4a4a),
+            button_background: Color::from_hex(0x1a5276),
+            button_hover: Color::from_hex(0x2980b9),
+            button_active: Color::from_hex(0x3498db),
         }
     }
 
@@ -280,9 +280,9 @@ impl ColorSpec {
             caret: Color::from_hex(0x1976d2),
 
             // Buttons
-            button_background: Color::from_hex(0x1976d2),
-            button_hover: Color::from_hex(0xe8e8e8),
-            button_active: Color::from_hex(0xd0d0d0),
+            button_background: Color::from_hex(0x1a5276),
+            button_hover: Color::from_hex(0x2980b9),
+            button_active: Color::from_hex(0x3498db),
         }
     }
 }

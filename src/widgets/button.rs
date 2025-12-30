@@ -162,7 +162,6 @@ impl Widget for Button {
         }
 
         // RFC-HAL-011 Section 3.6: Draw background based on state
-        // Hover uses overlay modulation only (not background replacement) for grid stability
         let bg_color = match self.state {
             ButtonState::Pressed => cx.theme.colors.button_active,
             _ => cx.theme.colors.button_background,
@@ -184,7 +183,7 @@ impl Widget for Button {
                 rect,
                 Color::rgba(0.0, 0.0, 0.0, 0.0), // transparent fill
                 focus_color,
-                2.5,
+                1.5,
                 LAYER_FOCUS,
             );
         }
@@ -194,26 +193,16 @@ impl Widget for Button {
         // This prevents double-overlay that washes out button appearance
         let hover_alpha = self.hover_t.get();
         if hover_alpha > 0.001 && self.state != ButtonState::Pressed {
-            // Stronger, clearly visible hover darkening
+            // Light overlay for hover brightening effect
             // Quadratic ramp gives faster visual response without harsh snap
-            let a = hover_alpha * hover_alpha * 0.27;
-            let overlay_color = Color::premul(0.0, 0.0, 0.0, a);
+            let a = hover_alpha * hover_alpha * 0.20;
+            let overlay_color = Color::premul(a, a, a, a); // White overlay (premul)
 
             cx.scene
                 .push_rounded_rect(rect, overlay_color, cx.theme.geometry.button.radius, 3);
         }
 
-        // RFC-HAL-021-A: Draw animated pressed overlay (on top of hover)
-        // Darker inward effect to distinguish from hover
-        let pressed_alpha = self.pressed_t.get();
-        if pressed_alpha > 0.001 {
-            // Dark overlay for pressed "inward" effect (30% max opacity)
-            // MUST use premultiplied alpha - pipeline uses premul blending
-            // (Black * alpha = 0, but explicit for consistency)
-            let overlay_color = Color::premul(0.0, 0.0, 0.0, pressed_alpha * 0.30);
-            cx.scene
-                .push_rounded_rect(rect, overlay_color, cx.theme.geometry.button.radius, 4);
-        }
+        // RFC-HAL-021-A: Pressed state uses button_active color directly (no overlay)
 
         // Paint text with proper vertical centering
         // Get text info from child Label if available

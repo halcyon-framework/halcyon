@@ -41,6 +41,7 @@
 // FORBID-LV-2: Header-originated pointer events reaching body.
 // FORBID-LV-3: Changes to List, selection, transactional selection, or Scroll substrate.
 
+use crate::core::deferred_wiring::{Deferred, DeferredWiring};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::scene::Color;
@@ -326,27 +327,71 @@ impl Widget for ListViewHeaderContainer {
 pub struct ListViewContentContainer {
     id: WidgetInternalId,
     /// Child ScrollArea node (owns scroll state per RFC-HAL-131A).
-    scroll_area: NodeId,
+    /// Uses Deferred wiring: wired after mount, sealed on first layout.
+    scroll_area: Deferred<NodeId>,
     /// Cached body rect for clipping.
     cached_rect: RectF,
+    /// Whether this container has been sealed (wiring complete).
+    sealed: bool,
 }
 
 impl ListViewContentContainer {
-    /// Create content container with a ScrollArea child.
+    /// Create content container (placeholder, wiring required).
     ///
-    /// The ScrollArea should be created with `ScrollArea::new_from_children()` and
-    /// have a List added as its child in the widget tree.
-    pub fn new(scroll_area: NodeId) -> Self {
+    /// The ScrollArea must be wired via `wire_scroll_area()` after tree mount
+    /// but before first layout.
+    pub fn new() -> Self {
         Self {
             id: WidgetInternalId::new(),
-            scroll_area,
+            scroll_area: Deferred::new(),
             cached_rect: RectF::zero(),
+            sealed: false,
         }
     }
 
     /// Get the ScrollArea NodeId.
+    ///
+    /// # Panics
+    /// Panics if scroll_area was never wired.
     pub fn scroll_area(&self) -> NodeId {
-        self.scroll_area
+        self.scroll_area.get()
+    }
+
+    /// Wire the ScrollArea NodeId (deferred wiring phase only).
+    ///
+    /// # Panics
+    /// Panics if called after seal.
+    pub fn wire_scroll_area(&mut self, scroll_area: NodeId) {
+        assert!(
+            !self.sealed,
+            "ListViewContentContainer: wire_scroll_area called after seal"
+        );
+        self.scroll_area.set(scroll_area);
+    }
+}
+
+impl Default for ListViewContentContainer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DeferredWiring for ListViewContentContainer {
+    fn is_fully_wired(&self) -> bool {
+        self.scroll_area.is_set()
+    }
+
+    fn seal(&mut self) {
+        assert!(
+            self.is_fully_wired(),
+            "ListViewContentContainer sealed before wiring completed"
+        );
+        self.scroll_area.seal();
+        self.sealed = true;
+    }
+
+    fn is_sealed(&self) -> bool {
+        self.sealed
     }
 }
 
@@ -366,17 +411,28 @@ impl Widget for ListViewContentContainer {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
+        // Seal on first layout (deferred wiring complete).
+        if !self.sealed {
+            assert!(
+                self.scroll_area.is_set(),
+                "ListViewContentContainer layout before wiring completed"
+            );
+            self.scroll_area.seal();
+            self.sealed = true;
+        }
+
         // INV-LV-LAYOUT-3: Body height = remaining after header/footer.
         // ListView sets our constraints to exact body size.
         let size = Size::new(constraints.max_width, constraints.max_height);
 
         // Layout ScrollArea with tight constraints to match body rect exactly.
+        let scroll_area_id = self.scroll_area.get();
         let scroll_constraints = Constraints::tight(size);
-        let scroll_size = cx.layout_child(self.scroll_area, scroll_constraints);
+        let scroll_size = cx.layout_child(scroll_area_id, scroll_constraints);
 
         // Position ScrollArea at (0, 0) relative to content container.
         cx.set_child_rect(
-            self.scroll_area,
+            scroll_area_id,
             RectF::new(0.0, 0.0, scroll_size.width, scroll_size.height),
         );
 
@@ -387,6 +443,12 @@ impl Widget for ListViewContentContainer {
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
+        // Debug assertion: paint must not be called before sealing.
+        assert!(
+            self.sealed,
+            "ListViewContentContainer paint called before sealed"
+        );
+
         // Content container paints nothing; children (ScrollArea → List) paint themselves.
         // INV-LV-CONTAIN-4: No painted bands.
     }
@@ -537,14 +599,17 @@ impl Widget for ListViewFooterContainer {
 /// INV-LV-LAYOUT-1: Computes three non-overlapping rects.
 /// INV-LV-SCROLL-1: Vertical scroll affects body only.
 /// INV-LV-SCROLL-2: Horizontal scroll offset applied uniformly to column geometry.
+///
+/// Uses deferred wiring: header/content/footer are wired after tree mount,
+/// sealed on first layout. Mutation after sealing panics in debug.
 pub struct ListView {
     id: WidgetInternalId,
-    /// Header container NodeId.
-    header: NodeId,
-    /// Content container NodeId.
-    content: NodeId,
-    /// Footer container NodeId.
-    footer: NodeId,
+    /// Header container NodeId (deferred wiring).
+    header: Deferred<NodeId>,
+    /// Content container NodeId (deferred wiring).
+    content: Deferred<NodeId>,
+    /// Footer container NodeId (deferred wiring).
+    footer: Deferred<NodeId>,
     /// Column definitions (externally owned per RFC-HAL-118N).
     columns: Vec<ColumnDef>,
     /// Header height (fixed scalar per RFC-HAL-118P).
@@ -553,33 +618,30 @@ pub struct ListView {
     footer_height: f32,
     /// Horizontal scroll offset for column alignment.
     h_scroll_offset: f32,
+    /// Whether this widget has been sealed (wiring complete).
+    sealed: bool,
 }
 
 impl ListView {
-    /// Create a new ListView with header, content, and footer containers.
+    /// Create a new ListView (placeholder, wiring required).
+    ///
+    /// Header, content, and footer must be wired via `wire_*` methods after tree
+    /// mount but before first layout.
     ///
     /// # Arguments
-    /// * `header` - NodeId of the ListViewHeaderContainer
-    /// * `content` - NodeId of the ListViewContentContainer
-    /// * `footer` - NodeId of the ListViewFooterContainer
     /// * `header_height` - Fixed header height (RFC-HAL-118P)
     /// * `footer_height` - Fixed footer height (RFC-HAL-118P)
-    pub fn new(
-        header: NodeId,
-        content: NodeId,
-        footer: NodeId,
-        header_height: f32,
-        footer_height: f32,
-    ) -> Self {
+    pub fn new(header_height: f32, footer_height: f32) -> Self {
         Self {
             id: WidgetInternalId::new(),
-            header,
-            content,
-            footer,
+            header: Deferred::new(),
+            content: Deferred::new(),
+            footer: Deferred::new(),
             columns: Vec::new(),
             header_height,
             footer_height,
             h_scroll_offset: 0.0,
+            sealed: false,
         }
     }
 
@@ -599,18 +661,27 @@ impl ListView {
     }
 
     /// Get header NodeId.
+    ///
+    /// # Panics
+    /// Panics if header was never wired.
     pub fn header(&self) -> NodeId {
-        self.header
+        self.header.get()
     }
 
     /// Get content NodeId.
+    ///
+    /// # Panics
+    /// Panics if content was never wired.
     pub fn content(&self) -> NodeId {
-        self.content
+        self.content.get()
     }
 
     /// Get footer NodeId.
+    ///
+    /// # Panics
+    /// Panics if footer was never wired.
     pub fn footer(&self) -> NodeId {
-        self.footer
+        self.footer.get()
     }
 
     /// Get header height.
@@ -621,6 +692,54 @@ impl ListView {
     /// Get footer height.
     pub fn footer_height(&self) -> f32 {
         self.footer_height
+    }
+
+    /// Wire header NodeId (deferred wiring phase only).
+    ///
+    /// # Panics
+    /// Panics if called after seal.
+    pub fn wire_header(&mut self, header: NodeId) {
+        assert!(!self.sealed, "ListView: wire_header called after seal");
+        self.header.set(header);
+    }
+
+    /// Wire content NodeId (deferred wiring phase only).
+    ///
+    /// # Panics
+    /// Panics if called after seal.
+    pub fn wire_content(&mut self, content: NodeId) {
+        assert!(!self.sealed, "ListView: wire_content called after seal");
+        self.content.set(content);
+    }
+
+    /// Wire footer NodeId (deferred wiring phase only).
+    ///
+    /// # Panics
+    /// Panics if called after seal.
+    pub fn wire_footer(&mut self, footer: NodeId) {
+        assert!(!self.sealed, "ListView: wire_footer called after seal");
+        self.footer.set(footer);
+    }
+}
+
+impl DeferredWiring for ListView {
+    fn is_fully_wired(&self) -> bool {
+        self.header.is_set() && self.content.is_set() && self.footer.is_set()
+    }
+
+    fn seal(&mut self) {
+        assert!(
+            self.is_fully_wired(),
+            "ListView sealed before wiring completed"
+        );
+        self.header.seal();
+        self.content.seal();
+        self.footer.seal();
+        self.sealed = true;
+    }
+
+    fn is_sealed(&self) -> bool {
+        self.sealed
     }
 }
 
@@ -640,13 +759,30 @@ impl Widget for ListView {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
+        // Seal on first layout (deferred wiring complete).
+        if !self.sealed {
+            assert!(
+                self.header.is_set() && self.content.is_set() && self.footer.is_set(),
+                "ListView layout before wiring completed"
+            );
+            self.header.seal();
+            self.content.seal();
+            self.footer.seal();
+            self.sealed = true;
+        }
+
+        // Get wired NodeIds.
+        let header_id = self.header.get();
+        let content_id = self.content.get();
+        let footer_id = self.footer.get();
+
         // INV-LV-COLS-1: Compute column geometry once per frame.
         let column_geometry = ComputedColumnGeometry::compute(&self.columns, self.h_scroll_offset);
 
         // Propagate column geometry to header and footer.
         // INV-LV-COLS-3: Header/body/footer align to the same column geometry.
         if let Some((mut header_widget, _header_children, header_rect)) =
-            cx.tree.take_widget(self.header)
+            cx.tree.take_widget(header_id)
         {
             if let Some(header) = header_widget
                 .as_any_mut()
@@ -655,11 +791,11 @@ impl Widget for ListView {
                 header.set_column_geometry(column_geometry.clone());
             }
             cx.tree
-                .restore_widget(self.header, header_widget, header_rect);
+                .restore_widget(header_id, header_widget, header_rect);
         }
 
         if let Some((mut footer_widget, _footer_children, footer_rect)) =
-            cx.tree.take_widget(self.footer)
+            cx.tree.take_widget(footer_id)
         {
             if let Some(footer) = footer_widget
                 .as_any_mut()
@@ -668,7 +804,7 @@ impl Widget for ListView {
                 footer.set_column_geometry(column_geometry.clone());
             }
             cx.tree
-                .restore_widget(self.footer, footer_widget, footer_rect);
+                .restore_widget(footer_id, footer_widget, footer_rect);
         }
 
         // INV-LV-LAYOUT-1: Compute three non-overlapping rects.
@@ -684,25 +820,25 @@ impl Widget for ListView {
 
         // Header rect: y=0..header_h
         let header_constraints = Constraints::tight(Size::new(total_width, header_h));
-        let header_size = cx.layout_child(self.header, header_constraints);
+        let header_size = cx.layout_child(header_id, header_constraints);
         cx.set_child_rect(
-            self.header,
+            header_id,
             RectF::new(0.0, 0.0, header_size.width, header_size.height),
         );
 
         // Body rect: y=header_h..(h-footer_h)
         let body_constraints = Constraints::tight(Size::new(total_width, body_h));
-        let body_size = cx.layout_child(self.content, body_constraints);
+        let body_size = cx.layout_child(content_id, body_constraints);
         cx.set_child_rect(
-            self.content,
+            content_id,
             RectF::new(0.0, header_h, body_size.width, body_size.height),
         );
 
         // Footer rect: y=(h-footer_h)..h
         let footer_constraints = Constraints::tight(Size::new(total_width, footer_h));
-        let footer_size = cx.layout_child(self.footer, footer_constraints);
+        let footer_size = cx.layout_child(footer_id, footer_constraints);
         cx.set_child_rect(
-            self.footer,
+            footer_id,
             RectF::new(
                 0.0,
                 header_h + body_h,
@@ -715,6 +851,9 @@ impl Widget for ListView {
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
+        // Debug assertion: paint must not be called before sealing.
+        assert!(self.sealed, "ListView paint called before sealed");
+
         // ListView itself paints nothing.
         // INV-LV-CONTAIN-4: No painted bands. Children paint themselves.
     }
