@@ -1,3 +1,5 @@
+//! ENFORCES: FORBID-LV-11-SHORTCUT-1, INV-LV-11-BOUNDARY-1
+//!
 //! Column Structure Controller (Stage 14 + Stage 15)
 //!
 //! UI-agnostic controller that applies `ColumnStructureDirective` to an owned

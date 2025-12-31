@@ -2243,6 +2243,7 @@ impl ListView {
     ///
     /// # Side Effects
     /// None. This is a pure query function.
+    // ENFORCES: FORBID-LV-11-SHORTCUT-*
     pub fn resolve_column_interaction(
         &self,
         point: Point,
@@ -2359,6 +2360,7 @@ impl ListView {
     ///
     /// # Side Effects
     /// None. This is a pure query function.
+    // ENFORCES: FORBID-LV-11-SHORTCUT-*
     pub fn resolve_column_reorder_intent(
         &self,
         point: Point,
@@ -2463,6 +2465,7 @@ impl ListView {
     ///
     /// # Side Effects
     /// None. This is a pure function.
+    // ENFORCES: FORBID-LV-11-SHORTCUT-*
     pub fn map_reorder_intent_to_directive(
         &self,
         intent: ColumnReorderIntent,
@@ -2533,6 +2536,7 @@ impl ListView {
     ///
     /// # Side Effects
     /// None. This is a pure function.
+    // ENFORCES: FORBID-LV-11-SHORTCUT-*
     pub fn map_reorder_directive_to_structure_directive(
         &self,
         reorder_directive: ColumnReorderDirective,
