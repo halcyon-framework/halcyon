@@ -10,6 +10,7 @@
 // - `prepare_test_geometry()` (pub(crate) #[cfg(test)] method)
 
 use crate::core::math::{Point, RectF};
+use crate::model::{ColumnId, ColumnIndex, ColumnStructureDirective};
 use crate::widgets::list_view::*;
 
 /// Test: Column geometry computation produces correct results.

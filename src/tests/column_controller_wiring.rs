@@ -26,11 +26,11 @@
 //! - ❌ Bypassing `ColumnStructureDirective`
 
 use crate::core::math::Point;
-use crate::model::{ApplyResult, ColumnModel, ColumnStructureController};
-use crate::widgets::list_view::{
-    ColumnDef, ColumnId, ColumnIndex, ColumnReorderIntent, ColumnStructureDirective,
-    InteractionPhase, ListView,
+use crate::model::{
+    ApplyResult, ColumnId, ColumnIndex, ColumnModel, ColumnStructureController,
+    ColumnStructureDirective,
 };
+use crate::widgets::list_view::{ColumnDef, ColumnReorderIntent, InteractionPhase, ListView};
 
 // ============================================================================
 // Conversion Utilities (Explicit Boundary)
@@ -264,7 +264,7 @@ fn test_stage14_double_apply_idempotent() {
     };
 
     // First apply: [1, 2, 3] → [2, 3, 1]
-    let result1 = controller.apply_directive(directive);
+    let result1 = controller.apply_directive(directive.clone());
     assert_eq!(result1, ApplyResult::Applied);
 
     let ids1: Vec<u64> = controller.columns().iter().map(|c| c.id.0).collect();

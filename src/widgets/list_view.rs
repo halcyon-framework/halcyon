@@ -47,15 +47,12 @@ use crate::core::math::{Point, RectF, Size};
 use crate::core::scene::Color;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
+use crate::model::{ColumnId, ColumnIndex, ColumnStructureDirective};
 use crate::utils::id::WidgetInternalId;
 
 // ============================================================================
 // 4.2 Column Geometry Module (Internal Helper)
 // ============================================================================
-
-/// Unique identifier for a column in the ListView.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ColumnId(pub u64);
 
 /// Geometry for a single visible column.
 ///
@@ -162,13 +159,6 @@ pub enum ColumnZone {
 /// When pointer is within this distance of a separator, it's in a resize zone.
 /// This value is chosen for usability (easy to hit) without being intrusive.
 pub const COLUMN_RESIZE_MARGIN_PX: f32 = 4.0;
-
-/// Positional index of a column in visual order.
-///
-/// This is transient: it changes when columns are reordered or hidden.
-/// Use ColumnId for stable identity across rebuilds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ColumnIndex(pub usize);
 
 /// Interaction zone within a column header.
 ///
@@ -528,41 +518,9 @@ pub enum ColumnReorderDirective {
 // FORBID-LV-STRUCT-1: No column mutation (order, width, visibility, layout).
 // FORBID-LV-STRUCT-2: No controller logic.
 // FORBID-LV-STRUCT-3: No persistence, undo/redo, or model ownership.
-
-/// Column structure directive (Stage 13).
-///
-/// This enum represents **generalized structural intent** for column operations.
-/// It unifies all structural column changes (move, insert, remove, replace, visibility)
-/// into a single directive family.
-///
-/// Stage 13 implements **only** the Move variant. Future stages will add:
-/// - Insert
-/// - Remove
-/// - Replace
-/// - SetVisibility
-///
-/// # Invariants
-///
-/// - INV-LV-STRUCT-1: Directive is declarative and side-effect free.
-/// - INV-LV-STRUCT-2: No column mutation.
-/// - INV-LV-STRUCT-3: Stage 12 semantics remain valid.
-/// - FORBID-LV-STRUCT-1: No column mutation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ColumnStructureDirective {
-    /// No structural change requested.
-    None,
-
-    /// Move a column from one visual position to another.
-    /// This is the Stage 13 mapping from `ColumnReorderDirective::WantsReorder`.
-    Move {
-        /// Stable column identity of the column to move.
-        column_id: ColumnId,
-        /// Original visual position.
-        from: ColumnIndex,
-        /// Target visual position.
-        to: ColumnIndex,
-    },
-}
+//
+// NOTE: ColumnStructureDirective is defined in crate::model::column_controller
+// and re-exported via crate::model. ListView imports it from there.
 
 // ============================================================================
 // Column Resize Interaction State Machine (Stage 2)
