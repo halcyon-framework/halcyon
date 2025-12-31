@@ -43,7 +43,7 @@
 
 use crate::core::deferred_wiring::{Deferred, DeferredWiring};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{Point, RectF, Size};
 use crate::core::scene::Color;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -124,6 +124,77 @@ pub enum ColumnZone {
     Scrollable,
     /// Pinned to trailing edge (future: RFC-HAL-118K).
     Trailing,
+}
+
+// ============================================================================
+// Column Interaction Model (Stage 1)
+// ============================================================================
+//
+// ROUTING CONTRACT (LAW):
+//
+// INV-LV-HIT-ROUTE-1: Header hit-testing happens BEFORE scroll interception.
+//   The header owns column resize zones; body scroll must not claim them.
+//
+// INV-LV-HIT-ROUTE-2: Body scrolling NEVER claims header events.
+//   Pointer events within header bounds are routed to header exclusively.
+//
+// INV-LV-HIT-ROUTE-3: Footer NEVER participates in column interaction.
+//   Footer is display-only for column alignment; no resize zones.
+//
+// INV-LV-HIT-LAYOUT-1: Column hit-testing is layout-driven, never cached.
+//   Hit zones are derived from ComputedColumnGeometry each call.
+//
+// INV-LV-HIT-SCROLL-1: Hit-testing does NOT depend on vertical scroll offset.
+//   Header is fixed; column zones are computed from h_scroll_offset only.
+//
+// INV-LV-HIT-BOUNDARY-1: Header/body/footer boundaries are never crossed.
+//   A hit in header cannot return a body zone. Structural guarantee.
+//
+// INV-LV-HIT-IDENTITY-1: Column identity (ColumnId) is stable across rebuilds.
+//   ColumnIndex is transient (visual position); ColumnId is permanent.
+
+/// Named constant: resize margin on each side of column separator.
+///
+/// When pointer is within this distance of a separator, it's in a resize zone.
+/// This value is chosen for usability (easy to hit) without being intrusive.
+pub const COLUMN_RESIZE_MARGIN_PX: f32 = 4.0;
+
+/// Positional index of a column in visual order.
+///
+/// This is transient: it changes when columns are reordered or hidden.
+/// Use ColumnId for stable identity across rebuilds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ColumnIndex(pub usize);
+
+/// Interaction zone within a column header.
+///
+/// Distinct from ColumnZone (which is about layout pinning).
+/// This describes WHERE within a column header the pointer is located.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnHeaderZone {
+    /// Main cell area (between resize margins).
+    Cell,
+    /// Left resize margin (near leading separator).
+    ResizeLeft,
+    /// Right resize margin (near trailing separator).
+    ResizeRight,
+}
+
+/// Result of hit-testing a point against ListView column structure.
+///
+/// INV-LV-HIT-BOUNDARY-1: Each variant is exclusive; no cross-boundary hits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListViewHit {
+    /// Hit in column header region.
+    ColumnHeader {
+        /// Stable column identity.
+        column_id: ColumnId,
+        /// Visual position (transient).
+        column_index: ColumnIndex,
+        /// Zone within the header cell.
+        zone: ColumnHeaderZone,
+    },
+    // Future: Body, Footer variants (not in Stage 1)
 }
 
 /// Computed column geometry for a frame.
@@ -733,6 +804,110 @@ impl ListView {
         );
         self.footer.set(footer);
     }
+
+    // ========================================================================
+    // Column Hit-Testing (Stage 1: Header Only)
+    // ========================================================================
+
+    /// Hit-test a point against ListView column structure.
+    ///
+    /// Returns which column (if any) and which zone within that column
+    /// the point falls into. This is the single authoritative entry point
+    /// for column interaction detection.
+    ///
+    /// # Arguments
+    /// * `point` - Point in ListView-local coordinates (origin at ListView top-left)
+    ///
+    /// # Returns
+    /// * `Some(ListViewHit)` - If point hits a column in header region
+    /// * `None` - If point is outside header or between columns
+    ///
+    /// # Invariants Enforced
+    /// * INV-LV-HIT-ROUTE-1: Only header region is tested (body/footer excluded)
+    /// * INV-LV-HIT-LAYOUT-1: Geometry derived fresh, never cached
+    /// * INV-LV-HIT-SCROLL-1: Uses h_scroll_offset only, not v_scroll
+    /// * INV-LV-HIT-BOUNDARY-1: Header boundaries are never crossed
+    ///
+    /// # Side Effects
+    /// None. This is a pure query function.
+    pub fn hit_test_column(&self, point: Point) -> Option<ListViewHit> {
+        // INV-LV-HIT-ROUTE-1: Only header region participates in Stage 1.
+        // INV-LV-HIT-ROUTE-3: Footer excluded.
+        if point.y < 0.0 || point.y >= self.header_height {
+            return None;
+        }
+
+        // INV-LV-HIT-LAYOUT-1: Compute geometry fresh (never cached).
+        let geometry = ComputedColumnGeometry::compute(&self.columns, self.h_scroll_offset);
+
+        // No columns? No hit.
+        if geometry.visible_columns.is_empty() {
+            return None;
+        }
+
+        // Find which column the x coordinate falls into.
+        for (index, col) in geometry.visible_columns.iter().enumerate() {
+            let col_left = col.x;
+            let col_right = col.x + col.w;
+
+            // Point must be within column horizontal bounds.
+            if point.x < col_left || point.x >= col_right {
+                continue;
+            }
+
+            // Determine zone within column.
+            let zone = self.classify_header_zone(point.x, col_left, col_right, index, &geometry);
+
+            return Some(ListViewHit::ColumnHeader {
+                column_id: col.col_id,
+                column_index: ColumnIndex(index),
+                zone,
+            });
+        }
+
+        // Point is outside all column bounds (e.g., past trailing edge).
+        None
+    }
+
+    /// Classify which zone within a column header the x coordinate falls into.
+    ///
+    /// Zone boundaries:
+    /// - ResizeLeft: within COLUMN_RESIZE_MARGIN_PX of left edge (except first column)
+    /// - ResizeRight: within COLUMN_RESIZE_MARGIN_PX of right edge
+    /// - Cell: everything else
+    ///
+    /// # Arguments
+    /// * `x` - X coordinate in ListView-local space
+    /// * `col_left` - Left edge of column
+    /// * `col_right` - Right edge of column
+    /// * `col_index` - Visual index of column (0 = first)
+    /// * `geometry` - Computed column geometry for bounds checking
+    fn classify_header_zone(
+        &self,
+        x: f32,
+        col_left: f32,
+        col_right: f32,
+        col_index: usize,
+        geometry: &ComputedColumnGeometry,
+    ) -> ColumnHeaderZone {
+        let margin = COLUMN_RESIZE_MARGIN_PX;
+
+        // ResizeLeft zone: near left edge, but NOT for first column.
+        // First column has no left separator to resize.
+        if col_index > 0 && x < col_left + margin {
+            return ColumnHeaderZone::ResizeLeft;
+        }
+
+        // ResizeRight zone: near right edge (all columns except last have a right separator).
+        // Last column still gets ResizeRight because it can be resized.
+        let is_last = col_index == geometry.visible_columns.len() - 1;
+        if !is_last && x >= col_right - margin {
+            return ColumnHeaderZone::ResizeRight;
+        }
+
+        // Default: Cell zone (main clickable area).
+        ColumnHeaderZone::Cell
+    }
 }
 
 impl DeferredWiring for ListView {
@@ -1024,5 +1199,226 @@ mod tests {
         assert_eq!(geom.visible_columns.len(), 0);
         assert_eq!(geom.separators.len(), 0);
         assert!((geom.total_width - 0.0).abs() < 0.01);
+    }
+
+    // ========================================================================
+    // Column Hit-Testing Tests (Stage 1)
+    // ========================================================================
+
+    /// Helper: Create a ListView for hit-testing without wiring.
+    /// (Wiring not needed for hit_test_column which only uses columns/header_height)
+    fn make_test_listview(columns: Vec<ColumnDef>, header_height: f32) -> ListView {
+        let mut lv = ListView::new(header_height, 30.0);
+        lv.set_columns(columns);
+        lv
+    }
+
+    /// Test: Hit in cell zone returns Cell.
+    #[test]
+    fn test_hit_test_cell_zone() {
+        let lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 100.0)],
+            40.0,
+        );
+
+        // Center of first column, within header height.
+        let hit = lv.hit_test_column(Point::new(50.0, 20.0));
+        assert!(hit.is_some());
+        let hit = hit.unwrap();
+        match hit {
+            ListViewHit::ColumnHeader {
+                column_id,
+                column_index,
+                zone,
+            } => {
+                assert_eq!(column_id, ColumnId(1));
+                assert_eq!(column_index, ColumnIndex(0));
+                assert_eq!(zone, ColumnHeaderZone::Cell);
+            }
+        }
+    }
+
+    /// Test: Hit in resize-right zone returns ResizeRight.
+    #[test]
+    fn test_hit_test_resize_right_zone() {
+        let lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 100.0)],
+            40.0,
+        );
+
+        // Near right edge of first column (within margin).
+        let hit = lv.hit_test_column(Point::new(98.0, 20.0));
+        assert!(hit.is_some());
+        let hit = hit.unwrap();
+        match hit {
+            ListViewHit::ColumnHeader {
+                column_id, zone, ..
+            } => {
+                assert_eq!(column_id, ColumnId(1));
+                assert_eq!(zone, ColumnHeaderZone::ResizeRight);
+            }
+        }
+    }
+
+    /// Test: Hit in resize-left zone returns ResizeLeft (not first column).
+    #[test]
+    fn test_hit_test_resize_left_zone() {
+        let lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 100.0)],
+            40.0,
+        );
+
+        // Near left edge of second column (within margin).
+        let hit = lv.hit_test_column(Point::new(102.0, 20.0));
+        assert!(hit.is_some());
+        let hit = hit.unwrap();
+        match hit {
+            ListViewHit::ColumnHeader {
+                column_id, zone, ..
+            } => {
+                assert_eq!(column_id, ColumnId(2));
+                assert_eq!(zone, ColumnHeaderZone::ResizeLeft);
+            }
+        }
+    }
+
+    /// Test: First column has no ResizeLeft zone.
+    #[test]
+    fn test_hit_test_first_column_no_resize_left() {
+        let lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 100.0)],
+            40.0,
+        );
+
+        // Near left edge of first column - should be Cell, not ResizeLeft.
+        let hit = lv.hit_test_column(Point::new(2.0, 20.0));
+        assert!(hit.is_some());
+        let hit = hit.unwrap();
+        match hit {
+            ListViewHit::ColumnHeader {
+                column_id, zone, ..
+            } => {
+                assert_eq!(column_id, ColumnId(1));
+                assert_eq!(zone, ColumnHeaderZone::Cell);
+            }
+        }
+    }
+
+    /// Test: Last column has no ResizeRight zone.
+    #[test]
+    fn test_hit_test_last_column_no_resize_right() {
+        let lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 100.0)],
+            40.0,
+        );
+
+        // Near right edge of last column - should be Cell, not ResizeRight.
+        let hit = lv.hit_test_column(Point::new(198.0, 20.0));
+        assert!(hit.is_some());
+        let hit = hit.unwrap();
+        match hit {
+            ListViewHit::ColumnHeader {
+                column_id, zone, ..
+            } => {
+                assert_eq!(column_id, ColumnId(2));
+                assert_eq!(zone, ColumnHeaderZone::Cell);
+            }
+        }
+    }
+
+    /// Test: Hit outside header height returns None.
+    #[test]
+    fn test_hit_test_outside_header() {
+        let lv = make_test_listview(vec![ColumnDef::new(1, 100.0)], 40.0);
+
+        // Below header (in body region).
+        assert!(lv.hit_test_column(Point::new(50.0, 45.0)).is_none());
+
+        // Above header (negative y).
+        assert!(lv.hit_test_column(Point::new(50.0, -5.0)).is_none());
+    }
+
+    /// Test: Hit outside column bounds returns None.
+    #[test]
+    fn test_hit_test_outside_columns() {
+        let lv = make_test_listview(vec![ColumnDef::new(1, 100.0)], 40.0);
+
+        // Past trailing edge of last column.
+        assert!(lv.hit_test_column(Point::new(150.0, 20.0)).is_none());
+
+        // Before leading edge (when scrolled).
+        let mut lv_scrolled = make_test_listview(vec![ColumnDef::new(1, 100.0)], 40.0);
+        lv_scrolled.set_h_scroll_offset(50.0);
+        assert!(
+            lv_scrolled
+                .hit_test_column(Point::new(-60.0, 20.0))
+                .is_none()
+        );
+    }
+
+    /// Test: Empty columns returns None.
+    #[test]
+    fn test_hit_test_empty_columns() {
+        let lv = make_test_listview(vec![], 40.0);
+        assert!(lv.hit_test_column(Point::new(50.0, 20.0)).is_none());
+    }
+
+    /// Test: H-scroll offset affects hit zones correctly.
+    #[test]
+    fn test_hit_test_with_h_scroll() {
+        let mut lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 100.0)],
+            40.0,
+        );
+        lv.set_h_scroll_offset(50.0);
+
+        // Column 1 now starts at x=-50, ends at x=50.
+        // Column 2 now starts at x=50, ends at x=150.
+
+        // Hit at x=25 should be in column 1.
+        let hit = lv.hit_test_column(Point::new(25.0, 20.0));
+        assert!(hit.is_some());
+        match hit.unwrap() {
+            ListViewHit::ColumnHeader { column_id, .. } => {
+                assert_eq!(column_id, ColumnId(1));
+            }
+        }
+
+        // Hit at x=75 should be in column 2.
+        let hit = lv.hit_test_column(Point::new(75.0, 20.0));
+        assert!(hit.is_some());
+        match hit.unwrap() {
+            ListViewHit::ColumnHeader { column_id, .. } => {
+                assert_eq!(column_id, ColumnId(2));
+            }
+        }
+    }
+
+    /// Test: ColumnIndex is visual position, not ColumnId.
+    #[test]
+    fn test_hit_test_column_index_is_visual() {
+        // Column IDs are 5, 3, 7 - but indices should be 0, 1, 2.
+        let lv = make_test_listview(
+            vec![
+                ColumnDef::new(5, 100.0),
+                ColumnDef::new(3, 100.0),
+                ColumnDef::new(7, 100.0),
+            ],
+            40.0,
+        );
+
+        // Hit middle column.
+        let hit = lv.hit_test_column(Point::new(150.0, 20.0));
+        assert!(hit.is_some());
+        match hit.unwrap() {
+            ListViewHit::ColumnHeader {
+                column_id,
+                column_index,
+                ..
+            } => {
+                assert_eq!(column_id, ColumnId(3)); // ID=3
+                assert_eq!(column_index, ColumnIndex(1)); // Visual index=1
+            }
+        }
     }
 }
