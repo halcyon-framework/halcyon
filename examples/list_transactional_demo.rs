@@ -31,13 +31,6 @@ const ITEM_COUNT: usize = 50;
 const INITIAL_WIDTH: f32 = 500.0;
 const INITIAL_HEIGHT: f32 = 500.0;
 
-// HAL_DEBUG_SCROLL: Fixed heights of header/footer elements (for diagnostic reference)
-// Header: FixedSpacer(8) + Label(~18) + Label(~18) + FixedSpacer(4) = ~48px
-// Footer: Label(~18) + FixedSpacer(4) + Label(~18) + FixedSpacer(8) = ~48px
-// Flex spacing: 8.0 * (num_children - 1) = 8.0 * 7 = 56px
-// Total overhead: ~48 + ~48 + 56 = ~152px
-// Expected ScrollArea height at 500px window: ~348px
-
 fn main() {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
