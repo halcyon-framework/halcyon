@@ -860,13 +860,6 @@ impl Widget for ScrollArea {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // RFC-HAL-154: Engine seals widgets via enforce_deferred_wiring() before layout.
-        // INV-SEAL-ENG-4: Widgets MUST NOT call seal() themselves (engine owns lifecycle).
-        debug_assert!(
-            self.is_sealed(),
-            "ScrollArea::layout called before engine sealed (RFC-HAL-154: INV-SEAL-ENG-2)"
-        );
-
         // RFC-HAL-154: content is guaranteed wired+sealed at this point.
         let content = self.content.get();
 

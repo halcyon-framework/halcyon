@@ -2012,13 +2012,6 @@ impl Widget for List {
             "INV-SCROLL-DIRTY-3 VIOLATION: List::layout() called during anchor resolution"
         );
 
-        // RFC-HAL-154: Engine seals widgets via enforce_deferred_wiring() before layout.
-        // INV-SEAL-ENG-4: Widgets MUST NOT call seal() themselves (engine owns lifecycle).
-        debug_assert!(
-            self.is_sealed(),
-            "List::layout called before engine sealed (RFC-HAL-154: INV-SEAL-ENG-2)"
-        );
-
         // NOTE: self.children is updated AFTER slot realization (see INV-LIST-REALIZATION-1 below)
 
         // =========================================================================

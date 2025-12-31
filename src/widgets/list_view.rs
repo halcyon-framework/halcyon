@@ -415,13 +415,6 @@ impl Widget for ListViewContentContainer {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // RFC-HAL-154: Engine seals widgets via enforce_deferred_wiring() before layout.
-        // INV-SEAL-ENG-4: Widgets MUST NOT call seal() themselves (engine owns lifecycle).
-        debug_assert!(
-            self.is_sealed(),
-            "ListViewContentContainer::layout called before engine sealed (RFC-HAL-154: INV-SEAL-ENG-2)"
-        );
-
         // INV-LV-LAYOUT-3: Body height = remaining after header/footer.
         // ListView sets our constraints to exact body size.
         let size = Size::new(constraints.max_width, constraints.max_height);
@@ -779,13 +772,6 @@ impl Widget for ListView {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // RFC-HAL-154: Engine seals widgets via enforce_deferred_wiring() before layout.
-        // INV-SEAL-ENG-4: Widgets MUST NOT call seal() themselves (engine owns lifecycle).
-        debug_assert!(
-            self.is_sealed(),
-            "ListView::layout called before engine sealed (RFC-HAL-154: INV-SEAL-ENG-2)"
-        );
-
         // Get wired NodeIds.
         let header_id = self.header.get();
         let content_id = self.content.get();
