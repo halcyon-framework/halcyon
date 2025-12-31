@@ -31,6 +31,7 @@
 
 #![cfg(test)]
 
+mod column_controller_wiring;
 mod focus_scroll_neutrality;
 mod linked_scroll_engine;
 mod list_item_rebind;
