@@ -310,6 +310,39 @@ pub struct ResolvedInteraction {
 }
 
 // ============================================================================
+// Pointer Routing Directive Model (Stage 8)
+// ============================================================================
+//
+// INV-LV-ROUTE-1: Capture is requested ONLY ONCE on transition into Active + Resize.
+// INV-LV-ROUTE-2: Capture is released ONLY on transition out of Active.
+// FORBID-LV-ROUTE-1: No routing decisions based on geometry or hit-testing.
+// FORBID-LV-ROUTE-2: No direct calls into router or platform APIs.
+//
+// This model allows the router to query ListView for directives without
+// ListView knowing anything about routing mechanics.
+
+/// Directive from ListView to the pointer event router.
+///
+/// This is the **output** of `pointer_directive()`. The router consumes these
+/// directives to manage capture lifecycle.
+///
+/// # Invariants
+///
+/// - INV-LV-ROUTE-1: `RequestCapture` emitted only once per capture session.
+/// - INV-LV-ROUTE-2: `ReleaseCapture` emitted only on transition out of Active.
+/// - FORBID-LV-ROUTE-1: No routing decisions based on geometry or hit-testing.
+/// - FORBID-LV-ROUTE-2: No direct calls into router or platform APIs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListViewPointerDirective {
+    /// ListView does not care about this pointer event.
+    Ignore,
+    /// ListView wants pointer capture.
+    RequestCapture,
+    /// ListView wants to release pointer capture.
+    ReleaseCapture,
+}
+
+// ============================================================================
 // Column Resize Interaction State Machine (Stage 2)
 // ============================================================================
 //
@@ -1896,6 +1929,71 @@ impl ListView {
         );
 
         wants_capture
+    }
+
+    /// Compute the pointer directive for ListView based on interaction state transition.
+    ///
+    /// This is a **pure state comparison** — no mutation, no side effects, no event dispatch,
+    /// no router imports, no platform API calls.
+    ///
+    /// The router calls this to determine what action (if any) to take regarding
+    /// pointer capture.
+    ///
+    /// # Arguments
+    /// * `interaction` - The resolved interaction (intent + phase).
+    /// * `prev_phase` - The previous interaction phase, if any.
+    ///
+    /// # Returns
+    /// A directive telling the router what to do:
+    /// - `Ignore` — ListView does not care about this event
+    /// - `RequestCapture` — ListView wants to acquire pointer capture
+    /// - `ReleaseCapture` — ListView wants to release pointer capture
+    ///
+    /// # Semantics
+    ///
+    /// | Condition                             | Directive        |
+    /// | ------------------------------------- | ---------------- |
+    /// | Active + Resize + prev_phase ≠ Active | `RequestCapture` |
+    /// | Phase transitions **out of Active**   | `ReleaseCapture` |
+    /// | All other cases                       | `Ignore`         |
+    ///
+    /// # Invariants
+    ///
+    /// - **INV-LV-ROUTE-1**: Capture is requested **only once** on transition into `Active + Resize`.
+    /// - **INV-LV-ROUTE-2**: Capture is released **only** on transition out of `Active`.
+    /// - **FORBID-LV-ROUTE-1**: No routing decisions based on geometry or hit-testing.
+    /// - **FORBID-LV-ROUTE-2**: No direct calls into router or platform APIs.
+    ///
+    /// # Side Effects
+    /// None. This is a pure function.
+    pub fn pointer_directive(
+        &self,
+        interaction: &ResolvedInteraction,
+        prev_phase: Option<InteractionPhase>,
+    ) -> ListViewPointerDirective {
+        // INV-LV-ROUTE-1: Capture requested ONLY ONCE on transition into Active + Resize.
+        // INV-LV-ROUTE-2: Capture released ONLY on transition out of Active.
+        // FORBID-LV-ROUTE-1: No routing decisions based on geometry or hit-testing.
+        // FORBID-LV-ROUTE-2: No direct calls into router or platform APIs.
+
+        let is_active_phase = interaction.phase == InteractionPhase::Active;
+        let is_resize_intent = matches!(interaction.intent, ListViewInteraction::Resize { .. });
+        let was_active = prev_phase == Some(InteractionPhase::Active);
+
+        // RequestCapture: Active + Resize + prev_phase ≠ Active
+        // This ensures we request capture exactly once on transition INTO Active.
+        if is_active_phase && is_resize_intent && !was_active {
+            return ListViewPointerDirective::RequestCapture;
+        }
+
+        // ReleaseCapture: Phase transitions OUT of Active
+        // This ensures we release capture when leaving Active phase.
+        if was_active && !is_active_phase {
+            return ListViewPointerDirective::ReleaseCapture;
+        }
+
+        // All other cases: Ignore
+        ListViewPointerDirective::Ignore
     }
 }
 
@@ -3694,5 +3792,150 @@ mod tests {
                 phase
             );
         }
+    }
+
+    // ========================================================================
+    // Stage 8: Pointer Directive Tests (Event Routing Contract)
+    // ========================================================================
+    //
+    // These verify pointer_directive() returns correct directives for phase transitions.
+    // The directive tells the router what action to take regarding pointer capture.
+
+    /// Stage 8: None → Active + Resize ⇒ RequestCapture
+    #[test]
+    fn test_stage8_none_to_active_resize_requests_capture() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        let interaction = ResolvedInteraction {
+            intent: ListViewInteraction::Resize {
+                column_id: ColumnId(1),
+                edge: ResizeEdge::Right,
+            },
+            phase: InteractionPhase::Active,
+        };
+
+        let directive = lv.pointer_directive(&interaction, None);
+        assert_eq!(
+            directive,
+            ListViewPointerDirective::RequestCapture,
+            "None → Active + Resize must emit RequestCapture"
+        );
+    }
+
+    /// Stage 8: Active + Resize → Active + Resize ⇒ Ignore
+    #[test]
+    fn test_stage8_active_resize_to_active_resize_ignores() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        let interaction = ResolvedInteraction {
+            intent: ListViewInteraction::Resize {
+                column_id: ColumnId(1),
+                edge: ResizeEdge::Right,
+            },
+            phase: InteractionPhase::Active,
+        };
+
+        let directive = lv.pointer_directive(&interaction, Some(InteractionPhase::Active));
+        assert_eq!(
+            directive,
+            ListViewPointerDirective::Ignore,
+            "Active + Resize → Active + Resize must emit Ignore (capture already held)"
+        );
+    }
+
+    /// Stage 8: Active + Resize → Drag ⇒ ReleaseCapture
+    #[test]
+    fn test_stage8_active_resize_to_drag_releases_capture() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        let interaction = ResolvedInteraction {
+            intent: ListViewInteraction::Resize {
+                column_id: ColumnId(1),
+                edge: ResizeEdge::Right,
+            },
+            phase: InteractionPhase::Drag,
+        };
+
+        let directive = lv.pointer_directive(&interaction, Some(InteractionPhase::Active));
+        assert_eq!(
+            directive,
+            ListViewPointerDirective::ReleaseCapture,
+            "Active + Resize → Drag must emit ReleaseCapture"
+        );
+    }
+
+    /// Stage 8: Active + Resize → Hover ⇒ ReleaseCapture
+    #[test]
+    fn test_stage8_active_resize_to_hover_releases_capture() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        let interaction = ResolvedInteraction {
+            intent: ListViewInteraction::Resize {
+                column_id: ColumnId(1),
+                edge: ResizeEdge::Right,
+            },
+            phase: InteractionPhase::Hover,
+        };
+
+        let directive = lv.pointer_directive(&interaction, Some(InteractionPhase::Active));
+        assert_eq!(
+            directive,
+            ListViewPointerDirective::ReleaseCapture,
+            "Active + Resize → Hover must emit ReleaseCapture"
+        );
+    }
+
+    /// Stage 8: Hover → Hover ⇒ Ignore
+    #[test]
+    fn test_stage8_hover_to_hover_ignores() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        let interaction = ResolvedInteraction {
+            intent: ListViewInteraction::HoverColumnHeader {
+                column_id: ColumnId(1),
+                column_index: ColumnIndex(0),
+            },
+            phase: InteractionPhase::Hover,
+        };
+
+        let directive = lv.pointer_directive(&interaction, Some(InteractionPhase::Hover));
+        assert_eq!(
+            directive,
+            ListViewPointerDirective::Ignore,
+            "Hover → Hover must emit Ignore"
+        );
+    }
+
+    /// Stage 8: Press → Drag without resize ⇒ Ignore
+    #[test]
+    fn test_stage8_press_to_drag_no_resize_ignores() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        let interaction = ResolvedInteraction {
+            intent: ListViewInteraction::HoverColumnHeader {
+                column_id: ColumnId(1),
+                column_index: ColumnIndex(0),
+            },
+            phase: InteractionPhase::Drag,
+        };
+
+        let directive = lv.pointer_directive(&interaction, Some(InteractionPhase::Press));
+        assert_eq!(
+            directive,
+            ListViewPointerDirective::Ignore,
+            "Press → Drag without resize must emit Ignore"
+        );
     }
 }
