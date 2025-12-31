@@ -434,6 +434,72 @@ impl ListVisualSnapshot {
 /// Takes (slot_index, item_height) and returns a boxed Widget.
 pub type SlotFactory = Rc<dyn Fn(usize, f32) -> Box<dyn Widget>>;
 
+// =============================================================================
+// ListBuilder — Construction Contract Hardening
+// =============================================================================
+// Production code MUST use List::builder() to construct List instances.
+// This ensures slot_factory is provided at construction, moving failure from
+// "during layout" to "at construction".
+//
+// INV-BUILDER-1: slot_factory is required for production builds.
+// INV-BUILDER-2: build() panics immediately if slot_factory missing.
+// INV-BUILDER-3: build_demo() available only with widget-demo feature or tests.
+// =============================================================================
+
+/// Builder for List widget with construction-time validation.
+///
+/// Production code MUST provide a slot_factory before calling `build()`.
+/// Demo/test code can use `build_demo()` to get VirtualizedSlot fallback.
+pub struct ListBuilder {
+    selection_mode: SelectionMode,
+    slot_factory: Option<SlotFactory>,
+}
+
+impl ListBuilder {
+    /// Set the slot factory for creating slot widgets.
+    ///
+    /// This is REQUIRED for production builds. Calling `build()` without
+    /// setting a slot_factory will panic.
+    pub fn slot_factory(mut self, factory: SlotFactory) -> Self {
+        self.slot_factory = Some(factory);
+        self
+    }
+
+    /// Build the List widget.
+    ///
+    /// # Panics
+    /// Panics if slot_factory was not set. Production code MUST provide a slot_factory.
+    pub fn build(self) -> List {
+        let factory = self.slot_factory.expect(
+            "ListBuilder::build() called without slot_factory. \
+             Production code MUST call .slot_factory(f) before .build(). \
+             For demo/test builds, use .build_demo() instead.",
+        );
+        let mut list = List::new_internal(self.selection_mode);
+        list.slot_factory = Some(factory);
+        list
+    }
+
+    /// Build a List with VirtualizedSlot fallback for demos/tests.
+    ///
+    /// This method is only available when:
+    /// - Running tests (cfg(test))
+    /// - widget-demo feature is enabled
+    ///
+    /// Production builds do NOT have this method.
+    #[cfg(any(test, feature = "widget-demo"))]
+    pub fn build_demo(self) -> List {
+        let mut list = List::new_internal(self.selection_mode);
+        // Use provided factory if set, otherwise fall back to VirtualizedSlot
+        list.slot_factory = self.slot_factory.or_else(|| {
+            Some(Rc::new(|slot_idx, height| {
+                Box::new(demo::VirtualizedSlot::new(slot_idx, height)) as Box<dyn Widget>
+            }))
+        });
+        list
+    }
+}
+
 /// List widget owning selection state (INV-SEL1: Selection is List-owned, not ListItem-owned).
 pub struct List {
     id: WidgetInternalId,
@@ -521,8 +587,40 @@ pub struct List {
 }
 
 impl List {
+    /// Create a ListBuilder for constructing a List with validated configuration.
+    ///
+    /// Production code MUST use this builder pattern to ensure slot_factory is provided.
+    ///
+    /// # Example (production)
+    /// ```ignore
+    /// let list = List::builder(SelectionMode::Multi)
+    ///     .slot_factory(my_factory)
+    ///     .build();
+    /// ```
+    ///
+    /// # Example (demo/test with widget-demo feature)
+    /// ```ignore
+    /// let list = List::builder(SelectionMode::Multi).build_demo();
+    /// ```
+    pub fn builder(selection_mode: SelectionMode) -> ListBuilder {
+        ListBuilder {
+            selection_mode,
+            slot_factory: None,
+        }
+    }
+
     /// Create a new List with the specified selection mode.
+    ///
+    /// This constructor is only available for demos/tests.
+    /// Requires one of: widget-demo feature, test-harness feature, or unit test builds.
+    /// Production code MUST use `List::builder()` to ensure slot_factory is provided.
+    #[cfg(any(test, feature = "widget-demo", feature = "test-harness"))]
     pub fn new(selection_mode: SelectionMode) -> Self {
+        Self::new_internal(selection_mode)
+    }
+
+    /// Internal constructor shared by builder and demo new().
+    fn new_internal(selection_mode: SelectionMode) -> Self {
         // Default policy matches selection_mode for backward compatibility
         let interaction_policy = match selection_mode {
             SelectionMode::None | SelectionMode::Single => ListInteractionPolicy::default_single(),
