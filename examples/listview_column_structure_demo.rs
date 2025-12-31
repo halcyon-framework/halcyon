@@ -1,3 +1,5 @@
+// DEPRECATED — see listview_column_controller_demo.rs
+
 //! Stage 16: ListView → Controller Integration Demo
 //!
 //! Non-interactive, deterministic demonstration of the Stage 11–15 pipeline.

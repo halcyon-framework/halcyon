@@ -1,3 +1,5 @@
+// DEPRECATED — see listview_column_controller_demo.rs
+
 //! Stage 17: Column Insert / Remove Integration Demo
 //!
 //! Non-interactive, deterministic demonstration of the Stage 15 directive pipeline.
