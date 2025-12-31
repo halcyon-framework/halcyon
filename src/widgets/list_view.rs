@@ -1255,25 +1255,35 @@ pub struct ListView {
 }
 
 // ============================================================================
-// Stage 24: Intent–Directive Surface Freeze (Marker Traits)
+// Stage 24/25: Intent–Directive Surface Freeze (Sealed Marker Traits)
 // ============================================================================
 //
-// These empty marker traits are semantic locks. They ensure that only ListView
-// implements intent resolution and directive mapping. Future code cannot
-// "accidentally" re-implement these responsibilities elsewhere.
+// These sealed marker traits enforce mechanical exclusivity. Only ListView can
+// implement them because the Sealed supertrait lives in a private module.
+//
+// - External crates: cannot see pub(crate) traits.
+// - Internal modules: cannot name lv_stage24_sealed::Sealed (private module).
+// - Only this file can impl Sealed, so only ListView can satisfy the bounds.
 //
 // ENFORCES: INV-LV-11-PIPELINE-1, INV-LV-11-BOUNDARY-1
 
+mod lv_stage24_sealed {
+    pub trait Sealed {}
+}
+
 /// Marker trait: Intent resolution authority.
 ///
-/// Only ListView implements this. Intent resolution is not generalizable.
-pub(crate) trait ListViewIntentResolver {}
+/// Only ListView implements this. The Sealed supertrait prevents any other
+/// type from implementing this trait, even within this crate.
+pub(crate) trait ListViewIntentResolver: lv_stage24_sealed::Sealed {}
 
 /// Marker trait: Directive mapping authority.
 ///
-/// Only ListView implements this. Directive mapping is not generalizable.
-pub(crate) trait ListViewDirectiveMapper {}
+/// Only ListView implements this. The Sealed supertrait prevents any other
+/// type from implementing this trait, even within this crate.
+pub(crate) trait ListViewDirectiveMapper: lv_stage24_sealed::Sealed {}
 
+impl lv_stage24_sealed::Sealed for ListView {}
 impl ListViewIntentResolver for ListView {}
 impl ListViewDirectiveMapper for ListView {}
 
