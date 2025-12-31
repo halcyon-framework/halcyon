@@ -127,7 +127,7 @@ pub enum ColumnZone {
 }
 
 // ============================================================================
-// Column Interaction Model (Stage 1)
+// Column Interaction Model (Stage 1 + Stage 1.5 Geometry Authority)
 // ============================================================================
 //
 // ROUTING CONTRACT (LAW):
@@ -141,8 +141,9 @@ pub enum ColumnZone {
 // INV-LV-HIT-ROUTE-3: Footer NEVER participates in column interaction.
 //   Footer is display-only for column alignment; no resize zones.
 //
-// INV-LV-HIT-LAYOUT-1: Column hit-testing is layout-driven, never cached.
-//   Hit zones are derived from ComputedColumnGeometry each call.
+// INV-LV-HIT-LAYOUT-1: Column hit-testing consumes layout-produced geometry.
+//   Hit zones are derived from the same ComputedColumnGeometry that layout used.
+//   Hit-testing MUST NOT recompute geometry (Stage 1.5 correction).
 //
 // INV-LV-HIT-SCROLL-1: Hit-testing does NOT depend on vertical scroll offset.
 //   Header is fixed; column zones are computed from h_scroll_offset only.
@@ -152,6 +153,9 @@ pub enum ColumnZone {
 //
 // INV-LV-HIT-IDENTITY-1: Column identity (ColumnId) is stable across rebuilds.
 //   ColumnIndex is transient (visual position); ColumnId is permanent.
+//
+// INV-LV-HIT-GEOM-1: hit_test_column() MUST NOT be called before layout.
+//   Debug builds assert this. Release builds get stale/empty geometry (fail-safe).
 
 /// Named constant: resize margin on each side of column separator.
 ///
@@ -695,6 +699,30 @@ pub struct ListView {
     /// to provide atomic "sealing complete" semantics. During `seal()`, Deferred
     /// members are sealed sequentially; this flag marks completion.
     sealed: bool,
+
+    // ========================================================================
+    // Frame-Local Geometry (Stage 1.5)
+    // ========================================================================
+    //
+    // INV-LV-HIT-LAYOUT-1: Hit-testing consumes layout-produced geometry.
+    // These fields are populated during layout() and consumed by hit_test_column().
+    // They are frame-local: layout() sets them each frame, no cross-frame caching.
+    /// Column geometry computed during layout() this frame.
+    ///
+    /// INV-LV-HIT-LAYOUT-1: hit_test_column() reads this, never recomputes.
+    frame_column_geometry: ComputedColumnGeometry,
+
+    /// Resolved header height from layout() this frame.
+    ///
+    /// This is the ACTUAL header height after constraint clamping, not the config value.
+    /// INV-LV-HIT-GEOM-1: Used by hit_test_column() for header boundary checks.
+    frame_header_height: f32,
+
+    /// Whether layout() has been called at least once.
+    ///
+    /// INV-LV-HIT-GEOM-1: Debug assertion - hit_test_column() before layout is a bug.
+    /// In release builds, stale/empty geometry results in safe "no hit" returns.
+    layout_performed: bool,
 }
 
 impl ListView {
@@ -717,6 +745,10 @@ impl ListView {
             footer_height,
             h_scroll_offset: 0.0,
             sealed: false,
+            // Stage 1.5: Frame-local geometry storage (empty until layout)
+            frame_column_geometry: ComputedColumnGeometry::default(),
+            frame_header_height: 0.0,
+            layout_performed: false,
         }
     }
 
@@ -806,7 +838,34 @@ impl ListView {
     }
 
     // ========================================================================
-    // Column Hit-Testing (Stage 1: Header Only)
+    // Test Support (Stage 1.5)
+    // ========================================================================
+
+    /// Prepare frame-local geometry for testing without full layout() call.
+    ///
+    /// This method performs the same geometry computation as layout() but without
+    /// requiring the widget tree infrastructure. It sets:
+    /// - `frame_column_geometry` from columns and h_scroll_offset
+    /// - `frame_header_height` from the provided constraint
+    /// - `layout_performed = true`
+    ///
+    /// # Arguments
+    /// * `constrained_header_height` - The header height after constraint clamping.
+    ///   In tests, this is typically the same as the config header_height.
+    ///
+    /// # Note
+    /// This is a test-only method. Production code must use layout().
+    #[cfg(test)]
+    fn prepare_test_geometry(&mut self, constrained_header_height: f32) {
+        // Same geometry computation as layout().
+        self.frame_column_geometry =
+            ComputedColumnGeometry::compute(&self.columns, self.h_scroll_offset);
+        self.frame_header_height = constrained_header_height;
+        self.layout_performed = true;
+    }
+
+    // ========================================================================
+    // Column Hit-Testing (Stage 1 + Stage 1.5: Layout-Driven)
     // ========================================================================
 
     /// Hit-test a point against ListView column structure.
@@ -824,21 +883,33 @@ impl ListView {
     ///
     /// # Invariants Enforced
     /// * INV-LV-HIT-ROUTE-1: Only header region is tested (body/footer excluded)
-    /// * INV-LV-HIT-LAYOUT-1: Geometry derived fresh, never cached
+    /// * INV-LV-HIT-LAYOUT-1: Consumes layout-produced geometry (never recomputes)
     /// * INV-LV-HIT-SCROLL-1: Uses h_scroll_offset only, not v_scroll
     /// * INV-LV-HIT-BOUNDARY-1: Header boundaries are never crossed
+    /// * INV-LV-HIT-GEOM-1: Must not be called before layout()
+    ///
+    /// # Panics (debug builds only)
+    /// Panics if called before layout() has been performed (INV-LV-HIT-GEOM-1).
     ///
     /// # Side Effects
     /// None. This is a pure query function.
     pub fn hit_test_column(&self, point: Point) -> Option<ListViewHit> {
+        // INV-LV-HIT-GEOM-1: Debug assertion - hit_test_column() before layout is a bug.
+        debug_assert!(
+            self.layout_performed,
+            "hit_test_column() called before layout() (INV-LV-HIT-GEOM-1)"
+        );
+
         // INV-LV-HIT-ROUTE-1: Only header region participates in Stage 1.
         // INV-LV-HIT-ROUTE-3: Footer excluded.
-        if point.y < 0.0 || point.y >= self.header_height {
+        // Stage 1.5: Use resolved header height from layout, not config value.
+        if point.y < 0.0 || point.y >= self.frame_header_height {
             return None;
         }
 
-        // INV-LV-HIT-LAYOUT-1: Compute geometry fresh (never cached).
-        let geometry = ComputedColumnGeometry::compute(&self.columns, self.h_scroll_offset);
+        // INV-LV-HIT-LAYOUT-1: Consume layout-produced geometry (Stage 1.5).
+        // This is the SAME geometry that layout() computed and propagated to children.
+        let geometry = &self.frame_column_geometry;
 
         // No columns? No hit.
         if geometry.visible_columns.is_empty() {
@@ -856,7 +927,7 @@ impl ListView {
             }
 
             // Determine zone within column.
-            let zone = self.classify_header_zone(point.x, col_left, col_right, index, &geometry);
+            let zone = self.classify_header_zone(point.x, col_left, col_right, index, geometry);
 
             return Some(ListViewHit::ColumnHeader {
                 column_id: col.col_id,
@@ -953,7 +1024,9 @@ impl Widget for ListView {
         let footer_id = self.footer.get();
 
         // INV-LV-COLS-1: Compute column geometry once per frame.
-        let column_geometry = ComputedColumnGeometry::compute(&self.columns, self.h_scroll_offset);
+        // Stage 1.5: Store in frame-local geometry for hit_test_column().
+        self.frame_column_geometry =
+            ComputedColumnGeometry::compute(&self.columns, self.h_scroll_offset);
 
         // Propagate column geometry to header and footer.
         // INV-LV-COLS-3: Header/body/footer align to the same column geometry.
@@ -964,7 +1037,7 @@ impl Widget for ListView {
                 .as_any_mut()
                 .downcast_mut::<ListViewHeaderContainer>()
             {
-                header.set_column_geometry(column_geometry.clone());
+                header.set_column_geometry(self.frame_column_geometry.clone());
             }
             cx.tree
                 .restore_widget(header_id, header_widget, header_rect);
@@ -977,7 +1050,7 @@ impl Widget for ListView {
                 .as_any_mut()
                 .downcast_mut::<ListViewFooterContainer>()
             {
-                footer.set_column_geometry(column_geometry.clone());
+                footer.set_column_geometry(self.frame_column_geometry.clone());
             }
             cx.tree
                 .restore_widget(footer_id, footer_widget, footer_rect);
@@ -990,6 +1063,10 @@ impl Widget for ListView {
         // INV-LV-LAYOUT-2: Header/footer heights are fixed scalars.
         let header_h = self.header_height.min(total_height);
         let footer_h = self.footer_height.min((total_height - header_h).max(0.0));
+
+        // Stage 1.5: Store resolved header height for hit_test_column().
+        // This is the ACTUAL height after constraint clamping, not the config value.
+        self.frame_header_height = header_h;
 
         // INV-LV-LAYOUT-3: Body height = remaining after header/footer (clamped >=0).
         let body_h = (total_height - header_h - footer_h).max(0.0);
@@ -1022,6 +1099,9 @@ impl Widget for ListView {
                 footer_size.height,
             ),
         );
+
+        // Stage 1.5: Mark layout as performed for debug assertion in hit_test_column().
+        self.layout_performed = true;
 
         LayoutResult::fit(Size::new(total_width, total_height))
     }
@@ -1202,14 +1282,36 @@ mod tests {
     }
 
     // ========================================================================
-    // Column Hit-Testing Tests (Stage 1)
+    // Column Hit-Testing Tests (Stage 1 + Stage 1.5)
     // ========================================================================
 
-    /// Helper: Create a ListView for hit-testing without wiring.
-    /// (Wiring not needed for hit_test_column which only uses columns/header_height)
+    /// Helper: Create a ListView for hit-testing with geometry prepared.
+    ///
+    /// Stage 1.5: Tests must go through the layout path. This helper:
+    /// 1. Creates ListView with columns
+    /// 2. Calls prepare_test_geometry() to compute frame-local geometry
+    /// 3. Returns ListView ready for hit_test_column() calls
+    ///
+    /// This ensures tests use the same geometry computation as layout().
     fn make_test_listview(columns: Vec<ColumnDef>, header_height: f32) -> ListView {
         let mut lv = ListView::new(header_height, 30.0);
         lv.set_columns(columns);
+        // Stage 1.5: Prepare geometry so hit_test_column() works.
+        lv.prepare_test_geometry(header_height);
+        lv
+    }
+
+    /// Helper: Create a ListView with h_scroll_offset for hit-testing.
+    fn make_test_listview_scrolled(
+        columns: Vec<ColumnDef>,
+        header_height: f32,
+        h_scroll_offset: f32,
+    ) -> ListView {
+        let mut lv = ListView::new(header_height, 30.0);
+        lv.set_columns(columns);
+        lv.set_h_scroll_offset(h_scroll_offset);
+        // Stage 1.5: Prepare geometry so hit_test_column() works.
+        lv.prepare_test_geometry(header_height);
         lv
     }
 
@@ -1347,8 +1449,8 @@ mod tests {
         assert!(lv.hit_test_column(Point::new(150.0, 20.0)).is_none());
 
         // Before leading edge (when scrolled).
-        let mut lv_scrolled = make_test_listview(vec![ColumnDef::new(1, 100.0)], 40.0);
-        lv_scrolled.set_h_scroll_offset(50.0);
+        // Stage 1.5: Use make_test_listview_scrolled to properly prepare geometry.
+        let lv_scrolled = make_test_listview_scrolled(vec![ColumnDef::new(1, 100.0)], 40.0, 50.0);
         assert!(
             lv_scrolled
                 .hit_test_column(Point::new(-60.0, 20.0))
@@ -1366,11 +1468,12 @@ mod tests {
     /// Test: H-scroll offset affects hit zones correctly.
     #[test]
     fn test_hit_test_with_h_scroll() {
-        let mut lv = make_test_listview(
+        // Stage 1.5: Use make_test_listview_scrolled to properly prepare geometry.
+        let lv = make_test_listview_scrolled(
             vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 100.0)],
             40.0,
+            50.0,
         );
-        lv.set_h_scroll_offset(50.0);
 
         // Column 1 now starts at x=-50, ends at x=50.
         // Column 2 now starts at x=50, ends at x=150.
