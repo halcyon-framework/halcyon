@@ -2449,6 +2449,15 @@ impl ListView {
         // Stage 29: Reset state machine on interaction abort (resize takes precedence).
         if self.is_resizing() {
             self.reset_reorder_intent_state();
+            // Stage 31: Verify reset produced Idle state.
+            #[cfg(debug_assertions)]
+            debug_assert!(
+                matches!(
+                    self.reorder_intent_state.get(),
+                    ColumnReorderIntentState::Idle
+                ),
+                "Stage 31: State must be Idle after reset (resize path)"
+            );
             return ColumnReorderIntent::None;
         }
 
@@ -2458,6 +2467,15 @@ impl ListView {
             Some(h) => h,
             None => {
                 self.reset_reorder_intent_state();
+                // Stage 31: Verify reset produced Idle state.
+                #[cfg(debug_assertions)]
+                debug_assert!(
+                    matches!(
+                        self.reorder_intent_state.get(),
+                        ColumnReorderIntentState::Idle
+                    ),
+                    "Stage 31: State must be Idle after reset (exit path)"
+                );
                 return ColumnReorderIntent::None;
             }
         };
@@ -2477,6 +2495,15 @@ impl ListView {
                 ..
             } => {
                 self.reset_reorder_intent_state();
+                // Stage 31: Verify reset produced Idle state.
+                #[cfg(debug_assertions)]
+                debug_assert!(
+                    matches!(
+                        self.reorder_intent_state.get(),
+                        ColumnReorderIntentState::Idle
+                    ),
+                    "Stage 31: State must be Idle after reset (resize zone path)"
+                );
                 return ColumnReorderIntent::None;
             }
         };
@@ -2585,6 +2612,34 @@ impl ListView {
         // Transition state via the frozen state machine.
         // INV-LV-28-STATE-2: All intent evolution goes through transition().
         let new_state = transition(current_state, event);
+
+        // Stage 31: Debug-only verification and tracing.
+        #[cfg(debug_assertions)]
+        {
+            // Log state transitions in debug builds.
+            tracing::debug!(
+                old_state = ?current_state,
+                event = ?event,
+                new_state = ?new_state,
+                "column reorder intent state transition"
+            );
+
+            // Assert: DropCandidate can only be reached from Dragging or DropCandidate.
+            // This verifies the state machine invariant: no "teleport" to DropCandidate.
+            if matches!(new_state, ColumnReorderIntentState::DropCandidate { .. }) {
+                debug_assert!(
+                    matches!(current_state, ColumnReorderIntentState::Dragging { .. })
+                        || matches!(
+                            current_state,
+                            ColumnReorderIntentState::DropCandidate { .. }
+                        ),
+                    "Stage 31: DropCandidate must be reached from Dragging or DropCandidate, got {:?} via {:?}",
+                    current_state,
+                    event
+                );
+            }
+        }
+
         self.reorder_intent_state.set(new_state);
 
         // Map (new_state, phase, inputs) to ColumnReorderIntent.
@@ -2689,6 +2744,14 @@ impl ListView {
         let current_state = self.reorder_intent_state.get();
         let new_state = transition(current_state, ReorderIntentEvent::Reset);
         self.reorder_intent_state.set(new_state);
+
+        // Stage 31: Debug-only verification that Reset always produces Idle.
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            matches!(new_state, ColumnReorderIntentState::Idle),
+            "Stage 31: reset_reorder_intent_state must produce Idle, got {:?}",
+            new_state
+        );
     }
 
     /// Map a column reorder intent to a directive.
