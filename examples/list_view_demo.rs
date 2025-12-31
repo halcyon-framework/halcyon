@@ -1,16 +1,34 @@
-// RFC-HAL-118: ListView Demo
-//
-// Demonstrates ListView widget with proper containment:
-// - Header/Footer never move during vertical scroll
-// - Body rows never draw into header/footer even during fast wheel scroll
-// - Column separators line up across all three regions
-//
-// Visual proof of containment:
-// - Header: blue background (#304060)
-// - Body: dark gray background (via List)
-// - Footer: green background (#304030)
-// - Separators visible in all regions
-// - H-scroll offset applied to show column alignment
+//! PRE-STAGE-11 LEGACY DEMO — VISUAL CONTAINMENT ONLY
+//!
+//! ⚠️  DO NOT USE AS ARCHITECTURAL REFERENCE FOR STRUCTURE CHANGES  ⚠️
+//!
+//! This demo predates the Stage 11 intent/directive pipeline (RFC-HAL-118Q).
+//! It is preserved for visual containment proof only.
+//!
+//! # What This Demo Shows (VALID)
+//!
+//! - Header/Footer never move during vertical scroll
+//! - Body rows never draw into header/footer even during fast wheel scroll
+//! - Column separators line up across all three regions
+//!
+//! # What This Demo Does NOT Show (DO NOT COPY)
+//!
+//! - Column structure changes (Insert/Remove/Move)
+//! - Intent → Directive → Controller pipeline
+//! - ColumnStructureController usage
+//!
+//! # For Structure-Change Patterns, See
+//!
+//! - `listview_column_structure_demo.rs` (Stage 16: Move)
+//! - `listview_column_insert_remove_demo.rs` (Stage 17: Insert/Remove)
+//!
+//! # Visual Proof
+//!
+//! - Header: blue background (#304060)
+//! - Body: dark gray background (via List)
+//! - Footer: green background (#304030)
+//! - Separators visible in all regions
+//! - H-scroll offset applied to show column alignment
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::scene::Color;
