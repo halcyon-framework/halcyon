@@ -1029,11 +1029,35 @@ pub struct ListView {
     layout_performed: bool,
 
     // ========================================================================
-    // Column Resize State (Stage 2 + Stage 3)
+    // Column Resize State (Stage 2 + Stage 3 + Stage 10)
     // ========================================================================
     //
     // INV-LV-RESIZE-STATE-1: Resize state is explicit struct, not scattered fields.
     // FORBID-LV-RESIZE-1: Mutating column widths during drag.
+    //
+    // STAGE 10 — RESIZE STATE BOUNDARY (Router-Driven Enforcement)
+    //
+    // INV-LV-RESIZE-BOUNDARY-1: Resize state transitions occur ONLY via explicit
+    //   mutation methods: begin_resize(), update_resize_position(), cancel_resize(),
+    //   commit_resize().
+    //
+    // INV-LV-RESIZE-BOUNDARY-2: The following methods are PURE QUERY FUNCTIONS
+    //   and MUST NEVER mutate resize state:
+    //     - hit_test_column()
+    //     - resolve_interaction()
+    //     - resolve_interaction_with_phase()
+    //     - cursor_for_interaction()
+    //     - wants_pointer_capture()
+    //     - pointer_directive()
+    //   (This is structurally guaranteed by Rust's &self signature.)
+    //
+    // INV-LV-RESIZE-BOUNDARY-3: EventRouter is the sole authority deciding WHEN
+    //   resize begins/ends. ListView provides directives; router executes them.
+    //
+    // FORBID-LV-RESIZE-BOUNDARY-1: Implicit resize state recovery is forbidden.
+    //   No method may silently "fix" invalid resize state.
+    //
+    // FORBID-LV-RESIZE-BOUNDARY-2: Geometry queries MUST NOT call resize mutation APIs.
     /// Active resize interaction, if any.
     ///
     /// None = no resize in progress.
@@ -3936,6 +3960,414 @@ mod tests {
             directive,
             ListViewPointerDirective::Ignore,
             "Press → Drag without resize must emit Ignore"
+        );
+    }
+
+    // ========================================================================
+    // Stage 10: Resize State Boundary Enforcement Tests
+    // ========================================================================
+    //
+    // These tests prove that query methods NEVER mutate resize state.
+    // INV-LV-RESIZE-BOUNDARY-2: Query functions are pure.
+
+    /// Helper: Capture resize state snapshot for comparison.
+    fn capture_resize_state(lv: &ListView) -> (bool, f32) {
+        (lv.is_resizing(), lv.resize_pointer_x)
+    }
+
+    /// Stage 10: hit_test_column() does not mutate resize state (idle).
+    /// INV-LV-RESIZE-BOUNDARY-2
+    #[test]
+    fn test_stage10_hit_test_column_pure_idle() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        let before = capture_resize_state(&lv);
+
+        // Call hit_test_column at various positions.
+        let _ = lv.hit_test_column(Point::new(50.0, 20.0));
+        let _ = lv.hit_test_column(Point::new(98.0, 20.0));
+        let _ = lv.hit_test_column(Point::new(105.0, 20.0));
+        let _ = lv.hit_test_column(Point::new(-10.0, 20.0));
+
+        let after = capture_resize_state(&lv);
+        assert_eq!(
+            before, after,
+            "hit_test_column must not mutate resize state (idle)"
+        );
+    }
+
+    /// Stage 10: hit_test_column() does not mutate resize state (during resize).
+    /// INV-LV-RESIZE-BOUNDARY-2
+    #[test]
+    fn test_stage10_hit_test_column_pure_during_resize() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Start resize.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        let before = capture_resize_state(&lv);
+
+        // Call hit_test_column at various positions.
+        let _ = lv.hit_test_column(Point::new(50.0, 20.0));
+        let _ = lv.hit_test_column(Point::new(150.0, 20.0));
+        let _ = lv.hit_test_column(Point::new(200.0, 20.0));
+
+        let after = capture_resize_state(&lv);
+        assert_eq!(
+            before, after,
+            "hit_test_column must not mutate resize state (during resize)"
+        );
+    }
+
+    /// Stage 10: resolve_interaction() does not mutate resize state (idle).
+    /// INV-LV-RESIZE-BOUNDARY-2
+    #[test]
+    fn test_stage10_resolve_interaction_pure_idle() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        let before = capture_resize_state(&lv);
+
+        // Call resolve_interaction at various positions.
+        let _ = lv.resolve_interaction(Point::new(50.0, 20.0));
+        let _ = lv.resolve_interaction(Point::new(98.0, 20.0));
+        let _ = lv.resolve_interaction(Point::new(105.0, 20.0));
+
+        let after = capture_resize_state(&lv);
+        assert_eq!(
+            before, after,
+            "resolve_interaction must not mutate resize state (idle)"
+        );
+    }
+
+    /// Stage 10: resolve_interaction() does not mutate resize state (during resize).
+    /// INV-LV-RESIZE-BOUNDARY-2
+    #[test]
+    fn test_stage10_resolve_interaction_pure_during_resize() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        let before = capture_resize_state(&lv);
+
+        // Call resolve_interaction at various positions (simulating pointer movement).
+        let _ = lv.resolve_interaction(Point::new(50.0, 20.0));
+        let _ = lv.resolve_interaction(Point::new(150.0, 20.0));
+        let _ = lv.resolve_interaction(Point::new(-50.0, 20.0));
+
+        let after = capture_resize_state(&lv);
+        assert_eq!(
+            before, after,
+            "resolve_interaction must not mutate resize state (during resize)"
+        );
+    }
+
+    /// Stage 10: resolve_interaction_with_phase() does not mutate resize state.
+    /// INV-LV-RESIZE-BOUNDARY-2
+    #[test]
+    fn test_stage10_resolve_interaction_with_phase_pure() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Test idle state.
+        let before = capture_resize_state(&lv);
+
+        for phase in [
+            InteractionPhase::Hover,
+            InteractionPhase::Press,
+            InteractionPhase::Drag,
+            InteractionPhase::Active,
+        ] {
+            let _ = lv.resolve_interaction_with_phase(Point::new(50.0, 20.0), phase);
+            let _ = lv.resolve_interaction_with_phase(Point::new(98.0, 20.0), phase);
+        }
+
+        let after = capture_resize_state(&lv);
+        assert_eq!(
+            before, after,
+            "resolve_interaction_with_phase must not mutate resize state (idle)"
+        );
+
+        // Test during resize.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        let before_resize = capture_resize_state(&lv);
+
+        for phase in [
+            InteractionPhase::Hover,
+            InteractionPhase::Press,
+            InteractionPhase::Drag,
+            InteractionPhase::Active,
+        ] {
+            let _ = lv.resolve_interaction_with_phase(Point::new(50.0, 20.0), phase);
+            let _ = lv.resolve_interaction_with_phase(Point::new(150.0, 20.0), phase);
+        }
+
+        let after_resize = capture_resize_state(&lv);
+        assert_eq!(
+            before_resize, after_resize,
+            "resolve_interaction_with_phase must not mutate resize state (during resize)"
+        );
+    }
+
+    /// Stage 10: cursor_for_interaction() does not mutate resize state.
+    /// INV-LV-RESIZE-BOUNDARY-2
+    #[test]
+    fn test_stage10_cursor_for_interaction_pure() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Test idle.
+        let before = capture_resize_state(&lv);
+
+        let _ = lv.cursor_for_interaction(&ListViewInteraction::None);
+        let _ = lv.cursor_for_interaction(&ListViewInteraction::HoverColumnHeader {
+            column_id: ColumnId(1),
+            column_index: ColumnIndex(0),
+        });
+        let _ = lv.cursor_for_interaction(&ListViewInteraction::Resize {
+            column_id: ColumnId(1),
+            edge: ResizeEdge::Right,
+        });
+
+        let after = capture_resize_state(&lv);
+        assert_eq!(
+            before, after,
+            "cursor_for_interaction must not mutate resize state (idle)"
+        );
+
+        // Test during resize.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        let before_resize = capture_resize_state(&lv);
+
+        let _ = lv.cursor_for_interaction(&ListViewInteraction::None);
+        let _ = lv.cursor_for_interaction(&ListViewInteraction::Resize {
+            column_id: ColumnId(1),
+            edge: ResizeEdge::Right,
+        });
+
+        let after_resize = capture_resize_state(&lv);
+        assert_eq!(
+            before_resize, after_resize,
+            "cursor_for_interaction must not mutate resize state (during resize)"
+        );
+    }
+
+    /// Stage 10: wants_pointer_capture() does not mutate resize state.
+    /// INV-LV-RESIZE-BOUNDARY-2
+    #[test]
+    fn test_stage10_wants_pointer_capture_pure() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        let before = capture_resize_state(&lv);
+
+        for phase in [
+            InteractionPhase::Hover,
+            InteractionPhase::Press,
+            InteractionPhase::Drag,
+            InteractionPhase::Active,
+        ] {
+            let interaction = ResolvedInteraction {
+                intent: ListViewInteraction::Resize {
+                    column_id: ColumnId(1),
+                    edge: ResizeEdge::Right,
+                },
+                phase,
+            };
+            let _ = lv.wants_pointer_capture(&interaction);
+        }
+
+        let after = capture_resize_state(&lv);
+        assert_eq!(
+            before, after,
+            "wants_pointer_capture must not mutate resize state (idle)"
+        );
+
+        // During resize.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        let before_resize = capture_resize_state(&lv);
+
+        for phase in [
+            InteractionPhase::Hover,
+            InteractionPhase::Press,
+            InteractionPhase::Drag,
+            InteractionPhase::Active,
+        ] {
+            let interaction = ResolvedInteraction {
+                intent: ListViewInteraction::Resize {
+                    column_id: ColumnId(1),
+                    edge: ResizeEdge::Right,
+                },
+                phase,
+            };
+            let _ = lv.wants_pointer_capture(&interaction);
+        }
+
+        let after_resize = capture_resize_state(&lv);
+        assert_eq!(
+            before_resize, after_resize,
+            "wants_pointer_capture must not mutate resize state (during resize)"
+        );
+    }
+
+    /// Stage 10: pointer_directive() does not mutate resize state.
+    /// INV-LV-RESIZE-BOUNDARY-2
+    #[test]
+    fn test_stage10_pointer_directive_pure() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        let before = capture_resize_state(&lv);
+
+        // Test various phase transitions.
+        let interaction = ResolvedInteraction {
+            intent: ListViewInteraction::Resize {
+                column_id: ColumnId(1),
+                edge: ResizeEdge::Right,
+            },
+            phase: InteractionPhase::Active,
+        };
+
+        let _ = lv.pointer_directive(&interaction, None);
+        let _ = lv.pointer_directive(&interaction, Some(InteractionPhase::Hover));
+        let _ = lv.pointer_directive(&interaction, Some(InteractionPhase::Press));
+        let _ = lv.pointer_directive(&interaction, Some(InteractionPhase::Active));
+
+        let after = capture_resize_state(&lv);
+        assert_eq!(
+            before, after,
+            "pointer_directive must not mutate resize state (idle)"
+        );
+
+        // During resize.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        let before_resize = capture_resize_state(&lv);
+
+        let _ = lv.pointer_directive(&interaction, None);
+        let _ = lv.pointer_directive(&interaction, Some(InteractionPhase::Active));
+
+        let after_resize = capture_resize_state(&lv);
+        assert_eq!(
+            before_resize, after_resize,
+            "pointer_directive must not mutate resize state (during resize)"
+        );
+    }
+
+    /// Stage 10: Resize state changes ONLY via explicit mutation methods.
+    /// INV-LV-RESIZE-BOUNDARY-1
+    #[test]
+    fn test_stage10_resize_only_changes_via_explicit_methods() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Initially idle.
+        assert!(!lv.is_resizing(), "Should start idle");
+
+        // Query methods do not start resize.
+        let _ = lv.resolve_interaction(Point::new(98.0, 20.0)); // Resize zone
+        assert!(
+            !lv.is_resizing(),
+            "resolve_interaction must not start resize"
+        );
+
+        // begin_resize() is the ONLY way to start.
+        assert!(lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0));
+        assert!(lv.is_resizing(), "begin_resize starts resize");
+
+        // Query methods do not cancel resize.
+        let _ = lv.resolve_interaction(Point::new(50.0, 20.0));
+        let _ = lv.resolve_interaction_with_phase(Point::new(50.0, 20.0), InteractionPhase::Hover);
+        assert!(lv.is_resizing(), "Query methods must not cancel resize");
+
+        // cancel_resize() is an explicit way to end.
+        lv.cancel_resize();
+        assert!(!lv.is_resizing(), "cancel_resize ends resize");
+
+        // Start again to test commit.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        assert!(lv.is_resizing());
+
+        lv.update_resize_position(120.0);
+        assert!(
+            lv.is_resizing(),
+            "update_resize_position does not end resize"
+        );
+
+        // commit_resize() is an explicit way to end.
+        assert!(lv.commit_resize());
+        assert!(!lv.is_resizing(), "commit_resize ends resize");
+    }
+
+    /// Stage 10: Router-driven flow simulation.
+    /// Verifies that resize lifecycle works correctly when driven by router directives.
+    #[test]
+    fn test_stage10_router_driven_resize_flow() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Phase 1: Hover over resize zone (no state change).
+        let point = Point::new(98.0, 20.0);
+        let resolved = lv.resolve_interaction_with_phase(point, InteractionPhase::Hover);
+        assert!(matches!(
+            resolved.intent,
+            ListViewInteraction::Resize { .. }
+        ));
+        assert!(!lv.is_resizing(), "Hover does not start resize");
+
+        // Phase 2: Press in resize zone (router decides to begin resize).
+        let resolved = lv.resolve_interaction_with_phase(point, InteractionPhase::Press);
+        assert!(matches!(
+            resolved.intent,
+            ListViewInteraction::Resize { .. }
+        ));
+
+        // Router calls begin_resize based on directive logic.
+        assert!(lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 98.0));
+        assert!(lv.is_resizing(), "Router-initiated resize is active");
+
+        // Phase 3: Active phase (resize is happening).
+        let resolved =
+            lv.resolve_interaction_with_phase(Point::new(120.0, 20.0), InteractionPhase::Active);
+        assert!(matches!(
+            resolved.intent,
+            ListViewInteraction::Resize { .. }
+        ));
+        assert!(lv.is_resizing());
+
+        // Router updates position.
+        lv.update_resize_position(120.0);
+
+        // Phase 4: Transition out of Active (router releases capture and commits).
+        let resolved =
+            lv.resolve_interaction_with_phase(Point::new(120.0, 20.0), InteractionPhase::Hover);
+        let directive = lv.pointer_directive(&resolved, Some(InteractionPhase::Active));
+        assert_eq!(directive, ListViewPointerDirective::ReleaseCapture);
+
+        // Router commits.
+        assert!(lv.commit_resize());
+        assert!(!lv.is_resizing(), "Resize ended after commit");
+
+        // Verify column width changed.
+        let col0_width = lv
+            .columns
+            .iter()
+            .find(|c| c.id == ColumnId(1))
+            .unwrap()
+            .width;
+        assert!(
+            (col0_width - 122.0).abs() < 1.0,
+            "Column width should be ~122 (original 100 + delta 22)"
         );
     }
 }
