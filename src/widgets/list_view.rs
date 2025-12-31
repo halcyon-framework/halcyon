@@ -1583,6 +1583,16 @@ impl ListView {
     /// It interprets hit-test results, applies visibility rules, enforces resize
     /// exclusivity, and returns exactly one interaction intent.
     ///
+    /// # Semantic Boundaries (Stage 5)
+    ///
+    /// **Hover ≠ Activation**: `HoverColumnHeader` is **informational**, not actionable.
+    /// It indicates the cursor is over a column header, but does not imply click,
+    /// selection, or any mutation.
+    ///
+    /// **InteractionPhase deferred**: Stage 6 will introduce `InteractionPhase`
+    /// (Hover / Press / Drag / Active) to distinguish between pointer states.
+    /// This method currently returns **spatial intent** only, not phase.
+    ///
     /// # Arguments
     /// * `point` - Point in ListView-local coordinates
     ///
@@ -1654,11 +1664,24 @@ impl ListView {
     /// Get the ColumnId for the column being resized.
     ///
     /// Helper for resolve_interaction() during active resize.
+    ///
+    /// # Panics
+    /// Panics if resize state doesn't resolve to a valid column.
+    /// INV-LV-INTERACT-2: During active resize, state MUST correspond to a valid column.
     fn get_resizing_column_id(&self, state: &ResizeInteractionState) -> ColumnId {
+        // INV-LV-INTERACT-2: During active resize, the resize state MUST resolve to a valid column.
+        // Fabricating ColumnId(0) would hide invariant violations and route interaction incorrectly.
+
         // Get the visual index of the column being resized.
         let visual_idx = match state.resized_column_index() {
             Some(idx) => idx.0,
-            None => return ColumnId(0), // Fallback for invalid state
+            None => {
+                debug_assert!(
+                    false,
+                    "INV-LV-INTERACT-2 violation: active resize without resolved column index"
+                );
+                unreachable!("active resize state must have valid column index")
+            }
         };
 
         // Find the ColumnId at this visual index.
@@ -1666,8 +1689,15 @@ impl ListView {
             .iter()
             .filter(|c| c.visible)
             .nth(visual_idx)
-            .map(|c| c.id)
-            .unwrap_or(ColumnId(0))
+            .unwrap_or_else(|| {
+                debug_assert!(
+                    false,
+                    "INV-LV-INTERACT-2 violation: resize column index {} out of bounds",
+                    visual_idx
+                );
+                unreachable!("resize column index must exist in visible columns")
+            })
+            .id
     }
 
     /// Derive cursor icon from interaction intent.
