@@ -888,7 +888,7 @@ pub struct ListView {
     layout_performed: bool,
 
     // ========================================================================
-    // Column Resize State (Stage 2)
+    // Column Resize State (Stage 2 + Stage 3)
     // ========================================================================
     //
     // INV-LV-RESIZE-STATE-1: Resize state is explicit struct, not scattered fields.
@@ -899,8 +899,14 @@ pub struct ListView {
     /// Some = resize active, contains snapshot and tracking state.
     ///
     /// State is created by begin_resize(), consumed by cancel_resize() or
-    /// commit_resize() (Stage 3).
+    /// commit_resize().
     active_resize: Option<ResizeInteractionState>,
+
+    /// Current pointer X position during resize.
+    ///
+    /// Set by begin_resize() to initial position, updated by update_resize_position()
+    /// during drag. Used by commit_resize() to compute final widths.
+    resize_pointer_x: f32,
 }
 
 impl ListView {
@@ -927,8 +933,9 @@ impl ListView {
             frame_column_geometry: ComputedColumnGeometry::default(),
             frame_header_height: 0.0,
             layout_performed: false,
-            // Stage 2: Resize interaction state
+            // Stage 2 + Stage 3: Resize interaction state
             active_resize: None,
+            resize_pointer_x: 0.0,
         }
     }
 
@@ -1223,13 +1230,14 @@ impl ListView {
             }
         }
 
-        // Create resize state.
+        // Create resize state and track initial pointer position.
         self.active_resize = Some(ResizeInteractionState::new(
             column_index,
             edge,
             pointer_x,
             &self.columns,
         ));
+        self.resize_pointer_x = pointer_x;
 
         true
     }
@@ -1300,6 +1308,130 @@ impl ListView {
     /// * FORBID-LV-RESIZE-1: Column widths remain unchanged
     pub fn cancel_resize(&mut self) {
         self.active_resize = None;
+    }
+
+    // ========================================================================
+    // Column Resize Commit (Stage 3)
+    // ========================================================================
+    //
+    // INVARIANTS:
+    //
+    // INV-LV-RESIZE-COMMIT-1: Commit mutates column model, not geometry.
+    //   Width is written to self.columns[idx].width, not to ComputedColumnGeometry.
+    //   Geometry refresh happens via subsequent layout pass.
+    //
+    // INV-LV-RESIZE-COMMIT-2: Commit clears resize state atomically.
+    //   active_resize is consumed in a single operation (Option::take).
+    //   No partial state can exist after commit.
+    //
+    // INV-LV-RESIZE-COMMIT-3: Commit invalidates layout exactly once.
+    //   layout_performed is set to false, triggering geometry recomputation.
+    //
+    // FORBIDDEN:
+    //
+    // FORBID-LV-RESIZE-COMMIT-1: Commit without active resize.
+    //   commit_resize() returns false if no resize is active.
+    //
+    // FORBID-LV-RESIZE-COMMIT-2: Mutating more than one column.
+    //   Exactly one column width is modified per commit.
+
+    /// Update the current pointer position during resize.
+    ///
+    /// Call this during drag to track the pointer position for commit_resize().
+    /// compute_proposed_widths() remains pure; this method tracks state for commit.
+    ///
+    /// # Arguments
+    /// * `pointer_x` - Current pointer X position (ListView-local coordinates)
+    pub fn update_resize_position(&mut self, pointer_x: f32) {
+        self.resize_pointer_x = pointer_x;
+    }
+
+    /// Commit the active resize operation.
+    ///
+    /// Applies the final column width to the column model and invalidates layout.
+    /// The width applied is the clamped value computed from the current pointer
+    /// position (tracked via update_resize_position or begin_resize).
+    ///
+    /// # Returns
+    /// * `true` if resize was committed successfully
+    /// * `false` if no resize was active (FORBID-LV-RESIZE-COMMIT-1)
+    ///
+    /// # Invariants Enforced
+    /// * INV-LV-RESIZE-COMMIT-1: Mutates column model (self.columns), not geometry
+    /// * INV-LV-RESIZE-COMMIT-2: Clears resize state atomically
+    /// * INV-LV-RESIZE-COMMIT-3: Invalidates layout exactly once
+    /// * FORBID-LV-RESIZE-COMMIT-2: Only one column width changes
+    ///
+    /// # Post-conditions
+    /// * active_resize is None
+    /// * layout_performed is false (layout must be re-run)
+    /// * Exactly one column in self.columns has modified width
+    pub fn commit_resize(&mut self) -> bool {
+        // FORBID-LV-RESIZE-COMMIT-1: No commit without active resize.
+        // INV-LV-RESIZE-COMMIT-2: Atomic clear via Option::take().
+        let state = match self.active_resize.take() {
+            Some(s) => s,
+            None => return false,
+        };
+
+        // Get the visual index of the column being resized.
+        let resized_visual_idx = match state.resized_column_index() {
+            Some(idx) => idx.0,
+            None => return false, // Invalid state (left edge of column 0)
+        };
+
+        // Get initial width from snapshot.
+        let initial_width = match state.initial_widths.get(resized_visual_idx) {
+            Some(w) => w,
+            None => return false, // Invalid state
+        };
+
+        // Compute delta from initial position to current tracked position.
+        let delta = self.resize_pointer_x - state.initial_pointer_x;
+
+        // Compute new width with same clamping as Stage 2.
+        // INV-LV-RESIZE-BOUND-1: No width below MIN_COLUMN_WIDTH_PX.
+        let width_delta = match state.edge {
+            ResizeEdge::Right => delta,
+            ResizeEdge::Left => -delta, // Inverted: moving right shrinks left column
+        };
+        let proposed_width = initial_width + width_delta;
+        let final_width = proposed_width.max(MIN_COLUMN_WIDTH_PX);
+
+        // Map visual index to model index.
+        // FORBID-LV-RESIZE-COMMIT-2: We identify exactly one column to modify.
+        let model_idx = match self.visual_to_model_index(resized_visual_idx) {
+            Some(idx) => idx,
+            None => return false, // Column no longer exists
+        };
+
+        // INV-LV-RESIZE-COMMIT-1: Mutate column model, not geometry.
+        // FORBID-LV-RESIZE-COMMIT-2: Apply to exactly one column.
+        self.columns[model_idx].width = final_width;
+
+        // INV-LV-RESIZE-COMMIT-3: Invalidate layout exactly once.
+        // Next layout() call will recompute frame_column_geometry.
+        self.layout_performed = false;
+
+        // active_resize already cleared by .take() above.
+        true
+    }
+
+    /// Map visual column index to model index.
+    ///
+    /// Visual index is the position among visible columns (0, 1, 2...).
+    /// Model index is the position in self.columns (may differ due to hidden columns).
+    ///
+    /// # Returns
+    /// * `Some(model_idx)` if the visual index maps to a valid column
+    /// * `None` if the visual index is out of bounds
+    fn visual_to_model_index(&self, visual_idx: usize) -> Option<usize> {
+        self.columns
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.visible)
+            .nth(visual_idx)
+            .map(|(model_idx, _)| model_idx)
     }
 }
 
@@ -2085,5 +2217,212 @@ mod tests {
         // Left edge of column 0 returns None (invalid).
         let state = ResizeInteractionState::new(ColumnIndex(0), ResizeEdge::Left, 5.0, &columns);
         assert_eq!(state.resized_column_index(), None);
+    }
+
+    // ========================================================================
+    // Column Resize Commit Tests (Stage 3)
+    // ========================================================================
+
+    /// Test: commit_resize applies width to column model.
+    #[test]
+    fn test_commit_resize_applies_width() {
+        let mut lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+            40.0,
+        );
+
+        // Begin resize on column 0, right edge at x=95.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+
+        // Move pointer right by 20px.
+        lv.update_resize_position(115.0);
+
+        // Commit.
+        let committed = lv.commit_resize();
+        assert!(committed);
+
+        // Column 0 should now be 120px (100 + 20).
+        assert!((lv.columns[0].width - 120.0).abs() < 0.01);
+        // Column 1 unchanged.
+        assert!((lv.columns[1].width - 150.0).abs() < 0.01);
+    }
+
+    /// Test: commit_resize clears resize state.
+    #[test]
+    fn test_commit_resize_clears_state() {
+        let mut lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+            40.0,
+        );
+
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        assert!(lv.is_resizing());
+
+        lv.update_resize_position(115.0);
+        lv.commit_resize();
+
+        // Resize state should be cleared.
+        assert!(!lv.is_resizing());
+        assert!(lv.active_resize().is_none());
+    }
+
+    /// Test: commit_resize returns false when no resize active.
+    #[test]
+    fn test_commit_resize_returns_false_when_inactive() {
+        let mut lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+            40.0,
+        );
+
+        // No resize started.
+        let committed = lv.commit_resize();
+        assert!(!committed);
+    }
+
+    /// Test: commit_resize leaves hidden columns unchanged.
+    #[test]
+    fn test_commit_resize_hidden_unchanged() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![
+            ColumnDef::new(1, 100.0),
+            ColumnDef::hidden(2, 999.0), // Hidden column with distinctive width
+            ColumnDef::new(3, 200.0),
+        ]);
+        lv.prepare_test_geometry(40.0);
+
+        // Resize visible column 0 (model index 0).
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        lv.update_resize_position(115.0);
+        lv.commit_resize();
+
+        // Hidden column should be completely unchanged.
+        assert!((lv.columns[1].width - 999.0).abs() < 0.01);
+        assert!(!lv.columns[1].visible);
+    }
+
+    /// Test: commit_resize invalidates layout (layout_performed = false).
+    #[test]
+    fn test_commit_resize_invalidates_layout() {
+        let mut lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+            40.0,
+        );
+
+        // Geometry was prepared by make_test_listview.
+        assert!(lv.layout_performed);
+
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        lv.update_resize_position(115.0);
+        lv.commit_resize();
+
+        // Layout should be invalidated.
+        assert!(!lv.layout_performed);
+    }
+
+    /// Test: commit_resize after clamped resize applies clamped value.
+    #[test]
+    fn test_commit_resize_applies_clamped_value() {
+        let mut lv = make_test_listview(
+            vec![ColumnDef::new(1, 50.0), ColumnDef::new(2, 150.0)],
+            40.0,
+        );
+
+        // Begin resize at x=45, right edge of column 0.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 45.0);
+
+        // Move pointer left by 100px - would make column negative.
+        lv.update_resize_position(-55.0);
+
+        // Commit.
+        lv.commit_resize();
+
+        // Column 0 should be clamped to MIN_COLUMN_WIDTH_PX.
+        assert!((lv.columns[0].width - MIN_COLUMN_WIDTH_PX).abs() < 0.01);
+    }
+
+    /// Test: commit_resize with left edge resizes correct column.
+    #[test]
+    fn test_commit_resize_left_edge() {
+        let mut lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+            40.0,
+        );
+
+        // Begin resize at left edge of column 1 (resizes column 0).
+        lv.begin_resize(ColumnIndex(1), ResizeEdge::Left, 105.0);
+
+        // Move pointer right by 20px (shrinks column 0).
+        lv.update_resize_position(125.0);
+
+        lv.commit_resize();
+
+        // Column 0 should be 80px (100 - 20).
+        assert!((lv.columns[0].width - 80.0).abs() < 0.01);
+        // Column 1 unchanged.
+        assert!((lv.columns[1].width - 150.0).abs() < 0.01);
+    }
+
+    /// Test: visual_to_model_index maps correctly with hidden columns.
+    #[test]
+    fn test_visual_to_model_index() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![
+            ColumnDef::new(1, 100.0),    // Model 0, Visual 0
+            ColumnDef::hidden(2, 150.0), // Model 1, not visible
+            ColumnDef::new(3, 200.0),    // Model 2, Visual 1
+            ColumnDef::hidden(4, 50.0),  // Model 3, not visible
+            ColumnDef::new(5, 175.0),    // Model 4, Visual 2
+        ]);
+
+        // Visual 0 → Model 0
+        assert_eq!(lv.visual_to_model_index(0), Some(0));
+        // Visual 1 → Model 2 (skipped hidden at model 1)
+        assert_eq!(lv.visual_to_model_index(1), Some(2));
+        // Visual 2 → Model 4 (skipped hidden at model 1 and 3)
+        assert_eq!(lv.visual_to_model_index(2), Some(4));
+        // Visual 3 → None (out of bounds)
+        assert_eq!(lv.visual_to_model_index(3), None);
+    }
+
+    /// Test: commit_resize with hidden columns maps to correct model index.
+    #[test]
+    fn test_commit_resize_with_hidden_columns_correct_mapping() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![
+            ColumnDef::new(1, 100.0),    // Model 0, Visual 0
+            ColumnDef::hidden(2, 150.0), // Model 1, not visible
+            ColumnDef::new(3, 200.0),    // Model 2, Visual 1
+        ]);
+        lv.prepare_test_geometry(40.0);
+
+        // Resize visual column 1 (which is model index 2).
+        lv.begin_resize(ColumnIndex(1), ResizeEdge::Right, 295.0);
+        lv.update_resize_position(315.0); // +20px
+
+        lv.commit_resize();
+
+        // Model 0 (visual 0) unchanged.
+        assert!((lv.columns[0].width - 100.0).abs() < 0.01);
+        // Model 1 (hidden) unchanged.
+        assert!((lv.columns[1].width - 150.0).abs() < 0.01);
+        // Model 2 (visual 1) resized to 220px.
+        assert!((lv.columns[2].width - 220.0).abs() < 0.01);
+    }
+
+    /// Test: second commit after first commit returns false.
+    #[test]
+    fn test_commit_resize_twice_returns_false() {
+        let mut lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+            40.0,
+        );
+
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        lv.update_resize_position(115.0);
+
+        // First commit succeeds.
+        assert!(lv.commit_resize());
+        // Second commit fails (no active resize).
+        assert!(!lv.commit_resize());
     }
 }
