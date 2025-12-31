@@ -103,6 +103,12 @@ fn main() {
     let before_move: Vec<u64> = controller.columns().iter().map(|c| c.id.0).collect();
     println!("Before Move: {:?}", before_move);
 
+    // PROVENANCE:
+    // - Normally emitted by ListView interaction logic (drag-drop)
+    // - Originates from resolved user intent (Stage 11 pipeline)
+    // - Hardcoded here ONLY for deterministic demonstration
+    // - This demo must never infer or fabricate directives at runtime
+
     // Directive → Controller
     let move_directive = ColumnStructureDirective::Move {
         column_id: ColumnId(1),
@@ -140,6 +146,12 @@ fn main() {
     let before_insert: Vec<u64> = controller.columns().iter().map(|c| c.id.0).collect();
     println!("Before Insert: {:?}", before_insert);
 
+    // PROVENANCE:
+    // - Normally emitted by external code (menu action, toolbar, API)
+    // - Originates from application-level command, not ListView
+    // - Hardcoded here ONLY for deterministic demonstration
+    // - This demo must never infer or fabricate directives at runtime
+
     // Directive → Controller
     let insert_directive = ColumnStructureDirective::Insert {
         at: ColumnIndex(1),
@@ -175,6 +187,12 @@ fn main() {
 
     let before_remove: Vec<u64> = controller.columns().iter().map(|c| c.id.0).collect();
     println!("Before Remove: {:?}", before_remove);
+
+    // PROVENANCE:
+    // - Normally emitted by external code (context menu, keyboard shortcut)
+    // - Originates from application-level command, not ListView
+    // - Hardcoded here ONLY for deterministic demonstration
+    // - This demo must never infer or fabricate directives at runtime
 
     // Directive → Controller
     let remove_directive = ColumnStructureDirective::Remove {

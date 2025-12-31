@@ -112,6 +112,26 @@ Forbidden:
 
 ---
 
+## Forbidden Shortcuts (Normative)
+
+### FORBID-LV-11-SHORTCUT-1
+ListView must not call ColumnStructureController under any condition.
+(Enforces: INV-LV-11-PIPELINE-1, INV-LV-11-BOUNDARY-1)
+
+### FORBID-LV-11-SHORTCUT-2
+ListView must not mutate column order, visibility, or width directly.
+(Enforces: INV-LV-11-STRUCT-OWN-1)
+
+### FORBID-LV-11-SHORTCUT-3
+StructureDirective must not be inferred from geometry or layout state.
+(Enforces: INV-LV-11-INTENT-2, INV-LV-11-DIRECTIVE-1)
+
+### FORBID-LV-11-SHORTCUT-4
+Any flow bypassing Intent → ReorderDirective → StructureDirective is illegal.
+(Enforces: INV-LV-11-PIPELINE-1)
+
+---
+
 ## 5. Non-goals
 
 This RFC does not define:
