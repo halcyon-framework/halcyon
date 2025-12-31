@@ -510,6 +510,61 @@ pub enum ColumnReorderDirective {
 }
 
 // ============================================================================
+// Column Structure Directive (Stage 13)
+// ============================================================================
+//
+// Stage 13 introduces a *generalized* column structure directive that unifies
+// all structural column operations (reorder, insert, remove, replace, visibility).
+// This stage implements ONLY the reorder → structure directive mapping.
+//
+// INVARIANTS:
+//
+// INV-LV-STRUCT-1: Column structure directives are declarative and side-effect free.
+// INV-LV-STRUCT-2: No column mutation — directives describe intent, not execution.
+// INV-LV-STRUCT-3: Stage 13 is additive — Stage 12 semantics remain valid.
+//
+// FORBIDDEN:
+//
+// FORBID-LV-STRUCT-1: No column mutation (order, width, visibility, layout).
+// FORBID-LV-STRUCT-2: No controller logic.
+// FORBID-LV-STRUCT-3: No persistence, undo/redo, or model ownership.
+
+/// Column structure directive (Stage 13).
+///
+/// This enum represents **generalized structural intent** for column operations.
+/// It unifies all structural column changes (move, insert, remove, replace, visibility)
+/// into a single directive family.
+///
+/// Stage 13 implements **only** the Move variant. Future stages will add:
+/// - Insert
+/// - Remove
+/// - Replace
+/// - SetVisibility
+///
+/// # Invariants
+///
+/// - INV-LV-STRUCT-1: Directive is declarative and side-effect free.
+/// - INV-LV-STRUCT-2: No column mutation.
+/// - INV-LV-STRUCT-3: Stage 12 semantics remain valid.
+/// - FORBID-LV-STRUCT-1: No column mutation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnStructureDirective {
+    /// No structural change requested.
+    None,
+
+    /// Move a column from one visual position to another.
+    /// This is the Stage 13 mapping from `ColumnReorderDirective::WantsReorder`.
+    Move {
+        /// Stable column identity of the column to move.
+        column_id: ColumnId,
+        /// Original visual position.
+        from: ColumnIndex,
+        /// Target visual position.
+        to: ColumnIndex,
+    },
+}
+
+// ============================================================================
 // Column Resize Interaction State Machine (Stage 2)
 // ============================================================================
 //
@@ -2479,6 +2534,68 @@ impl ListView {
             ColumnReorderIntent::None
             | ColumnReorderIntent::DragCandidate { .. }
             | ColumnReorderIntent::Dragging { .. } => ColumnReorderDirective::None,
+        }
+    }
+
+    // ========================================================================
+    // Column Structure Directive Mapper (Stage 13)
+    // ========================================================================
+    //
+    // INV-LV-STRUCT-1: Structure directives are declarative and side-effect free.
+    // INV-LV-STRUCT-2: No column mutation.
+    // INV-LV-STRUCT-3: Stage 12 semantics remain valid — this is an additive layer.
+    // FORBID-LV-STRUCT-1: No column mutation.
+
+    /// Map a column reorder directive to a column structure directive.
+    ///
+    /// This method converts Stage 12's `ColumnReorderDirective` to Stage 13's
+    /// generalized `ColumnStructureDirective`. This establishes the unified
+    /// directive pipeline: Intent → Reorder Directive → Structure Directive.
+    ///
+    /// # Semantic Boundaries (Stage 13)
+    ///
+    /// - `WantsReorder` → `Move` (direct 1:1 mapping)
+    /// - `None` → `None`
+    /// - No inference, no mutation, no geometry access.
+    ///
+    /// # Arguments
+    /// * `reorder_directive` - The Stage 12 reorder directive.
+    ///
+    /// # Returns
+    /// The corresponding column structure directive:
+    /// - `WantsReorder { column_id, from, to }` → `Move { column_id, from, to }`
+    /// - `None` → `None`
+    ///
+    /// # Invariants Enforced
+    ///
+    /// - INV-LV-STRUCT-1: Directive is declarative and side-effect free.
+    /// - INV-LV-STRUCT-2: No column mutation.
+    /// - INV-LV-STRUCT-3: Stage 12 semantics preserved.
+    /// - FORBID-LV-STRUCT-1: No column mutation.
+    ///
+    /// # Side Effects
+    /// None. This is a pure function.
+    pub fn map_reorder_directive_to_structure_directive(
+        &self,
+        reorder_directive: ColumnReorderDirective,
+    ) -> ColumnStructureDirective {
+        // INV-LV-STRUCT-1: This is a pure function — no mutation, no side effects.
+        // FORBID-LV-STRUCT-1: No column mutation — just return the mapped directive.
+
+        match reorder_directive {
+            ColumnReorderDirective::WantsReorder {
+                column_id,
+                from,
+                to,
+            } => {
+                // Direct 1:1 mapping: WantsReorder → Move.
+                ColumnStructureDirective::Move {
+                    column_id,
+                    from,
+                    to,
+                }
+            }
+            ColumnReorderDirective::None => ColumnStructureDirective::None,
         }
     }
 }

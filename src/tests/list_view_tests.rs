@@ -2926,3 +2926,199 @@ fn test_stage12_non_drop_intents_produce_none_directive() {
         ColumnReorderDirective::None
     );
 }
+
+// ============================================================================
+// Stage 13: Column Structure Directive Emission (No Mutation)
+// ============================================================================
+//
+// Stage 13 tests verify:
+// - DropCandidate → WantsReorder → ColumnStructureDirective::Move
+// - Identical from == to produces None
+// - Column list before == after (no mutation)
+// - Resolver + mapper chain is pure
+
+/// Stage 13: DropCandidate → WantsReorder → Move.
+///
+/// Full pipeline test: Intent → Reorder Directive → Structure Directive.
+#[test]
+fn test_stage13_drop_candidate_to_move_directive() {
+    let lv = make_test_listview(
+        vec![
+            ColumnDef::new(1, 100.0),
+            ColumnDef::new(2, 150.0),
+            ColumnDef::new(3, 200.0),
+        ],
+        40.0,
+    );
+
+    // Build DropCandidate intent (column 1 dropped onto column 2's position).
+    let intent = ColumnReorderIntent::DropCandidate {
+        column_id: ColumnId(1),
+        from_index: ColumnIndex(0),
+        to_index: ColumnIndex(1),
+    };
+
+    // Stage 12: Intent → Reorder Directive.
+    let reorder_directive = lv.map_reorder_intent_to_directive(intent);
+    assert_eq!(
+        reorder_directive,
+        ColumnReorderDirective::WantsReorder {
+            column_id: ColumnId(1),
+            from: ColumnIndex(0),
+            to: ColumnIndex(1),
+        }
+    );
+
+    // Stage 13: Reorder Directive → Structure Directive.
+    let structure_directive = lv.map_reorder_directive_to_structure_directive(reorder_directive);
+    assert_eq!(
+        structure_directive,
+        ColumnStructureDirective::Move {
+            column_id: ColumnId(1),
+            from: ColumnIndex(0),
+            to: ColumnIndex(1),
+        }
+    );
+}
+
+/// Stage 13: Same position drop produces None structure directive.
+///
+/// When from == to, the entire pipeline produces None.
+#[test]
+fn test_stage13_same_position_produces_none() {
+    let lv = make_test_listview(
+        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        40.0,
+    );
+
+    // Build DropCandidate intent with same from/to.
+    let intent = ColumnReorderIntent::DropCandidate {
+        column_id: ColumnId(1),
+        from_index: ColumnIndex(0),
+        to_index: ColumnIndex(0), // Same position.
+    };
+
+    // Stage 12: Intent → None directive (from == to).
+    let reorder_directive = lv.map_reorder_intent_to_directive(intent);
+    assert_eq!(reorder_directive, ColumnReorderDirective::None);
+
+    // Stage 13: None → None.
+    let structure_directive = lv.map_reorder_directive_to_structure_directive(reorder_directive);
+    assert_eq!(structure_directive, ColumnStructureDirective::None);
+}
+
+/// Stage 13: Column list unchanged after full pipeline.
+///
+/// No mutation: column IDs, widths, and visibility are identical before/after.
+#[test]
+fn test_stage13_column_list_unchanged() {
+    let lv = make_test_listview(
+        vec![
+            ColumnDef::new(1, 100.0),
+            ColumnDef::new(2, 150.0),
+            ColumnDef::new(3, 200.0),
+        ],
+        40.0,
+    );
+
+    // Capture column state before.
+    let columns_before: Vec<(ColumnId, f32, bool)> = lv
+        .columns
+        .iter()
+        .map(|c| (c.id, c.width, c.visible))
+        .collect();
+
+    // Run full pipeline: DropCandidate → WantsReorder → Move.
+    let intent = ColumnReorderIntent::DropCandidate {
+        column_id: ColumnId(1),
+        from_index: ColumnIndex(0),
+        to_index: ColumnIndex(2),
+    };
+    let reorder_directive = lv.map_reorder_intent_to_directive(intent);
+    let _structure_directive = lv.map_reorder_directive_to_structure_directive(reorder_directive);
+
+    // Capture column state after.
+    let columns_after: Vec<(ColumnId, f32, bool)> = lv
+        .columns
+        .iter()
+        .map(|c| (c.id, c.width, c.visible))
+        .collect();
+
+    // Assert no mutation.
+    assert_eq!(
+        columns_before, columns_after,
+        "Column state must not mutate"
+    );
+}
+
+/// Stage 13: Resolver + mapper chain is pure.
+///
+/// Multiple invocations produce identical results; no state leakage.
+#[test]
+fn test_stage13_full_pipeline_pure() {
+    let lv = make_test_listview(
+        vec![
+            ColumnDef::new(1, 100.0),
+            ColumnDef::new(2, 150.0),
+            ColumnDef::new(3, 200.0),
+        ],
+        40.0,
+    );
+
+    // First invocation: full pipeline.
+    let point = Point::new(170.0, 20.0); // Over column 2.
+    let drag_origin = Some((ColumnId(1), ColumnIndex(0)));
+    let intent1 = lv.resolve_column_reorder_intent(point, InteractionPhase::Active, drag_origin);
+    let reorder1 = lv.map_reorder_intent_to_directive(intent1);
+    let struct1 = lv.map_reorder_directive_to_structure_directive(reorder1);
+
+    // Second invocation: identical inputs.
+    let intent2 = lv.resolve_column_reorder_intent(point, InteractionPhase::Active, drag_origin);
+    let reorder2 = lv.map_reorder_intent_to_directive(intent2);
+    let struct2 = lv.map_reorder_directive_to_structure_directive(reorder2);
+
+    // Assert identical outputs.
+    assert_eq!(intent1, intent2, "Intent must be pure");
+    assert_eq!(reorder1, reorder2, "Reorder directive must be pure");
+    assert_eq!(struct1, struct2, "Structure directive must be pure");
+}
+
+/// Stage 13: None reorder directive maps to None structure directive.
+#[test]
+fn test_stage13_none_directive_maps_to_none() {
+    let lv = make_test_listview(
+        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        40.0,
+    );
+
+    let structure_directive =
+        lv.map_reorder_directive_to_structure_directive(ColumnReorderDirective::None);
+
+    assert_eq!(structure_directive, ColumnStructureDirective::None);
+}
+
+/// Stage 13: WantsReorder maps directly to Move.
+#[test]
+fn test_stage13_wants_reorder_maps_to_move() {
+    let lv = make_test_listview(
+        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        40.0,
+    );
+
+    let reorder_directive = ColumnReorderDirective::WantsReorder {
+        column_id: ColumnId(1),
+        from: ColumnIndex(0),
+        to: ColumnIndex(1),
+    };
+
+    let structure_directive = lv.map_reorder_directive_to_structure_directive(reorder_directive);
+
+    assert_eq!(
+        structure_directive,
+        ColumnStructureDirective::Move {
+            column_id: ColumnId(1),
+            from: ColumnIndex(0),
+            to: ColumnIndex(1),
+        }
+    );
+}
