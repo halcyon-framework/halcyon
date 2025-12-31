@@ -1,4 +1,19 @@
 // RFC-HAL-114 List Widget
+//
+// =============================================================================
+// CONSTRUCTION CONTRACT
+// =============================================================================
+// List cannot exist without a slot_factory in production builds.
+// The construction contract is enforced by ListBuilder:
+//
+//   let list = List::builder(SelectionMode::Multi)
+//       .slot_factory(my_factory)
+//       .build();  // Panics if slot_factory missing
+//
+// List::new() is deprecated and only available for demo/test builds.
+// Demo builds use VirtualizedSlot as fallback when slot_factory is unset.
+// =============================================================================
+//
 // Stage 0: Pre-layout height update injection (variable-height mode).
 // Stage 2: Binds ListState reducer to real widget.
 // Stage 3.1: Visual state provider wiring.
@@ -554,8 +569,8 @@ pub struct List {
     // Layout uses this to add slot widgets when visible_range.len() > current slots.
     self_node_id: Option<NodeId>,
     // Slot factory for generic slot widget creation.
-    // Production code MUST set this via set_slot_factory() before layout.
-    // Demo builds may fall back to demo::VirtualizedSlot if widget-demo feature is enabled.
+    // Production code: Always set via ListBuilder::build() - cannot be None.
+    // Demo/test code: May be None, falls back to VirtualizedSlot.
     slot_factory: Option<SlotFactory>,
     // =========================================================================
     // Hover/Pressed Interaction State (RFC-HAL-131C Input Projection)
@@ -614,6 +629,7 @@ impl List {
     /// This constructor is only available for demos/tests.
     /// Requires one of: widget-demo feature, test-harness feature, or unit test builds.
     /// Production code MUST use `List::builder()` to ensure slot_factory is provided.
+    #[deprecated(note = "Use List::builder() in production code. List::new is demo/test only.")]
     #[cfg(any(test, feature = "widget-demo", feature = "test-harness"))]
     pub fn new(selection_mode: SelectionMode) -> Self {
         Self::new_internal(selection_mode)
@@ -919,6 +935,8 @@ impl List {
     }
 
     /// Get cached height for item (measured only, not fallback).
+    /// RFC-HAL-134: Reserved for variable-height mode.
+    #[allow(dead_code)]
     fn item_measured_height(&self, index: usize) -> f32 {
         if index < self.measured_heights.len() {
             self.measured_heights[index]
@@ -982,6 +1000,8 @@ impl List {
     }
 
     /// Find last item index whose bottom is <= target_y.
+    /// RFC-HAL-134: Reserved for variable-height mode.
+    #[allow(dead_code)]
     fn find_last_item_at_y(&self, target_y: f32) -> usize {
         // Find first item that starts after target_y, then go back one
         let mut lo = 0;
@@ -1389,9 +1409,9 @@ impl List {
     ///
     /// The factory takes (slot_index, item_height) and returns a boxed Widget.
     ///
-    /// # Production Requirement
-    /// Production code MUST call this before layout. Without a slot_factory,
-    /// List cannot create slot widgets and will panic in production builds.
+    /// # Recommended Usage
+    /// Prefer `List::builder().slot_factory(f).build()` which enforces the factory
+    /// at construction time. Use this setter only for post-construction mutation.
     ///
     /// # Example
     /// ```ignore
@@ -2201,9 +2221,10 @@ impl Widget for List {
                         #[cfg(not(any(test, feature = "widget-demo")))]
                         {
                             panic!(
-                                "List::slot_factory not set. Production code MUST call \
-                                 set_slot_factory() before layout. Use --features widget-demo \
-                                 for demo mode with VirtualizedSlot fallback."
+                                "List::slot_factory not set. Production code MUST use \
+                                 List::builder().slot_factory(f).build() to construct List. \
+                                 This is an internal error - production List construction \
+                                 should be impossible without slot_factory."
                             );
                         }
                     };
