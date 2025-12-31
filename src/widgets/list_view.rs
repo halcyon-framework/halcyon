@@ -1335,6 +1335,68 @@ impl ListView {
     // FORBID-LV-RESIZE-COMMIT-2: Mutating more than one column.
     //   Exactly one column width is modified per commit.
 
+    // ========================================================================
+    // Resize → Layout → Geometry Reconciliation (Stage 4)
+    // ========================================================================
+    //
+    // INVARIANTS:
+    //
+    // INV-LV-RESIZE-LAYOUT-1: After commit_resize(), the NEXT layout():
+    //   - Recomputes ComputedColumnGeometry exactly once
+    //   - Stores it in frame_column_geometry
+    //   - Propagates it to header, body, and footer atomically
+    //
+    // INV-LV-RESIZE-LAYOUT-2: No consumer (hit-testing, paint, child widgets)
+    //   may observe:
+    //   - Stale geometry
+    //   - Partially-updated geometry
+    //   Access to frame_column_geometry MUST be guarded by layout_performed check.
+    //
+    // FORBID-LV-RESIZE-LAYOUT-1: Geometry recomputation outside layout() is forbidden.
+    //   ComputedColumnGeometry::compute() is called ONLY in layout().
+    //   (Stage 1.5 rule remains intact.)
+    //
+    // INV-LV-RESIZE-SCROLL-1: Resize MUST NOT mutate:
+    //   - h_scroll_offset
+    //   - vertical scroll state (directly or indirectly)
+    //   Scroll state is orthogonal to column widths.
+
+    /// Get computed column geometry with layout guard.
+    ///
+    /// INV-LV-RESIZE-LAYOUT-2: Access to geometry is guarded by layout_performed check.
+    /// This method ensures no consumer observes stale or partially-updated geometry.
+    ///
+    /// # Returns
+    /// Reference to the computed column geometry from the last layout pass.
+    ///
+    /// # Panics (debug builds only)
+    /// Panics if called before layout() has been performed.
+    /// In release builds, returns stale/empty geometry (fail-safe).
+    pub fn column_geometry(&self) -> &ComputedColumnGeometry {
+        // INV-LV-RESIZE-LAYOUT-2: Guard against stale geometry access.
+        debug_assert!(
+            self.layout_performed,
+            "column_geometry() called before layout() (INV-LV-RESIZE-LAYOUT-2)"
+        );
+        &self.frame_column_geometry
+    }
+
+    /// Check if layout has been performed.
+    ///
+    /// Returns true if geometry is valid and safe to access.
+    /// Consumers should check this before accessing column_geometry() in
+    /// scenarios where layout may not have run yet.
+    pub fn is_layout_performed(&self) -> bool {
+        self.layout_performed
+    }
+
+    /// Get the current horizontal scroll offset.
+    ///
+    /// INV-LV-RESIZE-SCROLL-1: This value is NOT affected by resize operations.
+    pub fn h_scroll_offset(&self) -> f32 {
+        self.h_scroll_offset
+    }
+
     /// Update the current pointer position during resize.
     ///
     /// Call this during drag to track the pointer position for commit_resize().
@@ -1360,12 +1422,14 @@ impl ListView {
     /// * INV-LV-RESIZE-COMMIT-1: Mutates column model (self.columns), not geometry
     /// * INV-LV-RESIZE-COMMIT-2: Clears resize state atomically
     /// * INV-LV-RESIZE-COMMIT-3: Invalidates layout exactly once
+    /// * INV-LV-RESIZE-SCROLL-1: Does NOT mutate h_scroll_offset or scroll state
     /// * FORBID-LV-RESIZE-COMMIT-2: Only one column width changes
     ///
     /// # Post-conditions
     /// * active_resize is None
     /// * layout_performed is false (layout must be re-run)
     /// * Exactly one column in self.columns has modified width
+    /// * h_scroll_offset is unchanged
     pub fn commit_resize(&mut self) -> bool {
         // FORBID-LV-RESIZE-COMMIT-1: No commit without active resize.
         // INV-LV-RESIZE-COMMIT-2: Atomic clear via Option::take().
@@ -1412,6 +1476,10 @@ impl ListView {
         // INV-LV-RESIZE-COMMIT-3: Invalidate layout exactly once.
         // Next layout() call will recompute frame_column_geometry.
         self.layout_performed = false;
+
+        // INV-LV-RESIZE-SCROLL-1: h_scroll_offset is intentionally NOT modified.
+        // Scroll state is orthogonal to column widths; layout will recompute
+        // geometry with the same scroll offset.
 
         // active_resize already cleared by .take() above.
         true
@@ -2424,5 +2492,245 @@ mod tests {
         assert!(lv.commit_resize());
         // Second commit fails (no active resize).
         assert!(!lv.commit_resize());
+    }
+
+    // ========================================================================
+    // Resize → Layout → Geometry Reconciliation Tests (Stage 4)
+    // ========================================================================
+    //
+    // These tests verify the closed, deterministic pipeline:
+    // resize → commit → layout → paint
+    //
+    // INV-LV-RESIZE-LAYOUT-1: Layout recomputes geometry exactly once.
+    // INV-LV-RESIZE-LAYOUT-2: No stale or partially-updated geometry observed.
+    // INV-LV-RESIZE-SCROLL-1: Scroll state is untouched by resize.
+
+    /// Test: resize → commit → layout updates geometry everywhere.
+    ///
+    /// INV-LV-RESIZE-LAYOUT-1: After commit, the simulated layout (prepare_test_geometry)
+    /// recomputes geometry and stores it in frame_column_geometry.
+    #[test]
+    fn test_stage4_resize_commit_layout_updates_geometry() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![
+            ColumnDef::new(1, 100.0),
+            ColumnDef::new(2, 150.0),
+            ColumnDef::new(3, 200.0),
+        ]);
+        lv.prepare_test_geometry(40.0);
+
+        // Initial geometry: col widths = 100, 150, 200.
+        let geom = lv.column_geometry();
+        assert_eq!(geom.visible_columns.len(), 3);
+        assert!((geom.visible_columns[0].w - 100.0).abs() < 0.01);
+        assert!((geom.visible_columns[1].w - 150.0).abs() < 0.01);
+        assert!((geom.visible_columns[2].w - 200.0).abs() < 0.01);
+
+        // Resize column 0 from 100 to 130.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        lv.update_resize_position(125.0); // +30px delta
+        lv.commit_resize();
+
+        // Layout invalidated by commit.
+        assert!(!lv.is_layout_performed());
+
+        // Simulate layout (recomputes geometry).
+        lv.prepare_test_geometry(40.0);
+
+        // Geometry should now reflect new width.
+        let geom = lv.column_geometry();
+        assert!((geom.visible_columns[0].w - 130.0).abs() < 0.01);
+        assert!((geom.visible_columns[1].w - 150.0).abs() < 0.01);
+        assert!((geom.visible_columns[2].w - 200.0).abs() < 0.01);
+    }
+
+    /// Test: geometry matches column model widths exactly after layout.
+    ///
+    /// INV-LV-RESIZE-LAYOUT-1: Geometry is computed from column model.
+    /// FORBID-LV-RESIZE-LAYOUT-1: No other source of geometry.
+    #[test]
+    fn test_stage4_geometry_matches_column_model() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![
+            ColumnDef::new(1, 80.0),
+            ColumnDef::new(2, 120.0),
+            ColumnDef::new(3, 175.0),
+        ]);
+        lv.prepare_test_geometry(40.0);
+
+        // Resize column 1 from 120 to 90.
+        lv.begin_resize(ColumnIndex(1), ResizeEdge::Right, 195.0);
+        lv.update_resize_position(165.0); // -30px delta
+        lv.commit_resize();
+
+        // Model should be updated.
+        assert!((lv.columns[1].width - 90.0).abs() < 0.01);
+
+        // Simulate layout.
+        lv.prepare_test_geometry(40.0);
+
+        // Geometry should exactly match model.
+        let geom = lv.column_geometry();
+        for (i, col_geom) in geom.visible_columns.iter().enumerate() {
+            let model_width = lv.columns[i].width;
+            assert!(
+                (col_geom.w - model_width).abs() < 0.01,
+                "Geometry column {} width {} should match model width {}",
+                i,
+                col_geom.w,
+                model_width
+            );
+        }
+    }
+
+    /// Test: scroll offsets before and after resize are identical.
+    ///
+    /// INV-LV-RESIZE-SCROLL-1: Resize does NOT mutate h_scroll_offset.
+    #[test]
+    fn test_stage4_scroll_offset_unchanged_after_resize() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.set_h_scroll_offset(50.0);
+        lv.prepare_test_geometry(40.0);
+
+        let scroll_before = lv.h_scroll_offset();
+        assert!((scroll_before - 50.0).abs() < 0.01);
+
+        // Perform resize.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        lv.update_resize_position(115.0);
+        lv.commit_resize();
+
+        // Scroll offset must be unchanged.
+        let scroll_after_commit = lv.h_scroll_offset();
+        assert!(
+            (scroll_after_commit - scroll_before).abs() < 0.01,
+            "Scroll offset should not change after commit"
+        );
+
+        // Simulate layout.
+        lv.prepare_test_geometry(40.0);
+
+        // Scroll offset still unchanged after layout.
+        let scroll_after_layout = lv.h_scroll_offset();
+        assert!(
+            (scroll_after_layout - scroll_before).abs() < 0.01,
+            "Scroll offset should not change after layout"
+        );
+    }
+
+    /// Test: header/body/footer see identical column widths.
+    ///
+    /// This test verifies that prepare_test_geometry (simulating layout) produces
+    /// geometry that would be propagated identically to all zones.
+    /// Since we don't have the full widget tree in tests, we verify that:
+    /// 1. frame_column_geometry is the single source of truth
+    /// 2. Geometry total_width matches sum of column widths
+    ///
+    /// INV-LV-RESIZE-LAYOUT-2: All consumers see same geometry.
+    #[test]
+    fn test_stage4_all_zones_see_identical_geometry() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![
+            ColumnDef::new(1, 100.0),
+            ColumnDef::new(2, 150.0),
+            ColumnDef::new(3, 200.0),
+        ]);
+        lv.prepare_test_geometry(40.0);
+
+        // Resize column 0.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        lv.update_resize_position(145.0); // +50px
+        lv.commit_resize();
+        lv.prepare_test_geometry(40.0);
+
+        // Get the single geometry that would be propagated to all zones.
+        let geom = lv.column_geometry();
+
+        // Verify total_width equals sum of individual widths.
+        let sum: f32 = geom.visible_columns.iter().map(|c| c.w).sum();
+        assert!(
+            (geom.total_width - sum).abs() < 0.01,
+            "total_width {} should equal sum of widths {}",
+            geom.total_width,
+            sum
+        );
+
+        // Verify column X positions are monotonically increasing and contiguous.
+        for i in 1..geom.visible_columns.len() {
+            let prev = &geom.visible_columns[i - 1];
+            let curr = &geom.visible_columns[i];
+            let expected_x = prev.x + prev.w;
+            assert!(
+                (curr.x - expected_x).abs() < 0.01,
+                "Column {} x ({}) should equal prev column trailing edge ({})",
+                i,
+                curr.x,
+                expected_x
+            );
+        }
+    }
+
+    /// Test: column_geometry() panics in debug if layout not performed.
+    ///
+    /// INV-LV-RESIZE-LAYOUT-2: Guard against stale geometry access.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "column_geometry() called before layout()")]
+    fn test_stage4_geometry_access_before_layout_panics() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0)]);
+        // Do NOT call prepare_test_geometry.
+        let _ = lv.column_geometry();
+    }
+
+    /// Test: is_layout_performed() reflects state correctly.
+    #[test]
+    fn test_stage4_is_layout_performed_flag() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0)]);
+
+        // Initially false.
+        assert!(!lv.is_layout_performed());
+
+        // After prepare_test_geometry (simulating layout), true.
+        lv.prepare_test_geometry(40.0);
+        assert!(lv.is_layout_performed());
+
+        // After commit_resize, false again.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        lv.update_resize_position(115.0);
+        lv.commit_resize();
+        assert!(!lv.is_layout_performed());
+
+        // After layout again, true.
+        lv.prepare_test_geometry(40.0);
+        assert!(lv.is_layout_performed());
+    }
+
+    /// Test: separators are correctly positioned after resize.
+    ///
+    /// Separators are derived from column geometry; they must update after resize.
+    /// INV-LV-COLS-2: Separators derived only from column geometry.
+    #[test]
+    fn test_stage4_separators_updated_after_resize() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Initial separator at x = 100 (trailing edge of col 0).
+        let geom = lv.column_geometry();
+        assert_eq!(geom.separators.len(), 1);
+        assert!((geom.separators[0].x - 100.0).abs() < 0.01);
+
+        // Resize column 0 to 120.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        lv.update_resize_position(115.0); // +20px
+        lv.commit_resize();
+        lv.prepare_test_geometry(40.0);
+
+        // Separator should now be at x = 120.
+        let geom = lv.column_geometry();
+        assert!((geom.separators[0].x - 120.0).abs() < 0.01);
     }
 }
