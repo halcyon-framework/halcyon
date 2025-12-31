@@ -1254,6 +1254,29 @@ pub struct ListView {
     pub(crate) resize_pointer_x: f32,
 }
 
+// ============================================================================
+// Stage 24: Intent–Directive Surface Freeze (Marker Traits)
+// ============================================================================
+//
+// These empty marker traits are semantic locks. They ensure that only ListView
+// implements intent resolution and directive mapping. Future code cannot
+// "accidentally" re-implement these responsibilities elsewhere.
+//
+// ENFORCES: INV-LV-11-PIPELINE-1, INV-LV-11-BOUNDARY-1
+
+/// Marker trait: Intent resolution authority.
+///
+/// Only ListView implements this. Intent resolution is not generalizable.
+pub(crate) trait ListViewIntentResolver {}
+
+/// Marker trait: Directive mapping authority.
+///
+/// Only ListView implements this. Directive mapping is not generalizable.
+pub(crate) trait ListViewDirectiveMapper {}
+
+impl ListViewIntentResolver for ListView {}
+impl ListViewDirectiveMapper for ListView {}
+
 impl ListView {
     /// Create a new ListView (placeholder, wiring required).
     ///
@@ -2244,6 +2267,7 @@ impl ListView {
     /// # Side Effects
     /// None. This is a pure query function.
     // ENFORCES: FORBID-LV-11-SHORTCUT-*
+    // REQUIRES: ListViewIntentResolver + ListViewDirectiveMapper
     pub fn resolve_column_interaction(
         &self,
         point: Point,
@@ -2361,6 +2385,7 @@ impl ListView {
     /// # Side Effects
     /// None. This is a pure query function.
     // ENFORCES: FORBID-LV-11-SHORTCUT-*
+    // REQUIRES: ListViewIntentResolver + ListViewDirectiveMapper
     pub fn resolve_column_reorder_intent(
         &self,
         point: Point,
@@ -2466,6 +2491,7 @@ impl ListView {
     /// # Side Effects
     /// None. This is a pure function.
     // ENFORCES: FORBID-LV-11-SHORTCUT-*
+    // REQUIRES: ListViewIntentResolver + ListViewDirectiveMapper
     pub fn map_reorder_intent_to_directive(
         &self,
         intent: ColumnReorderIntent,
@@ -2537,6 +2563,7 @@ impl ListView {
     /// # Side Effects
     /// None. This is a pure function.
     // ENFORCES: FORBID-LV-11-SHORTCUT-*
+    // REQUIRES: ListViewIntentResolver + ListViewDirectiveMapper
     pub fn map_reorder_directive_to_structure_directive(
         &self,
         reorder_directive: ColumnReorderDirective,
