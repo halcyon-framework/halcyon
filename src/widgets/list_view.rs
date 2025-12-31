@@ -202,6 +202,56 @@ pub enum ListViewHit {
 }
 
 // ============================================================================
+// Interaction Intent Model (Stage 5)
+// ============================================================================
+//
+// INV-LV-INTERACT-1: Hit-testing is descriptive only.
+// Interaction intent is decided centrally by resolve_interaction().
+//
+// FORBID-LV-INTERACT-1: External code must not infer interaction behavior
+// directly from hit zones.
+
+/// Resolved interaction intent for ListView.
+///
+/// This is the **only** interaction output from ListView's interaction resolver.
+/// External code MUST use resolve_interaction() to get this, and MUST NOT
+/// infer behavior directly from ListViewHit zones.
+///
+/// INV-LV-INTERACT-1: Intent is decided centrally, not by callers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListViewInteraction {
+    /// No interaction at this point.
+    None,
+    /// Hovering over a column header cell (not resize zone).
+    HoverColumnHeader {
+        /// Stable column identity.
+        column_id: ColumnId,
+        /// Visual position (transient).
+        column_index: ColumnIndex,
+    },
+    /// Resize interaction (either hovering resize zone or active resize).
+    Resize {
+        /// Column being resized.
+        column_id: ColumnId,
+        /// Which edge is being resized.
+        edge: ResizeEdge,
+    },
+}
+
+/// Cursor icons for ListView interactions.
+///
+/// INV-LV-INTERACT-3: Cursor semantics are derived ONLY from interaction intent.
+/// This enum is returned by cursor_for_interaction() and represents the cursor
+/// that should be displayed for a given interaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListViewCursor {
+    /// Default cursor (arrow).
+    Default,
+    /// Column resize cursor (horizontal resize indicator).
+    ColResize,
+}
+
+// ============================================================================
 // Column Resize Interaction State Machine (Stage 2)
 // ============================================================================
 //
@@ -1501,6 +1551,145 @@ impl ListView {
             .nth(visual_idx)
             .map(|(model_idx, _)| model_idx)
     }
+
+    // ========================================================================
+    // Interaction Routing & Cursor Semantics (Stage 5)
+    // ========================================================================
+    //
+    // INVARIANTS:
+    //
+    // INV-LV-INTERACT-1: Hit-testing is descriptive only.
+    //   Interaction intent is decided centrally by resolve_interaction().
+    //   Callers do not infer behavior from hit zones.
+    //
+    // INV-LV-INTERACT-2: While resize is active:
+    //   - Only resize interactions are allowed
+    //   - All other header/column interactions are suppressed
+    //   - resolve_interaction() returns Resize or None, never HoverColumnHeader
+    //
+    // INV-LV-INTERACT-3: Cursor semantics are derived ONLY from interaction intent.
+    //   cursor_for_interaction() is the single source of cursor decisions.
+    //   No ad-hoc cursor logic outside this method.
+    //
+    // FORBIDDEN:
+    //
+    // FORBID-LV-INTERACT-1: External code must not infer interaction behavior
+    //   directly from hit zones. All behavior inference goes through
+    //   resolve_interaction().
+
+    /// Resolve the interaction intent for a given point.
+    ///
+    /// This is the **single authoritative entry point** for interaction decisions.
+    /// It interprets hit-test results, applies visibility rules, enforces resize
+    /// exclusivity, and returns exactly one interaction intent.
+    ///
+    /// # Arguments
+    /// * `point` - Point in ListView-local coordinates
+    ///
+    /// # Returns
+    /// The resolved interaction intent, or `ListViewInteraction::None` if no
+    /// interaction applies at this point.
+    ///
+    /// # Invariants Enforced
+    /// * INV-LV-INTERACT-1: Hit-testing is descriptive; intent is decided here
+    /// * INV-LV-INTERACT-2: Resize exclusivity - no hover during active resize
+    /// * INV-LV-HIT-GEOM-1: Debug assertion if called before layout
+    ///
+    /// # Side Effects
+    /// None. This is a pure query function.
+    pub fn resolve_interaction(&self, point: Point) -> ListViewInteraction {
+        // INV-LV-INTERACT-2: Resize exclusivity enforcement.
+        // While resize is active, ONLY resize interactions are allowed.
+        if self.is_resizing() {
+            // During active resize, return the current resize interaction.
+            // The point is irrelevant - resize owns all interaction.
+            if let Some(resize_state) = &self.active_resize {
+                debug_assert!(
+                    self.is_resizing(),
+                    "INV-LV-INTERACT-2: resolve_interaction during resize must return Resize only"
+                );
+                return ListViewInteraction::Resize {
+                    column_id: self.get_resizing_column_id(resize_state),
+                    edge: resize_state.edge,
+                };
+            }
+        }
+
+        // Not resizing: use hit-testing to determine interaction.
+        // INV-LV-INTERACT-1: Hit-testing is descriptive; we interpret results here.
+        let hit = match self.hit_test_column(point) {
+            Some(h) => h,
+            None => return ListViewInteraction::None,
+        };
+
+        // Interpret hit result into interaction intent.
+        match hit {
+            ListViewHit::ColumnHeader {
+                column_id,
+                column_index,
+                zone,
+            } => {
+                match zone {
+                    ColumnHeaderZone::ResizeLeft | ColumnHeaderZone::ResizeRight => {
+                        // Resize zone: return Resize interaction.
+                        let edge = match zone {
+                            ColumnHeaderZone::ResizeLeft => ResizeEdge::Left,
+                            ColumnHeaderZone::ResizeRight => ResizeEdge::Right,
+                            _ => unreachable!(),
+                        };
+                        ListViewInteraction::Resize { column_id, edge }
+                    }
+                    ColumnHeaderZone::Cell => {
+                        // Cell zone: return Hover interaction.
+                        ListViewInteraction::HoverColumnHeader {
+                            column_id,
+                            column_index,
+                        }
+                    }
+                }
+            } // Future: Body, Footer variants would be handled here
+        }
+    }
+
+    /// Get the ColumnId for the column being resized.
+    ///
+    /// Helper for resolve_interaction() during active resize.
+    fn get_resizing_column_id(&self, state: &ResizeInteractionState) -> ColumnId {
+        // Get the visual index of the column being resized.
+        let visual_idx = match state.resized_column_index() {
+            Some(idx) => idx.0,
+            None => return ColumnId(0), // Fallback for invalid state
+        };
+
+        // Find the ColumnId at this visual index.
+        self.columns
+            .iter()
+            .filter(|c| c.visible)
+            .nth(visual_idx)
+            .map(|c| c.id)
+            .unwrap_or(ColumnId(0))
+    }
+
+    /// Derive cursor icon from interaction intent.
+    ///
+    /// INV-LV-INTERACT-3: This is the **single source of truth** for cursor decisions.
+    /// No cursor logic exists outside this method.
+    ///
+    /// # Arguments
+    /// * `interaction` - The resolved interaction intent
+    ///
+    /// # Returns
+    /// The cursor icon appropriate for this interaction.
+    ///
+    /// # Side Effects
+    /// None. This is a pure function.
+    pub fn cursor_for_interaction(&self, interaction: &ListViewInteraction) -> ListViewCursor {
+        match interaction {
+            ListViewInteraction::Resize { .. } => ListViewCursor::ColResize,
+            ListViewInteraction::HoverColumnHeader { .. } => ListViewCursor::Default,
+            ListViewInteraction::None => ListViewCursor::Default,
+        }
+    }
 }
 
 impl DeferredWiring for ListView {
@@ -2732,5 +2921,249 @@ mod tests {
         // Separator should now be at x = 120.
         let geom = lv.column_geometry();
         assert!((geom.separators[0].x - 120.0).abs() < 0.01);
+    }
+
+    // ========================================================================
+    // Stage 5 Tests: Interaction Routing & Cursor Semantics
+    // ========================================================================
+
+    /// Test: Hover intent is resolved correctly from cell zone.
+    ///
+    /// INV-LV-INTERACT-1: Hit-testing is descriptive; intent is decided centrally.
+    #[test]
+    fn test_stage5_hover_intent_from_cell_zone() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Point in center of first column cell (away from resize margins).
+        let point = Point::new(50.0, 20.0);
+        let interaction = lv.resolve_interaction(point);
+
+        match interaction {
+            ListViewInteraction::HoverColumnHeader {
+                column_id,
+                column_index,
+            } => {
+                assert_eq!(column_id, ColumnId(1));
+                assert_eq!(column_index, ColumnIndex(0));
+            }
+            _ => panic!("Expected HoverColumnHeader, got {:?}", interaction),
+        }
+    }
+
+    /// Test: Resize intent is resolved correctly from resize zones.
+    ///
+    /// INV-LV-INTERACT-1: Hit-testing is descriptive; intent is decided centrally.
+    #[test]
+    fn test_stage5_resize_intent_from_resize_zone() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Point near right edge of first column (within resize margin).
+        // First column right edge is at x=100, so x=98 is in ResizeRight zone.
+        let point = Point::new(98.0, 20.0);
+        let interaction = lv.resolve_interaction(point);
+
+        match interaction {
+            ListViewInteraction::Resize { column_id, edge } => {
+                assert_eq!(column_id, ColumnId(1)); // Column 1 being resized
+                assert_eq!(edge, ResizeEdge::Right);
+            }
+            _ => panic!("Expected Resize, got {:?}", interaction),
+        }
+    }
+
+    /// Test: Resize intent for left edge zone.
+    ///
+    /// Left edge of column N resizes column N-1.
+    #[test]
+    fn test_stage5_resize_intent_left_edge() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Point near left edge of second column.
+        // Second column starts at x=100, so x=101 is in ResizeLeft zone.
+        let point = Point::new(101.0, 20.0);
+        let interaction = lv.resolve_interaction(point);
+
+        match interaction {
+            ListViewInteraction::Resize { column_id, edge } => {
+                assert_eq!(column_id, ColumnId(2)); // Hit column 2
+                assert_eq!(edge, ResizeEdge::Left);
+            }
+            _ => panic!("Expected Resize with Left edge, got {:?}", interaction),
+        }
+    }
+
+    /// Test: During active resize, hover intents are suppressed.
+    ///
+    /// INV-LV-INTERACT-2: While resize is active, only resize interactions allowed.
+    #[test]
+    fn test_stage5_resize_suppresses_hover() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Start resize on column 0.
+        assert!(lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0));
+        assert!(lv.is_resizing());
+
+        // Point that would normally be HoverColumnHeader (center of column 1).
+        let hover_point = Point::new(175.0, 20.0);
+
+        // During resize, this should return Resize, not Hover.
+        let interaction = lv.resolve_interaction(hover_point);
+
+        match interaction {
+            ListViewInteraction::Resize { column_id, edge } => {
+                // The resize is on column 0 (ColumnId 1).
+                assert_eq!(column_id, ColumnId(1));
+                assert_eq!(edge, ResizeEdge::Right);
+            }
+            _ => panic!(
+                "INV-LV-INTERACT-2 violation: expected Resize during active resize, got {:?}",
+                interaction
+            ),
+        }
+    }
+
+    /// Test: During active resize, only resize intent is returned regardless of point.
+    ///
+    /// INV-LV-INTERACT-2: Point is irrelevant during active resize.
+    #[test]
+    fn test_stage5_resize_exclusivity_any_point() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Start resize.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+
+        // Test various points - all should return Resize.
+        let points = vec![
+            Point::new(50.0, 20.0),  // Cell center
+            Point::new(175.0, 20.0), // Another cell
+            Point::new(98.0, 20.0),  // Resize zone
+            Point::new(-10.0, 20.0), // Outside columns
+        ];
+
+        for point in points {
+            let interaction = lv.resolve_interaction(point);
+            assert!(
+                matches!(interaction, ListViewInteraction::Resize { .. }),
+                "INV-LV-INTERACT-2: all points should return Resize during active resize, got {:?} for {:?}",
+                interaction,
+                point
+            );
+        }
+    }
+
+    /// Test: Cursor mapping - resize gets resize cursor.
+    ///
+    /// INV-LV-INTERACT-3: Cursor from interaction intent, not ad-hoc.
+    #[test]
+    fn test_stage5_cursor_for_resize() {
+        let lv = ListView::new(40.0, 30.0);
+
+        let interaction = ListViewInteraction::Resize {
+            column_id: ColumnId(1),
+            edge: ResizeEdge::Right,
+        };
+
+        let cursor = lv.cursor_for_interaction(&interaction);
+        assert_eq!(cursor, ListViewCursor::ColResize);
+    }
+
+    /// Test: Cursor mapping - hover gets default cursor.
+    ///
+    /// INV-LV-INTERACT-3: Cursor from interaction intent, not ad-hoc.
+    #[test]
+    fn test_stage5_cursor_for_hover() {
+        let lv = ListView::new(40.0, 30.0);
+
+        let interaction = ListViewInteraction::HoverColumnHeader {
+            column_id: ColumnId(1),
+            column_index: ColumnIndex(0),
+        };
+
+        let cursor = lv.cursor_for_interaction(&interaction);
+        assert_eq!(cursor, ListViewCursor::Default);
+    }
+
+    /// Test: Cursor mapping - none gets default cursor.
+    ///
+    /// INV-LV-INTERACT-3: Cursor from interaction intent, not ad-hoc.
+    #[test]
+    fn test_stage5_cursor_for_none() {
+        let lv = ListView::new(40.0, 30.0);
+
+        let interaction = ListViewInteraction::None;
+
+        let cursor = lv.cursor_for_interaction(&interaction);
+        assert_eq!(cursor, ListViewCursor::Default);
+    }
+
+    /// Test: No interaction is returned outside header region.
+    ///
+    /// Points below header should return None.
+    #[test]
+    fn test_stage5_no_interaction_outside_header() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Point below header (y >= header_height).
+        let point = Point::new(50.0, 50.0);
+        let interaction = lv.resolve_interaction(point);
+
+        assert_eq!(interaction, ListViewInteraction::None);
+    }
+
+    /// Test: No interaction is returned outside column bounds.
+    ///
+    /// Points past trailing edge of columns should return None.
+    #[test]
+    fn test_stage5_no_interaction_outside_columns() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Point past all columns (total width = 250, so x=300 is outside).
+        let point = Point::new(300.0, 20.0);
+        let interaction = lv.resolve_interaction(point);
+
+        assert_eq!(interaction, ListViewInteraction::None);
+    }
+
+    /// Test: Interaction resolution uses layout geometry.
+    ///
+    /// INV-LV-HIT-LAYOUT-1: resolve_interaction() relies on hit_test_column()
+    /// which consumes layout-produced geometry.
+    #[test]
+    fn test_stage5_uses_layout_geometry() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0)]);
+
+        // Apply h_scroll offset.
+        lv.set_h_scroll_offset(30.0);
+        lv.prepare_test_geometry(40.0);
+
+        // Column 0 starts at x=-30 after scroll, ends at x=70.
+        // Point at x=50 should hit column cell.
+        let point = Point::new(50.0, 20.0);
+        let interaction = lv.resolve_interaction(point);
+
+        match interaction {
+            ListViewInteraction::HoverColumnHeader { column_id, .. } => {
+                assert_eq!(column_id, ColumnId(1));
+            }
+            _ => panic!(
+                "Expected HoverColumnHeader with scroll offset, got {:?}",
+                interaction
+            ),
+        }
     }
 }
