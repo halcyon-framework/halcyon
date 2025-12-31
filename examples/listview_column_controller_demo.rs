@@ -1,3 +1,22 @@
+/*
+STAGE 20 — DEMO CONTRACT (BINDING)
+
+This file is the canonical demonstration of the ListView column
+structure pipeline.
+
+The following are FORBIDDEN in this file:
+
+- Mutating column structure inside ListView
+- Storing ColumnStructureController inside ListView
+- Introducing callbacks, closures, or observers
+- Adding interactivity or event handling
+- Reordering operations or skipping reinjection
+- Demonstrating "shortcuts" or alternative flows
+
+Any change that violates these rules invalidates this demo
+and must be rejected.
+*/
+
 //! Canonical ListView Column Controller Demo
 //!
 //! Authoritative, linear demonstration of RFC-HAL-118Q semantics:
