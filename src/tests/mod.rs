@@ -34,3 +34,4 @@
 mod focus_scroll_neutrality;
 mod linked_scroll_engine;
 mod list_item_rebind;
+mod list_view_tests;
