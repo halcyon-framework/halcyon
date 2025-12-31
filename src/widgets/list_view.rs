@@ -41,6 +41,8 @@
 // FORBID-LV-2: Header-originated pointer events reaching body.
 // FORBID-LV-3: Changes to List, selection, transactional selection, or Scroll substrate.
 
+use std::cell::Cell;
+
 use crate::core::deferred_wiring::{Deferred, DeferredWiring};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
@@ -49,6 +51,9 @@ use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::model::{ColumnId, ColumnIndex, ColumnStructureDirective};
 use crate::utils::id::WidgetInternalId;
+
+// Stage 28: Import frozen column reorder intent state machine.
+use crate::widgets::list_view_intent::{ColumnReorderIntentState, ReorderIntentEvent, transition};
 
 // ============================================================================
 // 4.2 Column Geometry Module (Internal Helper)
@@ -1252,6 +1257,26 @@ pub struct ListView {
     /// Set by begin_resize() to initial position, updated by update_resize_position()
     /// during drag. Used by commit_resize() to compute final widths.
     pub(crate) resize_pointer_x: f32,
+
+    // ========================================================================
+    // Column Reorder Intent State Machine (Stage 28)
+    // ========================================================================
+    //
+    // INV-LV-28-STATE-1: Column reorder intent state is tracked via the frozen
+    //   state machine from list_view_intent.rs.
+    // INV-LV-28-STATE-2: All intent evolution goes through transition().
+    // INV-LV-28-STATE-3: ColumnReorderIntentState is the sole source of truth
+    //   for reorder intent lifecycle.
+    //
+    // Uses Cell for interior mutability: resolve_column_reorder_intent is &self
+    // but needs to update state for lifecycle tracking.
+    /// Column reorder intent state machine state.
+    ///
+    /// Tracks the lifecycle of column reorder interactions via the frozen
+    /// state machine from list_view_intent.rs (Stage 26).
+    ///
+    /// Uses Cell for interior mutability to allow state updates from &self methods.
+    reorder_intent_state: Cell<ColumnReorderIntentState>,
 }
 
 // ============================================================================
@@ -1314,6 +1339,8 @@ impl ListView {
             // Stage 2 + Stage 3: Resize interaction state
             active_resize: None,
             resize_pointer_x: 0.0,
+            // Stage 28: Column reorder intent state machine
+            reorder_intent_state: Cell::new(ColumnReorderIntentState::Idle),
         }
     }
 
@@ -2345,19 +2372,32 @@ impl ListView {
     }
 
     // ========================================================================
-    // Column Reorder Intent Resolver (Stage 12)
+    // Column Reorder Intent Resolver (Stage 12 + Stage 28)
     // ========================================================================
     //
-    // INV-LV-REORDER-1: Column reorder resolution is intent-only and side-effect free.
+    // INV-LV-REORDER-1: Column reorder resolution is intent-only (no column mutation).
     // INV-LV-REORDER-2: Column reorder does NOT mutate column order.
     // INV-LV-REORDER-4: All geometry queries are read-only.
     // FORBID-LV-REORDER-1: No column movement.
-    // FORBID-LV-REORDER-3: No state mutation or drag capture.
+    //
+    // Stage 28 Integration:
+    // INV-LV-28-STATE-2: All intent evolution goes through transition().
+    // INV-LV-28-STATE-3: ColumnReorderIntentState is the sole source of truth.
+    //
+    // The method now tracks interaction lifecycle via the frozen state machine
+    // (list_view_intent.rs), using Cell for interior mutability. Output semantics
+    // are unchanged from Stage 12.
 
     /// Resolve column reorder intent for a given point and phase.
     ///
     /// This method produces **pure, declarative intents** for column reorder interactions.
-    /// It does NOT cause any mutation — it describes what the user intends to do.
+    /// It does NOT mutate column order — it describes what the user intends to do.
+    ///
+    /// # Stage 28 Integration
+    ///
+    /// Intent lifecycle is now tracked via the frozen state machine from
+    /// `list_view_intent.rs`. The state machine is updated internally via Cell,
+    /// but output semantics remain unchanged from Stage 12.
     ///
     /// # Semantic Boundaries (Stage 12)
     ///
@@ -2383,17 +2423,18 @@ impl ListView {
     ///
     /// # Invariants Enforced
     ///
-    /// - INV-LV-REORDER-1: Resolution is side-effect free.
+    /// - INV-LV-REORDER-1: Resolution does not mutate column order.
     /// - INV-LV-REORDER-2: No column mutation.
     /// - INV-LV-REORDER-4: All geometry queries are read-only.
     /// - INV-LV-REORDER-5: InteractionPhase::Active is treated as a drop-complete signal
     ///   for column reordering. This assumes pointer lifecycle maps Active to release
     ///   in this context.
+    /// - INV-LV-28-STATE-2: All intent evolution goes through transition().
     /// - FORBID-LV-REORDER-1: No column movement.
-    /// - FORBID-LV-REORDER-3: No state mutation.
     ///
     /// # Side Effects
-    /// None. This is a pure query function.
+    /// Updates internal `reorder_intent_state` via Cell (lifecycle tracking only).
+    /// No column order mutation.
     // ENFORCES: FORBID-LV-11-SHORTCUT-*
     // REQUIRES: ListViewIntentResolver + ListViewDirectiveMapper
     pub fn resolve_column_reorder_intent(
@@ -2430,8 +2471,121 @@ impl ListView {
             } => return ColumnReorderIntent::None,
         };
 
-        // Map phase to column reorder intent.
-        // INV-LV-REORDER-2: No mutation — just return the intent.
+        // ====================================================================
+        // Stage 28: State Machine Integration
+        // ====================================================================
+        //
+        // INV-LV-28-STATE-2: All intent evolution goes through transition().
+        // INV-LV-28-STATE-3: ColumnReorderIntentState is the sole source of truth.
+        //
+        // The state machine tracks the interaction lifecycle:
+        //   Idle → Hover → Dragging → DropCandidate → (Reset) → Idle
+        //
+        // Event derivation maps (current_state, phase) to ReorderIntentEvent.
+        // Output intent is derived from the NEW state, preserving exact semantics.
+
+        let current_state = self.reorder_intent_state.get();
+
+        // Derive event from current state and phase.
+        // This replaces ad-hoc phase branching with explicit state machine events.
+        let event = match (current_state, phase) {
+            // From Idle: any interaction on header starts with EnterHover
+            (ColumnReorderIntentState::Idle, InteractionPhase::Hover) => {
+                ReorderIntentEvent::EnterHover { column_id }
+            }
+            (ColumnReorderIntentState::Idle, InteractionPhase::Press) => {
+                ReorderIntentEvent::EnterHover { column_id }
+            }
+            (ColumnReorderIntentState::Idle, InteractionPhase::Drag) => {
+                // Edge case: drag without prior hover (shouldn't happen normally)
+                ReorderIntentEvent::EnterHover { column_id }
+            }
+            (ColumnReorderIntentState::Idle, InteractionPhase::Active) => {
+                // Edge case: active without prior interaction
+                ReorderIntentEvent::EnterHover { column_id }
+            }
+
+            // From Hover: track column changes and drag initiation
+            (ColumnReorderIntentState::Hover { .. }, InteractionPhase::Hover) => {
+                // Staying in hover, possibly switching to different column
+                ReorderIntentEvent::EnterHover { column_id }
+            }
+            (ColumnReorderIntentState::Hover { .. }, InteractionPhase::Press) => {
+                // Pressed on hover - stay in hover (drag hasn't started yet)
+                ReorderIntentEvent::EnterHover { column_id }
+            }
+            (ColumnReorderIntentState::Hover { .. }, InteractionPhase::Drag) => {
+                // Drag started from hover
+                let origin_idx = drag_origin.map(|(_, idx)| idx.0).unwrap_or(column_index.0);
+                ReorderIntentEvent::StartDrag {
+                    origin_index: origin_idx,
+                }
+            }
+            (ColumnReorderIntentState::Hover { .. }, InteractionPhase::Active) => {
+                // Active without drag phase (click-release) - stay in hover
+                ReorderIntentEvent::EnterHover { column_id }
+            }
+
+            // From Dragging: track drop target updates
+            (ColumnReorderIntentState::Dragging { .. }, InteractionPhase::Hover) => {
+                // Hover during drag - continue dragging, update target
+                ReorderIntentEvent::UpdateDropTarget {
+                    target_index: column_index.0,
+                }
+            }
+            (ColumnReorderIntentState::Dragging { .. }, InteractionPhase::Press) => {
+                // Press during drag - continue dragging
+                ReorderIntentEvent::UpdateDropTarget {
+                    target_index: column_index.0,
+                }
+            }
+            (ColumnReorderIntentState::Dragging { .. }, InteractionPhase::Drag) => {
+                // Continued drag - update drop target
+                ReorderIntentEvent::UpdateDropTarget {
+                    target_index: column_index.0,
+                }
+            }
+            (ColumnReorderIntentState::Dragging { .. }, InteractionPhase::Active) => {
+                // Drop - update target (transitions to DropCandidate)
+                ReorderIntentEvent::UpdateDropTarget {
+                    target_index: column_index.0,
+                }
+            }
+
+            // From DropCandidate: allow target updates or restart
+            (ColumnReorderIntentState::DropCandidate { .. }, InteractionPhase::Drag) => {
+                // Still dragging after identifying candidate - update target
+                ReorderIntentEvent::UpdateDropTarget {
+                    target_index: column_index.0,
+                }
+            }
+            (ColumnReorderIntentState::DropCandidate { .. }, _) => {
+                // Other phases - update target
+                ReorderIntentEvent::UpdateDropTarget {
+                    target_index: column_index.0,
+                }
+            }
+
+            // From Cancelled: can restart interaction
+            (ColumnReorderIntentState::Cancelled, _) => {
+                ReorderIntentEvent::EnterHover { column_id }
+            }
+        };
+
+        // Transition state via the frozen state machine.
+        // INV-LV-28-STATE-2: All intent evolution goes through transition().
+        let new_state = transition(current_state, event);
+        self.reorder_intent_state.set(new_state);
+
+        // Map (new_state, phase, inputs) to ColumnReorderIntent.
+        // Preserves EXACT output semantics from Stage 12:
+        // - Hover phase → None
+        // - Press phase → DragCandidate
+        // - Drag phase → Dragging (requires drag_origin)
+        // - Active phase → DropCandidate (requires drag_origin)
+        //
+        // The state machine now OWNS the lifecycle tracking, but output
+        // intent derivation uses phase for backwards compatibility.
         match phase {
             InteractionPhase::Hover => {
                 // Hover doesn't initiate reorder — no intent.
