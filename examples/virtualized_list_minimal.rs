@@ -98,7 +98,8 @@ impl Screen for VirtualizedListDemo {
 
         // Create ScrollArea - content_size is the full logical size
         // Viewport size determined by layout constraints, NOT fixed here
-        let scroll_area_placeholder = ScrollArea::new(halcyon::core::widget_tree::NodeId(0))
+        // RFC-HAL-154: Use new_unwired() for deferred wiring pattern
+        let scroll_area_placeholder = ScrollArea::new_unwired()
             .with_content_size(INITIAL_WIDTH, ITEM_COUNT as f32 * ITEM_HEIGHT);
         let scroll_area_id = cx
             .tree
@@ -107,7 +108,7 @@ impl Screen for VirtualizedListDemo {
         // Add List as child of ScrollArea
         let list_id = cx.tree.add_child(scroll_area_id, Box::new(list), None, 0);
 
-        // RFC-HAL-154: Wire ScrollArea content to the actual list_id
+        // RFC-HAL-154: Deferred wiring phase — NodeIds exist, layout not started
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
             if let Some(scroll_area) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
                 scroll_area.wire_content(list_id);

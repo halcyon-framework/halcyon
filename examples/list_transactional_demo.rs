@@ -160,14 +160,15 @@ impl Screen for TransactionalDemo {
         // INV-SCROLL-VIEWPORT-1: ScrollArea must expand to fill remaining space after header/footer.
         // Without FlexParams::flexible(1.0), ScrollArea won't properly fill the available height,
         // causing viewport/content mismatch and all downstream scroll bugs.
-        let scroll_area = ScrollArea::new(halcyon::core::widget_tree::NodeId(0))
+        // RFC-HAL-154: Use new_unwired() for deferred wiring pattern
+        let scroll_area = ScrollArea::new_unwired()
             .with_content_size(INITIAL_WIDTH - 40.0, ITEM_COUNT as f32 * ITEM_HEIGHT);
         let scroll_area_id = cx.tree.add_child(root, Box::new(scroll_area), None, 4);
         cx.tree.set_flex(scroll_area_id, FlexParams::flexible(1.0));
 
         let list_id = cx.tree.add_child(scroll_area_id, Box::new(list), None, 0);
 
-        // RFC-HAL-154: Wire ScrollArea content reference
+        // RFC-HAL-154: Deferred wiring phase — NodeIds exist, layout not started
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
             if let Some(scroll_area) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
                 scroll_area.wire_content(list_id);

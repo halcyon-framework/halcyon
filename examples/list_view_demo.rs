@@ -123,10 +123,11 @@ impl Screen for ListViewDemo {
         let content = ListViewContentContainer::new();
         let content_id = cx.tree.add_child(list_view_id, Box::new(content), None, 1);
 
-        // --- 4. Create ScrollArea with placeholder content ---
+        // --- 4. Create ScrollArea (RFC-HAL-154: unwired, content wired after mount) ---
         let total_content_height = ITEM_COUNT as f32 * ITEM_HEIGHT;
+        // RFC-HAL-154: Use new_unwired() for deferred wiring pattern
         let scroll_area =
-            ScrollArea::new(NodeId(0)).with_content_size(INITIAL_WIDTH, total_content_height);
+            ScrollArea::new_unwired().with_content_size(INITIAL_WIDTH, total_content_height);
         let scroll_area_id = cx
             .tree
             .add_child(content_id, Box::new(scroll_area), None, 0);
@@ -149,8 +150,8 @@ impl Screen for ListViewDemo {
         let footer_id = cx.tree.add_child(list_view_id, Box::new(footer), None, 2);
 
         // --- 7. Wire up all the NodeId references (deferred wiring phase) ---
+        // RFC-HAL-154: Deferred wiring phase — NodeIds exist, layout not started
 
-        // RFC-HAL-154: Wire ScrollArea.content
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
             if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
                 sa.wire_content(list_id);

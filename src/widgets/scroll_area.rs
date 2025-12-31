@@ -107,7 +107,7 @@ impl ScrollArea {
     ///
     /// RFC-HAL-154: Content must be wired via `wire_content()` before first layout.
     /// Layout will panic if content is not wired.
-    fn new_unwired() -> Self {
+    pub fn new_unwired() -> Self {
         Self {
             id: WidgetInternalId::new(),
             content: Deferred::new(),
