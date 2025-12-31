@@ -1835,6 +1835,68 @@ impl ListView {
             ListViewInteraction::None => ListViewCursor::Default,
         }
     }
+
+    /// Query whether ListView wants pointer capture for the given interaction.
+    ///
+    /// This is a **pure policy query** — no mutation, no side effects, no event dispatch.
+    ///
+    /// # Arguments
+    /// * `interaction` - The resolved interaction (intent + phase).
+    ///
+    /// # Returns
+    /// `true` iff ListView should own pointer capture for this interaction.
+    ///
+    /// # Invariants
+    ///
+    /// - **INV-LV-CAPTURE-1**: ListView requests pointer capture **only** during active resize.
+    /// - **INV-LV-CAPTURE-2**: Hover / Press / Drag phases never request capture.
+    /// - **FORBID-LV-CAPTURE-1**: Capture authority must NOT be inferred from hit-testing or geometry.
+    ///
+    /// # Semantics
+    ///
+    /// Returns `true` **iff**:
+    /// * `interaction.phase == InteractionPhase::Active`
+    /// * `interaction.intent == ListViewInteraction::Resize { .. }`
+    ///
+    /// Nothing else qualifies. No exceptions.
+    ///
+    /// # Side Effects
+    /// None. This is a pure query function.
+    pub fn wants_pointer_capture(&self, interaction: &ResolvedInteraction) -> bool {
+        // INV-LV-CAPTURE-1: ListView requests pointer capture ONLY during active resize.
+        // INV-LV-CAPTURE-2: Hover / Press / Drag phases NEVER request capture.
+        // FORBID-LV-CAPTURE-1: Capture authority must NOT be inferred from hit-testing or geometry.
+
+        let is_active_phase = interaction.phase == InteractionPhase::Active;
+        let is_resize_intent = matches!(interaction.intent, ListViewInteraction::Resize { .. });
+
+        // Both conditions must be true — no exceptions.
+        let wants_capture = is_active_phase && is_resize_intent;
+
+        // Debug assertions to verify invariants.
+        debug_assert!(
+            !wants_capture || is_active_phase,
+            "INV-LV-CAPTURE-1 violation: capture requested outside Active phase"
+        );
+        debug_assert!(
+            !wants_capture || is_resize_intent,
+            "INV-LV-CAPTURE-1 violation: capture requested for non-resize intent"
+        );
+        debug_assert!(
+            !(interaction.phase == InteractionPhase::Hover && wants_capture),
+            "INV-LV-CAPTURE-2 violation: Hover phase must never request capture"
+        );
+        debug_assert!(
+            !(interaction.phase == InteractionPhase::Press && wants_capture),
+            "INV-LV-CAPTURE-2 violation: Press phase must never request capture"
+        );
+        debug_assert!(
+            !(interaction.phase == InteractionPhase::Drag && wants_capture),
+            "INV-LV-CAPTURE-2 violation: Drag phase must never request capture"
+        );
+
+        wants_capture
+    }
 }
 
 impl DeferredWiring for ListView {
@@ -3488,6 +3550,149 @@ mod tests {
 
             // Phase should match what was passed in.
             assert_eq!(resolved.phase, phase);
+        }
+    }
+
+    // ==================== Stage 7 Tests ====================
+    // Capture authority exposure tests.
+    // These verify wants_pointer_capture() returns correct values for all phase/intent combinations.
+
+    /// Stage 7: Active + Resize ⇒ wants_pointer_capture == true
+    /// INV-LV-CAPTURE-1: ListView requests pointer capture ONLY during active resize.
+    #[test]
+    fn test_stage7_active_resize_wants_capture() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        let interaction = ResolvedInteraction {
+            intent: ListViewInteraction::Resize {
+                column_id: ColumnId(1),
+                edge: ResizeEdge::Right,
+            },
+            phase: InteractionPhase::Active,
+        };
+
+        assert!(
+            lv.wants_pointer_capture(&interaction),
+            "Active + Resize must request capture"
+        );
+    }
+
+    /// Stage 7: Active + HoverColumnHeader ⇒ wants_pointer_capture == false
+    /// INV-LV-CAPTURE-1: Only resize intent qualifies for capture.
+    #[test]
+    fn test_stage7_active_hover_column_no_capture() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        let interaction = ResolvedInteraction {
+            intent: ListViewInteraction::HoverColumnHeader {
+                column_id: ColumnId(1),
+                column_index: ColumnIndex(0),
+            },
+            phase: InteractionPhase::Active,
+        };
+
+        assert!(
+            !lv.wants_pointer_capture(&interaction),
+            "Active + HoverColumnHeader must NOT request capture"
+        );
+    }
+
+    /// Stage 7: Drag + Resize ⇒ wants_pointer_capture == false
+    /// INV-LV-CAPTURE-2: Drag phase never requests capture.
+    #[test]
+    fn test_stage7_drag_resize_no_capture() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        let interaction = ResolvedInteraction {
+            intent: ListViewInteraction::Resize {
+                column_id: ColumnId(1),
+                edge: ResizeEdge::Right,
+            },
+            phase: InteractionPhase::Drag,
+        };
+
+        assert!(
+            !lv.wants_pointer_capture(&interaction),
+            "Drag + Resize must NOT request capture (INV-LV-CAPTURE-2)"
+        );
+    }
+
+    /// Stage 7: Hover + Resize ⇒ wants_pointer_capture == false
+    /// INV-LV-CAPTURE-2: Hover phase never requests capture.
+    #[test]
+    fn test_stage7_hover_resize_no_capture() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        let interaction = ResolvedInteraction {
+            intent: ListViewInteraction::Resize {
+                column_id: ColumnId(1),
+                edge: ResizeEdge::Right,
+            },
+            phase: InteractionPhase::Hover,
+        };
+
+        assert!(
+            !lv.wants_pointer_capture(&interaction),
+            "Hover + Resize must NOT request capture (INV-LV-CAPTURE-2)"
+        );
+    }
+
+    /// Stage 7: Press + Resize ⇒ wants_pointer_capture == false
+    /// INV-LV-CAPTURE-2: Press phase never requests capture.
+    #[test]
+    fn test_stage7_press_resize_no_capture() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        let interaction = ResolvedInteraction {
+            intent: ListViewInteraction::Resize {
+                column_id: ColumnId(1),
+                edge: ResizeEdge::Right,
+            },
+            phase: InteractionPhase::Press,
+        };
+
+        assert!(
+            !lv.wants_pointer_capture(&interaction),
+            "Press + Resize must NOT request capture (INV-LV-CAPTURE-2)"
+        );
+    }
+
+    /// Stage 7: No geometry hit implies no capture, regardless of phase.
+    /// FORBID-LV-CAPTURE-1: Capture authority must NOT be inferred from geometry.
+    #[test]
+    fn test_stage7_none_intent_no_capture_any_phase() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        let phases = [
+            InteractionPhase::Hover,
+            InteractionPhase::Press,
+            InteractionPhase::Drag,
+            InteractionPhase::Active,
+        ];
+
+        for phase in phases {
+            let interaction = ResolvedInteraction {
+                intent: ListViewInteraction::None,
+                phase,
+            };
+
+            assert!(
+                !lv.wants_pointer_capture(&interaction),
+                "None intent must NOT request capture regardless of phase ({:?})",
+                phase
+            );
         }
     }
 }
