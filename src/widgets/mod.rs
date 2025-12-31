@@ -19,6 +19,7 @@ pub mod list_interaction_policy;
 pub mod list_item;
 pub mod list_state;
 pub mod list_view;
+mod list_view_intent;
 pub mod panel;
 pub mod radio_button;
 pub mod radio_group;
