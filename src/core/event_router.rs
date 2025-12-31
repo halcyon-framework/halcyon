@@ -1,6 +1,7 @@
 // RFC-HAL-009: Event Routing Implementation
 // RFC-HAL-024 Stage 6: Uses absolute_paint_rect for all coordinate conversions
 // RFC-HAL-033: Input Fusion integration
+// RFC-HAL-118 Stage 9: ListView pointer capture integration
 
 use crate::core::event::{
     CancellationReason, Event, EventPhase, FocusManager, FusedInputEvent, GestureArbiter,
@@ -9,6 +10,9 @@ use crate::core::event::{
 };
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
+// RFC-HAL-118 Stage 9: ListView types for pointer directive integration
+use crate::widgets::list_view::{InteractionPhase, ListView, ListViewPointerDirective};
+use std::collections::HashMap;
 
 // ============================================================================
 // RFC-HAL-038 Stage 5: Directional Navigation
@@ -53,6 +57,16 @@ pub struct EventRouter {
     /// When Some(widget_id), that widget has exclusive scroll authority.
     /// Released only on PointerDown/PointerUp, NOT on PointerMove.
     scroll_capture_owner: Option<TreeWidgetId>,
+    /// RFC-HAL-118 Stage 9: Previous interaction phase per ListView widget.
+    ///
+    /// Tracks the last interaction phase for each ListView to detect phase transitions.
+    /// Used by `process_list_view_pointer_directive()` to call `pointer_directive()`
+    /// with the correct `prev_phase` argument.
+    ///
+    /// # Invariants
+    /// - INV-LV-ROUTE-1: Capture requested only once on transition into Active + Resize.
+    /// - INV-LV-ROUTE-2: Capture released only on transition out of Active.
+    list_view_prev_phase: HashMap<TreeWidgetId, Option<InteractionPhase>>,
 }
 
 impl EventRouter {
@@ -70,6 +84,7 @@ impl EventRouter {
             current_modifiers: Modifiers::default(),
             pending_focus_reveal: None,
             scroll_capture_owner: None,
+            list_view_prev_phase: HashMap::new(),
         }
     }
 
@@ -200,7 +215,18 @@ impl EventRouter {
                             );
                         }
 
-                        self.dispatch_pointer_event(tree, &event_path, event);
+                        self.dispatch_pointer_event(tree, &event_path, event.clone());
+
+                        // RFC-HAL-118 Stage 9: Check for ListView in path and process directive
+                        if let Some(list_view_id) = self.find_list_view_in_path(tree, &event_path) {
+                            // PointerDown → Press phase
+                            self.process_list_view_pointer_directive(
+                                tree,
+                                list_view_id,
+                                event.global_pos,
+                                InteractionPhase::Press,
+                            );
+                        }
                     }
                 }
             }
@@ -258,6 +284,21 @@ impl EventRouter {
                         // INV-PC6: Guaranteed delivery to captured widget (even outside window)
                         // INV-PC-UP: PointerUp delivered here, BEFORE teardown at end of function
                         self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
+
+                        // RFC-HAL-118 Stage 9: Process ListView directive for captured widget
+                        // Move → Active phase (captured and moving means active resize)
+                        // Up → Hover phase (transition out of Active)
+                        let phase = if matches!(event.kind, PointerEventKind::Up) {
+                            InteractionPhase::Hover
+                        } else {
+                            InteractionPhase::Active
+                        };
+                        self.process_list_view_pointer_directive(
+                            tree,
+                            captured_id,
+                            event.global_pos,
+                            phase,
+                        );
                     }
                 } else {
                     // No capture: hit-test for Move (hover tracking), drop Up events
@@ -274,7 +315,20 @@ impl EventRouter {
 
                             // Dispatch hover event
                             let event_path = self.build_event_path(tree, target_id);
-                            self.dispatch_pointer_event(tree, &event_path, event);
+                            self.dispatch_pointer_event(tree, &event_path, event.clone());
+
+                            // RFC-HAL-118 Stage 9: Check for ListView in path and process directive
+                            if let Some(list_view_id) =
+                                self.find_list_view_in_path(tree, &event_path)
+                            {
+                                // PointerMove without capture → Hover phase
+                                self.process_list_view_pointer_directive(
+                                    tree,
+                                    list_view_id,
+                                    event.global_pos,
+                                    InteractionPhase::Hover,
+                                );
+                            }
                         } else {
                             // RFC-HAL-038 Stage 7: Pointer moved outside all widgets, clear hover
                             // RFC-HAL-021 Stage 4: No animation in deprecated path
@@ -974,6 +1028,150 @@ impl EventRouter {
     }
 
     // ========================================================================
+    // RFC-HAL-118 Stage 9: ListView Pointer Capture Integration
+    // ========================================================================
+
+    /// Process ListView pointer directive for capture management.
+    ///
+    /// This is the router-side integration of ListView's `pointer_directive()`.
+    /// Called when pointer events are routed to or through a ListView widget.
+    ///
+    /// # Arguments
+    /// * `tree` - The widget tree
+    /// * `list_view_id` - The TreeWidgetId of the ListView widget
+    /// * `pointer_pos` - Current pointer position (global coordinates)
+    /// * `current_phase` - Current interaction phase (derived from pointer lifecycle)
+    ///
+    /// # Semantics
+    ///
+    /// | Directive        | Router Action                      |
+    /// | ---------------- | ---------------------------------- |
+    /// | `RequestCapture` | Acquire pointer capture for widget |
+    /// | `ReleaseCapture` | Release pointer capture            |
+    /// | `Ignore`         | Do nothing                         |
+    ///
+    /// # Invariants
+    ///
+    /// - INV-LV-ROUTE-1: Capture requested only once on transition into Active + Resize.
+    /// - INV-LV-ROUTE-2: Capture released only on transition out of Active.
+    /// - No hit-testing changes.
+    /// - No widget state mutation from router.
+    pub fn process_list_view_pointer_directive(
+        &mut self,
+        tree: &mut WidgetTree,
+        list_view_id: TreeWidgetId,
+        pointer_pos: (f32, f32),
+        current_phase: InteractionPhase,
+    ) {
+        use crate::core::math::Point;
+
+        // Find the ListView widget and downcast
+        let node_id = match tree.find_node_by_widget_id(list_view_id) {
+            Some(id) => id,
+            None => return,
+        };
+
+        // Get ListView via downcast (read-only borrow for directive query)
+        let (directive, new_phase) = {
+            let node = match tree.node(node_id) {
+                Some(n) => n,
+                None => return,
+            };
+
+            let list_view = match node.widget.as_any().downcast_ref::<ListView>() {
+                Some(lv) => lv,
+                None => return,
+            };
+
+            // Get previous phase for this ListView
+            let prev_phase = self
+                .list_view_prev_phase
+                .get(&list_view_id)
+                .copied()
+                .flatten();
+
+            // Resolve current interaction with phase
+            let point = Point::new(pointer_pos.0, pointer_pos.1);
+            let interaction = list_view.resolve_interaction_with_phase(point, current_phase);
+
+            // Get pointer directive from ListView
+            let directive = list_view.pointer_directive(&interaction, prev_phase);
+
+            (directive, Some(interaction.phase))
+        };
+
+        // Update tracked phase
+        self.list_view_prev_phase.insert(list_view_id, new_phase);
+
+        // Act on directive
+        match directive {
+            ListViewPointerDirective::RequestCapture => {
+                // INV-LV-ROUTE-1: Acquire pointer capture for ListView
+                tracing::info!(
+                    "RFC-HAL-118 Stage 9: ListView {:?} requests pointer capture",
+                    list_view_id.0
+                );
+                if let Err(e) = self
+                    .pointer_capture_manager
+                    .request_capture(PointerId::MOUSE, list_view_id)
+                {
+                    tracing::warn!(
+                        "RFC-HAL-118 Stage 9: Capture request denied for ListView {:?}: {:?}",
+                        list_view_id.0,
+                        e
+                    );
+                } else {
+                    // Keep legacy pointer_capture in sync
+                    self.pointer_capture
+                        .capture(list_view_id, PointerButton::Primary);
+                }
+            }
+            ListViewPointerDirective::ReleaseCapture => {
+                // INV-LV-ROUTE-2: Release pointer capture
+                tracing::info!(
+                    "RFC-HAL-118 Stage 9: ListView {:?} releases pointer capture",
+                    list_view_id.0
+                );
+                self.pointer_capture_manager
+                    .release_capture(PointerId::MOUSE, list_view_id);
+                self.pointer_capture.release();
+            }
+            ListViewPointerDirective::Ignore => {
+                // No action needed
+            }
+        }
+    }
+
+    /// Find a ListView ancestor in the event path.
+    ///
+    /// Walks the event path from target to root, returning the first ListView found.
+    /// Returns None if no ListView is in the path.
+    fn find_list_view_in_path(
+        &self,
+        tree: &WidgetTree,
+        event_path: &[TreeWidgetId],
+    ) -> Option<TreeWidgetId> {
+        // Walk from target (end) to root (start)
+        for &widget_id in event_path.iter().rev() {
+            if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
+                if let Some(node) = tree.node(node_id) {
+                    if node.widget.as_any().downcast_ref::<ListView>().is_some() {
+                        return Some(widget_id);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Clear ListView phase tracking for a destroyed widget.
+    ///
+    /// Called during widget destruction to prevent stale state.
+    fn clear_list_view_phase(&mut self, widget_id: TreeWidgetId) {
+        self.list_view_prev_phase.remove(&widget_id);
+    }
+
+    // ========================================================================
     // RFC-HAL-128 Stage 5: Widget Lifecycle Safety
     // ========================================================================
 
@@ -1009,6 +1207,9 @@ impl EventRouter {
             if self.pointer_capture.captured_widget == Some(widget_id) {
                 self.pointer_capture.release();
             }
+
+            // RFC-HAL-118 Stage 9: Clear ListView phase tracking
+            self.clear_list_view_phase(widget_id);
         }
 
         // INV-WL2 verification (debug only): ensure no dangling references for ANY pointer
