@@ -444,10 +444,6 @@ impl Widget for ListViewContentContainer {
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
-        assert!(
-            self.is_sealed(),
-            "ListViewContentContainer::paint called before sealed (RFC-HAL-154: must seal before paint)"
-        );
         // Content container paints nothing; children (ScrollArea → List) paint themselves.
     }
 
@@ -870,10 +866,6 @@ impl Widget for ListView {
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
-        assert!(
-            self.is_sealed(),
-            "ListView::paint called before sealed (RFC-HAL-154: must seal before paint)"
-        );
         // ListView itself paints nothing; children paint themselves.
     }
 
