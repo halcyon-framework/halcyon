@@ -167,17 +167,17 @@ impl Screen for TransactionalDemo {
 
         let list_id = cx.tree.add_child(scroll_area_id, Box::new(list), None, 0);
 
-        // Update ScrollArea content reference
+        // RFC-HAL-154: Wire ScrollArea content reference
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
             if let Some(scroll_area) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
-                scroll_area.content = list_id;
+                scroll_area.wire_content(list_id);
             }
         }
 
-        // Set List's node_id for dynamic slot creation
+        // RFC-HAL-154: Wire List's node_id for dynamic slot creation
         if let Some(node) = cx.tree.node_mut(list_id) {
             if let Some(list) = node.widget.as_any_mut().downcast_mut::<List>() {
-                list.set_node_id(list_id);
+                list.wire_self_node_id(list_id);
                 // Begin transaction immediately
                 list.begin_transaction();
                 println!("[TRANSACTION] Started");

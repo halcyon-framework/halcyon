@@ -107,18 +107,18 @@ impl Screen for VirtualizedListDemo {
         // Add List as child of ScrollArea
         let list_id = cx.tree.add_child(scroll_area_id, Box::new(list), None, 0);
 
-        // Update ScrollArea to reference the actual list_id
+        // RFC-HAL-154: Wire ScrollArea content to the actual list_id
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
             if let Some(scroll_area) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
-                scroll_area.content = list_id;
+                scroll_area.wire_content(list_id);
             }
         }
 
-        // INV-LIST-REALIZATION-1: Set List's node_id for dynamic slot creation
+        // RFC-HAL-154: Wire List's node_id for dynamic slot creation
         // List::layout() will create VirtualizedSlot widgets as needed
         if let Some(node) = cx.tree.node_mut(list_id) {
             if let Some(list) = node.widget.as_any_mut().downcast_mut::<List>() {
-                list.set_node_id(list_id);
+                list.wire_self_node_id(list_id);
             }
         }
 

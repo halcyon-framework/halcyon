@@ -150,17 +150,17 @@ impl Screen for ListViewDemo {
 
         // --- 7. Wire up all the NodeId references (deferred wiring phase) ---
 
-        // Wire ScrollArea.content
+        // RFC-HAL-154: Wire ScrollArea.content
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
             if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
-                sa.content = list_id;
+                sa.wire_content(list_id);
             }
         }
 
-        // Wire List.node_id for dynamic slot creation
+        // RFC-HAL-154: Wire List.node_id for dynamic slot creation
         if let Some(node) = cx.tree.node_mut(list_id) {
             if let Some(l) = node.widget.as_any_mut().downcast_mut::<List>() {
-                l.set_node_id(list_id);
+                l.wire_self_node_id(list_id);
             }
         }
 

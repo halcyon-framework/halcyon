@@ -31,6 +31,7 @@
 // ============================================================================
 
 use crate::core::app::is_anchor_resolution_active;
+use crate::core::deferred_wiring::{Deferred, DeferredWiring};
 use crate::core::event::{
     Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEventKind, ScrollAlign,
     ScrollIntent,
@@ -564,10 +565,14 @@ pub struct List {
     // INV-PHASE-SCROLL-COMPUTE: ScrollCompute is default, mutation forbidden.
     // INV-PHASE-LAYOUT-APPLY: LayoutApply is active during layout(), scroll forbidden.
     current_phase: ListPhase,
+    // RFC-HAL-154: Sealed after layout deferred wiring.
+    // INV-SEAL-1: First layout seals all deferred fields.
+    // INV-SEAL-2: No mutation after seal.
+    sealed: bool,
     // INV-LIST-REALIZATION-1: List's own NodeId, required for dynamic slot creation.
-    // Set by the screen/demo after List is added to the tree.
+    // RFC-HAL-154: Wired after tree mount, sealed before first layout.
     // Layout uses this to add slot widgets when visible_range.len() > current slots.
-    self_node_id: Option<NodeId>,
+    self_node_id: Deferred<NodeId>,
     // Slot factory for generic slot widget creation.
     // Production code: Always set via ListBuilder::build() - cannot be None.
     // Demo/test code: May be None, falls back to VirtualizedSlot.
@@ -667,7 +672,8 @@ impl List {
             requested_scroll_anchor: None,
             pending_scroll_intent: None,
             current_phase: ListPhase::ScrollCompute,
-            self_node_id: None,
+            sealed: false,
+            self_node_id: Deferred::new(),
             slot_factory: None,
             hovered_index: None,
             pressed_index: None,
@@ -1392,17 +1398,27 @@ impl List {
     /// INV-LIST-REALIZATION-1: List::layout() MUST ensure realized_slot_count >= visible_range.len().
     /// To add slot widgets dynamically, List needs to know its own NodeId in the tree.
     ///
+    /// Wire the List's own NodeId (RFC-HAL-154: deferred wiring phase only).
+    ///
     /// Call this after adding List to the tree:
     /// ```ignore
     /// let list_id = cx.tree.add_child(parent, Box::new(list), None, 0);
     /// if let Some(node) = cx.tree.node_mut(list_id) {
     ///     if let Some(list) = node.widget.as_any_mut().downcast_mut::<List>() {
-    ///         list.set_node_id(list_id);
+    ///         list.wire_self_node_id(list_id);
     ///     }
     /// }
     /// ```
-    pub fn set_node_id(&mut self, node_id: NodeId) {
-        self.self_node_id = Some(node_id);
+    ///
+    /// # Panics
+    /// Panics if called after seal (RFC-HAL-154: wiring phase violation).
+    /// Panics if called twice (RFC-HAL-154: single-assignment violation).
+    pub fn wire_self_node_id(&mut self, node_id: NodeId) {
+        assert!(
+            !self.is_sealed(),
+            "List::wire_self_node_id called after seal (RFC-HAL-154: wiring phase violation)"
+        );
+        self.self_node_id.set(node_id);
     }
 
     /// Set the slot factory for generic slot widget creation.
@@ -1940,6 +1956,25 @@ impl WidgetDowncast for List {
     }
 }
 
+impl DeferredWiring for List {
+    fn is_fully_wired(&self) -> bool {
+        self.self_node_id.is_set()
+    }
+
+    fn seal(&mut self) {
+        assert!(
+            self.is_fully_wired(),
+            "List::seal called before fully wired (RFC-HAL-154: wiring incomplete)"
+        );
+        self.self_node_id.seal();
+        self.sealed = true;
+    }
+
+    fn is_sealed(&self) -> bool {
+        self.sealed
+    }
+}
+
 impl Widget for List {
     /// RFC-HAL-134: Engine-controlled pre-layout hook.
     ///
@@ -1977,6 +2012,16 @@ impl Widget for List {
             "INV-SCROLL-DIRTY-3 VIOLATION: List::layout() called during anchor resolution"
         );
 
+        // RFC-HAL-154: Seal on first layout.
+        // INV-SEAL-1: First layout seals all deferred fields.
+        if !self.is_sealed() {
+            assert!(
+                self.is_fully_wired(),
+                "List::layout called before fully wired (RFC-HAL-154: wiring incomplete)"
+            );
+            self.seal();
+        }
+
         // NOTE: self.children is updated AFTER slot realization (see INV-LIST-REALIZATION-1 below)
 
         // =========================================================================
@@ -2003,7 +2048,7 @@ impl Widget for List {
             && new_viewport_valid
             && (old_viewport_height - constraint_viewport_height).abs() > 0.1;
         let should_recompute_visible_range =
-            self.self_node_id.is_some() && (viewport_first_valid || viewport_resized);
+            self.self_node_id.is_set() && (viewport_first_valid || viewport_resized);
 
         // Cache constraint-derived viewport for update_visible_range_from_scroll()
         if new_viewport_valid {
@@ -2199,53 +2244,50 @@ impl Widget for List {
         let required_slots = realized.len();
         let current_slots = children.len();
 
+        // RFC-HAL-154: self_node_id is guaranteed wired+sealed at this point.
+        let my_id = self.self_node_id.get();
+
         // Create additional slots if needed
         if current_slots < required_slots {
-            if let Some(my_id) = self.self_node_id {
-                let slot_height = if self.item_height > 0.0 {
-                    self.item_height
+            let slot_height = if self.item_height > 0.0 {
+                self.item_height
+            } else {
+                self.fallback_height.max(32.0)
+            };
+
+            for slot_idx in current_slots..required_slots {
+                // Production code MUST provide a slot_factory.
+                // Demo builds may fall back to VirtualizedSlot if widget-demo feature is enabled.
+                let slot: Box<dyn Widget> = if let Some(factory) = &self.slot_factory {
+                    factory(slot_idx, slot_height)
                 } else {
-                    self.fallback_height.max(32.0)
+                    #[cfg(any(test, feature = "widget-demo"))]
+                    {
+                        Box::new(demo::VirtualizedSlot::new(slot_idx, slot_height))
+                    }
+                    #[cfg(not(any(test, feature = "widget-demo")))]
+                    {
+                        panic!(
+                            "List::slot_factory not set. Production code MUST use \
+                             List::builder().slot_factory(f).build() to construct List. \
+                             This is an internal error - production List construction \
+                             should be impossible without slot_factory."
+                        );
+                    }
                 };
-
-                for slot_idx in current_slots..required_slots {
-                    // Production code MUST provide a slot_factory.
-                    // Demo builds may fall back to VirtualizedSlot if widget-demo feature is enabled.
-                    let slot: Box<dyn Widget> = if let Some(factory) = &self.slot_factory {
-                        factory(slot_idx, slot_height)
-                    } else {
-                        #[cfg(any(test, feature = "widget-demo"))]
-                        {
-                            Box::new(demo::VirtualizedSlot::new(slot_idx, slot_height))
-                        }
-                        #[cfg(not(any(test, feature = "widget-demo")))]
-                        {
-                            panic!(
-                                "List::slot_factory not set. Production code MUST use \
-                                 List::builder().slot_factory(f).build() to construct List. \
-                                 This is an internal error - production List construction \
-                                 should be impossible without slot_factory."
-                            );
-                        }
-                    };
-                    cx.tree.add_child(my_id, slot, None, slot_idx as i16);
-                }
-
-                tracing::debug!(
-                    "INV-LIST-REALIZATION-1: Created {} slots (was {}, need {})",
-                    required_slots - current_slots,
-                    current_slots,
-                    required_slots
-                );
+                cx.tree.add_child(my_id, slot, None, slot_idx as i16);
             }
+
+            tracing::debug!(
+                "INV-LIST-REALIZATION-1: Created {} slots (was {}, need {})",
+                required_slots - current_slots,
+                current_slots,
+                required_slots
+            );
         }
 
         // Get the current children list (includes any newly created slots)
-        let all_children: Vec<NodeId> = if let Some(my_id) = self.self_node_id {
-            cx.tree.children(my_id)
-        } else {
-            children.to_vec()
-        };
+        let all_children: Vec<NodeId> = cx.tree.children(my_id);
 
         // Update stored children to include newly created slots
         self.children = all_children.clone();

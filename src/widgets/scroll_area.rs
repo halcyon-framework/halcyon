@@ -29,6 +29,7 @@
 // - [ ] Fast scroll → no popping, no snapping
 // - [ ] Disable virtualization → identical visual behavior
 
+use crate::core::deferred_wiring::{Deferred, DeferredWiring};
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
@@ -60,7 +61,11 @@ use crate::widgets::scrollbar::{ScrollbarH, ScrollbarV};
 /// See RFC-HAL-088 Section 15 for full documentation.
 pub struct ScrollArea {
     id: WidgetInternalId,
-    pub content: NodeId,
+    /// RFC-HAL-154: Content NodeId with deferred wiring.
+    /// Wired at construction via new(content) or post-mount via wire_content().
+    content: Deferred<NodeId>,
+    /// RFC-HAL-154: Sealed after first layout.
+    sealed: bool,
     /// RFC-HAL-131A: Canonical scroll state (sole owner)
     state: ScrollState,
     pub show_scrollbars: bool,
@@ -89,10 +94,24 @@ pub struct ScrollArea {
 }
 
 impl ScrollArea {
+    /// Create a ScrollArea with content wired at construction time.
+    ///
+    /// RFC-HAL-154: Content is wired immediately. Sealing happens at first layout.
     pub fn new(content: NodeId) -> Self {
+        let mut s = Self::new_unwired();
+        s.content.set(content);
+        s
+    }
+
+    /// Create a ScrollArea without content wired.
+    ///
+    /// RFC-HAL-154: Content must be wired via `wire_content()` before first layout.
+    /// Layout will panic if content is not wired.
+    fn new_unwired() -> Self {
         Self {
             id: WidgetInternalId::new(),
-            content,
+            content: Deferred::new(),
+            sealed: false,
             state: ScrollState::new(),
             show_scrollbars: true,
             enable_scrollbar_v: true,
@@ -108,34 +127,25 @@ impl ScrollArea {
         }
     }
 
-    /// Sentinel value indicating ScrollArea should use tree children for content.
-    const CONTENT_FROM_CHILDREN: NodeId = NodeId(usize::MAX);
+    /// Wire the content NodeId (RFC-HAL-154: deferred wiring phase only).
+    ///
+    /// # Panics
+    /// Panics if called after seal (RFC-HAL-154: wiring phase violation).
+    /// Panics if called twice (RFC-HAL-154: single-assignment violation).
+    pub fn wire_content(&mut self, content: NodeId) {
+        assert!(
+            !self.is_sealed(),
+            "ScrollArea::wire_content called after seal (RFC-HAL-154: wiring phase violation)"
+        );
+        self.content.set(content);
+    }
 
-    /// Create a ScrollArea that discovers its content from tree children.
+    /// Get the content NodeId.
     ///
-    /// RFC-HAL-118B: This constructor is intended for use when the content NodeId
-    /// is not known at construction time (e.g., when ListView creates an internal
-    /// ScrollArea before the List is added to the tree).
-    ///
-    /// The ScrollArea will use the first child from the tree during layout.
-    /// If no children are found, layout will return zero size.
-    pub fn new_from_children() -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-            content: Self::CONTENT_FROM_CHILDREN, // Sentinel: will use tree children instead
-            state: ScrollState::new(),
-            show_scrollbars: true,
-            enable_scrollbar_v: true,
-            enable_scrollbar_h: false,
-            configured_viewport: None,
-            scrollbar_v: ScrollbarV::new(),
-            scrollbar_h: ScrollbarH::new(),
-            scroll_group: None,
-            link_frame_token: 0,
-            smooth: ScrollContainer::new(),
-            #[cfg(debug_assertions)]
-            warned_no_tight_constraints: false,
-        }
+    /// # Panics
+    /// Panics if content was never wired.
+    pub fn content(&self) -> NodeId {
+        self.content.get()
     }
 
     /// Set fixed viewport size (width, height)
@@ -824,27 +834,45 @@ impl WidgetDowncast for ScrollArea {
     }
 }
 
+impl DeferredWiring for ScrollArea {
+    fn is_fully_wired(&self) -> bool {
+        self.content.is_set()
+    }
+
+    fn seal(&mut self) {
+        assert!(
+            self.is_fully_wired(),
+            "ScrollArea::seal called before fully wired (RFC-HAL-154: wiring incomplete)"
+        );
+        self.content.seal();
+        self.sealed = true;
+    }
+
+    fn is_sealed(&self) -> bool {
+        self.sealed
+    }
+}
+
 impl Widget for ScrollArea {
     fn layout(
         &mut self,
         cx: &mut LayoutContext,
         constraints: Constraints,
-        children: &[NodeId],
+        _children: &[NodeId],
     ) -> LayoutResult {
-        // RFC-HAL-118B: Support dynamic content discovery from tree children.
-        // If self.content is the sentinel, use first tree child instead.
-        // This enables ScrollArea to be created before its content is added to the tree.
-        let content = if self.content == Self::CONTENT_FROM_CHILDREN {
-            match children.first().copied() {
-                Some(child) => child,
-                None => {
-                    // No children and no explicit content - return empty
-                    return LayoutResult::new(Size::zero(), Size::zero());
-                }
-            }
-        } else {
-            self.content
-        };
+        // RFC-HAL-154: Seal on first layout.
+        // INV-SEAL-1: First layout seals all deferred fields.
+        if !self.is_sealed() {
+            assert!(
+                self.is_fully_wired(),
+                "ScrollArea::layout called before fully wired (RFC-HAL-154: wiring incomplete)"
+            );
+            self.seal();
+        }
+
+        // RFC-HAL-154: content is guaranteed wired+sealed at this point.
+        let content = self.content.get();
+
         // RFC-HAL-011 Section 3.9:
         // 1. Determine viewport (configured or from constraints)
         // 2. Layout content with constrained width, infinite height
