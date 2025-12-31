@@ -2446,14 +2446,20 @@ impl ListView {
         // INV-LV-REORDER-1: This is a pure query function — no mutation.
 
         // During active resize, reorder interaction is suppressed.
+        // Stage 29: Reset state machine on interaction abort (resize takes precedence).
         if self.is_resizing() {
+            self.reset_reorder_intent_state();
             return ColumnReorderIntent::None;
         }
 
         // Use existing hit-testing infrastructure.
+        // Stage 29: Reset state machine on pointer exit from header region.
         let hit = match self.hit_test_column(point) {
             Some(h) => h,
-            None => return ColumnReorderIntent::None,
+            None => {
+                self.reset_reorder_intent_state();
+                return ColumnReorderIntent::None;
+            }
         };
 
         // Only process Cell zone — resize zones are handled by resize interaction path.
@@ -2465,10 +2471,14 @@ impl ListView {
             } => (column_id, column_index),
 
             // Resize zones → no reorder interaction intent.
+            // Stage 29: Reset state machine on interaction abort (resize zone).
             ListViewHit::ColumnHeader {
                 zone: ColumnHeaderZone::ResizeLeft | ColumnHeaderZone::ResizeRight,
                 ..
-            } => return ColumnReorderIntent::None,
+            } => {
+                self.reset_reorder_intent_state();
+                return ColumnReorderIntent::None;
+            }
         };
 
         // ====================================================================
@@ -2626,6 +2636,59 @@ impl ListView {
                 }
             }
         }
+    }
+
+    // ========================================================================
+    // Column Reorder Intent State Reset (Stage 29)
+    // ========================================================================
+    //
+    // INV-LV-29-RESET-1: State reset always goes through transition().
+    // INV-LV-29-RESET-2: Reset returns state to Idle.
+    // INV-LV-29-RESET-3: No ad-hoc state assignment.
+    //
+    // This method is called at pointer lifecycle termination points:
+    // - Pointer exit from header region
+    // - Pointer cancel / capture loss
+    // - Interaction abort (resize takes precedence, resize zone entered)
+
+    /// Reset the column reorder intent state machine to Idle.
+    ///
+    /// This method should be called when the pointer lifecycle terminates
+    /// without completing a reorder operation. It ensures no intent state
+    /// remains "stuck" across pointer lifecycles.
+    ///
+    /// # Stage 29 Integration
+    ///
+    /// All state reset goes through `transition()` via `ReorderIntentEvent::Reset`.
+    /// No direct state assignment is performed.
+    ///
+    /// # Lifecycle Termination Points
+    ///
+    /// This method is called internally when:
+    /// - Pointer exits header region (hit_test_column returns None)
+    /// - Resize takes precedence (is_resizing() is true)
+    /// - Pointer enters resize zone
+    ///
+    /// External callers should invoke this when:
+    /// - Pointer capture is lost
+    /// - Pointer event is cancelled
+    /// - Interaction is explicitly aborted
+    ///
+    /// # Invariants Enforced
+    ///
+    /// - INV-LV-29-RESET-1: State reset goes through transition().
+    /// - INV-LV-29-RESET-2: Reset returns state to Idle.
+    /// - INV-LV-29-RESET-3: No ad-hoc state assignment.
+    /// - INV-LV-28-STATE-2: All intent evolution goes through transition().
+    ///
+    /// # Side Effects
+    /// Updates internal `reorder_intent_state` via Cell.
+    pub fn reset_reorder_intent_state(&self) {
+        // INV-LV-29-RESET-1: All state reset goes through transition().
+        // INV-LV-29-RESET-3: No ad-hoc state assignment.
+        let current_state = self.reorder_intent_state.get();
+        let new_state = transition(current_state, ReorderIntentEvent::Reset);
+        self.reorder_intent_state.set(new_state);
     }
 
     /// Map a column reorder intent to a directive.
