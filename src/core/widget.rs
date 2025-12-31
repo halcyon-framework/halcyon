@@ -93,9 +93,9 @@ impl<'a> LayoutContext<'a> {
         // INV-PHASE-TRANSITION-1: Phase transitions happen in pre_layout(), not in layout().
         widget.pre_layout();
 
-        // RFC-HAL-154: Engine-controlled deferred wiring enforcement.
-        // INV-SEAL-ENG-1: Layout MUST NOT run unless fully wired.
-        // INV-SEAL-ENG-2: Engine seals exactly once, before first layout.
+        // RFC-HAL-154 INV-SEAL-ENG-REAL-CANONICAL:
+        // Every layout dispatcher enforces deferred wiring before calling Widget::layout().
+        // This is the actual canonical enforcement point for child widgets.
         if let Some(dw) = widget.deferred_wiring_mut() {
             crate::core::deferred_wiring::enforce_deferred_wiring(dw);
         }
@@ -146,9 +146,8 @@ impl<'a> LayoutContext<'a> {
         // INV-PHASE-TRANSITION-1: Phase transitions happen in pre_layout(), not in layout().
         widget.pre_layout();
 
-        // RFC-HAL-154: Engine-controlled deferred wiring enforcement.
-        // INV-SEAL-ENG-1: Layout MUST NOT run unless fully wired.
-        // INV-SEAL-ENG-2: Engine seals exactly once, before first layout.
+        // RFC-HAL-154 INV-SEAL-ENG-REAL-CANONICAL:
+        // Every layout dispatcher enforces deferred wiring before calling Widget::layout().
         if let Some(dw) = widget.deferred_wiring_mut() {
             crate::core::deferred_wiring::enforce_deferred_wiring(dw);
         }
@@ -207,9 +206,8 @@ impl<'a> LayoutContext<'a> {
         // RFC-HAL-134: Engine-controlled pre-layout hook.
         widget.pre_layout();
 
-        // RFC-HAL-154: Engine-controlled deferred wiring enforcement.
-        // INV-SEAL-ENG-1: Layout MUST NOT run unless fully wired.
-        // INV-SEAL-ENG-2: Engine seals exactly once, before first layout.
+        // RFC-HAL-154 INV-SEAL-ENG-REAL-CANONICAL:
+        // Every layout dispatcher enforces deferred wiring before calling Widget::layout().
         if let Some(dw) = widget.deferred_wiring_mut() {
             crate::core::deferred_wiring::enforce_deferred_wiring(dw);
         }
@@ -262,9 +260,8 @@ impl<'a> LayoutContext<'a> {
         // RFC-HAL-134: Engine-controlled pre-layout hook.
         widget.pre_layout();
 
-        // RFC-HAL-154: Engine-controlled deferred wiring enforcement.
-        // INV-SEAL-ENG-1: Layout MUST NOT run unless fully wired.
-        // INV-SEAL-ENG-2: Engine seals exactly once, before first layout.
+        // RFC-HAL-154 INV-SEAL-ENG-REAL-CANONICAL:
+        // Every layout dispatcher enforces deferred wiring before calling Widget::layout().
         if let Some(dw) = widget.deferred_wiring_mut() {
             crate::core::deferred_wiring::enforce_deferred_wiring(dw);
         }
