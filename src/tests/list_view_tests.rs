@@ -2519,3 +2519,392 @@ fn test_stage11_column_order_not_mutated() {
         "FORBID-LV-COL-INTENT-1: Column order must not change in Stage 11"
     );
 }
+
+// ========================================================================
+// Stage 12: Column Reorder Intent + Directive Tests
+// ========================================================================
+//
+// These tests verify:
+// - Press on header produces DragCandidate
+// - Horizontal drag crossing column boundary produces Dragging
+// - Drop produces WantsReorder directive
+// - Resize edge never produces reorder intent
+// - During resize → always None
+// - Column order unchanged after all calls
+// - Resolver purity (before/after snapshot identical)
+
+/// Stage 12: Press on header Cell zone produces DragCandidate.
+#[test]
+fn test_stage12_press_header_produces_drag_candidate() {
+    let lv = make_test_listview(
+        vec![
+            ColumnDef::new(1, 100.0),
+            ColumnDef::new(2, 150.0),
+            ColumnDef::new(3, 80.0),
+        ],
+        40.0,
+    );
+
+    // Press on center of first column header.
+    let point = Point::new(50.0, 20.0);
+    let intent = lv.resolve_column_reorder_intent(point, InteractionPhase::Press, None);
+
+    match intent {
+        ColumnReorderIntent::DragCandidate {
+            column_id,
+            column_index,
+        } => {
+            assert_eq!(column_id, ColumnId(1), "Should be column 1");
+            assert_eq!(column_index, ColumnIndex(0), "Should be visual index 0");
+        }
+        other => panic!("Expected DragCandidate, got {:?}", other),
+    }
+}
+
+/// Stage 12: Drag across column boundary produces Dragging with hover_index.
+#[test]
+fn test_stage12_drag_crossing_column_produces_dragging() {
+    let lv = make_test_listview(
+        vec![
+            ColumnDef::new(1, 100.0),
+            ColumnDef::new(2, 150.0),
+            ColumnDef::new(3, 80.0),
+        ],
+        40.0,
+    );
+
+    // Drag from column 1, now hovering over column 2.
+    let drag_origin = Some((ColumnId(1), ColumnIndex(0)));
+    let point_over_col2 = Point::new(170.0, 20.0); // Center of column 2
+    let intent =
+        lv.resolve_column_reorder_intent(point_over_col2, InteractionPhase::Drag, drag_origin);
+
+    match intent {
+        ColumnReorderIntent::Dragging {
+            column_id,
+            from_index,
+            hover_index,
+        } => {
+            assert_eq!(column_id, ColumnId(1), "Dragging column 1");
+            assert_eq!(from_index, ColumnIndex(0), "From index 0");
+            assert_eq!(hover_index, ColumnIndex(1), "Hovering over index 1");
+        }
+        other => panic!("Expected Dragging, got {:?}", other),
+    }
+}
+
+/// Stage 12: Active phase produces DropCandidate.
+#[test]
+fn test_stage12_drop_produces_drop_candidate() {
+    let lv = make_test_listview(
+        vec![
+            ColumnDef::new(1, 100.0),
+            ColumnDef::new(2, 150.0),
+            ColumnDef::new(3, 80.0),
+        ],
+        40.0,
+    );
+
+    // Drop column 1 onto column 3's position.
+    let drag_origin = Some((ColumnId(1), ColumnIndex(0)));
+    let point_over_col3 = Point::new(280.0, 20.0); // Column 3 starts at 250, ends at 330
+    let intent =
+        lv.resolve_column_reorder_intent(point_over_col3, InteractionPhase::Active, drag_origin);
+
+    match intent {
+        ColumnReorderIntent::DropCandidate {
+            column_id,
+            from_index,
+            to_index,
+        } => {
+            assert_eq!(column_id, ColumnId(1), "Dropping column 1");
+            assert_eq!(from_index, ColumnIndex(0), "From index 0");
+            assert_eq!(to_index, ColumnIndex(2), "To index 2");
+        }
+        other => panic!("Expected DropCandidate, got {:?}", other),
+    }
+}
+
+/// Stage 12: DropCandidate maps to WantsReorder directive.
+#[test]
+fn test_stage12_drop_candidate_produces_wants_reorder() {
+    let lv = make_test_listview(
+        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        40.0,
+    );
+
+    let intent = ColumnReorderIntent::DropCandidate {
+        column_id: ColumnId(1),
+        from_index: ColumnIndex(0),
+        to_index: ColumnIndex(1),
+    };
+
+    let directive = lv.map_reorder_intent_to_directive(intent);
+
+    match directive {
+        ColumnReorderDirective::WantsReorder {
+            column_id,
+            from,
+            to,
+        } => {
+            assert_eq!(column_id, ColumnId(1));
+            assert_eq!(from, ColumnIndex(0));
+            assert_eq!(to, ColumnIndex(1));
+        }
+        other => panic!("Expected WantsReorder, got {:?}", other),
+    }
+}
+
+/// Stage 12: Drop on same position produces None directive.
+#[test]
+fn test_stage12_drop_same_position_produces_none_directive() {
+    let lv = make_test_listview(
+        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        40.0,
+    );
+
+    let intent = ColumnReorderIntent::DropCandidate {
+        column_id: ColumnId(1),
+        from_index: ColumnIndex(0),
+        to_index: ColumnIndex(0), // Same position
+    };
+
+    let directive = lv.map_reorder_intent_to_directive(intent);
+    assert_eq!(
+        directive,
+        ColumnReorderDirective::None,
+        "Drop on same position must produce None directive"
+    );
+}
+
+/// Stage 12: Resize edge never produces reorder intent.
+#[test]
+fn test_stage12_resize_edge_produces_none() {
+    let lv = make_test_listview(
+        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        40.0,
+    );
+
+    // Point near right edge of column 1 (resize zone).
+    let point_resize_right = Point::new(98.0, 20.0);
+    // Point near left edge of column 2 (resize zone).
+    let point_resize_left = Point::new(102.0, 20.0);
+
+    for phase in [
+        InteractionPhase::Hover,
+        InteractionPhase::Press,
+        InteractionPhase::Drag,
+        InteractionPhase::Active,
+    ] {
+        let intent1 = lv.resolve_column_reorder_intent(point_resize_right, phase, None);
+        assert_eq!(
+            intent1,
+            ColumnReorderIntent::None,
+            "Resize edge (right) must produce None for phase {:?}",
+            phase
+        );
+
+        let intent2 = lv.resolve_column_reorder_intent(point_resize_left, phase, None);
+        assert_eq!(
+            intent2,
+            ColumnReorderIntent::None,
+            "Resize edge (left) must produce None for phase {:?}",
+            phase
+        );
+    }
+}
+
+/// Stage 12: During resize, reorder intent is always None.
+#[test]
+fn test_stage12_during_resize_returns_none() {
+    let mut lv = ListView::new(40.0, 30.0);
+    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.prepare_test_geometry(40.0);
+
+    // Start resize.
+    lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+
+    // Try all phases — all should return None.
+    let point = Point::new(50.0, 20.0);
+    for phase in [
+        InteractionPhase::Hover,
+        InteractionPhase::Press,
+        InteractionPhase::Drag,
+        InteractionPhase::Active,
+    ] {
+        let intent = lv.resolve_column_reorder_intent(point, phase, None);
+        assert_eq!(
+            intent,
+            ColumnReorderIntent::None,
+            "During resize, reorder intent must be None for phase {:?}",
+            phase
+        );
+    }
+}
+
+/// Stage 12: Column order unchanged after all resolve calls (FORBID-LV-REORDER-1).
+#[test]
+fn test_stage12_column_order_unchanged() {
+    let mut lv = ListView::new(40.0, 30.0);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0),
+        ColumnDef::new(2, 150.0),
+        ColumnDef::new(3, 80.0),
+    ]);
+    lv.prepare_test_geometry(40.0);
+
+    let order_before: Vec<ColumnId> = lv.columns.iter().map(|c| c.id).collect();
+    let widths_before: Vec<f32> = lv.columns.iter().map(|c| c.width).collect();
+
+    // Simulate full reorder flow on all columns.
+    for x in [50.0, 170.0, 280.0] {
+        let point = Point::new(x, 20.0);
+
+        // Resolve all phases.
+        let _ = lv.resolve_column_reorder_intent(point, InteractionPhase::Hover, None);
+        let _ = lv.resolve_column_reorder_intent(point, InteractionPhase::Press, None);
+
+        // Simulate drag with origin.
+        let drag_origin = Some((ColumnId(1), ColumnIndex(0)));
+        let _ = lv.resolve_column_reorder_intent(point, InteractionPhase::Drag, drag_origin);
+        let _ = lv.resolve_column_reorder_intent(point, InteractionPhase::Active, drag_origin);
+
+        // Map to directive.
+        let intent = ColumnReorderIntent::DropCandidate {
+            column_id: ColumnId(1),
+            from_index: ColumnIndex(0),
+            to_index: ColumnIndex(2),
+        };
+        let _ = lv.map_reorder_intent_to_directive(intent);
+    }
+
+    let order_after: Vec<ColumnId> = lv.columns.iter().map(|c| c.id).collect();
+    let widths_after: Vec<f32> = lv.columns.iter().map(|c| c.width).collect();
+
+    assert_eq!(
+        order_before, order_after,
+        "FORBID-LV-REORDER-1: Column order must not change"
+    );
+    assert_eq!(widths_before, widths_after, "Column widths must not change");
+}
+
+/// Stage 12: Resolver is pure (before/after snapshot identical).
+#[test]
+fn test_stage12_resolver_pure() {
+    let mut lv = ListView::new(40.0, 30.0);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0),
+        ColumnDef::new(2, 150.0),
+        ColumnDef::new(3, 80.0),
+    ]);
+    lv.prepare_test_geometry(40.0);
+
+    // Capture full state before.
+    let columns_before: Vec<(ColumnId, f32, bool)> = lv
+        .columns
+        .iter()
+        .map(|c| (c.id, c.width, c.visible))
+        .collect();
+    let layout_performed_before = lv.layout_performed;
+    let resize_active_before = lv.is_resizing();
+
+    // Call resolve_column_reorder_intent many times with various inputs.
+    for x in [10.0, 50.0, 100.0, 150.0, 200.0, 250.0, 300.0] {
+        let point = Point::new(x, 20.0);
+        for phase in [
+            InteractionPhase::Hover,
+            InteractionPhase::Press,
+            InteractionPhase::Drag,
+            InteractionPhase::Active,
+        ] {
+            let _ = lv.resolve_column_reorder_intent(point, phase, None);
+            let _ =
+                lv.resolve_column_reorder_intent(point, phase, Some((ColumnId(1), ColumnIndex(0))));
+        }
+    }
+
+    // Call map_reorder_intent_to_directive many times.
+    for from in 0..3 {
+        for to in 0..3 {
+            let intent = ColumnReorderIntent::DropCandidate {
+                column_id: ColumnId(1),
+                from_index: ColumnIndex(from),
+                to_index: ColumnIndex(to),
+            };
+            let _ = lv.map_reorder_intent_to_directive(intent);
+        }
+    }
+
+    // Capture full state after.
+    let columns_after: Vec<(ColumnId, f32, bool)> = lv
+        .columns
+        .iter()
+        .map(|c| (c.id, c.width, c.visible))
+        .collect();
+    let layout_performed_after = lv.layout_performed;
+    let resize_active_after = lv.is_resizing();
+
+    assert_eq!(columns_before, columns_after, "Columns must not change");
+    assert_eq!(
+        layout_performed_before, layout_performed_after,
+        "layout_performed must not change"
+    );
+    assert_eq!(
+        resize_active_before, resize_active_after,
+        "Resize state must not change"
+    );
+}
+
+/// Stage 12: Hover phase produces None reorder intent.
+#[test]
+fn test_stage12_hover_produces_none() {
+    let lv = make_test_listview(
+        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        40.0,
+    );
+
+    let point = Point::new(50.0, 20.0);
+    let intent = lv.resolve_column_reorder_intent(point, InteractionPhase::Hover, None);
+
+    assert_eq!(
+        intent,
+        ColumnReorderIntent::None,
+        "Hover phase must not produce reorder intent"
+    );
+}
+
+/// Stage 12: DragCandidate and Dragging produce None directive.
+#[test]
+fn test_stage12_non_drop_intents_produce_none_directive() {
+    let lv = make_test_listview(
+        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        40.0,
+    );
+
+    // Test None intent.
+    assert_eq!(
+        lv.map_reorder_intent_to_directive(ColumnReorderIntent::None),
+        ColumnReorderDirective::None
+    );
+
+    // Test DragCandidate intent.
+    let drag_candidate = ColumnReorderIntent::DragCandidate {
+        column_id: ColumnId(1),
+        column_index: ColumnIndex(0),
+    };
+    assert_eq!(
+        lv.map_reorder_intent_to_directive(drag_candidate),
+        ColumnReorderDirective::None
+    );
+
+    // Test Dragging intent.
+    let dragging = ColumnReorderIntent::Dragging {
+        column_id: ColumnId(1),
+        from_index: ColumnIndex(0),
+        hover_index: ColumnIndex(1),
+    };
+    assert_eq!(
+        lv.map_reorder_intent_to_directive(dragging),
+        ColumnReorderDirective::None
+    );
+}

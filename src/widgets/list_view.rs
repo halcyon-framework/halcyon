@@ -413,6 +413,103 @@ pub enum ColumnInteractionIntent {
 }
 
 // ============================================================================
+// Column Reorder Intent Model (Stage 12)
+// ============================================================================
+//
+// DESIGN PRINCIPLE:
+//
+// Stage 12 defines *what the user intends to do with column reordering*, not
+// *what actually happens*. This is intent + directive only, with ZERO structural
+// mutation.
+//
+// INVARIANTS:
+//
+// INV-LV-REORDER-1: Column reorder resolution is intent-only and side-effect free.
+// INV-LV-REORDER-2: Column reorder does NOT mutate column order, insert, or remove columns.
+// INV-LV-REORDER-3: ColumnReorderDirective is a permission signal, not execution.
+// INV-LV-REORDER-4: All geometry queries during reorder resolution are read-only.
+//
+// FORBIDDEN:
+//
+// FORBID-LV-REORDER-1: No column movement, insertion, or removal.
+// FORBID-LV-REORDER-2: No visual displacement or animation.
+// FORBID-LV-REORDER-3: No state mutation or drag capture in Stage 12.
+// FORBID-LV-REORDER-4: No layout invalidation.
+
+/// Column reorder intent (Stage 12).
+///
+/// This enum represents **pure, declarative signals** about column reorder interactions.
+/// It does NOT cause any mutation — it describes what the user intends to do.
+///
+/// # Invariants
+///
+/// - INV-LV-REORDER-1: Resolution is side-effect free.
+/// - INV-LV-REORDER-2: No column mutation.
+/// - FORBID-LV-REORDER-1: No column movement.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ColumnReorderIntent {
+    /// No reorder interaction at this point.
+    None,
+
+    /// User has initiated a drag on a column header (potential reorder candidate).
+    /// This is signaled when a press transitions to drag on a column header body.
+    DragCandidate {
+        /// Stable column identity.
+        column_id: ColumnId,
+        /// Visual position at drag start (transient).
+        column_index: ColumnIndex,
+    },
+
+    /// User is actively dragging a column across other columns.
+    /// The hover_index indicates which column slot the dragged column is over.
+    Dragging {
+        /// Stable column identity of the column being dragged.
+        column_id: ColumnId,
+        /// Original visual position at drag start.
+        from_index: ColumnIndex,
+        /// Current visual position the column is hovering over.
+        hover_index: ColumnIndex,
+    },
+
+    /// User has released the drag over a valid drop target.
+    /// This signals intent to reorder, but does NOT execute it.
+    DropCandidate {
+        /// Stable column identity of the column being dropped.
+        column_id: ColumnId,
+        /// Original visual position at drag start.
+        from_index: ColumnIndex,
+        /// Target visual position for the drop.
+        to_index: ColumnIndex,
+    },
+}
+
+/// Column reorder directive (Stage 12).
+///
+/// This enum represents **permission signals** for column reorder operations.
+/// It does NOT execute anything — it signals what *could* happen if approved.
+///
+/// # Invariants
+///
+/// - INV-LV-REORDER-3: Directive is a permission signal, not execution.
+/// - FORBID-LV-REORDER-1: No column movement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnReorderDirective {
+    /// No reorder action requested.
+    None,
+
+    /// Caller MAY reorder the column if desired.
+    /// This is a permission signal, not an execution command.
+    WantsReorder {
+        /// Stable column identity of the column to move.
+        column_id: ColumnId,
+        /// Original visual position.
+        from: ColumnIndex,
+        /// Target visual position.
+        to: ColumnIndex,
+    },
+}
+
+// ============================================================================
 // Column Resize Interaction State Machine (Stage 2)
 // ============================================================================
 //
@@ -2196,6 +2293,182 @@ impl ListView {
                     delta_x: 0.0,
                 }
             }
+        }
+    }
+
+    // ========================================================================
+    // Column Reorder Intent Resolver (Stage 12)
+    // ========================================================================
+    //
+    // INV-LV-REORDER-1: Column reorder resolution is intent-only and side-effect free.
+    // INV-LV-REORDER-2: Column reorder does NOT mutate column order.
+    // INV-LV-REORDER-4: All geometry queries are read-only.
+    // FORBID-LV-REORDER-1: No column movement.
+    // FORBID-LV-REORDER-3: No state mutation or drag capture.
+
+    /// Resolve column reorder intent for a given point and phase.
+    ///
+    /// This method produces **pure, declarative intents** for column reorder interactions.
+    /// It does NOT cause any mutation — it describes what the user intends to do.
+    ///
+    /// # Semantic Boundaries (Stage 12)
+    ///
+    /// - **Resize edges take precedence**: If the point is in a resize zone, returns `None`.
+    /// - **During active resize**: Returns `None` — resize owns all interaction.
+    /// - **Header Cell zone only**: Only Cell zone of column headers produces reorder intents.
+    /// - **Phase determines intent type**:
+    ///   - Press → DragCandidate
+    ///   - Drag → Dragging (with hover_index computed from geometry)
+    ///   - Active after drag → DropCandidate
+    ///
+    /// # Arguments
+    /// * `point` - Point in ListView-local coordinates.
+    /// * `phase` - The current interaction phase (from pointer lifecycle).
+    /// * `drag_origin` - Optional: the column being dragged (for Dragging/DropCandidate).
+    ///   Must be provided when phase is Drag or Active and a reorder is in progress.
+    ///
+    /// # Returns
+    /// The resolved column reorder intent, or `ColumnReorderIntent::None` if:
+    /// - Point is not in header Cell zone (resize zones excluded)
+    /// - Active resize is in progress
+    /// - Point is outside all columns
+    ///
+    /// # Invariants Enforced
+    ///
+    /// - INV-LV-REORDER-1: Resolution is side-effect free.
+    /// - INV-LV-REORDER-2: No column mutation.
+    /// - INV-LV-REORDER-4: All geometry queries are read-only.
+    /// - FORBID-LV-REORDER-1: No column movement.
+    /// - FORBID-LV-REORDER-3: No state mutation.
+    ///
+    /// # Side Effects
+    /// None. This is a pure query function.
+    pub fn resolve_column_reorder_intent(
+        &self,
+        point: Point,
+        phase: InteractionPhase,
+        drag_origin: Option<(ColumnId, ColumnIndex)>,
+    ) -> ColumnReorderIntent {
+        // INV-LV-REORDER-1: This is a pure query function — no mutation.
+
+        // During active resize, reorder interaction is suppressed.
+        if self.is_resizing() {
+            return ColumnReorderIntent::None;
+        }
+
+        // Use existing hit-testing infrastructure.
+        let hit = match self.hit_test_column(point) {
+            Some(h) => h,
+            None => return ColumnReorderIntent::None,
+        };
+
+        // Only process Cell zone — resize zones are handled by resize interaction path.
+        let (column_id, column_index) = match hit {
+            ListViewHit::ColumnHeader {
+                column_id,
+                column_index,
+                zone: ColumnHeaderZone::Cell,
+            } => (column_id, column_index),
+
+            // Resize zones → no reorder interaction intent.
+            ListViewHit::ColumnHeader {
+                zone: ColumnHeaderZone::ResizeLeft | ColumnHeaderZone::ResizeRight,
+                ..
+            } => return ColumnReorderIntent::None,
+        };
+
+        // Map phase to column reorder intent.
+        // INV-LV-REORDER-2: No mutation — just return the intent.
+        match phase {
+            InteractionPhase::Hover => {
+                // Hover doesn't initiate reorder — no intent.
+                ColumnReorderIntent::None
+            }
+            InteractionPhase::Press => {
+                // Press on header body → potential drag candidate.
+                ColumnReorderIntent::DragCandidate {
+                    column_id,
+                    column_index,
+                }
+            }
+            InteractionPhase::Drag => {
+                // Active drag → Dragging intent.
+                // Use drag_origin if provided, otherwise use current column as origin.
+                let (origin_id, origin_index) = drag_origin.unwrap_or((column_id, column_index));
+                ColumnReorderIntent::Dragging {
+                    column_id: origin_id,
+                    from_index: origin_index,
+                    hover_index: column_index,
+                }
+            }
+            InteractionPhase::Active => {
+                // Active phase after drag → DropCandidate intent.
+                // This signals that the user has released and we have a drop target.
+                let (origin_id, origin_index) = drag_origin.unwrap_or((column_id, column_index));
+                ColumnReorderIntent::DropCandidate {
+                    column_id: origin_id,
+                    from_index: origin_index,
+                    to_index: column_index,
+                }
+            }
+        }
+    }
+
+    /// Map a column reorder intent to a directive.
+    ///
+    /// This method converts **intent** (what the user wants) to **directive**
+    /// (what the system may do). The directive is a permission signal, not execution.
+    ///
+    /// # Semantic Boundaries (Stage 12)
+    ///
+    /// - Only `DropCandidate` produces a `WantsReorder` directive.
+    /// - All other intents produce `None` directive.
+    /// - The directive does NOT execute the reorder — it signals permission.
+    ///
+    /// # Arguments
+    /// * `intent` - The resolved column reorder intent.
+    ///
+    /// # Returns
+    /// The directive for the given intent:
+    /// - `DropCandidate` → `WantsReorder` (if from_index != to_index)
+    /// - All other intents → `None`
+    ///
+    /// # Invariants Enforced
+    ///
+    /// - INV-LV-REORDER-3: Directive is a permission signal, not execution.
+    /// - FORBID-LV-REORDER-1: No column movement.
+    ///
+    /// # Side Effects
+    /// None. This is a pure function.
+    pub fn map_reorder_intent_to_directive(
+        &self,
+        intent: ColumnReorderIntent,
+    ) -> ColumnReorderDirective {
+        // INV-LV-REORDER-3: This is a pure query function — no mutation.
+        // FORBID-LV-REORDER-1: No column movement — just return the directive.
+
+        match intent {
+            ColumnReorderIntent::DropCandidate {
+                column_id,
+                from_index,
+                to_index,
+            } => {
+                // Only emit WantsReorder if indices differ.
+                if from_index != to_index {
+                    ColumnReorderDirective::WantsReorder {
+                        column_id,
+                        from: from_index,
+                        to: to_index,
+                    }
+                } else {
+                    // Drop on same position → no reorder needed.
+                    ColumnReorderDirective::None
+                }
+            }
+            // All other intents → no directive.
+            ColumnReorderIntent::None
+            | ColumnReorderIntent::DragCandidate { .. }
+            | ColumnReorderIntent::Dragging { .. } => ColumnReorderDirective::None,
         }
     }
 }
