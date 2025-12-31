@@ -2338,6 +2338,9 @@ impl ListView {
     /// - INV-LV-REORDER-1: Resolution is side-effect free.
     /// - INV-LV-REORDER-2: No column mutation.
     /// - INV-LV-REORDER-4: All geometry queries are read-only.
+    /// - INV-LV-REORDER-5: InteractionPhase::Active is treated as a drop-complete signal
+    ///   for column reordering. This assumes pointer lifecycle maps Active to release
+    ///   in this context.
     /// - FORBID-LV-REORDER-1: No column movement.
     /// - FORBID-LV-REORDER-3: No state mutation.
     ///
@@ -2393,8 +2396,11 @@ impl ListView {
             }
             InteractionPhase::Drag => {
                 // Active drag → Dragging intent.
-                // Use drag_origin if provided, otherwise use current column as origin.
-                let (origin_id, origin_index) = drag_origin.unwrap_or((column_id, column_index));
+                // drag_origin is REQUIRED for Drag phase — no inference allowed.
+                let (origin_id, origin_index) = match drag_origin {
+                    Some(v) => v,
+                    None => return ColumnReorderIntent::None,
+                };
                 ColumnReorderIntent::Dragging {
                     column_id: origin_id,
                     from_index: origin_index,
@@ -2403,8 +2409,12 @@ impl ListView {
             }
             InteractionPhase::Active => {
                 // Active phase after drag → DropCandidate intent.
-                // This signals that the user has released and we have a drop target.
-                let (origin_id, origin_index) = drag_origin.unwrap_or((column_id, column_index));
+                // INV-LV-REORDER-5: Active is treated as drop-complete signal.
+                // drag_origin is REQUIRED for Active phase — no inference allowed.
+                let (origin_id, origin_index) = match drag_origin {
+                    Some(v) => v,
+                    None => return ColumnReorderIntent::None,
+                };
                 ColumnReorderIntent::DropCandidate {
                     column_id: origin_id,
                     from_index: origin_index,

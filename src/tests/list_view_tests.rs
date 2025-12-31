@@ -2873,6 +2873,24 @@ fn test_stage12_hover_produces_none() {
     );
 }
 
+/// Stage 12: Drag phase without drag_origin produces None intent.
+///
+/// This guards the semantic boundary: callers MUST provide drag_origin
+/// for Drag/Active phases, otherwise the system returns None rather
+/// than inferring origin.
+#[test]
+fn test_stage12_drag_without_origin_produces_none() {
+    let lv = make_test_listview(
+        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        40.0,
+    );
+
+    let point = Point::new(170.0, 20.0);
+    let intent = lv.resolve_column_reorder_intent(point, InteractionPhase::Drag, None);
+
+    assert_eq!(intent, ColumnReorderIntent::None);
+}
+
 /// Stage 12: DragCandidate and Dragging produce None directive.
 #[test]
 fn test_stage12_non_drop_intents_produce_none_directive() {
