@@ -860,15 +860,12 @@ impl Widget for ScrollArea {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // RFC-HAL-154: Seal on first layout.
-        // INV-SEAL-1: First layout seals all deferred fields.
-        if !self.is_sealed() {
-            assert!(
-                self.is_fully_wired(),
-                "ScrollArea::layout called before fully wired (RFC-HAL-154: wiring incomplete)"
-            );
-            self.seal();
-        }
+        // RFC-HAL-154: Engine seals widgets via enforce_deferred_wiring() before layout.
+        // INV-SEAL-ENG-4: Widgets MUST NOT call seal() themselves (engine owns lifecycle).
+        debug_assert!(
+            self.is_sealed(),
+            "ScrollArea::layout called before engine sealed (RFC-HAL-154: INV-SEAL-ENG-2)"
+        );
 
         // RFC-HAL-154: content is guaranteed wired+sealed at this point.
         let content = self.content.get();
@@ -1279,6 +1276,14 @@ impl Widget for ScrollArea {
     /// are denied layout transitions because anchor preservation takes priority.
     fn has_pending_anchor_resolution(&self) -> bool {
         self.state.is_anchor_dirty()
+    }
+
+    /// RFC-HAL-154: Expose DeferredWiring for engine-controlled sealing.
+    /// INV-SEAL-ENG-4: Widgets MUST NOT call seal() themselves (engine owns lifecycle).
+    fn deferred_wiring_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::core::deferred_wiring::DeferredWiring> {
+        Some(self)
     }
 }
 

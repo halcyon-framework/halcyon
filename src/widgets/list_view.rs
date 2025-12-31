@@ -415,14 +415,12 @@ impl Widget for ListViewContentContainer {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // Seal on first layout.
-        if !self.is_sealed() {
-            assert!(
-                self.is_fully_wired(),
-                "ListViewContentContainer::layout called before fully wired (RFC-HAL-154: wiring incomplete)"
-            );
-            self.seal();
-        }
+        // RFC-HAL-154: Engine seals widgets via enforce_deferred_wiring() before layout.
+        // INV-SEAL-ENG-4: Widgets MUST NOT call seal() themselves (engine owns lifecycle).
+        debug_assert!(
+            self.is_sealed(),
+            "ListViewContentContainer::layout called before engine sealed (RFC-HAL-154: INV-SEAL-ENG-2)"
+        );
 
         // INV-LV-LAYOUT-3: Body height = remaining after header/footer.
         // ListView sets our constraints to exact body size.
@@ -465,6 +463,14 @@ impl Widget for ListViewContentContainer {
         // INV-LV-CONTAIN-2: Hard clip boundary exactly matching body rect.
         // INV-LV-CONTAIN-3: Body pixels MUST NEVER appear in header/footer rects.
         Some(self.cached_rect)
+    }
+
+    /// RFC-HAL-154: Expose DeferredWiring for engine-controlled sealing.
+    /// INV-SEAL-ENG-4: Widgets MUST NOT call seal() themselves (engine owns lifecycle).
+    fn deferred_wiring_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::core::deferred_wiring::DeferredWiring> {
+        Some(self)
     }
 }
 
@@ -772,14 +778,12 @@ impl Widget for ListView {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // Seal on first layout.
-        if !self.is_sealed() {
-            assert!(
-                self.is_fully_wired(),
-                "ListView::layout called before fully wired (RFC-HAL-154: wiring incomplete)"
-            );
-            self.seal();
-        }
+        // RFC-HAL-154: Engine seals widgets via enforce_deferred_wiring() before layout.
+        // INV-SEAL-ENG-4: Widgets MUST NOT call seal() themselves (engine owns lifecycle).
+        debug_assert!(
+            self.is_sealed(),
+            "ListView::layout called before engine sealed (RFC-HAL-154: INV-SEAL-ENG-2)"
+        );
 
         // Get wired NodeIds.
         let header_id = self.header.get();
@@ -874,6 +878,14 @@ impl Widget for ListView {
 
     fn hit_testable(&self) -> bool {
         false // Let children handle hit testing
+    }
+
+    /// RFC-HAL-154: Expose DeferredWiring for engine-controlled sealing.
+    /// INV-SEAL-ENG-4: Widgets MUST NOT call seal() themselves (engine owns lifecycle).
+    fn deferred_wiring_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::core::deferred_wiring::DeferredWiring> {
+        Some(self)
     }
 }
 

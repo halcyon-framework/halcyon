@@ -1147,6 +1147,13 @@ fn layout_node(
     // INV-PHASE-TRANSITION-1: Phase transitions happen in pre_layout(), not in layout().
     widget.pre_layout();
 
+    // RFC-HAL-154: Engine-controlled deferred wiring enforcement.
+    // INV-SEAL-ENG-1: Layout MUST NOT run unless fully wired.
+    // INV-SEAL-ENG-2: Engine seals exactly once, before first layout.
+    if let Some(dw) = widget.deferred_wiring_mut() {
+        crate::core::deferred_wiring::enforce_deferred_wiring(dw);
+    }
+
     // RFC-HAL-086 Stage 2: Call layout with children slice, extract size from LayoutResult
     let result = widget.layout(&mut cx, constraints, &children);
     let size = result.size;

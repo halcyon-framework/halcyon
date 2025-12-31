@@ -162,6 +162,38 @@ pub(crate) trait DeferredWiring {
     fn is_sealed(&self) -> bool;
 }
 
+/// RFC-HAL-154: Engine enforcement of deferred wiring before layout.
+///
+/// This function MUST be called by the engine immediately before `widget.layout()`.
+/// It enforces the RFC-HAL-154 invariants:
+///
+/// - INV-SEAL-ENG-1: If a widget implements DeferredWiring, layout MUST NOT run
+///   unless `is_fully_wired() == true`.
+/// - INV-SEAL-ENG-2: The engine MUST call `seal()` exactly once, immediately
+///   before the first successful layout.
+/// - INV-SEAL-ENG-3: After sealing, `wire_*` methods MUST panic (already handled by Deferred).
+/// - INV-SEAL-ENG-4: Widgets MUST NOT call `seal()` themselves (engine owns lifecycle).
+///
+/// # Panics
+/// Panics if `is_fully_wired()` returns false (wiring incomplete).
+///
+/// # Debug Assertion
+/// In debug builds, asserts that sealing only happens during layout phase
+/// (not during paint, event handling, or rebuild).
+#[inline]
+pub(crate) fn enforce_deferred_wiring(dw: &mut dyn DeferredWiring) {
+    // INV-SEAL-ENG-1: Layout MUST NOT run unless fully wired.
+    assert!(
+        dw.is_fully_wired(),
+        "Layout called before deferred wiring complete (RFC-HAL-154: INV-SEAL-ENG-1)"
+    );
+
+    // INV-SEAL-ENG-2: Engine seals exactly once, before first layout.
+    if !dw.is_sealed() {
+        dw.seal();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

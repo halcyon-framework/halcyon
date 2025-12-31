@@ -93,6 +93,13 @@ impl<'a> LayoutContext<'a> {
         // INV-PHASE-TRANSITION-1: Phase transitions happen in pre_layout(), not in layout().
         widget.pre_layout();
 
+        // RFC-HAL-154: Engine-controlled deferred wiring enforcement.
+        // INV-SEAL-ENG-1: Layout MUST NOT run unless fully wired.
+        // INV-SEAL-ENG-2: Engine seals exactly once, before first layout.
+        if let Some(dw) = widget.deferred_wiring_mut() {
+            crate::core::deferred_wiring::enforce_deferred_wiring(dw);
+        }
+
         // RFC-HAL-086 Stage 2: Call layout on child, returns LayoutResult
         let result = widget.layout(self, constraints, &children);
         let size = result.size;
@@ -138,6 +145,13 @@ impl<'a> LayoutContext<'a> {
         // RFC-HAL-134: Engine-controlled pre-layout hook.
         // INV-PHASE-TRANSITION-1: Phase transitions happen in pre_layout(), not in layout().
         widget.pre_layout();
+
+        // RFC-HAL-154: Engine-controlled deferred wiring enforcement.
+        // INV-SEAL-ENG-1: Layout MUST NOT run unless fully wired.
+        // INV-SEAL-ENG-2: Engine seals exactly once, before first layout.
+        if let Some(dw) = widget.deferred_wiring_mut() {
+            crate::core::deferred_wiring::enforce_deferred_wiring(dw);
+        }
 
         // Call layout on child, returns full LayoutResult
         let result = widget.layout(self, constraints, &children);
@@ -193,6 +207,13 @@ impl<'a> LayoutContext<'a> {
         // RFC-HAL-134: Engine-controlled pre-layout hook.
         widget.pre_layout();
 
+        // RFC-HAL-154: Engine-controlled deferred wiring enforcement.
+        // INV-SEAL-ENG-1: Layout MUST NOT run unless fully wired.
+        // INV-SEAL-ENG-2: Engine seals exactly once, before first layout.
+        if let Some(dw) = widget.deferred_wiring_mut() {
+            crate::core::deferred_wiring::enforce_deferred_wiring(dw);
+        }
+
         // Re-layout with tight constraints
         let constraints = Constraints::tight(size);
         let result = widget.layout(self, constraints, &children);
@@ -240,6 +261,13 @@ impl<'a> LayoutContext<'a> {
 
         // RFC-HAL-134: Engine-controlled pre-layout hook.
         widget.pre_layout();
+
+        // RFC-HAL-154: Engine-controlled deferred wiring enforcement.
+        // INV-SEAL-ENG-1: Layout MUST NOT run unless fully wired.
+        // INV-SEAL-ENG-2: Engine seals exactly once, before first layout.
+        if let Some(dw) = widget.deferred_wiring_mut() {
+            crate::core::deferred_wiring::enforce_deferred_wiring(dw);
+        }
 
         // RFC-HAL-086 Stage 2: Re-layout with provided constraints, extract size
         let result = widget.layout(self, constraints, &children);
@@ -996,5 +1024,25 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         _action: crate::core::input_projection::ProjectedAction,
     ) -> bool {
         false
+    }
+
+    // ========================================================================
+    // RFC-HAL-154: Deferred Wiring Access
+    // ========================================================================
+
+    /// RFC-HAL-154: Return mutable access to DeferredWiring if this widget uses deferred wiring.
+    ///
+    /// The engine uses this hook to:
+    /// - INV-SEAL-ENG-1: Verify wiring is complete before first layout
+    /// - INV-SEAL-ENG-2: Seal the widget exactly once, immediately before first layout
+    ///
+    /// Widgets that implement DeferredWiring MUST override this to return `Some(self)`.
+    /// Widgets MUST NOT call `seal()` themselves anymore (engine owns lifecycle).
+    ///
+    /// Default: None (widget does not use deferred wiring)
+    fn deferred_wiring_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::core::deferred_wiring::DeferredWiring> {
+        None
     }
 }
