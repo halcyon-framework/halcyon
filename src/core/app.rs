@@ -2866,6 +2866,9 @@ impl AppRoot {
             }
 
             if needs {
+                // INV-REBUILD-1: Consume screen rebuild flag to prevent spurious next-frame rebuild
+                let _ = entry.screen.take_rebuild_flag();
+
                 #[cfg(debug_assertions)]
                 tracing::debug!("rebuild_active_view: base screen REBUILDING");
 
@@ -2920,6 +2923,9 @@ impl AppRoot {
                 }
 
                 if needs {
+                    // INV-REBUILD-1: Consume screen rebuild flag to prevent spurious next-frame rebuild
+                    let _ = entry.screen.take_rebuild_flag();
+
                     #[cfg(debug_assertions)]
                     tracing::debug!("rebuild_active_view: modal[{}] REBUILDING", idx);
 
