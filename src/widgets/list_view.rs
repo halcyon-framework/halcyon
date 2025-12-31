@@ -343,6 +343,76 @@ pub enum ListViewPointerDirective {
 }
 
 // ============================================================================
+// Column Interaction Intent Model (Stage 11)
+// ============================================================================
+//
+// DESIGN PRINCIPLE:
+//
+// Stage 11 defines *what the user intends to do with columns*, not *what actually happens*.
+// Execution is deferred to later stages (router / controller / model owner).
+//
+// INVARIANTS:
+//
+// INV-LV-COL-INTENT-1: Column interaction resolution is intent-only and side-effect free.
+// INV-LV-COL-INTENT-2: Column interaction does NOT reorder, resize, or mutate columns.
+// INV-LV-COL-INTENT-3: DragHeader intent does not imply capture or mutation.
+//
+// FORBIDDEN:
+//
+// FORBID-LV-COL-INTENT-1: No column order or width changes in Stage 11.
+
+/// Column-level interaction intents (Stage 11).
+///
+/// This enum represents **pure, declarative signals** about column header interactions.
+/// It does NOT cause any mutation — it describes what the user intends to do.
+///
+/// # Invariants
+///
+/// - INV-LV-COL-INTENT-1: Resolution is side-effect free.
+/// - INV-LV-COL-INTENT-2: No column mutation.
+/// - INV-LV-COL-INTENT-3: DragHeader does not imply capture.
+/// - FORBID-LV-COL-INTENT-1: No column order/width changes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ColumnInteractionIntent {
+    /// No column interaction at this point.
+    None,
+
+    /// Pointer is over column header body (not resize edge).
+    HoverHeader {
+        /// Stable column identity.
+        column_id: ColumnId,
+        /// Visual position (transient).
+        column_index: ColumnIndex,
+    },
+
+    /// Press on header body (potential drag/reorder candidate).
+    PressHeader {
+        /// Stable column identity.
+        column_id: ColumnId,
+        /// Visual position (transient).
+        column_index: ColumnIndex,
+    },
+
+    /// Drag gesture detected on header body (intent to reorder).
+    DragHeader {
+        /// Stable column identity.
+        column_id: ColumnId,
+        /// Visual position (transient).
+        column_index: ColumnIndex,
+        /// Horizontal drag delta from press point.
+        delta_x: f32,
+    },
+
+    /// Context/menu request (right click or equivalent).
+    HeaderContext {
+        /// Stable column identity.
+        column_id: ColumnId,
+        /// Visual position (transient).
+        column_index: ColumnIndex,
+    },
+}
+
+// ============================================================================
 // Column Resize Interaction State Machine (Stage 2)
 // ============================================================================
 //
@@ -2018,6 +2088,115 @@ impl ListView {
 
         // All other cases: Ignore
         ListViewPointerDirective::Ignore
+    }
+
+    // ========================================================================
+    // Column Interaction Intent Resolver (Stage 11)
+    // ========================================================================
+    //
+    // INV-LV-COL-INTENT-1: Column interaction resolution is intent-only and side-effect free.
+    // INV-LV-COL-INTENT-2: Column interaction does NOT reorder, resize, or mutate columns.
+    // INV-LV-COL-INTENT-3: DragHeader intent does not imply capture or mutation.
+    // FORBID-LV-COL-INTENT-1: No column order or width changes in Stage 11.
+
+    /// Resolve column interaction intent for a given point and phase.
+    ///
+    /// This method produces **pure, declarative intents** for column header interactions.
+    /// It does NOT cause any mutation — it describes what the user intends to do.
+    ///
+    /// # Semantic Boundaries (Stage 11)
+    ///
+    /// - **Resize edges take precedence**: If the point is in a resize zone, this method
+    ///   returns `ColumnInteractionIntent::None` — resize is handled by the existing
+    ///   `resolve_interaction()` path.
+    ///
+    /// - **During active resize**: Returns `None` — resize owns all interaction.
+    ///
+    /// - **Header body only**: Only the Cell zone of column headers produces column intents.
+    ///
+    /// # Arguments
+    /// * `point` - Point in ListView-local coordinates.
+    /// * `phase` - The current interaction phase (from pointer lifecycle).
+    ///
+    /// # Returns
+    /// The resolved column interaction intent, or `ColumnInteractionIntent::None` if:
+    /// - Point is not in header body (resize zones excluded)
+    /// - Active resize is in progress
+    /// - Point is outside all columns
+    ///
+    /// # Invariants Enforced
+    ///
+    /// - INV-LV-COL-INTENT-1: Resolution is side-effect free.
+    /// - INV-LV-COL-INTENT-2: No column mutation.
+    /// - INV-LV-COL-INTENT-3: DragHeader does not imply capture.
+    /// - FORBID-LV-COL-INTENT-1: No column order/width changes.
+    ///
+    /// # Side Effects
+    /// None. This is a pure query function.
+    pub fn resolve_column_interaction(
+        &self,
+        point: Point,
+        phase: InteractionPhase,
+    ) -> ColumnInteractionIntent {
+        // INV-LV-COL-INTENT-1: This is a pure query function — no mutation.
+
+        // During active resize, column interaction is suppressed.
+        if self.is_resizing() {
+            return ColumnInteractionIntent::None;
+        }
+
+        // Use existing hit-testing infrastructure.
+        let hit = match self.hit_test_column(point) {
+            Some(h) => h,
+            None => return ColumnInteractionIntent::None,
+        };
+
+        // Only process Cell zone — resize zones are handled by resize interaction path.
+        let (column_id, column_index) = match hit {
+            ListViewHit::ColumnHeader {
+                column_id,
+                column_index,
+                zone: ColumnHeaderZone::Cell,
+            } => (column_id, column_index),
+
+            // Resize zones → no column interaction intent.
+            ListViewHit::ColumnHeader {
+                zone: ColumnHeaderZone::ResizeLeft | ColumnHeaderZone::ResizeRight,
+                ..
+            } => return ColumnInteractionIntent::None,
+        };
+
+        // Map phase to column interaction intent.
+        // INV-LV-COL-INTENT-2: No mutation — just return the intent.
+        match phase {
+            InteractionPhase::Hover => ColumnInteractionIntent::HoverHeader {
+                column_id,
+                column_index,
+            },
+            InteractionPhase::Press => ColumnInteractionIntent::PressHeader {
+                column_id,
+                column_index,
+            },
+            InteractionPhase::Drag => {
+                // INV-LV-COL-INTENT-3: DragHeader does not imply capture or mutation.
+                // delta_x would typically come from pointer state tracking; for now,
+                // we emit 0.0 since Stage 11 is intent-only.
+                ColumnInteractionIntent::DragHeader {
+                    column_id,
+                    column_index,
+                    delta_x: 0.0,
+                }
+            }
+            InteractionPhase::Active => {
+                // Active phase for column header → treat as drag continuation.
+                // INV-LV-COL-INTENT-3: No capture/mutation implied.
+                ColumnInteractionIntent::DragHeader {
+                    column_id,
+                    column_index,
+                    delta_x: 0.0,
+                }
+            }
+        }
     }
 }
 
@@ -4368,6 +4547,324 @@ mod tests {
         assert!(
             (col0_width - 122.0).abs() < 1.0,
             "Column width should be ~122 (original 100 + delta 22)"
+        );
+    }
+
+    // ========================================================================
+    // Stage 11: Column Interaction Intent Tests
+    // ========================================================================
+    //
+    // These tests prove that resolve_column_interaction() is pure,
+    // returns correct intents, and respects resize zone boundaries.
+    //
+    // INV-LV-COL-INTENT-1: Resolution is side-effect free.
+    // INV-LV-COL-INTENT-2: No column mutation.
+
+    /// Stage 11: Hover on header body → HoverHeader.
+    #[test]
+    fn test_stage11_hover_header_body_returns_hover_intent() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Point in middle of first column header (Cell zone).
+        let point = Point::new(50.0, 20.0);
+        let intent = lv.resolve_column_interaction(point, InteractionPhase::Hover);
+
+        match intent {
+            ColumnInteractionIntent::HoverHeader {
+                column_id,
+                column_index,
+            } => {
+                assert_eq!(column_id, ColumnId(1));
+                assert_eq!(column_index, ColumnIndex(0));
+            }
+            other => panic!("Expected HoverHeader, got {:?}", other),
+        }
+    }
+
+    /// Stage 11: Press on header body → PressHeader.
+    #[test]
+    fn test_stage11_press_header_body_returns_press_intent() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Point in middle of second column header (Cell zone).
+        let point = Point::new(170.0, 20.0);
+        let intent = lv.resolve_column_interaction(point, InteractionPhase::Press);
+
+        match intent {
+            ColumnInteractionIntent::PressHeader {
+                column_id,
+                column_index,
+            } => {
+                assert_eq!(column_id, ColumnId(2));
+                assert_eq!(column_index, ColumnIndex(1));
+            }
+            other => panic!("Expected PressHeader, got {:?}", other),
+        }
+    }
+
+    /// Stage 11: Drag phase on header body → DragHeader.
+    #[test]
+    fn test_stage11_drag_header_body_returns_drag_intent() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Point in middle of first column header (Cell zone).
+        let point = Point::new(50.0, 20.0);
+        let intent = lv.resolve_column_interaction(point, InteractionPhase::Drag);
+
+        match intent {
+            ColumnInteractionIntent::DragHeader {
+                column_id,
+                column_index,
+                delta_x,
+            } => {
+                assert_eq!(column_id, ColumnId(1));
+                assert_eq!(column_index, ColumnIndex(0));
+                assert_eq!(delta_x, 0.0, "Stage 11 emits delta_x=0.0 (intent only)");
+            }
+            other => panic!("Expected DragHeader, got {:?}", other),
+        }
+    }
+
+    /// Stage 11: Active phase on header body → DragHeader.
+    #[test]
+    fn test_stage11_active_header_body_returns_drag_intent() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Point in middle of second column header (Cell zone).
+        let point = Point::new(170.0, 20.0);
+        let intent = lv.resolve_column_interaction(point, InteractionPhase::Active);
+
+        match intent {
+            ColumnInteractionIntent::DragHeader {
+                column_id,
+                column_index,
+                delta_x,
+            } => {
+                assert_eq!(column_id, ColumnId(2));
+                assert_eq!(column_index, ColumnIndex(1));
+                assert_eq!(delta_x, 0.0, "Stage 11 emits delta_x=0.0 (intent only)");
+            }
+            other => panic!("Expected DragHeader, got {:?}", other),
+        }
+    }
+
+    /// Stage 11: Resize edge never emits column header intents.
+    #[test]
+    fn test_stage11_resize_edge_returns_none() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Point in resize zone (right edge of first column).
+        let resize_point = Point::new(98.0, 20.0);
+
+        for phase in [
+            InteractionPhase::Hover,
+            InteractionPhase::Press,
+            InteractionPhase::Drag,
+            InteractionPhase::Active,
+        ] {
+            let intent = lv.resolve_column_interaction(resize_point, phase);
+            assert_eq!(
+                intent,
+                ColumnInteractionIntent::None,
+                "Resize zone must return None for phase {:?}",
+                phase
+            );
+        }
+
+        // Point in resize zone (left edge of second column).
+        let resize_left_point = Point::new(101.0, 20.0);
+
+        for phase in [
+            InteractionPhase::Hover,
+            InteractionPhase::Press,
+            InteractionPhase::Drag,
+            InteractionPhase::Active,
+        ] {
+            let intent = lv.resolve_column_interaction(resize_left_point, phase);
+            assert_eq!(
+                intent,
+                ColumnInteractionIntent::None,
+                "Resize zone (left) must return None for phase {:?}",
+                phase
+            );
+        }
+    }
+
+    /// Stage 11: During active resize → no column intents emitted.
+    #[test]
+    fn test_stage11_during_resize_returns_none() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Start resize.
+        assert!(lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0));
+        assert!(lv.is_resizing());
+
+        // Point in middle of header body (Cell zone) — should still return None.
+        let point = Point::new(50.0, 20.0);
+
+        for phase in [
+            InteractionPhase::Hover,
+            InteractionPhase::Press,
+            InteractionPhase::Drag,
+            InteractionPhase::Active,
+        ] {
+            let intent = lv.resolve_column_interaction(point, phase);
+            assert_eq!(
+                intent,
+                ColumnInteractionIntent::None,
+                "During active resize, column intent must be None for phase {:?}",
+                phase
+            );
+        }
+    }
+
+    /// Stage 11: Query purity — resolve_column_interaction does not mutate state.
+    /// INV-LV-COL-INTENT-1
+    #[test]
+    fn test_stage11_resolve_column_interaction_pure() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        let before = capture_resize_state(&lv);
+        let columns_before: Vec<f32> = lv.columns.iter().map(|c| c.width).collect();
+
+        // Call resolve_column_interaction many times with various inputs.
+        let point = Point::new(50.0, 20.0);
+        for phase in [
+            InteractionPhase::Hover,
+            InteractionPhase::Press,
+            InteractionPhase::Drag,
+            InteractionPhase::Active,
+        ] {
+            let _ = lv.resolve_column_interaction(point, phase);
+        }
+
+        let after = capture_resize_state(&lv);
+        let columns_after: Vec<f32> = lv.columns.iter().map(|c| c.width).collect();
+
+        assert_eq!(
+            before, after,
+            "resolve_column_interaction must not mutate resize state"
+        );
+        assert_eq!(
+            columns_before, columns_after,
+            "resolve_column_interaction must not mutate column widths"
+        );
+    }
+
+    /// Stage 11: Query purity during resize — resolve_column_interaction does not mutate state.
+    /// INV-LV-COL-INTENT-1
+    #[test]
+    fn test_stage11_resolve_column_interaction_pure_during_resize() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Start resize.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        lv.update_resize_position(110.0);
+
+        let before = capture_resize_state(&lv);
+        let columns_before: Vec<f32> = lv.columns.iter().map(|c| c.width).collect();
+
+        // Call resolve_column_interaction many times.
+        let point = Point::new(50.0, 20.0);
+        for phase in [
+            InteractionPhase::Hover,
+            InteractionPhase::Press,
+            InteractionPhase::Drag,
+            InteractionPhase::Active,
+        ] {
+            let _ = lv.resolve_column_interaction(point, phase);
+        }
+
+        let after = capture_resize_state(&lv);
+        let columns_after: Vec<f32> = lv.columns.iter().map(|c| c.width).collect();
+
+        assert_eq!(
+            before, after,
+            "resolve_column_interaction must not mutate resize state during resize"
+        );
+        assert_eq!(
+            columns_before, columns_after,
+            "resolve_column_interaction must not mutate column widths during resize"
+        );
+    }
+
+    /// Stage 11: Point outside header returns None.
+    #[test]
+    fn test_stage11_point_outside_header_returns_none() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Point below header (in body area).
+        let point_body = Point::new(50.0, 50.0);
+        let intent = lv.resolve_column_interaction(point_body, InteractionPhase::Hover);
+        assert_eq!(
+            intent,
+            ColumnInteractionIntent::None,
+            "Point below header must return None"
+        );
+
+        // Point above header (negative Y).
+        let point_above = Point::new(50.0, -5.0);
+        let intent = lv.resolve_column_interaction(point_above, InteractionPhase::Hover);
+        assert_eq!(
+            intent,
+            ColumnInteractionIntent::None,
+            "Point above header must return None"
+        );
+
+        // Point to the right of all columns.
+        let point_right = Point::new(300.0, 20.0);
+        let intent = lv.resolve_column_interaction(point_right, InteractionPhase::Hover);
+        assert_eq!(
+            intent,
+            ColumnInteractionIntent::None,
+            "Point right of columns must return None"
+        );
+    }
+
+    /// Stage 11: Column order is not mutated (FORBID-LV-COL-INTENT-1).
+    #[test]
+    fn test_stage11_column_order_not_mutated() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![
+            ColumnDef::new(1, 100.0),
+            ColumnDef::new(2, 150.0),
+            ColumnDef::new(3, 80.0),
+        ]);
+        lv.prepare_test_geometry(40.0);
+
+        let order_before: Vec<ColumnId> = lv.columns.iter().map(|c| c.id).collect();
+
+        // Simulate drag gestures on all columns.
+        for x in [50.0, 170.0, 280.0] {
+            let point = Point::new(x, 20.0);
+            let _ = lv.resolve_column_interaction(point, InteractionPhase::Hover);
+            let _ = lv.resolve_column_interaction(point, InteractionPhase::Press);
+            let _ = lv.resolve_column_interaction(point, InteractionPhase::Drag);
+            let _ = lv.resolve_column_interaction(point, InteractionPhase::Active);
+        }
+
+        let order_after: Vec<ColumnId> = lv.columns.iter().map(|c| c.id).collect();
+        assert_eq!(
+            order_before, order_after,
+            "FORBID-LV-COL-INTENT-1: Column order must not change in Stage 11"
         );
     }
 }
