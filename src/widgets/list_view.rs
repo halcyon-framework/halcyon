@@ -201,6 +201,169 @@ pub enum ListViewHit {
     // Future: Body, Footer variants (not in Stage 1)
 }
 
+// ============================================================================
+// Column Resize Interaction State Machine (Stage 2)
+// ============================================================================
+//
+// DESIGN PRINCIPLES:
+//
+// 1. State only - no width mutation during drag
+// 2. Pure proposal function - deterministic, no side effects
+// 3. Transactional - can cancel without effect
+//
+// INVARIANTS:
+//
+// INV-LV-RESIZE-STATE-1: Resize state is explicit struct, not scattered fields.
+// INV-LV-RESIZE-STATE-2: Active resize captures immutable snapshot of initial widths.
+// INV-LV-RESIZE-PURE-1: compute_proposed_widths() is pure - same inputs → same outputs.
+// INV-LV-RESIZE-BOUND-1: No proposed width may go below MIN_COLUMN_WIDTH_PX.
+// INV-LV-RESIZE-SCOPE-1: Resize affects exactly one column width (the one being resized).
+//
+// FORBIDDEN:
+//
+// FORBID-LV-RESIZE-1: Mutating column widths during drag.
+// FORBID-LV-RESIZE-2: Cross-column width redistribution.
+// FORBID-LV-RESIZE-3: Closures or callbacks in resize state.
+
+/// Minimum column width in pixels.
+///
+/// INV-LV-RESIZE-BOUND-1: No column may be resized below this value.
+/// This prevents zero-width columns and maintains visual usability.
+pub const MIN_COLUMN_WIDTH_PX: f32 = 20.0;
+
+/// Which edge of a column is being resized.
+///
+/// Note: ResizeLeft means dragging the left edge of column N,
+/// which actually resizes column N-1 (the column to the left).
+/// ResizeRight means dragging the right edge of column N,
+/// which resizes column N itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResizeEdge {
+    /// Resizing via left edge (affects previous column).
+    Left,
+    /// Resizing via right edge (affects this column).
+    Right,
+}
+
+/// Snapshot of column widths at resize start.
+///
+/// INV-LV-RESIZE-STATE-2: Immutable after creation.
+/// Used to compute proposed widths from pointer delta.
+#[derive(Debug, Clone)]
+pub struct ColumnWidthSnapshot {
+    /// Widths indexed by visual position (ColumnIndex).
+    /// Only visible columns are included.
+    widths: Vec<f32>,
+}
+
+impl ColumnWidthSnapshot {
+    /// Create a snapshot from current visible column widths.
+    pub fn capture(columns: &[ColumnDef]) -> Self {
+        let widths = columns
+            .iter()
+            .filter(|c| c.visible)
+            .map(|c| c.width)
+            .collect();
+        Self { widths }
+    }
+
+    /// Get width at visual index.
+    pub fn get(&self, index: usize) -> Option<f32> {
+        self.widths.get(index).copied()
+    }
+
+    /// Number of columns in snapshot.
+    pub fn len(&self) -> usize {
+        self.widths.len()
+    }
+
+    /// Whether snapshot is empty.
+    pub fn is_empty(&self) -> bool {
+        self.widths.is_empty()
+    }
+}
+
+/// Active column resize interaction state.
+///
+/// INV-LV-RESIZE-STATE-1: All resize state is contained here.
+/// Created when resize starts, consumed when resize ends.
+#[derive(Debug, Clone)]
+pub struct ResizeInteractionState {
+    /// Visual index of the column being resized.
+    ///
+    /// For ResizeEdge::Right, this is the column whose width changes.
+    /// For ResizeEdge::Left, this is the column to the RIGHT of the separator;
+    /// the column that actually resizes is `target_column_index - 1`.
+    pub target_column_index: ColumnIndex,
+
+    /// Which edge initiated the resize.
+    pub edge: ResizeEdge,
+
+    /// Initial pointer X position (in ListView-local coordinates).
+    pub initial_pointer_x: f32,
+
+    /// Snapshot of all column widths at resize start.
+    pub initial_widths: ColumnWidthSnapshot,
+}
+
+impl ResizeInteractionState {
+    /// Create new resize state.
+    ///
+    /// # Arguments
+    /// * `target_column_index` - Visual index of column where resize started
+    /// * `edge` - Which edge (left/right) is being dragged
+    /// * `initial_pointer_x` - Pointer X at drag start
+    /// * `columns` - Current column definitions (for snapshot)
+    pub fn new(
+        target_column_index: ColumnIndex,
+        edge: ResizeEdge,
+        initial_pointer_x: f32,
+        columns: &[ColumnDef],
+    ) -> Self {
+        Self {
+            target_column_index,
+            edge,
+            initial_pointer_x,
+            initial_widths: ColumnWidthSnapshot::capture(columns),
+        }
+    }
+
+    /// Get the visual index of the column whose width actually changes.
+    ///
+    /// For ResizeRight, this is the target column.
+    /// For ResizeLeft, this is the column before the target.
+    pub fn resized_column_index(&self) -> Option<ColumnIndex> {
+        match self.edge {
+            ResizeEdge::Right => Some(self.target_column_index),
+            ResizeEdge::Left => {
+                // Left edge of column N resizes column N-1
+                if self.target_column_index.0 > 0 {
+                    Some(ColumnIndex(self.target_column_index.0 - 1))
+                } else {
+                    // First column has no left resize (shouldn't happen per hit-test)
+                    None
+                }
+            }
+        }
+    }
+}
+
+/// Proposed column widths from a resize operation.
+///
+/// INV-LV-RESIZE-PURE-1: Output of pure computation, not applied state.
+/// The caller decides whether to commit these widths.
+#[derive(Debug, Clone)]
+pub struct ProposedColumnWidths {
+    /// Proposed widths indexed by visual position.
+    pub widths: Vec<f32>,
+    /// Index of the column that was resized.
+    pub resized_index: ColumnIndex,
+    /// Delta applied to the resized column.
+    pub delta: f32,
+    /// Whether the resize was clamped by MIN_COLUMN_WIDTH_PX.
+    pub was_clamped: bool,
+}
+
 /// Computed column geometry for a frame.
 ///
 /// INV-LV-COLS-1: Computed once per frame from column model and horizontal scroll offset.
@@ -723,6 +886,21 @@ pub struct ListView {
     /// INV-LV-HIT-GEOM-1: Debug assertion - hit_test_column() before layout is a bug.
     /// In release builds, stale/empty geometry results in safe "no hit" returns.
     layout_performed: bool,
+
+    // ========================================================================
+    // Column Resize State (Stage 2)
+    // ========================================================================
+    //
+    // INV-LV-RESIZE-STATE-1: Resize state is explicit struct, not scattered fields.
+    // FORBID-LV-RESIZE-1: Mutating column widths during drag.
+    /// Active resize interaction, if any.
+    ///
+    /// None = no resize in progress.
+    /// Some = resize active, contains snapshot and tracking state.
+    ///
+    /// State is created by begin_resize(), consumed by cancel_resize() or
+    /// commit_resize() (Stage 3).
+    active_resize: Option<ResizeInteractionState>,
 }
 
 impl ListView {
@@ -749,6 +927,8 @@ impl ListView {
             frame_column_geometry: ComputedColumnGeometry::default(),
             frame_header_height: 0.0,
             layout_performed: false,
+            // Stage 2: Resize interaction state
+            active_resize: None,
         }
     }
 
@@ -978,6 +1158,148 @@ impl ListView {
 
         // Default: Cell zone (main clickable area).
         ColumnHeaderZone::Cell
+    }
+
+    // ========================================================================
+    // Column Resize Methods (Stage 2)
+    // ========================================================================
+
+    /// Check if a resize operation is currently active.
+    pub fn is_resizing(&self) -> bool {
+        self.active_resize.is_some()
+    }
+
+    /// Get the active resize state, if any.
+    pub fn active_resize(&self) -> Option<&ResizeInteractionState> {
+        self.active_resize.as_ref()
+    }
+
+    /// Begin a column resize operation.
+    ///
+    /// Captures the initial state (pointer position, column widths snapshot).
+    /// Does NOT mutate any column widths.
+    ///
+    /// # Arguments
+    /// * `column_index` - Visual index of the column where resize started
+    /// * `edge` - Which edge (left/right) is being dragged
+    /// * `pointer_x` - Initial pointer X position
+    ///
+    /// # Returns
+    /// * `true` if resize was started
+    /// * `false` if resize could not start (invalid column, already resizing)
+    ///
+    /// # Invariants Enforced
+    /// * INV-LV-RESIZE-STATE-2: Captures immutable snapshot of initial widths
+    /// * FORBID-LV-RESIZE-1: Does not mutate column widths
+    pub fn begin_resize(
+        &mut self,
+        column_index: ColumnIndex,
+        edge: ResizeEdge,
+        pointer_x: f32,
+    ) -> bool {
+        // Already resizing? Don't start a new one.
+        if self.active_resize.is_some() {
+            return false;
+        }
+
+        // Validate column index.
+        let visible_count = self.columns.iter().filter(|c| c.visible).count();
+        if column_index.0 >= visible_count {
+            return false;
+        }
+
+        // Validate edge constraints.
+        match edge {
+            ResizeEdge::Left => {
+                // Left edge of first column cannot be resized.
+                if column_index.0 == 0 {
+                    return false;
+                }
+            }
+            ResizeEdge::Right => {
+                // Right edge of last column cannot be resized (no separator).
+                // Actually, per Stage 1 hit-test logic, last column has no ResizeRight zone.
+                // But we allow it here for flexibility - the caller controls this.
+            }
+        }
+
+        // Create resize state.
+        self.active_resize = Some(ResizeInteractionState::new(
+            column_index,
+            edge,
+            pointer_x,
+            &self.columns,
+        ));
+
+        true
+    }
+
+    /// Compute proposed column widths from current pointer position.
+    ///
+    /// This is a PURE function:
+    /// - Same inputs → same outputs
+    /// - No side effects
+    /// - Does NOT mutate column widths
+    ///
+    /// # Arguments
+    /// * `current_pointer_x` - Current pointer X position
+    ///
+    /// # Returns
+    /// * `Some(ProposedColumnWidths)` if resize is active
+    /// * `None` if no resize is active
+    ///
+    /// # Invariants Enforced
+    /// * INV-LV-RESIZE-PURE-1: Pure computation, no side effects
+    /// * INV-LV-RESIZE-BOUND-1: Width clamped to MIN_COLUMN_WIDTH_PX
+    /// * INV-LV-RESIZE-SCOPE-1: Only one column width changes
+    pub fn compute_proposed_widths(&self, current_pointer_x: f32) -> Option<ProposedColumnWidths> {
+        let state = self.active_resize.as_ref()?;
+
+        // Compute delta from initial position.
+        let delta = current_pointer_x - state.initial_pointer_x;
+
+        // Get the column index that actually changes.
+        let resized_index = state.resized_column_index()?;
+
+        // Get initial width of the column being resized.
+        let initial_width = state.initial_widths.get(resized_index.0)?;
+
+        // Compute new width with clamping.
+        // For right edge: positive delta increases width.
+        // For left edge: positive delta (moving right) decreases width of left column.
+        let width_delta = match state.edge {
+            ResizeEdge::Right => delta,
+            ResizeEdge::Left => -delta, // Inverted: moving right shrinks the left column
+        };
+
+        let proposed_width = initial_width + width_delta;
+        let clamped_width = proposed_width.max(MIN_COLUMN_WIDTH_PX);
+        let was_clamped = clamped_width != proposed_width;
+
+        // Compute actual delta after clamping.
+        let actual_delta = clamped_width - initial_width;
+
+        // Build proposed widths array (copy initial, modify one).
+        let mut widths: Vec<f32> = (0..state.initial_widths.len())
+            .map(|i| state.initial_widths.get(i).unwrap_or(0.0))
+            .collect();
+
+        widths[resized_index.0] = clamped_width;
+
+        Some(ProposedColumnWidths {
+            widths,
+            resized_index,
+            delta: actual_delta,
+            was_clamped,
+        })
+    }
+
+    /// Cancel the active resize operation without applying changes.
+    ///
+    /// # Invariants Enforced
+    /// * FORBID-LV-RESIZE-1: Column widths remain unchanged
+    pub fn cancel_resize(&mut self) {
+        self.active_resize = None;
     }
 }
 
@@ -1523,5 +1845,245 @@ mod tests {
                 assert_eq!(column_index, ColumnIndex(1)); // Visual index=1
             }
         }
+    }
+
+    // ========================================================================
+    // Column Resize State Machine Tests (Stage 2)
+    // ========================================================================
+
+    /// Test: begin_resize captures initial state correctly.
+    #[test]
+    fn test_resize_begin_captures_state() {
+        let mut lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+            40.0,
+        );
+
+        assert!(!lv.is_resizing());
+
+        // Begin resize on column 0, right edge.
+        let started = lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        assert!(started);
+        assert!(lv.is_resizing());
+
+        // Verify captured state.
+        let state = lv.active_resize().unwrap();
+        assert_eq!(state.target_column_index, ColumnIndex(0));
+        assert_eq!(state.edge, ResizeEdge::Right);
+        assert_eq!(state.initial_pointer_x, 95.0);
+        assert_eq!(state.initial_widths.len(), 2);
+        assert_eq!(state.initial_widths.get(0), Some(100.0));
+        assert_eq!(state.initial_widths.get(1), Some(150.0));
+    }
+
+    /// Test: begin_resize fails when already resizing.
+    #[test]
+    fn test_resize_begin_fails_when_active() {
+        let mut lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+            40.0,
+        );
+
+        // Start first resize.
+        assert!(lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0));
+
+        // Try to start second resize - should fail.
+        assert!(!lv.begin_resize(ColumnIndex(1), ResizeEdge::Right, 245.0));
+    }
+
+    /// Test: begin_resize fails with invalid column index.
+    #[test]
+    fn test_resize_begin_fails_invalid_column() {
+        let mut lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+            40.0,
+        );
+
+        // Column index 5 doesn't exist.
+        assert!(!lv.begin_resize(ColumnIndex(5), ResizeEdge::Right, 100.0));
+    }
+
+    /// Test: begin_resize fails for left edge of first column.
+    #[test]
+    fn test_resize_begin_fails_first_column_left_edge() {
+        let mut lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+            40.0,
+        );
+
+        // Left edge of first column has no separator.
+        assert!(!lv.begin_resize(ColumnIndex(0), ResizeEdge::Left, 5.0));
+    }
+
+    /// Test: compute_proposed_widths returns None when not resizing.
+    #[test]
+    fn test_resize_compute_none_when_inactive() {
+        let lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+            40.0,
+        );
+
+        assert!(lv.compute_proposed_widths(200.0).is_none());
+    }
+
+    /// Test: compute_proposed_widths with positive delta (right edge).
+    #[test]
+    fn test_resize_compute_positive_delta_right_edge() {
+        let mut lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+            40.0,
+        );
+
+        // Begin resize at x=95, right edge of column 0.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+
+        // Move pointer right by 20px.
+        let proposal = lv.compute_proposed_widths(115.0).unwrap();
+
+        // Column 0 should be wider by 20px.
+        assert_eq!(proposal.resized_index, ColumnIndex(0));
+        assert!((proposal.delta - 20.0).abs() < 0.01);
+        assert!((proposal.widths[0] - 120.0).abs() < 0.01);
+        assert!((proposal.widths[1] - 150.0).abs() < 0.01); // Unchanged
+        assert!(!proposal.was_clamped);
+    }
+
+    /// Test: compute_proposed_widths with negative delta (right edge).
+    #[test]
+    fn test_resize_compute_negative_delta_right_edge() {
+        let mut lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+            40.0,
+        );
+
+        // Begin resize at x=95, right edge of column 0.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+
+        // Move pointer left by 30px.
+        let proposal = lv.compute_proposed_widths(65.0).unwrap();
+
+        // Column 0 should be narrower by 30px.
+        assert_eq!(proposal.resized_index, ColumnIndex(0));
+        assert!((proposal.delta - (-30.0)).abs() < 0.01);
+        assert!((proposal.widths[0] - 70.0).abs() < 0.01);
+        assert!(!proposal.was_clamped);
+    }
+
+    /// Test: compute_proposed_widths clamps to minimum width.
+    #[test]
+    fn test_resize_compute_clamps_to_minimum() {
+        let mut lv = make_test_listview(
+            vec![ColumnDef::new(1, 50.0), ColumnDef::new(2, 150.0)],
+            40.0,
+        );
+
+        // Begin resize at x=45, right edge of column 0.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 45.0);
+
+        // Move pointer left by 100px - would make column negative.
+        let proposal = lv.compute_proposed_widths(-55.0).unwrap();
+
+        // Should clamp to MIN_COLUMN_WIDTH_PX.
+        assert!((proposal.widths[0] - MIN_COLUMN_WIDTH_PX).abs() < 0.01);
+        assert!(proposal.was_clamped);
+    }
+
+    /// Test: compute_proposed_widths with left edge (resizes previous column).
+    #[test]
+    fn test_resize_compute_left_edge() {
+        let mut lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+            40.0,
+        );
+
+        // Begin resize at x=105, left edge of column 1.
+        // This resizes column 0 (the column to the left of the separator).
+        lv.begin_resize(ColumnIndex(1), ResizeEdge::Left, 105.0);
+
+        // Move pointer right by 20px (shrinks column 0).
+        let proposal = lv.compute_proposed_widths(125.0).unwrap();
+
+        // Column 0 should be narrower by 20px.
+        assert_eq!(proposal.resized_index, ColumnIndex(0));
+        assert!((proposal.widths[0] - 80.0).abs() < 0.01);
+        assert!((proposal.widths[1] - 150.0).abs() < 0.01); // Unchanged
+    }
+
+    /// Test: cancel_resize clears state without side effects.
+    #[test]
+    fn test_resize_cancel_clears_state() {
+        let mut lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+            40.0,
+        );
+
+        // Begin resize.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        assert!(lv.is_resizing());
+
+        // Cancel.
+        lv.cancel_resize();
+        assert!(!lv.is_resizing());
+        assert!(lv.compute_proposed_widths(200.0).is_none());
+    }
+
+    /// Test: resize state captures only visible columns.
+    #[test]
+    fn test_resize_snapshot_visible_only() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![
+            ColumnDef::new(1, 100.0),
+            ColumnDef::hidden(2, 150.0), // Hidden
+            ColumnDef::new(3, 200.0),
+        ]);
+        lv.prepare_test_geometry(40.0);
+
+        // Begin resize on visible column 1 (which is column ID 3, index 1 in visible).
+        lv.begin_resize(ColumnIndex(1), ResizeEdge::Right, 295.0);
+
+        let state = lv.active_resize().unwrap();
+        // Snapshot should have 2 visible columns only.
+        assert_eq!(state.initial_widths.len(), 2);
+        assert_eq!(state.initial_widths.get(0), Some(100.0));
+        assert_eq!(state.initial_widths.get(1), Some(200.0));
+    }
+
+    /// Test: same inputs produce same outputs (pure function).
+    #[test]
+    fn test_resize_compute_is_pure() {
+        let mut lv = make_test_listview(
+            vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+            40.0,
+        );
+
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+
+        // Call twice with same input.
+        let proposal1 = lv.compute_proposed_widths(115.0).unwrap();
+        let proposal2 = lv.compute_proposed_widths(115.0).unwrap();
+
+        // Results should be identical.
+        assert_eq!(proposal1.widths, proposal2.widths);
+        assert_eq!(proposal1.resized_index, proposal2.resized_index);
+        assert!((proposal1.delta - proposal2.delta).abs() < 0.01);
+        assert_eq!(proposal1.was_clamped, proposal2.was_clamped);
+    }
+
+    /// Test: ResizeInteractionState.resized_column_index() returns correct index.
+    #[test]
+    fn test_resize_state_resized_column_index() {
+        let columns = vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)];
+
+        // Right edge of column 0 resizes column 0.
+        let state = ResizeInteractionState::new(ColumnIndex(0), ResizeEdge::Right, 95.0, &columns);
+        assert_eq!(state.resized_column_index(), Some(ColumnIndex(0)));
+
+        // Left edge of column 1 resizes column 0.
+        let state = ResizeInteractionState::new(ColumnIndex(1), ResizeEdge::Left, 105.0, &columns);
+        assert_eq!(state.resized_column_index(), Some(ColumnIndex(0)));
+
+        // Left edge of column 0 returns None (invalid).
+        let state = ResizeInteractionState::new(ColumnIndex(0), ResizeEdge::Left, 5.0, &columns);
+        assert_eq!(state.resized_column_index(), None);
     }
 }
