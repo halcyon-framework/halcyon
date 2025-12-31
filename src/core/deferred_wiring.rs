@@ -194,6 +194,34 @@ pub(crate) fn enforce_deferred_wiring(dw: &mut dyn DeferredWiring) {
     }
 }
 
+/// RFC-HAL-154: Centralized assertion for paint/event phase seal verification.
+///
+/// This is the **single authoritative predicate** for non-layout phases.
+/// Used by paint and event guards to verify INV-SEAL-ENG-NO-PAINT-BEFORE-SEAL
+/// and INV-SEAL-ENG-NO-EVENT-BEFORE-SEAL.
+///
+/// # Contract
+/// - Layout dispatchers call `enforce_deferred_wiring` (seals + validates).
+/// - Paint/event guards call this function (asserts only, never seals).
+///
+/// # Debug-only
+/// This assertion is debug-only. In release builds, the invariant is
+/// structurally guaranteed by layout enforcement.
+#[inline]
+pub(crate) fn assert_sealed_for_phase(
+    widget: &dyn crate::core::widget::Widget,
+    phase: &'static str,
+) {
+    #[cfg(debug_assertions)]
+    if let Some(dw) = widget.deferred_wiring() {
+        debug_assert!(
+            dw.is_sealed(),
+            "RFC-HAL-154 VIOLATION: {} before seal. Widget has DeferredWiring but is not sealed.",
+            phase
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

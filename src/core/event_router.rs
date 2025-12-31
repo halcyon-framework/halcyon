@@ -542,6 +542,12 @@ impl EventRouter {
                         phase
                     );
                 }
+                // RFC-HAL-154: Centralized event guard (debug-only).
+                crate::core::deferred_wiring::assert_sealed_for_phase(
+                    node.widget.as_ref(),
+                    "event",
+                );
+
                 let mut cx = EventContext::new(
                     widget_id,
                     tree_ptr,

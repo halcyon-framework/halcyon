@@ -1026,6 +1026,11 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     // ========================================================================
     // RFC-HAL-154: Deferred Wiring Access
     // ========================================================================
+    //
+    // CONTRACT: If a widget returns Some(_) from deferred_wiring_mut,
+    // it MUST return Some(_) from deferred_wiring, referring to the same object.
+    // Violating this contract silently bypasses paint/event guards.
+    // ========================================================================
 
     /// RFC-HAL-154: Return mutable access to DeferredWiring if this widget uses deferred wiring.
     ///
@@ -1040,6 +1045,17 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     fn deferred_wiring_mut(
         &mut self,
     ) -> Option<&mut dyn crate::core::deferred_wiring::DeferredWiring> {
+        None
+    }
+
+    /// RFC-HAL-154: Return immutable access to DeferredWiring for assertion checks.
+    ///
+    /// Used by paint/event guards to verify INV-SEAL-ENG-NO-PAINT-BEFORE-SEAL
+    /// and INV-SEAL-ENG-NO-EVENT-BEFORE-SEAL without requiring mutable access.
+    ///
+    /// Widgets that implement DeferredWiring MUST override this to return `Some(self)`.
+    /// Default: None (widget does not use deferred wiring)
+    fn deferred_wiring(&self) -> Option<&dyn crate::core::deferred_wiring::DeferredWiring> {
         None
     }
 }

@@ -472,6 +472,11 @@ impl Widget for ListViewContentContainer {
     ) -> Option<&mut dyn crate::core::deferred_wiring::DeferredWiring> {
         Some(self)
     }
+
+    /// RFC-HAL-154: Immutable access for paint/event guard assertions.
+    fn deferred_wiring(&self) -> Option<&dyn crate::core::deferred_wiring::DeferredWiring> {
+        Some(self)
+    }
 }
 
 // ============================================================================
@@ -885,6 +890,11 @@ impl Widget for ListView {
     fn deferred_wiring_mut(
         &mut self,
     ) -> Option<&mut dyn crate::core::deferred_wiring::DeferredWiring> {
+        Some(self)
+    }
+
+    /// RFC-HAL-154: Immutable access for paint/event guard assertions.
+    fn deferred_wiring(&self) -> Option<&dyn crate::core::deferred_wiring::DeferredWiring> {
         Some(self)
     }
 }

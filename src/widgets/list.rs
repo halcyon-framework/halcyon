@@ -2894,6 +2894,11 @@ impl Widget for List {
     fn deferred_wiring_mut(&mut self) -> Option<&mut dyn DeferredWiring> {
         Some(self)
     }
+
+    /// RFC-HAL-154: Immutable access for paint/event guard assertions.
+    fn deferred_wiring(&self) -> Option<&dyn DeferredWiring> {
+        Some(self)
+    }
 }
 
 // AnchorResolver Implementation

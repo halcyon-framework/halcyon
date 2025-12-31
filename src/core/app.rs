@@ -1396,6 +1396,8 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // Widget must paint ONLY itself, NOT its children
     // LT-INV-33: No mutation of WidgetTree during paint
     if let Some(node) = cx.tree.node(node_id) {
+        // RFC-HAL-154: Centralized paint guard (debug-only).
+        crate::core::deferred_wiring::assert_sealed_for_phase(node.widget.as_ref(), "paint");
         node.widget.paint(cx, visual_rect, &children);
     }
 
