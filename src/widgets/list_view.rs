@@ -252,6 +252,64 @@ pub enum ListViewCursor {
 }
 
 // ============================================================================
+// Interaction Phase Model (Stage 6)
+// ============================================================================
+//
+// INV-LV-PHASE-1: Resize intent in Active or Drag phase SUPPRESSES all non-resize intents.
+// INV-LV-PHASE-2: Hover phase is informational only — no mutation implied.
+// INV-LV-PHASE-3: Capture authority belongs to ListView iff phase is Active and intent is Resize.
+// FORBID-LV-PHASE-1: No phase inference from geometry alone.
+//
+// Phase is orthogonal to intent:
+// - Intent comes from geometry (hit-testing)
+// - Phase comes from pointer lifecycle (to be driven by event routing later)
+
+/// Interaction phase for ListView pointer interactions.
+///
+/// Phase represents **where we are in the pointer lifecycle**, not **what** the
+/// pointer is over. Phase is orthogonal to intent.
+///
+/// # Invariants
+///
+/// - INV-LV-PHASE-1: Resize intent in `Active` or `Drag` phase suppresses all non-resize intents.
+/// - INV-LV-PHASE-2: `Hover` phase is informational only — no mutation implied.
+/// - FORBID-LV-PHASE-1: Phase must NOT be inferred from geometry alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InteractionPhase {
+    /// Pointer is over the element but no button pressed.
+    /// Informational only — no mutation, no capture.
+    Hover,
+    /// Button pressed but not yet moved significantly.
+    /// May transition to Drag or remain Press until release.
+    Press,
+    /// Pointer moved while button held.
+    /// Indicates active manipulation in progress.
+    Drag,
+    /// Interaction is fully captured and active.
+    /// For resize: ListView owns pointer capture.
+    Active,
+}
+
+/// Resolved interaction with both intent and phase.
+///
+/// Combines **spatial intent** (what the pointer is over) with **lifecycle phase**
+/// (where we are in the interaction).
+///
+/// # Invariants
+///
+/// - Intent ≠ phase (orthogonal axes)
+/// - Intent comes from geometry (hit-testing)
+/// - Phase comes from pointer lifecycle (driven by event routing)
+/// - INV-LV-PHASE-3: Capture authority belongs to ListView iff phase is `Active` and intent is `Resize`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolvedInteraction {
+    /// Spatial intent — what the pointer is over.
+    pub intent: ListViewInteraction,
+    /// Lifecycle phase — where we are in the interaction.
+    pub phase: InteractionPhase,
+}
+
+// ============================================================================
 // Column Resize Interaction State Machine (Stage 2)
 // ============================================================================
 //
@@ -1698,6 +1756,63 @@ impl ListView {
                 unreachable!("resize column index must exist in visible columns")
             })
             .id
+    }
+
+    /// Resolve interaction with both intent and phase.
+    ///
+    /// This method extends `resolve_interaction()` to include phase information.
+    /// It does NOT recompute geometry — it delegates to `resolve_interaction()`.
+    ///
+    /// # Arguments
+    /// * `point` - The pointer position in ListView coordinates.
+    /// * `phase` - The current interaction phase (from pointer lifecycle).
+    ///
+    /// # Returns
+    /// A `ResolvedInteraction` combining spatial intent with lifecycle phase.
+    ///
+    /// # Invariants
+    ///
+    /// - **INV-LV-PHASE-1**: Resize intent in `Active` or `Drag` phase suppresses all non-resize intents.
+    /// - **INV-LV-PHASE-2**: `Hover` phase is informational only — no mutation implied.
+    /// - **INV-LV-PHASE-3**: Capture authority belongs to ListView iff phase is `Active` and intent is `Resize`.
+    /// - **FORBID-LV-PHASE-1**: Phase must NOT be inferred from geometry alone.
+    ///
+    /// # Side Effects
+    /// None. This is a pure query function.
+    pub fn resolve_interaction_with_phase(
+        &self,
+        point: Point,
+        phase: InteractionPhase,
+    ) -> ResolvedInteraction {
+        // INV-LV-PHASE-1: Resize intent in Active or Drag phase SUPPRESSES all non-resize intents.
+        // If we're in Active/Drag phase AND resize is active, the intent is always Resize
+        // regardless of where the pointer actually is.
+        let suppress_non_resize =
+            matches!(phase, InteractionPhase::Active | InteractionPhase::Drag);
+
+        // Get spatial intent from existing resolver (no geometry recomputation).
+        // Note: resolve_interaction() already handles resize suppression when is_resizing() is true.
+        let intent = self.resolve_interaction(point);
+
+        // Debug assertions for invariant enforcement.
+        // INV-LV-PHASE-1: During Active/Drag with active resize, intent must be Resize.
+        debug_assert!(
+            !(suppress_non_resize && self.is_resizing())
+                || matches!(intent, ListViewInteraction::Resize { .. }),
+            "INV-LV-PHASE-1 violation: Active/Drag phase with resize must yield Resize intent"
+        );
+
+        // INV-LV-PHASE-3: Capture authority check (debug only, actual capture is in event routing).
+        // This assertion documents the contract but doesn't enforce it at runtime.
+        #[cfg(debug_assertions)]
+        if phase == InteractionPhase::Active {
+            if matches!(intent, ListViewInteraction::Resize { .. }) {
+                // Capture should belong to ListView — this is correct state.
+            }
+            // Future: could assert that non-resize Active phase is invalid for ListView.
+        }
+
+        ResolvedInteraction { intent, phase }
     }
 
     /// Derive cursor icon from interaction intent.
@@ -3194,6 +3309,185 @@ mod tests {
                 "Expected HoverColumnHeader with scroll offset, got {:?}",
                 interaction
             ),
+        }
+    }
+
+    // ========================================================================
+    // Stage 6 Tests: Interaction Phase & Capture Boundary
+    // ========================================================================
+
+    /// Test: Hover phase + Resize zone → Resize intent, Hover phase.
+    ///
+    /// FORBID-LV-PHASE-1: Phase is passed in, not inferred from geometry.
+    #[test]
+    fn test_stage6_hover_phase_resize_zone() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Point in resize zone (near right edge of first column).
+        let point = Point::new(98.0, 20.0);
+        let resolved = lv.resolve_interaction_with_phase(point, InteractionPhase::Hover);
+
+        // Intent should be Resize (from geometry).
+        assert!(
+            matches!(resolved.intent, ListViewInteraction::Resize { .. }),
+            "Expected Resize intent, got {:?}",
+            resolved.intent
+        );
+
+        // Phase should be Hover (passed in).
+        assert_eq!(resolved.phase, InteractionPhase::Hover);
+    }
+
+    /// Test: Active phase + Resize active → Resize intent preserved regardless of point.
+    ///
+    /// INV-LV-PHASE-1: Resize in Active phase suppresses all non-resize intents.
+    #[test]
+    fn test_stage6_active_phase_resize_preserved() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Start resize.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+        assert!(lv.is_resizing());
+
+        // Point in cell zone (center of column 1) — would normally be HoverColumnHeader.
+        let point = Point::new(175.0, 20.0);
+        let resolved = lv.resolve_interaction_with_phase(point, InteractionPhase::Active);
+
+        // Intent should still be Resize (suppression).
+        match resolved.intent {
+            ListViewInteraction::Resize { column_id, edge } => {
+                assert_eq!(column_id, ColumnId(1)); // Column being resized
+                assert_eq!(edge, ResizeEdge::Right);
+            }
+            _ => panic!(
+                "INV-LV-PHASE-1 violation: Expected Resize intent during active resize, got {:?}",
+                resolved.intent
+            ),
+        }
+
+        // Phase should be Active.
+        assert_eq!(resolved.phase, InteractionPhase::Active);
+    }
+
+    /// Test: Hover phase + Cell zone → HoverColumnHeader intent, Hover phase.
+    ///
+    /// INV-LV-PHASE-2: Hover phase is informational only.
+    #[test]
+    fn test_stage6_hover_phase_cell_zone() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Point in cell zone (center of first column).
+        let point = Point::new(50.0, 20.0);
+        let resolved = lv.resolve_interaction_with_phase(point, InteractionPhase::Hover);
+
+        // Intent should be HoverColumnHeader.
+        match resolved.intent {
+            ListViewInteraction::HoverColumnHeader {
+                column_id,
+                column_index,
+            } => {
+                assert_eq!(column_id, ColumnId(1));
+                assert_eq!(column_index, ColumnIndex(0));
+            }
+            _ => panic!(
+                "Expected HoverColumnHeader intent, got {:?}",
+                resolved.intent
+            ),
+        }
+
+        // Phase should be Hover.
+        assert_eq!(resolved.phase, InteractionPhase::Hover);
+    }
+
+    /// Test: Active phase + Cell zone with resize active → Resize intent, Active phase.
+    ///
+    /// INV-LV-PHASE-1: During active resize, cell zone hits are suppressed to Resize.
+    #[test]
+    fn test_stage6_active_phase_cell_zone_during_resize() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Start resize on column 0.
+        lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
+
+        // Point in cell zone.
+        let point = Point::new(50.0, 20.0);
+        let resolved = lv.resolve_interaction_with_phase(point, InteractionPhase::Active);
+
+        // Intent should be Resize (suppression active).
+        assert!(
+            matches!(resolved.intent, ListViewInteraction::Resize { .. }),
+            "INV-LV-PHASE-1: Expected Resize intent during active resize, got {:?}",
+            resolved.intent
+        );
+
+        // Phase should be Active.
+        assert_eq!(resolved.phase, InteractionPhase::Active);
+    }
+
+    /// Test: Phase does not change intent classification rules.
+    ///
+    /// FORBID-LV-PHASE-1: Phase must NOT be inferred from geometry alone.
+    /// The same point should yield the same base intent regardless of phase
+    /// (unless resize suppression kicks in).
+    #[test]
+    fn test_stage6_phase_does_not_change_intent_classification() {
+        let mut lv = ListView::new(40.0, 30.0);
+        lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+        lv.prepare_test_geometry(40.0);
+
+        // Point in cell zone.
+        let cell_point = Point::new(50.0, 20.0);
+
+        // Test all phases with same point (no resize active).
+        let phases = [
+            InteractionPhase::Hover,
+            InteractionPhase::Press,
+            InteractionPhase::Drag,
+            InteractionPhase::Active,
+        ];
+
+        for phase in phases {
+            let resolved = lv.resolve_interaction_with_phase(cell_point, phase);
+
+            // Intent should be HoverColumnHeader in all cases (no resize suppression).
+            match resolved.intent {
+                ListViewInteraction::HoverColumnHeader { column_id, .. } => {
+                    assert_eq!(column_id, ColumnId(1));
+                }
+                _ => panic!(
+                    "Phase {:?} changed intent classification: expected HoverColumnHeader, got {:?}",
+                    phase, resolved.intent
+                ),
+            }
+
+            // Phase should match what was passed in.
+            assert_eq!(resolved.phase, phase);
+        }
+
+        // Point in resize zone.
+        let resize_point = Point::new(98.0, 20.0);
+
+        for phase in phases {
+            let resolved = lv.resolve_interaction_with_phase(resize_point, phase);
+
+            // Intent should be Resize in all cases (no resize suppression, geometry-based).
+            assert!(
+                matches!(resolved.intent, ListViewInteraction::Resize { .. }),
+                "Phase {:?} changed intent classification: expected Resize, got {:?}",
+                phase,
+                resolved.intent
+            );
+
+            // Phase should match what was passed in.
+            assert_eq!(resolved.phase, phase);
         }
     }
 }
