@@ -891,12 +891,15 @@ impl WgpuRenderer {
     /// - `resize()` after updating surface_config dimensions
     /// - `render()` on SurfaceError::Lost or SurfaceError::Outdated
     ///
-    /// RFC-HAL-040 Stage 7: Increments pipeline_generation to trigger
-    /// pipeline/bind group revalidation.
+    /// RFC-HAL-040 Stage 7: Only increments pipeline_generation if format changed.
+    /// Resize-only reconfigures do NOT invalidate pipelines (format unchanged).
     fn reconfigure_surface(&mut self) {
         self.surface.configure(&self.device, &self.surface_config);
-        // RFC-HAL-040 Stage 7: Surface reconfigure may change format, invalidate pipelines
-        self.pipeline_generation += 1;
+        // RFC-HAL-040 Stage 7: Only invalidate pipelines if format actually changed
+        // (happens on monitor switch or color space change, NOT on resize)
+        if self.surface_config.format != self.last_surface_format {
+            self.pipeline_generation += 1;
+        }
     }
 
     /// RFC-HAL-040 Stage 7: Central pipeline/bind group validation.
