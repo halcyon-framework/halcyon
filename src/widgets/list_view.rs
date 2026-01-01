@@ -2789,7 +2789,7 @@ impl ListView {
         // INV-LV-REORDER-3: This is a pure query function — no mutation.
         // FORBID-LV-REORDER-1: No column movement — just return the directive.
 
-        match intent {
+        let result = match &intent {
             ColumnReorderIntent::DropCandidate {
                 column_id,
                 from_index,
@@ -2798,9 +2798,9 @@ impl ListView {
                 // Only emit WantsReorder if indices differ.
                 if from_index != to_index {
                     ColumnReorderDirective::WantsReorder {
-                        column_id,
-                        from: from_index,
-                        to: to_index,
+                        column_id: *column_id,
+                        from: *from_index,
+                        to: *to_index,
                     }
                 } else {
                     // Drop on same position → no reorder needed.
@@ -2811,7 +2811,32 @@ impl ListView {
             ColumnReorderIntent::None
             | ColumnReorderIntent::DragCandidate { .. }
             | ColumnReorderIntent::Dragging { .. } => ColumnReorderDirective::None,
+        };
+
+        // ====================================================================
+        // Stage 34 Tripwire: Detect pipeline bypass
+        // ====================================================================
+        //
+        // If DropCandidate with differing indices produces None, the pipeline
+        // is broken. This catches future regressions where someone modifies
+        // the matching logic incorrectly.
+        #[cfg(debug_assertions)]
+        if let ColumnReorderIntent::DropCandidate {
+            column_id,
+            from_index,
+            to_index,
+        } = &intent
+        {
+            if from_index != to_index && matches!(result, ColumnReorderDirective::None) {
+                panic!(
+                    "Column reorder pipeline bypass detected: \
+                     DropCandidate(column_id={:?}, from={:?}, to={:?}) produced None directive",
+                    column_id, from_index, to_index
+                );
+            }
         }
+
+        result
     }
 
     // ========================================================================
