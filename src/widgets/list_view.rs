@@ -84,6 +84,36 @@ pub struct SeparatorGeom {
     pub w: f32,
 }
 
+// ============================================================================
+// Stage 42C: Shared Pixel-Snap Helper for Separator Rendering
+// ============================================================================
+//
+// INV-LV-42C-SNAP-1: All separator rendering uses this SINGLE helper.
+// INV-LV-42C-SNAP-2: Convention: separator is LEFT-ALIGNED at floor(sep_x).
+// INV-LV-42C-SNAP-3: Width is always ceil(sep_w) to ensure visibility.
+//
+// This ensures header, body, and footer separators align to the SAME pixels.
+// ============================================================================
+
+/// Compute snapped separator position and width for consistent rendering.
+///
+/// # Arguments
+/// * `sep_x` - Logical X position of separator (trailing edge of column)
+/// * `sep_w` - Logical width of separator
+///
+/// # Returns
+/// `(snapped_x, snapped_w)` - Pixel-snapped position and width
+///
+/// # Convention
+/// Separators are LEFT-ALIGNED at `floor(sep_x)`. This avoids sub-pixel
+/// centering differences between zones. Width is `ceil(sep_w)` minimum 1.0.
+#[inline]
+pub fn snap_separator(sep_x: f32, sep_w: f32) -> (f32, f32) {
+    let snapped_x = sep_x.floor();
+    let snapped_w = sep_w.ceil().max(1.0);
+    (snapped_x, snapped_w)
+}
+
 /// Column definition provided by the host.
 #[derive(Debug, Clone)]
 pub struct ColumnDef {
@@ -1127,30 +1157,33 @@ impl Widget for ListViewHeaderContainer {
 
         // RFC-HAL-118J: Render separators in header region.
         // Stage 42: Highlight separators during resize hover/active.
+        // Stage 42C: Use shared pixel-snap helper for consistent alignment.
         if self.show_separators {
             for (i, sep) in geom.separators.iter().enumerate() {
-                // Separator position is relative to content; add rect.x offset.
-                let sep_x = rect.x + sep.x;
+                // Stage 42: Determine separator style based on interaction state
+                let is_hover = geom.resize_hover_separator_index == Some(i);
+                let is_active = geom.resize_active_separator_index == Some(i);
+
+                // Use different visual for interaction states
+                let (sep_color, logical_width, z_order) = if is_active {
+                    // Active resize: bright highlight, wide
+                    (Color::rgba(0.2, 0.8, 1.0, 1.0), 4.0, 10)
+                } else if is_hover {
+                    // Hover: visible highlight, slightly wider
+                    (Color::rgba(0.4, 0.7, 0.9, 0.9), 3.0, 5)
+                } else {
+                    // Normal: default separator style
+                    (self.separator_color, sep.w, 2)
+                };
+
+                // Stage 42C: Apply shared pixel-snap rule.
+                // INV-LV-42C-SNAP-1: All zones use snap_separator().
+                let (snapped_x, snapped_w) = snap_separator(sep.x, logical_width);
+                let sep_x = rect.x + snapped_x;
+
                 // Only render if separator is within visible rect.
                 if sep_x >= rect.x && sep_x < rect.x + rect.width {
-                    // Stage 42: Determine separator style based on interaction state
-                    let is_hover = geom.resize_hover_separator_index == Some(i);
-                    let is_active = geom.resize_active_separator_index == Some(i);
-
-                    // Use different visual for interaction states
-                    let (sep_color, sep_width, z_order) = if is_active {
-                        // Active resize: bright highlight, wide
-                        (Color::rgba(0.2, 0.8, 1.0, 1.0), 4.0, 10)
-                    } else if is_hover {
-                        // Hover: visible highlight, slightly wider
-                        (Color::rgba(0.4, 0.7, 0.9, 0.9), 3.0, 5)
-                    } else {
-                        // Normal: default separator style
-                        (self.separator_color, sep.w, 2)
-                    };
-
-                    let sep_rect =
-                        RectF::new(sep_x - sep_width / 2.0, rect.y, sep_width, rect.height);
+                    let sep_rect = RectF::new(sep_x, rect.y, snapped_w, rect.height);
                     cx.scene.push_rect(sep_rect, sep_color, z_order);
                 }
             }
@@ -1210,6 +1243,10 @@ impl Widget for ListViewHeaderContainer {
 ///
 /// INV-LV-CONTAIN-2: Real container with its own layout rect and hard clip boundary.
 /// INV-LV-SCROLL-3: Owns a ScrollArea child which owns scroll state.
+///
+/// Stage 42C: Content container now draws body separators ONCE for the entire
+/// viewport, rather than per-row in slots. This ensures pixel-perfect alignment
+/// with header/footer separators.
 pub struct ListViewContentContainer {
     id: WidgetInternalId,
     /// Child ScrollArea node (owns scroll state per RFC-HAL-131A).
@@ -1223,6 +1260,13 @@ pub struct ListViewContentContainer {
     /// "sealing complete" semantics. During `seal()`, individual Deferred members
     /// are sealed sequentially; this flag marks completion.
     sealed: bool,
+    /// Stage 42C: Column geometry source for body separator rendering.
+    ///
+    /// When set, paint() draws separators once for entire body viewport.
+    /// Uses same shared geometry as header/footer for perfect alignment.
+    column_geometry_source: Option<Rc<RefCell<ComputedColumnGeometry>>>,
+    /// Stage 42C: Separator color for body separators.
+    separator_color: Color,
 }
 
 impl ListViewContentContainer {
@@ -1236,6 +1280,8 @@ impl ListViewContentContainer {
             scroll_area: Deferred::new(),
             cached_rect: RectF::zero(),
             sealed: false,
+            column_geometry_source: None,
+            separator_color: Color::rgba(0.4, 0.4, 0.5, 0.6),
         }
     }
 
@@ -1257,6 +1303,21 @@ impl ListViewContentContainer {
             "ListViewContentContainer::wire_scroll_area called after seal (RFC-HAL-154: wiring phase violation)"
         );
         self.scroll_area.set(scroll_area);
+    }
+
+    /// Stage 42C: Wire column geometry source for body separator rendering.
+    ///
+    /// When set, paint() draws separators once for entire body viewport
+    /// using the shared geometry. This replaces per-row separator drawing
+    /// in slots for pixel-perfect alignment with header/footer.
+    pub fn wire_column_geometry_source(&mut self, source: Rc<RefCell<ComputedColumnGeometry>>) {
+        self.column_geometry_source = Some(source);
+    }
+
+    /// Stage 42C: Set separator color for body separators.
+    pub fn with_separator_color(mut self, color: Color) -> Self {
+        self.separator_color = color;
+        self
     }
 }
 
@@ -1322,8 +1383,46 @@ impl Widget for ListViewContentContainer {
         LayoutResult::fit(size)
     }
 
-    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
-        // Content container paints nothing; children (ScrollArea → List) paint themselves.
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // Stage 42C: Draw body separators ONCE for entire viewport.
+        //
+        // INV-LV-42C-SNAP-1: Use shared pixel-snap helper for consistent alignment.
+        // INV-LV-42C-SEP-1: Body separators drawn by content container, NOT per-row.
+        //
+        // Separators are rendered at z-order 2 (below row content at z-order 0).
+        // They span the full height of the visible body viewport.
+        if let Some(ref source) = self.column_geometry_source {
+            let geom = source.borrow();
+
+            for (i, sep) in geom.separators.iter().enumerate() {
+                // Stage 42: Determine separator style based on interaction state
+                let is_hover = geom.resize_hover_separator_index == Some(i);
+                let is_active = geom.resize_active_separator_index == Some(i);
+
+                let (sep_color, logical_width, z_order) = if is_active {
+                    // Active resize: bright highlight, wide
+                    (Color::rgba(0.2, 0.8, 1.0, 1.0), 4.0, 10)
+                } else if is_hover {
+                    // Hover: visible highlight, slightly wider
+                    (Color::rgba(0.4, 0.7, 0.9, 0.9), 3.0, 5)
+                } else {
+                    // Normal: default separator style
+                    (self.separator_color, sep.w, 2)
+                };
+
+                // Stage 42C: Apply shared pixel-snap rule.
+                // INV-LV-42C-SNAP-1: All zones use snap_separator().
+                let (snapped_x, snapped_w) = snap_separator(sep.x, logical_width);
+                let sep_x = rect.x + snapped_x;
+
+                // Only render if separator is within visible rect.
+                if sep_x >= rect.x && sep_x < rect.x + rect.width {
+                    let sep_rect = RectF::new(sep_x, rect.y, snapped_w, rect.height);
+                    cx.scene.push_rect(sep_rect, sep_color, z_order);
+                }
+            }
+        }
+        // Children (ScrollArea → List) paint themselves via standard tree traversal.
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -1475,24 +1574,29 @@ impl Widget for ListViewFooterContainer {
 
         // RFC-HAL-118J: Render separators in footer region.
         // Stage 42: Highlight separators during resize hover/active.
+        // Stage 42C: Use shared pixel-snap helper for consistent alignment.
         if self.show_separators {
             for (i, sep) in geom.separators.iter().enumerate() {
-                let sep_x = rect.x + sep.x;
+                // Stage 42: Determine separator style based on interaction state
+                let is_hover = geom.resize_hover_separator_index == Some(i);
+                let is_active = geom.resize_active_separator_index == Some(i);
+
+                let (sep_color, logical_width, z_order) = if is_active {
+                    (Color::rgba(0.2, 0.8, 1.0, 1.0), 4.0, 10)
+                } else if is_hover {
+                    (Color::rgba(0.4, 0.7, 0.9, 0.9), 3.0, 5)
+                } else {
+                    (self.separator_color, sep.w, 2)
+                };
+
+                // Stage 42C: Apply shared pixel-snap rule.
+                // INV-LV-42C-SNAP-1: All zones use snap_separator().
+                let (snapped_x, snapped_w) = snap_separator(sep.x, logical_width);
+                let sep_x = rect.x + snapped_x;
+
+                // Only render if separator is within visible rect.
                 if sep_x >= rect.x && sep_x < rect.x + rect.width {
-                    // Stage 42: Determine separator style based on interaction state
-                    let is_hover = geom.resize_hover_separator_index == Some(i);
-                    let is_active = geom.resize_active_separator_index == Some(i);
-
-                    let (sep_color, sep_width, z_order) = if is_active {
-                        (Color::rgba(0.2, 0.8, 1.0, 1.0), 4.0, 10)
-                    } else if is_hover {
-                        (Color::rgba(0.4, 0.7, 0.9, 0.9), 3.0, 5)
-                    } else {
-                        (self.separator_color, sep.w, 2)
-                    };
-
-                    let sep_rect =
-                        RectF::new(sep_x - sep_width / 2.0, rect.y, sep_width, rect.height);
+                    let sep_rect = RectF::new(sep_x, rect.y, snapped_w, rect.height);
                     cx.scene.push_rect(sep_rect, sep_color, z_order);
                 }
             }

@@ -1,8 +1,8 @@
-//! Stage 42B: ListView Column Resize & Reorder — Geometry Authority Repair
+//! Stage 42C: ListView Body Pixel-Snap + Hard Clip Repair
 //!
 //! This is the canonical visual proof that ListView is a fully interactive table widget.
 //!
-//! # What This Demo Proves (Stage 42B)
+//! # What This Demo Proves (Stage 42C)
 //!
 //! 1. **Header shows column labels** — text rendered at column x positions
 //! 2. **Body renders cells per column** — each row shows per-column content
@@ -14,13 +14,15 @@
 //! 8. **Live column resize** — drag separators to resize columns, all zones update live
 //! 9. **Reorder visual binding** — ghost column and drop indicator during reorder drag
 //! 10. **Geometry authority** — ONE Rc<RefCell<>> shared by header/body/footer
+//! 11. **Pixel-perfect separators** — same snap rule across all zones (Stage 42C)
+//! 12. **Body separators once** — drawn by content container, not per-row (Stage 42C)
 //!
 //! # Visual Elements
 //!
 //! - Header: blue background (#304060) with column header text
 //! - Body: dark gray rows with per-column cell content ("R# / ColName")
 //! - Footer: green background (#304030)
-//! - Vertical separators align across all three zones
+//! - Vertical separators align PERFECTLY across all three zones (Stage 42C fix)
 //! - Resize hover: cyan highlight on separator (3px wide)
 //! - Active resize: bright cyan highlight (4px wide)
 //! - Reorder ghost: semi-transparent blue column overlay
@@ -36,21 +38,23 @@
 //! 6. Fast drag shows no tearing between zones
 //! 7. NO jump on second resize (geometry authority fixed)
 //! 8. First resize works immediately (no layout_performed gating issue)
+//! 9. **Stage 42C: Separators are pixel-aligned across all zones**
+//! 10. **Stage 42C: No 1-2px shift between header/body/footer separators**
+//! 11. **Stage 42C: Window resize clips content properly (no overflow)**
 //!
-//! # Stage 42B Implementation (Geometry Authority Repair)
+//! # Stage 42C Implementation (Body Pixel-Snap + Hard Clip Repair)
 //!
-//! - ONE shared `Rc<RefCell<ComputedColumnGeometry>>` for all consumers
-//! - ListView computes geometry once, writes to shared sink
-//! - Header reads from shared sink (wire_column_geometry_source)
-//! - Footer reads from shared sink (wire_column_geometry_source)
-//! - Body slots read from shared sink (set_column_geometry_source)
-//! - NO cloning between consumers — all read the same instance
+//! - ONE shared `snap_separator()` helper used by header, body, footer
+//! - Body separators drawn ONCE by ListViewContentContainer, not per-row
+//! - Content container clip_bounds enforces hard clip on body viewport
+//! - All separator rendering uses left-aligned floor(x) snapping
 //!
-//! # Invariants Enforced (Stage 42B)
+//! # Invariants Enforced (Stage 42C)
 //!
-//! - INV-LV-42B-GEOM-1: One shared geometry instance for all consumers
-//! - INV-LV-42B-GEOM-2: Header, body, footer read from SAME Rc<RefCell<>>
-//! - INV-LV-42B-GEOM-3: No local geometry copy — prevents desync
+//! - INV-LV-42C-SNAP-1: All separator rendering uses snap_separator()
+//! - INV-LV-42C-SNAP-2: Convention: separator is LEFT-ALIGNED at floor(sep_x)
+//! - INV-LV-42C-SNAP-3: Width is always ceil(sep_w) to ensure visibility
+//! - INV-LV-42C-SEP-1: Body separators drawn by content container, NOT per-row
 //! - No layout passes added (preview computed inline in existing layout)
 //! - No new widgets created
 //! - No virtualization changes
@@ -86,7 +90,7 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== Stage 42B: ListView Geometry Authority Repair Demo ===");
+    println!("=== Stage 42C: ListView Body Pixel-Snap + Hard Clip Repair Demo ===");
     println!();
     println!("What to verify:");
     println!("  1. Header shows column labels: Name, Status, Description, Timestamp");
@@ -96,18 +100,18 @@ fn main() {
     println!("  5. Body rows scroll independently");
     println!("  6. Column separators align across header/body/footer");
     println!();
-    println!("Stage 42B Interactions (Geometry Authority Fixed):");
-    println!("  7. Hover over column separators -> see cyan highlight");
+    println!("Stage 42C Fixes (Pixel-Snap + Hard Clip):");
+    println!("  7. Separators are pixel-aligned across all zones (no 1-2px shift)");
     println!("  8. Drag separator -> column resizes LIVE in header/body/footer");
-    println!("  9. Release -> width commits to column model");
-    println!("  10. NO jump on second resize (single geometry authority)");
-    println!("  11. First resize works immediately (no gating bug)");
+    println!("  9. Body separators drawn once by container (not per-row)");
+    println!("  10. Window resize clips content properly (timestamp never escapes)");
+    println!("  11. Repeated resizes don't cause 'snap to previous edge' behavior");
     println!();
     println!(
         "H-scroll offset: {}px (columns shifted left)",
         H_SCROLL_OFFSET
     );
-    println!("=========================================================");
+    println!("=================================================================");
 
     let app = App::new(AppConfig::new("ListView Demo").with_size(INITIAL_WIDTH, INITIAL_HEIGHT));
     app.run(ListViewDemo::new());
@@ -235,6 +239,18 @@ impl Screen for ListViewDemo {
                 .downcast_mut::<ListViewContentContainer>()
             {
                 cc.wire_scroll_area(scroll_area_id);
+            }
+        }
+
+        // Stage 42C: Wire shared geometry source to content container.
+        // INV-LV-42C-SEP-1: Content container draws body separators, not per-row slots.
+        if let Some(node) = cx.tree.node_mut(content_id) {
+            if let Some(cc) = node
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ListViewContentContainer>()
+            {
+                cc.wire_column_geometry_source(Rc::clone(&shared_column_geometry));
             }
         }
 

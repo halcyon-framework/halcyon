@@ -281,8 +281,11 @@ impl Widget for VirtualizedSlot {
         //
         // When column_geometry_source is set:
         //   - Render text per column, clipped to column bounds
-        //   - Draw vertical separators between columns
         //   - Text content shows "Row X / Col 'Name'"
+        //
+        // Stage 42C: Separators are now drawn by ListViewContentContainer,
+        // NOT per-row in slots. This ensures pixel-perfect alignment across
+        // header/body/footer without per-row rounding drift.
         //
         // When not set:
         //   - Fall back to original single-text-blob rendering
@@ -291,7 +294,6 @@ impl Widget for VirtualizedSlot {
             let geom = source.borrow();
             let padding_x = 8.0;
             let text_size = 12.0;
-            let separator_color = Color::rgba(0.4, 0.4, 0.5, 0.6);
 
             // Render each column's cell content.
             for (col_idx, col) in geom.visible_columns.iter().enumerate() {
@@ -326,15 +328,8 @@ impl Widget for VirtualizedSlot {
                 }
             }
 
-            // Draw vertical separators between columns.
-            for sep in &geom.separators {
-                let sep_x = rect.x + sep.x;
-                // Only draw if separator is within visible area.
-                if sep_x >= rect.x && sep_x < rect.x + rect.width {
-                    let sep_rect = RectF::new(sep_x, rect.y, sep.w, rect.height);
-                    cx.scene.push_rect(sep_rect, separator_color, 2);
-                }
-            }
+            // Stage 42C: Per-row separator drawing REMOVED.
+            // Separators are drawn once by ListViewContentContainer.
         } else {
             // Original single-text-blob rendering (no column geometry).
             let text = format!("Slot {:2} → Item {:6}", self.slot_index, logical_index);
