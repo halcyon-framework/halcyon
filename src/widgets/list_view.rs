@@ -73,6 +73,22 @@
 //   interaction state MUST request layout via cx.invalidate_layout().
 //   Without this, geometry updates only happen incidentally (e.g., on scroll).
 //
+// INV-LV-42E-8 (Resize Drag Lifetime): If active_resize.is_some(), the drag
+//   MUST end on PointerUp of the initiating pointer OR Cancel/LostCapture.
+//   No hit-testing is allowed to gate termination.
+//
+// INV-LV-42E-9 (Pointer Capture): Resize drag MUST acquire pointer capture on
+//   start and MUST release capture on end. While captured, ListView receives
+//   move/up even when cursor leaves the header area.
+//
+// INV-LV-42E-10 (Button Gating): During resize drag, PointerMove MUST update
+//   resize_pointer_x only while the primary button is down. Termination is
+//   driven by Up/Cancel events and capture-loss only.
+//
+// INV-LV-42E-11 (Scroll Isolation During Resize): Wheel/scroll events MUST NOT
+//   mutate resize state. ListView does not handle scroll events (delegated to
+//   ScrollArea), so this is naturally satisfied.
+//
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -3890,7 +3906,7 @@ impl Widget for ListView {
         event: &crate::core::event::Event,
         _phase: crate::core::event::EventPhase,
     ) -> bool {
-        use crate::core::event::{Event, PointerEventKind};
+        use crate::core::event::{Event, PointerButton, PointerEventKind};
 
         let Event::Pointer(ptr) = event else {
             return false;
@@ -3974,14 +3990,18 @@ impl Widget for ListView {
                             match zone {
                                 ColumnHeaderZone::ResizeLeft => {
                                     // Start resize on the column to the left
+                                    // INV-LV-42E-9: Capture pointer on resize start
                                     if column_index.0 > 0 {
                                         let target_idx = ColumnIndex(column_index.0 - 1);
                                         self.begin_resize(target_idx, ResizeEdge::Right, point.x);
+                                        cx.capture_pointer(PointerButton::Primary);
                                         return true;
                                     }
                                 }
                                 ColumnHeaderZone::ResizeRight => {
+                                    // INV-LV-42E-9: Capture pointer on resize start
                                     self.begin_resize(column_index, ResizeEdge::Right, point.x);
+                                    cx.capture_pointer(PointerButton::Primary);
                                     return true;
                                 }
                                 ColumnHeaderZone::Cell => {
@@ -3996,9 +4016,15 @@ impl Widget for ListView {
             }
 
             PointerEventKind::Up => {
-                // Commit resize if active
+                // INV-LV-42E-8 (Resize drag lifetime): End drag on PointerUp.
+                // No hit-testing gating - if resizing, we terminate unconditionally.
                 if self.is_resizing() {
                     self.commit_resize();
+                    // INV-LV-42E-9: Release pointer capture on resize end
+                    cx.release_pointer();
+                    // Clear hover state and invalidate layout for clean geometry
+                    self.set_resize_hover(None);
+                    cx.invalidate_layout();
                     return true;
                 }
                 false
