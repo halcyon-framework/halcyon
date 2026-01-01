@@ -3072,8 +3072,89 @@ impl Widget for ListView {
         LayoutResult::fit(Size::new(total_width, total_height))
     }
 
-    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
-        // ListView itself paints nothing; children paint themselves.
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // Stage 39: Visual reorder probe
+        //
+        // Renders overlay during column reorder:
+        // - Ghost: semi-transparent rectangle at dragged column bounds
+        // - Drop indicator: vertical line at target drop position
+        //
+        // Visibility: only when reorder_intent_state ∈ {Dragging, DropCandidate}
+        // Data sources: reorder_intent_state + frame_column_geometry
+        // No recomputation; fail fast if geometry unavailable.
+
+        let state = self.reorder_intent_state.get();
+
+        // Extract column_id for ghost and optional target_index for indicator.
+        let (ghost_column_id, target_index) = match state {
+            ColumnReorderIntentState::Dragging { column_id, .. } => (Some(column_id), None),
+            ColumnReorderIntentState::DropCandidate {
+                column_id,
+                target_index,
+            } => (Some(column_id), Some(target_index)),
+            _ => (None, None),
+        };
+
+        // Early exit if not in reorder state.
+        let Some(column_id) = ghost_column_id else {
+            return;
+        };
+
+        // Geometry must be available (layout must have run).
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            self.layout_performed,
+            "Stage 39: paint called before layout (no geometry available)"
+        );
+
+        let geometry = &self.frame_column_geometry;
+
+        // Find dragged column geometry by column_id.
+        let ghost_geom = geometry
+            .visible_columns
+            .iter()
+            .find(|c| c.col_id == column_id);
+
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            ghost_geom.is_some(),
+            "Stage 39: dragged column {:?} not found in geometry",
+            column_id
+        );
+
+        // Draw ghost: semi-transparent rectangle at column bounds.
+        if let Some(col) = ghost_geom {
+            let ghost_rect = RectF::new(
+                rect.x + col.x,
+                rect.y,
+                col.w,
+                self.frame_header_height, // Ghost covers header height only
+            );
+            // Semi-transparent blue for ghost (distinct, visible)
+            let ghost_color = Color::rgba(0.3, 0.5, 0.8, 0.4);
+            cx.scene.push_rect(ghost_rect, ghost_color, 100); // High z-order for overlay
+        }
+
+        // Draw drop indicator: vertical line at target position.
+        if let Some(target_idx) = target_index {
+            let indicator_x = if target_idx < geometry.visible_columns.len() {
+                // Left edge of target column
+                geometry.visible_columns[target_idx].x
+            } else {
+                // After last column
+                geometry.total_width
+            };
+
+            let indicator_rect = RectF::new(
+                rect.x + indicator_x - 1.5, // Center 3px line on position
+                rect.y,
+                3.0, // 3px wide indicator
+                rect.height,
+            );
+            // Distinct orange/yellow for indicator
+            let indicator_color = Color::rgba(1.0, 0.6, 0.0, 0.9);
+            cx.scene.push_rect(indicator_rect, indicator_color, 101); // Above ghost
+        }
     }
 
     fn id(&self) -> WidgetInternalId {
