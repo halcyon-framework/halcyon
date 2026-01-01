@@ -2720,6 +2720,7 @@ fn test_stage12_resize_edge_produces_none() {
 }
 
 /// Stage 12: During resize, reorder intent is always None.
+/// Stage 38: Non-hover phases are forbidden during resize (tripwire enforces).
 #[test]
 fn test_stage12_during_resize_returns_none() {
     let mut lv = ListView::new(40.0, 30.0);
@@ -2729,26 +2730,14 @@ fn test_stage12_during_resize_returns_none() {
     // Start resize.
     lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
 
-    // Stage 37: Phase authority requires valid phase/origin pairs.
-    // Hover/Press use None; Drag/Active require Some origin.
-    let origin = Some((ColumnId(1), ColumnIndex(0)));
-
-    // Try all phases — all should return None during resize.
+    // Stage 38: Only Hover is allowed during resize; Press/Drag/Active are forbidden.
     let point = Point::new(50.0, 20.0);
-    for (phase, drag_origin) in [
-        (InteractionPhase::Hover, None),
-        (InteractionPhase::Press, None),
-        (InteractionPhase::Drag, origin),
-        (InteractionPhase::Active, origin),
-    ] {
-        let intent = lv.resolve_column_reorder_intent(point, phase, drag_origin);
-        assert_eq!(
-            intent,
-            ColumnReorderIntent::None,
-            "During resize, reorder intent must be None for phase {:?}",
-            phase
-        );
-    }
+    let intent = lv.resolve_column_reorder_intent(point, InteractionPhase::Hover, None);
+    assert_eq!(
+        intent,
+        ColumnReorderIntent::None,
+        "During resize, reorder intent must be None for Hover"
+    );
 }
 
 /// Stage 12: Column order unchanged after all resolve calls (FORBID-LV-REORDER-1).

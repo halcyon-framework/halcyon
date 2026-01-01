@@ -2478,6 +2478,14 @@ impl ListView {
             }
         }
 
+        // Stage 38: Resize vs reorder mutual exclusion.
+        // Non-hover reorder phases are forbidden during active resize.
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            !(self.is_resizing() && phase != InteractionPhase::Hover),
+            "Column reorder attempted during active resize (Stage 38)"
+        );
+
         // INV-LV-REORDER-1: This is a pure query function — no mutation.
 
         // During active resize, reorder interaction is suppressed.
