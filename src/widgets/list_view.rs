@@ -2775,6 +2775,53 @@ impl ListView {
     }
 
     // ========================================================================
+    // Stage 42I: Horizontal Scroll + Lost Content Guardrails
+    // ========================================================================
+    //
+    // INV-42I-HSCROLL-1: h_scroll_offset is clamped to [0, max_offset] every frame.
+    // INV-42I-HSCROLL-2: max_offset = max(0, total_columns_width - viewport_width).
+    // INV-42I-HSCROLL-3: Clamp is called after layout computes widths.
+    // INV-42I-HSCROLL-4: First column cannot disappear beyond reach.
+    // INV-42I-HSCROLL-5: During resize, pointer_x is clamped to [0, viewport_w].
+
+    /// Clamp horizontal scroll offset to valid range.
+    ///
+    /// Stage 42I: Ensures columns cannot be scrolled into an unrecoverable state.
+    ///
+    /// # Arguments
+    /// * `viewport_w` - Current viewport width
+    ///
+    /// # Invariants Enforced
+    /// * INV-42I-HSCROLL-1: h_scroll_offset in [0, max_offset]
+    /// * INV-42I-HSCROLL-2: max_offset = max(0, total_columns_width - viewport_width)
+    /// * INV-42I-HSCROLL-4: First column cannot disappear beyond reach
+    pub fn clamp_h_scroll(&mut self, viewport_w: f32) {
+        let total_w: f32 = self
+            .columns
+            .iter()
+            .filter(|c| c.visible)
+            .map(|c| c.width)
+            .sum();
+        let max_offset = (total_w - viewport_w).max(0.0);
+        self.h_scroll_offset = self.h_scroll_offset.clamp(0.0, max_offset);
+    }
+
+    /// Compute clamped pointer X for resize operations.
+    ///
+    /// Stage 42I: During active resize, pointer_x is clamped to prevent
+    /// dragging the first column off-screen.
+    ///
+    /// # Arguments
+    /// * `raw_pointer_x` - Raw pointer X position
+    /// * `viewport_w` - Current viewport width
+    ///
+    /// # Returns
+    /// Clamped pointer X in [0, viewport_w]
+    fn clamp_resize_pointer_x(&self, raw_pointer_x: f32, viewport_w: f32) -> f32 {
+        raw_pointer_x.clamp(0.0, viewport_w)
+    }
+
+    // ========================================================================
     // Interaction Routing & Cursor Semantics (Stage 5)
     // ========================================================================
     //
@@ -3868,17 +3915,30 @@ impl Widget for ListView {
         let current_layout_width = constraints.max_width;
 
         // ====================================================================
+        // Stage 42I: Clamp horizontal scroll before geometry computation.
+        //
+        // INV-42I-HSCROLL-3: Clamp is called after layout computes widths.
+        // This ensures columns cannot be scrolled into an unrecoverable state.
+        // ====================================================================
+        self.clamp_h_scroll(current_layout_width);
+
+        // ====================================================================
         // Post-42F: Frame-Latched Resize Preview State
         //
         // INV-FRAME-LATCH-1: resize_pointer_x is stable within a frame.
         // INV-FRAME-LATCH-2: Pointer events write to resize_intent_x.
         // INV-FRAME-LATCH-3: Layout latches intent into pointer_x.
         //
+        // Stage 42I: Clamp pointer_x to [0, viewport_w] to prevent dragging
+        // the first column off-screen.
+        //
         // This ensures geometry is stable for the entire layout/paint cycle,
         // eliminating jitter and ghosting during resize.
         // ====================================================================
         if self.active_resize.is_some() {
-            self.resize_pointer_x = self.resize_intent_x;
+            // INV-42I-HSCROLL-5: Clamp pointer_x to prevent lost columns.
+            self.resize_pointer_x =
+                self.clamp_resize_pointer_x(self.resize_intent_x, current_layout_width);
         }
 
         // ====================================================================
@@ -4138,6 +4198,11 @@ impl Widget for ListView {
         true
     }
 
+    /// Stage 42I: ListView wants scroll events for horizontal scrolling.
+    fn wants_scroll(&self) -> bool {
+        true
+    }
+
     /// Stage 42: Handle pointer events for resize and reorder interactions.
     ///
     /// Event handling flow:
@@ -4266,6 +4331,38 @@ impl Widget for ListView {
                     cx.release_pointer();
                     // Clear hover state and invalidate layout for clean geometry
                     self.set_resize_hover(None);
+                    cx.invalidate_layout();
+                    return true;
+                }
+                false
+            }
+
+            // ================================================================
+            // Stage 42I: Horizontal Scroll Handling
+            //
+            // INV-42I-HSCROLL-6: Horizontal scroll (SHIFT+wheel or trackpad)
+            //   modifies h_scroll_offset.
+            // INV-42I-HSCROLL-7: Scroll is clamped by layout's clamp_h_scroll().
+            //
+            // Horizontal scroll is detected by:
+            // - delta_x != 0 (trackpad horizontal scroll)
+            // - SHIFT+wheel with delta_y (Shift+wheel converts to h-scroll)
+            // ================================================================
+            PointerEventKind::Scroll { delta_x, delta_y } => {
+                // Check for horizontal scroll intent:
+                // - Explicit delta_x from trackpad
+                // - Shift+wheel (use delta_y as delta_x)
+                let h_delta = if ptr.modifiers.shift && delta_x == 0.0 {
+                    // Shift+wheel: treat vertical as horizontal
+                    delta_y
+                } else {
+                    delta_x
+                };
+
+                if h_delta.abs() > 0.001 {
+                    // Apply horizontal scroll delta.
+                    // Note: clamping happens in layout's clamp_h_scroll().
+                    self.h_scroll_offset -= h_delta;
                     cx.invalidate_layout();
                     return true;
                 }

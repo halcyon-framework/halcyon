@@ -3573,6 +3573,14 @@ impl App {
                                     );
                                 }
 
+                                // Stage 42I: Immediate redraw after event routing when continuous frames needed.
+                                // INV-42I-SMOOTH-1: During resize drag, request_redraw() immediately after
+                                // routing to ensure smooth frame cadence. AboutToWait alone is too indirect
+                                // during heavy event traffic.
+                                if event_router.continuous_frames_requested() {
+                                    window.request_redraw();
+                                }
+
                                 // Process navigation commands
                                 app_root.process_nav_queue();
 

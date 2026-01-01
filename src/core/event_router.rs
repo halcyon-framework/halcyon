@@ -513,18 +513,23 @@ impl EventRouter {
         // INV-42G-1 (Capture Path Correctness): For any pointer event dispatched
         // to a descendant of ListView, EventPhase::Capture MUST invoke handle_event()
         // on every ancestor from root → target, including ListView.
+        //
+        // INV-42I-CAPTURE-COORDS-1 (Capture Phase Visual-Local): In capture phase,
+        // local_pos MUST be computed as visual-local (global - abs_rect.origin).
+        // Scroll offset is NOT applied because capture-phase widgets (like ListView)
+        // receive events in their own coordinate space, not scrolled content space.
         for i in 0..target_idx {
             let widget_id = event_path[i];
-            // RFC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
-            // INV-INPUT-PROJ-1: Apply cumulative scroll offset for correct coords
+            // Stage 42I: Capture phase uses visual-local coords (NO scroll offset).
+            // Scroll offset is only for target/bubble into scrolled content.
             let mut local_event = event.clone();
             if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
                 if let Some(node) = tree.node(node_id) {
                     let abs_rect = node.absolute_paint_rect;
-                    let scroll_offset = tree.cumulative_scroll_offset(node_id);
+                    // INV-42I-CAPTURE-COORDS-1: NO scroll offset for capture phase
                     local_event.local_pos = (
-                        event.global_pos.0 + scroll_offset.0 - abs_rect.x,
-                        event.global_pos.1 + scroll_offset.1 - abs_rect.y,
+                        event.global_pos.0 - abs_rect.x,
+                        event.global_pos.1 - abs_rect.y,
                     );
 
                     // Stage 42G: Debug verification for capture phase traversal
