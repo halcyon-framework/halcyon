@@ -1,18 +1,19 @@
-//! Stage 42: ListView Column Resize & Reorder Visual + Interaction Binding
+//! Stage 42B: ListView Column Resize & Reorder — Geometry Authority Repair
 //!
 //! This is the canonical visual proof that ListView is a fully interactive table widget.
 //!
-//! # What This Demo Proves (Stage 42)
+//! # What This Demo Proves (Stage 42B)
 //!
 //! 1. **Header shows column labels** — text rendered at column x positions
 //! 2. **Body renders cells per column** — each row shows per-column content
 //! 3. **Footer is real** — stays fixed at bottom, never scrolls
-//! 4. **Column alignment is preserved** — header/body/footer share column geometry
+//! 4. **Column alignment is preserved** — header/body/footer share SINGLE geometry
 //! 5. **Vertical scroll affects body only** — header/footer stay fixed
 //! 6. **Column separators visible** — in header, body, and footer
 //! 7. **Resize handle highlight** — separators highlight on hover (cyan glow)
 //! 8. **Live column resize** — drag separators to resize columns, all zones update live
 //! 9. **Reorder visual binding** — ghost column and drop indicator during reorder drag
+//! 10. **Geometry authority** — ONE Rc<RefCell<>> shared by header/body/footer
 //!
 //! # Visual Elements
 //!
@@ -33,19 +34,23 @@
 //! 4. Body cells resize with header (single geometry source)
 //! 5. Footer separators match header/body (no desync)
 //! 6. Fast drag shows no tearing between zones
+//! 7. NO jump on second resize (geometry authority fixed)
+//! 8. First resize works immediately (no layout_performed gating issue)
 //!
-//! # Stage 42 Implementation
+//! # Stage 42B Implementation (Geometry Authority Repair)
 //!
-//! - ListView handles pointer events for resize (down/move/up)
-//! - During resize drag, layout() uses preview widths (not committed model)
-//! - ComputedColumnGeometry includes interaction state (hover/active indices)
-//! - Header/Footer paint shows resize handle highlights
-//! - External geometry sink propagates preview to body slots
-//! - Commit on pointer up writes final width to column model
+//! - ONE shared `Rc<RefCell<ComputedColumnGeometry>>` for all consumers
+//! - ListView computes geometry once, writes to shared sink
+//! - Header reads from shared sink (wire_column_geometry_source)
+//! - Footer reads from shared sink (wire_column_geometry_source)
+//! - Body slots read from shared sink (set_column_geometry_source)
+//! - NO cloning between consumers — all read the same instance
 //!
-//! # Invariants Enforced
+//! # Invariants Enforced (Stage 42B)
 //!
-//! - Single column geometry source (header/body/footer never disagree)
+//! - INV-LV-42B-GEOM-1: One shared geometry instance for all consumers
+//! - INV-LV-42B-GEOM-2: Header, body, footer read from SAME Rc<RefCell<>>
+//! - INV-LV-42B-GEOM-3: No local geometry copy — prevents desync
 //! - No layout passes added (preview computed inline in existing layout)
 //! - No new widgets created
 //! - No virtualization changes
@@ -81,7 +86,7 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== Stage 42: ListView Column Resize & Reorder Demo ===");
+    println!("=== Stage 42B: ListView Geometry Authority Repair Demo ===");
     println!();
     println!("What to verify:");
     println!("  1. Header shows column labels: Name, Status, Description, Timestamp");
@@ -91,10 +96,12 @@ fn main() {
     println!("  5. Body rows scroll independently");
     println!("  6. Column separators align across header/body/footer");
     println!();
-    println!("Stage 42 Interactions:");
+    println!("Stage 42B Interactions (Geometry Authority Fixed):");
     println!("  7. Hover over column separators -> see cyan highlight");
     println!("  8. Drag separator -> column resizes LIVE in header/body/footer");
     println!("  9. Release -> width commits to column model");
+    println!("  10. NO jump on second resize (single geometry authority)");
+    println!("  11. First resize works immediately (no gating bug)");
     println!();
     println!(
         "H-scroll offset: {}px (columns shifted left)",
@@ -239,6 +246,30 @@ impl Screen for ListViewDemo {
                 lv.wire_footer(footer_id);
                 // Stage 41: Wire external geometry sink for body columnization.
                 lv.set_external_geometry_sink(Rc::clone(&shared_column_geometry));
+            }
+        }
+
+        // Stage 42B: Wire shared geometry source to header.
+        // INV-LV-42B-GEOM-2: Header reads from the SAME geometry as body slots.
+        if let Some(node) = cx.tree.node_mut(header_id) {
+            if let Some(header) = node
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ListViewHeaderContainer>()
+            {
+                header.wire_column_geometry_source(Rc::clone(&shared_column_geometry));
+            }
+        }
+
+        // Stage 42B: Wire shared geometry source to footer.
+        // INV-LV-42B-GEOM-2: Footer reads from the SAME geometry as body slots.
+        if let Some(node) = cx.tree.node_mut(footer_id) {
+            if let Some(footer) = node
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ListViewFooterContainer>()
+            {
+                footer.wire_column_geometry_source(Rc::clone(&shared_column_geometry));
             }
         }
 

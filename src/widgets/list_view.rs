@@ -972,16 +972,25 @@ impl ComputedColumnGeometry {
 // 4.3 ListViewHeaderContainer
 // ============================================================================
 
-/// Header container for ListView.
+/// Stage 42B: Header container for ListView.
 ///
 /// INV-LV-CONTAIN-2: Real container with its own layout rect and hard clip boundary.
 /// INV-LV-LAYOUT-2: Height is fixed, provided by host.
+///
+/// # Stage 42B Geometry Authority
+///
+/// INV-LV-42B-GEOM-1: Column geometry is read from a shared source, NOT owned.
+/// INV-LV-42B-GEOM-2: Header, body, and footer all read from the SAME geometry instance.
+/// INV-LV-42B-GEOM-3: No local geometry copy - prevents desync.
 pub struct ListViewHeaderContainer {
     id: WidgetInternalId,
     /// Fixed height provided by host (RFC-HAL-118P).
     height: f32,
-    /// Column geometry reference for rendering separators and header text.
-    column_geometry: ComputedColumnGeometry,
+    /// Stage 42B: Shared column geometry source.
+    ///
+    /// INV-LV-42B-GEOM-1: Read from shared reference, not owned.
+    /// This is the SAME instance used by body slots and footer.
+    column_geometry_source: Option<Rc<RefCell<ComputedColumnGeometry>>>,
     /// Whether to render separators (RFC-HAL-118J).
     show_separators: bool,
     /// Separator color.
@@ -1001,7 +1010,7 @@ impl ListViewHeaderContainer {
         Self {
             id: WidgetInternalId::new(),
             height,
-            column_geometry: ComputedColumnGeometry::default(),
+            column_geometry_source: None,
             show_separators: true,
             separator_color: Color::rgba(0.5, 0.5, 0.5, 0.5),
             background: None,
@@ -1036,11 +1045,16 @@ impl ListViewHeaderContainer {
         self
     }
 
-    /// Update column geometry for this frame.
+    /// Stage 42B: Wire shared column geometry source.
     ///
-    /// INV-LV-COLS-3: Header aligns to the same computed column geometry as body/footer.
-    pub fn set_column_geometry(&mut self, geometry: ComputedColumnGeometry) {
-        self.column_geometry = geometry;
+    /// INV-LV-42B-GEOM-1: Header reads from this shared source during paint.
+    /// INV-LV-42B-GEOM-2: This is the SAME source used by body slots and footer.
+    ///
+    /// # Stage 42B Change
+    /// Replaces set_column_geometry() which took a copy.
+    /// Now header reads from the same Rc<RefCell<>> as all other consumers.
+    pub fn wire_column_geometry_source(&mut self, source: Rc<RefCell<ComputedColumnGeometry>>) {
+        self.column_geometry_source = Some(source);
     }
 
     /// Get the fixed height of this header.
@@ -1079,11 +1093,21 @@ impl Widget for ListViewHeaderContainer {
             cx.scene.push_rect(rect, bg, 1);
         }
 
+        // Stage 42B: Borrow shared geometry for paint.
+        // INV-LV-42B-GEOM-1: Read from shared source, same instance as body/footer.
+        let Some(ref source) = self.column_geometry_source else {
+            // No geometry source wired - nothing to render.
+            #[cfg(debug_assertions)]
+            tracing::warn!("ListViewHeaderContainer::paint: no geometry source wired");
+            return;
+        };
+        let geom = source.borrow();
+
         // Render header cell labels at each column position.
         let padding_x = 8.0; // Horizontal padding within cell
-        for (i, col) in self.column_geometry.visible_columns.iter().enumerate() {
+        for (i, col) in geom.visible_columns.iter().enumerate() {
             // Get header label (parallel array).
-            if let Some(label) = self.column_geometry.header_labels.get(i) {
+            if let Some(label) = geom.header_labels.get(i) {
                 if !label.is_empty() {
                     // Cell position with padding.
                     let text_x = rect.x + col.x + padding_x;
@@ -1104,14 +1128,14 @@ impl Widget for ListViewHeaderContainer {
         // RFC-HAL-118J: Render separators in header region.
         // Stage 42: Highlight separators during resize hover/active.
         if self.show_separators {
-            for (i, sep) in self.column_geometry.separators.iter().enumerate() {
+            for (i, sep) in geom.separators.iter().enumerate() {
                 // Separator position is relative to content; add rect.x offset.
                 let sep_x = rect.x + sep.x;
                 // Only render if separator is within visible rect.
                 if sep_x >= rect.x && sep_x < rect.x + rect.width {
                     // Stage 42: Determine separator style based on interaction state
-                    let is_hover = self.column_geometry.resize_hover_separator_index == Some(i);
-                    let is_active = self.column_geometry.resize_active_separator_index == Some(i);
+                    let is_hover = geom.resize_hover_separator_index == Some(i);
+                    let is_active = geom.resize_active_separator_index == Some(i);
 
                     // Use different visual for interaction states
                     let (sep_color, sep_width, z_order) = if is_active {
@@ -1133,10 +1157,9 @@ impl Widget for ListViewHeaderContainer {
         }
 
         // Stage 42: Render ghost column during reorder drag
-        if let Some(dragging_id) = self.column_geometry.reorder_dragging_column_id {
+        if let Some(dragging_id) = geom.reorder_dragging_column_id {
             // Find the dragged column in geometry
-            if let Some(col) = self
-                .column_geometry
+            if let Some(col) = geom
                 .visible_columns
                 .iter()
                 .find(|c| c.col_id == dragging_id)
@@ -1149,12 +1172,12 @@ impl Widget for ListViewHeaderContainer {
         }
 
         // Stage 42: Render drop indicator during reorder
-        if self.column_geometry.reorder_dragging_column_id.is_some() {
-            if let Some(target_idx) = self.column_geometry.reorder_target_index {
-                let indicator_x = if target_idx < self.column_geometry.visible_columns.len() {
-                    self.column_geometry.visible_columns[target_idx].x
+        if geom.reorder_dragging_column_id.is_some() {
+            if let Some(target_idx) = geom.reorder_target_index {
+                let indicator_x = if target_idx < geom.visible_columns.len() {
+                    geom.visible_columns[target_idx].x
                 } else {
-                    self.column_geometry.total_width
+                    geom.total_width
                 };
 
                 let indicator_rect =
@@ -1335,16 +1358,25 @@ impl Widget for ListViewContentContainer {
 // 4.5 ListViewFooterContainer
 // ============================================================================
 
-/// Footer container for ListView.
+/// Stage 42B: Footer container for ListView.
 ///
 /// INV-LV-CONTAIN-2: Real container with its own layout rect and hard clip boundary.
 /// INV-LV-LAYOUT-2: Height is fixed, provided by host.
+///
+/// # Stage 42B Geometry Authority
+///
+/// INV-LV-42B-GEOM-1: Column geometry is read from a shared source, NOT owned.
+/// INV-LV-42B-GEOM-2: Header, body, and footer all read from the SAME geometry instance.
+/// INV-LV-42B-GEOM-3: No local geometry copy - prevents desync.
 pub struct ListViewFooterContainer {
     id: WidgetInternalId,
     /// Fixed height provided by host (RFC-HAL-118P).
     height: f32,
-    /// Column geometry reference for rendering separators.
-    column_geometry: ComputedColumnGeometry,
+    /// Stage 42B: Shared column geometry source.
+    ///
+    /// INV-LV-42B-GEOM-1: Read from shared reference, not owned.
+    /// This is the SAME instance used by header and body slots.
+    column_geometry_source: Option<Rc<RefCell<ComputedColumnGeometry>>>,
     /// Whether to render separators (RFC-HAL-118J).
     show_separators: bool,
     /// Separator color.
@@ -1360,7 +1392,7 @@ impl ListViewFooterContainer {
         Self {
             id: WidgetInternalId::new(),
             height,
-            column_geometry: ComputedColumnGeometry::default(),
+            column_geometry_source: None,
             show_separators: true,
             separator_color: Color::rgba(0.5, 0.5, 0.5, 0.5),
             background: None,
@@ -1383,11 +1415,16 @@ impl ListViewFooterContainer {
         self
     }
 
-    /// Update column geometry for this frame.
+    /// Stage 42B: Wire shared column geometry source.
     ///
-    /// INV-LV-COLS-3: Footer aligns to the same computed column geometry as header/body.
-    pub fn set_column_geometry(&mut self, geometry: ComputedColumnGeometry) {
-        self.column_geometry = geometry;
+    /// INV-LV-42B-GEOM-1: Footer reads from this shared source during paint.
+    /// INV-LV-42B-GEOM-2: This is the SAME source used by header and body slots.
+    ///
+    /// # Stage 42B Change
+    /// Replaces set_column_geometry() which took a copy.
+    /// Now footer reads from the same Rc<RefCell<>> as all other consumers.
+    pub fn wire_column_geometry_source(&mut self, source: Rc<RefCell<ComputedColumnGeometry>>) {
+        self.column_geometry_source = Some(source);
     }
 
     /// Get the fixed height of this footer.
@@ -1426,15 +1463,25 @@ impl Widget for ListViewFooterContainer {
             cx.scene.push_rect(rect, bg, 1);
         }
 
+        // Stage 42B: Borrow shared geometry for paint.
+        // INV-LV-42B-GEOM-1: Read from shared source, same instance as header/body.
+        let Some(ref source) = self.column_geometry_source else {
+            // No geometry source wired - nothing to render.
+            #[cfg(debug_assertions)]
+            tracing::warn!("ListViewFooterContainer::paint: no geometry source wired");
+            return;
+        };
+        let geom = source.borrow();
+
         // RFC-HAL-118J: Render separators in footer region.
         // Stage 42: Highlight separators during resize hover/active.
         if self.show_separators {
-            for (i, sep) in self.column_geometry.separators.iter().enumerate() {
+            for (i, sep) in geom.separators.iter().enumerate() {
                 let sep_x = rect.x + sep.x;
                 if sep_x >= rect.x && sep_x < rect.x + rect.width {
                     // Stage 42: Determine separator style based on interaction state
-                    let is_hover = self.column_geometry.resize_hover_separator_index == Some(i);
-                    let is_active = self.column_geometry.resize_active_separator_index == Some(i);
+                    let is_hover = geom.resize_hover_separator_index == Some(i);
+                    let is_active = geom.resize_active_separator_index == Some(i);
 
                     let (sep_color, sep_width, z_order) = if is_active {
                         (Color::rgba(0.2, 0.8, 1.0, 1.0), 4.0, 10)
@@ -1452,12 +1499,12 @@ impl Widget for ListViewFooterContainer {
         }
 
         // Stage 42: Render drop indicator during reorder
-        if self.column_geometry.reorder_dragging_column_id.is_some() {
-            if let Some(target_idx) = self.column_geometry.reorder_target_index {
-                let indicator_x = if target_idx < self.column_geometry.visible_columns.len() {
-                    self.column_geometry.visible_columns[target_idx].x
+        if geom.reorder_dragging_column_id.is_some() {
+            if let Some(target_idx) = geom.reorder_target_index {
+                let indicator_x = if target_idx < geom.visible_columns.len() {
+                    geom.visible_columns[target_idx].x
                 } else {
-                    self.column_geometry.total_width
+                    geom.total_width
                 };
 
                 let indicator_rect =
@@ -3464,38 +3511,21 @@ impl Widget for ListView {
                 self.resize_hover_separator_index;
         }
 
-        // Stage 41: Propagate geometry to external sink (for body slot columnization).
-        // INV-LV-GEOM-SINK-1: Update sink during each layout() pass.
+        // ====================================================================
+        // Stage 42B: Single Geometry Authority
+        //
+        // INV-LV-42B-GEOM-1: One shared geometry instance for all consumers.
+        // INV-LV-42B-GEOM-2: Header, body slots, and footer all read from
+        //   the SAME Rc<RefCell<ComputedColumnGeometry>>.
+        // INV-LV-42B-GEOM-3: No cloning to header/footer - they read directly
+        //   from the shared sink.
+        //
+        // The external_geometry_sink (wired by the demo) is the single source.
+        // Header and footer have been updated to read from their own
+        // wire_column_geometry_source() which should be the SAME Rc.
+        // ====================================================================
         if let Some(ref sink) = self.external_geometry_sink {
             *sink.borrow_mut() = self.frame_column_geometry.clone();
-        }
-
-        // Propagate column geometry to header and footer.
-        // INV-LV-COLS-3: Header/body/footer align to the same column geometry.
-        if let Some((mut header_widget, _header_children, header_rect)) =
-            cx.tree.take_widget(header_id)
-        {
-            if let Some(header) = header_widget
-                .as_any_mut()
-                .downcast_mut::<ListViewHeaderContainer>()
-            {
-                header.set_column_geometry(self.frame_column_geometry.clone());
-            }
-            cx.tree
-                .restore_widget(header_id, header_widget, header_rect);
-        }
-
-        if let Some((mut footer_widget, _footer_children, footer_rect)) =
-            cx.tree.take_widget(footer_id)
-        {
-            if let Some(footer) = footer_widget
-                .as_any_mut()
-                .downcast_mut::<ListViewFooterContainer>()
-            {
-                footer.set_column_geometry(self.frame_column_geometry.clone());
-            }
-            cx.tree
-                .restore_widget(footer_id, footer_widget, footer_rect);
         }
 
         // INV-LV-LAYOUT-1: Compute three non-overlapping rects.
