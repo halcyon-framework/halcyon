@@ -1446,9 +1446,9 @@ impl ListView {
     ///   In tests, this is typically the same as the config header_height.
     ///
     /// # Note
-    /// This is a test-only method. Production code must use layout().
-    #[cfg(test)]
-    pub(crate) fn prepare_test_geometry(&mut self, constrained_header_height: f32) {
+    /// This is for testing/demo purposes only. Production code must use layout().
+    #[doc(hidden)]
+    pub fn prepare_test_geometry(&mut self, constrained_header_height: f32) {
         // Same geometry computation as layout().
         self.frame_column_geometry =
             ComputedColumnGeometry::compute(&self.columns, self.h_scroll_offset);
