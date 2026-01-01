@@ -2451,6 +2451,33 @@ impl ListView {
             "resolve_column_reorder_intent() called before layout/prepare_test_geometry (Stage 36)"
         );
 
+        // Stage 37: Phase authority tripwire.
+        // Enforces valid phase progression for column reorder.
+        #[cfg(debug_assertions)]
+        {
+            match phase {
+                InteractionPhase::Press => {
+                    debug_assert!(
+                        drag_origin.is_none(),
+                        "Press phase received drag_origin (Stage 37)"
+                    );
+                }
+                InteractionPhase::Drag => {
+                    debug_assert!(
+                        drag_origin.is_some(),
+                        "Drag phase without drag_origin (Stage 37)"
+                    );
+                }
+                InteractionPhase::Active => {
+                    debug_assert!(
+                        drag_origin.is_some(),
+                        "Active phase without drag_origin (Stage 37)"
+                    );
+                }
+                InteractionPhase::Hover => {}
+            }
+        }
+
         // INV-LV-REORDER-1: This is a pure query function — no mutation.
 
         // During active resize, reorder interaction is suppressed.

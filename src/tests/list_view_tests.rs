@@ -2691,13 +2691,17 @@ fn test_stage12_resize_edge_produces_none() {
     // Point near left edge of column 2 (resize zone).
     let point_resize_left = Point::new(102.0, 20.0);
 
-    for phase in [
-        InteractionPhase::Hover,
-        InteractionPhase::Press,
-        InteractionPhase::Drag,
-        InteractionPhase::Active,
+    // Stage 37: Phase authority requires valid phase/origin pairs.
+    // Hover/Press use None; Drag/Active require Some origin.
+    let origin = Some((ColumnId(1), ColumnIndex(0)));
+
+    for (phase, drag_origin) in [
+        (InteractionPhase::Hover, None),
+        (InteractionPhase::Press, None),
+        (InteractionPhase::Drag, origin),
+        (InteractionPhase::Active, origin),
     ] {
-        let intent1 = lv.resolve_column_reorder_intent(point_resize_right, phase, None);
+        let intent1 = lv.resolve_column_reorder_intent(point_resize_right, phase, drag_origin);
         assert_eq!(
             intent1,
             ColumnReorderIntent::None,
@@ -2705,7 +2709,7 @@ fn test_stage12_resize_edge_produces_none() {
             phase
         );
 
-        let intent2 = lv.resolve_column_reorder_intent(point_resize_left, phase, None);
+        let intent2 = lv.resolve_column_reorder_intent(point_resize_left, phase, drag_origin);
         assert_eq!(
             intent2,
             ColumnReorderIntent::None,
@@ -2725,15 +2729,19 @@ fn test_stage12_during_resize_returns_none() {
     // Start resize.
     lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
 
-    // Try all phases — all should return None.
+    // Stage 37: Phase authority requires valid phase/origin pairs.
+    // Hover/Press use None; Drag/Active require Some origin.
+    let origin = Some((ColumnId(1), ColumnIndex(0)));
+
+    // Try all phases — all should return None during resize.
     let point = Point::new(50.0, 20.0);
-    for phase in [
-        InteractionPhase::Hover,
-        InteractionPhase::Press,
-        InteractionPhase::Drag,
-        InteractionPhase::Active,
+    for (phase, drag_origin) in [
+        (InteractionPhase::Hover, None),
+        (InteractionPhase::Press, None),
+        (InteractionPhase::Drag, origin),
+        (InteractionPhase::Active, origin),
     ] {
-        let intent = lv.resolve_column_reorder_intent(point, phase, None);
+        let intent = lv.resolve_column_reorder_intent(point, phase, drag_origin);
         assert_eq!(
             intent,
             ColumnReorderIntent::None,
@@ -2810,18 +2818,15 @@ fn test_stage12_resolver_pure() {
     let resize_active_before = lv.is_resizing();
 
     // Call resolve_column_reorder_intent many times with various inputs.
+    // Stage 37: Phase authority requires valid phase/origin pairs.
+    let origin = Some((ColumnId(1), ColumnIndex(0)));
     for x in [10.0, 50.0, 100.0, 150.0, 200.0, 250.0, 300.0] {
         let point = Point::new(x, 20.0);
-        for phase in [
-            InteractionPhase::Hover,
-            InteractionPhase::Press,
-            InteractionPhase::Drag,
-            InteractionPhase::Active,
-        ] {
-            let _ = lv.resolve_column_reorder_intent(point, phase, None);
-            let _ =
-                lv.resolve_column_reorder_intent(point, phase, Some((ColumnId(1), ColumnIndex(0))));
-        }
+        // Hover/Press require None origin; Drag/Active require Some origin.
+        let _ = lv.resolve_column_reorder_intent(point, InteractionPhase::Hover, None);
+        let _ = lv.resolve_column_reorder_intent(point, InteractionPhase::Press, None);
+        let _ = lv.resolve_column_reorder_intent(point, InteractionPhase::Drag, origin);
+        let _ = lv.resolve_column_reorder_intent(point, InteractionPhase::Active, origin);
     }
 
     // Call map_reorder_intent_to_directive many times.
@@ -2874,23 +2879,9 @@ fn test_stage12_hover_produces_none() {
     );
 }
 
-/// Stage 12: Drag phase without drag_origin produces None intent.
-///
-/// This guards the semantic boundary: callers MUST provide drag_origin
-/// for Drag/Active phases, otherwise the system returns None rather
-/// than inferring origin.
-#[test]
-fn test_stage12_drag_without_origin_produces_none() {
-    let lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
-        40.0,
-    );
-
-    let point = Point::new(170.0, 20.0);
-    let intent = lv.resolve_column_reorder_intent(point, InteractionPhase::Drag, None);
-
-    assert_eq!(intent, ColumnReorderIntent::None);
-}
+// Stage 12 test removed: test_stage12_drag_without_origin_produces_none
+// Stage 37 tripwire now enforces this invariant via debug_assert!.
+// Calling Drag/Active without drag_origin panics immediately in debug.
 
 /// Stage 12: DragCandidate and Dragging produce None directive.
 #[test]
