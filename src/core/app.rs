@@ -1456,6 +1456,22 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
             }
         }
 
+        // Stage 42H: Debug overlay for clip visualization.
+        // INV-42H-4 (Clip Stack Validity): Visualize clip rects to verify correctness.
+        // Feature-gated: only in debug builds with explicit env var.
+        #[cfg(debug_assertions)]
+        if std::env::var("HALCYON_DEBUG_CLIPS").is_ok() {
+            // Draw colored outline for clip rect (z-order 100 to appear on top)
+            let outline_color = crate::core::scene::Color::rgba(1.0, 0.0, 1.0, 0.8); // Magenta
+            cx.scene.push_border_rect(
+                abs_clip,
+                crate::core::scene::Color::TRANSPARENT,
+                outline_color,
+                2.0,
+                100,
+            );
+        }
+
         // RFC-R-020 Stage 5: Pass rounded corners to scene builder
         cx.scene.begin_clip(abs_clip, clip_rounded);
     }
@@ -3465,6 +3481,10 @@ impl App {
                                 window.request_redraw();
                             }
                             WinitWindowEvent::RedrawRequested => {
+                                // Stage 42G: Reset continuous frames flag at start of each frame.
+                                // INV-42G-3: Widgets must re-request if still needed.
+                                event_router.reset_continuous_frames_request();
+
                                 let physical_size = window.inner_size();
                                 let scale = renderer.scale_factor();
                                 let logical_w = physical_size.width as f32 / scale;
@@ -3614,7 +3634,9 @@ impl App {
                         window.request_redraw();
                     }
                     WinitEvent::AboutToWait => {
-                        if renderer.is_focused() {
+                        // Stage 42G: Request redraw if focused OR if continuous frames requested.
+                        // INV-42G-3: Active resize triggers continuous frames independent of focus.
+                        if renderer.is_focused() || event_router.continuous_frames_requested() {
                             window.request_redraw();
                         }
                     }

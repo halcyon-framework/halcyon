@@ -67,6 +67,14 @@ pub struct EventRouter {
     /// - INV-LV-ROUTE-1: Capture requested only once on transition into Active + Resize.
     /// - INV-LV-ROUTE-2: Capture released only on transition out of Active.
     list_view_prev_phase: HashMap<TreeWidgetId, Option<InteractionPhase>>,
+    /// Stage 42G: Continuous frame pump requested by a widget.
+    ///
+    /// INV-42G-3 (Active Resize Frame Pump): While true, the app MUST schedule
+    /// continuous frames independent of further input.
+    ///
+    /// Set by dispatch_to_widget when EventContext::continuous_frames_requested() is true.
+    /// Checked by app after event dispatch to schedule continuous redraws.
+    continuous_frames_requested: bool,
 }
 
 impl EventRouter {
@@ -85,6 +93,8 @@ impl EventRouter {
             pending_focus_reveal: None,
             scroll_capture_owner: None,
             list_view_prev_phase: HashMap::new(),
+            // Stage 42G: No continuous frames requested initially
+            continuous_frames_requested: false,
         }
     }
 
@@ -100,6 +110,24 @@ impl EventRouter {
     /// Called by post_layout_reveal_focused_widget() in the frame pipeline.
     pub fn take_pending_focus_reveal(&mut self) -> Option<TreeWidgetId> {
         self.pending_focus_reveal.take()
+    }
+
+    /// Stage 42G: Check if any widget requested continuous frames.
+    ///
+    /// INV-42G-3 (Active Resize Frame Pump): When true, the app MUST schedule
+    /// continuous frames independent of further input.
+    ///
+    /// Called by app after event dispatch to determine frame scheduling.
+    pub fn continuous_frames_requested(&self) -> bool {
+        self.continuous_frames_requested
+    }
+
+    /// Stage 42G: Reset the continuous frames flag.
+    ///
+    /// INV-42G-3: Called at start of each frame to reset the flag.
+    /// Widgets must re-request continuous frames each frame if needed.
+    pub fn reset_continuous_frames_request(&mut self) {
+        self.continuous_frames_requested = false;
     }
 
     /// RFC-HAL-056: Get clipboard pointer for EventContext
@@ -481,6 +509,10 @@ impl EventRouter {
 
         // ===== CAPTURE PHASE =====
         // Root → parent of target
+        //
+        // INV-42G-1 (Capture Path Correctness): For any pointer event dispatched
+        // to a descendant of ListView, EventPhase::Capture MUST invoke handle_event()
+        // on every ancestor from root → target, including ListView.
         for i in 0..target_idx {
             let widget_id = event_path[i];
             // RFC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
@@ -494,6 +526,28 @@ impl EventRouter {
                         event.global_pos.0 + scroll_offset.0 - abs_rect.x,
                         event.global_pos.1 + scroll_offset.1 - abs_rect.y,
                     );
+
+                    // Stage 42G: Debug verification for capture phase traversal
+                    #[cfg(debug_assertions)]
+                    if matches!(event.kind, PointerEventKind::Down) {
+                        if node.widget.as_any().type_id()
+                            == std::any::TypeId::of::<crate::widgets::list_view::ListView>()
+                        {
+                            tracing::debug!(
+                                "[42G] ListView receiving Capture phase PointerDown: \
+                                 global=({:.1}, {:.1}), local=({:.1}, {:.1}), \
+                                 abs_rect=({:.1}, {:.1}, {:.1}, {:.1})",
+                                event.global_pos.0,
+                                event.global_pos.1,
+                                local_event.local_pos.0,
+                                local_event.local_pos.1,
+                                abs_rect.x,
+                                abs_rect.y,
+                                abs_rect.width,
+                                abs_rect.height,
+                            );
+                        }
+                    }
                 }
             }
             if self.dispatch_to_widget(
@@ -658,6 +712,12 @@ impl EventRouter {
                             widget_id.0
                         );
                     }
+                }
+
+                // Stage 42G: Check if continuous frames were requested.
+                // INV-42G-3: Propagate to event router for app frame scheduling.
+                if cx.continuous_frames_requested() {
+                    self.continuous_frames_requested = true;
                 }
 
                 return handled;

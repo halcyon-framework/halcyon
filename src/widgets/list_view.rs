@@ -2136,17 +2136,21 @@ impl ListView {
                 ColumnHeaderZone::ResizeLeft => {
                     // Start resize on the column to the left
                     // INV-LV-42E-9: Capture pointer on resize start
+                    // INV-42G-3: Request continuous frames during resize
                     if column_index.0 > 0 {
                         let target_idx = ColumnIndex(column_index.0 - 1);
                         self.begin_resize(target_idx, ResizeEdge::Right, pointer_x);
                         cx.capture_pointer(PointerButton::Primary);
+                        cx.request_continuous_frames();
                         return true;
                     }
                 }
                 ColumnHeaderZone::ResizeRight => {
                     // INV-LV-42E-9: Capture pointer on resize start
+                    // INV-42G-3: Request continuous frames during resize
                     self.begin_resize(column_index, ResizeEdge::Right, pointer_x);
                     cx.capture_pointer(PointerButton::Primary);
+                    cx.request_continuous_frames();
                     return true;
                 }
                 ColumnHeaderZone::Cell => {
@@ -4177,9 +4181,11 @@ impl Widget for ListView {
                 // INV-LV-42E-1: resize_pointer_x is updated here, drives geometry
                 // via compute_proposed_widths() in layout().
                 // INV-LV-42E-7 (Layout Scheduling): Request layout so geometry updates.
+                // INV-42G-3 (Active Resize Frame Pump): Request continuous frames.
                 if self.is_resizing() {
                     self.update_resize_position(point.x);
                     cx.invalidate_layout();
+                    cx.request_continuous_frames();
                     return true;
                 }
 
@@ -4210,10 +4216,10 @@ impl Widget for ListView {
                 // ================================================================
                 // Post-42F: Interaction Priority via Capture Phase
                 //
-                // INV-INTERACTION-PRIORITY-1: Resize in resize zone preempts
-                //   list item selection. This is achieved by handling Down
-                //   events in the CAPTURE phase, which runs before children
-                //   (List, slots) see the event.
+                // INV-42G-2 (Resize Preemption in Body): If pointer is in a resize
+                //   zone (header/body/footer), then on PointerDown in Capture phase,
+                //   ListView MUST start resize and consume the event so children
+                //   never see it.
                 //
                 // When in resize zone:
                 //   - Capture phase: START resize, consume event, preempt List
@@ -4224,7 +4230,22 @@ impl Widget for ListView {
                 //   - Target/Bubble: n/a (List consumed it)
                 // ================================================================
                 if phase == EventPhase::Capture {
-                    // Stage 42F: Resize can start from any band (header/body/footer).
+                    // Stage 42G: Debug logging for capture phase hit testing
+                    #[cfg(debug_assertions)]
+                    {
+                        let hit = self.hit_test_column(point);
+                        tracing::debug!(
+                            "[42G] ListView handle_event Capture Down: point=({:.1}, {:.1}), \
+                             hit={:?}, header_h={:.1}, body_h={:.1}",
+                            point.x,
+                            point.y,
+                            hit,
+                            self.frame_header_height,
+                            self.frame_body_height,
+                        );
+                    }
+
+                    // Stage 42F/42G: Resize can start from any band (header/body/footer).
                     // INV-LV-42F-1: Same zone classification and separator mapping for all bands.
                     // INV-LV-42F-3: Single active_resize for the ListView.
                     if let Some(hit) = self.hit_test_column(point) {

@@ -412,6 +412,15 @@ pub struct EventContext<'a> {
     /// RFC-HAL-038 / INV-INTERACTION-STATE-5: Whether this widget has pointer capture.
     /// Used by widgets to check capture state before consuming scroll input.
     has_pointer_capture: bool,
+
+    /// Stage 42G: Request continuous redraws.
+    ///
+    /// INV-42G-3 (Active Resize Frame Pump): While this is true, the app MUST
+    /// schedule continuous frames independent of further input.
+    ///
+    /// Set by widgets that need frame-driven updates (e.g., ListView during resize).
+    /// Checked by event router and propagated to app's frame scheduling.
+    request_continuous_frames: bool,
 }
 
 impl<'a> EventContext<'a> {
@@ -445,6 +454,8 @@ impl<'a> EventContext<'a> {
             animation,
             // RFC-HAL-038 / INV-INTERACTION-STATE-5: Capture state for scroll authority
             has_pointer_capture,
+            // Stage 42G: No continuous frames requested initially
+            request_continuous_frames: false,
         }
     }
 
@@ -485,6 +496,8 @@ impl<'a> EventContext<'a> {
             animation,
             // RFC-HAL-038 / INV-INTERACTION-STATE-5: Capture state for scroll authority
             has_pointer_capture,
+            // Stage 42G: No continuous frames requested initially
+            request_continuous_frames: false,
         }
     }
 
@@ -601,6 +614,24 @@ impl<'a> EventContext<'a> {
                 tree.mark_layout_dirty_by_widget_id(self.widget_id);
             }
         }
+    }
+
+    /// Stage 42G: Request continuous frame updates.
+    ///
+    /// INV-42G-3 (Active Resize Frame Pump): While continuous frames are requested,
+    /// the app MUST schedule frames independent of further input events.
+    ///
+    /// Use this when a widget needs frame-driven updates (e.g., during resize).
+    /// The request is checked by the event router after event dispatch.
+    pub fn request_continuous_frames(&mut self) {
+        self.request_continuous_frames = true;
+    }
+
+    /// Stage 42G: Check if continuous frames have been requested.
+    ///
+    /// INV-42G-3: Event router checks this and propagates to frame scheduling.
+    pub(crate) fn continuous_frames_requested(&self) -> bool {
+        self.request_continuous_frames
     }
 
     /// RFC-HAL-086 Stage 10: Get the widget's global rect (absolute_paint_rect).
