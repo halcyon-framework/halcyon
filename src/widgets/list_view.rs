@@ -40,6 +40,39 @@
 // FORBID-LV-1: Rendering that relies on paint order to "cover up" overlap.
 // FORBID-LV-2: Header-originated pointer events reaching body.
 // FORBID-LV-3: Changes to List, selection, transactional selection, or Scroll substrate.
+//
+// ============================================================================
+// STAGE 42E: INTERACTION-DRIVEN COLUMN PREVIEW GEOMETRY
+// ============================================================================
+//
+// Stage 42E makes pointer interaction authoritative for preview geometry.
+// During resize drag, resize_pointer_x is the ONLY authority for separator X.
+//
+// INV-LV-42E-1 (Authority): While a column resize drag is active, resize_pointer_x
+//   is the ONLY authority for separator X.
+//
+// INV-LV-42E-2 (Projection): Drag state MUST project into ComputedColumnGeometry
+//   every frame during drag.
+//
+// INV-LV-42E-3 (Hover Isolation): Hover affects visual state only. Hover MUST NOT
+//   mutate geometry.
+//
+// INV-LV-42E-4 (Scroll Isolation): Scroll input MUST NOT mutate column geometry
+//   or preview widths.
+//
+// INV-LV-42E-5 (Single Geometry Source): Header, body, footer MUST consume the
+//   same frame-local geometry instance.
+//
+// INV-LV-42E-6 (No Implicit X Injection): Separator X MUST NEVER be derived from:
+//   - window width
+//   - scroll events
+//   - raw pointer position
+//   unless active_resize.is_some() AND via the resize projection path.
+//
+// INV-LV-42E-7 (Layout Scheduling): Any pointer move that mutates resize
+//   interaction state MUST request layout via cx.invalidate_layout().
+//   Without this, geometry updates only happen incidentally (e.g., on scroll).
+//
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -738,6 +771,17 @@ pub struct ProposedColumnWidths {
 /// - `reorder_target_index`: Where the dragged column would land
 ///
 /// This allows header/body/footer to render consistent interaction visuals.
+///
+/// # Stage 42E: Interaction-Driven Preview Geometry
+///
+/// During active resize, column widths and separator positions are computed from
+/// `resize_pointer_x` via `compute_with_preview_widths()`. This ensures:
+///
+/// - INV-LV-42E-1: resize_pointer_x is the ONLY authority for separator X during drag
+/// - INV-LV-42E-2: Drag state projects into geometry every frame
+/// - INV-LV-42E-5: Header, body, footer consume the same geometry instance
+///
+/// Separator X is computed from accumulated column widths, NOT from raw pointer position.
 #[derive(Debug, Clone, Default)]
 pub struct ComputedColumnGeometry {
     /// Visible columns with computed positions.
@@ -3581,7 +3625,7 @@ impl Widget for ListView {
         let current_layout_width = constraints.max_width;
 
         // ====================================================================
-        // Stage 42: Compute column geometry with preview state during
+        // Stage 42/42E: Compute column geometry with preview state during
         // active resize or reorder operations.
         //
         // INV-LV-42-PREVIEW-1: During active resize, geometry uses proposed
@@ -3592,9 +3636,19 @@ impl Widget for ListView {
         //   (header, body, footer) for synchronized visual feedback.
         // INV-LV-42D-WIDTH-1: All compute methods receive layout_width for
         //   geometry validity tracking.
+        //
+        // Stage 42E Invariants:
+        // INV-LV-42E-1 (Authority): resize_pointer_x is the ONLY authority
+        //   for separator X during active resize.
+        // INV-LV-42E-2 (Projection): Drag state projects into geometry every
+        //   frame via compute_proposed_widths().
+        // INV-LV-42E-6 (No Implicit X Injection): Separator X comes ONLY from
+        //   accumulated column widths, never from raw pointer position.
         // ====================================================================
 
         // Check for active resize: use preview widths
+        // INV-LV-42E-1: resize_pointer_x drives the preview via delta computation.
+        // INV-LV-42E-2: This block runs every layout frame while dragging.
         if let Some(ref resize_state) = self.active_resize {
             if let Some(proposed) = self.compute_proposed_widths(self.resize_pointer_x) {
                 // Get separator index (resized column index = separator index)
@@ -3832,7 +3886,7 @@ impl Widget for ListView {
     /// 3. Pointer up: Commit resize or reorder
     fn handle_event(
         &mut self,
-        _cx: &mut crate::core::widget::EventContext,
+        cx: &mut crate::core::widget::EventContext,
         event: &crate::core::event::Event,
         _phase: crate::core::event::EventPhase,
     ) -> bool {
@@ -3846,41 +3900,62 @@ impl Widget for ListView {
         let point = Point::new(ptr.local_pos.0, ptr.local_pos.1);
 
         match ptr.kind {
+            // ================================================================
+            // Stage 42E: Pointer Move Handling
+            //
+            // INV-LV-42E-1 (Authority): During resize, update resize_pointer_x.
+            //   This is the ONLY value that drives preview geometry.
+            // INV-LV-42E-2 (Projection): Layout will project this into geometry
+            //   on the next frame.
+            // INV-LV-42E-3 (Hover Isolation): Hover only sets visual state index,
+            //   does NOT mutate geometry.
+            // ================================================================
             PointerEventKind::Move => {
-                // During active resize: update pointer position for live preview
+                // During active resize: update pointer position for live preview.
+                // INV-LV-42E-1: resize_pointer_x is updated here, drives geometry
+                // via compute_proposed_widths() in layout().
+                // INV-LV-42E-7 (Layout Scheduling): Request layout so geometry updates.
                 if self.is_resizing() {
                     self.update_resize_position(point.x);
+                    cx.invalidate_layout();
                     return true;
                 }
 
-                // Not resizing: update hover state for visual feedback
+                // Not resizing: update hover state for visual feedback.
+                // INV-LV-42E-3: Hover sets resize_hover_separator_index (visual
+                // state only), does NOT mutate column widths or geometry.
+                // INV-LV-42E-7 (Layout Scheduling): Request layout when hover changes.
                 if self.layout_performed {
-                    if let Some(hit) = self.hit_test_column(point) {
+                    let old_hover = self.resize_hover();
+                    let new_hover = if let Some(hit) = self.hit_test_column(point) {
                         match hit {
                             ListViewHit::ColumnHeader {
                                 column_index, zone, ..
                             } => {
-                                // Update resize hover state
+                                // Determine new hover state from hit zone
                                 match zone {
                                     ColumnHeaderZone::ResizeLeft => {
                                         // Left edge of column N = separator N-1
                                         if column_index.0 > 0 {
-                                            self.set_resize_hover(Some(column_index.0 - 1));
+                                            Some(column_index.0 - 1)
                                         } else {
-                                            self.set_resize_hover(None);
+                                            None
                                         }
                                     }
-                                    ColumnHeaderZone::ResizeRight => {
-                                        self.set_resize_hover(Some(column_index.0));
-                                    }
-                                    ColumnHeaderZone::Cell => {
-                                        self.set_resize_hover(None);
-                                    }
+                                    ColumnHeaderZone::ResizeRight => Some(column_index.0),
+                                    ColumnHeaderZone::Cell => None,
                                 }
                             }
                         }
                     } else {
-                        self.set_resize_hover(None);
+                        None
+                    };
+
+                    // Only invalidate layout if hover state actually changed
+                    if old_hover != new_hover {
+                        self.set_resize_hover(new_hover);
+                        cx.invalidate_layout();
+                        return true;
                     }
                 }
                 false
