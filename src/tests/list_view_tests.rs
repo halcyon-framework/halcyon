@@ -3123,3 +3123,76 @@ fn test_stage13_wants_reorder_maps_to_move() {
         }
     );
 }
+
+// =============================================================================
+// Stage 34/35: Tripwire Coverage Tests
+// =============================================================================
+
+/// Stage 35: Verify tripwire panics when DropCandidate with differing indices
+/// would produce None directive (this should be impossible in correct code,
+/// but the tripwire catches regressions).
+///
+/// This test is debug-only because the tripwire itself is `#[cfg(debug_assertions)]`.
+#[cfg(debug_assertions)]
+#[test]
+fn test_stage34_tripwire_coverage() {
+    // We cannot directly test that the tripwire fires because in correct code
+    // it never fires. Instead, we verify the invariant the tripwire protects:
+    // DropCandidate with from != to MUST produce WantsReorder, not None.
+    //
+    // If someone breaks the mapping logic in map_reorder_intent_to_directive(),
+    // the tripwire will catch it in debug builds before any test can even run.
+    //
+    // This test documents the tripwire's existence and verifies the happy path.
+    let lv = make_test_listview(
+        vec![
+            ColumnDef::new(1, 100.0),
+            ColumnDef::new(2, 100.0),
+            ColumnDef::new(3, 100.0),
+        ],
+        40.0,
+    );
+
+    let intent = ColumnReorderIntent::DropCandidate {
+        column_id: ColumnId(1),
+        from_index: ColumnIndex(0),
+        to_index: ColumnIndex(2),
+    };
+
+    let directive = lv.map_reorder_intent_to_directive(intent);
+
+    // This MUST produce WantsReorder. If it produced None, the tripwire would
+    // have already panicked before we reach this assertion.
+    assert!(
+        matches!(directive, ColumnReorderDirective::WantsReorder { .. }),
+        "DropCandidate with from != to must produce WantsReorder, got {:?}",
+        directive
+    );
+}
+
+/// Stage 35: No-op drop (from == to) must not panic and must return None.
+///
+/// This test runs in both debug and release builds. The tripwire must NOT fire
+/// when from == to because that's a valid no-op case.
+#[test]
+fn test_stage34_no_panic_on_same_position_drop() {
+    let lv = make_test_listview(
+        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 100.0)],
+        40.0,
+    );
+
+    let intent = ColumnReorderIntent::DropCandidate {
+        column_id: ColumnId(1),
+        from_index: ColumnIndex(0),
+        to_index: ColumnIndex(0), // Same position = no-op
+    };
+
+    // This must not panic in any build mode.
+    let directive = lv.map_reorder_intent_to_directive(intent);
+
+    assert_eq!(
+        directive,
+        ColumnReorderDirective::None,
+        "DropCandidate with from == to must produce None"
+    );
+}

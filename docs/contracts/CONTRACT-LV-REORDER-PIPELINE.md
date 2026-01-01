@@ -113,3 +113,28 @@ Non-zero = pipeline regression.
 3. Fix the regression
 4. Re-run the demo to confirm fix
 5. Commit the fix with reference to this contract
+
+---
+
+## How to Run (CI Commands)
+
+**Release contract verification (silent, panics on deviation):**
+
+```bash
+HALCYON_CONTRACT_ASSERT=1 cargo run --release --example listview_column_reorder_minimal_demo
+```
+
+**Debug tripwire tests (library tests only):**
+
+```bash
+cargo test --lib list_view_tests::test_stage34
+```
+
+**Full contract verification (both):**
+
+```bash
+cargo test --lib list_view_tests::test_stage34 && \
+HALCYON_CONTRACT_ASSERT=1 cargo run --release --example listview_column_reorder_minimal_demo
+```
+
+Exit code 0 = all checks pass.
