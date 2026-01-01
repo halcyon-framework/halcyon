@@ -1,8 +1,8 @@
-//! Stage 41: Canonical ListView Visual Demo (Columnized Body)
+//! Stage 42: ListView Column Resize & Reorder Visual + Interaction Binding
 //!
-//! This is the canonical visual proof that ListView is a real table widget:
+//! This is the canonical visual proof that ListView is a fully interactive table widget.
 //!
-//! # What This Demo Proves (Stage 41)
+//! # What This Demo Proves (Stage 42)
 //!
 //! 1. **Header shows column labels** — text rendered at column x positions
 //! 2. **Body renders cells per column** — each row shows per-column content
@@ -10,6 +10,9 @@
 //! 4. **Column alignment is preserved** — header/body/footer share column geometry
 //! 5. **Vertical scroll affects body only** — header/footer stay fixed
 //! 6. **Column separators visible** — in header, body, and footer
+//! 7. **Resize handle highlight** — separators highlight on hover (cyan glow)
+//! 8. **Live column resize** — drag separators to resize columns, all zones update live
+//! 9. **Reorder visual binding** — ghost column and drop indicator during reorder drag
 //!
 //! # Visual Elements
 //!
@@ -17,26 +20,36 @@
 //! - Body: dark gray rows with per-column cell content ("R# / ColName")
 //! - Footer: green background (#304030)
 //! - Vertical separators align across all three zones
+//! - Resize hover: cyan highlight on separator (3px wide)
+//! - Active resize: bright cyan highlight (4px wide)
+//! - Reorder ghost: semi-transparent blue column overlay
+//! - Drop indicator: orange vertical line at target position
 //!
 //! # How to Verify
 //!
 //! 1. Scroll vertically — only body moves, header/footer stay fixed
-//! 2. Observe header labels at column positions
-//! 3. Note body cells are columnized (not single text blob)
-//! 4. Separators align across header/body/footer
+//! 2. Hover over column separators — see cyan highlight appear
+//! 3. Drag separator — column resizes live in header, body, AND footer
+//! 4. Body cells resize with header (single geometry source)
+//! 5. Footer separators match header/body (no desync)
+//! 6. Fast drag shows no tearing between zones
 //!
-//! # Stage 41 Implementation
+//! # Stage 42 Implementation
 //!
-//! - ListView provides external geometry sink (Rc<RefCell<ComputedColumnGeometry>>)
-//! - Slot factory captures this and passes to each VirtualizedSlot
-//! - VirtualizedSlot::paint() reads geometry and renders cells per column
-//! - No changes to List virtualization logic
+//! - ListView handles pointer events for resize (down/move/up)
+//! - During resize drag, layout() uses preview widths (not committed model)
+//! - ComputedColumnGeometry includes interaction state (hover/active indices)
+//! - Header/Footer paint shows resize handle highlights
+//! - External geometry sink propagates preview to body slots
+//! - Commit on pointer up writes final width to column model
 //!
-//! # This Demo Does NOT Cover
+//! # Invariants Enforced
 //!
-//! - Column resize interaction
-//! - Column reorder interaction
-//! - Column structure changes (Insert/Remove/Move)
+//! - Single column geometry source (header/body/footer never disagree)
+//! - No layout passes added (preview computed inline in existing layout)
+//! - No new widgets created
+//! - No virtualization changes
+//! - No animation system yet (direct positioning only)
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::scene::Color;
@@ -68,7 +81,7 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== Stage 41: Canonical ListView Visual Demo ===");
+    println!("=== Stage 42: ListView Column Resize & Reorder Demo ===");
     println!();
     println!("What to verify:");
     println!("  1. Header shows column labels: Name, Status, Description, Timestamp");
@@ -78,11 +91,16 @@ fn main() {
     println!("  5. Body rows scroll independently");
     println!("  6. Column separators align across header/body/footer");
     println!();
+    println!("Stage 42 Interactions:");
+    println!("  7. Hover over column separators -> see cyan highlight");
+    println!("  8. Drag separator -> column resizes LIVE in header/body/footer");
+    println!("  9. Release -> width commits to column model");
+    println!();
     println!(
         "H-scroll offset: {}px (columns shifted left)",
         H_SCROLL_OFFSET
     );
-    println!("===================================================");
+    println!("=========================================================");
 
     let app = App::new(AppConfig::new("ListView Demo").with_size(INITIAL_WIDTH, INITIAL_HEIGHT));
     app.run(ListViewDemo::new());

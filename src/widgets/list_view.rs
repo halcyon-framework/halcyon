@@ -698,6 +698,16 @@ pub struct ProposedColumnWidths {
 /// Computed column geometry for a frame.
 ///
 /// INV-LV-COLS-1: Computed once per frame from column model and horizontal scroll offset.
+///
+/// # Stage 42: Interaction State
+///
+/// This struct now includes interaction state for visual feedback:
+/// - `resize_hover_separator_index`: Which separator is being hovered for resize
+/// - `resize_active_separator_index`: Which separator is being actively resized
+/// - `reorder_dragging_column_id`: Which column is being dragged for reorder
+/// - `reorder_target_index`: Where the dragged column would land
+///
+/// This allows header/body/footer to render consistent interaction visuals.
 #[derive(Debug, Clone, Default)]
 pub struct ComputedColumnGeometry {
     /// Visible columns with computed positions.
@@ -712,6 +722,25 @@ pub struct ComputedColumnGeometry {
     pub leading_width: f32,
     pub scrollable_width: f32,
     pub trailing_width: f32,
+
+    // ========================================================================
+    // Stage 42: Interaction State for Visual Binding
+    // ========================================================================
+    /// Separator index being hovered for resize (0 = separator after first column).
+    /// Used by header paint to show resize handle highlight.
+    pub resize_hover_separator_index: Option<usize>,
+
+    /// Separator index being actively resized.
+    /// When Some, the geometry reflects live preview widths.
+    pub resize_active_separator_index: Option<usize>,
+
+    /// Column being dragged for reorder.
+    /// When Some, visual overlays should be rendered.
+    pub reorder_dragging_column_id: Option<ColumnId>,
+
+    /// Target index where dragged column would land.
+    /// Used for drop indicator rendering.
+    pub reorder_target_index: Option<usize>,
 }
 
 impl ComputedColumnGeometry {
@@ -763,6 +792,178 @@ impl ComputedColumnGeometry {
             leading_width: 0.0,
             scrollable_width: total_width,
             trailing_width: 0.0,
+            // Stage 42: Interaction state (default to no interaction)
+            resize_hover_separator_index: None,
+            resize_active_separator_index: None,
+            reorder_dragging_column_id: None,
+            reorder_target_index: None,
+        }
+    }
+
+    /// Compute column geometry with preview widths for live resize feedback.
+    ///
+    /// Stage 42: This variant is used during active resize to show live geometry
+    /// changes without modifying the actual column model.
+    ///
+    /// # Arguments
+    /// * `columns` - Column definitions
+    /// * `h_scroll_offset` - Horizontal scroll offset
+    /// * `preview_widths` - Proposed column widths (indexed by visual position)
+    /// * `resized_separator_index` - Which separator is being resized
+    pub fn compute_with_preview_widths(
+        columns: &[ColumnDef],
+        h_scroll_offset: f32,
+        preview_widths: &[f32],
+        resized_separator_index: usize,
+    ) -> Self {
+        let mut visible_columns = Vec::with_capacity(columns.len());
+        let mut header_labels = Vec::with_capacity(columns.len());
+        let mut separators = Vec::new();
+        let mut x = -h_scroll_offset;
+        let mut visual_idx = 0;
+
+        for col in columns {
+            if !col.visible {
+                continue;
+            }
+
+            // Use preview width if available, otherwise use actual width
+            let width = preview_widths.get(visual_idx).copied().unwrap_or(col.width);
+
+            visible_columns.push(ColumnGeom {
+                col_id: col.id,
+                x,
+                w: width,
+            });
+            header_labels.push(col.header.clone());
+            x += width;
+            visual_idx += 1;
+        }
+
+        // Generate separators
+        for i in 0..visible_columns.len().saturating_sub(1) {
+            let col = &visible_columns[i];
+            separators.push(SeparatorGeom {
+                x: col.x + col.w,
+                w: 1.0,
+            });
+        }
+
+        let total_width = visible_columns.iter().map(|c| c.w).sum();
+
+        Self {
+            visible_columns,
+            header_labels,
+            separators,
+            total_width,
+            leading_width: 0.0,
+            scrollable_width: total_width,
+            trailing_width: 0.0,
+            // Stage 42: Mark that this is an active resize preview
+            resize_hover_separator_index: None,
+            resize_active_separator_index: Some(resized_separator_index),
+            reorder_dragging_column_id: None,
+            reorder_target_index: None,
+        }
+    }
+
+    /// Compute column geometry with preview column order for live reorder feedback.
+    ///
+    /// Stage 42: This variant is used during active reorder to show columns
+    /// in their preview positions without modifying the actual column model.
+    ///
+    /// # Arguments
+    /// * `columns` - Column definitions
+    /// * `h_scroll_offset` - Horizontal scroll offset
+    /// * `from_index` - Original position of dragged column
+    /// * `to_index` - Target position for dragged column
+    /// * `dragging_column_id` - ColumnId of the column being dragged
+    pub fn compute_with_preview_order(
+        columns: &[ColumnDef],
+        h_scroll_offset: f32,
+        from_index: usize,
+        to_index: usize,
+        dragging_column_id: ColumnId,
+    ) -> Self {
+        // Collect visible columns first
+        let visible: Vec<&ColumnDef> = columns.iter().filter(|c| c.visible).collect();
+
+        // Reorder visible columns: move from_index to to_index
+        let mut reordered: Vec<&ColumnDef> = Vec::with_capacity(visible.len());
+        let dragged = visible.get(from_index);
+
+        for (i, col) in visible.iter().enumerate() {
+            if i == from_index {
+                // Skip the dragged column in its original position
+                continue;
+            }
+            if i == to_index && to_index < from_index {
+                // Insert dragged column before current if moving left
+                if let Some(d) = dragged {
+                    reordered.push(d);
+                }
+            }
+            reordered.push(col);
+            if i == to_index && to_index > from_index {
+                // Insert dragged column after current if moving right
+                if let Some(d) = dragged {
+                    reordered.push(d);
+                }
+            }
+        }
+
+        // Handle edge case: to_index is at the end
+        if to_index >= visible.len() {
+            if let Some(d) = dragged {
+                reordered.push(d);
+            }
+        }
+
+        // Fallback: if from == to, just use original order
+        let reordered = if from_index == to_index {
+            visible
+        } else {
+            reordered
+        };
+
+        // Build geometry from reordered columns
+        let mut visible_columns = Vec::with_capacity(reordered.len());
+        let mut header_labels = Vec::with_capacity(reordered.len());
+        let mut separators = Vec::new();
+        let mut x = -h_scroll_offset;
+
+        for col in &reordered {
+            visible_columns.push(ColumnGeom {
+                col_id: col.id,
+                x,
+                w: col.width,
+            });
+            header_labels.push(col.header.clone());
+            x += col.width;
+        }
+
+        for i in 0..visible_columns.len().saturating_sub(1) {
+            let col = &visible_columns[i];
+            separators.push(SeparatorGeom {
+                x: col.x + col.w,
+                w: 1.0,
+            });
+        }
+
+        let total_width = visible_columns.iter().map(|c| c.w).sum();
+
+        Self {
+            visible_columns,
+            header_labels,
+            separators,
+            total_width,
+            leading_width: 0.0,
+            scrollable_width: total_width,
+            trailing_width: 0.0,
+            resize_hover_separator_index: None,
+            resize_active_separator_index: None,
+            reorder_dragging_column_id: Some(dragging_column_id),
+            reorder_target_index: Some(to_index),
         }
     }
 }
@@ -901,15 +1102,65 @@ impl Widget for ListViewHeaderContainer {
         }
 
         // RFC-HAL-118J: Render separators in header region.
+        // Stage 42: Highlight separators during resize hover/active.
         if self.show_separators {
-            for sep in &self.column_geometry.separators {
+            for (i, sep) in self.column_geometry.separators.iter().enumerate() {
                 // Separator position is relative to content; add rect.x offset.
                 let sep_x = rect.x + sep.x;
                 // Only render if separator is within visible rect.
                 if sep_x >= rect.x && sep_x < rect.x + rect.width {
-                    let sep_rect = RectF::new(sep_x, rect.y, sep.w, rect.height);
-                    cx.scene.push_rect(sep_rect, self.separator_color, 2);
+                    // Stage 42: Determine separator style based on interaction state
+                    let is_hover = self.column_geometry.resize_hover_separator_index == Some(i);
+                    let is_active = self.column_geometry.resize_active_separator_index == Some(i);
+
+                    // Use different visual for interaction states
+                    let (sep_color, sep_width, z_order) = if is_active {
+                        // Active resize: bright highlight, wide
+                        (Color::rgba(0.2, 0.8, 1.0, 1.0), 4.0, 10)
+                    } else if is_hover {
+                        // Hover: visible highlight, slightly wider
+                        (Color::rgba(0.4, 0.7, 0.9, 0.9), 3.0, 5)
+                    } else {
+                        // Normal: default separator style
+                        (self.separator_color, sep.w, 2)
+                    };
+
+                    let sep_rect =
+                        RectF::new(sep_x - sep_width / 2.0, rect.y, sep_width, rect.height);
+                    cx.scene.push_rect(sep_rect, sep_color, z_order);
                 }
+            }
+        }
+
+        // Stage 42: Render ghost column during reorder drag
+        if let Some(dragging_id) = self.column_geometry.reorder_dragging_column_id {
+            // Find the dragged column in geometry
+            if let Some(col) = self
+                .column_geometry
+                .visible_columns
+                .iter()
+                .find(|c| c.col_id == dragging_id)
+            {
+                let ghost_rect = RectF::new(rect.x + col.x, rect.y, col.w, rect.height);
+                // Semi-transparent overlay for dragged column
+                let ghost_color = Color::rgba(0.3, 0.5, 0.8, 0.4);
+                cx.scene.push_rect(ghost_rect, ghost_color, 100);
+            }
+        }
+
+        // Stage 42: Render drop indicator during reorder
+        if self.column_geometry.reorder_dragging_column_id.is_some() {
+            if let Some(target_idx) = self.column_geometry.reorder_target_index {
+                let indicator_x = if target_idx < self.column_geometry.visible_columns.len() {
+                    self.column_geometry.visible_columns[target_idx].x
+                } else {
+                    self.column_geometry.total_width
+                };
+
+                let indicator_rect =
+                    RectF::new(rect.x + indicator_x - 1.5, rect.y, 3.0, rect.height);
+                let indicator_color = Color::rgba(1.0, 0.6, 0.0, 0.9);
+                cx.scene.push_rect(indicator_rect, indicator_color, 101);
             }
         }
     }
@@ -1176,13 +1427,43 @@ impl Widget for ListViewFooterContainer {
         }
 
         // RFC-HAL-118J: Render separators in footer region.
+        // Stage 42: Highlight separators during resize hover/active.
         if self.show_separators {
-            for sep in &self.column_geometry.separators {
+            for (i, sep) in self.column_geometry.separators.iter().enumerate() {
                 let sep_x = rect.x + sep.x;
                 if sep_x >= rect.x && sep_x < rect.x + rect.width {
-                    let sep_rect = RectF::new(sep_x, rect.y, sep.w, rect.height);
-                    cx.scene.push_rect(sep_rect, self.separator_color, 2);
+                    // Stage 42: Determine separator style based on interaction state
+                    let is_hover = self.column_geometry.resize_hover_separator_index == Some(i);
+                    let is_active = self.column_geometry.resize_active_separator_index == Some(i);
+
+                    let (sep_color, sep_width, z_order) = if is_active {
+                        (Color::rgba(0.2, 0.8, 1.0, 1.0), 4.0, 10)
+                    } else if is_hover {
+                        (Color::rgba(0.4, 0.7, 0.9, 0.9), 3.0, 5)
+                    } else {
+                        (self.separator_color, sep.w, 2)
+                    };
+
+                    let sep_rect =
+                        RectF::new(sep_x - sep_width / 2.0, rect.y, sep_width, rect.height);
+                    cx.scene.push_rect(sep_rect, sep_color, z_order);
                 }
+            }
+        }
+
+        // Stage 42: Render drop indicator during reorder
+        if self.column_geometry.reorder_dragging_column_id.is_some() {
+            if let Some(target_idx) = self.column_geometry.reorder_target_index {
+                let indicator_x = if target_idx < self.column_geometry.visible_columns.len() {
+                    self.column_geometry.visible_columns[target_idx].x
+                } else {
+                    self.column_geometry.total_width
+                };
+
+                let indicator_rect =
+                    RectF::new(rect.x + indicator_x - 1.5, rect.y, 3.0, rect.height);
+                let indicator_color = Color::rgba(1.0, 0.6, 0.0, 0.9);
+                cx.scene.push_rect(indicator_rect, indicator_color, 101);
             }
         }
     }
@@ -1341,6 +1622,18 @@ pub struct ListView {
     /// When set, layout() updates this shared reference, allowing slot widgets
     /// to read column geometry and render cells per column.
     external_geometry_sink: Option<Rc<RefCell<ComputedColumnGeometry>>>,
+
+    // ========================================================================
+    // Stage 42: Resize Hover State
+    // ========================================================================
+    //
+    // INV-LV-42-HOVER-1: Tracks which separator is being hovered for resize.
+    // INV-LV-42-HOVER-2: Set by external event handler based on pointer position.
+    // INV-LV-42-HOVER-3: Used by layout to set geometry.resize_hover_separator_index.
+    //
+    /// Separator index being hovered for resize.
+    /// Set via `set_resize_hover()`, read during layout.
+    resize_hover_separator_index: Option<usize>,
 }
 
 // ============================================================================
@@ -1407,7 +1700,32 @@ impl ListView {
             reorder_intent_state: Cell::new(ColumnReorderIntentState::Idle),
             // Stage 41: External geometry sink for body slots
             external_geometry_sink: None,
+            resize_hover_separator_index: None,
         }
+    }
+
+    // ========================================================================
+    // Stage 42: Resize Hover State API
+    // ========================================================================
+
+    /// Set the resize hover state.
+    ///
+    /// Stage 42: Called by external event handler when pointer is in a resize zone.
+    /// This sets which separator should be visually highlighted.
+    ///
+    /// # Arguments
+    /// * `separator_index` - The separator being hovered (None to clear)
+    ///
+    /// # Usage
+    /// Call this with `Some(idx)` when pointer is in a ResizeLeft/ResizeRight zone.
+    /// Call with `None` when pointer leaves resize zones.
+    pub fn set_resize_hover(&mut self, separator_index: Option<usize>) {
+        self.resize_hover_separator_index = separator_index;
+    }
+
+    /// Get the current resize hover state.
+    pub fn resize_hover(&self) -> Option<usize> {
+        self.resize_hover_separator_index
     }
 
     /// Set external geometry sink for sharing column geometry with body slots.
@@ -3073,10 +3391,78 @@ impl Widget for ListView {
         let content_id = self.content.get();
         let footer_id = self.footer.get();
 
-        // INV-LV-COLS-1: Compute column geometry once per frame.
-        // Stage 1.5: Store in frame-local geometry for hit_test_column().
-        self.frame_column_geometry =
-            ComputedColumnGeometry::compute(&self.columns, self.h_scroll_offset);
+        // ====================================================================
+        // Stage 42: Compute column geometry with preview state during
+        // active resize or reorder operations.
+        //
+        // INV-LV-42-PREVIEW-1: During active resize, geometry uses proposed
+        //   widths computed from current pointer position.
+        // INV-LV-42-PREVIEW-2: During active reorder, geometry uses preview
+        //   column order.
+        // INV-LV-42-PREVIEW-3: Preview geometry is propagated to all consumers
+        //   (header, body, footer) for synchronized visual feedback.
+        // ====================================================================
+
+        // Check for active resize: use preview widths
+        if let Some(ref resize_state) = self.active_resize {
+            if let Some(proposed) = self.compute_proposed_widths(self.resize_pointer_x) {
+                // Get separator index (resized column index = separator index)
+                let sep_idx = resize_state
+                    .resized_column_index()
+                    .map(|i| i.0)
+                    .unwrap_or(0);
+
+                self.frame_column_geometry = ComputedColumnGeometry::compute_with_preview_widths(
+                    &self.columns,
+                    self.h_scroll_offset,
+                    &proposed.widths,
+                    sep_idx,
+                );
+            } else {
+                // Fallback to normal geometry if proposed computation fails
+                self.frame_column_geometry =
+                    ComputedColumnGeometry::compute(&self.columns, self.h_scroll_offset);
+            }
+        }
+        // Check for active reorder: use preview column order
+        else if let ColumnReorderIntentState::Dragging {
+            column_id,
+            origin_index,
+        }
+        | ColumnReorderIntentState::DropCandidate {
+            column_id,
+            target_index: origin_index,
+        } = self.reorder_intent_state.get()
+        {
+            // Get current target index from state
+            let target_idx = match self.reorder_intent_state.get() {
+                ColumnReorderIntentState::DropCandidate { target_index, .. } => target_index,
+                _ => origin_index, // During Dragging, target is same as origin initially
+            };
+
+            self.frame_column_geometry = ComputedColumnGeometry::compute_with_preview_order(
+                &self.columns,
+                self.h_scroll_offset,
+                origin_index,
+                target_idx,
+                column_id,
+            );
+        }
+        // Normal case: no active interaction
+        else {
+            // INV-LV-COLS-1: Compute column geometry once per frame.
+            // Stage 1.5: Store in frame-local geometry for hit_test_column().
+            self.frame_column_geometry =
+                ComputedColumnGeometry::compute(&self.columns, self.h_scroll_offset);
+        }
+
+        // Stage 42: Set hover state on geometry for visual feedback
+        // This allows header/footer to highlight the hovered resize handle
+        if !self.is_resizing() {
+            // Only show hover when not actively resizing
+            self.frame_column_geometry.resize_hover_separator_index =
+                self.resize_hover_separator_index;
+        }
 
         // Stage 41: Propagate geometry to external sink (for body slot columnization).
         // INV-LV-GEOM-SINK-1: Update sink during each layout() pass.
@@ -3252,7 +3638,117 @@ impl Widget for ListView {
     }
 
     fn hit_testable(&self) -> bool {
-        false // Let children handle hit testing
+        // Stage 42: ListView handles pointer events for resize/reorder
+        true
+    }
+
+    /// Stage 42: Handle pointer events for resize and reorder interactions.
+    ///
+    /// Event handling flow:
+    /// 1. Pointer move: Update hover state, update resize position during drag
+    /// 2. Pointer down: Start resize or reorder if in appropriate zone
+    /// 3. Pointer up: Commit resize or reorder
+    fn handle_event(
+        &mut self,
+        _cx: &mut crate::core::widget::EventContext,
+        event: &crate::core::event::Event,
+        _phase: crate::core::event::EventPhase,
+    ) -> bool {
+        use crate::core::event::{Event, PointerEventKind};
+
+        let Event::Pointer(ptr) = event else {
+            return false;
+        };
+
+        // Convert global pos to local coordinates for hit testing
+        let point = Point::new(ptr.local_pos.0, ptr.local_pos.1);
+
+        match ptr.kind {
+            PointerEventKind::Move => {
+                // During active resize: update pointer position for live preview
+                if self.is_resizing() {
+                    self.update_resize_position(point.x);
+                    return true;
+                }
+
+                // Not resizing: update hover state for visual feedback
+                if self.layout_performed {
+                    if let Some(hit) = self.hit_test_column(point) {
+                        match hit {
+                            ListViewHit::ColumnHeader {
+                                column_index, zone, ..
+                            } => {
+                                // Update resize hover state
+                                match zone {
+                                    ColumnHeaderZone::ResizeLeft => {
+                                        // Left edge of column N = separator N-1
+                                        if column_index.0 > 0 {
+                                            self.set_resize_hover(Some(column_index.0 - 1));
+                                        } else {
+                                            self.set_resize_hover(None);
+                                        }
+                                    }
+                                    ColumnHeaderZone::ResizeRight => {
+                                        self.set_resize_hover(Some(column_index.0));
+                                    }
+                                    ColumnHeaderZone::Cell => {
+                                        self.set_resize_hover(None);
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        self.set_resize_hover(None);
+                    }
+                }
+                false
+            }
+
+            PointerEventKind::Down => {
+                if !self.layout_performed {
+                    return false;
+                }
+
+                if let Some(hit) = self.hit_test_column(point) {
+                    match hit {
+                        ListViewHit::ColumnHeader {
+                            column_index, zone, ..
+                        } => {
+                            match zone {
+                                ColumnHeaderZone::ResizeLeft => {
+                                    // Start resize on the column to the left
+                                    if column_index.0 > 0 {
+                                        let target_idx = ColumnIndex(column_index.0 - 1);
+                                        self.begin_resize(target_idx, ResizeEdge::Right, point.x);
+                                        return true;
+                                    }
+                                }
+                                ColumnHeaderZone::ResizeRight => {
+                                    self.begin_resize(column_index, ResizeEdge::Right, point.x);
+                                    return true;
+                                }
+                                ColumnHeaderZone::Cell => {
+                                    // Column cell: potential reorder start
+                                    // Reorder is handled via resolve_column_reorder_intent
+                                }
+                            }
+                        }
+                    }
+                }
+                false
+            }
+
+            PointerEventKind::Up => {
+                // Commit resize if active
+                if self.is_resizing() {
+                    self.commit_resize();
+                    return true;
+                }
+                false
+            }
+
+            _ => false,
+        }
     }
 
     /// RFC-HAL-154: Expose DeferredWiring for engine-controlled sealing.
