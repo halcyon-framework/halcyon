@@ -92,24 +92,28 @@ pub struct ColumnDef {
     pub width: f32,
     /// Whether this column is visible.
     pub visible: bool,
+    /// Header label text (displayed in header row).
+    pub header: String,
 }
 
 impl ColumnDef {
-    /// Create a new visible column definition.
-    pub fn new(id: u64, width: f32) -> Self {
+    /// Create a new visible column definition with header label.
+    pub fn new(id: u64, width: f32, header: impl Into<String>) -> Self {
         Self {
             id: ColumnId(id),
             width,
             visible: true,
+            header: header.into(),
         }
     }
 
     /// Create a hidden column definition.
-    pub fn hidden(id: u64, width: f32) -> Self {
+    pub fn hidden(id: u64, width: f32, header: impl Into<String>) -> Self {
         Self {
             id: ColumnId(id),
             width,
             visible: false,
+            header: header.into(),
         }
     }
 }
@@ -697,6 +701,8 @@ pub struct ProposedColumnWidths {
 pub struct ComputedColumnGeometry {
     /// Visible columns with computed positions.
     pub visible_columns: Vec<ColumnGeom>,
+    /// Header labels for visible columns (parallel array to visible_columns).
+    pub header_labels: Vec<String>,
     /// Separators between columns.
     pub separators: Vec<SeparatorGeom>,
     /// Total content width (sum of all visible column widths).
@@ -714,6 +720,7 @@ impl ComputedColumnGeometry {
     /// INV-LV-SCROLL-2: Horizontal scroll offset applied uniformly.
     pub fn compute(columns: &[ColumnDef], h_scroll_offset: f32) -> Self {
         let mut visible_columns = Vec::with_capacity(columns.len());
+        let mut header_labels = Vec::with_capacity(columns.len());
         let mut separators = Vec::new();
         let mut x = -h_scroll_offset; // Apply horizontal scroll offset
 
@@ -728,6 +735,7 @@ impl ComputedColumnGeometry {
                 x,
                 w: col.width,
             });
+            header_labels.push(col.header.clone());
 
             // Separator at trailing edge of each column (except last).
             x += col.width;
@@ -747,6 +755,7 @@ impl ComputedColumnGeometry {
 
         Self {
             visible_columns,
+            header_labels,
             separators,
             total_width,
             // All columns are currently in scrollable zone (RFC-HAL-118K preparation).
@@ -769,7 +778,7 @@ pub struct ListViewHeaderContainer {
     id: WidgetInternalId,
     /// Fixed height provided by host (RFC-HAL-118P).
     height: f32,
-    /// Column geometry reference for rendering separators.
+    /// Column geometry reference for rendering separators and header text.
     column_geometry: ComputedColumnGeometry,
     /// Whether to render separators (RFC-HAL-118J).
     show_separators: bool,
@@ -777,6 +786,10 @@ pub struct ListViewHeaderContainer {
     separator_color: Color,
     /// Background color (optional).
     background: Option<Color>,
+    /// Header text color.
+    text_color: Color,
+    /// Header text size.
+    text_size: f32,
     /// Cached width from layout for clip_bounds.
     cached_width: f32,
 }
@@ -790,6 +803,8 @@ impl ListViewHeaderContainer {
             show_separators: true,
             separator_color: Color::rgba(0.5, 0.5, 0.5, 0.5),
             background: None,
+            text_color: Color::WHITE,
+            text_size: 14.0,
             cached_width: 0.0,
         }
     }
@@ -806,6 +821,16 @@ impl ListViewHeaderContainer {
 
     pub fn with_separators(mut self, show: bool) -> Self {
         self.show_separators = show;
+        self
+    }
+
+    pub fn with_text_color(mut self, color: Color) -> Self {
+        self.text_color = color;
+        self
+    }
+
+    pub fn with_text_size(mut self, size: f32) -> Self {
+        self.text_size = size;
         self
     }
 
@@ -850,6 +875,28 @@ impl Widget for ListViewHeaderContainer {
         // Paint background if set.
         if let Some(bg) = self.background {
             cx.scene.push_rect(rect, bg, 1);
+        }
+
+        // Render header cell labels at each column position.
+        let padding_x = 8.0; // Horizontal padding within cell
+        for (i, col) in self.column_geometry.visible_columns.iter().enumerate() {
+            // Get header label (parallel array).
+            if let Some(label) = self.column_geometry.header_labels.get(i) {
+                if !label.is_empty() {
+                    // Cell position with padding.
+                    let text_x = rect.x + col.x + padding_x;
+                    // Vertically center text in header.
+                    let metrics = cx.text_engine.metrics(label, self.text_size);
+                    let text_y = rect.y + (rect.height - metrics.line_height) / 2.0;
+
+                    // Only render if within visible rect.
+                    if text_x < rect.x + rect.width && text_x + col.w > rect.x {
+                        let run = cx.text_engine.shape(label, self.text_size);
+                        cx.text_engine
+                            .draw(&run, text_x, text_y, self.text_color, cx.scene);
+                    }
+                }
+            }
         }
 
         // RFC-HAL-118J: Render separators in header region.

@@ -95,9 +95,9 @@ fn main() {
 
     // Create columns [1, 2, 3] with constant widths.
     let columns = vec![
-        ColumnDef::new(1, DEFAULT_WIDTH),
-        ColumnDef::new(2, DEFAULT_WIDTH),
-        ColumnDef::new(3, DEFAULT_WIDTH),
+        ColumnDef::new(1, DEFAULT_WIDTH, "Col 1"),
+        ColumnDef::new(2, DEFAULT_WIDTH, "Col 2"),
+        ColumnDef::new(3, DEFAULT_WIDTH, "Col 3"),
     ];
 
     // Create ListView.
@@ -281,7 +281,7 @@ fn main() {
         .columns()
         .iter()
         .map(|model| {
-            let mut def = ColumnDef::new(model.id.0, model.width);
+            let mut def = ColumnDef::new(model.id.0, model.width, format!("Col {}", model.id.0));
             def.visible = model.visible;
             def
         })

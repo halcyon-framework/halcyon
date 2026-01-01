@@ -37,9 +37,9 @@ fn main() {
     // Step 1: Initialize ListView with 3 columns
     // =========================================================================
     let columns = vec![
-        ColumnDef::new(1, 100.0),
-        ColumnDef::new(2, 100.0),
-        ColumnDef::new(3, 100.0),
+        ColumnDef::new(1, 100.0, "Col 1"),
+        ColumnDef::new(2, 100.0, "Col 2"),
+        ColumnDef::new(3, 100.0, "Col 3"),
     ];
 
     let mut list_view = ListView::new(HEADER_HEIGHT, FOOTER_HEIGHT);
@@ -86,7 +86,7 @@ fn main() {
         .columns()
         .iter()
         .map(|model| {
-            let mut def = ColumnDef::new(model.id.0, model.width);
+            let mut def = ColumnDef::new(model.id.0, model.width, format!("Col {}", model.id.0));
             def.visible = model.visible;
             def
         })

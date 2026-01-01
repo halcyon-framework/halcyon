@@ -62,9 +62,9 @@ fn column_models_to_defs(models: &[ColumnModel]) -> Vec<ColumnDef> {
         .iter()
         .map(|m| {
             if m.visible {
-                ColumnDef::new(m.id.0, m.width)
+                ColumnDef::new(m.id.0, m.width, "")
             } else {
-                ColumnDef::hidden(m.id.0, m.width)
+                ColumnDef::hidden(m.id.0, m.width, "")
             }
         })
         .collect()
@@ -94,9 +94,9 @@ fn test_stage14_full_directive_pipeline() {
 
     let mut lv = ListView::new(40.0, 30.0);
     let initial_columns = vec![
-        ColumnDef::new(1, 100.0),
-        ColumnDef::new(2, 150.0),
-        ColumnDef::new(3, 200.0),
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+        ColumnDef::new(3, 200.0, ""),
     ];
     lv.set_columns(initial_columns.clone());
 
@@ -292,9 +292,9 @@ fn test_stage14_resolve_intent_produces_directive() {
     // Setup: ListView with columns [1, 2, 3]
     let mut lv = ListView::new(40.0, 30.0);
     let columns = vec![
-        ColumnDef::new(1, 100.0),
-        ColumnDef::new(2, 150.0),
-        ColumnDef::new(3, 200.0),
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+        ColumnDef::new(3, 200.0, ""),
     ];
     lv.set_columns(columns);
     lv.prepare_test_geometry(40.0);
@@ -347,9 +347,9 @@ fn test_stage14_resolve_intent_produces_directive() {
 fn test_stage14_resize_zone_no_reorder_intent() {
     let mut lv = ListView::new(40.0, 30.0);
     let columns = vec![
-        ColumnDef::new(1, 100.0),
-        ColumnDef::new(2, 150.0),
-        ColumnDef::new(3, 200.0),
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+        ColumnDef::new(3, 200.0, ""),
     ];
     lv.set_columns(columns);
     lv.prepare_test_geometry(40.0);
@@ -379,9 +379,9 @@ fn test_stage14_backward_move_via_pipeline() {
     // Setup
     let mut lv = ListView::new(40.0, 30.0);
     let initial_columns = vec![
-        ColumnDef::new(1, 100.0),
-        ColumnDef::new(2, 150.0),
-        ColumnDef::new(3, 200.0),
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+        ColumnDef::new(3, 200.0, ""),
     ];
     lv.set_columns(initial_columns.clone());
     lv.prepare_test_geometry(40.0);
@@ -424,9 +424,9 @@ fn test_stage14_backward_move_via_pipeline() {
 fn test_stage14_properties_preserved() {
     // Setup with mixed visibility and widths.
     let initial_columns = vec![
-        ColumnDef::new(1, 100.0),
-        ColumnDef::hidden(2, 200.0), // Hidden
-        ColumnDef::new(3, 150.0),
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::hidden(2, 200.0, ""), // Hidden
+        ColumnDef::new(3, 150.0, ""),
     ];
 
     // Convert to models.
@@ -484,9 +484,9 @@ fn test_stage14_properties_preserved() {
 fn test_stage14_demo_with_logging() {
     // Before state.
     let initial_columns = vec![
-        ColumnDef::new(1, 100.0),
-        ColumnDef::new(2, 150.0),
-        ColumnDef::new(3, 200.0),
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+        ColumnDef::new(3, 200.0, ""),
     ];
     let before_ids: Vec<u64> = initial_columns.iter().map(|c| c.id.0).collect();
 

@@ -1,34 +1,35 @@
-//! PRE-STAGE-11 LEGACY DEMO — VISUAL CONTAINMENT ONLY
+//! Canonical ListView Visual Demo
 //!
-//! ⚠️  DO NOT USE AS ARCHITECTURAL REFERENCE FOR STRUCTURE CHANGES  ⚠️
+//! This is the canonical visual proof that ListView exists as a real widget:
 //!
-//! This demo predates the Stage 11 intent/directive pipeline (RFC-HAL-118Q).
-//! It is preserved for visual containment proof only.
+//! # What This Demo Proves
 //!
-//! # What This Demo Shows (VALID)
+//! 1. **Header shows column labels** — text rendered at column x positions
+//! 2. **Footer is real** — stays fixed at bottom, never scrolls
+//! 3. **Body scrolls independently** — only content region scrolls vertically
+//! 4. **Column alignment is preserved** — header/body/footer share column geometry
+//! 5. **Horizontal scroll affects all regions uniformly**
 //!
-//! - Header/Footer never move during vertical scroll
-//! - Body rows never draw into header/footer even during fast wheel scroll
-//! - Column separators line up across all three regions
+//! # Visual Elements
 //!
-//! # What This Demo Does NOT Show (DO NOT COPY)
-//!
-//! - Column structure changes (Insert/Remove/Move)
-//! - Intent → Directive → Controller pipeline
-//! - ColumnStructureController usage
-//!
-//! # For Structure-Change Patterns, See
-//!
-//! - `listview_column_structure_demo.rs` (Stage 16: Move)
-//! - `listview_column_insert_remove_demo.rs` (Stage 17: Insert/Remove)
-//!
-//! # Visual Proof
-//!
-//! - Header: blue background (#304060)
-//! - Body: dark gray background (via List)
+//! - Header: blue background (#304060) with column header text
+//! - Body: dark gray rows (via List + VirtualizedSlot)
 //! - Footer: green background (#304030)
-//! - Separators visible in all regions
-//! - H-scroll offset applied to show column alignment
+//! - Column separators visible in header/footer
+//!
+//! # How to Verify
+//!
+//! 1. Scroll vertically — only body moves
+//! 2. Observe header labels at column positions
+//! 3. Note separators align across header/footer
+//!
+//! # This Demo Does NOT Cover
+//!
+//! - Column resize
+//! - Column reorder
+//! - Column structure changes (Insert/Remove/Move)
+//!
+//! For structure-change demos, see the console-only demos.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::scene::Color;
@@ -58,21 +59,20 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== RFC-HAL-118 ListView Demo ===");
+    println!("=== Canonical ListView Visual Demo ===");
     println!();
-    println!("Visual containment proof:");
-    println!("  - Header (blue): Fixed at top, never moves during scroll");
-    println!("  - Body (dark gray): Scrollable content, hard-clipped");
-    println!("  - Footer (green): Fixed at bottom, never moves during scroll");
+    println!("What to verify:");
+    println!("  1. Header shows column labels: Name, Status, Description, Timestamp");
+    println!("  2. Header (blue) stays fixed during vertical scroll");
+    println!("  3. Footer (green) stays fixed at bottom");
+    println!("  4. Body rows scroll independently");
+    println!("  5. Column separators align across header/footer");
     println!();
-    println!("Column alignment proof:");
-    println!("  - H-scroll offset: {}px", H_SCROLL_OFFSET);
-    println!("  - Separators should align across all three regions");
-    println!();
-    println!("Scroll the body to verify:");
-    println!("  - Rows never bleed into header/footer");
-    println!("  - Header/footer remain stationary");
-    println!("==================================");
+    println!(
+        "H-scroll offset: {}px (columns shifted left)",
+        H_SCROLL_OFFSET
+    );
+    println!("==========================================");
 
     let app = App::new(AppConfig::new("ListView Demo").with_size(INITIAL_WIDTH, INITIAL_HEIGHT));
     app.run(ListViewDemo::new());
@@ -99,12 +99,12 @@ impl Screen for ListViewDemo {
         }
         self.built = true;
 
-        // Column definitions: 4 columns with mixed widths
+        // Column definitions: 4 columns with header labels
         let columns = vec![
-            ColumnDef::new(1, 120.0), // Name
-            ColumnDef::new(2, 80.0),  // Status
-            ColumnDef::new(3, 200.0), // Description
-            ColumnDef::new(4, 150.0), // Timestamp
+            ColumnDef::new(1, 120.0, "Name"),
+            ColumnDef::new(2, 80.0, "Status"),
+            ColumnDef::new(3, 200.0, "Description"),
+            ColumnDef::new(4, 150.0, "Timestamp"),
         ];
 
         // =====================================================================

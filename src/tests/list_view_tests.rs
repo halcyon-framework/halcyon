@@ -17,9 +17,9 @@ use crate::widgets::list_view::*;
 #[test]
 fn test_column_geometry_basic() {
     let columns = vec![
-        ColumnDef::new(1, 100.0),
-        ColumnDef::new(2, 150.0),
-        ColumnDef::new(3, 200.0),
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+        ColumnDef::new(3, 200.0, ""),
     ];
 
     let geom = ComputedColumnGeometry::compute(&columns, 0.0);
@@ -71,9 +71,9 @@ fn test_column_geometry_basic() {
 #[test]
 fn test_column_geometry_hidden() {
     let columns = vec![
-        ColumnDef::new(1, 100.0),
-        ColumnDef::hidden(2, 150.0), // Hidden
-        ColumnDef::new(3, 200.0),
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::hidden(2, 150.0, ""), // Hidden
+        ColumnDef::new(3, 200.0, ""),
     ];
 
     let geom = ComputedColumnGeometry::compute(&columns, 0.0);
@@ -91,7 +91,7 @@ fn test_column_geometry_hidden() {
 /// Test: Horizontal scroll offset is applied correctly.
 #[test]
 fn test_column_geometry_h_scroll() {
-    let columns = vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)];
+    let columns = vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")];
 
     let geom_no_scroll = ComputedColumnGeometry::compute(&columns, 0.0);
     let geom_scrolled = ComputedColumnGeometry::compute(&columns, 50.0);
@@ -191,7 +191,7 @@ fn make_test_listview_scrolled(
 #[test]
 fn test_hit_test_cell_zone() {
     let lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 100.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 100.0, "")],
         40.0,
     );
 
@@ -216,7 +216,7 @@ fn test_hit_test_cell_zone() {
 #[test]
 fn test_hit_test_resize_right_zone() {
     let lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 100.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 100.0, "")],
         40.0,
     );
 
@@ -238,7 +238,7 @@ fn test_hit_test_resize_right_zone() {
 #[test]
 fn test_hit_test_resize_left_zone() {
     let lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 100.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 100.0, "")],
         40.0,
     );
 
@@ -260,7 +260,7 @@ fn test_hit_test_resize_left_zone() {
 #[test]
 fn test_hit_test_first_column_no_resize_left() {
     let lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 100.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 100.0, "")],
         40.0,
     );
 
@@ -282,7 +282,7 @@ fn test_hit_test_first_column_no_resize_left() {
 #[test]
 fn test_hit_test_last_column_no_resize_right() {
     let lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 100.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 100.0, "")],
         40.0,
     );
 
@@ -303,7 +303,7 @@ fn test_hit_test_last_column_no_resize_right() {
 /// Test: Hit outside header height returns None.
 #[test]
 fn test_hit_test_outside_header() {
-    let lv = make_test_listview(vec![ColumnDef::new(1, 100.0)], 40.0);
+    let lv = make_test_listview(vec![ColumnDef::new(1, 100.0, "")], 40.0);
 
     // Below header (in body region).
     assert!(lv.hit_test_column(Point::new(50.0, 45.0)).is_none());
@@ -315,14 +315,14 @@ fn test_hit_test_outside_header() {
 /// Test: Hit outside column bounds returns None.
 #[test]
 fn test_hit_test_outside_columns() {
-    let lv = make_test_listview(vec![ColumnDef::new(1, 100.0)], 40.0);
+    let lv = make_test_listview(vec![ColumnDef::new(1, 100.0, "")], 40.0);
 
     // Past trailing edge of last column.
     assert!(lv.hit_test_column(Point::new(150.0, 20.0)).is_none());
 
     // Before leading edge (when scrolled).
     // Stage 1.5: Use make_test_listview_scrolled to properly prepare geometry.
-    let lv_scrolled = make_test_listview_scrolled(vec![ColumnDef::new(1, 100.0)], 40.0, 50.0);
+    let lv_scrolled = make_test_listview_scrolled(vec![ColumnDef::new(1, 100.0, "")], 40.0, 50.0);
     assert!(
         lv_scrolled
             .hit_test_column(Point::new(-60.0, 20.0))
@@ -342,7 +342,7 @@ fn test_hit_test_empty_columns() {
 fn test_hit_test_with_h_scroll() {
     // Stage 1.5: Use make_test_listview_scrolled to properly prepare geometry.
     let lv = make_test_listview_scrolled(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 100.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 100.0, "")],
         40.0,
         50.0,
     );
@@ -375,9 +375,9 @@ fn test_hit_test_column_index_is_visual() {
     // Column IDs are 5, 3, 7 - but indices should be 0, 1, 2.
     let lv = make_test_listview(
         vec![
-            ColumnDef::new(5, 100.0),
-            ColumnDef::new(3, 100.0),
-            ColumnDef::new(7, 100.0),
+            ColumnDef::new(5, 100.0, ""),
+            ColumnDef::new(3, 100.0, ""),
+            ColumnDef::new(7, 100.0, ""),
         ],
         40.0,
     );
@@ -405,7 +405,7 @@ fn test_hit_test_column_index_is_visual() {
 #[test]
 fn test_resize_begin_captures_state() {
     let mut lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -430,7 +430,7 @@ fn test_resize_begin_captures_state() {
 #[test]
 fn test_resize_begin_fails_when_active() {
     let mut lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -445,7 +445,7 @@ fn test_resize_begin_fails_when_active() {
 #[test]
 fn test_resize_begin_fails_invalid_column() {
     let mut lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -457,7 +457,7 @@ fn test_resize_begin_fails_invalid_column() {
 #[test]
 fn test_resize_begin_fails_first_column_left_edge() {
     let mut lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -469,7 +469,7 @@ fn test_resize_begin_fails_first_column_left_edge() {
 #[test]
 fn test_resize_compute_none_when_inactive() {
     let lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -480,7 +480,7 @@ fn test_resize_compute_none_when_inactive() {
 #[test]
 fn test_resize_compute_positive_delta_right_edge() {
     let mut lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -502,7 +502,7 @@ fn test_resize_compute_positive_delta_right_edge() {
 #[test]
 fn test_resize_compute_negative_delta_right_edge() {
     let mut lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -523,7 +523,7 @@ fn test_resize_compute_negative_delta_right_edge() {
 #[test]
 fn test_resize_compute_clamps_to_minimum() {
     let mut lv = make_test_listview(
-        vec![ColumnDef::new(1, 50.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 50.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -542,7 +542,7 @@ fn test_resize_compute_clamps_to_minimum() {
 #[test]
 fn test_resize_compute_left_edge() {
     let mut lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -563,7 +563,7 @@ fn test_resize_compute_left_edge() {
 #[test]
 fn test_resize_cancel_clears_state() {
     let mut lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -582,9 +582,9 @@ fn test_resize_cancel_clears_state() {
 fn test_resize_snapshot_visible_only() {
     let mut lv = ListView::new(40.0, 30.0);
     lv.set_columns(vec![
-        ColumnDef::new(1, 100.0),
-        ColumnDef::hidden(2, 150.0), // Hidden
-        ColumnDef::new(3, 200.0),
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::hidden(2, 150.0, ""), // Hidden
+        ColumnDef::new(3, 200.0, ""),
     ]);
     lv.prepare_test_geometry(40.0);
 
@@ -602,7 +602,7 @@ fn test_resize_snapshot_visible_only() {
 #[test]
 fn test_resize_compute_is_pure() {
     let mut lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -622,7 +622,7 @@ fn test_resize_compute_is_pure() {
 /// Test: ResizeInteractionState.resized_column_index() returns correct index.
 #[test]
 fn test_resize_state_resized_column_index() {
-    let columns = vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)];
+    let columns = vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")];
 
     // Right edge of column 0 resizes column 0.
     let state = ResizeInteractionState::new(ColumnIndex(0), ResizeEdge::Right, 95.0, &columns);
@@ -645,7 +645,7 @@ fn test_resize_state_resized_column_index() {
 #[test]
 fn test_commit_resize_applies_width() {
     let mut lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -669,7 +669,7 @@ fn test_commit_resize_applies_width() {
 #[test]
 fn test_commit_resize_clears_state() {
     let mut lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -688,7 +688,7 @@ fn test_commit_resize_clears_state() {
 #[test]
 fn test_commit_resize_returns_false_when_inactive() {
     let mut lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -702,9 +702,9 @@ fn test_commit_resize_returns_false_when_inactive() {
 fn test_commit_resize_hidden_unchanged() {
     let mut lv = ListView::new(40.0, 30.0);
     lv.set_columns(vec![
-        ColumnDef::new(1, 100.0),
-        ColumnDef::hidden(2, 999.0), // Hidden column with distinctive width
-        ColumnDef::new(3, 200.0),
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::hidden(2, 999.0, ""), // Hidden column with distinctive width
+        ColumnDef::new(3, 200.0, ""),
     ]);
     lv.prepare_test_geometry(40.0);
 
@@ -722,7 +722,7 @@ fn test_commit_resize_hidden_unchanged() {
 #[test]
 fn test_commit_resize_invalidates_layout() {
     let mut lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -741,7 +741,7 @@ fn test_commit_resize_invalidates_layout() {
 #[test]
 fn test_commit_resize_applies_clamped_value() {
     let mut lv = make_test_listview(
-        vec![ColumnDef::new(1, 50.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 50.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -762,7 +762,7 @@ fn test_commit_resize_applies_clamped_value() {
 #[test]
 fn test_commit_resize_left_edge() {
     let mut lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -785,11 +785,11 @@ fn test_commit_resize_left_edge() {
 fn test_visual_to_model_index() {
     let mut lv = ListView::new(40.0, 30.0);
     lv.set_columns(vec![
-        ColumnDef::new(1, 100.0),    // Model 0, Visual 0
-        ColumnDef::hidden(2, 150.0), // Model 1, not visible
-        ColumnDef::new(3, 200.0),    // Model 2, Visual 1
-        ColumnDef::hidden(4, 50.0),  // Model 3, not visible
-        ColumnDef::new(5, 175.0),    // Model 4, Visual 2
+        ColumnDef::new(1, 100.0, ""), // Model 0, Visual 0
+        ColumnDef::hidden(2, 150.0, ""),  // Model 1, not visible
+        ColumnDef::new(3, 200.0, ""), // Model 2, Visual 1
+        ColumnDef::hidden(4, 50.0, ""),   // Model 3, not visible
+        ColumnDef::new(5, 175.0, ""), // Model 4, Visual 2
     ]);
 
     // Visual 0 → Model 0
@@ -807,9 +807,9 @@ fn test_visual_to_model_index() {
 fn test_commit_resize_with_hidden_columns_correct_mapping() {
     let mut lv = ListView::new(40.0, 30.0);
     lv.set_columns(vec![
-        ColumnDef::new(1, 100.0),    // Model 0, Visual 0
-        ColumnDef::hidden(2, 150.0), // Model 1, not visible
-        ColumnDef::new(3, 200.0),    // Model 2, Visual 1
+        ColumnDef::new(1, 100.0, ""), // Model 0, Visual 0
+        ColumnDef::hidden(2, 150.0, ""),  // Model 1, not visible
+        ColumnDef::new(3, 200.0, ""), // Model 2, Visual 1
     ]);
     lv.prepare_test_geometry(40.0);
 
@@ -831,7 +831,7 @@ fn test_commit_resize_with_hidden_columns_correct_mapping() {
 #[test]
 fn test_commit_resize_twice_returns_false() {
     let mut lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -863,9 +863,9 @@ fn test_commit_resize_twice_returns_false() {
 fn test_stage4_resize_commit_layout_updates_geometry() {
     let mut lv = ListView::new(40.0, 30.0);
     lv.set_columns(vec![
-        ColumnDef::new(1, 100.0),
-        ColumnDef::new(2, 150.0),
-        ColumnDef::new(3, 200.0),
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+        ColumnDef::new(3, 200.0, ""),
     ]);
     lv.prepare_test_geometry(40.0);
 
@@ -902,9 +902,9 @@ fn test_stage4_resize_commit_layout_updates_geometry() {
 fn test_stage4_geometry_matches_column_model() {
     let mut lv = ListView::new(40.0, 30.0);
     lv.set_columns(vec![
-        ColumnDef::new(1, 80.0),
-        ColumnDef::new(2, 120.0),
-        ColumnDef::new(3, 175.0),
+        ColumnDef::new(1, 80.0, ""),
+        ColumnDef::new(2, 120.0, ""),
+        ColumnDef::new(3, 175.0, ""),
     ]);
     lv.prepare_test_geometry(40.0);
 
@@ -939,7 +939,10 @@ fn test_stage4_geometry_matches_column_model() {
 #[test]
 fn test_stage4_scroll_offset_unchanged_after_resize() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.set_h_scroll_offset(50.0);
     lv.prepare_test_geometry(40.0);
 
@@ -982,9 +985,9 @@ fn test_stage4_scroll_offset_unchanged_after_resize() {
 fn test_stage4_all_zones_see_identical_geometry() {
     let mut lv = ListView::new(40.0, 30.0);
     lv.set_columns(vec![
-        ColumnDef::new(1, 100.0),
-        ColumnDef::new(2, 150.0),
-        ColumnDef::new(3, 200.0),
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+        ColumnDef::new(3, 200.0, ""),
     ]);
     lv.prepare_test_geometry(40.0);
 
@@ -1029,7 +1032,7 @@ fn test_stage4_all_zones_see_identical_geometry() {
 #[should_panic(expected = "column_geometry() called before layout()")]
 fn test_stage4_geometry_access_before_layout_panics() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0)]);
+    lv.set_columns(vec![ColumnDef::new(1, 100.0, "")]);
     // Do NOT call prepare_test_geometry.
     let _ = lv.column_geometry();
 }
@@ -1038,7 +1041,7 @@ fn test_stage4_geometry_access_before_layout_panics() {
 #[test]
 fn test_stage4_is_layout_performed_flag() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0)]);
+    lv.set_columns(vec![ColumnDef::new(1, 100.0, "")]);
 
     // Initially false.
     assert!(!lv.is_layout_performed());
@@ -1065,7 +1068,10 @@ fn test_stage4_is_layout_performed_flag() {
 #[test]
 fn test_stage4_separators_updated_after_resize() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Initial separator at x = 100 (trailing edge of col 0).
@@ -1094,7 +1100,10 @@ fn test_stage4_separators_updated_after_resize() {
 #[test]
 fn test_stage5_hover_intent_from_cell_zone() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Point in center of first column cell (away from resize margins).
@@ -1119,7 +1128,10 @@ fn test_stage5_hover_intent_from_cell_zone() {
 #[test]
 fn test_stage5_resize_intent_from_resize_zone() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Point near right edge of first column (within resize margin).
@@ -1142,7 +1154,10 @@ fn test_stage5_resize_intent_from_resize_zone() {
 #[test]
 fn test_stage5_resize_intent_left_edge() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Point near left edge of second column.
@@ -1165,7 +1180,10 @@ fn test_stage5_resize_intent_left_edge() {
 #[test]
 fn test_stage5_resize_suppresses_hover() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Start resize on column 0.
@@ -1197,7 +1215,10 @@ fn test_stage5_resize_suppresses_hover() {
 #[test]
 fn test_stage5_resize_exclusivity_any_point() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Start resize.
@@ -1273,7 +1294,10 @@ fn test_stage5_cursor_for_none() {
 #[test]
 fn test_stage5_no_interaction_outside_header() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Point below header (y >= header_height).
@@ -1289,7 +1313,10 @@ fn test_stage5_no_interaction_outside_header() {
 #[test]
 fn test_stage5_no_interaction_outside_columns() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Point past all columns (total width = 250, so x=300 is outside).
@@ -1306,7 +1333,7 @@ fn test_stage5_no_interaction_outside_columns() {
 #[test]
 fn test_stage5_uses_layout_geometry() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0)]);
+    lv.set_columns(vec![ColumnDef::new(1, 100.0, "")]);
 
     // Apply h_scroll offset.
     lv.set_h_scroll_offset(30.0);
@@ -1338,7 +1365,10 @@ fn test_stage5_uses_layout_geometry() {
 #[test]
 fn test_stage6_hover_phase_resize_zone() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Point in resize zone (near right edge of first column).
@@ -1362,7 +1392,10 @@ fn test_stage6_hover_phase_resize_zone() {
 #[test]
 fn test_stage6_active_phase_resize_preserved() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Start resize.
@@ -1395,7 +1428,10 @@ fn test_stage6_active_phase_resize_preserved() {
 #[test]
 fn test_stage6_hover_phase_cell_zone() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Point in cell zone (center of first column).
@@ -1427,7 +1463,10 @@ fn test_stage6_hover_phase_cell_zone() {
 #[test]
 fn test_stage6_active_phase_cell_zone_during_resize() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Start resize on column 0.
@@ -1456,7 +1495,10 @@ fn test_stage6_active_phase_cell_zone_during_resize() {
 #[test]
 fn test_stage6_phase_does_not_change_intent_classification() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Point in cell zone.
@@ -1516,7 +1558,10 @@ fn test_stage6_phase_does_not_change_intent_classification() {
 #[test]
 fn test_stage7_active_resize_wants_capture() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     let interaction = ResolvedInteraction {
@@ -1538,7 +1583,10 @@ fn test_stage7_active_resize_wants_capture() {
 #[test]
 fn test_stage7_active_hover_column_no_capture() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     let interaction = ResolvedInteraction {
@@ -1560,7 +1608,10 @@ fn test_stage7_active_hover_column_no_capture() {
 #[test]
 fn test_stage7_drag_resize_no_capture() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     let interaction = ResolvedInteraction {
@@ -1582,7 +1633,10 @@ fn test_stage7_drag_resize_no_capture() {
 #[test]
 fn test_stage7_hover_resize_no_capture() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     let interaction = ResolvedInteraction {
@@ -1604,7 +1658,10 @@ fn test_stage7_hover_resize_no_capture() {
 #[test]
 fn test_stage7_press_resize_no_capture() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     let interaction = ResolvedInteraction {
@@ -1626,7 +1683,10 @@ fn test_stage7_press_resize_no_capture() {
 #[test]
 fn test_stage7_none_intent_no_capture_any_phase() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     let phases = [
@@ -1661,7 +1721,10 @@ fn test_stage7_none_intent_no_capture_any_phase() {
 #[test]
 fn test_stage8_none_to_active_resize_requests_capture() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     let interaction = ResolvedInteraction {
@@ -1684,7 +1747,10 @@ fn test_stage8_none_to_active_resize_requests_capture() {
 #[test]
 fn test_stage8_active_resize_to_active_resize_ignores() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     let interaction = ResolvedInteraction {
@@ -1707,7 +1773,10 @@ fn test_stage8_active_resize_to_active_resize_ignores() {
 #[test]
 fn test_stage8_active_resize_to_drag_releases_capture() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     let interaction = ResolvedInteraction {
@@ -1730,7 +1799,10 @@ fn test_stage8_active_resize_to_drag_releases_capture() {
 #[test]
 fn test_stage8_active_resize_to_hover_releases_capture() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     let interaction = ResolvedInteraction {
@@ -1753,7 +1825,10 @@ fn test_stage8_active_resize_to_hover_releases_capture() {
 #[test]
 fn test_stage8_hover_to_hover_ignores() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     let interaction = ResolvedInteraction {
@@ -1776,7 +1851,10 @@ fn test_stage8_hover_to_hover_ignores() {
 #[test]
 fn test_stage8_press_to_drag_no_resize_ignores() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     let interaction = ResolvedInteraction {
@@ -1812,7 +1890,10 @@ fn capture_resize_state(lv: &ListView) -> (bool, f32) {
 #[test]
 fn test_stage10_hit_test_column_pure_idle() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     let before = capture_resize_state(&lv);
@@ -1835,7 +1916,10 @@ fn test_stage10_hit_test_column_pure_idle() {
 #[test]
 fn test_stage10_hit_test_column_pure_during_resize() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Start resize.
@@ -1859,7 +1943,10 @@ fn test_stage10_hit_test_column_pure_during_resize() {
 #[test]
 fn test_stage10_resolve_interaction_pure_idle() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     let before = capture_resize_state(&lv);
@@ -1881,7 +1968,10 @@ fn test_stage10_resolve_interaction_pure_idle() {
 #[test]
 fn test_stage10_resolve_interaction_pure_during_resize() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     lv.begin_resize(ColumnIndex(0), ResizeEdge::Right, 95.0);
@@ -1904,7 +1994,10 @@ fn test_stage10_resolve_interaction_pure_during_resize() {
 #[test]
 fn test_stage10_resolve_interaction_with_phase_pure() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Test idle state.
@@ -1952,7 +2045,10 @@ fn test_stage10_resolve_interaction_with_phase_pure() {
 #[test]
 fn test_stage10_cursor_for_interaction_pure() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Test idle.
@@ -1996,7 +2092,10 @@ fn test_stage10_cursor_for_interaction_pure() {
 #[test]
 fn test_stage10_wants_pointer_capture_pure() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     let before = capture_resize_state(&lv);
@@ -2055,7 +2154,10 @@ fn test_stage10_wants_pointer_capture_pure() {
 #[test]
 fn test_stage10_pointer_directive_pure() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     let before = capture_resize_state(&lv);
@@ -2099,7 +2201,10 @@ fn test_stage10_pointer_directive_pure() {
 #[test]
 fn test_stage10_resize_only_changes_via_explicit_methods() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Initially idle.
@@ -2145,7 +2250,10 @@ fn test_stage10_resize_only_changes_via_explicit_methods() {
 #[test]
 fn test_stage10_router_driven_resize_flow() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Phase 1: Hover over resize zone (no state change).
@@ -2217,7 +2325,10 @@ fn test_stage10_router_driven_resize_flow() {
 #[test]
 fn test_stage11_hover_header_body_returns_hover_intent() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Point in middle of first column header (Cell zone).
@@ -2240,7 +2351,10 @@ fn test_stage11_hover_header_body_returns_hover_intent() {
 #[test]
 fn test_stage11_press_header_body_returns_press_intent() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Point in middle of second column header (Cell zone).
@@ -2263,7 +2377,10 @@ fn test_stage11_press_header_body_returns_press_intent() {
 #[test]
 fn test_stage11_drag_header_body_returns_drag_intent() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Point in middle of first column header (Cell zone).
@@ -2288,7 +2405,10 @@ fn test_stage11_drag_header_body_returns_drag_intent() {
 #[test]
 fn test_stage11_active_header_body_returns_drag_intent() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Point in middle of second column header (Cell zone).
@@ -2313,7 +2433,10 @@ fn test_stage11_active_header_body_returns_drag_intent() {
 #[test]
 fn test_stage11_resize_edge_returns_none() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Point in resize zone (right edge of first column).
@@ -2357,7 +2480,10 @@ fn test_stage11_resize_edge_returns_none() {
 #[test]
 fn test_stage11_during_resize_returns_none() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Start resize.
@@ -2388,7 +2514,10 @@ fn test_stage11_during_resize_returns_none() {
 #[test]
 fn test_stage11_resolve_column_interaction_pure() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     let before = capture_resize_state(&lv);
@@ -2423,7 +2552,10 @@ fn test_stage11_resolve_column_interaction_pure() {
 #[test]
 fn test_stage11_resolve_column_interaction_pure_during_resize() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Start resize.
@@ -2461,7 +2593,10 @@ fn test_stage11_resolve_column_interaction_pure_during_resize() {
 #[test]
 fn test_stage11_point_outside_header_returns_none() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Point below header (in body area).
@@ -2497,9 +2632,9 @@ fn test_stage11_point_outside_header_returns_none() {
 fn test_stage11_column_order_not_mutated() {
     let mut lv = ListView::new(40.0, 30.0);
     lv.set_columns(vec![
-        ColumnDef::new(1, 100.0),
-        ColumnDef::new(2, 150.0),
-        ColumnDef::new(3, 80.0),
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+        ColumnDef::new(3, 80.0, ""),
     ]);
     lv.prepare_test_geometry(40.0);
 
@@ -2539,9 +2674,9 @@ fn test_stage11_column_order_not_mutated() {
 fn test_stage12_press_header_produces_drag_candidate() {
     let lv = make_test_listview(
         vec![
-            ColumnDef::new(1, 100.0),
-            ColumnDef::new(2, 150.0),
-            ColumnDef::new(3, 80.0),
+            ColumnDef::new(1, 100.0, ""),
+            ColumnDef::new(2, 150.0, ""),
+            ColumnDef::new(3, 80.0, ""),
         ],
         40.0,
     );
@@ -2567,9 +2702,9 @@ fn test_stage12_press_header_produces_drag_candidate() {
 fn test_stage12_drag_crossing_column_produces_dragging() {
     let lv = make_test_listview(
         vec![
-            ColumnDef::new(1, 100.0),
-            ColumnDef::new(2, 150.0),
-            ColumnDef::new(3, 80.0),
+            ColumnDef::new(1, 100.0, ""),
+            ColumnDef::new(2, 150.0, ""),
+            ColumnDef::new(3, 80.0, ""),
         ],
         40.0,
     );
@@ -2599,9 +2734,9 @@ fn test_stage12_drag_crossing_column_produces_dragging() {
 fn test_stage12_drop_produces_drop_candidate() {
     let lv = make_test_listview(
         vec![
-            ColumnDef::new(1, 100.0),
-            ColumnDef::new(2, 150.0),
-            ColumnDef::new(3, 80.0),
+            ColumnDef::new(1, 100.0, ""),
+            ColumnDef::new(2, 150.0, ""),
+            ColumnDef::new(3, 80.0, ""),
         ],
         40.0,
     );
@@ -2630,7 +2765,7 @@ fn test_stage12_drop_produces_drop_candidate() {
 #[test]
 fn test_stage12_drop_candidate_produces_wants_reorder() {
     let lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -2660,7 +2795,7 @@ fn test_stage12_drop_candidate_produces_wants_reorder() {
 #[test]
 fn test_stage12_drop_same_position_produces_none_directive() {
     let lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -2682,7 +2817,7 @@ fn test_stage12_drop_same_position_produces_none_directive() {
 #[test]
 fn test_stage12_resize_edge_produces_none() {
     let lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -2724,7 +2859,10 @@ fn test_stage12_resize_edge_produces_none() {
 #[test]
 fn test_stage12_during_resize_returns_none() {
     let mut lv = ListView::new(40.0, 30.0);
-    lv.set_columns(vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)]);
+    lv.set_columns(vec![
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+    ]);
     lv.prepare_test_geometry(40.0);
 
     // Start resize.
@@ -2745,9 +2883,9 @@ fn test_stage12_during_resize_returns_none() {
 fn test_stage12_column_order_unchanged() {
     let mut lv = ListView::new(40.0, 30.0);
     lv.set_columns(vec![
-        ColumnDef::new(1, 100.0),
-        ColumnDef::new(2, 150.0),
-        ColumnDef::new(3, 80.0),
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+        ColumnDef::new(3, 80.0, ""),
     ]);
     lv.prepare_test_geometry(40.0);
 
@@ -2791,9 +2929,9 @@ fn test_stage12_column_order_unchanged() {
 fn test_stage12_resolver_pure() {
     let mut lv = ListView::new(40.0, 30.0);
     lv.set_columns(vec![
-        ColumnDef::new(1, 100.0),
-        ColumnDef::new(2, 150.0),
-        ColumnDef::new(3, 80.0),
+        ColumnDef::new(1, 100.0, ""),
+        ColumnDef::new(2, 150.0, ""),
+        ColumnDef::new(3, 80.0, ""),
     ]);
     lv.prepare_test_geometry(40.0);
 
@@ -2854,7 +2992,7 @@ fn test_stage12_resolver_pure() {
 #[test]
 fn test_stage12_hover_produces_none() {
     let lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -2876,7 +3014,7 @@ fn test_stage12_hover_produces_none() {
 #[test]
 fn test_stage12_non_drop_intents_produce_none_directive() {
     let lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -2925,9 +3063,9 @@ fn test_stage12_non_drop_intents_produce_none_directive() {
 fn test_stage13_drop_candidate_to_move_directive() {
     let lv = make_test_listview(
         vec![
-            ColumnDef::new(1, 100.0),
-            ColumnDef::new(2, 150.0),
-            ColumnDef::new(3, 200.0),
+            ColumnDef::new(1, 100.0, ""),
+            ColumnDef::new(2, 150.0, ""),
+            ColumnDef::new(3, 200.0, ""),
         ],
         40.0,
     );
@@ -2968,7 +3106,7 @@ fn test_stage13_drop_candidate_to_move_directive() {
 #[test]
 fn test_stage13_same_position_produces_none() {
     let lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -2995,9 +3133,9 @@ fn test_stage13_same_position_produces_none() {
 fn test_stage13_column_list_unchanged() {
     let lv = make_test_listview(
         vec![
-            ColumnDef::new(1, 100.0),
-            ColumnDef::new(2, 150.0),
-            ColumnDef::new(3, 200.0),
+            ColumnDef::new(1, 100.0, ""),
+            ColumnDef::new(2, 150.0, ""),
+            ColumnDef::new(3, 200.0, ""),
         ],
         40.0,
     );
@@ -3039,9 +3177,9 @@ fn test_stage13_column_list_unchanged() {
 fn test_stage13_full_pipeline_pure() {
     let lv = make_test_listview(
         vec![
-            ColumnDef::new(1, 100.0),
-            ColumnDef::new(2, 150.0),
-            ColumnDef::new(3, 200.0),
+            ColumnDef::new(1, 100.0, ""),
+            ColumnDef::new(2, 150.0, ""),
+            ColumnDef::new(3, 200.0, ""),
         ],
         40.0,
     );
@@ -3068,7 +3206,7 @@ fn test_stage13_full_pipeline_pure() {
 #[test]
 fn test_stage13_none_directive_maps_to_none() {
     let lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -3082,7 +3220,7 @@ fn test_stage13_none_directive_maps_to_none() {
 #[test]
 fn test_stage13_wants_reorder_maps_to_move() {
     let lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 150.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")],
         40.0,
     );
 
@@ -3126,9 +3264,9 @@ fn test_stage34_tripwire_coverage() {
     // This test documents the tripwire's existence and verifies the happy path.
     let lv = make_test_listview(
         vec![
-            ColumnDef::new(1, 100.0),
-            ColumnDef::new(2, 100.0),
-            ColumnDef::new(3, 100.0),
+            ColumnDef::new(1, 100.0, ""),
+            ColumnDef::new(2, 100.0, ""),
+            ColumnDef::new(3, 100.0, ""),
         ],
         40.0,
     );
@@ -3157,7 +3295,7 @@ fn test_stage34_tripwire_coverage() {
 #[test]
 fn test_stage34_no_panic_on_same_position_drop() {
     let lv = make_test_listview(
-        vec![ColumnDef::new(1, 100.0), ColumnDef::new(2, 100.0)],
+        vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 100.0, "")],
         40.0,
     );
 
