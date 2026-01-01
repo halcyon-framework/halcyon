@@ -89,11 +89,42 @@
 //   mutate resize state. ListView does not handle scroll events (delegated to
 //   ScrollArea), so this is naturally satisfied.
 //
+// ============================================================================
+// STAGE 42F: UNIFIED RESIZE HIT-ZONES + SEPARATOR STYLING + HARD CLIP
+// ============================================================================
+//
+// INV-LV-42F-1 (Unified resize affordance): Resize hover + resize drag start
+//   MUST work identically in header, body, and footer. Same zones, same
+//   separator index mapping.
+//
+// INV-LV-42F-2 (Single hover source): There is exactly one
+//   resize_hover_separator_index used by all bands. Any band can set it.
+//
+// INV-LV-42F-3 (Single active resize source): There is exactly one
+//   active_resize for the ListView. Any band can initiate it.
+//
+// INV-LV-42F-4 (Cell hard clip): During paint, each cell's content MUST be
+//   hard-clipped to its column rect (minus padding), so adjacent column text
+//   can never overlap even during live resize.
+//
+// INV-LV-42F-5 (Separator styling): Separator thickness rules:
+//   - normal: SEPARATOR_WIDTH_NORMAL (1.0 px)
+//   - hover: SEPARATOR_WIDTH_HOVER (4.0 px, +1 from old 3.0)
+//   - active resize: SEPARATOR_WIDTH_ACTIVE (5.0 px, +1 from old 4.0)
+//
+// INV-LV-42F-6 (Min-width clamp visibility): If resize is clamped by min width,
+//   the separator must still track the pointer up to the clamp; no "stuck"
+//   behavior that looks like input died.
+//
+// INV-LV-42F-7 (No new animation yet): No smoothing/interpolation for now.
+//   Fix correctness first.
+//
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::core::deferred_wiring::{Deferred, DeferredWiring};
+use crate::core::event::PointerButton;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::scene::Color;
@@ -249,6 +280,43 @@ pub enum ColumnZone {
 /// This value is chosen for usability (easy to hit) without being intrusive.
 pub const COLUMN_RESIZE_MARGIN_PX: f32 = 4.0;
 
+// ============================================================================
+// Stage 42F: Separator Width Constants
+// ============================================================================
+//
+// INV-LV-42F-5: Separator thickness rules are enforced by these constants.
+// All separator drawing code MUST use these constants.
+//
+// These values are +1 px from Stage 42C values to make separators more visible:
+// - Normal: 1.0 (unchanged)
+// - Hover: 4.0 (was 3.0, +1 px)
+// - Active: 5.0 (was 4.0, +1 px)
+
+/// Normal separator width (when not hovered or active).
+pub const SEPARATOR_WIDTH_NORMAL: f32 = 1.0;
+
+/// Hover separator width (when pointer is in resize zone).
+/// INV-LV-42F-5: hover = old hover (3.0) + 1 px = 4.0 px.
+pub const SEPARATOR_WIDTH_HOVER: f32 = 4.0;
+
+/// Active resize separator width (during drag).
+/// INV-LV-42F-5: active = old active (4.0) + 1 px = 5.0 px.
+pub const SEPARATOR_WIDTH_ACTIVE: f32 = 5.0;
+
+/// Which band of the ListView was hit.
+///
+/// INV-LV-42F-1: Used to identify which band originated a resize interaction.
+/// All bands use the same separator index mapping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListViewBand {
+    /// Header band (y = 0..header_h).
+    Header,
+    /// Body band (y = header_h..header_h + body_h).
+    Body,
+    /// Footer band (y = header_h + body_h..total_h).
+    Footer,
+}
+
 /// Interaction zone within a column header.
 ///
 /// Distinct from ColumnZone (which is about layout pinning).
@@ -266,18 +334,41 @@ pub enum ColumnHeaderZone {
 /// Result of hit-testing a point against ListView column structure.
 ///
 /// INV-LV-HIT-BOUNDARY-1: Each variant is exclusive; no cross-boundary hits.
+/// INV-LV-42F-1: All bands use the same zone and separator index mapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListViewHit {
-    /// Hit in column header region.
-    ColumnHeader {
+    /// Hit in a column region (header, body, or footer).
+    ///
+    /// Stage 42F: Unified across all bands. Same zones, same separator mapping.
+    Column {
+        /// Which band was hit (header/body/footer).
+        band: ListViewBand,
         /// Stable column identity.
         column_id: ColumnId,
         /// Visual position (transient).
         column_index: ColumnIndex,
-        /// Zone within the header cell.
+        /// Zone within the cell (Cell, ResizeLeft, ResizeRight).
         zone: ColumnHeaderZone,
     },
-    // Future: Body, Footer variants (not in Stage 1)
+}
+
+/// Legacy alias for backward compatibility during Stage 42F migration.
+/// TODO: Remove after all callers are updated.
+impl ListViewHit {
+    /// Create a ColumnHeader hit (legacy helper).
+    #[inline]
+    pub fn column_header(
+        column_id: ColumnId,
+        column_index: ColumnIndex,
+        zone: ColumnHeaderZone,
+    ) -> Self {
+        ListViewHit::Column {
+            band: ListViewBand::Header,
+            column_id,
+            column_index,
+            zone,
+        }
+    }
 }
 
 // ============================================================================
@@ -1254,16 +1345,17 @@ impl Widget for ListViewHeaderContainer {
                 let is_hover = geom.resize_hover_separator_index == Some(i);
                 let is_active = geom.resize_active_separator_index == Some(i);
 
-                // Use different visual for interaction states
+                // Stage 42F: Use constants for separator thickness.
+                // INV-LV-42F-5: Separator thickness rules enforced via constants.
                 let (sep_color, logical_width, z_order) = if is_active {
                     // Active resize: bright highlight, wide
-                    (Color::rgba(0.2, 0.8, 1.0, 1.0), 4.0, 10)
+                    (Color::rgba(0.2, 0.8, 1.0, 1.0), SEPARATOR_WIDTH_ACTIVE, 10)
                 } else if is_hover {
                     // Hover: visible highlight, slightly wider
-                    (Color::rgba(0.4, 0.7, 0.9, 0.9), 3.0, 5)
+                    (Color::rgba(0.4, 0.7, 0.9, 0.9), SEPARATOR_WIDTH_HOVER, 5)
                 } else {
                     // Normal: default separator style
-                    (self.separator_color, sep.w, 2)
+                    (self.separator_color, SEPARATOR_WIDTH_NORMAL, 2)
                 };
 
                 // Stage 42C: Apply shared pixel-snap rule.
@@ -1489,15 +1581,17 @@ impl Widget for ListViewContentContainer {
                 let is_hover = geom.resize_hover_separator_index == Some(i);
                 let is_active = geom.resize_active_separator_index == Some(i);
 
+                // Stage 42F: Use constants for separator thickness.
+                // INV-LV-42F-5: Separator thickness rules enforced via constants.
                 let (sep_color, logical_width, z_order) = if is_active {
                     // Active resize: bright highlight, wide
-                    (Color::rgba(0.2, 0.8, 1.0, 1.0), 4.0, 10)
+                    (Color::rgba(0.2, 0.8, 1.0, 1.0), SEPARATOR_WIDTH_ACTIVE, 10)
                 } else if is_hover {
                     // Hover: visible highlight, slightly wider
-                    (Color::rgba(0.4, 0.7, 0.9, 0.9), 3.0, 5)
+                    (Color::rgba(0.4, 0.7, 0.9, 0.9), SEPARATOR_WIDTH_HOVER, 5)
                 } else {
                     // Normal: default separator style
-                    (self.separator_color, sep.w, 2)
+                    (self.separator_color, SEPARATOR_WIDTH_NORMAL, 2)
                 };
 
                 // Stage 42C: Apply shared pixel-snap rule.
@@ -1671,12 +1765,14 @@ impl Widget for ListViewFooterContainer {
                 let is_hover = geom.resize_hover_separator_index == Some(i);
                 let is_active = geom.resize_active_separator_index == Some(i);
 
+                // Stage 42F: Use constants for separator thickness.
+                // INV-LV-42F-5: Separator thickness rules enforced via constants.
                 let (sep_color, logical_width, z_order) = if is_active {
-                    (Color::rgba(0.2, 0.8, 1.0, 1.0), 4.0, 10)
+                    (Color::rgba(0.2, 0.8, 1.0, 1.0), SEPARATOR_WIDTH_ACTIVE, 10)
                 } else if is_hover {
-                    (Color::rgba(0.4, 0.7, 0.9, 0.9), 3.0, 5)
+                    (Color::rgba(0.4, 0.7, 0.9, 0.9), SEPARATOR_WIDTH_HOVER, 5)
                 } else {
-                    (self.separator_color, sep.w, 2)
+                    (self.separator_color, SEPARATOR_WIDTH_NORMAL, 2)
                 };
 
                 // Stage 42C: Apply shared pixel-snap rule.
@@ -1776,6 +1872,11 @@ pub struct ListView {
     /// This is the ACTUAL header height after constraint clamping, not the config value.
     /// INV-LV-HIT-GEOM-1: Used by hit_test_column() for header boundary checks.
     frame_header_height: f32,
+
+    /// Resolved body height from layout() this frame.
+    ///
+    /// Stage 42F: Used by hit_test_column() for band boundary checks.
+    frame_body_height: f32,
 
     /// Whether layout() has been called at least once.
     ///
@@ -1933,6 +2034,8 @@ impl ListView {
             // Stage 1.5: Frame-local geometry storage (empty until layout)
             frame_column_geometry: ComputedColumnGeometry::default(),
             frame_header_height: 0.0,
+            // Stage 42F: Body height for band hit-testing
+            frame_body_height: 0.0,
             layout_performed: false,
             // Stage 2 + Stage 3: Resize interaction state
             active_resize: None,
@@ -1967,6 +2070,75 @@ impl ListView {
     /// Get the current resize hover state.
     pub fn resize_hover(&self) -> Option<usize> {
         self.resize_hover_separator_index
+    }
+
+    /// Resolve which separator index should be hovered given a point.
+    ///
+    /// Stage 42F: Factored helper for hover/resize logic. Used by Move and Down
+    /// handlers. Works for all bands (header/body/footer).
+    ///
+    /// INV-LV-42F-1: Same zone classification and separator mapping for all bands.
+    /// INV-LV-42F-2: Returns the single hover index used by all bands.
+    fn resolve_hover_separator_index(&self, point: Point) -> Option<usize> {
+        if let Some(hit) = self.hit_test_column(point) {
+            match hit {
+                ListViewHit::Column {
+                    column_index, zone, ..
+                } => match zone {
+                    ColumnHeaderZone::ResizeLeft => {
+                        // Left edge of column N = separator N-1
+                        if column_index.0 > 0 {
+                            Some(column_index.0 - 1)
+                        } else {
+                            None
+                        }
+                    }
+                    ColumnHeaderZone::ResizeRight => Some(column_index.0),
+                    ColumnHeaderZone::Cell => None,
+                },
+            }
+        } else {
+            None
+        }
+    }
+
+    /// Start a resize interaction from a hit result.
+    ///
+    /// Stage 42F: Factored helper for Down handler. Works for all bands.
+    ///
+    /// Returns true if resize was started, false otherwise.
+    fn try_start_resize_from_hit(
+        &mut self,
+        hit: ListViewHit,
+        pointer_x: f32,
+        cx: &mut crate::core::widget::EventContext,
+    ) -> bool {
+        match hit {
+            ListViewHit::Column {
+                column_index, zone, ..
+            } => match zone {
+                ColumnHeaderZone::ResizeLeft => {
+                    // Start resize on the column to the left
+                    // INV-LV-42E-9: Capture pointer on resize start
+                    if column_index.0 > 0 {
+                        let target_idx = ColumnIndex(column_index.0 - 1);
+                        self.begin_resize(target_idx, ResizeEdge::Right, pointer_x);
+                        cx.capture_pointer(PointerButton::Primary);
+                        return true;
+                    }
+                }
+                ColumnHeaderZone::ResizeRight => {
+                    // INV-LV-42E-9: Capture pointer on resize start
+                    self.begin_resize(column_index, ResizeEdge::Right, pointer_x);
+                    cx.capture_pointer(PointerButton::Primary);
+                    return true;
+                }
+                ColumnHeaderZone::Cell => {
+                    // Cell zone: potential reorder start (handled elsewhere)
+                }
+            },
+        }
+        false
     }
 
     /// Set external geometry sink for sharing column geometry with body slots.
@@ -2117,14 +2289,14 @@ impl ListView {
     /// * `point` - Point in ListView-local coordinates (origin at ListView top-left)
     ///
     /// # Returns
-    /// * `Some(ListViewHit)` - If point hits a column in header region
-    /// * `None` - If point is outside header or between columns
+    /// * `Some(ListViewHit)` - If point hits a column in any band (header/body/footer)
+    /// * `None` - If point is outside all bands or between columns
     ///
     /// # Invariants Enforced
-    /// * INV-LV-HIT-ROUTE-1: Only header region is tested (body/footer excluded)
+    /// * INV-LV-42F-1: All bands use the same zone and separator mapping
     /// * INV-LV-HIT-LAYOUT-1: Consumes layout-produced geometry (never recomputes)
     /// * INV-LV-HIT-SCROLL-1: Uses h_scroll_offset only, not v_scroll
-    /// * INV-LV-HIT-BOUNDARY-1: Header boundaries are never crossed
+    /// * INV-LV-HIT-BOUNDARY-1: Band boundaries are never crossed
     /// * INV-LV-HIT-GEOM-1: Must not be called before layout()
     ///
     /// # Panics (debug builds only)
@@ -2139,13 +2311,31 @@ impl ListView {
             "hit_test_column() called before layout() (INV-LV-HIT-GEOM-1)"
         );
 
-        // INV-LV-HIT-ROUTE-1: Only header region participates in Stage 1.
-        // INV-LV-HIT-ROUTE-3: Footer excluded.
-        // Stage 1.5: Use resolved header height from layout, not config value.
-        if point.y < 0.0 || point.y >= self.frame_header_height {
-            return None;
-        }
+        // Stage 42F: Determine which band the point is in.
+        // Band boundaries:
+        //   Header: y = 0..frame_header_height
+        //   Body:   y = frame_header_height..(frame_header_height + frame_body_height)
+        //   Footer: y = (frame_header_height + frame_body_height)..total
+        let band = if point.y < 0.0 {
+            return None; // Above header
+        } else if point.y < self.frame_header_height {
+            ListViewBand::Header
+        } else if point.y < self.frame_header_height + self.frame_body_height {
+            ListViewBand::Body
+        } else {
+            // In footer region (or below, which is still footer for hit purposes)
+            ListViewBand::Footer
+        };
 
+        // INV-LV-42F-1: All bands use the same column geometry and zone classification.
+        self.hit_test_column_in_band(point, band)
+    }
+
+    /// Hit-test a point against columns within a specific band.
+    ///
+    /// Stage 42F: Factored helper to avoid duplication. All bands use the same
+    /// column geometry and zone classification.
+    fn hit_test_column_in_band(&self, point: Point, band: ListViewBand) -> Option<ListViewHit> {
         // INV-LV-HIT-LAYOUT-1: Consume layout-produced geometry (Stage 1.5).
         // This is the SAME geometry that layout() computed and propagated to children.
         let geometry = &self.frame_column_geometry;
@@ -2166,9 +2356,11 @@ impl ListView {
             }
 
             // Determine zone within column.
-            let zone = self.classify_header_zone(point.x, col_left, col_right, index, geometry);
+            // INV-LV-42F-1: Same zone classification for all bands.
+            let zone = self.classify_column_zone(point.x, col_left, col_right, index, geometry);
 
-            return Some(ListViewHit::ColumnHeader {
+            return Some(ListViewHit::Column {
+                band,
                 column_id: col.col_id,
                 column_index: ColumnIndex(index),
                 zone,
@@ -2179,7 +2371,9 @@ impl ListView {
         None
     }
 
-    /// Classify which zone within a column header the x coordinate falls into.
+    /// Classify which zone within a column the x coordinate falls into.
+    ///
+    /// Stage 42F: Used by all bands (header/body/footer) with the same logic.
     ///
     /// Zone boundaries:
     /// - ResizeLeft: within COLUMN_RESIZE_MARGIN_PX of left edge (except first column)
@@ -2192,7 +2386,7 @@ impl ListView {
     /// * `col_right` - Right edge of column
     /// * `col_index` - Visual index of column (0 = first)
     /// * `geometry` - Computed column geometry for bounds checking
-    fn classify_header_zone(
+    fn classify_column_zone(
         &self,
         x: f32,
         col_left: f32,
@@ -2635,15 +2829,18 @@ impl ListView {
         };
 
         // Interpret hit result into interaction intent.
+        // Stage 42F: All bands use the same interaction logic.
         match hit {
-            ListViewHit::ColumnHeader {
+            ListViewHit::Column {
                 column_id,
                 column_index,
                 zone,
+                ..
             } => {
                 match zone {
                     ColumnHeaderZone::ResizeLeft | ColumnHeaderZone::ResizeRight => {
                         // Resize zone: return Resize interaction.
+                        // INV-LV-42F-1: Same for all bands.
                         let edge = match zone {
                             ColumnHeaderZone::ResizeLeft => ResizeEdge::Left,
                             ColumnHeaderZone::ResizeRight => ResizeEdge::Right,
@@ -2659,7 +2856,7 @@ impl ListView {
                         }
                     }
                 }
-            } // Future: Body, Footer variants would be handled here
+            }
         }
     }
 
@@ -2971,15 +3168,17 @@ impl ListView {
         };
 
         // Only process Cell zone — resize zones are handled by resize interaction path.
+        // Stage 42F: All bands use the same logic.
         let (column_id, column_index) = match hit {
-            ListViewHit::ColumnHeader {
+            ListViewHit::Column {
                 column_id,
                 column_index,
                 zone: ColumnHeaderZone::Cell,
+                ..
             } => (column_id, column_index),
 
             // Resize zones → no column interaction intent.
-            ListViewHit::ColumnHeader {
+            ListViewHit::Column {
                 zone: ColumnHeaderZone::ResizeLeft | ColumnHeaderZone::ResizeRight,
                 ..
             } => return ColumnInteractionIntent::None,
@@ -3171,16 +3370,18 @@ impl ListView {
         };
 
         // Only process Cell zone — resize zones are handled by resize interaction path.
+        // Stage 42F: All bands use the same logic.
         let (column_id, column_index) = match hit {
-            ListViewHit::ColumnHeader {
+            ListViewHit::Column {
                 column_id,
                 column_index,
                 zone: ColumnHeaderZone::Cell,
+                ..
             } => (column_id, column_index),
 
             // Resize zones → no reorder interaction intent.
             // Stage 29: Reset state machine on interaction abort (resize zone).
-            ListViewHit::ColumnHeader {
+            ListViewHit::Column {
                 zone: ColumnHeaderZone::ResizeLeft | ColumnHeaderZone::ResizeRight,
                 ..
             } => {
@@ -3765,6 +3966,9 @@ impl Widget for ListView {
         // INV-LV-LAYOUT-3: Body height = remaining after header/footer (clamped >=0).
         let body_h = (total_height - header_h - footer_h).max(0.0);
 
+        // Stage 42F: Store resolved body height for band hit-testing.
+        self.frame_body_height = body_h;
+
         // Header rect: y=0..header_h
         let header_constraints = Constraints::tight(Size::new(total_width, header_h));
         let header_size = cx.layout_child(header_id, header_constraints);
@@ -3906,7 +4110,7 @@ impl Widget for ListView {
         event: &crate::core::event::Event,
         _phase: crate::core::event::EventPhase,
     ) -> bool {
-        use crate::core::event::{Event, PointerButton, PointerEventKind};
+        use crate::core::event::{Event, PointerEventKind};
 
         let Event::Pointer(ptr) = event else {
             return false;
@@ -3941,31 +4145,10 @@ impl Widget for ListView {
                 // INV-LV-42E-3: Hover sets resize_hover_separator_index (visual
                 // state only), does NOT mutate column widths or geometry.
                 // INV-LV-42E-7 (Layout Scheduling): Request layout when hover changes.
+                // INV-LV-42F-1: Hover works in all bands (header/body/footer).
                 if self.layout_performed {
                     let old_hover = self.resize_hover();
-                    let new_hover = if let Some(hit) = self.hit_test_column(point) {
-                        match hit {
-                            ListViewHit::ColumnHeader {
-                                column_index, zone, ..
-                            } => {
-                                // Determine new hover state from hit zone
-                                match zone {
-                                    ColumnHeaderZone::ResizeLeft => {
-                                        // Left edge of column N = separator N-1
-                                        if column_index.0 > 0 {
-                                            Some(column_index.0 - 1)
-                                        } else {
-                                            None
-                                        }
-                                    }
-                                    ColumnHeaderZone::ResizeRight => Some(column_index.0),
-                                    ColumnHeaderZone::Cell => None,
-                                }
-                            }
-                        }
-                    } else {
-                        None
-                    };
+                    let new_hover = self.resolve_hover_separator_index(point);
 
                     // Only invalidate layout if hover state actually changed
                     if old_hover != new_hover {
@@ -3982,34 +4165,12 @@ impl Widget for ListView {
                     return false;
                 }
 
+                // Stage 42F: Resize can start from any band (header/body/footer).
+                // INV-LV-42F-1: Same zone classification and separator mapping for all bands.
+                // INV-LV-42F-3: Single active_resize for the ListView.
                 if let Some(hit) = self.hit_test_column(point) {
-                    match hit {
-                        ListViewHit::ColumnHeader {
-                            column_index, zone, ..
-                        } => {
-                            match zone {
-                                ColumnHeaderZone::ResizeLeft => {
-                                    // Start resize on the column to the left
-                                    // INV-LV-42E-9: Capture pointer on resize start
-                                    if column_index.0 > 0 {
-                                        let target_idx = ColumnIndex(column_index.0 - 1);
-                                        self.begin_resize(target_idx, ResizeEdge::Right, point.x);
-                                        cx.capture_pointer(PointerButton::Primary);
-                                        return true;
-                                    }
-                                }
-                                ColumnHeaderZone::ResizeRight => {
-                                    // INV-LV-42E-9: Capture pointer on resize start
-                                    self.begin_resize(column_index, ResizeEdge::Right, point.x);
-                                    cx.capture_pointer(PointerButton::Primary);
-                                    return true;
-                                }
-                                ColumnHeaderZone::Cell => {
-                                    // Column cell: potential reorder start
-                                    // Reorder is handled via resolve_column_reorder_intent
-                                }
-                            }
-                        }
+                    if self.try_start_resize_from_hit(hit, point.x, cx) {
+                        return true;
                     }
                 }
                 false

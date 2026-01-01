@@ -287,6 +287,9 @@ impl Widget for VirtualizedSlot {
         // NOT per-row in slots. This ensures pixel-perfect alignment across
         // header/body/footer without per-row rounding drift.
         //
+        // Stage 42F: Per-cell hard clip to prevent text overlap during resize.
+        // INV-LV-42F-4: Each cell's content hard-clipped to column rect.
+        //
         // When not set:
         //   - Fall back to original single-text-blob rendering
         // ===================================================================
@@ -305,6 +308,10 @@ impl Widget for VirtualizedSlot {
                     continue;
                 }
 
+                // Stage 42F: Compute cell clip rect (minus padding for aesthetics).
+                // INV-LV-42F-4: Hard clip prevents text overflow into adjacent columns.
+                let clip_rect = RectF::new(cell_x, rect.y, cell_w, rect.height);
+
                 // Get header label for this column if available.
                 let col_label = geom
                     .header_labels
@@ -320,12 +327,12 @@ impl Widget for VirtualizedSlot {
                 let text_x = cell_x + padding_x;
                 let text_y = text_top_y_in_rect(&rect, &run);
 
-                // Clip text to column width by only drawing if start is visible.
-                // (Simple clip: if text starts within cell bounds)
-                if text_x < cell_x + cell_w - padding_x {
-                    cx.text_engine
-                        .draw(&run, text_x, text_y, cx.theme.colors.text, cx.scene);
-                }
+                // Stage 42F: Hard clip the cell content.
+                // This prevents text from overflowing into adjacent columns during resize.
+                cx.scene.begin_clip(clip_rect, None);
+                cx.text_engine
+                    .draw(&run, text_x, text_y, cx.theme.colors.text, cx.scene);
+                cx.scene.end_clip();
             }
 
             // Stage 42C: Per-row separator drawing REMOVED.
