@@ -2443,6 +2443,14 @@ impl ListView {
         phase: InteractionPhase,
         drag_origin: Option<(ColumnId, ColumnIndex)>,
     ) -> ColumnReorderIntent {
+        // Stage 36: Geometry-prepared tripwire.
+        // Reorder resolution requires layout-produced column geometry.
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            self.layout_performed,
+            "resolve_column_reorder_intent() called before layout/prepare_test_geometry (Stage 36)"
+        );
+
         // INV-LV-REORDER-1: This is a pure query function — no mutation.
 
         // During active resize, reorder interaction is suppressed.
