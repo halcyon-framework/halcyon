@@ -1635,19 +1635,41 @@ impl WgpuRenderer {
                 let sw = (logical_w * self.scale_factor).round().max(1.0) as u32;
                 let sh = (logical_h * self.scale_factor).round().max(1.0) as u32;
 
-                // RFC-R-001 Stage 3: Debug - output must be within physical bounds
+                // ================================================================
+                // CRITICAL: Final GPU scissor bounds enforcement.
+                //
+                // wgpu REQUIRES scissor rect to be FULLY CONTAINED in render target.
+                // It does NOT clamp - it ERRORS. This is a hard GPU validation rule.
+                //
+                // Post-42F Invariant: Clip Rect Validity
+                // Any scissor rect passed to the GPU MUST satisfy:
+                //   x + w <= render_target_width
+                //   y + h <= render_target_height
+                // ================================================================
+
+                // Clamp position to valid range (leave room for at least 1px size)
+                let sx = sx.min(self.physical_width.saturating_sub(1));
+                let sy = sy.min(self.physical_height.saturating_sub(1));
+
+                // Clamp size to fit within render target from the clamped position
+                let max_sw = self.physical_width.saturating_sub(sx);
+                let max_sh = self.physical_height.saturating_sub(sy);
+                let sw = sw.min(max_sw).max(1);
+                let sh = sh.min(max_sh).max(1);
+
+                // Debug assertion: verify we did the math right
                 #[cfg(debug_assertions)]
                 {
                     debug_assert!(
-                        sx <= self.physical_width && sy <= self.physical_height,
-                        "RFC-R-001: scissor position ({}, {}) exceeds physical bounds ({}, {})",
+                        sx + sw <= self.physical_width && sy + sh <= self.physical_height,
+                        "RFC-R-001: scissor rect ({}, {}, {}, {}) exceeds physical bounds ({}, {})",
                         sx,
                         sy,
+                        sw,
+                        sh,
                         self.physical_width,
                         self.physical_height
                     );
-                    // Note: sw/sh can exceed bounds when sx+sw > physical_width,
-                    // but GPU will clamp. We just ensure they're reasonable.
                 }
 
                 (sx, sy, sw, sh)

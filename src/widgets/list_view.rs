@@ -1923,11 +1923,26 @@ pub struct ListView {
     /// commit_resize().
     active_resize: Option<ResizeInteractionState>,
 
-    /// Current pointer X position during resize.
+    /// Current pointer X position during resize (frame-latched).
     ///
-    /// Set by begin_resize() to initial position, updated by update_resize_position()
-    /// during drag. Used by commit_resize() to compute final widths.
+    /// Post-42F Frame-Latch Pattern:
+    /// - Updated ONLY at start of layout() from resize_intent_x
+    /// - Stable for entire layout/paint cycle
+    /// - Used by compute_proposed_widths() and commit_resize()
+    ///
+    /// INV-FRAME-LATCH-1: resize_pointer_x is stable within a frame.
+    /// INV-FRAME-LATCH-2: Pointer events write to resize_intent_x, not here.
     pub(crate) resize_pointer_x: f32,
+
+    /// Resize intent X position (pending latch).
+    ///
+    /// Post-42F Frame-Latch Pattern:
+    /// - Written by handle_event on PointerMove during active resize
+    /// - Latched into resize_pointer_x at start of layout()
+    /// - Never read outside of latch point
+    ///
+    /// INV-FRAME-LATCH-3: Input events update intent, layout latches intent.
+    resize_intent_x: f32,
 
     // ========================================================================
     // Column Reorder Intent State Machine (Stage 28)
@@ -2040,6 +2055,7 @@ impl ListView {
             // Stage 2 + Stage 3: Resize interaction state
             active_resize: None,
             resize_pointer_x: 0.0,
+            resize_intent_x: 0.0,
             // Stage 28: Column reorder intent state machine
             reorder_intent_state: Cell::new(ColumnReorderIntentState::Idle),
             // Stage 41: External geometry sink for body slots
@@ -2477,6 +2493,7 @@ impl ListView {
         }
 
         // Create resize state and track initial pointer position.
+        // Post-42F: Initialize both intent and latched pointer_x for first frame.
         self.active_resize = Some(ResizeInteractionState::new(
             column_index,
             edge,
@@ -2484,6 +2501,7 @@ impl ListView {
             &self.columns,
         ));
         self.resize_pointer_x = pointer_x;
+        self.resize_intent_x = pointer_x;
 
         true
     }
@@ -2643,15 +2661,19 @@ impl ListView {
         self.h_scroll_offset
     }
 
-    /// Update the current pointer position during resize.
+    /// Update the resize intent position during resize drag.
     ///
-    /// Call this during drag to track the pointer position for commit_resize().
-    /// compute_proposed_widths() remains pure; this method tracks state for commit.
+    /// Post-42F Frame-Latch Pattern:
+    /// This writes to resize_intent_x, NOT resize_pointer_x directly.
+    /// Layout will latch intent into pointer_x at frame start.
+    ///
+    /// INV-FRAME-LATCH-2: Pointer events write to resize_intent_x.
+    /// INV-FRAME-LATCH-3: Input events update intent, layout latches intent.
     ///
     /// # Arguments
     /// * `pointer_x` - Current pointer X position (ListView-local coordinates)
     pub fn update_resize_position(&mut self, pointer_x: f32) {
-        self.resize_pointer_x = pointer_x;
+        self.resize_intent_x = pointer_x;
     }
 
     /// Commit the active resize operation.
@@ -3842,6 +3864,20 @@ impl Widget for ListView {
         let current_layout_width = constraints.max_width;
 
         // ====================================================================
+        // Post-42F: Frame-Latched Resize Preview State
+        //
+        // INV-FRAME-LATCH-1: resize_pointer_x is stable within a frame.
+        // INV-FRAME-LATCH-2: Pointer events write to resize_intent_x.
+        // INV-FRAME-LATCH-3: Layout latches intent into pointer_x.
+        //
+        // This ensures geometry is stable for the entire layout/paint cycle,
+        // eliminating jitter and ghosting during resize.
+        // ====================================================================
+        if self.active_resize.is_some() {
+            self.resize_pointer_x = self.resize_intent_x;
+        }
+
+        // ====================================================================
         // Stage 42/42E: Compute column geometry with preview state during
         // active resize or reorder operations.
         //
@@ -4104,13 +4140,19 @@ impl Widget for ListView {
     /// 1. Pointer move: Update hover state, update resize position during drag
     /// 2. Pointer down: Start resize or reorder if in appropriate zone
     /// 3. Pointer up: Commit resize or reorder
+    ///
+    /// Post-42F Interaction Priority:
+    /// - Capture phase: Handle Down in resize zones to PREEMPT child selection.
+    /// - Target/Bubble phase: Handle Move/Up for ongoing resize (captured).
+    ///
+    /// INV-INTERACTION-PRIORITY-1: Resize in resize zone preempts list item selection.
     fn handle_event(
         &mut self,
         cx: &mut crate::core::widget::EventContext,
         event: &crate::core::event::Event,
-        _phase: crate::core::event::EventPhase,
+        phase: crate::core::event::EventPhase,
     ) -> bool {
-        use crate::core::event::{Event, PointerEventKind};
+        use crate::core::event::{Event, EventPhase, PointerEventKind};
 
         let Event::Pointer(ptr) = event else {
             return false;
@@ -4165,12 +4207,30 @@ impl Widget for ListView {
                     return false;
                 }
 
-                // Stage 42F: Resize can start from any band (header/body/footer).
-                // INV-LV-42F-1: Same zone classification and separator mapping for all bands.
-                // INV-LV-42F-3: Single active_resize for the ListView.
-                if let Some(hit) = self.hit_test_column(point) {
-                    if self.try_start_resize_from_hit(hit, point.x, cx) {
-                        return true;
+                // ================================================================
+                // Post-42F: Interaction Priority via Capture Phase
+                //
+                // INV-INTERACTION-PRIORITY-1: Resize in resize zone preempts
+                //   list item selection. This is achieved by handling Down
+                //   events in the CAPTURE phase, which runs before children
+                //   (List, slots) see the event.
+                //
+                // When in resize zone:
+                //   - Capture phase: START resize, consume event, preempt List
+                //   - Target/Bubble: n/a (event was consumed in Capture)
+                //
+                // When NOT in resize zone:
+                //   - Capture phase: return false, let List handle selection
+                //   - Target/Bubble: n/a (List consumed it)
+                // ================================================================
+                if phase == EventPhase::Capture {
+                    // Stage 42F: Resize can start from any band (header/body/footer).
+                    // INV-LV-42F-1: Same zone classification and separator mapping for all bands.
+                    // INV-LV-42F-3: Single active_resize for the ListView.
+                    if let Some(hit) = self.hit_test_column(point) {
+                        if self.try_start_resize_from_hit(hit, point.x, cx) {
+                            return true;
+                        }
                     }
                 }
                 false
