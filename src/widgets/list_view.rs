@@ -119,6 +119,55 @@
 // INV-LV-42F-7 (No new animation yet): No smoothing/interpolation for now.
 //   Fix correctness first.
 //
+// ============================================================================
+// STAGE 43: BAND OWNERSHIP (ROOT CAUSE FIX)
+// ============================================================================
+//
+// Stage 43 fixes the root cause of several ListView bugs by making each band
+// (header, body, footer) a true spatial authority that owns its vertical space.
+//
+// DIAGNOSIS: Header/footer were "visually present but spatially non-authoritative":
+//   - Body content could be selected "through" header/footer
+//   - Hit-testing didn't respect band boundaries
+//   - Events leaked from header/footer to body children
+//
+// ROOT CAUSE: ListView's handle_event only blocked events in resize zones,
+// allowing all other header/footer events to pass through to List.
+//
+// FIX: In Capture phase, ListView now blocks ALL PointerDown events in
+// header/footer bands (not just resize zones). This ensures:
+//   - Clicking header/footer NEVER selects a body row
+//   - Rows cannot be selected "through" header/footer
+//   - Body band is the ONLY band that can trigger selection
+//
+// INVARIANTS:
+//
+// INV-LV-43-BAND-1 (Header band ownership): Header band owns y = [0, frame_header_height).
+//   Events in this range MUST NOT reach body children (List).
+//
+// INV-LV-43-BAND-2 (Footer band ownership): Footer band owns y >= (frame_header_height + frame_body_height).
+//   Events in this range MUST NOT reach body children (List).
+//
+// INV-LV-43-BAND-3 (Body band pass-through): Only body band events
+//   (y in [frame_header_height, frame_header_height + frame_body_height)) may reach List.
+//
+// INV-LV-43-BAND-4 (Resize preemption): Resize zones in ANY band still work.
+//   Band blocking happens AFTER resize check, so resize is not affected.
+//
+// INV-LV-43-BAND-5 (Hard vertical space): The three bands have zero overlap:
+//   - Header: [0, H)
+//   - Body: [H, H + B)
+//   - Footer: [H + B, H + B + F)
+//   where H = header_height, B = body_height, F = footer_height.
+//
+// ACCEPTANCE CRITERIA (from Stage 43 spec):
+//   1. Scrolling never produces blank selectable rows (virtualization fix)
+//   2. Body text is never visible under header or footer (clip fix)
+//   3. Clicking header/footer never selects a row (band ownership fix ✓)
+//   4. Resize drag works from header AND body (resize fix ✓)
+//   5. Resize drag preempts list selection (resize preemption fix ✓)
+//   6. Virtualization is stable at all scroll positions (virtualization fix)
+//
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -2129,6 +2178,9 @@ impl ListView {
         pointer_x: f32,
         cx: &mut crate::core::widget::EventContext,
     ) -> bool {
+        #[cfg(debug_assertions)]
+        tracing::debug!("[43-TRY-RESIZE] hit={:?} pointer_x={:.1}", hit, pointer_x);
+
         match hit {
             ListViewHit::Column {
                 column_index, zone, ..
@@ -2139,6 +2191,11 @@ impl ListView {
                     // INV-42G-3: Request continuous frames during resize
                     if column_index.0 > 0 {
                         let target_idx = ColumnIndex(column_index.0 - 1);
+                        #[cfg(debug_assertions)]
+                        tracing::debug!(
+                            "[43-TRY-RESIZE] Starting ResizeLeft on column {}",
+                            target_idx.0
+                        );
                         self.begin_resize(target_idx, ResizeEdge::Right, pointer_x);
                         cx.capture_pointer(PointerButton::Primary);
                         cx.request_continuous_frames();
@@ -2148,6 +2205,11 @@ impl ListView {
                 ColumnHeaderZone::ResizeRight => {
                     // INV-LV-42E-9: Capture pointer on resize start
                     // INV-42G-3: Request continuous frames during resize
+                    #[cfg(debug_assertions)]
+                    tracing::debug!(
+                        "[43-TRY-RESIZE] Starting ResizeRight on column {}",
+                        column_index.0
+                    );
                     self.begin_resize(column_index, ResizeEdge::Right, pointer_x);
                     cx.capture_pointer(PointerButton::Primary);
                     cx.request_continuous_frames();
@@ -2155,6 +2217,8 @@ impl ListView {
                 }
                 ColumnHeaderZone::Cell => {
                     // Cell zone: potential reorder start (handled elsewhere)
+                    #[cfg(debug_assertions)]
+                    tracing::debug!("[43-TRY-RESIZE] Cell zone - no resize");
                 }
             },
         }
@@ -2362,6 +2426,8 @@ impl ListView {
 
         // No columns? No hit.
         if geometry.visible_columns.is_empty() {
+            #[cfg(debug_assertions)]
+            tracing::debug!("[43-BODY-HIT] No columns in geometry");
             return None;
         }
 
@@ -2379,6 +2445,18 @@ impl ListView {
             // INV-LV-42F-1: Same zone classification for all bands.
             let zone = self.classify_column_zone(point.x, col_left, col_right, index, geometry);
 
+            #[cfg(debug_assertions)]
+            tracing::debug!(
+                "[43-BODY-HIT] band={:?} point=({:.1}, {:.1}) col={} x=[{:.1}, {:.1}) zone={:?}",
+                band,
+                point.x,
+                point.y,
+                index,
+                col_left,
+                col_right,
+                zone
+            );
+
             return Some(ListViewHit::Column {
                 band,
                 column_id: col.col_id,
@@ -2388,6 +2466,16 @@ impl ListView {
         }
 
         // Point is outside all column bounds (e.g., past trailing edge).
+        #[cfg(debug_assertions)]
+        tracing::debug!(
+            "[43-BODY-HIT] No column match for x={:.1} (columns: {:?})",
+            point.x,
+            geometry
+                .visible_columns
+                .iter()
+                .map(|c| (c.x, c.x + c.w))
+                .collect::<Vec<_>>()
+        );
         None
     }
 
@@ -2412,7 +2500,7 @@ impl ListView {
         col_left: f32,
         col_right: f32,
         col_index: usize,
-        geometry: &ComputedColumnGeometry,
+        _geometry: &ComputedColumnGeometry,
     ) -> ColumnHeaderZone {
         let margin = COLUMN_RESIZE_MARGIN_PX;
 
@@ -2422,10 +2510,9 @@ impl ListView {
             return ColumnHeaderZone::ResizeLeft;
         }
 
-        // ResizeRight zone: near right edge (all columns except last have a right separator).
-        // Last column still gets ResizeRight because it can be resized.
-        let is_last = col_index == geometry.visible_columns.len() - 1;
-        if !is_last && x >= col_right - margin {
+        // ResizeRight zone: near right edge.
+        // All columns can be resized via their right edge.
+        if x >= col_right - margin {
             return ColumnHeaderZone::ResizeRight;
         }
 
@@ -4230,6 +4317,21 @@ impl Widget for ListView {
         // Convert global pos to local coordinates for hit testing
         let point = Point::new(ptr.local_pos.0, ptr.local_pos.1);
 
+        // Stage 43: Debug entry logging for all pointer events
+        #[cfg(debug_assertions)]
+        if matches!(ptr.kind, PointerEventKind::Down) {
+            tracing::debug!(
+                "[43-EVENT-ENTRY] ListView handle_event: phase={:?} kind={:?} local=({:.1}, {:.1}) \
+                 header_h={:.1} body_h={:.1}",
+                phase,
+                ptr.kind,
+                point.x,
+                point.y,
+                self.frame_header_height,
+                self.frame_body_height,
+            );
+        }
+
         match ptr.kind {
             // ================================================================
             // Stage 42E: Pointer Move Handling
@@ -4317,6 +4419,32 @@ impl Widget for ListView {
                         if self.try_start_resize_from_hit(hit, point.x, cx) {
                             return true;
                         }
+                    }
+
+                    // ================================================================
+                    // Stage 43: Band Ownership — Block Header/Footer Events
+                    //
+                    // INV-LV-43-BAND-1: Header band owns y = [0, frame_header_height).
+                    //   Events in this range MUST NOT reach body children.
+                    // INV-LV-43-BAND-2: Footer band owns y >= (frame_header_height + frame_body_height).
+                    //   Events in this range MUST NOT reach body children.
+                    // INV-LV-43-BAND-3: Only body band events may reach List for selection.
+                    //
+                    // This is the root cause fix for:
+                    //   - Rows selectable "through" header/footer
+                    //   - Clicking header/footer never selects a row
+                    //
+                    // By consuming events in header/footer bands (even when not in a
+                    // resize zone), we prevent them from reaching List in Target phase.
+                    // ================================================================
+                    let in_header_band = point.y >= 0.0 && point.y < self.frame_header_height;
+                    let footer_top = self.frame_header_height + self.frame_body_height;
+                    let in_footer_band = point.y >= footer_top;
+
+                    if in_header_band || in_footer_band {
+                        // Event is in header/footer band. Consume to block selection in body.
+                        // This does NOT block resize (handled above) or future column interactions.
+                        return true;
                     }
                 }
                 false

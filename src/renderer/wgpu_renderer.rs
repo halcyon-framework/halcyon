@@ -1069,6 +1069,7 @@ impl WgpuRenderer {
         // RFC-R-020: Start with None clip (full viewport) - same semantics as batcher
         // RFC-HAL-086 Stage 7: Start with (0,0) scroll offset
         let mut text_quads: Vec<TextQuad> = Vec::new();
+
         for node in &scene.root {
             self.collect_text_quads(node, &mut text_quads, None, (0.0, 0.0));
         }
@@ -1839,6 +1840,10 @@ impl WgpuRenderer {
     ) {
         match node {
             SceneNode::Text(text_node) => {
+                // RFC-HAL-086 Stage 7: Apply scroll offset to text position (content shifts by -offset)
+                let scrolled_x = text_node.position.x - scroll_offset.0;
+                let scrolled_y = text_node.position.y - scroll_offset.1;
+
                 // PHASE 1: Shape text using TextShaper (rustybuzz)
                 // Shape via TextShaper - returns GlyphRun and Vec<GlyphKey>
                 let (glyph_run, glyph_keys) = self
@@ -1850,10 +1855,6 @@ impl WgpuRenderer {
                     .text_engine
                     .backend_mut()
                     .font_metrics(text_node.font_size, self.scale_factor);
-
-                // RFC-HAL-086 Stage 7: Apply scroll offset to text position (content shifts by -offset)
-                let scrolled_x = text_node.position.x - scroll_offset.0;
-                let scrolled_y = text_node.position.y - scroll_offset.1;
 
                 // RFC-066 Fix: single-snap model - snap origin ONCE here
                 let origin_phys_x = (scrolled_x * self.scale_factor).floor();
@@ -1963,10 +1964,31 @@ impl WgpuRenderer {
             }
             SceneNode::Clip(clip_node) => {
                 // RFC-R-020: Compute effective clip as intersection of parent clip and this node's clip
+                // Stage 43 FIX: If clips don't intersect, skip children entirely (they're fully clipped)
+                //
+                // CRITICAL: clip_node.rect is in CONTENT coordinates when inside a ScrollNode,
+                // but parent_clip is in SCREEN coordinates. We must transform clip_node.rect
+                // to screen coordinates before computing intersection.
+                let clip_in_screen_coords = RectF::new(
+                    clip_node.rect.x - scroll_offset.0,
+                    clip_node.rect.y - scroll_offset.1,
+                    clip_node.rect.width,
+                    clip_node.rect.height,
+                );
+
                 let new_clip = match current_clip {
-                    Some(parent_clip) => parent_clip.intersection(&clip_node.rect),
-                    None => Some(clip_node.rect),
+                    Some(parent_clip) => {
+                        match parent_clip.intersection(&clip_in_screen_coords) {
+                            Some(intersected) => Some(intersected),
+                            None => {
+                                // Clips don't overlap - all children are fully clipped, skip them
+                                return;
+                            }
+                        }
+                    }
+                    None => Some(clip_in_screen_coords),
                 };
+
                 for child in &clip_node.children {
                     self.collect_text_quads(child, text_quads, new_clip, scroll_offset);
                 }
