@@ -1815,21 +1815,6 @@ pub struct ListView {
     /// Separator index being hovered for resize.
     /// Set via `set_resize_hover()`, read during layout.
     resize_hover_separator_index: Option<usize>,
-
-    // ========================================================================
-    // Stage 42D: Layout Width Tracking for Geometry Invalidation
-    // ========================================================================
-    //
-    // INV-LV-42D-WIDTH-1: Tracks the layout width from the last layout() call.
-    // INV-LV-42D-WIDTH-2: Used to detect window resize and invalidate stale geometry.
-    // INV-LV-42D-WIDTH-3: When layout width changes, layout_performed is set to false
-    //   to force geometry recomputation before event processing.
-    //
-    /// Layout width from the previous layout() call.
-    ///
-    /// Used to detect window resize: if constraints.max_width differs from this value,
-    /// the geometry is stale and layout_performed is invalidated.
-    last_layout_width: f32,
 }
 
 // ============================================================================
@@ -1897,8 +1882,6 @@ impl ListView {
             // Stage 41: External geometry sink for body slots
             external_geometry_sink: None,
             resize_hover_separator_index: None,
-            // Stage 42D: Layout width tracking for geometry invalidation
-            last_layout_width: 0.0,
         }
     }
 
@@ -2058,7 +2041,6 @@ impl ListView {
             ComputedColumnGeometry::compute(&self.columns, self.h_scroll_offset, layout_width);
         self.frame_header_height = constrained_header_height;
         self.layout_performed = true;
-        self.last_layout_width = layout_width;
     }
 
     // ========================================================================
@@ -3594,33 +3576,9 @@ impl Widget for ListView {
         let content_id = self.content.get();
         let footer_id = self.footer.get();
 
-        // ====================================================================
-        // Stage 42D: Layout Width Change Detection
-        //
-        // INV-LV-42D-WIDTH-1: Detect layout width change (window resize).
-        // INV-LV-42D-WIDTH-2: Cancel active interactions when width changes.
-        // INV-LV-42D-WIDTH-3: Invalidate stale geometry to prevent hit-test
-        //   mismatches on next event before layout re-runs.
-        //
-        // This fixes the bug where:
-        // 1. Window resize triggers layout with new width
-        // 2. Active resize/reorder state has stale coordinates
-        // 3. Separator appears at old window edge
-        // ====================================================================
+        // Stage 42D: Capture current layout width for geometry computation.
+        // Geometry is always recomputed with current width — no interaction cancellation.
         let current_layout_width = constraints.max_width;
-        if current_layout_width != self.last_layout_width && self.last_layout_width > 0.0 {
-            // Layout width changed (window resize detected).
-            // Cancel any active resize/reorder to prevent coordinate confusion.
-            if self.active_resize.is_some() {
-                self.active_resize = None;
-                self.resize_pointer_x = 0.0;
-            }
-            self.reorder_intent_state
-                .set(ColumnReorderIntentState::Idle);
-            self.resize_hover_separator_index = None;
-        }
-        // Update tracked width for next frame.
-        self.last_layout_width = current_layout_width;
 
         // ====================================================================
         // Stage 42: Compute column geometry with preview state during
