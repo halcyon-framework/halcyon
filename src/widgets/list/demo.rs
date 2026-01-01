@@ -28,6 +28,7 @@ use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::list_state::ItemUiState;
+use crate::widgets::list_view::ComputedColumnGeometry;
 
 // =========================================================================
 // ListVisualStyle - Enterprise-safe hardcoded colors for list item states.
@@ -96,6 +97,9 @@ pub type VisualStateProvider = Rc<RefCell<dyn FnMut(usize) -> ItemUiState>>;
 /// by querying a central ListInteractionModel, never stored.
 ///
 /// base_index is set by List during layout, NOT derived from geometry.
+///
+/// Stage 41: Column geometry source enables per-cell rendering when used in ListView.
+/// When set, paint() renders cells per column instead of a single text blob.
 pub struct VirtualizedSlot {
     id: WidgetInternalId,
     slot_index: usize,
@@ -105,6 +109,12 @@ pub struct VirtualizedSlot {
     /// INV-ITEM-STATELESS-1: Provider closure, not state values.
     /// Queries authoritative state from List during paint.
     visual_state_provider: Option<VisualStateProvider>,
+    /// Stage 41: Column geometry source for per-cell rendering.
+    ///
+    /// When set, paint() renders cells per column aligned with header columns.
+    /// The geometry is shared via Rc<RefCell<>> and updated by ListView::layout()
+    /// each frame.
+    column_geometry_source: Option<Rc<RefCell<ComputedColumnGeometry>>>,
 }
 
 impl VirtualizedSlot {
@@ -115,7 +125,16 @@ impl VirtualizedSlot {
             item_height,
             base_index: Cell::new(0),
             visual_state_provider: None,
+            column_geometry_source: None,
         }
+    }
+
+    /// Set column geometry source for per-cell rendering.
+    ///
+    /// Stage 41: When set, paint() renders cells per column instead of a single
+    /// text blob. The geometry is shared with ListView which updates it each frame.
+    pub fn set_column_geometry_source(&mut self, source: Rc<RefCell<ComputedColumnGeometry>>) {
+        self.column_geometry_source = Some(source);
     }
 
     /// Called by List::layout() to set the base_index for this frame.
@@ -257,14 +276,74 @@ impl Widget for VirtualizedSlot {
             cx.scene.push_rect(rect, bg_color, 0);
         }
 
-        // Draw text showing both indices
-        let text = format!("Slot {:2} → Item {:6}", self.slot_index, logical_index);
-        let run = cx.text_engine.shape(&text, 14.0);
-        let text_x = rect.x + 16.0;
-        // Engine invariant: text_top_y_in_rect returns top-left origin Y for draw()
-        let text_y = text_top_y_in_rect(&rect, &run);
-        cx.text_engine
-            .draw(&run, text_x, text_y, cx.theme.colors.text, cx.scene);
+        // ===================================================================
+        // Stage 41: Per-cell rendering when column geometry is available.
+        //
+        // When column_geometry_source is set:
+        //   - Render text per column, clipped to column bounds
+        //   - Draw vertical separators between columns
+        //   - Text content shows "Row X / Col 'Name'"
+        //
+        // When not set:
+        //   - Fall back to original single-text-blob rendering
+        // ===================================================================
+        if let Some(ref source) = self.column_geometry_source {
+            let geom = source.borrow();
+            let padding_x = 8.0;
+            let text_size = 12.0;
+            let separator_color = Color::rgba(0.4, 0.4, 0.5, 0.6);
+
+            // Render each column's cell content.
+            for (col_idx, col) in geom.visible_columns.iter().enumerate() {
+                let cell_x = rect.x + col.x;
+                let cell_w = col.w;
+
+                // Skip if cell is completely outside visible area.
+                if cell_x + cell_w < rect.x || cell_x > rect.x + rect.width {
+                    continue;
+                }
+
+                // Get header label for this column if available.
+                let col_label = geom
+                    .header_labels
+                    .get(col_idx)
+                    .map(|s| s.as_str())
+                    .unwrap_or("?");
+
+                // Cell content: "Row X / ColName"
+                let cell_text = format!("R{} / {}", logical_index, col_label);
+                let run = cx.text_engine.shape(&cell_text, text_size);
+
+                // Position text within cell with padding.
+                let text_x = cell_x + padding_x;
+                let text_y = text_top_y_in_rect(&rect, &run);
+
+                // Clip text to column width by only drawing if start is visible.
+                // (Simple clip: if text starts within cell bounds)
+                if text_x < cell_x + cell_w - padding_x {
+                    cx.text_engine
+                        .draw(&run, text_x, text_y, cx.theme.colors.text, cx.scene);
+                }
+            }
+
+            // Draw vertical separators between columns.
+            for sep in &geom.separators {
+                let sep_x = rect.x + sep.x;
+                // Only draw if separator is within visible area.
+                if sep_x >= rect.x && sep_x < rect.x + rect.width {
+                    let sep_rect = RectF::new(sep_x, rect.y, sep.w, rect.height);
+                    cx.scene.push_rect(sep_rect, separator_color, 2);
+                }
+            }
+        } else {
+            // Original single-text-blob rendering (no column geometry).
+            let text = format!("Slot {:2} → Item {:6}", self.slot_index, logical_index);
+            let run = cx.text_engine.shape(&text, 14.0);
+            let text_x = rect.x + 16.0;
+            let text_y = text_top_y_in_rect(&rect, &run);
+            cx.text_engine
+                .draw(&run, text_x, text_y, cx.theme.colors.text, cx.scene);
+        }
     }
 
     fn id(&self) -> WidgetInternalId {

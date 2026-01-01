@@ -1,35 +1,42 @@
-//! Canonical ListView Visual Demo
+//! Stage 41: Canonical ListView Visual Demo (Columnized Body)
 //!
-//! This is the canonical visual proof that ListView exists as a real widget:
+//! This is the canonical visual proof that ListView is a real table widget:
 //!
-//! # What This Demo Proves
+//! # What This Demo Proves (Stage 41)
 //!
 //! 1. **Header shows column labels** — text rendered at column x positions
-//! 2. **Footer is real** — stays fixed at bottom, never scrolls
-//! 3. **Body scrolls independently** — only content region scrolls vertically
+//! 2. **Body renders cells per column** — each row shows per-column content
+//! 3. **Footer is real** — stays fixed at bottom, never scrolls
 //! 4. **Column alignment is preserved** — header/body/footer share column geometry
-//! 5. **Horizontal scroll affects all regions uniformly**
+//! 5. **Vertical scroll affects body only** — header/footer stay fixed
+//! 6. **Column separators visible** — in header, body, and footer
 //!
 //! # Visual Elements
 //!
 //! - Header: blue background (#304060) with column header text
-//! - Body: dark gray rows (via List + VirtualizedSlot)
+//! - Body: dark gray rows with per-column cell content ("R# / ColName")
 //! - Footer: green background (#304030)
-//! - Column separators visible in header/footer
+//! - Vertical separators align across all three zones
 //!
 //! # How to Verify
 //!
-//! 1. Scroll vertically — only body moves
+//! 1. Scroll vertically — only body moves, header/footer stay fixed
 //! 2. Observe header labels at column positions
-//! 3. Note separators align across header/footer
+//! 3. Note body cells are columnized (not single text blob)
+//! 4. Separators align across header/body/footer
+//!
+//! # Stage 41 Implementation
+//!
+//! - ListView provides external geometry sink (Rc<RefCell<ComputedColumnGeometry>>)
+//! - Slot factory captures this and passes to each VirtualizedSlot
+//! - VirtualizedSlot::paint() reads geometry and renders cells per column
+//! - No changes to List virtualization logic
 //!
 //! # This Demo Does NOT Cover
 //!
-//! - Column resize
-//! - Column reorder
+//! - Column resize interaction
+//! - Column reorder interaction
 //! - Column structure changes (Insert/Remove/Move)
-//!
-//! For structure-change demos, see the console-only demos.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::scene::Color;
@@ -39,9 +46,11 @@ use halcyon::widgets::label::Label;
 use halcyon::widgets::list::{List, SlotFactory, demo::VirtualizedSlot};
 use halcyon::widgets::list_state::SelectionMode;
 use halcyon::widgets::list_view::{
-    ColumnDef, ListView, ListViewContentContainer, ListViewFooterContainer, ListViewHeaderContainer,
+    ColumnDef, ComputedColumnGeometry, ListView, ListViewContentContainer, ListViewFooterContainer,
+    ListViewHeaderContainer,
 };
 use halcyon::widgets::scroll_area::ScrollArea;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 const HEADER_HEIGHT: f32 = 40.0;
@@ -59,20 +68,21 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== Canonical ListView Visual Demo ===");
+    println!("=== Stage 41: Canonical ListView Visual Demo ===");
     println!();
     println!("What to verify:");
     println!("  1. Header shows column labels: Name, Status, Description, Timestamp");
-    println!("  2. Header (blue) stays fixed during vertical scroll");
-    println!("  3. Footer (green) stays fixed at bottom");
-    println!("  4. Body rows scroll independently");
-    println!("  5. Column separators align across header/footer");
+    println!("  2. Body shows per-column cell content (e.g., 'R0 / Name')");
+    println!("  3. Header (blue) stays fixed during vertical scroll");
+    println!("  4. Footer (green) stays fixed at bottom");
+    println!("  5. Body rows scroll independently");
+    println!("  6. Column separators align across header/body/footer");
     println!();
     println!(
         "H-scroll offset: {}px (columns shifted left)",
         H_SCROLL_OFFSET
     );
-    println!("==========================================");
+    println!("===================================================");
 
     let app = App::new(AppConfig::new("ListView Demo").with_size(INITIAL_WIDTH, INITIAL_HEIGHT));
     app.run(ListViewDemo::new());
@@ -151,12 +161,21 @@ impl Screen for ListViewDemo {
             .add_child(content_id, Box::new(scroll_area), None, 0);
 
         // --- 5. Create and mount List inside ScrollArea ---
+        // Stage 41: Create shared geometry holder for body columnization.
+        // This is updated by ListView::layout() and read by VirtualizedSlot::paint().
+        let shared_column_geometry = Rc::new(RefCell::new(ComputedColumnGeometry::default()));
+
         let mut list = List::new(SelectionMode::Multi);
         list.set_item_count(ITEM_COUNT);
         list.set_item_height(ITEM_HEIGHT);
 
-        let slot_factory: SlotFactory =
-            Rc::new(|slot_idx, height| Box::new(VirtualizedSlot::new(slot_idx, height)));
+        // Stage 41: Slot factory captures shared geometry and passes to each slot.
+        let geom_for_factory = Rc::clone(&shared_column_geometry);
+        let slot_factory: SlotFactory = Rc::new(move |slot_idx, height| {
+            let mut slot = VirtualizedSlot::new(slot_idx, height);
+            slot.set_column_geometry_source(Rc::clone(&geom_for_factory));
+            Box::new(slot)
+        });
         list.set_slot_factory(slot_factory);
 
         let list_id = cx.tree.add_child(scroll_area_id, Box::new(list), None, 0);
@@ -194,12 +213,14 @@ impl Screen for ListViewDemo {
             }
         }
 
-        // Wire ListView header/content/footer references
+        // Wire ListView header/content/footer references + geometry sink
         if let Some(node) = cx.tree.node_mut(list_view_id) {
             if let Some(lv) = node.widget.as_any_mut().downcast_mut::<ListView>() {
                 lv.wire_header(header_id);
                 lv.wire_content(content_id);
                 lv.wire_footer(footer_id);
+                // Stage 41: Wire external geometry sink for body columnization.
+                lv.set_external_geometry_sink(Rc::clone(&shared_column_geometry));
             }
         }
 

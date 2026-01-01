@@ -785,11 +785,11 @@ fn test_commit_resize_left_edge() {
 fn test_visual_to_model_index() {
     let mut lv = ListView::new(40.0, 30.0);
     lv.set_columns(vec![
-        ColumnDef::new(1, 100.0, ""), // Model 0, Visual 0
-        ColumnDef::hidden(2, 150.0, ""),  // Model 1, not visible
-        ColumnDef::new(3, 200.0, ""), // Model 2, Visual 1
-        ColumnDef::hidden(4, 50.0, ""),   // Model 3, not visible
-        ColumnDef::new(5, 175.0, ""), // Model 4, Visual 2
+        ColumnDef::new(1, 100.0, ""),    // Model 0, Visual 0
+        ColumnDef::hidden(2, 150.0, ""), // Model 1, not visible
+        ColumnDef::new(3, 200.0, ""),    // Model 2, Visual 1
+        ColumnDef::hidden(4, 50.0, ""),  // Model 3, not visible
+        ColumnDef::new(5, 175.0, ""),    // Model 4, Visual 2
     ]);
 
     // Visual 0 → Model 0
@@ -807,9 +807,9 @@ fn test_visual_to_model_index() {
 fn test_commit_resize_with_hidden_columns_correct_mapping() {
     let mut lv = ListView::new(40.0, 30.0);
     lv.set_columns(vec![
-        ColumnDef::new(1, 100.0, ""), // Model 0, Visual 0
-        ColumnDef::hidden(2, 150.0, ""),  // Model 1, not visible
-        ColumnDef::new(3, 200.0, ""), // Model 2, Visual 1
+        ColumnDef::new(1, 100.0, ""),    // Model 0, Visual 0
+        ColumnDef::hidden(2, 150.0, ""), // Model 1, not visible
+        ColumnDef::new(3, 200.0, ""),    // Model 2, Visual 1
     ]);
     lv.prepare_test_geometry(40.0);
 

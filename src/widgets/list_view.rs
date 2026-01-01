@@ -41,7 +41,8 @@
 // FORBID-LV-2: Header-originated pointer events reaching body.
 // FORBID-LV-3: Changes to List, selection, transactional selection, or Scroll substrate.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use crate::core::deferred_wiring::{Deferred, DeferredWiring};
 use crate::core::layout::{Constraints, LayoutResult};
@@ -1324,6 +1325,22 @@ pub struct ListView {
     ///
     /// Uses Cell for interior mutability to allow state updates from &self methods.
     reorder_intent_state: Cell<ColumnReorderIntentState>,
+
+    // ========================================================================
+    // Stage 41: External Column Geometry Sink (Body Columnization)
+    // ========================================================================
+    //
+    // INV-LV-GEOM-SINK-1: External geometry sink receives updated geometry
+    //   during each layout() pass.
+    // INV-LV-GEOM-SINK-2: Sink is optional; if None, no external propagation.
+    // INV-LV-GEOM-SINK-3: Used by slot widgets (e.g., VirtualizedSlot) to render
+    //   cells per column without modifying List virtualization.
+    //
+    /// External geometry sink for sharing column geometry with body slots.
+    ///
+    /// When set, layout() updates this shared reference, allowing slot widgets
+    /// to read column geometry and render cells per column.
+    external_geometry_sink: Option<Rc<RefCell<ComputedColumnGeometry>>>,
 }
 
 // ============================================================================
@@ -1388,7 +1405,27 @@ impl ListView {
             resize_pointer_x: 0.0,
             // Stage 28: Column reorder intent state machine
             reorder_intent_state: Cell::new(ColumnReorderIntentState::Idle),
+            // Stage 41: External geometry sink for body slots
+            external_geometry_sink: None,
         }
+    }
+
+    /// Set external geometry sink for sharing column geometry with body slots.
+    ///
+    /// When set, layout() updates this shared reference each frame, allowing slot
+    /// widgets (e.g., VirtualizedSlot) to read column geometry and render cells
+    /// per column.
+    ///
+    /// # Stage 41 Usage
+    ///
+    /// This enables columnized body rendering without modifying List virtualization:
+    /// 1. Demo creates `Rc<RefCell<ComputedColumnGeometry>>`
+    /// 2. Wire it to ListView via this method
+    /// 3. Slot factory captures the same Rc and passes to each slot
+    /// 4. During layout(), ListView updates the shared geometry
+    /// 5. During paint(), slots read the shared geometry and render cells
+    pub fn set_external_geometry_sink(&mut self, sink: Rc<RefCell<ComputedColumnGeometry>>) {
+        self.external_geometry_sink = Some(sink);
     }
 
     /// Set column definitions.
@@ -3040,6 +3077,12 @@ impl Widget for ListView {
         // Stage 1.5: Store in frame-local geometry for hit_test_column().
         self.frame_column_geometry =
             ComputedColumnGeometry::compute(&self.columns, self.h_scroll_offset);
+
+        // Stage 41: Propagate geometry to external sink (for body slot columnization).
+        // INV-LV-GEOM-SINK-1: Update sink during each layout() pass.
+        if let Some(ref sink) = self.external_geometry_sink {
+            *sink.borrow_mut() = self.frame_column_geometry.clone();
+        }
 
         // Propagate column geometry to header and footer.
         // INV-LV-COLS-3: Header/body/footer align to the same column geometry.
