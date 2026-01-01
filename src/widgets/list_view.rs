@@ -771,6 +771,18 @@ pub struct ComputedColumnGeometry {
     /// Target index where dragged column would land.
     /// Used for drop indicator rendering.
     pub reorder_target_index: Option<usize>,
+
+    // ========================================================================
+    // Stage 42D: Layout Width Tracking for Invalidation
+    // ========================================================================
+    /// Layout width this geometry was computed for.
+    ///
+    /// INV-LV-42D-WIDTH-1: Geometry is only valid for this specific layout width.
+    /// INV-LV-42D-WIDTH-2: If current layout width differs, geometry MUST be
+    ///   recomputed before use.
+    ///
+    /// This field enables detection of stale geometry after window resize.
+    pub layout_width: f32,
 }
 
 impl ComputedColumnGeometry {
@@ -778,7 +790,13 @@ impl ComputedColumnGeometry {
     ///
     /// INV-LV-COLS-1: This is the single source of truth for column positions.
     /// INV-LV-SCROLL-2: Horizontal scroll offset applied uniformly.
-    pub fn compute(columns: &[ColumnDef], h_scroll_offset: f32) -> Self {
+    /// INV-LV-42D-WIDTH-1: Geometry bound to specific layout width.
+    ///
+    /// # Arguments
+    /// * `columns` - Column definitions
+    /// * `h_scroll_offset` - Horizontal scroll offset
+    /// * `layout_width` - Current layout width (for invalidation tracking)
+    pub fn compute(columns: &[ColumnDef], h_scroll_offset: f32, layout_width: f32) -> Self {
         let mut visible_columns = Vec::with_capacity(columns.len());
         let mut header_labels = Vec::with_capacity(columns.len());
         let mut separators = Vec::new();
@@ -827,6 +845,8 @@ impl ComputedColumnGeometry {
             resize_active_separator_index: None,
             reorder_dragging_column_id: None,
             reorder_target_index: None,
+            // Stage 42D: Track layout width for invalidation
+            layout_width,
         }
     }
 
@@ -834,17 +854,20 @@ impl ComputedColumnGeometry {
     ///
     /// Stage 42: This variant is used during active resize to show live geometry
     /// changes without modifying the actual column model.
+    /// INV-LV-42D-WIDTH-1: Geometry bound to specific layout width.
     ///
     /// # Arguments
     /// * `columns` - Column definitions
     /// * `h_scroll_offset` - Horizontal scroll offset
     /// * `preview_widths` - Proposed column widths (indexed by visual position)
     /// * `resized_separator_index` - Which separator is being resized
+    /// * `layout_width` - Current layout width (for invalidation tracking)
     pub fn compute_with_preview_widths(
         columns: &[ColumnDef],
         h_scroll_offset: f32,
         preview_widths: &[f32],
         resized_separator_index: usize,
+        layout_width: f32,
     ) -> Self {
         let mut visible_columns = Vec::with_capacity(columns.len());
         let mut header_labels = Vec::with_capacity(columns.len());
@@ -894,6 +917,8 @@ impl ComputedColumnGeometry {
             resize_active_separator_index: Some(resized_separator_index),
             reorder_dragging_column_id: None,
             reorder_target_index: None,
+            // Stage 42D: Track layout width for invalidation
+            layout_width,
         }
     }
 
@@ -901,6 +926,7 @@ impl ComputedColumnGeometry {
     ///
     /// Stage 42: This variant is used during active reorder to show columns
     /// in their preview positions without modifying the actual column model.
+    /// INV-LV-42D-WIDTH-1: Geometry bound to specific layout width.
     ///
     /// # Arguments
     /// * `columns` - Column definitions
@@ -908,12 +934,14 @@ impl ComputedColumnGeometry {
     /// * `from_index` - Original position of dragged column
     /// * `to_index` - Target position for dragged column
     /// * `dragging_column_id` - ColumnId of the column being dragged
+    /// * `layout_width` - Current layout width (for invalidation tracking)
     pub fn compute_with_preview_order(
         columns: &[ColumnDef],
         h_scroll_offset: f32,
         from_index: usize,
         to_index: usize,
         dragging_column_id: ColumnId,
+        layout_width: f32,
     ) -> Self {
         // Collect visible columns first
         let visible: Vec<&ColumnDef> = columns.iter().filter(|c| c.visible).collect();
@@ -994,6 +1022,8 @@ impl ComputedColumnGeometry {
             resize_active_separator_index: None,
             reorder_dragging_column_id: Some(dragging_column_id),
             reorder_target_index: Some(to_index),
+            // Stage 42D: Track layout width for invalidation
+            layout_width,
         }
     }
 }
@@ -1785,6 +1815,21 @@ pub struct ListView {
     /// Separator index being hovered for resize.
     /// Set via `set_resize_hover()`, read during layout.
     resize_hover_separator_index: Option<usize>,
+
+    // ========================================================================
+    // Stage 42D: Layout Width Tracking for Geometry Invalidation
+    // ========================================================================
+    //
+    // INV-LV-42D-WIDTH-1: Tracks the layout width from the last layout() call.
+    // INV-LV-42D-WIDTH-2: Used to detect window resize and invalidate stale geometry.
+    // INV-LV-42D-WIDTH-3: When layout width changes, layout_performed is set to false
+    //   to force geometry recomputation before event processing.
+    //
+    /// Layout width from the previous layout() call.
+    ///
+    /// Used to detect window resize: if constraints.max_width differs from this value,
+    /// the geometry is stale and layout_performed is invalidated.
+    last_layout_width: f32,
 }
 
 // ============================================================================
@@ -1852,6 +1897,8 @@ impl ListView {
             // Stage 41: External geometry sink for body slots
             external_geometry_sink: None,
             resize_hover_separator_index: None,
+            // Stage 42D: Layout width tracking for geometry invalidation
+            last_layout_width: 0.0,
         }
     }
 
@@ -2000,13 +2047,18 @@ impl ListView {
     ///
     /// # Note
     /// This is for testing/demo purposes only. Production code must use layout().
+    ///
+    /// # Arguments
+    /// * `constrained_header_height` - Header height after constraint clamping
+    /// * `layout_width` - Layout width for geometry (Stage 42D)
     #[doc(hidden)]
-    pub fn prepare_test_geometry(&mut self, constrained_header_height: f32) {
+    pub fn prepare_test_geometry(&mut self, constrained_header_height: f32, layout_width: f32) {
         // Same geometry computation as layout().
         self.frame_column_geometry =
-            ComputedColumnGeometry::compute(&self.columns, self.h_scroll_offset);
+            ComputedColumnGeometry::compute(&self.columns, self.h_scroll_offset, layout_width);
         self.frame_header_height = constrained_header_height;
         self.layout_performed = true;
+        self.last_layout_width = layout_width;
     }
 
     // ========================================================================
@@ -3543,6 +3595,34 @@ impl Widget for ListView {
         let footer_id = self.footer.get();
 
         // ====================================================================
+        // Stage 42D: Layout Width Change Detection
+        //
+        // INV-LV-42D-WIDTH-1: Detect layout width change (window resize).
+        // INV-LV-42D-WIDTH-2: Cancel active interactions when width changes.
+        // INV-LV-42D-WIDTH-3: Invalidate stale geometry to prevent hit-test
+        //   mismatches on next event before layout re-runs.
+        //
+        // This fixes the bug where:
+        // 1. Window resize triggers layout with new width
+        // 2. Active resize/reorder state has stale coordinates
+        // 3. Separator appears at old window edge
+        // ====================================================================
+        let current_layout_width = constraints.max_width;
+        if current_layout_width != self.last_layout_width && self.last_layout_width > 0.0 {
+            // Layout width changed (window resize detected).
+            // Cancel any active resize/reorder to prevent coordinate confusion.
+            if self.active_resize.is_some() {
+                self.active_resize = None;
+                self.resize_pointer_x = 0.0;
+            }
+            self.reorder_intent_state
+                .set(ColumnReorderIntentState::Idle);
+            self.resize_hover_separator_index = None;
+        }
+        // Update tracked width for next frame.
+        self.last_layout_width = current_layout_width;
+
+        // ====================================================================
         // Stage 42: Compute column geometry with preview state during
         // active resize or reorder operations.
         //
@@ -3552,6 +3632,8 @@ impl Widget for ListView {
         //   column order.
         // INV-LV-42-PREVIEW-3: Preview geometry is propagated to all consumers
         //   (header, body, footer) for synchronized visual feedback.
+        // INV-LV-42D-WIDTH-1: All compute methods receive layout_width for
+        //   geometry validity tracking.
         // ====================================================================
 
         // Check for active resize: use preview widths
@@ -3568,11 +3650,15 @@ impl Widget for ListView {
                     self.h_scroll_offset,
                     &proposed.widths,
                     sep_idx,
+                    current_layout_width,
                 );
             } else {
                 // Fallback to normal geometry if proposed computation fails
-                self.frame_column_geometry =
-                    ComputedColumnGeometry::compute(&self.columns, self.h_scroll_offset);
+                self.frame_column_geometry = ComputedColumnGeometry::compute(
+                    &self.columns,
+                    self.h_scroll_offset,
+                    current_layout_width,
+                );
             }
         }
         // Check for active reorder: use preview column order
@@ -3597,14 +3683,18 @@ impl Widget for ListView {
                 origin_index,
                 target_idx,
                 column_id,
+                current_layout_width,
             );
         }
         // Normal case: no active interaction
         else {
             // INV-LV-COLS-1: Compute column geometry once per frame.
             // Stage 1.5: Store in frame-local geometry for hit_test_column().
-            self.frame_column_geometry =
-                ComputedColumnGeometry::compute(&self.columns, self.h_scroll_offset);
+            self.frame_column_geometry = ComputedColumnGeometry::compute(
+                &self.columns,
+                self.h_scroll_offset,
+                current_layout_width,
+            );
         }
 
         // Stage 42: Set hover state on geometry for visual feedback

@@ -1,8 +1,8 @@
-//! Stage 42C: ListView Body Pixel-Snap + Hard Clip Repair
+//! Stage 42D: Column Geometry Invalidation on Layout Resize
 //!
 //! This is the canonical visual proof that ListView is a fully interactive table widget.
 //!
-//! # What This Demo Proves (Stage 42C)
+//! # What This Demo Proves (Stage 42D)
 //!
 //! 1. **Header shows column labels** — text rendered at column x positions
 //! 2. **Body renders cells per column** — each row shows per-column content
@@ -16,6 +16,7 @@
 //! 10. **Geometry authority** — ONE Rc<RefCell<>> shared by header/body/footer
 //! 11. **Pixel-perfect separators** — same snap rule across all zones (Stage 42C)
 //! 12. **Body separators once** — drawn by content container, not per-row (Stage 42C)
+//! 13. **Window resize correctness** — geometry invalidated on width change (Stage 42D)
 //!
 //! # Visual Elements
 //!
@@ -38,23 +39,27 @@
 //! 6. Fast drag shows no tearing between zones
 //! 7. NO jump on second resize (geometry authority fixed)
 //! 8. First resize works immediately (no layout_performed gating issue)
-//! 9. **Stage 42C: Separators are pixel-aligned across all zones**
-//! 10. **Stage 42C: No 1-2px shift between header/body/footer separators**
-//! 11. **Stage 42C: Window resize clips content properly (no overflow)**
+//! 9. Separators are pixel-aligned across all zones (Stage 42C)
+//! 10. No 1-2px shift between header/body/footer separators (Stage 42C)
+//! 11. Window resize clips content properly (no overflow) (Stage 42C)
+//! 12. **Stage 42D: Window resize does NOT cause separator teleporting**
+//! 13. **Stage 42D: First drag after resize works immediately**
+//! 14. **Stage 42D: Active separator never jumps to old window edge**
 //!
-//! # Stage 42C Implementation (Body Pixel-Snap + Hard Clip Repair)
+//! # Stage 42D Implementation (Column Geometry Invalidation on Layout Resize)
 //!
-//! - ONE shared `snap_separator()` helper used by header, body, footer
-//! - Body separators drawn ONCE by ListViewContentContainer, not per-row
-//! - Content container clip_bounds enforces hard clip on body viewport
-//! - All separator rendering uses left-aligned floor(x) snapping
+//! - ComputedColumnGeometry stores layout_width for invalidation tracking
+//! - ListView tracks last_layout_width across frames
+//! - On layout width change: active resize/reorder cancelled
+//! - Geometry is always recomputed with current layout width
+//! - Hit-testing uses geometry bound to current layout
 //!
-//! # Invariants Enforced (Stage 42C)
+//! # Invariants Enforced (Stage 42D)
 //!
-//! - INV-LV-42C-SNAP-1: All separator rendering uses snap_separator()
-//! - INV-LV-42C-SNAP-2: Convention: separator is LEFT-ALIGNED at floor(sep_x)
-//! - INV-LV-42C-SNAP-3: Width is always ceil(sep_w) to ensure visibility
-//! - INV-LV-42C-SEP-1: Body separators drawn by content container, NOT per-row
+//! - INV-LV-42D-WIDTH-1: Geometry is bound to specific layout width
+//! - INV-LV-42D-WIDTH-2: If current layout width differs, geometry is stale
+//! - INV-LV-42D-WIDTH-3: Layout width change cancels active interactions
+//! - (Stage 42C invariants still apply)
 //! - No layout passes added (preview computed inline in existing layout)
 //! - No new widgets created
 //! - No virtualization changes
@@ -90,7 +95,7 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== Stage 42C: ListView Body Pixel-Snap + Hard Clip Repair Demo ===");
+    println!("=== Stage 42D: Column Geometry Invalidation on Layout Resize Demo ===");
     println!();
     println!("What to verify:");
     println!("  1. Header shows column labels: Name, Status, Description, Timestamp");
@@ -100,18 +105,18 @@ fn main() {
     println!("  5. Body rows scroll independently");
     println!("  6. Column separators align across header/body/footer");
     println!();
-    println!("Stage 42C Fixes (Pixel-Snap + Hard Clip):");
-    println!("  7. Separators are pixel-aligned across all zones (no 1-2px shift)");
-    println!("  8. Drag separator -> column resizes LIVE in header/body/footer");
-    println!("  9. Body separators drawn once by container (not per-row)");
-    println!("  10. Window resize clips content properly (timestamp never escapes)");
-    println!("  11. Repeated resizes don't cause 'snap to previous edge' behavior");
+    println!("Stage 42D Fixes (Geometry Invalidation on Resize):");
+    println!("  7. Window resize does NOT cause separator teleporting");
+    println!("  8. First drag after window resize works immediately");
+    println!("  9. Active separator never jumps to old window edge");
+    println!("  10. Separators stay pixel-aligned across all zones");
+    println!("  11. Repeated window resizes don't cause stale geometry");
     println!();
     println!(
         "H-scroll offset: {}px (columns shifted left)",
         H_SCROLL_OFFSET
     );
-    println!("=================================================================");
+    println!("====================================================================");
 
     let app = App::new(AppConfig::new("ListView Demo").with_size(INITIAL_WIDTH, INITIAL_HEIGHT));
     app.run(ListViewDemo::new());

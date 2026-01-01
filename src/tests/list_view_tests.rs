@@ -22,7 +22,7 @@ fn test_column_geometry_basic() {
         ColumnDef::new(3, 200.0, ""),
     ];
 
-    let geom = ComputedColumnGeometry::compute(&columns, 0.0);
+    let geom = ComputedColumnGeometry::compute(&columns, 0.0, 800.0);
 
     // Verify visible column count.
     assert_eq!(
@@ -76,7 +76,7 @@ fn test_column_geometry_hidden() {
         ColumnDef::new(3, 200.0, ""),
     ];
 
-    let geom = ComputedColumnGeometry::compute(&columns, 0.0);
+    let geom = ComputedColumnGeometry::compute(&columns, 0.0, 800.0);
 
     // Only 2 visible columns.
     assert_eq!(geom.visible_columns.len(), 2);
@@ -93,8 +93,8 @@ fn test_column_geometry_hidden() {
 fn test_column_geometry_h_scroll() {
     let columns = vec![ColumnDef::new(1, 100.0, ""), ColumnDef::new(2, 150.0, "")];
 
-    let geom_no_scroll = ComputedColumnGeometry::compute(&columns, 0.0);
-    let geom_scrolled = ComputedColumnGeometry::compute(&columns, 50.0);
+    let geom_no_scroll = ComputedColumnGeometry::compute(&columns, 0.0, 800.0);
+    let geom_scrolled = ComputedColumnGeometry::compute(&columns, 50.0, 800.0);
 
     // Scrolled geometry should have columns shifted left by 50px.
     assert!(
@@ -146,7 +146,7 @@ fn test_layout_rect_partitioning() {
 #[test]
 fn test_column_geometry_empty() {
     let columns: Vec<ColumnDef> = vec![];
-    let geom = ComputedColumnGeometry::compute(&columns, 0.0);
+    let geom = ComputedColumnGeometry::compute(&columns, 0.0, 800.0);
 
     assert_eq!(geom.visible_columns.len(), 0);
     assert_eq!(geom.separators.len(), 0);
@@ -156,6 +156,9 @@ fn test_column_geometry_empty() {
 // ========================================================================
 // Column Hit-Testing Tests (Stage 1 + Stage 1.5)
 // ========================================================================
+
+/// Default test layout width for geometry computation.
+const TEST_LAYOUT_WIDTH: f32 = 800.0;
 
 /// Helper: Create a ListView for hit-testing with geometry prepared.
 ///
@@ -169,7 +172,8 @@ fn make_test_listview(columns: Vec<ColumnDef>, header_height: f32) -> ListView {
     let mut lv = ListView::new(header_height, 30.0);
     lv.set_columns(columns);
     // Stage 1.5: Prepare geometry so hit_test_column() works.
-    lv.prepare_test_geometry(header_height);
+    // Stage 42D: Pass layout_width for geometry invalidation tracking.
+    lv.prepare_test_geometry(header_height, TEST_LAYOUT_WIDTH);
     lv
 }
 
@@ -183,7 +187,8 @@ fn make_test_listview_scrolled(
     lv.set_columns(columns);
     lv.set_h_scroll_offset(h_scroll_offset);
     // Stage 1.5: Prepare geometry so hit_test_column() works.
-    lv.prepare_test_geometry(header_height);
+    // Stage 42D: Pass layout_width for geometry invalidation tracking.
+    lv.prepare_test_geometry(header_height, TEST_LAYOUT_WIDTH);
     lv
 }
 
