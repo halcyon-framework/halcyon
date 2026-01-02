@@ -619,6 +619,164 @@ impl EventRouter {
         }
     }
 
+    // =========================================================================
+    // RFC-HAL-157: Capture-First Routing Authority
+    //
+    // INV-157-1: Capture phase executes before projected routing on PointerDown.
+    // INV-157-2: If capture consumes, projected routing MUST NOT run.
+    // INV-157-3: Capture is not re-run later in the same event.
+    // INV-157-4: Behavior is generic and widget-agnostic.
+    // INV-157-5: No silent fallbacks or partial routing.
+    //
+    // These helper functions split capture from target/bubble so that capture
+    // phase can run BEFORE projected routing on PointerDown.
+    // =========================================================================
+
+    /// Run capture phase only (root → parent of target).
+    /// Returns true if any widget consumed the event.
+    ///
+    /// RFC-HAL-157: Called BEFORE projected routing so that ancestors can
+    /// claim interaction authority before virtualized item routing occurs.
+    fn dispatch_capture_phase_only(
+        &mut self,
+        tree: &mut WidgetTree,
+        event_path: &[TreeWidgetId],
+        event: PointerEvent,
+    ) -> bool {
+        if event_path.is_empty() {
+            return false;
+        }
+
+        let target_idx = event_path.len() - 1;
+
+        // Capture phase: root → parent of target
+        // INV-42I-CAPTURE-COORDS-1: NO scroll offset for capture phase
+        for i in 0..target_idx {
+            let widget_id = event_path[i];
+            let mut local_event = event.clone();
+            if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
+                if let Some(node) = tree.node(node_id) {
+                    let abs_rect = node.absolute_paint_rect;
+                    // Visual-local coords (no scroll offset) for capture phase
+                    local_event.local_pos = (
+                        event.global_pos.0 - abs_rect.x,
+                        event.global_pos.1 - abs_rect.y,
+                    );
+                }
+            }
+            if self.dispatch_to_widget(
+                tree,
+                widget_id,
+                &Event::Pointer(local_event),
+                EventPhase::Capture,
+            ) {
+                return true; // Event consumed
+            }
+        }
+
+        false
+    }
+
+    /// Run target and bubble phases only (skipping capture).
+    /// Used after capture phase has already run separately.
+    ///
+    /// RFC-HAL-157 (INV-157-3): Called AFTER projected routing when capture
+    /// did not consume. Capture phase already ran before projected routing.
+    fn dispatch_target_and_bubble(
+        &mut self,
+        tree: &mut WidgetTree,
+        event_path: &[TreeWidgetId],
+        event: PointerEvent,
+    ) {
+        if event_path.is_empty() {
+            return;
+        }
+
+        // Special handling for scroll events (unchanged from dispatch_pointer_event)
+        if matches!(event.kind, PointerEventKind::Scroll { .. }) {
+            for i in (0..event_path.len()).rev() {
+                let widget_id = event_path[i];
+                if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
+                    let wants_scroll = if let Some(node) = tree.node(node_id) {
+                        node.widget.wants_scroll()
+                    } else {
+                        false
+                    };
+
+                    if wants_scroll {
+                        let mut local_event = event.clone();
+                        if let Some(node) = tree.node(node_id) {
+                            let abs_rect = node.absolute_paint_rect;
+                            let scroll_offset = tree.cumulative_scroll_offset(node_id);
+                            local_event.local_pos = (
+                                event.global_pos.0 + scroll_offset.0 - abs_rect.x,
+                                event.global_pos.1 + scroll_offset.1 - abs_rect.y,
+                            );
+                        }
+                        self.dispatch_to_widget(
+                            tree,
+                            widget_id,
+                            &Event::Pointer(local_event),
+                            EventPhase::Target,
+                        );
+                        return;
+                    }
+                }
+            }
+            return;
+        }
+
+        let target_idx = event_path.len() - 1;
+
+        // ===== TARGET PHASE =====
+        let target_id = event_path[target_idx];
+        let mut local_event = event.clone();
+        if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
+            if let Some(node) = tree.node(node_id) {
+                let abs_rect = node.absolute_paint_rect;
+                let scroll_offset = tree.cumulative_scroll_offset(node_id);
+                local_event.local_pos = (
+                    event.global_pos.0 + scroll_offset.0 - abs_rect.x,
+                    event.global_pos.1 + scroll_offset.1 - abs_rect.y,
+                );
+            }
+        }
+        if self.dispatch_to_widget(
+            tree,
+            target_id,
+            &Event::Pointer(local_event),
+            EventPhase::Target,
+        ) {
+            return;
+        }
+
+        // ===== BUBBLE PHASE =====
+        if target_idx > 0 {
+            for i in (0..target_idx).rev() {
+                let widget_id = event_path[i];
+                let mut local_event = event.clone();
+                if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
+                    if let Some(node) = tree.node(node_id) {
+                        let abs_rect = node.absolute_paint_rect;
+                        let scroll_offset = tree.cumulative_scroll_offset(node_id);
+                        local_event.local_pos = (
+                            event.global_pos.0 + scroll_offset.0 - abs_rect.x,
+                            event.global_pos.1 + scroll_offset.1 - abs_rect.y,
+                        );
+                    }
+                }
+                if self.dispatch_to_widget(
+                    tree,
+                    widget_id,
+                    &Event::Pointer(local_event),
+                    EventPhase::Bubble,
+                ) {
+                    return;
+                }
+            }
+        }
+    }
+
     /// Dispatch event to a single widget
     /// Returns true if event was handled (stops propagation)
     fn dispatch_to_widget(
@@ -2412,6 +2570,43 @@ impl EventRouter {
                     }
                 }
 
+                // ================================================================
+                // RFC-HAL-157: Capture-First Routing Authority
+                //
+                // INV-157-1: Capture phase executes before projected routing.
+                // INV-157-2: If capture consumes, projected routing MUST NOT run.
+                // INV-157-3: Capture is not re-run later in the same event.
+                //
+                // Run capture phase BEFORE projected routing so ancestors can
+                // claim interaction authority before virtualized item routing.
+                // ================================================================
+                let hit_result = tree.hit_test(pos.x, pos.y);
+                let capture_consumed = if let Some(ref hr) = hit_result {
+                    let target_id = hr.widget_id;
+                    let event_path = self.build_event_path(tree, target_id);
+
+                    // Create capture-phase pointer event
+                    let capture_event = PointerEvent {
+                        global_pos: (pos.x, pos.y),
+                        local_pos: (pos.x, pos.y),
+                        kind: PointerEventKind::Down,
+                        button: Some(button),
+                        modifiers: Modifiers::default(),
+                        pointer_type: PointerType::Mouse,
+                    };
+
+                    // RFC-HAL-157 (INV-157-1): Run capture phase first
+                    self.dispatch_capture_phase_only(tree, &event_path, capture_event)
+                } else {
+                    false
+                };
+
+                if capture_consumed {
+                    // RFC-HAL-157 (INV-157-2): Capture consumed the event.
+                    // Skip projected routing and normal routing.
+                    return;
+                }
+
                 // RFC-HAL-131E: Try projected routing for virtualized items
                 // Single click → Select, double/triple click → Activate
                 // If handled, skip normal pointer routing (INV-NO-IMPLICIT-REALIZE-1)
@@ -2432,7 +2627,8 @@ impl EventRouter {
                     }
                 }
 
-                // Use click_count to determine event kind
+                // RFC-HAL-157 (INV-157-3): Skip capture phase since it already ran.
+                // Run target+bubble phases plus supporting operations.
                 let kind = if click_count >= 3 {
                     PointerEventKind::TripleClick
                 } else if click_count == 2 {
@@ -2447,9 +2643,70 @@ impl EventRouter {
                     kind,
                     button: Some(button),
                     modifiers: Modifiers::default(),
-                    pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
+                    pointer_type: PointerType::Mouse,
                 };
-                self.route_pointer_event(tree, pointer_event);
+
+                // RFC-HAL-128 Stage 2.1: Begin gesture session on physical PointerDown
+                if matches!(pointer_event.kind, PointerEventKind::Down) {
+                    self.gesture_registry
+                        .begin_session(PointerId::MOUSE, pointer_event.pointer_type);
+                }
+
+                // Check for existing pointer capture
+                if let Some(captured_id) = self
+                    .pointer_capture_manager
+                    .current_capture(PointerId::MOUSE)
+                {
+                    // RFC-HAL-038 Stage 8: During capture, route Down to captured widget
+                    tracing::info!(
+                        "PointerDown during capture: routing to captured widget TreeWidgetId({:?})",
+                        captured_id.0
+                    );
+
+                    let mut local_event = pointer_event.clone();
+                    if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
+                        let scroll_offset = tree.cumulative_scroll_offset(node_id);
+                        if let Some(node) = tree.node(node_id) {
+                            let abs_rect = node.absolute_paint_rect;
+                            local_event.local_pos = (
+                                pointer_event.global_pos.0 + scroll_offset.0 - abs_rect.x,
+                                pointer_event.global_pos.1 + scroll_offset.1 - abs_rect.y,
+                            );
+                        }
+                    }
+                    self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
+                } else if let Some(ref hr) = hit_result {
+                    // RFC-HAL-157: No capture active, run target+bubble (capture already ran)
+                    let target_id = hr.widget_id;
+
+                    // RFC-HAL-038 Stage 7: PointerDown implicitly sets hover
+                    self.update_hover(tree, Some(target_id), None);
+
+                    // Build event path
+                    let event_path = self.build_event_path(tree, target_id);
+
+                    // RFC-HAL-128 Stage 8: Register gesture candidates
+                    if matches!(pointer_event.kind, PointerEventKind::Down) {
+                        self.register_candidates_from_declarations(
+                            tree,
+                            &event_path,
+                            PointerId::MOUSE,
+                        );
+                    }
+
+                    // RFC-HAL-157 (INV-157-3): Run target+bubble only (capture already ran)
+                    self.dispatch_target_and_bubble(tree, &event_path, pointer_event.clone());
+
+                    // RFC-HAL-118 Stage 9: Process ListView directive
+                    if let Some(list_view_id) = self.find_list_view_in_path(tree, &event_path) {
+                        self.process_list_view_pointer_directive(
+                            tree,
+                            list_view_id,
+                            pointer_event.global_pos,
+                            InteractionPhase::Press,
+                        );
+                    }
+                }
             }
 
             FusedInputEvent::PointerUp { pos, button, .. } => {
