@@ -311,8 +311,8 @@ pub enum ColumnZone {
 //   Hit zones are derived from the same ComputedColumnGeometry that layout used.
 //   Hit-testing MUST NOT recompute geometry (Stage 1.5 correction).
 //
-// INV-LV-HIT-SCROLL-1: Hit-testing does NOT depend on vertical scroll offset.
-//   Header is fixed; column zones are computed from h_scroll_offset only.
+// INV-LV-HIT-SCROLL-1: Hit-testing does NOT depend on scroll offset.
+//   Stage 44: Horizontal scrolling removed; ScrollArea is sole scroll authority.
 //
 // INV-LV-HIT-BOUNDARY-1: Header/body/footer boundaries are never crossed.
 //   A hit in header cannot return a body zone. Structural guarantee.
@@ -1895,8 +1895,6 @@ pub struct ListView {
     header_height: f32,
     /// Footer height (fixed scalar per RFC-HAL-118P).
     footer_height: f32,
-    /// Horizontal scroll offset for column alignment.
-    h_scroll_offset: f32,
     /// Sealing complete flag.
     ///
     /// Intentionally separate from individual Deferred members' sealed state
@@ -1992,6 +1990,15 @@ pub struct ListView {
     ///
     /// INV-FRAME-LATCH-3: Input events update intent, layout latches intent.
     resize_intent_x: f32,
+
+    /// Pending resize directive emitted by commit_resize().
+    ///
+    /// Stage 44: Instead of directly mutating column width, ListView emits
+    /// a directive that external code (ColumnStructureController) applies.
+    ///
+    /// INV-LV-44-RESIZE-1: commit_resize() sets this, never mutates columns.
+    /// INV-LV-44-RESIZE-2: External code polls via take_pending_resize_directive().
+    pending_resize_directive: Option<ColumnStructureDirective>,
 
     // ========================================================================
     // Column Reorder Intent State Machine (Stage 28)
@@ -2093,7 +2100,6 @@ impl ListView {
             columns: Vec::new(),
             header_height,
             footer_height,
-            h_scroll_offset: 0.0,
             sealed: false,
             // Stage 1.5: Frame-local geometry storage (empty until layout)
             frame_column_geometry: ComputedColumnGeometry::default(),
@@ -2105,6 +2111,8 @@ impl ListView {
             active_resize: None,
             resize_pointer_x: 0.0,
             resize_intent_x: 0.0,
+            // Stage 44: Pending resize directive (no direct column mutation)
+            pending_resize_directive: None,
             // Stage 28: Column reorder intent state machine
             reorder_intent_state: Cell::new(ColumnReorderIntentState::Idle),
             // Stage 41: External geometry sink for body slots
@@ -2251,13 +2259,6 @@ impl ListView {
         self.columns = columns;
     }
 
-    /// Set horizontal scroll offset for column alignment.
-    ///
-    /// INV-LV-SCROLL-2: Applied uniformly to header/body/footer column geometry.
-    pub fn set_h_scroll_offset(&mut self, offset: f32) {
-        self.h_scroll_offset = offset;
-    }
-
     /// Get header NodeId.
     ///
     /// # Panics
@@ -2353,8 +2354,9 @@ impl ListView {
     #[doc(hidden)]
     pub fn prepare_test_geometry(&mut self, constrained_header_height: f32, layout_width: f32) {
         // Same geometry computation as layout().
+        // Stage 44: h_scroll_offset removed; horizontal scrolling handled by ScrollArea.
         self.frame_column_geometry =
-            ComputedColumnGeometry::compute(&self.columns, self.h_scroll_offset, layout_width);
+            ComputedColumnGeometry::compute(&self.columns, 0.0, layout_width);
         self.frame_header_height = constrained_header_height;
         self.layout_performed = true;
     }
@@ -2745,13 +2747,6 @@ impl ListView {
         self.layout_performed
     }
 
-    /// Get the current horizontal scroll offset.
-    ///
-    /// INV-LV-RESIZE-SCROLL-1: This value is NOT affected by resize operations.
-    pub fn h_scroll_offset(&self) -> f32 {
-        self.h_scroll_offset
-    }
-
     /// Update the resize intent position during resize drag.
     ///
     /// Post-42F Frame-Latch Pattern:
@@ -2787,8 +2782,16 @@ impl ListView {
     /// # Post-conditions
     /// * active_resize is None
     /// * layout_performed is false (layout must be re-run)
-    /// * Exactly one column in self.columns has modified width
-    /// * h_scroll_offset is unchanged
+    /// * pending_resize_directive is set (external code must apply it)
+    ///
+    /// # Stage 44: Pipeline-Compliant Resize
+    ///
+    /// Instead of directly mutating column width, this method now emits a
+    /// `ColumnStructureDirective::Resize` that external code (ColumnStructureController)
+    /// must apply. This fixes the RFC-118Q pipeline violation.
+    ///
+    /// External code should call `take_pending_resize_directive()` to retrieve
+    /// and apply the emitted directive.
     pub fn commit_resize(&mut self) -> bool {
         // FORBID-LV-RESIZE-COMMIT-1: No commit without active resize.
         // INV-LV-RESIZE-COMMIT-2: Atomic clear via Option::take().
@@ -2821,27 +2824,49 @@ impl ListView {
         let proposed_width = initial_width + width_delta;
         let final_width = proposed_width.max(MIN_COLUMN_WIDTH_PX);
 
-        // Map visual index to model index.
-        // FORBID-LV-RESIZE-COMMIT-2: We identify exactly one column to modify.
+        // Map visual index to model index to get column_id.
+        // FORBID-LV-RESIZE-COMMIT-2: We identify exactly one column.
         let model_idx = match self.visual_to_model_index(resized_visual_idx) {
             Some(idx) => idx,
             None => return false, // Column no longer exists
         };
 
-        // INV-LV-RESIZE-COMMIT-1: Mutate column model, not geometry.
-        // FORBID-LV-RESIZE-COMMIT-2: Apply to exactly one column.
-        self.columns[model_idx].width = final_width;
+        // Get the column_id for the directive.
+        let column_id = self.columns[model_idx].id;
+
+        // Stage 44: Emit directive instead of direct mutation.
+        // INV-LV-44-RESIZE-1: No direct column mutation in ListView.
+        // FORBID-LV-11-SHORTCUT-2: ListView must not mutate column width directly.
+        let directive = ColumnStructureDirective::Resize {
+            column_id,
+            new_width: final_width,
+        };
+
+        // Store locally for take_pending_resize_directive()
+        self.pending_resize_directive = Some(directive);
 
         // INV-LV-RESIZE-COMMIT-3: Invalidate layout exactly once.
         // Next layout() call will recompute frame_column_geometry.
         self.layout_performed = false;
 
-        // INV-LV-RESIZE-SCROLL-1: h_scroll_offset is intentionally NOT modified.
-        // Scroll state is orthogonal to column widths; layout will recompute
-        // geometry with the same scroll offset.
-
         // active_resize already cleared by .take() above.
         true
+    }
+
+    /// Take the pending resize directive, if any.
+    ///
+    /// Stage 44: After commit_resize() emits a directive, external code must
+    /// call this method to retrieve the directive and apply it via
+    /// ColumnStructureController.
+    ///
+    /// # Returns
+    /// * `Some(directive)` - The pending resize directive to apply
+    /// * `None` - No pending resize
+    ///
+    /// # Invariants Enforced
+    /// * INV-LV-44-RESIZE-2: Directive is consumed exactly once.
+    pub fn take_pending_resize_directive(&mut self) -> Option<ColumnStructureDirective> {
+        self.pending_resize_directive.take()
     }
 
     /// Map visual column index to model index.
@@ -2862,36 +2887,13 @@ impl ListView {
     }
 
     // ========================================================================
-    // Stage 42I: Horizontal Scroll + Lost Content Guardrails
+    // Stage 42I: Resize Pointer Clamping
     // ========================================================================
     //
-    // INV-42I-HSCROLL-1: h_scroll_offset is clamped to [0, max_offset] every frame.
-    // INV-42I-HSCROLL-2: max_offset = max(0, total_columns_width - viewport_width).
-    // INV-42I-HSCROLL-3: Clamp is called after layout computes widths.
-    // INV-42I-HSCROLL-4: First column cannot disappear beyond reach.
+    // Stage 44: Horizontal scroll removed from ListView (RFC-118E compliance).
+    // ScrollArea is now sole scroll authority. Only resize pointer clamping remains.
+    //
     // INV-42I-HSCROLL-5: During resize, pointer_x is clamped to [0, viewport_w].
-
-    /// Clamp horizontal scroll offset to valid range.
-    ///
-    /// Stage 42I: Ensures columns cannot be scrolled into an unrecoverable state.
-    ///
-    /// # Arguments
-    /// * `viewport_w` - Current viewport width
-    ///
-    /// # Invariants Enforced
-    /// * INV-42I-HSCROLL-1: h_scroll_offset in [0, max_offset]
-    /// * INV-42I-HSCROLL-2: max_offset = max(0, total_columns_width - viewport_width)
-    /// * INV-42I-HSCROLL-4: First column cannot disappear beyond reach
-    pub fn clamp_h_scroll(&mut self, viewport_w: f32) {
-        let total_w: f32 = self
-            .columns
-            .iter()
-            .filter(|c| c.visible)
-            .map(|c| c.width)
-            .sum();
-        let max_offset = (total_w - viewport_w).max(0.0);
-        self.h_scroll_offset = self.h_scroll_offset.clamp(0.0, max_offset);
-    }
 
     /// Compute clamped pointer X for resize operations.
     ///
@@ -4002,14 +4004,6 @@ impl Widget for ListView {
         let current_layout_width = constraints.max_width;
 
         // ====================================================================
-        // Stage 42I: Clamp horizontal scroll before geometry computation.
-        //
-        // INV-42I-HSCROLL-3: Clamp is called after layout computes widths.
-        // This ensures columns cannot be scrolled into an unrecoverable state.
-        // ====================================================================
-        self.clamp_h_scroll(current_layout_width);
-
-        // ====================================================================
         // Stage 42I: Clamp resize_pointer_x before geometry computation.
         //
         // INV-42I-HSCROLL-5: Clamp pointer_x to prevent lost columns.
@@ -4051,20 +4045,19 @@ impl Widget for ListView {
                     .map(|i| i.0)
                     .unwrap_or(0);
 
+                // Stage 44: h_scroll_offset removed; horizontal scrolling handled by ScrollArea.
                 self.frame_column_geometry = ComputedColumnGeometry::compute_with_preview_widths(
                     &self.columns,
-                    self.h_scroll_offset,
+                    0.0,
                     &proposed.widths,
                     sep_idx,
                     current_layout_width,
                 );
             } else {
                 // Fallback to normal geometry if proposed computation fails
-                self.frame_column_geometry = ComputedColumnGeometry::compute(
-                    &self.columns,
-                    self.h_scroll_offset,
-                    current_layout_width,
-                );
+                // Stage 44: h_scroll_offset removed; horizontal scrolling handled by ScrollArea.
+                self.frame_column_geometry =
+                    ComputedColumnGeometry::compute(&self.columns, 0.0, current_layout_width);
             }
         }
         // Check for active reorder: use preview column order
@@ -4083,9 +4076,10 @@ impl Widget for ListView {
                 _ => origin_index, // During Dragging, target is same as origin initially
             };
 
+            // Stage 44: h_scroll_offset removed; horizontal scrolling handled by ScrollArea.
             self.frame_column_geometry = ComputedColumnGeometry::compute_with_preview_order(
                 &self.columns,
-                self.h_scroll_offset,
+                0.0,
                 origin_index,
                 target_idx,
                 column_id,
@@ -4096,11 +4090,9 @@ impl Widget for ListView {
         else {
             // INV-LV-COLS-1: Compute column geometry once per frame.
             // Stage 1.5: Store in frame-local geometry for hit_test_column().
-            self.frame_column_geometry = ComputedColumnGeometry::compute(
-                &self.columns,
-                self.h_scroll_offset,
-                current_layout_width,
-            );
+            // Stage 44: h_scroll_offset removed; horizontal scrolling handled by ScrollArea.
+            self.frame_column_geometry =
+                ComputedColumnGeometry::compute(&self.columns, 0.0, current_layout_width);
         }
 
         // Stage 42: Set hover state on geometry for visual feedback
@@ -4466,34 +4458,14 @@ impl Widget for ListView {
             }
 
             // ================================================================
-            // Stage 42I: Horizontal Scroll Handling
+            // Stage 44: Horizontal Scroll Removed
             //
-            // INV-42I-HSCROLL-6: Horizontal scroll (SHIFT+wheel or trackpad)
-            //   modifies h_scroll_offset.
-            // INV-42I-HSCROLL-7: Scroll is clamped by layout's clamp_h_scroll().
-            //
-            // Horizontal scroll is detected by:
-            // - delta_x != 0 (trackpad horizontal scroll)
-            // - SHIFT+wheel with delta_y (Shift+wheel converts to h-scroll)
+            // RFC-118E compliance: ListView no longer handles horizontal scroll.
+            // ScrollArea is the sole scroll authority. Scroll events pass through.
             // ================================================================
-            PointerEventKind::Scroll { delta_x, delta_y } => {
-                // Check for horizontal scroll intent:
-                // - Explicit delta_x from trackpad
-                // - Shift+wheel (use delta_y as delta_x)
-                let h_delta = if ptr.modifiers.shift && delta_x == 0.0 {
-                    // Shift+wheel: treat vertical as horizontal
-                    delta_y
-                } else {
-                    delta_x
-                };
-
-                if h_delta.abs() > 0.001 {
-                    // Apply horizontal scroll delta.
-                    // Note: clamping happens in layout's clamp_h_scroll().
-                    self.h_scroll_offset -= h_delta;
-                    cx.invalidate_layout();
-                    return true;
-                }
+            PointerEventKind::Scroll { .. } => {
+                // Stage 44: Do not intercept scroll events.
+                // ScrollArea handles all scrolling.
                 false
             }
 

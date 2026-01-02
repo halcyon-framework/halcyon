@@ -105,7 +105,9 @@ fn main() {
     list_view.set_columns(columns.clone());
 
     // Prepare geometry for hit-testing (normally done in layout()).
-    list_view.prepare_test_geometry(HEADER_HEIGHT);
+    // Stage 44: prepare_test_geometry now takes layout_width as second argument.
+    let layout_width = DEFAULT_WIDTH * 4.0; // Room for all columns
+    list_view.prepare_test_geometry(HEADER_HEIGHT, layout_width);
 
     // Create controller initialized from same columns.
     let controller_columns: Vec<ColumnModel> = columns

@@ -66,9 +66,11 @@
 //! - No animation system yet (direct positioning only)
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::event::FusedInputEvent;
 use halcyon::core::scene::Color;
 use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::NodeId;
+use halcyon::model::{ColumnModel, ColumnStructureController};
 use halcyon::widgets::label::Label;
 use halcyon::widgets::list::{List, SlotFactory, demo::VirtualizedSlot};
 use halcyon::widgets::list_state::SelectionMode;
@@ -86,9 +88,6 @@ const ITEM_HEIGHT: f32 = 28.0;
 const ITEM_COUNT: usize = 200;
 const INITIAL_WIDTH: f32 = 800.0;
 const INITIAL_HEIGHT: f32 = 600.0;
-
-// Non-zero h-scroll to demonstrate column alignment across header/body/footer
-const H_SCROLL_OFFSET: f32 = 80.0;
 
 fn main() {
     tracing_subscriber::fmt()
@@ -111,11 +110,6 @@ fn main() {
     println!("  9. Active separator never jumps to old window edge");
     println!("  10. Separators stay pixel-aligned across all zones");
     println!("  11. Repeated window resizes don't cause stale geometry");
-    println!();
-    println!(
-        "H-scroll offset: {}px (columns shifted left)",
-        H_SCROLL_OFFSET
-    );
     println!("====================================================================");
 
     let app = App::new(AppConfig::new("ListView Demo").with_size(INITIAL_WIDTH, INITIAL_HEIGHT));
@@ -125,6 +119,10 @@ fn main() {
 struct ListViewDemo {
     built: bool,
     placeholder: Label,
+    /// Stage 44: NodeId of the ListView for directive polling.
+    list_view_id: Option<NodeId>,
+    /// Stage 44: Controller is sole authority for column state.
+    column_controller: Option<ColumnStructureController>,
 }
 
 impl ListViewDemo {
@@ -132,6 +130,8 @@ impl ListViewDemo {
         Self {
             built: false,
             placeholder: Label::new(""),
+            list_view_id: None,
+            column_controller: None,
         }
     }
 }
@@ -151,6 +151,14 @@ impl Screen for ListViewDemo {
             ColumnDef::new(4, 150.0, "Timestamp"),
         ];
 
+        // Stage 44: Create controller from initial columns.
+        // Controller is sole authority for column state.
+        let controller_columns: Vec<ColumnModel> = columns
+            .iter()
+            .map(|def| ColumnModel::new(def.id, def.width))
+            .collect();
+        self.column_controller = Some(ColumnStructureController::new(controller_columns));
+
         // =====================================================================
         // Widget tree structure:
         //
@@ -169,11 +177,13 @@ impl Screen for ListViewDemo {
         // =====================================================================
 
         // --- 1. Create ListView (placeholder wiring, will be wired after mount) ---
+        // Stage 44: h_scroll_offset removed from ListView; ScrollArea handles horizontal scrolling.
         let mut list_view = ListView::new(HEADER_HEIGHT, FOOTER_HEIGHT);
         list_view.set_columns(columns);
-        list_view.set_h_scroll_offset(H_SCROLL_OFFSET);
 
         let list_view_id = cx.mount_child(Box::new(list_view));
+        // Stage 44: Save list_view_id for directive polling in handle_input.
+        self.list_view_id = Some(list_view_id);
 
         // --- 2. Create and mount header container ---
         let header = ListViewHeaderContainer::new(HEADER_HEIGHT)
@@ -308,6 +318,57 @@ impl Screen for ListViewDemo {
     }
 
     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {}
+
+    fn handle_input(&mut self, _event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+        // Stage 44: Poll ListView for pending resize directive.
+        // This runs BEFORE widget routing (we return false to let widgets handle events first).
+        // Directives produced in the previous event's routing are polled here.
+        //
+        // Note: The directive is produced when the user releases the resize drag.
+        // We poll on every input event; if there's a directive from a previous event, we apply it.
+        let Some(list_view_id) = self.list_view_id else {
+            return false;
+        };
+        let Some(controller) = self.column_controller.as_mut() else {
+            return false;
+        };
+        let Some(tree) = cx.tree.as_mut() else {
+            return false;
+        };
+
+        let Some(node) = tree.node_mut(list_view_id) else {
+            return false;
+        };
+        let Some(lv) = node.widget.as_any_mut().downcast_mut::<ListView>() else {
+            return false;
+        };
+
+        if let Some(directive) = lv.take_pending_resize_directive() {
+            // Apply directive to controller
+            controller.apply_directive(directive);
+
+            // Rebuild ColumnDefs from controller state
+            let updated_columns: Vec<ColumnDef> = controller
+                .columns()
+                .iter()
+                .map(|model| {
+                    let mut def =
+                        ColumnDef::new(model.id.0, model.width, format!("Col {}", model.id.0));
+                    def.visible = model.visible;
+                    def
+                })
+                .collect();
+
+            // Re-sync ListView from controller
+            lv.set_columns(updated_columns);
+        }
+
+        // Note: mark_layout_dirty requires a separate borrow of tree, but lv borrows node.
+        // ListView::set_columns() already invalidates its own layout via layout_performed = false.
+
+        false // Don't consume event, let it propagate to widget tree
+    }
+
     fn mark_rebuild(&mut self) {}
     fn take_rebuild_flag(&mut self) -> bool {
         false

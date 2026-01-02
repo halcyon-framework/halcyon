@@ -94,6 +94,17 @@ pub enum ColumnStructureDirective {
         /// Stable column identity of the column to remove.
         column_id: ColumnId,
     },
+
+    /// Resize a column to a new width.
+    ///
+    /// Stage 44: Column resize via directive (fixes RFC-118Q pipeline violation).
+    /// ListView emits this directive instead of directly mutating column width.
+    Resize {
+        /// Stable column identity of the column to resize.
+        column_id: ColumnId,
+        /// New width in pixels.
+        new_width: f32,
+    },
 }
 
 // ============================================================================
@@ -249,6 +260,10 @@ impl ColumnStructureController {
             } => self.apply_move(column_id, from, to),
             ColumnStructureDirective::Insert { at, column } => self.apply_insert(at, column),
             ColumnStructureDirective::Remove { column_id } => self.apply_remove(column_id),
+            ColumnStructureDirective::Resize {
+                column_id,
+                new_width,
+            } => self.apply_resize(column_id, new_width),
         }
     }
 
@@ -345,6 +360,42 @@ impl ColumnStructureController {
             Some(idx) => {
                 // INV-CTRL-OWN-2: Perform the remove.
                 self.columns.remove(idx);
+                ApplyResult::Applied
+            }
+            None => {
+                // Column not found: ignore.
+                ApplyResult::Ignored
+            }
+        }
+    }
+
+    /// Apply a resize directive.
+    ///
+    /// Stage 44: Column resize via directive (fixes RFC-118Q pipeline violation).
+    ///
+    /// # Validation
+    ///
+    /// Returns `Ignored` if:
+    /// - No column with the given `column_id` exists
+    /// - `new_width` is <= 0 (invalid width)
+    ///
+    /// # Invariants
+    ///
+    /// INV-CC-1: Column mutation ONLY occurs through apply_directive.
+    /// INV-STRUCT-APPLY-1: Directive is declarative and deterministic.
+    fn apply_resize(&mut self, column_id: ColumnId, new_width: f32) -> ApplyResult {
+        // Validate width.
+        if new_width <= 0.0 {
+            return ApplyResult::Ignored;
+        }
+
+        // Find the column by ID.
+        let column = self.columns.iter_mut().find(|c| c.id == column_id);
+
+        match column {
+            Some(col) => {
+                // INV-CC-1: Perform the resize.
+                col.width = new_width;
                 ApplyResult::Applied
             }
             None => {

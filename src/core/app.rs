@@ -1941,10 +1941,15 @@ impl AppContext {
 /// Global shortcuts are *not* exposed through `ScreenContext` yet to avoid
 /// the self-borrow pattern that made the first attempt unworkable.
 /// Shortcuts are accessed through `AppRoot` directly.
+///
+/// Stage 44: Now includes optional tree access for directive polling in handle_input.
 pub struct ScreenContext<'a> {
     pub app: &'a mut AppContext,
     pub screens: &'a mut ScreenStack,
     pub modals: &'a mut ModalStack,
+    /// Stage 44: Widget tree access for directive polling.
+    /// Only available in handle_input (None during lifecycle methods).
+    pub tree: Option<&'a mut WidgetTree>,
 }
 
 // RFC-HAL-018 Stage 9: Navigation helper methods for ScreenContext
@@ -2605,6 +2610,7 @@ impl AppRoot {
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
+                    tree: None,
                 };
                 old_top.on_leave(&mut cx);
             }
@@ -2622,6 +2628,7 @@ impl AppRoot {
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
+                    tree: None,
                 };
                 new_top.on_enter(&mut cx);
             }
@@ -2642,6 +2649,7 @@ impl AppRoot {
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
+                tree: None,
             };
             popped.on_leave(&mut cx);
         }
@@ -2653,6 +2661,7 @@ impl AppRoot {
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
+                    tree: None,
                 };
                 new_top.on_enter(&mut cx);
             }
@@ -2678,6 +2687,7 @@ impl AppRoot {
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
+                    tree: None,
                 };
                 old_screen.on_leave(&mut cx);
             }
@@ -2696,6 +2706,7 @@ impl AppRoot {
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
+                    tree: None,
                 };
                 new_top.on_enter(&mut cx);
             }
@@ -2715,6 +2726,7 @@ impl AppRoot {
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
+                tree: None,
             };
             screen.on_leave(&mut cx);
         }
@@ -2738,6 +2750,7 @@ impl AppRoot {
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
+                tree: None,
             };
             modal.on_enter(&mut cx);
         }
@@ -2772,6 +2785,7 @@ impl AppRoot {
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
+                tree: None,
             };
             entry.screen.on_leave(&mut cx);
 
@@ -2805,6 +2819,7 @@ impl AppRoot {
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
+                tree: None,
             };
             entry.screen.on_leave(&mut cx);
         }
@@ -2841,6 +2856,7 @@ impl AppRoot {
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
+                    tree: None,
                 };
                 screen.on_enter(&mut cx);
             }
@@ -3049,6 +3065,7 @@ impl AppRoot {
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
+                tree: None,
             };
 
             if self.shortcuts.try_handle(*key_code, *modifiers, &mut cx) {
@@ -3087,7 +3104,8 @@ impl AppRoot {
     /// 3. AppRoot (global shortcuts + ESC)
     /// 4. Stage 8: Modal pointer shielding (if modal exists)
     /// 5. Otherwise falls through to widget tree
-    #[allow(unused_variables)] // tree reserved for future use
+    ///
+    /// Stage 44: tree is now passed to ScreenContext for directive polling.
     pub fn handle_fused_input_modal_first(
         &mut self,
         event: &crate::core::event::FusedInputEvent,
@@ -3104,6 +3122,7 @@ impl AppRoot {
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
+                    tree: Some(tree),
                 };
                 entry.screen.handle_input(event, &mut cx)
             };
@@ -3123,6 +3142,7 @@ impl AppRoot {
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
+                    tree: Some(tree),
                 };
                 entry.screen.handle_input(event, &mut cx)
             };
