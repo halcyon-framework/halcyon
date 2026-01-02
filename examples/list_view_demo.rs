@@ -345,6 +345,21 @@ impl Screen for ListViewDemo {
         };
 
         if let Some(directive) = lv.take_pending_resize_directive() {
+            // =================================================================
+            // Stage 44 Patch-Sync Invariants (BINDING)
+            // =================================================================
+            //
+            // FORBID-PATCH-1: Rebuilding ColumnDef labels during resize.
+            //   Labels are host-owned; resize directives contain width only.
+            //
+            // FORBID-PATCH-2: Replacing Vec<ColumnDef> with freshly constructed labels.
+            //   This would discard host-provided header text.
+            //
+            // ALLOW-PATCH-1: Mutating width + visibility fields only.
+            //   All other ColumnDef fields (id, label) are read-only during sync.
+            //
+            // =================================================================
+
             // Apply directive to controller
             controller.apply_directive(directive);
 
@@ -352,7 +367,7 @@ impl Screen for ListViewDemo {
             let model_map: HashMap<ColumnId, &ColumnModel> =
                 controller.columns().iter().map(|m| (m.id, m)).collect();
 
-            // Snapshot existing ColumnDefs from ListView
+            // Snapshot existing ColumnDefs from ListView (preserves labels)
             let mut defs = lv.columns().to_vec();
 
             // Patch widths & visibility ONLY (preserves labels) — O(n)
@@ -360,6 +375,7 @@ impl Screen for ListViewDemo {
                 if let Some(model) = model_map.get(&def.id) {
                     def.width = model.width;
                     def.visible = model.visible;
+                    // FORBID: def.label = ...; — labels are host-owned
                 }
             }
 

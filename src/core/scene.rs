@@ -748,6 +748,11 @@ impl SceneBuilder {
     ///
     /// # Panic Safety
     /// If `f` panics, `end_clip()` is still called before the panic propagates.
+    ///
+    /// # Panic Mode Requirement
+    /// **INV-CLIP-SAFETY-1**: This guarantee requires `panic = "unwind"` (the default).
+    /// In `panic = "abort"` builds, this is best-effort only — the process terminates
+    /// before cleanup can run. Most Rust builds use unwind; abort mode is opt-in.
     pub fn with_clip<F, R>(&mut self, rect: RectF, rounded: Option<RoundedCorners>, f: F) -> R
     where
         F: FnOnce(&mut Self) -> R,
@@ -760,6 +765,12 @@ impl SceneBuilder {
             // mutable borrow ends before end_clip is called.
             f(unsafe { &mut *self_ptr })
         }));
+        // INV-CLIP-SAFETY-2: Clip stack must have at least one entry from begin_clip above.
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            !self.clip_stack.is_empty(),
+            "with_clip: clip_stack empty before end_clip — begin_clip failed silently?"
+        );
         self.end_clip();
         match result {
             Ok(r) => r,

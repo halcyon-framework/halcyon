@@ -1366,6 +1366,10 @@ impl Widget for ListViewHeaderContainer {
         // Render header cell labels at each column position.
         // Stage 44: Per-column clip enforces text does not overflow column bounds.
         // Uses scoped with_clip for panic-safe cleanup.
+        //
+        // INV-CLIP-HEADER-1: Every text draw MUST be inside a with_clip scope.
+        // INV-CLIP-HEADER-2: No nested clips — one clip per column label.
+        // INV-CLIP-HEADER-3: No manual begin_clip/end_clip — with_clip only.
         let padding_x = 8.0; // Horizontal padding within cell
         for (i, col) in geom.visible_columns.iter().enumerate() {
             // Get header label (parallel array).
@@ -1809,6 +1813,10 @@ impl Widget for ListViewFooterContainer {
         if let Some(bg) = self.background {
             cx.scene.push_rect(rect, bg, 1);
         }
+
+        // Stage 44 clip parity: Footer paints NO text/icons — only separators and drop indicator.
+        // Per-column clipping not required here. If footer ever paints per-column text,
+        // apply the same with_clip pattern used in ListViewHeaderContainer::paint().
 
         // Stage 42B: Borrow shared geometry for paint.
         // INV-LV-42B-GEOM-1: Read from shared source, same instance as header/body.
