@@ -4010,20 +4010,11 @@ impl Widget for ListView {
         self.clamp_h_scroll(current_layout_width);
 
         // ====================================================================
-        // Post-42F: Frame-Latched Resize Preview State
+        // Stage 42I: Clamp resize_pointer_x before geometry computation.
         //
-        // INV-FRAME-LATCH-1: resize_pointer_x is stable within a frame.
-        // INV-FRAME-LATCH-2: Pointer events write to resize_intent_x.
-        // INV-FRAME-LATCH-3: Layout latches intent into pointer_x.
-        //
-        // Stage 42I: Clamp pointer_x to [0, viewport_w] to prevent dragging
-        // the first column off-screen.
-        //
-        // This ensures geometry is stable for the entire layout/paint cycle,
-        // eliminating jitter and ghosting during resize.
+        // INV-42I-HSCROLL-5: Clamp pointer_x to prevent lost columns.
         // ====================================================================
         if self.active_resize.is_some() {
-            // INV-42I-HSCROLL-5: Clamp pointer_x to prevent lost columns.
             self.resize_pointer_x =
                 self.clamp_resize_pointer_x(self.resize_intent_x, current_layout_width);
         }
@@ -4051,7 +4042,6 @@ impl Widget for ListView {
         // ====================================================================
 
         // Check for active resize: use preview widths
-        // INV-LV-42E-1: resize_pointer_x drives the preview via delta computation.
         // INV-LV-42E-2: This block runs every layout frame while dragging.
         if let Some(ref resize_state) = self.active_resize {
             if let Some(proposed) = self.compute_proposed_widths(self.resize_pointer_x) {
@@ -4288,6 +4278,16 @@ impl Widget for ListView {
     /// Stage 42I: ListView wants scroll events for horizontal scrolling.
     fn wants_scroll(&self) -> bool {
         true
+    }
+
+    /// Stage 43: Request animation frames during active resize.
+    ///
+    /// Returns true when a resize drag is active, forcing continuous frame
+    /// ticking. This ensures layout runs every frame during resize, not just
+    /// on pointer events. The actual geometry update happens in layout() —
+    /// this method only ensures frames are requested.
+    fn needs_animation(&self) -> bool {
+        self.active_resize.is_some()
     }
 
     /// Stage 42: Handle pointer events for resize and reorder interactions.
