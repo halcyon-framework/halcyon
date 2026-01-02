@@ -347,20 +347,19 @@ impl Screen for ListViewDemo {
             // Apply directive to controller
             controller.apply_directive(directive);
 
-            // Rebuild ColumnDefs from controller state
-            let updated_columns: Vec<ColumnDef> = controller
-                .columns()
-                .iter()
-                .map(|model| {
-                    let mut def =
-                        ColumnDef::new(model.id.0, model.width, format!("Col {}", model.id.0));
-                    def.visible = model.visible;
-                    def
-                })
-                .collect();
+            // Snapshot existing ColumnDefs from ListView
+            let mut defs = lv.columns().to_vec();
 
-            // Re-sync ListView from controller
-            lv.set_columns(updated_columns);
+            // Patch widths & visibility ONLY (preserves labels)
+            for def in &mut defs {
+                if let Some(model) = controller.columns().iter().find(|m| m.id == def.id) {
+                    def.width = model.width;
+                    def.visible = model.visible;
+                }
+            }
+
+            // Re-apply WITHOUT touching labels
+            lv.set_columns(defs);
         }
 
         // Note: mark_layout_dirty requires a separate borrow of tree, but lv borrows node.

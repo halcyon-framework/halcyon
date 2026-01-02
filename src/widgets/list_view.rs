@@ -2259,6 +2259,13 @@ impl ListView {
         self.columns = columns;
     }
 
+    /// Get column definitions (for patching).
+    ///
+    /// Stage 44: Allows Screen to snapshot current ColumnDefs for patch-in-place updates.
+    pub fn columns(&self) -> &[ColumnDef] {
+        &self.columns
+    }
+
     /// Get header NodeId.
     ///
     /// # Panics
