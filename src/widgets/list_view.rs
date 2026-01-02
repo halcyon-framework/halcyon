@@ -833,6 +833,52 @@ impl ColumnWidthSnapshot {
     }
 }
 
+// ============================================================================
+// Armed Resize State (Stage 45: Separator Interaction Fix)
+// ============================================================================
+//
+// INV-LV-SEP-ARMED-1: Armed state indicates potential resize, does NOT change visuals.
+// INV-LV-SEP-ARMED-2: Armed state transitions to active resize only after drag motion.
+// INV-LV-SEP-ARMED-3: Armed state is cleared on PointerUp without drag (click).
+// INV-LV-SEP-ARMED-4: Armed state does NOT depend on PointerUp for safety.
+//
+// DESIGN RATIONALE:
+// Previously, begin_resize() was called immediately on PointerDown, which set
+// active_resize and caused immediate visual feedback. If PointerUp was never
+// delivered (escape, window focus loss, etc.), the visual state became stuck.
+//
+// The armed state separates "intent to resize" from "active resize":
+// - Armed: pointer pressed in resize zone, waiting for drag motion
+// - Active: actual drag is occurring, visual feedback shown
+//
+// This ensures a simple click (Down + Up without drag) has no visual effect,
+// and visual state only activates when actual drag motion is detected.
+
+/// Armed resize state - indicates potential resize before drag motion detected.
+///
+/// INV-LV-SEP-ARMED-1: This state does NOT produce visual changes.
+/// INV-LV-SEP-ARMED-2: Transitions to active resize only after PointerMove with delta.
+#[derive(Debug, Clone)]
+pub struct ArmedResizeState {
+    /// Visual index of the column that would be resized.
+    pub target_column_index: ColumnIndex,
+    /// Which edge would be dragged.
+    pub edge: ResizeEdge,
+    /// Pointer X position at arm time.
+    pub initial_pointer_x: f32,
+}
+
+impl ArmedResizeState {
+    /// Create armed state from hit result.
+    pub fn new(target_column_index: ColumnIndex, edge: ResizeEdge, pointer_x: f32) -> Self {
+        Self {
+            target_column_index,
+            edge,
+            initial_pointer_x: pointer_x,
+        }
+    }
+}
+
 /// Active column resize interaction state.
 ///
 /// INV-LV-RESIZE-STATE-1: All resize state is contained here.
@@ -1993,6 +2039,16 @@ pub struct ListView {
     /// commit_resize().
     active_resize: Option<ResizeInteractionState>,
 
+    /// Armed resize state - potential resize before drag motion detected.
+    ///
+    /// Stage 45: Armed state separates "intent to resize" from "active resize".
+    /// INV-LV-SEP-ARMED-1: Armed state does NOT produce visual changes.
+    /// INV-LV-SEP-ARMED-2: Transitions to active_resize only after drag motion.
+    ///
+    /// State is created by arm_resize(), transitions to active_resize on drag,
+    /// or cleared on PointerUp without drag.
+    armed_resize: Option<ArmedResizeState>,
+
     /// Current pointer X position during resize (frame-latched).
     ///
     /// Post-42F Frame-Latch Pattern:
@@ -2132,6 +2188,8 @@ impl ListView {
             layout_performed: false,
             // Stage 2 + Stage 3: Resize interaction state
             active_resize: None,
+            // Stage 45: Armed resize state (before drag motion detected)
+            armed_resize: None,
             resize_pointer_x: 0.0,
             resize_intent_x: 0.0,
             // Stage 44: Pending resize directive (no direct column mutation)
@@ -2198,11 +2256,13 @@ impl ListView {
         }
     }
 
-    /// Start a resize interaction from a hit result.
+    /// Arm a resize interaction from a hit result.
     ///
-    /// Stage 42F: Factored helper for Down handler. Works for all bands.
+    /// Stage 45: Changed from begin_resize to arm_resize.
+    /// INV-LV-SEP-ARMED-1: Arming does NOT produce visual changes.
+    /// INV-LV-SEP-ARMED-2: Will transition to active on drag motion in PointerMove.
     ///
-    /// Returns true if resize was started, false otherwise.
+    /// Returns true if resize was armed, false otherwise.
     fn try_start_resize_from_hit(
         &mut self,
         hit: ListViewHit,
@@ -2210,46 +2270,42 @@ impl ListView {
         cx: &mut crate::core::widget::EventContext,
     ) -> bool {
         #[cfg(debug_assertions)]
-        tracing::debug!("[43-TRY-RESIZE] hit={:?} pointer_x={:.1}", hit, pointer_x);
+        tracing::debug!("[45-ARM-RESIZE] hit={:?} pointer_x={:.1}", hit, pointer_x);
 
         match hit {
             ListViewHit::Column {
                 column_index, zone, ..
             } => match zone {
                 ColumnHeaderZone::ResizeLeft => {
-                    // Start resize on the column to the left
-                    // INV-LV-42E-9: Capture pointer on resize start
-                    // INV-42G-3: Request continuous frames during resize
+                    // Stage 45: Arm resize on the column to the left.
+                    // Capture pointer to track motion, but NO visual effect yet.
                     if column_index.0 > 0 {
                         let target_idx = ColumnIndex(column_index.0 - 1);
                         #[cfg(debug_assertions)]
                         tracing::debug!(
-                            "[43-TRY-RESIZE] Starting ResizeLeft on column {}",
+                            "[45-ARM-RESIZE] Arming ResizeLeft on column {}",
                             target_idx.0
                         );
-                        self.begin_resize(target_idx, ResizeEdge::Right, pointer_x);
+                        self.arm_resize(target_idx, ResizeEdge::Right, pointer_x);
                         cx.capture_pointer(PointerButton::Primary);
-                        cx.request_continuous_frames();
                         return true;
                     }
                 }
                 ColumnHeaderZone::ResizeRight => {
-                    // INV-LV-42E-9: Capture pointer on resize start
-                    // INV-42G-3: Request continuous frames during resize
+                    // Stage 45: Arm resize. Capture pointer, NO visual effect yet.
                     #[cfg(debug_assertions)]
                     tracing::debug!(
-                        "[43-TRY-RESIZE] Starting ResizeRight on column {}",
+                        "[45-ARM-RESIZE] Arming ResizeRight on column {}",
                         column_index.0
                     );
-                    self.begin_resize(column_index, ResizeEdge::Right, pointer_x);
+                    self.arm_resize(column_index, ResizeEdge::Right, pointer_x);
                     cx.capture_pointer(PointerButton::Primary);
-                    cx.request_continuous_frames();
                     return true;
                 }
                 ColumnHeaderZone::Cell => {
                     // Cell zone: potential reorder start (handled elsewhere)
                     #[cfg(debug_assertions)]
-                    tracing::debug!("[43-TRY-RESIZE] Cell zone - no resize");
+                    tracing::debug!("[45-ARM-RESIZE] Cell zone - no resize");
                 }
             },
         }
@@ -2555,7 +2611,7 @@ impl ListView {
     }
 
     // ========================================================================
-    // Column Resize Methods (Stage 2)
+    // Column Resize Methods (Stage 2 + Stage 45)
     // ========================================================================
 
     /// Check if a resize operation is currently active.
@@ -2566,6 +2622,101 @@ impl ListView {
     /// Get the active resize state, if any.
     pub fn active_resize(&self) -> Option<&ResizeInteractionState> {
         self.active_resize.as_ref()
+    }
+
+    // ========================================================================
+    // Armed Resize Methods (Stage 45: Separator Interaction Fix)
+    // ========================================================================
+
+    /// Check if resize is armed (awaiting drag motion).
+    ///
+    /// INV-LV-SEP-ARMED-1: Armed state does NOT produce visual changes.
+    pub fn is_armed(&self) -> bool {
+        self.armed_resize.is_some()
+    }
+
+    /// Arm resize - set potential resize intent without visual effect.
+    ///
+    /// Stage 45: Called on PointerDown in resize zone. Does NOT start active
+    /// resize or produce visual feedback. Pointer is captured to track motion.
+    ///
+    /// INV-LV-SEP-ARMED-1: No visual changes on arm.
+    /// INV-LV-SEP-ARMED-2: Will transition to active on drag motion.
+    ///
+    /// # Arguments
+    /// * `column_index` - Visual index of column that would be resized
+    /// * `edge` - Which edge would be dragged
+    /// * `pointer_x` - Pointer X at arm time
+    ///
+    /// # Returns
+    /// * `true` if armed successfully
+    /// * `false` if already armed or already resizing
+    pub fn arm_resize(
+        &mut self,
+        column_index: ColumnIndex,
+        edge: ResizeEdge,
+        pointer_x: f32,
+    ) -> bool {
+        // Already armed or resizing? Don't arm again.
+        if self.armed_resize.is_some() || self.active_resize.is_some() {
+            return false;
+        }
+
+        // Validate column index.
+        let visible_count = self.columns.iter().filter(|c| c.visible).count();
+        if column_index.0 >= visible_count {
+            return false;
+        }
+
+        // Validate edge constraints (same as begin_resize).
+        if matches!(edge, ResizeEdge::Left) && column_index.0 == 0 {
+            return false; // Left edge of first column cannot be resized.
+        }
+
+        self.armed_resize = Some(ArmedResizeState::new(column_index, edge, pointer_x));
+        true
+    }
+
+    /// Disarm resize - clear armed state without effect.
+    ///
+    /// Stage 45: Called on PointerUp when no drag occurred (click without drag).
+    /// INV-LV-SEP-ARMED-3: Armed state cleared, no visual residue.
+    pub fn disarm_resize(&mut self) {
+        self.armed_resize = None;
+    }
+
+    /// Activate armed resize - transition from armed to active resize.
+    ///
+    /// Stage 45: Called on PointerMove when drag motion detected while armed.
+    /// INV-LV-SEP-ARMED-2: Transitions armed → active.
+    ///
+    /// # Returns
+    /// * `true` if activation succeeded (was armed, now active)
+    /// * `false` if not armed or already resizing
+    pub fn activate_armed_resize(&mut self) -> bool {
+        // Must be armed and not already resizing.
+        let armed = match self.armed_resize.take() {
+            Some(a) => a,
+            None => return false,
+        };
+
+        if self.active_resize.is_some() {
+            // Shouldn't happen, but be safe.
+            return false;
+        }
+
+        // Transition armed → active.
+        // Re-use begin_resize logic but with armed state values.
+        self.active_resize = Some(ResizeInteractionState::new(
+            armed.target_column_index,
+            armed.edge,
+            armed.initial_pointer_x,
+            &self.columns,
+        ));
+        self.resize_pointer_x = armed.initial_pointer_x;
+        self.resize_intent_x = armed.initial_pointer_x;
+
+        true
     }
 
     /// Begin a column resize operation.
@@ -4358,16 +4509,32 @@ impl Widget for ListView {
 
         match ptr.kind {
             // ================================================================
-            // Stage 42E: Pointer Move Handling
+            // Stage 45: Pointer Move Handling (Armed + Active Resize)
             //
+            // INV-LV-SEP-ARMED-2: Armed state transitions to active on drag motion.
             // INV-LV-42E-1 (Authority): During resize, update resize_pointer_x.
-            //   This is the ONLY value that drives preview geometry.
-            // INV-LV-42E-2 (Projection): Layout will project this into geometry
-            //   on the next frame.
-            // INV-LV-42E-3 (Hover Isolation): Hover only sets visual state index,
-            //   does NOT mutate geometry.
+            // INV-LV-42E-3 (Hover Isolation): Hover only sets visual state index.
             // ================================================================
             PointerEventKind::Move => {
+                // Stage 45: Check if armed (potential resize awaiting drag motion).
+                // INV-LV-SEP-ARMED-2: Transition armed → active on any motion.
+                if self.is_armed() {
+                    // Any Move while armed means drag has started.
+                    // Activate the resize and start tracking.
+                    if self.activate_armed_resize() {
+                        #[cfg(debug_assertions)]
+                        tracing::debug!(
+                            "[45-ARMED] Armed → Active resize on Move at x={:.1}",
+                            point.x
+                        );
+                        // Now update position and request continuous frames.
+                        self.update_resize_position(point.x);
+                        cx.invalidate_layout();
+                        cx.request_continuous_frames();
+                        return true;
+                    }
+                }
+
                 // During active resize: update pointer position for live preview.
                 // INV-LV-42E-1: resize_pointer_x is updated here, drives geometry
                 // via compute_proposed_widths() in layout().
@@ -4380,7 +4547,7 @@ impl Widget for ListView {
                     return true;
                 }
 
-                // Not resizing: update hover state for visual feedback.
+                // Not armed or resizing: update hover state for visual feedback.
                 // INV-LV-42E-3: Hover sets resize_hover_separator_index (visual
                 // state only), does NOT mutate column widths or geometry.
                 // INV-LV-42E-7 (Layout Scheduling): Request layout when hover changes.
@@ -4405,6 +4572,20 @@ impl Widget for ListView {
                 }
 
                 // ================================================================
+                // Stage 45: Clear stale armed state on new PointerDown.
+                //
+                // INV-LV-SEP-ARMED-4: Armed state does NOT depend on PointerUp for safety.
+                // If a previous interaction ended without PointerUp (escape, window
+                // focus loss, etc.), the armed state might be stale. Clear it here
+                // so the new interaction can proceed cleanly.
+                // ================================================================
+                if self.is_armed() {
+                    #[cfg(debug_assertions)]
+                    tracing::debug!("[45-ARMED] Clearing stale armed state on new PointerDown");
+                    self.disarm_resize();
+                }
+
+                // ================================================================
                 // Post-42F: Interaction Priority via Capture Phase
                 //
                 // INV-42G-2 (Resize Preemption in Body): If pointer is in a resize
@@ -4413,7 +4594,7 @@ impl Widget for ListView {
                 //   never see it.
                 //
                 // When in resize zone:
-                //   - Capture phase: START resize, consume event, preempt List
+                //   - Capture phase: ARM resize, consume event, preempt List
                 //   - Target/Bubble: n/a (event was consumed in Capture)
                 //
                 // When NOT in resize zone:
@@ -4475,8 +4656,28 @@ impl Widget for ListView {
             }
 
             PointerEventKind::Up => {
+                // ================================================================
+                // Stage 45: Handle PointerUp for armed and active resize states.
+                //
+                // INV-LV-SEP-ARMED-3: Armed state cleared on Up without effect.
+                // INV-LV-SEP-2: Click (Down+Up without drag) leaves no visual residue.
                 // INV-LV-42E-8 (Resize drag lifetime): End drag on PointerUp.
-                // No hit-testing gating - if resizing, we terminate unconditionally.
+                // ================================================================
+
+                // Stage 45: If armed (click without drag), just disarm and release.
+                // INV-LV-SEP-ARMED-3: Armed state cleared, no visual effect.
+                // INV-LV-SEP-2: State identical to before click.
+                if self.is_armed() {
+                    #[cfg(debug_assertions)]
+                    tracing::debug!("[45-ARMED] Disarming on PointerUp (click without drag)");
+                    self.disarm_resize();
+                    cx.release_pointer();
+                    // No layout invalidation needed - armed state had no visual effect.
+                    return true;
+                }
+
+                // Active resize: commit and clean up.
+                // INV-LV-42E-8: End drag unconditionally.
                 if self.is_resizing() {
                     self.commit_resize();
                     // INV-LV-42E-9: Release pointer capture on resize end
