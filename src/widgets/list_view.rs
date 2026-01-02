@@ -1365,6 +1365,7 @@ impl Widget for ListViewHeaderContainer {
 
         // Render header cell labels at each column position.
         // Stage 44: Per-column clip enforces text does not overflow column bounds.
+        // Uses scoped with_clip for panic-safe cleanup.
         let padding_x = 8.0; // Horizontal padding within cell
         for (i, col) in geom.visible_columns.iter().enumerate() {
             // Get header label (parallel array).
@@ -1377,21 +1378,23 @@ impl Widget for ListViewHeaderContainer {
                     if column_rect.x < rect.x + rect.width
                         && column_rect.x + column_rect.width > rect.x
                     {
-                        // Push clip BEFORE painting label.
-                        cx.scene.begin_clip(column_rect, None);
-
                         // Cell position with padding.
                         let text_x = rect.x + col.x + padding_x;
                         // Vertically center text in header.
                         let metrics = cx.text_engine.metrics(label, self.text_size);
                         let text_y = rect.y + (rect.height - metrics.line_height) / 2.0;
 
+                        // Shape text before clip scope (doesn't need scene).
                         let run = cx.text_engine.shape(label, self.text_size);
-                        cx.text_engine
-                            .draw(&run, text_x, text_y, self.text_color, cx.scene);
+                        let text_color = self.text_color;
 
-                        // Pop clip after painting.
-                        cx.scene.end_clip();
+                        // Reborrow text_engine to allow disjoint borrow of scene.
+                        let text_engine = &mut *cx.text_engine;
+
+                        // Scoped clip: end_clip guaranteed even on panic.
+                        cx.scene.with_clip(column_rect, None, |scene| {
+                            text_engine.draw(&run, text_x, text_y, text_color, scene);
+                        });
                     }
                 }
             }

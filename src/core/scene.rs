@@ -735,6 +735,38 @@ impl SceneBuilder {
         }
     }
 
+    /// RFC-R-001: Scoped clipping region with guaranteed cleanup.
+    ///
+    /// Executes `f` within a clip region, guaranteeing `end_clip()` is called
+    /// even if `f` panics. This eliminates clip-stack fragility from manual
+    /// begin/end pairing.
+    ///
+    /// # Arguments
+    /// * `rect` - The clipping rectangle
+    /// * `rounded` - Optional rounded corners for the clip
+    /// * `f` - Closure to execute within the clip region
+    ///
+    /// # Panic Safety
+    /// If `f` panics, `end_clip()` is still called before the panic propagates.
+    pub fn with_clip<F, R>(&mut self, rect: RectF, rounded: Option<RoundedCorners>, f: F) -> R
+    where
+        F: FnOnce(&mut Self) -> R,
+    {
+        self.begin_clip(rect, rounded);
+        // Use raw pointer to allow calling end_clip after catch_unwind
+        let self_ptr = self as *mut Self;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // SAFETY: self is valid for the entire scope, and the closure's
+            // mutable borrow ends before end_clip is called.
+            f(unsafe { &mut *self_ptr })
+        }));
+        self.end_clip();
+        match result {
+            Ok(r) => r,
+            Err(e) => std::panic::resume_unwind(e),
+        }
+    }
+
     /// RFC-HAL-086 Stage 7: Begin a scroll transform region.
     ///
     /// All nodes pushed between begin_scroll() and end_scroll() become children
