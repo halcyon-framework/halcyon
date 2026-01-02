@@ -1622,6 +1622,8 @@ impl Widget for TextArea {
                             false
                         }
                     }
+                    // Stage 45B: DragStart not used by TextArea
+                    PointerEventKind::DragStart => false,
                 }
             }
             // Stage A+B: Pure delegation to canonical navigation functions

@@ -171,11 +171,13 @@ impl EventRouter {
             // RFC-HAL-128: Use PointerCaptureManager for capture state
             // RFC-HAL-128 Stage 2.1: Begin gesture session before widget handles Down
             // RFC-HAL-128 Stage 7: Pass pointer_type for semantic binding
+            // Stage 45B: DragStart routes to captured widget for resize activation
             PointerEventKind::Down
             | PointerEventKind::DoubleClick
-            | PointerEventKind::TripleClick => {
+            | PointerEventKind::TripleClick
+            | PointerEventKind::DragStart => {
                 // RFC-HAL-128 Stage 2.1: Begin session ONLY on physical PointerDown
-                // DoubleClick/TripleClick are semantic derivatives, not lifecycle boundaries
+                // DoubleClick/TripleClick/DragStart are semantic derivatives, not lifecycle boundaries
                 // RFC-HAL-128 Stage 7 INV-S7-P1: pointer_type is explicit and required
                 if matches!(event.kind, PointerEventKind::Down) {
                     self.gesture_registry
@@ -2728,9 +2730,18 @@ impl EventRouter {
                 self.route_pointer_event(tree, pointer_event);
             }
 
-            FusedInputEvent::DragStart { .. } => {
-                // DragStart is handled implicitly via pointer capture in widgets
-                // Widgets request capture on PointerDown and receive Move events while captured
+            FusedInputEvent::DragStart { origin, button, .. } => {
+                // RFC-HAL-128: Route DragStart to captured widget for explicit activation.
+                // INV-LV-RESIZE-ACTIVATION: Resize activation MUST happen via DragStart.
+                let pointer_event = PointerEvent {
+                    global_pos: (origin.x, origin.y),
+                    local_pos: (origin.x, origin.y),
+                    kind: PointerEventKind::DragStart,
+                    button: Some(button),
+                    modifiers: Modifiers::default(),
+                    pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
+                };
+                self.route_pointer_event(tree, pointer_event);
             }
 
             FusedInputEvent::DragUpdate { current, .. } => {

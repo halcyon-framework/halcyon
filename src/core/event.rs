@@ -105,9 +105,15 @@ pub enum PointerEventKind {
     Down,
     Up,
     Move,
-    Scroll { delta_x: f32, delta_y: f32 },
+    Scroll {
+        delta_x: f32,
+        delta_y: f32,
+    },
     DoubleClick,
     TripleClick,
+    /// RFC-HAL-128: Drag started (pointer moved beyond threshold while button held).
+    /// INV-LV-RESIZE-ACTIVATION: Resize activation MUST happen via DragStart, not PointerMove.
+    DragStart,
 }
 
 /// Pointer event with both global and local positions

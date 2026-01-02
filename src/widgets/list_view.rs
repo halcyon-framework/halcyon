@@ -4509,31 +4509,16 @@ impl Widget for ListView {
 
         match ptr.kind {
             // ================================================================
-            // Stage 45: Pointer Move Handling (Armed + Active Resize)
+            // Stage 45B: Pointer Move Handling (Active Resize Only)
             //
-            // INV-LV-SEP-ARMED-2: Armed state transitions to active on drag motion.
+            // INV-LV-RESIZE-ACTIVATION: Armed state does NOT transition on Move.
             // INV-LV-42E-1 (Authority): During resize, update resize_pointer_x.
             // INV-LV-42E-3 (Hover Isolation): Hover only sets visual state index.
             // ================================================================
             PointerEventKind::Move => {
-                // Stage 45: Check if armed (potential resize awaiting drag motion).
-                // INV-LV-SEP-ARMED-2: Transition armed → active on any motion.
-                if self.is_armed() {
-                    // Any Move while armed means drag has started.
-                    // Activate the resize and start tracking.
-                    if self.activate_armed_resize() {
-                        #[cfg(debug_assertions)]
-                        tracing::debug!(
-                            "[45-ARMED] Armed → Active resize on Move at x={:.1}",
-                            point.x
-                        );
-                        // Now update position and request continuous frames.
-                        self.update_resize_position(point.x);
-                        cx.invalidate_layout();
-                        cx.request_continuous_frames();
-                        return true;
-                    }
-                }
+                // Stage 45B: Armed state does NOTHING on Move.
+                // INV-LV-RESIZE-ACTIVATION: Active resize entered ONLY via DragStart.
+                // Move while armed just waits for gesture system to emit DragStart.
 
                 // During active resize: update pointer position for live preview.
                 // INV-LV-42E-1: resize_pointer_x is updated here, drives geometry
@@ -4547,7 +4532,7 @@ impl Widget for ListView {
                     return true;
                 }
 
-                // Not armed or resizing: update hover state for visual feedback.
+                // Not resizing: update hover state for visual feedback.
                 // INV-LV-42E-3: Hover sets resize_hover_separator_index (visual
                 // state only), does NOT mutate column widths or geometry.
                 // INV-LV-42E-7 (Layout Scheduling): Request layout when hover changes.
@@ -4572,17 +4557,25 @@ impl Widget for ListView {
                 }
 
                 // ================================================================
-                // Stage 45: Clear stale armed state on new PointerDown.
+                // Stage 45B: Clear stale interaction state on new PointerDown.
                 //
                 // INV-LV-SEP-ARMED-4: Armed state does NOT depend on PointerUp for safety.
+                // INV-LV-RESIZE-HYGIENE: Active resize cleared on new interaction.
                 // If a previous interaction ended without PointerUp (escape, window
-                // focus loss, etc.), the armed state might be stale. Clear it here
-                // so the new interaction can proceed cleanly.
+                // focus loss, DragCancel, etc.), interaction state might be stale.
+                // Clear it here so the new interaction can proceed cleanly.
                 // ================================================================
                 if self.is_armed() {
                     #[cfg(debug_assertions)]
-                    tracing::debug!("[45-ARMED] Clearing stale armed state on new PointerDown");
+                    tracing::debug!("[45B-HYGIENE] Clearing stale armed state on new PointerDown");
                     self.disarm_resize();
+                }
+                if self.is_resizing() {
+                    #[cfg(debug_assertions)]
+                    tracing::debug!(
+                        "[45B-HYGIENE] Clearing stale active resize on new PointerDown"
+                    );
+                    self.cancel_resize();
                 }
 
                 // ================================================================
@@ -4686,6 +4679,100 @@ impl Widget for ListView {
                     self.set_resize_hover(None);
                     cx.invalidate_layout();
                     return true;
+                }
+                false
+            }
+
+            // ================================================================
+            // Stage 45B: DragStart Handler — Resize Activation
+            //
+            // INV-LV-RESIZE-ACTIVATION: Active resize MUST be entered ONLY via DragStart.
+            // This is the ONLY path from armed → active.
+            // ================================================================
+            PointerEventKind::DragStart => {
+                // Stage 45B: Activate armed resize on DragStart.
+                // INV-LV-RESIZE-ACTIVATION: This is the only activation path.
+                if self.is_armed() {
+                    if self.activate_armed_resize() {
+                        #[cfg(debug_assertions)]
+                        tracing::debug!(
+                            "[45B-DRAGSTART] Armed → Active resize on DragStart at x={:.1}",
+                            point.x
+                        );
+                        // Now update position and request continuous frames.
+                        self.update_resize_position(point.x);
+                        cx.invalidate_layout();
+                        cx.request_continuous_frames();
+                        return true;
+                    }
+                }
+                false
+            }
+
+            // ================================================================
+            // Stage 45B: DoubleClick Handler — Column Auto-Size
+            //
+            // INV-LV-AUTOSIZE: Auto-size is a semantic action, not a resize gesture.
+            // No arming, no capture, no gesture commit.
+            // ================================================================
+            PointerEventKind::DoubleClick => {
+                if !self.layout_performed {
+                    return false;
+                }
+
+                // Hit-test separator for auto-size target.
+                if let Some(ListViewHit::Column {
+                    column_index, zone, ..
+                }) = self.hit_test_column(point)
+                {
+                    // Only auto-size when hitting a resize edge.
+                    match zone {
+                        ColumnHeaderZone::ResizeLeft | ColumnHeaderZone::ResizeRight => {
+                            // Determine which column to auto-size based on edge.
+                            let target_index = match zone {
+                                ColumnHeaderZone::ResizeLeft => {
+                                    // Left edge of column N resizes column N-1.
+                                    if column_index.0 == 0 {
+                                        return false; // No column to left of first column
+                                    }
+                                    column_index.0 - 1
+                                }
+                                ColumnHeaderZone::ResizeRight => column_index.0,
+                                _ => return false,
+                            };
+
+                            // Map visual index to model index.
+                            if let Some(model_idx) = self.visual_to_model_index(target_index) {
+                                let column_id = self.columns[model_idx].id;
+
+                                // Auto-size width: use a reasonable default (150px).
+                                // Without content measurement, we pick a sensible value.
+                                const AUTO_SIZE_WIDTH: f32 = 150.0;
+
+                                // Emit resize directive.
+                                let directive = crate::model::column_controller::ColumnStructureDirective::Resize {
+                                    column_id,
+                                    new_width: AUTO_SIZE_WIDTH,
+                                };
+                                self.pending_resize_directive = Some(directive);
+
+                                #[cfg(debug_assertions)]
+                                tracing::debug!(
+                                    "[45B-AUTOSIZE] Auto-size column {} to {}px on DoubleClick",
+                                    target_index,
+                                    AUTO_SIZE_WIDTH
+                                );
+
+                                // Invalidate layout for geometry refresh.
+                                self.layout_performed = false;
+                                cx.invalidate_layout();
+                                return true;
+                            }
+                        }
+                        ColumnHeaderZone::Cell => {
+                            // Not on an edge — not an auto-size gesture.
+                        }
+                    }
                 }
                 false
             }
