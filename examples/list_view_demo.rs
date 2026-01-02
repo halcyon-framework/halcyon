@@ -70,7 +70,7 @@ use halcyon::core::event::FusedInputEvent;
 use halcyon::core::scene::Color;
 use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::NodeId;
-use halcyon::model::{ColumnModel, ColumnStructureController};
+use halcyon::model::{ColumnId, ColumnModel, ColumnStructureController};
 use halcyon::widgets::label::Label;
 use halcyon::widgets::list::{List, SlotFactory, demo::VirtualizedSlot};
 use halcyon::widgets::list_state::SelectionMode;
@@ -80,6 +80,7 @@ use halcyon::widgets::list_view::{
 };
 use halcyon::widgets::scroll_area::ScrollArea;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 const HEADER_HEIGHT: f32 = 40.0;
@@ -347,12 +348,16 @@ impl Screen for ListViewDemo {
             // Apply directive to controller
             controller.apply_directive(directive);
 
+            // Build O(1) lookup map from controller state
+            let model_map: HashMap<ColumnId, &ColumnModel> =
+                controller.columns().iter().map(|m| (m.id, m)).collect();
+
             // Snapshot existing ColumnDefs from ListView
             let mut defs = lv.columns().to_vec();
 
-            // Patch widths & visibility ONLY (preserves labels)
+            // Patch widths & visibility ONLY (preserves labels) — O(n)
             for def in &mut defs {
-                if let Some(model) = controller.columns().iter().find(|m| m.id == def.id) {
+                if let Some(model) = model_map.get(&def.id) {
                     def.width = model.width;
                     def.visible = model.visible;
                 }

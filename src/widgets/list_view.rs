@@ -1364,22 +1364,34 @@ impl Widget for ListViewHeaderContainer {
         let geom = source.borrow();
 
         // Render header cell labels at each column position.
+        // Stage 44: Per-column clip enforces text does not overflow column bounds.
         let padding_x = 8.0; // Horizontal padding within cell
         for (i, col) in geom.visible_columns.iter().enumerate() {
             // Get header label (parallel array).
             if let Some(label) = geom.header_labels.get(i) {
                 if !label.is_empty() {
-                    // Cell position with padding.
-                    let text_x = rect.x + col.x + padding_x;
-                    // Vertically center text in header.
-                    let metrics = cx.text_engine.metrics(label, self.text_size);
-                    let text_y = rect.y + (rect.height - metrics.line_height) / 2.0;
+                    // Compute column clip rect (tight to column width, full header height).
+                    let column_rect = RectF::new(rect.x + col.x, rect.y, col.w, rect.height);
 
-                    // Only render if within visible rect.
-                    if text_x < rect.x + rect.width && text_x + col.w > rect.x {
+                    // Only render if column intersects visible rect.
+                    if column_rect.x < rect.x + rect.width
+                        && column_rect.x + column_rect.width > rect.x
+                    {
+                        // Push clip BEFORE painting label.
+                        cx.scene.begin_clip(column_rect, None);
+
+                        // Cell position with padding.
+                        let text_x = rect.x + col.x + padding_x;
+                        // Vertically center text in header.
+                        let metrics = cx.text_engine.metrics(label, self.text_size);
+                        let text_y = rect.y + (rect.height - metrics.line_height) / 2.0;
+
                         let run = cx.text_engine.shape(label, self.text_size);
                         cx.text_engine
                             .draw(&run, text_x, text_y, self.text_color, cx.scene);
+
+                        // Pop clip after painting.
+                        cx.scene.end_clip();
                     }
                 }
             }
@@ -2262,6 +2274,8 @@ impl ListView {
     /// Get column definitions (for patching).
     ///
     /// Stage 44: Allows Screen to snapshot current ColumnDefs for patch-in-place updates.
+    /// Gated behind `widget-demo` feature to prevent API leak into production code.
+    #[cfg(feature = "widget-demo")]
     pub fn columns(&self) -> &[ColumnDef] {
         &self.columns
     }
