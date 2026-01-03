@@ -344,6 +344,25 @@ impl Screen for ListViewDemo {
             return false;
         };
 
+        // INV-LV-ACTION-COMMIT-1:
+        // All PendingColumnAction MUST be converted and applied
+        // at the same structural commit point as resize directives.
+        if let Some(directive) = lv.take_pending_column_action() {
+            controller.apply_directive(directive);
+
+            let model_map: HashMap<ColumnId, &ColumnModel> =
+                controller.columns().iter().map(|m| (m.id, m)).collect();
+
+            let mut defs = lv.columns().to_vec();
+            for def in &mut defs {
+                if let Some(model) = model_map.get(&def.id) {
+                    def.width = model.width;
+                    def.visible = model.visible;
+                }
+            }
+            lv.set_columns(defs);
+        }
+
         if let Some(directive) = lv.take_pending_resize_directive() {
             // =================================================================
             // Stage 44 Patch-Sync Invariants (BINDING)
