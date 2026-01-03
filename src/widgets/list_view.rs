@@ -421,7 +421,13 @@ impl ColumnHeaderZone {
 pub(crate) enum PendingColumnAction {
     /// Auto-size a column to fit content (DoubleClick on separator).
     AutoSize { column: ColumnIndex },
-    // future: FitContent, ResetWidth, etc.
+    /// Auto-size ALL columns (SHIFT + DoubleClick on separator).
+    ///
+    /// INV-LV-SEP-SHIFT-ALL: SHIFT modifies scope, not semantics.
+    /// DoubleClick remains terminal; SHIFT expands target set.
+    AutoSizeAll,
+    /// Reset ALL columns to default width (ALT + DoubleClick on separator).
+    ResetWidths,
 }
 
 /// Result of hit-testing a point against ListView column structure.
@@ -3121,11 +3127,14 @@ impl ListView {
     pub fn take_pending_column_action(&mut self) -> Option<ColumnStructureDirective> {
         let action = self.pending_column_action.take()?;
 
+        // Shared constants for column sizing.
+        const AUTO_SIZE_WIDTH: f32 = 150.0;
+        const DEFAULT_WIDTH: f32 = 100.0;
+
         match action {
             PendingColumnAction::AutoSize { column } => {
                 // Convert AutoSize action to Resize directive.
                 // Without content measurement, use a reasonable default width.
-                const AUTO_SIZE_WIDTH: f32 = 150.0;
 
                 // Map visual index to model index to get column_id.
                 let model_idx = self.visual_to_model_index(column.0)?;
@@ -3143,6 +3152,48 @@ impl ListView {
                     column_id,
                     new_width: AUTO_SIZE_WIDTH,
                 })
+            }
+
+            PendingColumnAction::AutoSizeAll => {
+                // Apply auto-size to ALL visible columns immediately.
+                // No per-frame directive chain — purely visual, no ordering dependency.
+                for def in &mut self.columns {
+                    if def.visible {
+                        def.width = AUTO_SIZE_WIDTH;
+                    }
+                }
+
+                #[cfg(feature = "trace-listview")]
+                tracing::debug!(
+                    "[LV-COMMIT] AutoSizeAll action COMMITTED: {} columns set to width={:.1}",
+                    self.columns.iter().filter(|c| c.visible).count(),
+                    AUTO_SIZE_WIDTH
+                );
+
+                // Note: Do NOT set layout_performed = false here.
+                // DoubleClick handler already called cx.invalidate_layout().
+                // Setting it here would break pointer handlers (they bail on !layout_performed).
+                None // Applied directly; no directive needed
+            }
+
+            PendingColumnAction::ResetWidths => {
+                // Reset ALL visible columns to default width.
+                for def in &mut self.columns {
+                    if def.visible {
+                        def.width = DEFAULT_WIDTH;
+                    }
+                }
+
+                #[cfg(feature = "trace-listview")]
+                tracing::debug!(
+                    "[LV-COMMIT] ResetWidths action COMMITTED: {} columns set to width={:.1}",
+                    self.columns.iter().filter(|c| c.visible).count(),
+                    DEFAULT_WIDTH
+                );
+
+                // Note: Do NOT set layout_performed = false here.
+                // DoubleClick handler already called cx.invalidate_layout().
+                None // Applied directly; no directive needed
             }
         }
     }
@@ -4852,36 +4903,52 @@ impl Widget for ListView {
 
                     // INV-LV-ARITY-POLICY-1: Use zone's max_click_arity for decision.
                     if zone.max_click_arity() == ClickArity::Two {
-                        // Determine which column to auto-size based on edge.
-                        let target_index = match zone {
-                            ColumnHeaderZone::ResizeLeft => {
-                                // Left edge of column N resizes column N-1.
-                                if column_index.0 == 0 {
-                                    return false; // No column to left of first column
+                        // INV-LV-SEP-SHIFT-ALL: SHIFT modifies scope, not semantics.
+                        // DoubleClick remains terminal; SHIFT/ALT expands or changes target set.
+                        let action = if ptr.modifiers.alt {
+                            // ALT + DoubleClick → reset ALL columns to default width
+                            #[cfg(feature = "trace-listview")]
+                            tracing::debug!("[LV-DBLCLICK] ALT modifier: reset all widths");
+                            PendingColumnAction::ResetWidths
+                        } else if ptr.modifiers.shift {
+                            // SHIFT + DoubleClick → auto-size ALL columns
+                            #[cfg(feature = "trace-listview")]
+                            tracing::debug!("[LV-DBLCLICK] SHIFT modifier: auto-size all");
+                            PendingColumnAction::AutoSizeAll
+                        } else {
+                            // Regular DoubleClick → auto-size single column
+                            let target_index = match zone {
+                                ColumnHeaderZone::ResizeLeft => {
+                                    // Left edge of column N resizes column N-1.
+                                    if column_index.0 == 0 {
+                                        return false; // No column to left of first column
+                                    }
+                                    column_index.0 - 1
                                 }
-                                column_index.0 - 1
+                                ColumnHeaderZone::ResizeRight => column_index.0,
+                                ColumnHeaderZone::Cell => return false,
+                            };
+
+                            #[cfg(feature = "trace-listview")]
+                            tracing::debug!(
+                                "[LV-DBLCLICK] Regular: auto-size single col_idx={}",
+                                target_index
+                            );
+
+                            PendingColumnAction::AutoSize {
+                                column: ColumnIndex(target_index),
                             }
-                            ColumnHeaderZone::ResizeRight => column_index.0,
-                            ColumnHeaderZone::Cell => return false,
                         };
 
                         // INV-LV-ACTION-SEMANTIC-1: Store semantic action, not directive.
                         // Directive conversion happens in take_pending_column_action().
-                        self.pending_column_action = Some(PendingColumnAction::AutoSize {
-                            column: ColumnIndex(target_index),
-                        });
+                        self.pending_column_action = Some(action);
 
                         // INV-LV-SEP-ARITY-2: Separator max_click_arity = 2.
                         // Execute immediately — no waiting for TripleClick.
                         // Clear all transient resize state NOW.
                         self.disarm_resize();
                         self.set_resize_hover(None);
-
-                        #[cfg(feature = "trace-listview")]
-                        tracing::debug!(
-                            "[LV-DBLCLICK] QUEUED auto-size action: col_idx={} (state cleared)",
-                            target_index
-                        );
 
                         // Invalidate layout for geometry refresh.
                         self.layout_performed = false;

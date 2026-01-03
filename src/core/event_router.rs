@@ -2500,7 +2500,7 @@ impl EventRouter {
                             local_pos: (pos.x, pos.y),
                             kind: PointerEventKind::Move,
                             button: None,
-                            modifiers: Modifiers::default(),
+                            modifiers: self.current_modifiers,
                             pointer_type: PointerType::Mouse,
                         };
                         self.route_pointer_event(tree, pointer_event);
@@ -2520,7 +2520,7 @@ impl EventRouter {
                             local_pos: (pos.x, pos.y),
                             kind: PointerEventKind::Move,
                             button: None,
-                            modifiers: Modifiers::default(),
+                            modifiers: self.current_modifiers,
                             pointer_type: PointerType::Mouse,
                         };
                         let event_path = self.build_event_path(tree, target_id);
@@ -2603,7 +2603,7 @@ impl EventRouter {
                         local_pos: (pos.x, pos.y),
                         kind: PointerEventKind::Down,
                         button: Some(button),
-                        modifiers: Modifiers::default(),
+                        modifiers: self.current_modifiers,
                         pointer_type: PointerType::Mouse,
                     };
 
@@ -2673,7 +2673,7 @@ impl EventRouter {
                     local_pos: (pos.x, pos.y),
                     kind,
                     button: Some(button),
-                    modifiers: Modifiers::default(),
+                    modifiers: self.current_modifiers,
                     pointer_type: PointerType::Mouse,
                 };
 
@@ -2753,7 +2753,7 @@ impl EventRouter {
                     local_pos: (pos.x, pos.y),
                     kind: PointerEventKind::Up,
                     button: Some(button),
-                    modifiers: Modifiers::default(),
+                    modifiers: self.current_modifiers,
                     pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
                 };
                 self.route_pointer_event(tree, pointer_event);
@@ -2767,7 +2767,7 @@ impl EventRouter {
                     local_pos: (origin.x, origin.y),
                     kind: PointerEventKind::DragStart,
                     button: Some(button),
-                    modifiers: Modifiers::default(),
+                    modifiers: self.current_modifiers,
                     pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
                 };
                 self.route_pointer_event(tree, pointer_event);
@@ -2783,7 +2783,7 @@ impl EventRouter {
                     local_pos: (current.x, current.y),
                     kind: PointerEventKind::Move,
                     button: None,
-                    modifiers: Modifiers::default(),
+                    modifiers: self.current_modifiers,
                     pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
                 };
                 self.route_pointer_event(tree, pointer_event);
@@ -2806,7 +2806,7 @@ impl EventRouter {
                         local_pos: (current.x, current.y),
                         kind: PointerEventKind::Up,
                         button: Some(button),
-                        modifiers: Modifiers::default(),
+                        modifiers: self.current_modifiers,
                         pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
                     };
                     self.route_pointer_event(tree, pointer_event);
@@ -2851,7 +2851,7 @@ impl EventRouter {
                                 delta_y: delta.1,
                             },
                             button: None,
-                            modifiers: Modifiers::default(),
+                            modifiers: self.current_modifiers,
                             pointer_type: PointerType::Mouse,
                         };
                         // Build event path from owner and dispatch
