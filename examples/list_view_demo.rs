@@ -75,8 +75,8 @@ use halcyon::widgets::label::Label;
 use halcyon::widgets::list::{List, SlotFactory, demo::VirtualizedSlot};
 use halcyon::widgets::list_state::SelectionMode;
 use halcyon::widgets::list_view::{
-    ColumnDef, ComputedColumnGeometry, ListView, ListViewContentContainer, ListViewFooterContainer,
-    ListViewHeaderContainer,
+    ColumnContentWidthSink, ColumnDef, ComputedColumnGeometry, ListView, ListViewContentContainer,
+    ListViewFooterContainer, ListViewHeaderContainer,
 };
 use halcyon::widgets::scroll_area::ScrollArea;
 use std::cell::RefCell;
@@ -210,15 +210,22 @@ impl Screen for ListViewDemo {
         // This is updated by ListView::layout() and read by VirtualizedSlot::paint().
         let shared_column_geometry = Rc::new(RefCell::new(ComputedColumnGeometry::default()));
 
+        // Phase 3: Create shared column width sink for slot → ListView feedback.
+        // Slots report rendered cell widths to this sink during paint.
+        // ListView consumes these reports during layout to compute auto-size widths.
+        let shared_width_sink = Rc::new(RefCell::new(ColumnContentWidthSink::new()));
+
         let mut list = List::new(SelectionMode::Multi);
         list.set_item_count(ITEM_COUNT);
         list.set_item_height(ITEM_HEIGHT);
 
-        // Stage 41: Slot factory captures shared geometry and passes to each slot.
+        // Stage 41 + Phase 3: Slot factory captures shared geometry and width sink.
         let geom_for_factory = Rc::clone(&shared_column_geometry);
+        let sink_for_factory = Rc::clone(&shared_width_sink);
         let slot_factory: SlotFactory = Rc::new(move |slot_idx, height| {
             let mut slot = VirtualizedSlot::new(slot_idx, height);
             slot.set_column_geometry_source(Rc::clone(&geom_for_factory));
+            slot.set_column_width_sink(Rc::clone(&sink_for_factory));
             Box::new(slot)
         });
         list.set_slot_factory(slot_factory);
@@ -270,7 +277,7 @@ impl Screen for ListViewDemo {
             }
         }
 
-        // Wire ListView header/content/footer references + geometry sink
+        // Wire ListView header/content/footer references + geometry sink + width sink
         if let Some(node) = cx.tree.node_mut(list_view_id) {
             if let Some(lv) = node.widget.as_any_mut().downcast_mut::<ListView>() {
                 lv.wire_header(header_id);
@@ -278,6 +285,8 @@ impl Screen for ListViewDemo {
                 lv.wire_footer(footer_id);
                 // Stage 41: Wire external geometry sink for body columnization.
                 lv.set_external_geometry_sink(Rc::clone(&shared_column_geometry));
+                // Phase 3: Wire column width sink for slot → ListView feedback.
+                lv.set_column_width_sink(Rc::clone(&shared_width_sink));
             }
         }
 

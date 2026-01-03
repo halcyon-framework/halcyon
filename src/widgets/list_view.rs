@@ -170,6 +170,7 @@
 //
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::core::deferred_wiring::{Deferred, DeferredWiring};
@@ -1360,6 +1361,104 @@ impl ComputedColumnGeometry {
 }
 
 // ============================================================================
+// Phase 3: Column Content Width Sink (Slot → ListView Feedback Channel)
+// ============================================================================
+//
+// INV-AUTOSIZE-OWNERSHIP-1: ListView must NEVER fabricate or assume cell content.
+// INV-AUTOSIZE-OWNERSHIP-2: ListView must NOT measure strings it does not render.
+// INV-AUTOSIZE-DATAFLOW-1: Auto-size width derived from ACTUAL rendered content.
+// INV-AUTOSIZE-BOUNDARY-1: Cell content measurement owned by slots, not ListView.
+//
+// This is a one-way feedback channel from slots to ListView:
+//   - Slots report actual rendered cell widths during paint
+//   - ListView consumes these reports during next layout
+//   - Only visible rows contribute (natural constraint of virtualization)
+//
+// Design:
+//   - Aggregation: max width per column (not per-row data)
+//   - Clearing: ListView clears at frame start
+//   - Thread-safety: RefCell (single-threaded UI)
+// ============================================================================
+
+/// Width report for a single column from a rendered cell.
+///
+/// INV-AUTOSIZE-BOUNDARY-1: This is the boundary crossing type.
+/// Slots produce these; ListView consumes them.
+#[derive(Debug, Clone, Copy)]
+pub struct ColumnWidthReport {
+    /// Column identifier.
+    pub column_id: ColumnId,
+    /// Rendered cell width including padding (ready for clamp comparison).
+    pub rendered_width: f32,
+}
+
+/// Sink for column content width reports from slots.
+///
+/// INV-AUTOSIZE-OWNERSHIP-2: ListView does not measure cell content.
+/// Slots report actual rendered widths via this sink.
+///
+/// # Usage Pattern
+/// ```ignore
+/// // Demo/test setup:
+/// let sink = Rc::new(RefCell::new(ColumnContentWidthSink::new()));
+/// list_view.set_column_width_sink(Rc::clone(&sink));
+/// slot.set_column_width_sink(Rc::clone(&sink));
+///
+/// // During slot paint:
+/// sink.borrow_mut().report(ColumnWidthReport {
+///     column_id: col.col_id,
+///     rendered_width: text_width + 2.0 * padding,
+/// });
+///
+/// // During ListView layout:
+/// let max_widths = sink.borrow().drain_max_widths();
+/// ```
+#[derive(Debug, Default)]
+pub struct ColumnContentWidthSink {
+    /// Max reported width per column.
+    ///
+    /// Keyed by ColumnId. Value is the maximum rendered_width seen.
+    max_widths: HashMap<ColumnId, f32>,
+}
+
+impl ColumnContentWidthSink {
+    /// Create a new empty sink.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Report a rendered cell width.
+    ///
+    /// INV-AUTOSIZE-BOUNDARY-1: Called by slots during paint.
+    /// Takes max of existing and new width.
+    pub fn report(&mut self, report: ColumnWidthReport) {
+        let entry = self.max_widths.entry(report.column_id).or_insert(0.0);
+        *entry = entry.max(report.rendered_width);
+    }
+
+    /// Get max width for a column (if any reports exist).
+    pub fn get(&self, column_id: ColumnId) -> Option<f32> {
+        self.max_widths.get(&column_id).copied()
+    }
+
+    /// Clear all reports.
+    ///
+    /// Called by ListView at frame start to reset for new measurements.
+    pub fn clear(&mut self) {
+        self.max_widths.clear();
+    }
+
+    /// Drain all max widths and clear.
+    ///
+    /// Returns the HashMap of column_id → max_width.
+    /// Sink is empty after this call.
+    #[allow(dead_code)]
+    pub fn drain(&mut self) -> HashMap<ColumnId, f32> {
+        std::mem::take(&mut self.max_widths)
+    }
+}
+
+// ============================================================================
 // 4.3 ListViewHeaderContainer
 // ============================================================================
 
@@ -2222,19 +2321,37 @@ pub struct ListView {
     resize_hover_separator_index: Option<usize>,
 
     // ========================================================================
-    // Phase 2: Content-Based Column Auto-Sizing
+    // Phase 3: Content-Based Column Auto-Sizing (Architecture Cleanup)
     // ========================================================================
     //
-    // INV-LV-AUTOSIZE-MEASURE-1: Header content widths are measured during layout().
-    // INV-LV-AUTOSIZE-MEASURE-2: Measurements are cached and used by take_pending_column_action().
-    // INV-LV-AUTOSIZE-MEASURE-3: Cache is parallel to self.columns by model index.
+    // INV-AUTOSIZE-OWNERSHIP-1: ListView NEVER fabricates cell content.
+    // INV-AUTOSIZE-OWNERSHIP-2: ListView does NOT measure strings it doesn't render.
+    // INV-AUTOSIZE-DATAFLOW-1: Auto-size width derived from ACTUAL rendered content.
+    // INV-AUTOSIZE-BOUNDARY-1: Cell measurement owned by slots, not ListView.
     //
-    /// Cached measured header content widths (text width only, no padding).
+    // Data flow:
+    //   1. ListView measures header text (it renders headers)
+    //   2. Slots report rendered cell widths to column_width_sink
+    //   3. ListView combines: max(header_width, cell_width_from_sink)
+    //   4. Result stored in cached_column_content_widths, used by auto-size
+    //
+    /// Cached column content widths (max of header and reported cell widths).
     ///
-    /// Indexed by model index (same as self.columns).
-    /// Updated during layout() using text_engine.measure().
+    /// Indexed by model index (parallel to self.columns).
+    /// Updated during layout():
+    ///   - Header width: measured via text_engine (ListView owns header rendering)
+    ///   - Cell width: consumed from column_width_sink (slots report actual renders)
     /// Used by take_pending_column_action() to compute auto-size widths.
-    cached_header_content_widths: Vec<f32>,
+    cached_column_content_widths: Vec<f32>,
+
+    /// Column content width sink for receiving slot width reports.
+    ///
+    /// INV-AUTOSIZE-BOUNDARY-1: Slots report rendered widths here during paint.
+    /// ListView consumes these reports during layout (next frame).
+    ///
+    /// None = auto-sizing falls back to header-only width.
+    /// Some = full content-based auto-sizing with slot feedback.
+    column_width_sink: Option<Rc<RefCell<ColumnContentWidthSink>>>,
 }
 
 // ============================================================================
@@ -2310,8 +2427,9 @@ impl ListView {
             // Stage 41: External geometry sink for body slots
             external_geometry_sink: None,
             resize_hover_separator_index: None,
-            // Phase 2: Content-based auto-sizing cache
-            cached_header_content_widths: Vec::new(),
+            // Phase 3: Content-based auto-sizing (architecture cleanup)
+            cached_column_content_widths: Vec::new(),
+            column_width_sink: None,
         }
     }
 
@@ -2443,15 +2561,32 @@ impl ListView {
         self.external_geometry_sink = Some(sink);
     }
 
+    /// Set column content width sink for receiving slot width reports.
+    ///
+    /// Phase 3: When set, slots can report their rendered cell widths to this sink.
+    /// ListView consumes these reports during layout to compute accurate auto-size widths.
+    ///
+    /// INV-AUTOSIZE-BOUNDARY-1: Slots own cell measurement; ListView reads reports.
+    ///
+    /// # Setup Pattern
+    /// ```ignore
+    /// let sink = Rc::new(RefCell::new(ColumnContentWidthSink::new()));
+    /// list_view.set_column_width_sink(Rc::clone(&sink));
+    /// // Wire same sink to slots via slot.set_column_width_sink(Rc::clone(&sink))
+    /// ```
+    pub fn set_column_width_sink(&mut self, sink: Rc<RefCell<ColumnContentWidthSink>>) {
+        self.column_width_sink = Some(sink);
+    }
+
     /// Set column definitions.
     ///
     /// INV-LV-COLS-1: Column geometry computed from these definitions each frame.
     /// RFC-HAL-118N: Column state is externally owned; ListView treats as immutable config.
     pub fn set_columns(&mut self, columns: Vec<ColumnDef>) {
         self.columns = columns;
-        // Phase 2: Clear cached measurements when columns change.
+        // Phase 3: Clear cached measurements when columns change.
         // Cache will be repopulated during next layout().
-        self.cached_header_content_widths.clear();
+        self.cached_column_content_widths.clear();
     }
 
     /// Get column definitions (for patching).
@@ -3208,7 +3343,7 @@ impl ListView {
         match action {
             PendingColumnAction::AutoSize { column } => {
                 // Convert AutoSize action to Resize directive.
-                // Phase 2: Use measured header content width.
+                // Phase 3: Use cached content width (from header + slot reports).
 
                 // Map visual index to model index to get column_id.
                 let Some(model_idx) = self.visual_to_model_index(column.0) else {
@@ -3216,20 +3351,21 @@ impl ListView {
                 };
                 let column_id = self.columns[model_idx].id;
 
-                // Get cached header content width (measured during layout).
-                let text_width = self
-                    .cached_header_content_widths
+                // Get cached column content width (measured during layout).
+                // Phase 3: This includes max of header width and slot-reported cell width.
+                let content_width = self
+                    .cached_column_content_widths
                     .get(model_idx)
                     .copied()
                     .unwrap_or(0.0);
-                let final_width = compute_auto_width(text_width);
+                let final_width = compute_auto_width(content_width);
 
                 #[cfg(feature = "trace-listview")]
                 tracing::debug!(
-                    "[LV-COMMIT] AutoSize: visual_idx={} → column_id={:?} text_w={:.1} final_w={:.1}",
+                    "[LV-COMMIT] AutoSize: visual_idx={} → column_id={:?} content_w={:.1} final_w={:.1}",
                     column.0,
                     column_id,
-                    text_width,
+                    content_width,
                     final_width
                 );
 
@@ -3241,7 +3377,7 @@ impl ListView {
 
             PendingColumnAction::AutoSizeAll => {
                 // Emit one Resize directive per visible column.
-                // Phase 2: Use measured header content widths.
+                // Phase 3: Use cached content widths (header + slot reports).
                 // INV-A: ListView is read-only with respect to width.
                 // INV-B: Conversion to directive happens here; application happens outside.
                 let directives: Vec<ColumnStructureDirective> = self
@@ -3250,12 +3386,12 @@ impl ListView {
                     .enumerate()
                     .filter(|(_, def)| def.visible)
                     .map(|(model_idx, def)| {
-                        let text_width = self
-                            .cached_header_content_widths
+                        let content_width = self
+                            .cached_column_content_widths
                             .get(model_idx)
                             .copied()
                             .unwrap_or(0.0);
-                        let final_width = compute_auto_width(text_width);
+                        let final_width = compute_auto_width(content_width);
                         ColumnStructureDirective::Resize {
                             column_id: def.id,
                             new_width: final_width,
@@ -4551,36 +4687,64 @@ impl Widget for ListView {
         }
 
         // ====================================================================
-        // Phase 2: Measure content widths for auto-sizing
+        // Phase 3: Compute content widths for auto-sizing (Architecture Cleanup)
         //
-        // INV-LV-AUTOSIZE-MEASURE-1: Measure during layout (text_engine available).
-        // INV-LV-AUTOSIZE-MEASURE-2: Cache indexed by model index.
+        // INV-AUTOSIZE-OWNERSHIP-1: ListView NEVER fabricates cell content.
+        // INV-AUTOSIZE-OWNERSHIP-2: ListView does NOT measure strings it doesn't render.
+        // INV-AUTOSIZE-DATAFLOW-1: Auto-size width from ACTUAL rendered content.
+        // INV-AUTOSIZE-BOUNDARY-1: Cell measurement owned by slots, not ListView.
         //
-        // We measure BOTH header text AND a sample cell pattern, taking the max.
-        // Cell pattern: "R0 / {header}" (matches VirtualizedSlot demo format).
-        // This gives a more realistic auto-size width than header-only.
+        // Data flow:
+        //   1. Clear sink (previous frame reports are stale)
+        //   2. Measure header text (ListView renders headers, so this is valid)
+        //   3. Get slot-reported cell widths from sink (from previous frame's paint)
+        //   4. Combine: max(header_width, cell_width) per column
+        //   5. Cache result for use by take_pending_column_action()
+        //
+        // Note: One-frame lag for slot reports is acceptable. On first frame or
+        // after column changes, cell_width may be 0.0, resulting in header-only
+        // sizing. Subsequent frames get full content-based sizing.
         // ====================================================================
-        self.cached_header_content_widths.clear();
-        self.cached_header_content_widths
+
+        // Step 1: Clear stale slot reports from previous frame.
+        // Slots will report fresh widths during this frame's paint.
+        if let Some(ref sink) = self.column_width_sink {
+            sink.borrow_mut().clear();
+        }
+
+        // Step 2: Clear and rebuild content width cache.
+        self.cached_column_content_widths.clear();
+        self.cached_column_content_widths
             .reserve(self.columns.len());
 
-        // Cell content uses 12.0 font size in the demo (VirtualizedSlot).
-        const CELL_TEXT_SIZE: f32 = 12.0;
-
+        // Step 3: For each column, compute max(header_width, cell_width).
         for col in &self.columns {
-            // Measure header text (14.0 font size).
+            // Measure header text (ListView renders headers, so this is valid).
+            // INV-AUTOSIZE-OWNERSHIP-2: We only measure what we render.
             let (header_width, _) = cx
                 .text_engine
                 .measure(&col.header, DEFAULT_HEADER_TEXT_SIZE);
 
-            // Measure sample cell text "R0 / {header}" (12.0 font size).
-            // This matches the format used by VirtualizedSlot in the demo.
-            let sample_cell = format!("R0 / {}", col.header);
-            let (cell_width, _) = cx.text_engine.measure(&sample_cell, CELL_TEXT_SIZE);
+            // Get slot-reported cell width from sink (from previous frame).
+            // INV-AUTOSIZE-BOUNDARY-1: Cell width comes from slots, not fabrication.
+            let cell_width = self
+                .column_width_sink
+                .as_ref()
+                .and_then(|sink| sink.borrow().get(col.id))
+                .unwrap_or(0.0);
 
-            // Take the max of header and cell content width.
+            // Combine: max of header and cell content width.
             let content_width = header_width.max(cell_width);
-            self.cached_header_content_widths.push(content_width);
+            self.cached_column_content_widths.push(content_width);
+
+            #[cfg(feature = "trace-listview")]
+            tracing::trace!(
+                "[LV-AUTOSIZE] col={:?} header_w={:.1} cell_w={:.1} → content_w={:.1}",
+                col.id,
+                header_width,
+                cell_width,
+                content_width
+            );
         }
 
         // INV-LV-LAYOUT-1: Compute three non-overlapping rects.

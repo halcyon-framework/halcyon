@@ -28,7 +28,9 @@ use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::list_state::ItemUiState;
-use crate::widgets::list_view::ComputedColumnGeometry;
+use crate::widgets::list_view::{
+    ColumnContentWidthSink, ColumnWidthReport, ComputedColumnGeometry,
+};
 
 // =========================================================================
 // ListVisualStyle - Enterprise-safe hardcoded colors for list item states.
@@ -115,6 +117,11 @@ pub struct VirtualizedSlot {
     /// The geometry is shared via Rc<RefCell<>> and updated by ListView::layout()
     /// each frame.
     column_geometry_source: Option<Rc<RefCell<ComputedColumnGeometry>>>,
+    /// Phase 3: Column width sink for reporting rendered cell widths.
+    ///
+    /// INV-AUTOSIZE-BOUNDARY-1: Slot reports actual rendered widths to this sink.
+    /// ListView consumes these reports during its next layout cycle.
+    column_width_sink: Option<Rc<RefCell<ColumnContentWidthSink>>>,
 }
 
 impl VirtualizedSlot {
@@ -126,6 +133,7 @@ impl VirtualizedSlot {
             base_index: Cell::new(0),
             visual_state_provider: None,
             column_geometry_source: None,
+            column_width_sink: None,
         }
     }
 
@@ -135,6 +143,14 @@ impl VirtualizedSlot {
     /// text blob. The geometry is shared with ListView which updates it each frame.
     pub fn set_column_geometry_source(&mut self, source: Rc<RefCell<ComputedColumnGeometry>>) {
         self.column_geometry_source = Some(source);
+    }
+
+    /// Set column width sink for reporting rendered cell widths.
+    ///
+    /// Phase 3: When set, paint() reports actual rendered widths for each column.
+    /// INV-AUTOSIZE-BOUNDARY-1: Slot owns cell measurement, reports to sink.
+    pub fn set_column_width_sink(&mut self, sink: Rc<RefCell<ColumnContentWidthSink>>) {
+        self.column_width_sink = Some(sink);
     }
 
     /// Called by List::layout() to set the base_index for this frame.
@@ -322,6 +338,17 @@ impl Widget for VirtualizedSlot {
                 // Cell content: "Row X / ColName"
                 let cell_text = format!("R{} / {}", logical_index, col_label);
                 let run = cx.text_engine.shape(&cell_text, text_size);
+
+                // Phase 3: Report rendered width to sink.
+                // INV-AUTOSIZE-BOUNDARY-1: Slot owns cell measurement, reports to sink.
+                // Rendered width = text width + padding on both sides.
+                if let Some(ref sink) = self.column_width_sink {
+                    let rendered_width = run.width + 2.0 * padding_x;
+                    sink.borrow_mut().report(ColumnWidthReport {
+                        column_id: col.col_id,
+                        rendered_width,
+                    });
+                }
 
                 // Position text within cell with padding.
                 let text_x = cell_x + padding_x;
