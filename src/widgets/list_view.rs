@@ -825,11 +825,46 @@ pub enum ColumnReorderDirective {
 // FORBID-LV-RESIZE-2: Cross-column width redistribution.
 // FORBID-LV-RESIZE-3: Closures or callbacks in resize state.
 
-/// Minimum column width in pixels.
+/// Minimum column width in pixels (for manual resize).
 ///
 /// INV-LV-RESIZE-BOUND-1: No column may be resized below this value.
 /// This prevents zero-width columns and maintains visual usability.
 pub const MIN_COLUMN_WIDTH_PX: f32 = 20.0;
+
+// ============================================================================
+// Phase 2: Content-Based Column Auto-Sizing Constants
+// ============================================================================
+
+/// Minimum column width for auto-sizing.
+///
+/// INV-LV-AUTOSIZE-CLAMP-2: Auto-sized columns are clamped to this minimum.
+/// Higher than MIN_COLUMN_WIDTH_PX because auto-size should produce usable columns.
+/// Since we can only measure header text (not cell content), a practical minimum
+/// ensures columns don't become too narrow for typical cell content.
+pub const MIN_AUTO_COLUMN_WIDTH: f32 = 80.0;
+
+/// Maximum column width for auto-sizing.
+///
+/// INV-LV-AUTOSIZE-CLAMP-1: Auto-sized columns are clamped to this maximum.
+/// Prevents excessively wide columns from content like long URLs or paths.
+pub const MAX_AUTO_COLUMN_WIDTH: f32 = 400.0;
+
+/// Default column width for reset operations.
+///
+/// Used by ALT + DoubleClick to reset columns to a sensible default.
+pub const DEFAULT_COLUMN_WIDTH: f32 = 100.0;
+
+/// Horizontal padding within header cells for auto-size calculation.
+///
+/// Total cell width = text_width + (2 * HEADER_CELL_PADDING_X).
+/// This matches the padding_x used in ListViewHeaderContainer::paint().
+pub const HEADER_CELL_PADDING_X: f32 = 8.0;
+
+/// Default text size for header measurement.
+///
+/// Matches the default text_size in ListViewHeaderContainer.
+/// Used when measuring header text width for auto-sizing.
+pub const DEFAULT_HEADER_TEXT_SIZE: f32 = 14.0;
 
 /// Which edge of a column is being resized.
 ///
@@ -2185,6 +2220,21 @@ pub struct ListView {
     /// Separator index being hovered for resize.
     /// Set via `set_resize_hover()`, read during layout.
     resize_hover_separator_index: Option<usize>,
+
+    // ========================================================================
+    // Phase 2: Content-Based Column Auto-Sizing
+    // ========================================================================
+    //
+    // INV-LV-AUTOSIZE-MEASURE-1: Header content widths are measured during layout().
+    // INV-LV-AUTOSIZE-MEASURE-2: Measurements are cached and used by take_pending_column_action().
+    // INV-LV-AUTOSIZE-MEASURE-3: Cache is parallel to self.columns by model index.
+    //
+    /// Cached measured header content widths (text width only, no padding).
+    ///
+    /// Indexed by model index (same as self.columns).
+    /// Updated during layout() using text_engine.measure().
+    /// Used by take_pending_column_action() to compute auto-size widths.
+    cached_header_content_widths: Vec<f32>,
 }
 
 // ============================================================================
@@ -2260,6 +2310,8 @@ impl ListView {
             // Stage 41: External geometry sink for body slots
             external_geometry_sink: None,
             resize_hover_separator_index: None,
+            // Phase 2: Content-based auto-sizing cache
+            cached_header_content_widths: Vec::new(),
         }
     }
 
@@ -2397,6 +2449,9 @@ impl ListView {
     /// RFC-HAL-118N: Column state is externally owned; ListView treats as immutable config.
     pub fn set_columns(&mut self, columns: Vec<ColumnDef>) {
         self.columns = columns;
+        // Phase 2: Clear cached measurements when columns change.
+        // Cache will be repopulated during next layout().
+        self.cached_header_content_widths.clear();
     }
 
     /// Get column definitions (for patching).
@@ -3124,24 +3179,36 @@ impl ListView {
     /// - Single-column actions return one directive.
     /// - Bulk actions (AutoSizeAll, ResetWidths) return one directive per visible column.
     ///
+    /// Phase 2: Content-Based Column Auto-Sizing
+    /// - Auto-size width is computed from cached header content measurements.
+    /// - Width formula: text_width + (2 * HEADER_CELL_PADDING_X)
+    /// - Clamped to [MIN_COLUMN_WIDTH_PX, MAX_AUTO_COLUMN_WIDTH]
+    ///
     /// # Invariants Enforced
     /// * INV-A: Column widths are owned ONLY by the column controller/model.
     /// * INV-B: ListView may enqueue semantic intent only; conversion happens here.
     /// * INV-C: All actions (single, bulk) follow the same directive path.
     /// * INV-LV-ACTION-PIPELINE-1: Action is consumed exactly once.
+    /// * INV-LV-AUTOSIZE-CLAMP-1: Auto-sized columns clamped to [min, max].
     pub fn take_pending_column_action(&mut self) -> Vec<ColumnStructureDirective> {
         let Some(action) = self.pending_column_action.take() else {
             return Vec::new();
         };
 
-        // Shared constants for column sizing.
-        const AUTO_SIZE_WIDTH: f32 = 150.0;
-        const DEFAULT_WIDTH: f32 = 100.0;
+        /// Compute auto-size width from measured header content width.
+        ///
+        /// Formula: text_width + (2 * padding) clamped to [min_auto, max_auto].
+        /// Uses MIN_AUTO_COLUMN_WIDTH (80px) not MIN_COLUMN_WIDTH_PX (20px).
+        #[inline]
+        fn compute_auto_width(text_width: f32) -> f32 {
+            let raw_width = text_width + (2.0 * HEADER_CELL_PADDING_X);
+            raw_width.clamp(MIN_AUTO_COLUMN_WIDTH, MAX_AUTO_COLUMN_WIDTH)
+        }
 
         match action {
             PendingColumnAction::AutoSize { column } => {
                 // Convert AutoSize action to Resize directive.
-                // Without content measurement, use a reasonable default width.
+                // Phase 2: Use measured header content width.
 
                 // Map visual index to model index to get column_id.
                 let Some(model_idx) = self.visual_to_model_index(column.0) else {
@@ -3149,39 +3216,57 @@ impl ListView {
                 };
                 let column_id = self.columns[model_idx].id;
 
+                // Get cached header content width (measured during layout).
+                let text_width = self
+                    .cached_header_content_widths
+                    .get(model_idx)
+                    .copied()
+                    .unwrap_or(0.0);
+                let final_width = compute_auto_width(text_width);
+
                 #[cfg(feature = "trace-listview")]
                 tracing::debug!(
-                    "[LV-COMMIT] AutoSize action COMMITTED: visual_idx={} → column_id={:?} width={:.1}",
+                    "[LV-COMMIT] AutoSize: visual_idx={} → column_id={:?} text_w={:.1} final_w={:.1}",
                     column.0,
                     column_id,
-                    AUTO_SIZE_WIDTH
+                    text_width,
+                    final_width
                 );
 
                 vec![ColumnStructureDirective::Resize {
                     column_id,
-                    new_width: AUTO_SIZE_WIDTH,
+                    new_width: final_width,
                 }]
             }
 
             PendingColumnAction::AutoSizeAll => {
                 // Emit one Resize directive per visible column.
+                // Phase 2: Use measured header content widths.
                 // INV-A: ListView is read-only with respect to width.
                 // INV-B: Conversion to directive happens here; application happens outside.
                 let directives: Vec<ColumnStructureDirective> = self
                     .columns
                     .iter()
-                    .filter(|def| def.visible)
-                    .map(|def| ColumnStructureDirective::Resize {
-                        column_id: def.id,
-                        new_width: AUTO_SIZE_WIDTH,
+                    .enumerate()
+                    .filter(|(_, def)| def.visible)
+                    .map(|(model_idx, def)| {
+                        let text_width = self
+                            .cached_header_content_widths
+                            .get(model_idx)
+                            .copied()
+                            .unwrap_or(0.0);
+                        let final_width = compute_auto_width(text_width);
+                        ColumnStructureDirective::Resize {
+                            column_id: def.id,
+                            new_width: final_width,
+                        }
                     })
                     .collect();
 
                 #[cfg(feature = "trace-listview")]
                 tracing::debug!(
-                    "[LV-COMMIT] AutoSizeAll → emitting {} resize directives (width={:.1})",
-                    directives.len(),
-                    AUTO_SIZE_WIDTH
+                    "[LV-COMMIT] AutoSizeAll → emitting {} resize directives",
+                    directives.len()
                 );
 
                 directives
@@ -3189,6 +3274,7 @@ impl ListView {
 
             PendingColumnAction::ResetWidths => {
                 // Emit one Resize directive per visible column.
+                // Reset uses DEFAULT_COLUMN_WIDTH, not content-based measurement.
                 // INV-A: ListView is read-only with respect to width.
                 // INV-B: Conversion to directive happens here; application happens outside.
                 let directives: Vec<ColumnStructureDirective> = self
@@ -3197,7 +3283,7 @@ impl ListView {
                     .filter(|def| def.visible)
                     .map(|def| ColumnStructureDirective::Resize {
                         column_id: def.id,
-                        new_width: DEFAULT_WIDTH,
+                        new_width: DEFAULT_COLUMN_WIDTH,
                     })
                     .collect();
 
@@ -3205,7 +3291,7 @@ impl ListView {
                 tracing::debug!(
                     "[LV-COMMIT] ResetWidths → emitting {} resize directives (width={:.1})",
                     directives.len(),
-                    DEFAULT_WIDTH
+                    DEFAULT_COLUMN_WIDTH
                 );
 
                 directives
@@ -4462,6 +4548,39 @@ impl Widget for ListView {
         // ====================================================================
         if let Some(ref sink) = self.external_geometry_sink {
             *sink.borrow_mut() = self.frame_column_geometry.clone();
+        }
+
+        // ====================================================================
+        // Phase 2: Measure content widths for auto-sizing
+        //
+        // INV-LV-AUTOSIZE-MEASURE-1: Measure during layout (text_engine available).
+        // INV-LV-AUTOSIZE-MEASURE-2: Cache indexed by model index.
+        //
+        // We measure BOTH header text AND a sample cell pattern, taking the max.
+        // Cell pattern: "R0 / {header}" (matches VirtualizedSlot demo format).
+        // This gives a more realistic auto-size width than header-only.
+        // ====================================================================
+        self.cached_header_content_widths.clear();
+        self.cached_header_content_widths
+            .reserve(self.columns.len());
+
+        // Cell content uses 12.0 font size in the demo (VirtualizedSlot).
+        const CELL_TEXT_SIZE: f32 = 12.0;
+
+        for col in &self.columns {
+            // Measure header text (14.0 font size).
+            let (header_width, _) = cx
+                .text_engine
+                .measure(&col.header, DEFAULT_HEADER_TEXT_SIZE);
+
+            // Measure sample cell text "R0 / {header}" (12.0 font size).
+            // This matches the format used by VirtualizedSlot in the demo.
+            let sample_cell = format!("R0 / {}", col.header);
+            let (cell_width, _) = cx.text_engine.measure(&sample_cell, CELL_TEXT_SIZE);
+
+            // Take the max of header and cell content width.
+            let content_width = header_width.max(cell_width);
+            self.cached_header_content_widths.push(content_width);
         }
 
         // INV-LV-LAYOUT-1: Compute three non-overlapping rects.
