@@ -149,12 +149,11 @@ impl NativeFontBackend for DirectWriteBackend {
         let line_gap_phys = get_line_gap(&fm) as f32 * unit_scale;
         let line_height_phys = ascent_phys + descent_phys + line_gap_phys;
 
-        // Logical metrics = divide by scale
         TextMetrics {
-            ascent: ascent_phys / scale,
-            descent: descent_phys / scale,
-            line_gap: line_gap_phys / scale,
-            line_height: line_height_phys / scale,
+            ascent: ascent_phys,
+            descent: descent_phys,
+            line_gap: line_gap_phys,
+            line_height: line_height_phys,
         }
     }
 
