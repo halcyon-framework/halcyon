@@ -4714,12 +4714,16 @@ impl Widget for ListView {
             //
             // INV-LV-AUTOSIZE: Auto-size is a semantic action, not a resize gesture.
             // No arming, no capture, no gesture commit.
+            //
+            // INV-LV-SEP-ARITY-2: Column separators have max_click_arity = 2.
+            // DoubleClick is terminal for separators — execute immediately.
+            // Triple-click is meaningless for separators and must not delay action.
             // ================================================================
             PointerEventKind::DoubleClick => {
-                // Step 1 — Instrumentation: Log DoubleClick receipt for verification.
+                // Step 1 — Log DoubleClick receipt for verification.
                 #[cfg(debug_assertions)]
                 tracing::debug!(
-                    "[LV] DoubleClick received at ({:.1}, {:.1})",
+                    "[LV-DBLCLICK] DoubleClick received at ({:.1}, {:.1})",
                     point.x,
                     point.y
                 );
@@ -4733,7 +4737,7 @@ impl Widget for ListView {
                     column_index, zone, ..
                 }) = self.hit_test_column(point)
                 {
-                    // Step 1 — Instrumentation: Log hit-test result.
+                    // Step 2 — Log hit-test result.
                     #[cfg(debug_assertions)]
                     {
                         let zone_str = match zone {
@@ -4742,7 +4746,7 @@ impl Widget for ListView {
                             ColumnHeaderZone::Cell => "Cell",
                         };
                         tracing::debug!(
-                            "[LV] DoubleClick received on separator idx={} zone={}",
+                            "[LV-DBLCLICK] Hit-test result: col_idx={} zone={}",
                             column_index.0,
                             zone_str
                         );
@@ -4779,9 +4783,15 @@ impl Widget for ListView {
                                 };
                                 self.pending_resize_directive = Some(directive);
 
+                                // INV-LV-SEP-ARITY-2: Separator max_click_arity = 2.
+                                // Execute immediately — no waiting for TripleClick.
+                                // Clear all transient resize state NOW.
+                                self.disarm_resize();
+                                self.set_resize_hover(None);
+
                                 #[cfg(debug_assertions)]
                                 tracing::debug!(
-                                    "[45B-AUTOSIZE] Auto-size column {} to {}px on DoubleClick",
+                                    "[LV-DBLCLICK] EXECUTING auto-size: col_idx={} width={}px (state cleared)",
                                     target_index,
                                     AUTO_SIZE_WIDTH
                                 );
@@ -4794,6 +4804,10 @@ impl Widget for ListView {
                         }
                         ColumnHeaderZone::Cell => {
                             // Not on an edge — not an auto-size gesture.
+                            #[cfg(debug_assertions)]
+                            tracing::debug!(
+                                "[LV-DBLCLICK] Cell zone — not a separator, no auto-size"
+                            );
                         }
                     }
                 }
