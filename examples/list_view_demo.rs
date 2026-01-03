@@ -347,8 +347,16 @@ impl Screen for ListViewDemo {
         // INV-LV-ACTION-COMMIT-1:
         // All PendingColumnAction MUST be converted and applied
         // at the same structural commit point as resize directives.
-        if let Some(directive) = lv.take_pending_column_action() {
-            controller.apply_directive(directive);
+        //
+        // Phase 1: Column Width Authority Repair
+        // - take_pending_column_action() now returns Vec<ColumnStructureDirective>
+        // - Bulk actions (AutoSizeAll, ResetWidths) emit one directive per column
+        // - All directives are applied to controller, then ListView syncs from model
+        let directives = lv.take_pending_column_action();
+        if !directives.is_empty() {
+            for directive in directives {
+                controller.apply_directive(directive);
+            }
 
             let model_map: HashMap<ColumnId, &ColumnModel> =
                 controller.columns().iter().map(|m| (m.id, m)).collect();

@@ -3113,19 +3113,26 @@ impl ListView {
         self.pending_resize_directive.take()
     }
 
-    /// Take the pending column action, converting it to a directive.
+    /// Take the pending column action, converting it to directives.
     ///
     /// Stage 45B: Semantic column actions (like auto-size) are stored as
     /// `PendingColumnAction` and converted to `ColumnStructureDirective` here.
     ///
-    /// # Returns
-    /// * `Some(directive)` - The directive to apply (e.g., Resize for AutoSize)
-    /// * `None` - No pending action
+    /// Phase 1: Column Width Authority Repair
+    /// - ListView NEVER mutates column widths directly.
+    /// - All width changes flow through directives → controller → sync-back.
+    /// - Single-column actions return one directive.
+    /// - Bulk actions (AutoSizeAll, ResetWidths) return one directive per visible column.
     ///
     /// # Invariants Enforced
+    /// * INV-A: Column widths are owned ONLY by the column controller/model.
+    /// * INV-B: ListView may enqueue semantic intent only; conversion happens here.
+    /// * INV-C: All actions (single, bulk) follow the same directive path.
     /// * INV-LV-ACTION-PIPELINE-1: Action is consumed exactly once.
-    pub fn take_pending_column_action(&mut self) -> Option<ColumnStructureDirective> {
-        let action = self.pending_column_action.take()?;
+    pub fn take_pending_column_action(&mut self) -> Vec<ColumnStructureDirective> {
+        let Some(action) = self.pending_column_action.take() else {
+            return Vec::new();
+        };
 
         // Shared constants for column sizing.
         const AUTO_SIZE_WIDTH: f32 = 150.0;
@@ -3137,7 +3144,9 @@ impl ListView {
                 // Without content measurement, use a reasonable default width.
 
                 // Map visual index to model index to get column_id.
-                let model_idx = self.visual_to_model_index(column.0)?;
+                let Some(model_idx) = self.visual_to_model_index(column.0) else {
+                    return Vec::new();
+                };
                 let column_id = self.columns[model_idx].id;
 
                 #[cfg(feature = "trace-listview")]
@@ -3148,52 +3157,58 @@ impl ListView {
                     AUTO_SIZE_WIDTH
                 );
 
-                Some(ColumnStructureDirective::Resize {
+                vec![ColumnStructureDirective::Resize {
                     column_id,
                     new_width: AUTO_SIZE_WIDTH,
-                })
+                }]
             }
 
             PendingColumnAction::AutoSizeAll => {
-                // Apply auto-size to ALL visible columns immediately.
-                // No per-frame directive chain — purely visual, no ordering dependency.
-                for def in &mut self.columns {
-                    if def.visible {
-                        def.width = AUTO_SIZE_WIDTH;
-                    }
-                }
+                // Emit one Resize directive per visible column.
+                // INV-A: ListView is read-only with respect to width.
+                // INV-B: Conversion to directive happens here; application happens outside.
+                let directives: Vec<ColumnStructureDirective> = self
+                    .columns
+                    .iter()
+                    .filter(|def| def.visible)
+                    .map(|def| ColumnStructureDirective::Resize {
+                        column_id: def.id,
+                        new_width: AUTO_SIZE_WIDTH,
+                    })
+                    .collect();
 
                 #[cfg(feature = "trace-listview")]
                 tracing::debug!(
-                    "[LV-COMMIT] AutoSizeAll action COMMITTED: {} columns set to width={:.1}",
-                    self.columns.iter().filter(|c| c.visible).count(),
+                    "[LV-COMMIT] AutoSizeAll → emitting {} resize directives (width={:.1})",
+                    directives.len(),
                     AUTO_SIZE_WIDTH
                 );
 
-                // Note: Do NOT set layout_performed = false here.
-                // DoubleClick handler already called cx.invalidate_layout().
-                // Setting it here would break pointer handlers (they bail on !layout_performed).
-                None // Applied directly; no directive needed
+                directives
             }
 
             PendingColumnAction::ResetWidths => {
-                // Reset ALL visible columns to default width.
-                for def in &mut self.columns {
-                    if def.visible {
-                        def.width = DEFAULT_WIDTH;
-                    }
-                }
+                // Emit one Resize directive per visible column.
+                // INV-A: ListView is read-only with respect to width.
+                // INV-B: Conversion to directive happens here; application happens outside.
+                let directives: Vec<ColumnStructureDirective> = self
+                    .columns
+                    .iter()
+                    .filter(|def| def.visible)
+                    .map(|def| ColumnStructureDirective::Resize {
+                        column_id: def.id,
+                        new_width: DEFAULT_WIDTH,
+                    })
+                    .collect();
 
                 #[cfg(feature = "trace-listview")]
                 tracing::debug!(
-                    "[LV-COMMIT] ResetWidths action COMMITTED: {} columns set to width={:.1}",
-                    self.columns.iter().filter(|c| c.visible).count(),
+                    "[LV-COMMIT] ResetWidths → emitting {} resize directives (width={:.1})",
+                    directives.len(),
                     DEFAULT_WIDTH
                 );
 
-                // Note: Do NOT set layout_performed = false here.
-                // DoubleClick handler already called cx.invalidate_layout().
-                None // Applied directly; no directive needed
+                directives
             }
         }
     }
