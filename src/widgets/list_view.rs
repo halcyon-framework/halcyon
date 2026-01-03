@@ -380,6 +380,50 @@ pub enum ColumnHeaderZone {
     ResizeRight,
 }
 
+/// Maximum click arity for a given interaction zone.
+///
+/// This is a recipient-aware policy: different zones care about different
+/// numbers of clicks. Separators only care about double-click (auto-size),
+/// while cell areas may care about triple-click (text selection).
+///
+/// INV-LV-ARITY-POLICY-1: Zone determines max click arity, not global config.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClickArity {
+    /// Single-click only (e.g., buttons).
+    One,
+    /// Up to double-click (e.g., separators for auto-size).
+    Two,
+    /// Unlimited (e.g., text cells for word/line/paragraph selection).
+    Unlimited,
+}
+
+impl ColumnHeaderZone {
+    /// Returns the maximum click arity this zone cares about.
+    ///
+    /// INV-LV-SEP-ARITY-2: Separators have max_click_arity = 2.
+    /// Triple-click is meaningless for separators.
+    pub(crate) fn max_click_arity(self) -> ClickArity {
+        match self {
+            ColumnHeaderZone::ResizeLeft | ColumnHeaderZone::ResizeRight => ClickArity::Two,
+            ColumnHeaderZone::Cell => ClickArity::Unlimited,
+        }
+    }
+}
+
+/// Pending semantic column action.
+///
+/// This is distinct from drag-resize: semantic actions like auto-size are
+/// frame-scheduled intents, not pointer gestures.
+///
+/// INV-LV-ACTION-SEMANTIC-1: These are semantic actions, not gesture states.
+/// INV-LV-ACTION-DISTINCT-1: AutoSize is structurally distinct from drag Resize.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PendingColumnAction {
+    /// Auto-size a column to fit content (DoubleClick on separator).
+    AutoSize { column: ColumnIndex },
+    // future: FitContent, ResetWidth, etc.
+}
+
 /// Result of hit-testing a point against ListView column structure.
 ///
 /// INV-LV-HIT-BOUNDARY-1: Each variant is exclusive; no cross-boundary hits.
@@ -2079,6 +2123,15 @@ pub struct ListView {
     /// INV-LV-44-RESIZE-2: External code polls via take_pending_resize_directive().
     pending_resize_directive: Option<ColumnStructureDirective>,
 
+    /// Pending semantic column action (e.g., auto-size from DoubleClick).
+    ///
+    /// Stage 45B: Semantic actions are distinct from drag-resize gestures.
+    /// Auto-size is a frame-scheduled intent, not a pointer gesture.
+    ///
+    /// INV-LV-ACTION-SEMANTIC-1: Actions here are semantic, not gesture states.
+    /// INV-LV-ACTION-PIPELINE-1: External code polls via take_pending_column_action().
+    pending_column_action: Option<PendingColumnAction>,
+
     // ========================================================================
     // Column Reorder Intent State Machine (Stage 28)
     // ========================================================================
@@ -2194,6 +2247,8 @@ impl ListView {
             resize_intent_x: 0.0,
             // Stage 44: Pending resize directive (no direct column mutation)
             pending_resize_directive: None,
+            // Stage 45B: Pending semantic column action (e.g., auto-size)
+            pending_column_action: None,
             // Stage 28: Column reorder intent state machine
             reorder_intent_state: Cell::new(ColumnReorderIntentState::Idle),
             // Stage 41: External geometry sink for body slots
@@ -3050,6 +3105,38 @@ impl ListView {
     /// * INV-LV-44-RESIZE-2: Directive is consumed exactly once.
     pub fn take_pending_resize_directive(&mut self) -> Option<ColumnStructureDirective> {
         self.pending_resize_directive.take()
+    }
+
+    /// Take the pending column action, converting it to a directive.
+    ///
+    /// Stage 45B: Semantic column actions (like auto-size) are stored as
+    /// `PendingColumnAction` and converted to `ColumnStructureDirective` here.
+    ///
+    /// # Returns
+    /// * `Some(directive)` - The directive to apply (e.g., Resize for AutoSize)
+    /// * `None` - No pending action
+    ///
+    /// # Invariants Enforced
+    /// * INV-LV-ACTION-PIPELINE-1: Action is consumed exactly once.
+    pub fn take_pending_column_action(&mut self) -> Option<ColumnStructureDirective> {
+        let action = self.pending_column_action.take()?;
+
+        match action {
+            PendingColumnAction::AutoSize { column } => {
+                // Convert AutoSize action to Resize directive.
+                // Without content measurement, use a reasonable default width.
+                const AUTO_SIZE_WIDTH: f32 = 150.0;
+
+                // Map visual index to model index to get column_id.
+                let model_idx = self.visual_to_model_index(column.0)?;
+                let column_id = self.columns[model_idx].id;
+
+                Some(ColumnStructureDirective::Resize {
+                    column_id,
+                    new_width: AUTO_SIZE_WIDTH,
+                })
+            }
+        }
     }
 
     /// Map visual column index to model index.
@@ -4718,10 +4805,13 @@ impl Widget for ListView {
             // INV-LV-SEP-ARITY-2: Column separators have max_click_arity = 2.
             // DoubleClick is terminal for separators — execute immediately.
             // Triple-click is meaningless for separators and must not delay action.
+            //
+            // INV-LV-SEP-NO-GESTURE: Column separator DoubleClick MUST NOT start
+            // or finish any pointer gesture (no capture, no drag state, no inertia).
             // ================================================================
             PointerEventKind::DoubleClick => {
                 // Step 1 — Log DoubleClick receipt for verification.
-                #[cfg(debug_assertions)]
+                #[cfg(feature = "trace-listview")]
                 tracing::debug!(
                     "[LV-DBLCLICK] DoubleClick received at ({:.1}, {:.1})",
                     point.x,
@@ -4738,7 +4828,7 @@ impl Widget for ListView {
                 }) = self.hit_test_column(point)
                 {
                     // Step 2 — Log hit-test result.
-                    #[cfg(debug_assertions)]
+                    #[cfg(feature = "trace-listview")]
                     {
                         let zone_str = match zone {
                             ColumnHeaderZone::ResizeLeft => "Left",
@@ -4752,63 +4842,47 @@ impl Widget for ListView {
                         );
                     }
 
-                    // Only auto-size when hitting a resize edge.
-                    match zone {
-                        ColumnHeaderZone::ResizeLeft | ColumnHeaderZone::ResizeRight => {
-                            // Determine which column to auto-size based on edge.
-                            let target_index = match zone {
-                                ColumnHeaderZone::ResizeLeft => {
-                                    // Left edge of column N resizes column N-1.
-                                    if column_index.0 == 0 {
-                                        return false; // No column to left of first column
-                                    }
-                                    column_index.0 - 1
+                    // INV-LV-ARITY-POLICY-1: Use zone's max_click_arity for decision.
+                    if zone.max_click_arity() == ClickArity::Two {
+                        // Determine which column to auto-size based on edge.
+                        let target_index = match zone {
+                            ColumnHeaderZone::ResizeLeft => {
+                                // Left edge of column N resizes column N-1.
+                                if column_index.0 == 0 {
+                                    return false; // No column to left of first column
                                 }
-                                ColumnHeaderZone::ResizeRight => column_index.0,
-                                _ => return false,
-                            };
-
-                            // Map visual index to model index.
-                            if let Some(model_idx) = self.visual_to_model_index(target_index) {
-                                let column_id = self.columns[model_idx].id;
-
-                                // Auto-size width: use a reasonable default (150px).
-                                // Without content measurement, we pick a sensible value.
-                                const AUTO_SIZE_WIDTH: f32 = 150.0;
-
-                                // Emit resize directive.
-                                let directive = crate::model::column_controller::ColumnStructureDirective::Resize {
-                                    column_id,
-                                    new_width: AUTO_SIZE_WIDTH,
-                                };
-                                self.pending_resize_directive = Some(directive);
-
-                                // INV-LV-SEP-ARITY-2: Separator max_click_arity = 2.
-                                // Execute immediately — no waiting for TripleClick.
-                                // Clear all transient resize state NOW.
-                                self.disarm_resize();
-                                self.set_resize_hover(None);
-
-                                #[cfg(debug_assertions)]
-                                tracing::debug!(
-                                    "[LV-DBLCLICK] EXECUTING auto-size: col_idx={} width={}px (state cleared)",
-                                    target_index,
-                                    AUTO_SIZE_WIDTH
-                                );
-
-                                // Invalidate layout for geometry refresh.
-                                self.layout_performed = false;
-                                cx.invalidate_layout();
-                                return true;
+                                column_index.0 - 1
                             }
-                        }
-                        ColumnHeaderZone::Cell => {
-                            // Not on an edge — not an auto-size gesture.
-                            #[cfg(debug_assertions)]
-                            tracing::debug!(
-                                "[LV-DBLCLICK] Cell zone — not a separator, no auto-size"
-                            );
-                        }
+                            ColumnHeaderZone::ResizeRight => column_index.0,
+                            ColumnHeaderZone::Cell => return false,
+                        };
+
+                        // INV-LV-ACTION-SEMANTIC-1: Store semantic action, not directive.
+                        // Directive conversion happens in take_pending_column_action().
+                        self.pending_column_action = Some(PendingColumnAction::AutoSize {
+                            column: ColumnIndex(target_index),
+                        });
+
+                        // INV-LV-SEP-ARITY-2: Separator max_click_arity = 2.
+                        // Execute immediately — no waiting for TripleClick.
+                        // Clear all transient resize state NOW.
+                        self.disarm_resize();
+                        self.set_resize_hover(None);
+
+                        #[cfg(feature = "trace-listview")]
+                        tracing::debug!(
+                            "[LV-DBLCLICK] QUEUED auto-size action: col_idx={} (state cleared)",
+                            target_index
+                        );
+
+                        // Invalidate layout for geometry refresh.
+                        self.layout_performed = false;
+                        cx.invalidate_layout();
+                        return true;
+                    } else {
+                        // Cell zone — not a separator, no auto-size.
+                        #[cfg(feature = "trace-listview")]
+                        tracing::debug!("[LV-DBLCLICK] Cell zone — not a separator, no auto-size");
                     }
                 }
                 false
