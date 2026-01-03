@@ -87,12 +87,24 @@ pub fn text_top_y_centered(container_y: f32, container_height: f32, text_height:
     container_y + (container_height - text_height) / 2.0
 }
 
-/// Font metrics for accurate layout calculations
+/// Font metrics for accurate layout calculations.
+///
+/// # INVARIANT: All values are in PHYSICAL PIXELS
+///
+/// - `ascent`, `descent`, `line_gap`, `line_height` are physical px
+/// - NO logical/DIP units past font backend
+/// - Backends compute: `font_size * scale` then return raw metrics
+/// - Layout math assumes physical px only
+/// - macOS CoreText visual output = reference standard
 #[derive(Debug, Clone, Copy)]
 pub struct TextMetrics {
+    /// Distance from baseline to top of tallest glyph (physical px, positive)
     pub ascent: f32,
+    /// Distance from baseline to bottom of lowest descender (physical px, positive)
     pub descent: f32,
+    /// Additional spacing between lines (physical px)
     pub line_gap: f32,
+    /// Total line height: ascent + descent + line_gap (physical px)
     pub line_height: f32,
 }
 
