@@ -2539,6 +2539,16 @@ impl EventRouter {
                 click_count,
                 ..
             } => {
+                // Step 1 — Instrumentation: Log click_count on every PointerDown.
+                #[cfg(debug_assertions)]
+                tracing::debug!(
+                    "[CORE] PointerDown click_count={} button={:?} pos=({:.1}, {:.1})",
+                    click_count,
+                    button,
+                    pos.x,
+                    pos.y
+                );
+
                 // RFC-HAL-038: Release scroll_capture_owner on PointerDown.
                 // Click ends wheel scroll authority.
                 if self.scroll_capture_owner.is_some() {
@@ -2604,15 +2614,26 @@ impl EventRouter {
                 };
 
                 if capture_consumed {
-                    // RFC-HAL-157 (INV-157-2): Capture consumed the event.
-                    // Skip projected routing and normal routing.
-                    return;
+                    // RFC-HAL-157 (INV-157-2): Capture consumed the Down event.
+                    // Skip projected routing.
+                    //
+                    // INV-MULTICLICK-CAPTURED: For multi-click (click_count >= 2), we MUST
+                    // still synthesize and route DoubleClick/TripleClick to the captured widget.
+                    // The capture-phase widget (e.g. ListView separator) needs to receive the
+                    // multi-click semantic event even though it already handled the raw Down.
+                    if click_count < 2 {
+                        return; // Single click fully handled by capture phase
+                    }
+                    // Fall through: synthesize and route DoubleClick/TripleClick to captured widget
                 }
 
                 // RFC-HAL-131E: Try projected routing for virtualized items
                 // Single click → Select, double/triple click → Activate
                 // If handled, skip normal pointer routing (INV-NO-IMPLICIT-REALIZE-1)
-                if button == PointerButton::Primary {
+                //
+                // INV-MULTICLICK-CAPTURED: Skip projected routing if capture already handled Down.
+                // We're only here to route DoubleClick/TripleClick to the captured widget.
+                if !capture_consumed && button == PointerButton::Primary {
                     if let Some(hit) = tree.hit_test_projected(pos.x, pos.y) {
                         let action = if click_count >= 2 {
                             crate::core::input_projection::ProjectedAction::Activate
@@ -2638,6 +2659,14 @@ impl EventRouter {
                 } else {
                     PointerEventKind::Down
                 };
+
+                // Step 1 — Instrumentation: Log synthesized kind.
+                #[cfg(debug_assertions)]
+                tracing::debug!(
+                    "[CORE] Synthesized kind={:?} from click_count={}",
+                    kind,
+                    click_count
+                );
 
                 let pointer_event = PointerEvent {
                     global_pos: (pos.x, pos.y),

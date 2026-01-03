@@ -4716,6 +4716,14 @@ impl Widget for ListView {
             // No arming, no capture, no gesture commit.
             // ================================================================
             PointerEventKind::DoubleClick => {
+                // Step 1 — Instrumentation: Log DoubleClick receipt for verification.
+                #[cfg(debug_assertions)]
+                tracing::debug!(
+                    "[LV] DoubleClick received at ({:.1}, {:.1})",
+                    point.x,
+                    point.y
+                );
+
                 if !self.layout_performed {
                     return false;
                 }
@@ -4725,6 +4733,21 @@ impl Widget for ListView {
                     column_index, zone, ..
                 }) = self.hit_test_column(point)
                 {
+                    // Step 1 — Instrumentation: Log hit-test result.
+                    #[cfg(debug_assertions)]
+                    {
+                        let zone_str = match zone {
+                            ColumnHeaderZone::ResizeLeft => "Left",
+                            ColumnHeaderZone::ResizeRight => "Right",
+                            ColumnHeaderZone::Cell => "Cell",
+                        };
+                        tracing::debug!(
+                            "[LV] DoubleClick received on separator idx={} zone={}",
+                            column_index.0,
+                            zone_str
+                        );
+                    }
+
                     // Only auto-size when hitting a resize edge.
                     match zone {
                         ColumnHeaderZone::ResizeLeft | ColumnHeaderZone::ResizeRight => {

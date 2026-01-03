@@ -1871,6 +1871,7 @@ impl WgpuRenderer {
 
                 // PHASE 2: Process each glyph (rasterize if needed, build quads)
                 for (glyph, key) in glyph_run.glyphs.iter().zip(glyph_keys.iter()) {
+                    /*
                     // Check atlas cache first
                     #[cfg(debug_assertions)]
                     {
@@ -1880,6 +1881,7 @@ impl WgpuRenderer {
                             key.glyph_id, key.font_id, atlas_hit
                         );
                     }
+                     */
 
                     let atlas_entry = if let Some(entry) = self.glyph_atlas.get(key) {
                         entry

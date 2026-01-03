@@ -11,6 +11,7 @@ use crate::core::event::{
 };
 use crate::core::math::Point;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 // ============================================================================
@@ -120,10 +121,14 @@ struct ActiveDrag {
 }
 
 /// Per-button click tracking state
+/// RFC-HAL-DoubleClick: Coordinates stored in RAW WINDOW-LOGICAL space.
+/// This space is invariant across capture/layout cycles.
 #[derive(Debug, Clone)]
 struct ButtonClickState {
     last_click_time: Option<Instant>,
-    last_click_pos: Option<Point>,
+    /// Position in raw window-logical coordinates (NOT widget-local, NOT layout-relative).
+    /// Computed as physical_pos / scale_factor in platform thread BEFORE any layout transforms.
+    last_click_pos_raw: Option<Point>,
     click_count: u8,
 }
 
@@ -131,7 +136,7 @@ impl Default for ButtonClickState {
     fn default() -> Self {
         Self {
             last_click_time: None,
-            last_click_pos: None,
+            last_click_pos_raw: None,
             click_count: 0,
         }
     }
@@ -153,8 +158,10 @@ pub struct PointerFusionState {
     current_pos: Point,
     /// Current button states
     buttons: PointerButtonsState,
-    /// Click tracking per button
-    click_state: [ButtonClickState; 3], // Primary, Secondary, Auxiliary
+    /// Click tracking per (device, button) - [Mouse, Touchpad] × [Primary, Secondary, Auxiliary]
+    /// RFC-HAL-DoubleClick: Decoupled from capture/session lifecycle.
+    /// This ensures multi-click detection survives pointer capture teardown.
+    click_state: [[ButtonClickState; 3]; 2],
     /// Drag tracking per button
     drag_state: [ButtonDragState; 3],
     /// Active drag if any
@@ -174,10 +181,17 @@ impl PointerFusionState {
         Self {
             current_pos: Point::zero(),
             buttons: PointerButtonsState::default(),
-            click_state: Default::default(),
+            click_state: Default::default(), // [[ButtonClickState; 3]; 2] - all None/0
             drag_state: Default::default(),
             active_drag: None,
             device: PointerDevice::Mouse,
+        }
+    }
+
+    fn device_index(device: PointerDevice) -> usize {
+        match device {
+            PointerDevice::Mouse => 0,
+            PointerDevice::Touchpad => 1,
         }
     }
 
@@ -189,29 +203,90 @@ impl PointerFusionState {
         }
     }
 
-    /// Check and update click count, returns click count for this press
-    fn check_click(&mut self, button: PointerButton, pos: Point, time: Instant) -> u8 {
-        let idx = Self::button_index(button);
-        let state = &mut self.click_state[idx];
+    /// Check and update click count, returns click count for this press.
+    /// RFC-HAL-DoubleClick: Now per-device AND per-button to survive capture teardown.
+    /// INVARIANT: `pos_raw` must be in raw window-logical coordinates (physical / scale_factor).
+    /// This coordinate space is invariant across capture/layout/scroll cycles.
+    /// Multi-click detection invariant:
+    /// "Multi-click spans multiple pointer sessions.
+    ///  Session teardown MUST NOT affect click history."
+    ///
+    /// Click state resets ONLY when:
+    /// - Time threshold exceeded (>200ms between clicks)
+    /// - Distance threshold exceeded (>4px between click positions)
+    /// - Device or button changes (tracked separately per device/button)
+    fn check_click(
+        &mut self,
+        device: PointerDevice,
+        button: PointerButton,
+        pos_raw: Point,
+        time: Instant,
+    ) -> u8 {
+        let dev_idx = Self::device_index(device);
+        let btn_idx = Self::button_index(button);
+        let state = &mut self.click_state[dev_idx][btn_idx];
 
-        let is_multi_click = if let (Some(last_time), Some(last_pos)) =
-            (state.last_click_time, state.last_click_pos)
+        // PROOF LOG: Show state BEFORE check to diagnose multi-click failure
+        let has_prior = state.last_click_time.is_some() && state.last_click_pos_raw.is_some();
+        tracing::info!(
+            "[FUSION] check_click: has_prior={} prev_count={}",
+            has_prior,
+            state.click_count
+        );
+
+        let is_multi_click = if let (Some(last_time), Some(last_pos_raw)) =
+            (state.last_click_time, state.last_click_pos_raw)
         {
             let time_diff = time.duration_since(last_time).as_millis();
-            let distance = pos.distance(last_pos);
-            time_diff <= DOUBLE_CLICK_THRESHOLD_MS && distance < CLICK_DISTANCE_THRESHOLD
+            let distance = pos_raw.distance(last_pos_raw);
+
+            let result =
+                time_diff <= DOUBLE_CLICK_THRESHOLD_MS && distance < CLICK_DISTANCE_THRESHOLD;
+
+            // PROOF LOG: Show thresholds and result
+            tracing::info!(
+                "[FUSION] multi-click: dt={}ms (max={}) dist={:.1}px (max={:.1}) → {}",
+                time_diff,
+                DOUBLE_CLICK_THRESHOLD_MS,
+                distance,
+                CLICK_DISTANCE_THRESHOLD,
+                if result { "MULTI" } else { "RESET" }
+            );
+
+            result
         } else {
+            tracing::info!("[FUSION] first click (no prior state)");
             false
         };
 
         if is_multi_click {
             state.click_count = (state.click_count % MAX_CLICK_COUNT) + 1;
         } else {
+            // PROOF LOG: Document why click history is being reset
+            if state.click_count > 0 {
+                tracing::info!(
+                    "[FUSION] click_count RESET: was {} → 1 (threshold exceeded or first click)",
+                    state.click_count
+                );
+            }
             state.click_count = 1;
         }
 
         state.last_click_time = Some(time);
-        state.last_click_pos = Some(pos);
+        state.last_click_pos_raw = Some(pos_raw);
+
+        // PROOF LOG: Final result
+        tracing::info!(
+            "[FUSION] check_click result: click_count={} → {}",
+            state.click_count,
+            if state.click_count == 2 {
+                "DOUBLE-CLICK"
+            } else if state.click_count == 3 {
+                "TRIPLE-CLICK"
+            } else {
+                "single"
+            }
+        );
 
         state.click_count
     }
@@ -411,9 +486,14 @@ impl ShortcutFusionState {
 //   - Frame-end               (caller calls flush() before render)
 // ----------------------------------------------------------------------------
 
+/// Static counter for fusion instance IDs
+static NEXT_FUSION_ID: AtomicU64 = AtomicU64::new(1);
+
 /// Main input fusion engine - converts raw events to fused events
 #[derive(Debug)]
 pub struct InputFusion {
+    /// Unique ID for this fusion instance (for persistence debugging)
+    fusion_id: u64,
     pointer_state: PointerFusionState,
     keyboard_state: KeyboardFusionState,
     scroll_state: ScrollFusionState,
@@ -437,7 +517,11 @@ impl Default for InputFusion {
 
 impl InputFusion {
     pub fn new() -> Self {
+        let fusion_id = NEXT_FUSION_ID.fetch_add(1, Ordering::Relaxed);
+        tracing::info!("[FUSION] created id={}", fusion_id);
+
         Self {
+            fusion_id,
             pointer_state: PointerFusionState::new(),
             keyboard_state: KeyboardFusionState::new(),
             scroll_state: ScrollFusionState::new(),
@@ -799,6 +883,14 @@ impl InputFusion {
 
         match state {
             ButtonState::Pressed => {
+                // Log fusion_id on EVERY PointerDown to prove persistence
+                tracing::info!(
+                    "[FUSION {}] PointerDown device={:?} button={:?}",
+                    self.fusion_id,
+                    device,
+                    button
+                );
+
                 self.pointer_state.buttons.set(button, true);
 
                 // Record for potential drag
@@ -808,7 +900,10 @@ impl InputFusion {
                 };
 
                 // Check click count
-                let click_count = self.pointer_state.check_click(button, position, time);
+                // RFC-HAL-DoubleClick: Pass device for per-device click tracking
+                let click_count = self
+                    .pointer_state
+                    .check_click(device, button, position, time);
 
                 out.push(FusedInputEvent::PointerDown {
                     time,
