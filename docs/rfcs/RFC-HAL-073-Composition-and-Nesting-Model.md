@@ -12,6 +12,7 @@
 * RFC-HAL-071 Animation DSL
 * RFC-HAL-072 Declarative StyleSheets
 * RFC-HAL-024 Absolute Logical Space
+* RFC-HAL-092 Unified Typography Rules
 
 **Implements:**
 A deterministic, hierarchical **style inheritance & composition system** that allows:

@@ -14,6 +14,8 @@
 * RFC-HAL-048 Text Layout Engine
 * RFC-HAL-022 Layout Pass Model
 * RFC-HAL-071 Animation DSL
+* RFC-HAL-090 Logical Grid & Compact Layout Rules
+* RFC-HAL-096 Color System & Semantic Palette
 
 **Implements:**
 A unified **style language** (like CSS but sane, deterministic, Rust-native) for Halcyon:

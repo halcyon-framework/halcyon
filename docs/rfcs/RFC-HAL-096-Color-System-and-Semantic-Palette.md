@@ -130,6 +130,25 @@ Deeper contrast for emphasis.
 Δ luminance = ±8–10%
 ```
 
+### **Surface-Content — Input & Data Surfaces**
+
+Used for:
+
+* text fields
+* text areas
+* list rows (default state)
+* table cells
+* tree rows
+* editable content regions
+
+A softer "paper-white" tone that reduces eye strain for reading and editing surfaces.
+
+Contrast relative to Surface-0:
+
+```
+Δ luminance = ±1–2% (subtle warmth)
+```
+
 ### **Surface-Chrome — Window Frame**
 
 Used for:
@@ -387,6 +406,7 @@ Concrete values implementing the semantic tokens above.
 |------------------|-----------|--------------------------------|
 | Surface-Chrome   | `#0D0E10` | Title bar, window frame        |
 | Surface-0        | `#141618` | Main canvas background         |
+| Surface-Content  | `#1A1C1E` | Text fields, lists, table cells|
 | Surface-1        | `#1C1E22` | Sidebars, panels               |
 | Surface-2        | `#24272C` | Hover states, selected rows    |
 | Surface-3        | `#2C3038` | Dropdowns, popovers, tooltips  |
@@ -454,6 +474,7 @@ Concrete values implementing the semantic tokens above.
 |------------------|-----------|--------------------------------|
 | Surface-Chrome   | `#E8EAED` | Title bar, window frame        |
 | Surface-0        | `#FFFFFF` | Main canvas background         |
+| Surface-Content  | `#F5F6F7` | Text fields, lists, table cells|
 | Surface-1        | `#F5F6F7` | Sidebars, panels               |
 | Surface-2        | `#EBEDEF` | Hover states, selected rows    |
 | Surface-3        | `#E0E2E5` | Dropdowns, popovers, tooltips  |

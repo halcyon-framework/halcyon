@@ -14,7 +14,7 @@
 * RFC-HAL-075 SIMD Merge Engine
 * RFC-HAL-076 StyleCache v2
 * RFC-HAL-046 Widget Model v2
-* RFC-HAL-115 Unified Timing & Animation Clock
+* RFC-HAL-041 Unified Timing & Animation Clock
 
 **Implements:**
 A **low-cost, cache-friendly animation system** built directly into the style pipeline, with zero per-widget heap allocations and zero virtual dispatch.

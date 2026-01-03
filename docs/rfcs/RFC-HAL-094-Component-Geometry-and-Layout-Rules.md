@@ -241,13 +241,24 @@ alignment    = vertical center
 
 ### **7.3 States**
 
-| State    | Border         | Background  |
-|----------|----------------|-------------|
-| Default  | Border-Default | Surface-0   |
-| Hover    | Border-Strong  | Surface-0   |
-| Focus    | Border-Focus   | Surface-0   |
-| Error    | Error          | Surface-0   |
-| Disabled | Border-Subtle  | Surface-1   |
+| State    | Border         | Background       |
+|----------|----------------|------------------|
+| Default  | Border-Default | Surface-Content  |
+| Hover    | Border-Strong  | Surface-Content  |
+| Focus    | Border-Focus   | Surface-Content  |
+| Error    | Error          | Surface-Content  |
+| Disabled | Border-Subtle  | Surface-1        |
+
+### **7.4 Text Areas (Multiline)**
+
+Text areas follow identical rules to single-line input fields:
+
+* Background: `Surface-Content`
+* Border: `Border-Default` (same as input)
+* Radius: `R-XS` (2px)
+* Padding: `P-S` horizontal, `P-XS` vertical
+
+Min-height should be at least 3× line-height (e.g., 48px for 16px line-height).
 
 ---
 
@@ -295,6 +306,7 @@ Animation: position only, 100ms ease-out. No scale effects.
 | Vertical pad   | P-XS (4)| P-XS (4) |
 | Icon size      | I-S (12)| I-S (12) |
 | Icon-text gap  | S-XS (4)| S-XS (4) |
+| Background     | Surface-Content | Surface-Content |
 
 ### **9.2 Table Rows**
 
@@ -303,6 +315,7 @@ Animation: position only, 100ms ease-out. No scale effects.
 | Row height     | 24 px   | 28 px    |
 | Cell padding   | P-S (6) | P-S (6)  |
 | Border         | Bottom only, Border-Subtle |
+| Background     | Surface-Content | Surface-Content |
 
 ### **9.3 Selection**
 
@@ -322,6 +335,8 @@ Extends list geometry.
 ### **10.1 Row Height**
 
 Same as list rows: 20–24 px depending on density.
+
+Background: `Surface-Content` (same as list rows).
 
 ### **10.2 Indentation**
 

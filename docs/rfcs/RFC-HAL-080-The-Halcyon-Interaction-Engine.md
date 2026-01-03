@@ -17,7 +17,7 @@
 * RFC-HAL-077 Style Animations
 * RFC-HAL-078 Layout Transitions
 * RFC-HAL-079 Unified Event Flow v3
-* RFC-HAL-115 Unified Timing & Animation Clock
+* RFC-HAL-041 Unified Timing & Animation Clock
 
 **Implements:**
 A new internal system that unifies **events → widgets → style → animations → state → updates** under a single deterministic subsystem:

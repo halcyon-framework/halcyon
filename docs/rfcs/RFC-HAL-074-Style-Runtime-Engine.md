@@ -14,6 +14,7 @@
 * RFC-HAL-073 Composition & Nesting Model
 * RFC-HAL-009 Event Routing
 * RFC-HAL-024 Absolute Logical Space
+* RFC-HAL-091 Adaptive Density Modes
 
 **Implements:**
 The **runtime system** that takes all declarative + inherited + variant + mixin rules and turns them into **actual effective runtime styles**, including:
