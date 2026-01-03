@@ -1,7 +1,16 @@
 # RFC-HAL-118C: ListView Column Presentation Contract
 
-**Status:** Draft / Binding (once accepted)
+**Status:** Implemented — Complete (ListView v1)
 **Layer:** Presentation (Visual Only)
+
+---
+
+## Changelog
+
+- 2026-01 — Marked implemented after ListView v1 completion
+
+---
+
 **Scope:** ListView column visual semantics
 **Depends on:** RFC-HAL-118B
 **Enables:** RFC-HAL-118I, RFC-HAL-118J, RFC-HAL-118D
@@ -231,5 +240,19 @@ RFC-HAL-118C locks down **what a column looks like**, nothing more.
 
 It is narrow, strict, and intentionally boring.
 
-That’s the point.
+That's the point.
 
+---
+
+## Implementation Notes (ListView v1)
+
+Column presentation is implemented via `ComputedColumnGeometry` which provides per-column x-position and width. Separators are drawn by `ListViewContentContainer::paint()`. Header/footer rendering uses the same geometry as body. Column padding (`HEADER_CELL_PADDING_X`) is applied uniformly.
+
+---
+
+## Implementation Reference
+
+- `ComputedColumnGeometry` — per-frame column layout
+- `ColumnVisibleRect` — individual column x/width
+- `HEADER_CELL_PADDING_X` — horizontal cell padding
+- `ListViewContentContainer::paint()` — separator rendering

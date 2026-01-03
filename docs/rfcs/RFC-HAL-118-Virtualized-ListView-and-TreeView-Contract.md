@@ -2,10 +2,16 @@
 
 **Virtualized ListView & TreeView Contract**
 
-**Status:** Design — Approved
+**Status:** Implemented — Complete (ListView v1)
 **Scope:** Virtualization architecture for large item collections
 **Applies to:** VirtualizedListView, VirtualizedTreeView, VirtualizedTable
 **Non-Goals:** Selection semantics (RFC-114), tree interaction (RFC-116), column headers (RFC-117), styling
+
+---
+
+## Changelog
+
+- 2026-01 — Marked implemented after ListView v1 completion
 
 ---
 
@@ -379,10 +385,28 @@ Any implementation where state depends on realization is **architecturally inval
 
 ---
 
+---
+
+## Implementation Notes (ListView v1)
+
+The virtualization contract is implemented via the `List` widget (`src/widgets/list.rs`), which realizes a fixed pool of slot widgets based on viewport visibility. Selection, focus, and interaction states are keyed by `LogicalItemId`, surviving realization churn. Scroll anchoring preserves position on data changes.
+
+---
+
+## Implementation Reference
+
+- `List` — virtualized list container with slot pool
+- `VirtualizedSlot` — demo slot widget for virtualization testing
+- `LogicalItemId` — stable item identity for selection/focus
+- `ListInteractionModel` — selection and interaction state owner
+- `visible_range()` / `realized_range()` — viewport-driven realization
+
+---
+
 ## Validation Checklist
 
-- [ ] Scope is non-overlapping with other RFCs
-- [ ] Ownership boundaries are explicit
-- [ ] All cross-RFC references are valid
-- [ ] Forbidden behaviors are explicitly listed
-- [ ] Behavior is mechanically testable
+- [x] Scope is non-overlapping with other RFCs
+- [x] Ownership boundaries are explicit
+- [x] All cross-RFC references are valid
+- [x] Forbidden behaviors are explicitly listed
+- [x] Behavior is mechanically testable

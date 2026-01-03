@@ -1,7 +1,16 @@
 # RFC-HAL-118B: ListView — Columnar List Contract
 
-**Status:** Design / Binding
+**Status:** Implemented — Complete (ListView v1)
 **Layer:** Widget (Tier-1 Composite)
+
+---
+
+## Changelog
+
+- 2026-01 — Marked implemented after ListView v1 completion
+
+---
+
 **Depends on:**
 
 * RFC-HAL-010 (Widget System)
@@ -350,6 +359,43 @@ A ListView implementation is compliant iff:
 > ListView is a columnar projection of List.**
 
 Anything else is illegal.
+
+---
+
+## ListView v1 Binding Invariants
+
+The following invariants are binding for all ListView v1 implementations:
+
+**INV-LV-V1-WIDTH-1**: Column widths are owned exclusively by `ColumnStructureController`. ListView never mutates width directly.
+
+**INV-LV-V1-MEASURE-1**: ListView NEVER fabricates cell content measurements. Header text is measured only because ListView renders it.
+
+**INV-LV-V1-MEASURE-2**: Cell content measurement is owned by slots and reported upstream via `ColumnContentWidthSink`.
+
+**INV-LV-V1-AUTOSIZE-1**: Auto-size width derives from ACTUAL rendered content, not estimates or fabricated samples.
+
+**INV-LV-V1-AUTOSIZE-2**: Auto-size actions emit directives (`ColumnStructureDirective`), never mutate state directly.
+
+**INV-LV-V1-CLICK-1**: Multi-click behavior is recipient-aware. Double-click on separator triggers auto-size. Higher arity is not suppressed.
+
+**INV-LV-V1-FOCUS-1**: Modifier state is reset on window focus loss.
+
+---
+
+## Implementation Notes (ListView v1)
+
+ListView is implemented as a composite widget with three child containers: `ListViewHeaderContainer`, `ListViewContentContainer` (wrapping ScrollArea → List), and `ListViewFooterContainer`. Column geometry is computed once per frame and shared across all bands. Header/footer remain fixed while body scrolls vertically.
+
+---
+
+## Implementation Reference
+
+- `ListView` — main columnar list composite widget
+- `ListViewHeaderContainer` — fixed header band container
+- `ListViewContentContainer` — scrollable body region (owns ScrollArea)
+- `ListViewFooterContainer` — fixed footer band container
+- `ComputedColumnGeometry` — per-frame column layout snapshot
+- `ColumnDef` — column definition (id, width, header, visibility)
 
 ---
 

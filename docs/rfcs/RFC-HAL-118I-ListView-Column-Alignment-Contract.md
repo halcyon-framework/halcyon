@@ -1,7 +1,15 @@
 # RFC-HAL-118I: ListView Column Alignment Contract
 
-**Status:** Binding
+**Status:** Binding — Implemented (ListView v1)
 **Scope:** ListView only
+
+---
+
+## Changelog
+
+- 2026-01 — Marked implemented after ListView v1 completion
+
+---
 **Layer:** Column presentation semantics
 **Depends on:** RFC-HAL-118B, RFC-HAL-118C
 **Enables:** RFC-HAL-118D, RFC-HAL-118E, RFC-HAL-118F, RFC-HAL-118G, RFC-HAL-118H, RFC-HAL-118K

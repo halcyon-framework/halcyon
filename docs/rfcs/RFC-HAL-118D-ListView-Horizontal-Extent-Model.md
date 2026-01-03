@@ -1,7 +1,15 @@
 # RFC-HAL-118D: ListView Horizontal Extent Model
 
-**Status:** Draft / Binding (once accepted)
+**Status:** Implemented — Complete (ListView v1)
 **Layer:** Layout / Viewport Geometry
+
+---
+
+## Changelog
+
+- 2026-01 — Marked implemented after ListView v1 completion
+
+---
 **Scope:** Horizontal extent, overflow, and scrolling semantics for ListView
 **Depends on:** RFC-HAL-118B, RFC-HAL-118C, RFC-HAL-118I, RFC-HAL-118J
 **Enables:** RFC-HAL-118E, RFC-HAL-118F, RFC-HAL-118G, RFC-HAL-118H, RFC-HAL-118K

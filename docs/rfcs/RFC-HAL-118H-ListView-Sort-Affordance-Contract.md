@@ -1,7 +1,15 @@
 # RFC-HAL-118H: ListView Sort Affordance Contract
 
-**Status:** Draft / Binding (once accepted)
+**Status:** Partially Implemented (ListView v1)
 **Layer:** Interaction Affordance / UI Signaling
+
+---
+
+## Changelog
+
+- 2026-01 — Marked partially implemented. Sort intent signaling deferred to ListView v2.
+
+---
 **Scope:** Sort affordances and signaling for ListView columns
 **Depends on:** RFC-HAL-118C, RFC-HAL-118G
 **Explicitly Does NOT Depend On:** Data model, sorting execution, query logic

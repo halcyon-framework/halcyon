@@ -1,7 +1,15 @@
 # RFC-HAL-118P: ListView Band Height Resolution
 
-**Status:** Draft
+**Status:** Implemented — Complete (ListView v1)
 **Layer:** ListView / Header–Footer Bands
+
+---
+
+## Changelog
+
+- 2026-01 — Marked implemented after ListView v1 completion
+
+---
 
 **Depends on:**
 
@@ -166,3 +174,18 @@ Header and footer bands are:
 * Renderer-managed internally
 
 ListView provides structure, not styling magic.
+
+---
+
+## Implementation Notes (ListView v1)
+
+Band heights (`header_height`, `footer_height`) are host-provided fixed scalars. Layout computes three non-overlapping rects (header, body, footer) with strict clipping. All band rendering is clipped to band bounds via `begin_clip()`/`end_clip()`.
+
+---
+
+## Implementation Reference
+
+- `ListView::header_height` / `footer_height` — fixed band heights
+- `ListView::frame_header_height` / `frame_body_height` — resolved heights
+- `ListViewHeaderContainer::paint()` — header clipping
+- `ListViewFooterContainer::paint()` — footer clipping

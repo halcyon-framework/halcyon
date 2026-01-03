@@ -1,10 +1,16 @@
 # RFC-HAL-118A: List v1 Scope and Non-Goals
 
-**Status:** Binding  
-**Layer:** Widget contract (List)  
-**Depends on:** RFC-HAL-118, RFC-HAL-114, RFC-HAL-131A/B/C  
-**Affects:** `src/widgets/list.rs`, `src/widgets/list_item.rs`  
-**Audience:** Engine, Widget, and Demo authors  
+**Status:** Binding — Implemented (ListView v1)
+**Layer:** Widget contract (List)
+**Depends on:** RFC-HAL-118, RFC-HAL-114, RFC-HAL-131A/B/C
+**Affects:** `src/widgets/list.rs`, `src/widgets/list_item.rs`
+**Audience:** Engine, Widget, and Demo authors
+
+---
+
+## Changelog
+
+- 2026-01 — Marked implemented after ListView v1 completion  
 
 ---
 

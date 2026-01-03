@@ -1,7 +1,15 @@
 # RFC-HAL-118O: ListView Column Visibility Contract
 
-**Status:** Draft
+**Status:** Implemented — Complete (ListView v1)
 **Layer:** ListView / Column Projection
+
+---
+
+## Changelog
+
+- 2026-01 — Marked implemented after ListView v1 completion
+
+---
 
 **Depends on:**
 
@@ -164,6 +172,20 @@ This RFC prevents that.
 
 Column visibility is explicit, external, and structural.
 
-Hidden means **gone**, not “drawn differently.”
+Hidden means **gone**, not "drawn differently."
 
 No shortcuts.
+
+---
+
+## Implementation Notes (ListView v1)
+
+Column visibility is a boolean field in `ColumnDef`. Hidden columns are filtered out during `compute_column_geometry()` and do not participate in layout, hit-testing, or rendering. Visibility is externally owned via `ColumnStructureController`.
+
+---
+
+## Implementation Reference
+
+- `ColumnDef::visible` — visibility flag
+- `ListView::compute_column_geometry()` — filters hidden columns
+- `ColumnStructureController` — visibility state owner

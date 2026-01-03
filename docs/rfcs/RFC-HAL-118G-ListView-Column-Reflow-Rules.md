@@ -1,7 +1,15 @@
 # RFC-HAL-118G: ListView Column Reflow Rules
 
-**Status:** Draft / Binding (once accepted)
+**Status:** Implemented — Complete (ListView v1)
 **Layer:** Layout Resolution / Reflow Semantics
+
+---
+
+## Changelog
+
+- 2026-01 — Marked implemented after ListView v1 completion
+
+---
 **Scope:** Column positioning and reflow rules for ListView
 **Depends on:** RFC-HAL-118F
 **Enables:** RFC-HAL-118H, RFC-HAL-118K

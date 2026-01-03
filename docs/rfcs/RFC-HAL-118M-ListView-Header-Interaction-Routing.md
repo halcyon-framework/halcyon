@@ -1,7 +1,15 @@
 # RFC-HAL-118M: ListView Header Interaction Routing
 
-**Status:** Draft
+**Status:** Implemented — Complete (ListView v1)
 **Layer:** ListView / Header Interaction Routing
+
+---
+
+## Changelog
+
+- 2026-01 — Marked implemented after ListView v1 completion
+
+---
 
 **Depends on:**
 
@@ -269,3 +277,18 @@ No accidental coupling.
 This RFC freezes ListView header interaction routing as a **closed system**.
 
 Once pointer input enters the header, it **never leaks out** until resolution.
+
+---
+
+## Implementation Notes (ListView v1)
+
+Header interaction routing is implemented in `ListView::handle_event()`. Resize mode captures pointer on PointerDown in resize gutter and persists until PointerUp. Header events never propagate to List body. Multi-click arity (double-click for auto-size) is tracked via `ClickTracker`.
+
+---
+
+## Implementation Reference
+
+- `ListView::handle_event()` — header event routing
+- `ListView::active_resize` — resize drag state
+- `ClickTracker` — multi-click detection for auto-size
+- `PendingColumnAction` — action queue for resize/auto-size

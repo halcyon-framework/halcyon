@@ -1,7 +1,15 @@
 # RFC-HAL-118K: ListView Column Pinning Preparation
 
-**Status:** Binding
+**Status:** Binding — Preparation Only (ListView v1)
 **Scope:** ListView only
+
+---
+
+## Changelog
+
+- 2026-01 — Marked as preparation RFC. Actual pinning deferred to ListView v2.
+
+---
 **Layer:** Column layout / future interaction preparation
 **Depends on:** RFC-HAL-118E, RFC-HAL-118G
 **Related:** RFC-HAL-118H

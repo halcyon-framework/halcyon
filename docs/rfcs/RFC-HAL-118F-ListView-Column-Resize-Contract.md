@@ -1,7 +1,16 @@
 # RFC-HAL-118F: ListView Column Resize Contract
 
-**Status:** Draft / Binding (once accepted)
+**Status:** Implemented — Complete (ListView v1)
 **Layer:** Column Interaction / Layout Contract
+
+---
+
+## Changelog
+
+- 2026-01 — Marked implemented after ListView v1 completion
+
+---
+
 **Scope:** Column resize semantics and invariants for ListView
 **Depends on:** RFC-HAL-118D, RFC-HAL-118E
 **Enables:** RFC-HAL-118G, RFC-HAL-118H, RFC-HAL-118K
@@ -213,3 +222,18 @@ It establishes resizing as:
 * a layout mutation
 * a width-only operation
 * fully orthogonal to scrolling and interaction
+
+---
+
+## Implementation Notes (ListView v1)
+
+Column resize is implemented via drag interaction in the resize gutter. During drag, `active_resize` tracks the drag state. On release, a `ColumnStructureDirective::Resize` is emitted. Header, body, and footer remain aligned via shared `ComputedColumnGeometry`. Auto-size (double-click) uses content-based width measurement.
+
+---
+
+## Implementation Reference
+
+- `ListView::active_resize` — drag state tracking
+- `ColumnStructureDirective::Resize` — width change intent
+- `MIN_COLUMN_WIDTH_PX` / `MAX_AUTO_COLUMN_WIDTH` — width constraints
+- `compute_auto_width()` — content-based auto-sizing

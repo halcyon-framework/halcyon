@@ -1,11 +1,19 @@
 # RFC-HAL-118Q — ListView Intent / Directive Semantic Lock
 
-**Status:** Binding (retroactive)
+**Status:** Binding — Implemented (ListView v1)
 **Series:** RFC-HAL-118* (ListView)
 **Stage:** 11
 **Applies to:** ListView column interaction pipeline
 **Introduces new behavior:** No
 **Locks existing behavior:** Yes
+
+---
+
+## Changelog
+
+- 2026-01 — Marked implemented after ListView v1 completion
+
+---
 
 ## 1. Purpose
 

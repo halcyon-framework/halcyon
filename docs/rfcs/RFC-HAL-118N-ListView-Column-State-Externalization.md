@@ -1,7 +1,15 @@
 # RFC-HAL-118N: ListView Column State Externalization
 
-**Status:** Draft
+**Status:** Implemented — Complete (ListView v1)
 **Layer:** ListView / State Ownership
+
+---
+
+## Changelog
+
+- 2026-01 — Marked implemented after ListView v1 completion
+
+---
 
 **Depends on:**
 
@@ -201,3 +209,19 @@ Column state lives **outside** ListView.
 ListView is a pure projection of externally-owned state plus emitted intents.
 
 No exceptions.
+
+---
+
+## Implementation Notes (ListView v1)
+
+Column state is externalized to `ColumnStructureController`. ListView emits `ColumnStructureDirective` (Resize, Reorder, etc.) via `take_pending_column_action()` and `take_pending_resize_directive()`. The host applies directives to the controller, then syncs updated state back to ListView via `set_columns()`.
+
+---
+
+## Implementation Reference
+
+- `ColumnStructureController` — external column state owner
+- `ColumnStructureDirective` — resize/reorder intent
+- `ListView::take_pending_column_action()` — emit pending actions
+- `ListView::take_pending_resize_directive()` — emit resize directive
+- `ListView::set_columns()` — sync state from controller

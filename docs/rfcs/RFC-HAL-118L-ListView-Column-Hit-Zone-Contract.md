@@ -1,7 +1,15 @@
 # RFC-HAL-118L: ListView Column Hit-Zone Contract
 
-**Status:** Draft
+**Status:** Implemented — Complete (ListView v1)
 **Layer:** ListView / Header Interaction Geometry
+
+---
+
+## Changelog
+
+- 2026-01 — Marked implemented after ListView v1 completion
+
+---
 
 **Depends on:**
 
@@ -216,3 +224,17 @@ This RFC does not define:
 This RFC freezes ListView header hit geometry as **law**.
 
 All future header behavior is built **on top of it**, never around it.
+
+---
+
+## Implementation Notes (ListView v1)
+
+Hit-zones are implemented via `ListView::hit_test_column()` which returns both column index and separator proximity. The resize gutter width is defined by `RESIZE_ZONE_HALF_WIDTH`. Priority order (resize > separator > sort > inert) is enforced in event handling.
+
+---
+
+## Implementation Reference
+
+- `ListView::hit_test_column()` — column and separator hit detection
+- `RESIZE_ZONE_HALF_WIDTH` — resize gutter half-width constant
+- `HitTestColumnResult` — result type with column index and separator info

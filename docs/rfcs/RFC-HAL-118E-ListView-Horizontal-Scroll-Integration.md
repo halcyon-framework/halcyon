@@ -1,7 +1,15 @@
 # RFC-HAL-118E: ListView Horizontal Scroll Integration
 
-**Status:** Draft / Binding (once accepted)
+**Status:** Implemented — Complete (ListView v1)
 **Layer:** Scroll Integration / Viewport Wiring
+
+---
+
+## Changelog
+
+- 2026-01 — Marked implemented after ListView v1 completion
+
+---
 **Scope:** Horizontal scroll plumbing for ListView
 **Depends on:** RFC-HAL-118B, RFC-HAL-118C, RFC-HAL-118I, RFC-HAL-118J, RFC-HAL-118D
 **Enables:** RFC-HAL-118F, RFC-HAL-118G, RFC-HAL-118H, RFC-HAL-118K
