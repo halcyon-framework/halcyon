@@ -3131,6 +3131,14 @@ impl ListView {
                 let model_idx = self.visual_to_model_index(column.0)?;
                 let column_id = self.columns[model_idx].id;
 
+                #[cfg(feature = "trace-listview")]
+                tracing::debug!(
+                    "[LV-COMMIT] AutoSize action COMMITTED: visual_idx={} → column_id={:?} width={:.1}",
+                    column.0,
+                    column_id,
+                    AUTO_SIZE_WIDTH
+                );
+
                 Some(ColumnStructureDirective::Resize {
                     column_id,
                     new_width: AUTO_SIZE_WIDTH,
