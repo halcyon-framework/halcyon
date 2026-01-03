@@ -3154,7 +3154,15 @@ impl EventRouter {
                         );
                     }
                     self.clear_focus(tree);
-                    tracing::debug!("RFC-HAL-038 Stage 9: Window lost focus, blurred widget");
+
+                    // Reset modifier state on focus loss.
+                    // If user holds SHIFT, loses focus, releases SHIFT outside,
+                    // then returns — we must not think SHIFT is still held.
+                    self.current_modifiers = Modifiers::default();
+
+                    tracing::debug!(
+                        "RFC-HAL-038 Stage 9: Window lost focus, blurred widget, reset modifiers"
+                    );
                 } else {
                     // RFC-HAL-038 Stage 10: Window activation - try to restore focus
                     self.try_restore_focus(tree);
