@@ -10,7 +10,7 @@ use crate::core::layout::{
 };
 use crate::core::math::{RectF, Size};
 use crate::core::scene::{Color, LAYER_FOCUS};
-use crate::core::text_engine::compute_control_text_baseline_y;
+use crate::core::text_engine::{compute_control_text_baseline_y, draw_text_debug_overlay};
 use crate::core::widget::WidgetDowncast;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
@@ -230,6 +230,9 @@ impl Widget for Button {
                 let label_y = baseline_y - metrics.ascent;
 
                 cx.text_engine.draw(&run, label_x, label_y, color, cx.scene);
+
+                // Visual truth probe: draw debug overlay when HALCYON_TEXT_DEBUG=1
+                draw_text_debug_overlay(cx.scene, rect, label_y, baseline_y, &metrics, 100);
             }
         }
         // Note: Child Label traversal paint will be skipped since we painted it here

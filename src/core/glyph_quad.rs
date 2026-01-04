@@ -30,27 +30,16 @@ use crate::core::scene::Color;
 ///
 /// Negative values shift glyphs upward (toward top of screen).
 /// This is paint-only and does not affect layout or measurement.
+///
+/// NOTE: After fixing the bearing_y double-division bug in CoreText backend,
+/// this bias should be 0.0 for all platforms. If visual centering is still off
+/// after testing, this can be tuned per-platform. The bearing_y fix is the
+/// primary correction; this is a secondary optical adjustment only.
 #[inline]
 fn optical_y_bias_phys() -> f32 {
-    #[cfg(target_os = "macos")]
-    {
-        -1.0 // Shift up 1 physical pixel to counter CoreText's downward visual bias
-    }
-
-    #[cfg(windows)]
-    {
-        0.0
-    }
-
-    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
-    {
-        0.0
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    {
-        0.0
-    }
+    // All platforms: 0.0 after bearing_y fix
+    // Tune if needed after visual verification
+    0.0
 }
 use crate::core::text_engine::{Glyph, TextMetrics};
 use crate::core::text_shaper::ShapedCluster;
@@ -172,7 +161,9 @@ pub fn build_quad_from_cluster(
     let glyph_y_px = cluster.y_offset_px;
 
     // Ideal position including bearing
-    // bearing_x/y are now normalized to physical pixels (not oversample resolution)
+    // NOTE: build_quad_from_cluster uses bearing_x/y directly (test-only path).
+    // entry.bearing_x/y are at OVERSAMPLE resolution in both backends.
+    // For this test-only path, we use them directly (may need scaling for accuracy).
     let ideal_x = text_origin_x_phys + glyph_x_px + entry.bearing_x;
     let ideal_y = baseline_y_phys + glyph_y_px - entry.bearing_y;
 
@@ -287,19 +278,6 @@ pub fn build_quad_from_glyph(
     // Baseline = top of text box + ascent (all in physical pixels now)
     let baseline_phys = params.origin_phys_y + ascent_phys;
 
-    // TEMPORARY LOGGING: Trace Y semantics with corrected units
-    {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static LOG_COUNT: AtomicU64 = AtomicU64::new(0);
-        let count = LOG_COUNT.fetch_add(1, Ordering::Relaxed);
-        if count < 5 {
-            eprintln!(
-                "[GLYPH_QUAD Y] origin_phys_y={:.2}, ascent_logical={:.2}, ascent_phys={:.2} (×{:.2}), baseline_phys={:.2}",
-                params.origin_phys_y, params.metrics.ascent, ascent_phys, scale, baseline_phys
-            );
-        }
-    }
-
     // Glyph origin in physical pixels
     // glyph.x/y are LOGICAL → multiply by scale
     let gx_phys = params.origin_phys_x + glyph.x * scale;
@@ -339,19 +317,6 @@ pub fn build_quad_from_glyph(
     // Debug assertions for sanity checking
     debug_assert!(w_logical >= 0.0, "Quad width must be non-negative");
     debug_assert!(h_logical >= 0.0, "Quad height must be non-negative");
-
-    // TEMPORARY LOGGING: Final quad Y with bearing info
-    {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static LOG_COUNT: AtomicU64 = AtomicU64::new(0);
-        let count = LOG_COUNT.fetch_add(1, Ordering::Relaxed);
-        if count < 5 {
-            eprintln!(
-                "[GLYPH_QUAD FINAL] bearing_y_raw={:.2}, bearing_y_phys={:.2}, gy_phys={:.2}, ideal_y_phys={:.2}, y_logical={:.2}",
-                entry.bearing_y, bearing_y_phys, gy_phys, ideal_y_phys, y_logical
-            );
-        }
-    }
 
     Some(GlyphQuad {
         x: x_logical,

@@ -244,10 +244,11 @@ impl NativeFontBackend for CoreTextBackend {
         // Empty glyph check - use grayscale fallback
         if rect.size.width <= 0.0 || rect.size.height <= 0.0 || glyph_id == 0 {
             // Normalize metrics to canonical physical size (divide by oversample)
+            // EXCEPTION: bearing_x/y remain in OVERSAMPLE resolution (glyph_quad normalizes)
             let metrics = GlyphMetrics {
                 advance: advance_raw / oversample,
                 bearing_x: 0.0,
-                bearing_y: ascent_px / oversample,
+                bearing_y: ascent_px, // OVERSAMPLE resolution - glyph_quad will normalize
                 width: 1,
                 height: (ascent_px + descent_px) as u32 + 2,
                 ascender: ascent / oversample,
@@ -338,12 +339,16 @@ impl NativeFontBackend for CoreTextBackend {
 
         // Normalize metrics to canonical physical size (divide by oversample)
         // This ensures metrics match font_metrics() output at font_size * scale
+        //
+        // EXCEPTION: bearing_x/y remain in OVERSAMPLE resolution.
+        // glyph_quad.rs divides bearing_x/y by oversample uniformly for both backends.
+        // Normalizing here would cause double-division on macOS.
         let metrics = GlyphMetrics {
             advance: advance_raw / oversample,
-            bearing_x: bearing_x / oversample,
-            bearing_y: bearing_y / oversample,
-            width,  // bitmap at oversample resolution
-            height, // bitmap at oversample resolution
+            bearing_x, // OVERSAMPLE resolution - glyph_quad will normalize
+            bearing_y, // OVERSAMPLE resolution - glyph_quad will normalize
+            width,     // bitmap at oversample resolution
+            height,    // bitmap at oversample resolution
             ascender: ascent / oversample,
             descender: descent / oversample,
             line_height: line_height / oversample,

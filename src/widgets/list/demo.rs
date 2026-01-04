@@ -23,7 +23,7 @@ use crate::core::input_projection::LogicalItemId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::scene::Color;
-use crate::core::text_engine::text_top_y_in_rect;
+use crate::core::text_engine::{draw_text_debug_overlay, text_top_y_in_rect};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -360,6 +360,13 @@ impl Widget for VirtualizedSlot {
                 cx.text_engine
                     .draw(&run, text_x, text_y, cx.theme.colors.text, cx.scene);
                 cx.scene.end_clip();
+
+                // Visual truth probe: draw debug overlay when HALCYON_TEXT_DEBUG=1
+                // NOTE: VirtualizedSlot uses text_top_y_in_rect (deprecated), not baseline-anchored placement.
+                // For debug overlay, derive baseline_y = text_y + ascent (approximate).
+                let metrics = cx.text_engine.font_metrics(text_size);
+                let baseline_y = text_y + run.ascent; // run.ascent from shape(), matches font metrics
+                draw_text_debug_overlay(cx.scene, clip_rect, text_y, baseline_y, &metrics, 100);
             }
 
             // Stage 42C: Per-row separator drawing REMOVED.
@@ -372,6 +379,11 @@ impl Widget for VirtualizedSlot {
             let text_y = text_top_y_in_rect(&rect, &run);
             cx.text_engine
                 .draw(&run, text_x, text_y, cx.theme.colors.text, cx.scene);
+
+            // Visual truth probe: draw debug overlay when HALCYON_TEXT_DEBUG=1
+            let metrics = cx.text_engine.font_metrics(14.0);
+            let baseline_y = text_y + run.ascent;
+            draw_text_debug_overlay(cx.scene, rect, text_y, baseline_y, &metrics, 100);
         }
     }
 

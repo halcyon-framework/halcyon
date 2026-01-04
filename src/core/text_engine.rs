@@ -252,3 +252,80 @@ pub trait TextEngine {
         None
     }
 }
+
+// =============================================================================
+// TEXT DEBUG OVERLAY (Visual Truth Probe)
+// =============================================================================
+//
+// Enable via: HALCYON_TEXT_DEBUG=1
+//
+// Draws diagnostic lines for every text placement:
+// - Control rect bounds (cyan border)
+// - Computed baseline (green line)
+// - Glyph box top/bottom derived from ascent/descent (magenta lines)
+// =============================================================================
+
+/// Check if text debug overlay is enabled via environment variable.
+#[inline]
+pub fn text_debug_enabled() -> bool {
+    use std::sync::OnceLock;
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var("HALCYON_TEXT_DEBUG")
+            .map(|v| v == "1")
+            .unwrap_or(false)
+    })
+}
+
+/// Draw text placement debug overlay.
+///
+/// Call this after drawing text to visualize the placement geometry.
+///
+/// # Arguments
+/// * `scene` - Scene builder to draw into
+/// * `control_rect` - The control's content rect (bounding box)
+/// * `text_top_y` - The Y coordinate passed to draw() (top of text box)
+/// * `baseline_y` - The computed baseline Y
+/// * `metrics` - Font metrics used for placement (ascent, descent)
+/// * `layer` - Z-layer for overlay (should be above text)
+pub fn draw_text_debug_overlay(
+    scene: &mut SceneBuilder,
+    control_rect: RectF,
+    text_top_y: f32,
+    baseline_y: f32,
+    metrics: &TextMetrics,
+    layer: u32,
+) {
+    if !text_debug_enabled() {
+        return;
+    }
+
+    let cyan = Color::rgba(0.0, 1.0, 1.0, 0.8);
+    let green = Color::rgba(0.0, 1.0, 0.0, 0.8);
+    let magenta = Color::rgba(1.0, 0.0, 1.0, 0.6);
+
+    // Control rect bounds (cyan border)
+    scene.push_border_rect(control_rect, Color::TRANSPARENT, cyan, 1.0, layer);
+
+    // Baseline (green line)
+    scene.push_rect(
+        RectF::new(control_rect.x, baseline_y, control_rect.width, 1.0),
+        green,
+        layer + 1,
+    );
+
+    // Glyph box top (magenta line) - derived from text_top_y
+    scene.push_rect(
+        RectF::new(control_rect.x, text_top_y, control_rect.width, 1.0),
+        magenta,
+        layer,
+    );
+
+    // Glyph box bottom (magenta line) - baseline + descent
+    let glyph_bottom_y = baseline_y + metrics.descent;
+    scene.push_rect(
+        RectF::new(control_rect.x, glyph_bottom_y, control_rect.width, 1.0),
+        magenta,
+        layer,
+    );
+}
