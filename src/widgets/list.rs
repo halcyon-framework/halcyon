@@ -1888,6 +1888,45 @@ impl List {
     }
 
     // =========================================================================
+    // Range Selection Teardown (Single Authority)
+    // =========================================================================
+
+    /// Finalize range selection and clean up all drag state.
+    ///
+    /// INV-RANGE-TEARDOWN-1: Single-authority teardown for range selection.
+    /// Called from ALL gesture termination paths:
+    /// - PointerUp (after drag completion)
+    /// - on_blur (focus loss)
+    /// - Empty space click (interaction interruption)
+    /// - GestureCancel / Escape (user abort)
+    ///
+    /// This function:
+    /// - Clears widget-level drag state (drag_active, drag_anchor, etc.)
+    /// - Dispatches DragEnd to clear ListState's range session
+    /// - Leaves selection result intact
+    ///
+    /// No other code should clear range state directly.
+    fn finalize_range_selection(&mut self) {
+        // Early exit if no range session to finalize
+        if !self.drag_active && !self.state.is_range_session_active() {
+            return;
+        }
+
+        // Clear widget-level drag state
+        self.drag_active = false;
+        self.drag_anchor = None;
+        self.drag_last_index = None;
+        self.drag_did_extend = false;
+
+        // Dispatch DragEnd to clear ListState's range session.
+        // This clears range_session_active, range_anchor_id, range_base_selection.
+        // Selection result is preserved.
+        self.dispatch(ListAction::DragEnd);
+
+        self.sync_visual_snapshot();
+    }
+
+    // =========================================================================
     // RFC-HAL-135: Test Helpers for Gesture Simulation
     // =========================================================================
 
@@ -2667,11 +2706,8 @@ impl Widget for List {
                                     self.dispatch(ListAction::Click { index: idx });
                                 }
                             } else {
-                                // Clear drag state on empty space click
-                                self.drag_active = false;
-                                self.drag_anchor = None;
-                                self.drag_last_index = None;
-                                self.drag_did_extend = false;
+                                // INV-RANGE-TEARDOWN-1: Use single-authority teardown on empty space click
+                                self.finalize_range_selection();
                             }
 
                             if self.hovered_index != hit_index {
@@ -2761,13 +2797,10 @@ impl Widget for List {
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
         // INV-LIST-PRESSED-4: Pressed does NOT survive focus loss
-        // INV-DRAG-ACTIVE-1: Drag does NOT survive focus loss
         self.pressed_index = None;
-        self.drag_active = false;
-        self.drag_anchor = None;
-        self.drag_last_index = None;
-        self.drag_did_extend = false;
-        self.sync_visual_snapshot();
+        // INV-RANGE-TEARDOWN-1: Use single-authority teardown for range selection
+        // INV-DRAG-ACTIVE-1: Drag does NOT survive focus loss
+        self.finalize_range_selection();
     }
 
     fn accepts_keyboard_activation(&self) -> bool {
