@@ -2329,10 +2329,15 @@ pub struct ListView {
     // INV-AUTOSIZE-DATAFLOW-1: Auto-size width derived from ACTUAL rendered content.
     // INV-AUTOSIZE-BOUNDARY-1: Cell measurement owned by slots, not ListView.
     //
-    // Data flow:
-    //   1. ListView measures header text (it renders headers)
-    //   2. Slots report rendered cell widths to column_width_sink
-    //   3. ListView combines: max(header_width, cell_width_from_sink)
+    // INV-AUTOSIZE-DOUBLE-BUFFER-1: Cell widths use double-buffering for frame stability.
+    // INV-AUTOSIZE-DOUBLE-BUFFER-2: Write sink receives reports during paint.
+    // INV-AUTOSIZE-DOUBLE-BUFFER-3: Read sink provides data during layout (previous frame).
+    // INV-AUTOSIZE-DOUBLE-BUFFER-4: Swap occurs at frame boundary, before layout reads.
+    //
+    // Data flow (double-buffered):
+    //   1. Frame N paint: Slots report rendered cell widths to column_width_sink (write)
+    //   2. Frame N+1 layout start: Swap write→read, clear write
+    //   3. Frame N+1 layout: Read from column_width_sink_read (Frame N's data)
     //   4. Result stored in cached_column_content_widths, used by auto-size
     //
     /// Cached column content widths (max of header and reported cell widths).
@@ -2340,18 +2345,27 @@ pub struct ListView {
     /// Indexed by model index (parallel to self.columns).
     /// Updated during layout():
     ///   - Header width: measured via text_engine (ListView owns header rendering)
-    ///   - Cell width: consumed from column_width_sink (slots report actual renders)
+    ///   - Cell width: consumed from column_width_sink_read (previous frame's reports)
     /// Used by take_pending_column_action() to compute auto-size widths.
     cached_column_content_widths: Vec<f32>,
 
-    /// Column content width sink for receiving slot width reports.
+    /// Column content width sink for receiving slot width reports (WRITE sink).
     ///
     /// INV-AUTOSIZE-BOUNDARY-1: Slots report rendered widths here during paint.
-    /// ListView consumes these reports during layout (next frame).
+    /// INV-AUTOSIZE-DOUBLE-BUFFER-2: This is the write sink; never read during layout.
     ///
     /// None = auto-sizing falls back to header-only width.
     /// Some = full content-based auto-sizing with slot feedback.
     column_width_sink: Option<Rc<RefCell<ColumnContentWidthSink>>>,
+
+    /// Column content width sink for auto-size consumption (READ sink).
+    ///
+    /// INV-AUTOSIZE-DOUBLE-BUFFER-3: This holds PREVIOUS frame's cell width reports.
+    /// INV-AUTOSIZE-DOUBLE-BUFFER-4: Populated by swap at frame boundary.
+    ///
+    /// Layout reads from this sink, never from column_width_sink directly.
+    /// This guarantees auto-size always uses measured data, not an empty sink.
+    column_width_sink_read: ColumnContentWidthSink,
 }
 
 // ============================================================================
@@ -2428,8 +2442,10 @@ impl ListView {
             external_geometry_sink: None,
             resize_hover_separator_index: None,
             // Phase 3: Content-based auto-sizing (architecture cleanup)
+            // INV-AUTOSIZE-DOUBLE-BUFFER-1: Double-buffered cell width reporting.
             cached_column_content_widths: Vec::new(),
             column_width_sink: None,
+            column_width_sink_read: ColumnContentWidthSink::new(),
         }
     }
 
@@ -2561,12 +2577,18 @@ impl ListView {
         self.external_geometry_sink = Some(sink);
     }
 
-    /// Set column content width sink for receiving slot width reports.
+    /// Set column content width sink for receiving slot width reports (WRITE sink).
     ///
     /// Phase 3: When set, slots can report their rendered cell widths to this sink.
     /// ListView consumes these reports during layout to compute accurate auto-size widths.
     ///
     /// INV-AUTOSIZE-BOUNDARY-1: Slots own cell measurement; ListView reads reports.
+    /// INV-AUTOSIZE-DOUBLE-BUFFER-2: This is the WRITE sink; slots report here during paint.
+    ///
+    /// The double-buffer design ensures auto-size always reads completed measurements:
+    /// - Frame N paint: Slots report widths to this sink
+    /// - Frame N+1 layout: ListView swaps write→read, then reads from internal read sink
+    /// - This prevents the bug where sink is cleared before consumption
     ///
     /// # Setup Pattern
     /// ```ignore
@@ -4687,17 +4709,22 @@ impl Widget for ListView {
         }
 
         // ====================================================================
-        // Phase 3: Compute content widths for auto-sizing (Architecture Cleanup)
+        // Phase 3: Compute content widths for auto-sizing (Double-Buffered)
         //
         // INV-AUTOSIZE-OWNERSHIP-1: ListView NEVER fabricates cell content.
         // INV-AUTOSIZE-OWNERSHIP-2: ListView does NOT measure strings it doesn't render.
         // INV-AUTOSIZE-DATAFLOW-1: Auto-size width from ACTUAL rendered content.
         // INV-AUTOSIZE-BOUNDARY-1: Cell measurement owned by slots, not ListView.
         //
-        // Data flow:
-        //   1. Clear sink (previous frame reports are stale)
-        //   2. Measure header text (ListView renders headers, so this is valid)
-        //   3. Get slot-reported cell widths from sink (from previous frame's paint)
+        // INV-AUTOSIZE-DOUBLE-BUFFER-1: Cell widths use double-buffering.
+        // INV-AUTOSIZE-DOUBLE-BUFFER-2: Write sink receives reports during paint.
+        // INV-AUTOSIZE-DOUBLE-BUFFER-3: Read sink provides data during layout.
+        // INV-AUTOSIZE-DOUBLE-BUFFER-4: Swap occurs at frame boundary.
+        //
+        // Data flow (double-buffered):
+        //   1. Frame N paint: Slots report cell widths to column_width_sink (write)
+        //   2. Frame N+1 layout: Swap write→read, clear write
+        //   3. Frame N+1 layout: Read cell widths from column_width_sink_read
         //   4. Combine: max(header_width, cell_width) per column
         //   5. Cache result for use by take_pending_column_action()
         //
@@ -4706,10 +4733,23 @@ impl Widget for ListView {
         // sizing. Subsequent frames get full content-based sizing.
         // ====================================================================
 
-        // Step 1: Clear stale slot reports from previous frame.
-        // Slots will report fresh widths during this frame's paint.
-        if let Some(ref sink) = self.column_width_sink {
-            sink.borrow_mut().clear();
+        // Step 1: Double-buffer swap at frame boundary.
+        // INV-AUTOSIZE-DOUBLE-BUFFER-4: Swap write→read before reading.
+        // This ensures auto-size reads the PREVIOUS frame's completed measurements,
+        // not an empty sink that was just cleared.
+        if let Some(ref write_sink) = self.column_width_sink {
+            // Swap: Move write sink contents into read sink.
+            // The write sink holds reports from the previous frame's paint.
+            let write_data = write_sink.borrow_mut().drain();
+            self.column_width_sink_read.clear();
+            for (column_id, width) in write_data {
+                self.column_width_sink_read.report(ColumnWidthReport {
+                    column_id,
+                    rendered_width: width,
+                });
+            }
+            // Write sink is now empty (drain() cleared it).
+            // Slots will report fresh widths to it during this frame's paint.
         }
 
         // Step 2: Clear and rebuild content width cache.
@@ -4725,13 +4765,10 @@ impl Widget for ListView {
                 .text_engine
                 .measure(&col.header, DEFAULT_HEADER_TEXT_SIZE);
 
-            // Get slot-reported cell width from sink (from previous frame).
+            // Get slot-reported cell width from READ sink (previous frame's data).
+            // INV-AUTOSIZE-DOUBLE-BUFFER-3: Never read from write sink during layout.
             // INV-AUTOSIZE-BOUNDARY-1: Cell width comes from slots, not fabrication.
-            let cell_width = self
-                .column_width_sink
-                .as_ref()
-                .and_then(|sink| sink.borrow().get(col.id))
-                .unwrap_or(0.0);
+            let cell_width = self.column_width_sink_read.get(col.id).unwrap_or(0.0);
 
             // Combine: max of header and cell content width.
             let content_width = header_width.max(cell_width);
