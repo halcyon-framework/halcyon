@@ -62,6 +62,8 @@ impl Default for FreeTypeBackend {
 
 impl NativeFontBackend for FreeTypeBackend {
     fn font_metrics(&mut self, font_size: f32, scale: f32) -> TextMetrics {
+        // Return LOGICAL pixels: compute at physical size, then divide by scale.
+        // Physical scaling is renderer's job, not layout's.
         let physical_size = font_size * scale;
         let char_height_26_6 = (physical_size * 64.0).round() as isize;
 
@@ -79,6 +81,7 @@ impl NativeFontBackend for FreeTypeBackend {
         let line_height_phys = m.height as f32 / 64.0;
         let line_gap_phys = (line_height_phys - ascent_phys - descent_phys).max(0.0);
 
+        // Convert back to logical pixels
         TextMetrics {
             ascent: ascent_phys / scale,
             descent: descent_phys / scale,

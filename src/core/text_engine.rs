@@ -198,22 +198,21 @@ pub fn compute_control_text_baseline_y(
 
 /// Font metrics for accurate layout calculations.
 ///
-/// # INVARIANT: All values are in PHYSICAL PIXELS
+/// # INVARIANT: All values are in LOGICAL PIXELS
 ///
-/// - `ascent`, `descent`, `line_gap`, `line_height` are physical px
-/// - NO logical/DIP units past font backend
-/// - Backends compute: `font_size * scale` then return raw metrics
-/// - Layout math assumes physical px only
-/// - macOS CoreText visual output = reference standard
+/// - `ascent`, `descent`, `line_gap`, `line_height` are logical px
+/// - Metrics scale proportionally with font_size (also logical)
+/// - Physical scaling is renderer's job, not layout's
+/// - Layout owns all vertical positioning; renderer is placement-dumb
 #[derive(Debug, Clone, Copy)]
 pub struct TextMetrics {
-    /// Distance from baseline to top of tallest glyph (physical px, positive)
+    /// Distance from baseline to top of tallest glyph (logical px, positive)
     pub ascent: f32,
-    /// Distance from baseline to bottom of lowest descender (physical px, positive)
+    /// Distance from baseline to bottom of lowest descender (logical px, positive)
     pub descent: f32,
-    /// Additional spacing between lines (physical px)
+    /// Additional spacing between lines (logical px)
     pub line_gap: f32,
-    /// Total line height: ascent + descent + line_gap (physical px)
+    /// Total line height: ascent + descent + line_gap (logical px)
     pub line_height: f32,
 }
 

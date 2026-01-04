@@ -128,7 +128,7 @@ impl Default for DirectWriteBackend {
 }
 
 impl NativeFontBackend for DirectWriteBackend {
-    fn font_metrics(&mut self, font_size: f32, scale: f32) -> TextMetrics {
+    fn font_metrics(&mut self, font_size: f32, _scale: f32) -> TextMetrics {
         let Some(face) = self.font_face.as_ref() else {
             return TextMetrics {
                 ascent: 0.0,
@@ -138,22 +138,22 @@ impl NativeFontBackend for DirectWriteBackend {
             };
         };
 
+        // Return LOGICAL pixels: font_size is logical, metrics scale with it.
+        // Physical scaling is renderer's job, not layout's.
         let fm = face.metrics();
         let design_units_per_em = get_design_units_per_em(&fm) as f32;
-        let physical_size = font_size * scale;
-        let unit_scale = physical_size / design_units_per_em;
+        let unit_scale = font_size / design_units_per_em;
 
-        // Metrics from FontFace::metrics() directly
-        let ascent_phys = get_ascent(&fm) as f32 * unit_scale;
-        let descent_phys = get_descent(&fm) as f32 * unit_scale;
-        let line_gap_phys = get_line_gap(&fm) as f32 * unit_scale;
-        let line_height_phys = ascent_phys + descent_phys + line_gap_phys;
+        let ascent = get_ascent(&fm) as f32 * unit_scale;
+        let descent = get_descent(&fm) as f32 * unit_scale;
+        let line_gap = get_line_gap(&fm) as f32 * unit_scale;
+        let line_height = ascent + descent + line_gap;
 
         TextMetrics {
-            ascent: ascent_phys,
-            descent: descent_phys,
-            line_gap: line_gap_phys,
-            line_height: line_height_phys,
+            ascent,
+            descent,
+            line_gap,
+            line_height,
         }
     }
 

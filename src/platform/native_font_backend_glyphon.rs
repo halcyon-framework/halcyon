@@ -65,17 +65,16 @@ impl GlyphonBackend {
     }
 
     /// Get font metrics from TTF data.
-    fn get_font_metrics(&self, font_size: f32, scale: f32) -> TextMetrics {
-        let physical_size = font_size * scale;
-
+    /// Returns LOGICAL pixels: font_size is logical, metrics scale with it.
+    fn get_font_metrics(&self, font_size: f32, _scale: f32) -> TextMetrics {
         if let Some(ref font_data) = self.font_data {
             if let Ok(face) = ttf_parser::Face::parse(font_data, 0) {
                 let units_per_em = face.units_per_em() as f32;
-                let font_scale = physical_size / units_per_em;
+                let unit_scale = font_size / units_per_em;
 
-                let ascent = face.ascender() as f32 * font_scale / scale;
-                let descent = (-face.descender() as f32) * font_scale / scale;
-                let line_gap = face.line_gap() as f32 * font_scale / scale;
+                let ascent = face.ascender() as f32 * unit_scale;
+                let descent = (-face.descender() as f32) * unit_scale;
+                let line_gap = face.line_gap() as f32 * unit_scale;
                 let line_height = ascent + descent + line_gap;
 
                 return TextMetrics {

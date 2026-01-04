@@ -169,11 +169,10 @@ impl Default for CoreTextBackend {
 }
 
 impl NativeFontBackend for CoreTextBackend {
-    fn font_metrics(&mut self, font_size: f32, scale: f32) -> TextMetrics {
-        // Unify font size: use physical size (font_size * scale) for metrics
-        // This ensures metrics match the canonical physical size used in rasterization
-        let font_size_phys = font_size * scale;
-        let font = self.create_font(font_size_phys);
+    fn font_metrics(&mut self, font_size: f32, _scale: f32) -> TextMetrics {
+        // Return LOGICAL pixels: font_size is logical, metrics scale with it.
+        // Physical scaling is renderer's job, not layout's.
+        let font = self.create_font(font_size);
 
         // STAGE 1: Font identity verification (only log once per session)
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -182,7 +181,6 @@ impl NativeFontBackend for CoreTextBackend {
             print_font_identity(&font, "metrics");
         }
 
-        // Metrics are now in PHYSICAL pixels (at scale)
         let ascent = font.ascent() as f32;
         let descent = font.descent() as f32;
         let leading = font.leading() as f32;

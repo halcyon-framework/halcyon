@@ -23,7 +23,6 @@ use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::layout::{Alignment, Constraints, LayoutResult};
 use halcyon::core::math::{RectF, Size};
 use halcyon::core::scene::Color;
-use halcyon::core::text_engine::compute_control_text_baseline_y;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
 use halcyon::prelude::*;
@@ -227,7 +226,6 @@ impl Widget for InspectorRow {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let t = cx.theme;
         let font_size = t.typography.font_size;
-        let baseline_offset = t.typography.baseline_offset;
 
         // Layout constants
         let label_width = 120.0;
@@ -250,24 +248,30 @@ impl Widget for InspectorRow {
         // =========================================================================
         let label_rect = RectF::new(rect.x, control_y, label_width, control_height);
 
-        // RFC-HAL-092 Section 8A: Use baseline-anchored text placement
-        // INV-TYPO-CTRL-1: Control text uses actual font metrics, not line_height
+        // Text placement: layout owns all vertical positioning.
+        // Renderer is placement-dumb; it draws glyphs at the Y we provide.
         let metrics = cx.text_engine.font_metrics(font_size);
-        let label_baseline_y = label_rect.y
-            + compute_control_text_baseline_y(
-                control_height,
-                metrics.ascent,
-                metrics.descent,
-                baseline_offset,
+        let glyph_height = metrics.ascent + metrics.descent;
+
+        // CONTRACT VIOLATION CHECK: control must be tall enough for glyph box
+        if glyph_height > control_height {
+            eprintln!(
+                "[THEME CONTRACT VIOLATION] glyph_height ({:.1}) > control_height ({:.1}). \
+                 Vertical centering impossible. Fix theme: control_height >= ascent + descent + padding.",
+                glyph_height, control_height
             );
-        // draw() takes top-of-text-box, so subtract ascent from baseline
-        let label_text_y = label_baseline_y - metrics.ascent;
+        }
+
+        // Core formula: center glyph box in rectangle
+        let label_text_top_y = label_rect.y + (label_rect.height - glyph_height) / 2.0;
+        // Baseline is derived (for debug overlay only)
+        let label_baseline_y = label_text_top_y + metrics.ascent;
 
         let label_run = cx.text_engine.shape(&self.label_text, font_size);
         cx.text_engine.draw(
             &label_run,
             label_rect.x,
-            label_text_y,
+            label_text_top_y,
             t.colors.text,
             cx.scene,
         );
@@ -275,15 +279,10 @@ impl Widget for InspectorRow {
         // =========================================================================
         // CONTROL (right side)
         // =========================================================================
-        let control_baseline_y = control_rect.y
-            + compute_control_text_baseline_y(
-                control_height,
-                metrics.ascent,
-                metrics.descent,
-                baseline_offset,
-            );
-        // draw() takes top-of-text-box, so subtract ascent from baseline
-        let control_text_y = control_baseline_y - metrics.ascent;
+        // Core formula: center glyph box in rectangle
+        let control_text_top_y = control_rect.y + (control_rect.height - glyph_height) / 2.0;
+        // Baseline is derived (for debug overlay only)
+        let control_baseline_y = control_text_top_y + metrics.ascent;
 
         match &self.control_type {
             ControlType::Button(text) => {
@@ -299,7 +298,7 @@ impl Widget for InspectorRow {
                 let run = cx.text_engine.shape(text, font_size);
                 let text_x = control_rect.x + (control_rect.width - run.width) / 2.0;
                 cx.text_engine
-                    .draw(&run, text_x, control_text_y, t.colors.text, cx.scene);
+                    .draw(&run, text_x, control_text_top_y, t.colors.text, cx.scene);
             }
             ControlType::TextField(text) => {
                 // Draw text field background
@@ -323,7 +322,7 @@ impl Widget for InspectorRow {
                 cx.text_engine.draw(
                     &run,
                     control_rect.x + padding_x,
-                    control_text_y,
+                    control_text_top_y,
                     t.colors.text,
                     cx.scene,
                 );
@@ -342,7 +341,7 @@ impl Widget for InspectorRow {
                 // Draw tag text
                 let text_x = tag_rect.x + tag_padding;
                 cx.text_engine
-                    .draw(&tag_run, text_x, control_text_y, Color::WHITE, cx.scene);
+                    .draw(&tag_run, text_x, control_text_top_y, Color::WHITE, cx.scene);
             }
             ControlType::IconText(text) => {
                 // Draw icon placeholder (square)
@@ -359,7 +358,7 @@ impl Widget for InspectorRow {
                 let text_x = control_rect.x + icon_size + 6.0;
                 let run = cx.text_engine.shape(text, font_size);
                 cx.text_engine
-                    .draw(&run, text_x, control_text_y, t.colors.text, cx.scene);
+                    .draw(&run, text_x, control_text_top_y, t.colors.text, cx.scene);
             }
         }
 
@@ -395,11 +394,11 @@ impl Widget for InspectorRow {
                 51,
             );
 
-            // Draw glyph bounds (top = baseline - ascent, bottom = baseline + descent)
+            // Draw glyph bounds (top = text_top_y, bottom = text_top_y + glyph_height)
             // This shows the actual glyph extent, not line_height
             // Label glyph top
             cx.scene.push_rect(
-                RectF::new(label_rect.x, label_text_y, label_rect.width, 1.0),
+                RectF::new(label_rect.x, label_text_top_y, label_rect.width, 1.0),
                 magenta,
                 50,
             );
@@ -417,7 +416,7 @@ impl Widget for InspectorRow {
 
             // Control glyph top
             cx.scene.push_rect(
-                RectF::new(control_rect.x, control_text_y, control_rect.width, 1.0),
+                RectF::new(control_rect.x, control_text_top_y, control_rect.width, 1.0),
                 magenta,
                 50,
             );
