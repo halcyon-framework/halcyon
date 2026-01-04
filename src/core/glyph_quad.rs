@@ -6,6 +6,52 @@
 //! Pipeline: ShapedCluster → GlyphAtlas lookup → GlyphQuad → GPU vertices
 
 use crate::core::scene::Color;
+
+// =============================================================================
+// RFC-HAL-092A: OPTICAL Y BIAS (Paint-Only)
+// =============================================================================
+//
+// Platform rasterizers produce visually different vertical positioning from
+// identical font metrics. This bias is applied ONLY to final glyph quad Y,
+// affecting pixels but NOT measurement, layout, or auto-size.
+//
+// INVARIANTS:
+// - Does NOT affect baseline_phys, ascent_phys, or any metric values
+// - Does NOT affect glyph advances, line breaking, or shaping
+// - Applied AFTER ideal_y_phys computation, BEFORE vertical snap
+// - Value is in PHYSICAL PIXELS (not logical)
+//
+// =============================================================================
+
+/// Platform-scoped optical Y bias for glyph placement (RFC-HAL-092A).
+///
+/// Returns a vertical offset in **physical pixels** to compensate for
+/// platform-specific rasterization differences.
+///
+/// Negative values shift glyphs upward (toward top of screen).
+/// This is paint-only and does not affect layout or measurement.
+#[inline]
+fn optical_y_bias_phys() -> f32 {
+    #[cfg(target_os = "macos")]
+    {
+        -1.0 // Shift up 1 physical pixel to counter CoreText's downward visual bias
+    }
+
+    #[cfg(windows)]
+    {
+        0.0
+    }
+
+    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+    {
+        0.0
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        0.0
+    }
+}
 use crate::core::text_engine::{Glyph, TextMetrics};
 use crate::core::text_shaper::ShapedCluster;
 use crate::renderer::glyph_atlas::AtlasEntry;
@@ -130,10 +176,13 @@ pub fn build_quad_from_cluster(
     let ideal_x = text_origin_x_phys + glyph_x_px + entry.bearing_x;
     let ideal_y = baseline_y_phys + glyph_y_px - entry.bearing_y;
 
+    // RFC-HAL-092A: Apply platform optical bias (paint-only, does not affect layout)
+    let biased_y = ideal_y + optical_y_bias_phys();
+
     // RFC-HAL-104: Only snap baseline vertically.
     // Horizontal snapping per glyph causes total line length jitter across sizes.
     let snapped_x = ideal_x;
-    let snapped_y = ideal_y.round();
+    let snapped_y = biased_y.round();
 
     // Convert to logical pixels
     // R-010B: entry.size is at oversample resolution, divide by oversample for display size
@@ -264,10 +313,13 @@ pub fn build_quad_from_glyph(
     let ideal_x_phys = gx_phys + bearing_x_phys;
     let ideal_y_phys = gy_phys - bearing_y_phys;
 
+    // RFC-HAL-092A: Apply platform optical bias (paint-only, does not affect layout)
+    let biased_y_phys = ideal_y_phys + optical_y_bias_phys();
+
     // RFC-HAL-104: Only snap vertically; leave X in subpixel space.
     // Per-glyph X snapping introduces 1px quantization noise in total line length.
     let snapped_x_phys = ideal_x_phys;
-    let snapped_y_phys = ideal_y_phys.round();
+    let snapped_y_phys = biased_y_phys.round();
 
     // RFC-HAL-104: Use integer bitmap dimensions from atlas
     // R-010B: entry.size is at oversample resolution, divide by oversample for display size
