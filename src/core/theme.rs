@@ -34,6 +34,7 @@ pub struct TextFieldGeometry {
 pub struct ButtonGeometry {
     pub height: f32,
     pub padding_x: f32,
+    pub padding_y: f32,
     pub radius: f32,
 }
 
@@ -68,100 +69,132 @@ pub struct GeometrySpec {
 }
 
 impl GeometrySpec {
-    /// Factory method: create geometry spec for a given density mode
-    pub fn for_density(d: DensityMode) -> Self {
+    /// Factory method: create geometry spec for a given density mode and typography.
+    ///
+    /// # Control Height Contract (RFC-HAL-092)
+    ///
+    /// Control heights are DERIVED from typography, not hardcoded:
+    /// ```text
+    /// control_height = ceil(line_height + 2 * padding_y)
+    /// ```
+    ///
+    /// This guarantees the invariant:
+    /// ```text
+    /// control_height >= ascent + descent + 2 * padding_y
+    /// ```
+    ///
+    /// Without this contract, vertical centering is mathematically impossible.
+    pub fn for_density(d: DensityMode, typography: &TypographySpec) -> Self {
+        // Control height = line_height + vertical padding
+        // line_height already contains ascent + descent + line_gap
+        let line_height = typography.line_height;
+
         match d {
-            // Stage-4C: padding_y tuned for vertical alignment
-            DensityMode::Compact => Self {
-                text_field: TextFieldGeometry {
-                    height: 22.0,
-                    padding_x: 4.0,
-                    padding_y: 3.0,
-                    radius: 4.0,
-                    icon_size: 14.0,
-                    min_hit_size: 22.0,
-                },
-                button: ButtonGeometry {
-                    height: 22.0,
-                    padding_x: 8.0,
-                    radius: 4.0,
-                },
-                checkbox: CheckboxGeometry {
-                    size: 14.0,
-                    radius: 3.0,
-                    border_thickness: 1.0,
-                    focus_ring_thickness: 2.0,
-                    focus_ring_padding: 2.0,
-                    checkmark_inset: 3.5,
-                    checkmark_thickness: 2.0,
-                    checkmark_leg_ratio: 0.5,
-                },
-                icon: IconGeometry {
-                    size_small: 12.0,
-                    size_regular: 14.0,
-                    size_large: 18.0,
-                },
-            },
-            DensityMode::Regular => Self {
-                text_field: TextFieldGeometry {
-                    height: 26.0,
-                    padding_x: 6.0,
-                    padding_y: 5.0,
-                    radius: 6.0,
-                    icon_size: 16.0,
-                    min_hit_size: 26.0,
-                },
-                button: ButtonGeometry {
-                    height: 26.0,
-                    padding_x: 12.0,
-                    radius: 6.0,
-                },
-                checkbox: CheckboxGeometry {
-                    size: 16.0,
-                    radius: 4.0,
-                    border_thickness: 1.0,
-                    focus_ring_thickness: 2.0,
-                    focus_ring_padding: 2.0,
-                    checkmark_inset: 4.0,
-                    checkmark_thickness: 2.0,
-                    checkmark_leg_ratio: 0.5,
-                },
-                icon: IconGeometry {
-                    size_small: 14.0,
-                    size_regular: 16.0,
-                    size_large: 20.0,
-                },
-            },
-            DensityMode::Comfortable => Self {
-                text_field: TextFieldGeometry {
-                    height: 30.0,
-                    padding_x: 8.0,
-                    padding_y: 5.0,
-                    radius: 8.0,
-                    icon_size: 18.0,
-                    min_hit_size: 30.0,
-                },
-                button: ButtonGeometry {
-                    height: 30.0,
-                    padding_x: 16.0,
-                    radius: 8.0,
-                },
-                checkbox: CheckboxGeometry {
-                    size: 18.0,
-                    radius: 5.0,
-                    border_thickness: 1.0,
-                    focus_ring_thickness: 2.0,
-                    focus_ring_padding: 2.0,
-                    checkmark_inset: 4.5,
-                    checkmark_thickness: 3.0,
-                    checkmark_leg_ratio: 0.5,
-                },
-                icon: IconGeometry {
-                    size_small: 16.0,
-                    size_regular: 18.0,
-                    size_large: 24.0,
-                },
-            },
+            DensityMode::Compact => {
+                let padding_y = 2.0;
+                let control_height = (line_height + 2.0 * padding_y).ceil();
+                Self {
+                    text_field: TextFieldGeometry {
+                        height: control_height,
+                        padding_x: 4.0,
+                        padding_y,
+                        radius: 4.0,
+                        icon_size: 14.0,
+                        min_hit_size: control_height,
+                    },
+                    button: ButtonGeometry {
+                        height: control_height,
+                        padding_x: 8.0,
+                        padding_y,
+                        radius: 4.0,
+                    },
+                    checkbox: CheckboxGeometry {
+                        size: 14.0,
+                        radius: 3.0,
+                        border_thickness: 1.0,
+                        focus_ring_thickness: 2.0,
+                        focus_ring_padding: 2.0,
+                        checkmark_inset: 3.5,
+                        checkmark_thickness: 2.0,
+                        checkmark_leg_ratio: 0.5,
+                    },
+                    icon: IconGeometry {
+                        size_small: 12.0,
+                        size_regular: 14.0,
+                        size_large: 18.0,
+                    },
+                }
+            }
+            DensityMode::Regular => {
+                let padding_y = 4.0;
+                let control_height = (line_height + 2.0 * padding_y).ceil();
+                Self {
+                    text_field: TextFieldGeometry {
+                        height: control_height,
+                        padding_x: 6.0,
+                        padding_y,
+                        radius: 6.0,
+                        icon_size: 16.0,
+                        min_hit_size: control_height,
+                    },
+                    button: ButtonGeometry {
+                        height: control_height,
+                        padding_x: 12.0,
+                        padding_y,
+                        radius: 6.0,
+                    },
+                    checkbox: CheckboxGeometry {
+                        size: 16.0,
+                        radius: 4.0,
+                        border_thickness: 1.0,
+                        focus_ring_thickness: 2.0,
+                        focus_ring_padding: 2.0,
+                        checkmark_inset: 4.0,
+                        checkmark_thickness: 2.0,
+                        checkmark_leg_ratio: 0.5,
+                    },
+                    icon: IconGeometry {
+                        size_small: 14.0,
+                        size_regular: 16.0,
+                        size_large: 20.0,
+                    },
+                }
+            }
+            DensityMode::Comfortable => {
+                let padding_y = 6.0;
+                let control_height = (line_height + 2.0 * padding_y).ceil();
+                Self {
+                    text_field: TextFieldGeometry {
+                        height: control_height,
+                        padding_x: 8.0,
+                        padding_y,
+                        radius: 8.0,
+                        icon_size: 18.0,
+                        min_hit_size: control_height,
+                    },
+                    button: ButtonGeometry {
+                        height: control_height,
+                        padding_x: 16.0,
+                        padding_y,
+                        radius: 8.0,
+                    },
+                    checkbox: CheckboxGeometry {
+                        size: 18.0,
+                        radius: 5.0,
+                        border_thickness: 1.0,
+                        focus_ring_thickness: 2.0,
+                        focus_ring_padding: 2.0,
+                        checkmark_inset: 4.5,
+                        checkmark_thickness: 3.0,
+                        checkmark_leg_ratio: 0.5,
+                    },
+                    icon: IconGeometry {
+                        size_small: 16.0,
+                        size_regular: 18.0,
+                        size_large: 24.0,
+                    },
+                }
+            }
         }
     }
 }
@@ -185,7 +218,9 @@ impl Default for TypographySpec {
         Self {
             font_size: 14.0,
             line_height: 20.0,
-            baseline_offset: 1.0,
+            // INV-TYPO-CTRL-1: baseline_offset must be 0 for geometric centering.
+            // Non-zero values break the "glyph box centered in control" invariant.
+            baseline_offset: 0.0,
             placeholder_opacity: 0.45,
             caret_thickness: 2.0,
         }
@@ -341,10 +376,11 @@ impl Theme {
 
     /// Create a dark theme with specific density
     pub fn dark_with_density(density: DensityMode) -> Self {
+        let typography = TypographySpec::default();
         Self {
             density,
-            geometry: GeometrySpec::for_density(density),
-            typography: TypographySpec::default(),
+            geometry: GeometrySpec::for_density(density, &typography),
+            typography,
             colors: ColorSpec::dark(),
             interaction: InteractionSpec::default(),
             is_dark: true,
@@ -358,10 +394,11 @@ impl Theme {
 
     /// Create a light theme with specific density
     pub fn light_with_density(density: DensityMode) -> Self {
+        let typography = TypographySpec::default();
         Self {
             density,
-            geometry: GeometrySpec::for_density(density),
-            typography: TypographySpec::default(),
+            geometry: GeometrySpec::for_density(density, &typography),
+            typography,
             colors: ColorSpec::light(),
             interaction: InteractionSpec::default(),
             is_dark: false,
@@ -386,7 +423,7 @@ impl Theme {
     /// Change density and recompute geometry
     pub fn set_density(&mut self, density: DensityMode) {
         self.density = density;
-        self.geometry = GeometrySpec::for_density(density);
+        self.geometry = GeometrySpec::for_density(density, &self.typography);
     }
 }
 
