@@ -1860,6 +1860,24 @@ impl WgpuRenderer {
                 let origin_phys_x = (scrolled_x * self.scale_factor).floor();
                 let origin_phys_y = (scrolled_y * self.scale_factor).floor();
 
+                // TEMPORARY LOGGING: Trace Y input (remove after investigation)
+                {
+                    use std::sync::atomic::{AtomicU64, Ordering};
+                    static LOG_COUNT: AtomicU64 = AtomicU64::new(0);
+                    let count = LOG_COUNT.fetch_add(1, Ordering::Relaxed);
+                    if count < 5 {
+                        eprintln!(
+                            "[RENDERER Y INPUT] text='{}', input_y={:.2} (logical), origin_phys_y={:.2} (physical), scale={:.2}, font_size={:.1}, metrics.ascent={:.2}",
+                            &text_node.text[..text_node.text.len().min(20)],
+                            scrolled_y,
+                            origin_phys_y,
+                            self.scale_factor,
+                            text_node.font_size,
+                            metrics.ascent
+                        );
+                    }
+                }
+
                 // RFC-HAL-066: Build quad params once per text node
                 let quad_params = GlyphToQuadParams {
                     origin_phys_x,

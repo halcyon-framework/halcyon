@@ -216,22 +216,53 @@ pub fn build_quad_from_glyph(
 
     let scale = params.scale_factor;
     // R-010B: Account for oversample factor - size is at oversample resolution
-    // Note: bearing_x/y are now normalized to physical pixels (not oversample)
     let oversample = entry.oversample;
 
-    // Baseline in physical pixels (origin already snapped by renderer)
-    // metrics.ascent is already in physical pixels (font_metrics now uses font_size * scale)
-    let baseline_phys = params.origin_phys_y + params.metrics.ascent;
+    // =======================================================================
+    // UNIT CONTRACT: All intermediate values in this function are PHYSICAL PIXELS
+    // (display resolution, NOT oversample resolution).
+    //
+    // Inputs that need scaling:
+    //   - metrics.ascent/descent: LOGICAL → multiply by scale
+    //   - glyph.x/y: LOGICAL → multiply by scale
+    //   - entry.bearing_x/y: OVERSAMPLE → divide by oversample
+    //   - entry.size: OVERSAMPLE → divide by oversample
+    //
+    // Inputs already in physical:
+    //   - origin_phys_x/y: already scaled by renderer
+    // =======================================================================
 
-    // Glyph origin in physical pixels (pen position included in glyph.x/y)
-    // Note: glyph.x/y come from integer-accumulated pen_x_px converted to logical
+    // Convert metrics from LOGICAL to PHYSICAL
+    let ascent_phys = params.metrics.ascent * scale;
+
+    // Baseline = top of text box + ascent (all in physical pixels now)
+    let baseline_phys = params.origin_phys_y + ascent_phys;
+
+    // TEMPORARY LOGGING: Trace Y semantics with corrected units
+    {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static LOG_COUNT: AtomicU64 = AtomicU64::new(0);
+        let count = LOG_COUNT.fetch_add(1, Ordering::Relaxed);
+        if count < 5 {
+            eprintln!(
+                "[GLYPH_QUAD Y] origin_phys_y={:.2}, ascent_logical={:.2}, ascent_phys={:.2} (×{:.2}), baseline_phys={:.2}",
+                params.origin_phys_y, params.metrics.ascent, ascent_phys, scale, baseline_phys
+            );
+        }
+    }
+
+    // Glyph origin in physical pixels
+    // glyph.x/y are LOGICAL → multiply by scale
     let gx_phys = params.origin_phys_x + glyph.x * scale;
     let gy_phys = baseline_phys + glyph.y * scale;
 
+    // entry.bearing_x/y are at OVERSAMPLE resolution → divide by oversample
+    let bearing_x_phys = entry.bearing_x / oversample;
+    let bearing_y_phys = entry.bearing_y / oversample;
+
     // Ideal bitmap position in physical pixels (before snapping)
-    // bearing_x/y are now normalized to physical pixels (not oversample resolution)
-    let ideal_x_phys = gx_phys + entry.bearing_x;
-    let ideal_y_phys = gy_phys - entry.bearing_y;
+    let ideal_x_phys = gx_phys + bearing_x_phys;
+    let ideal_y_phys = gy_phys - bearing_y_phys;
 
     // RFC-HAL-104: Only snap vertically; leave X in subpixel space.
     // Per-glyph X snapping introduces 1px quantization noise in total line length.
@@ -256,6 +287,19 @@ pub fn build_quad_from_glyph(
     // Debug assertions for sanity checking
     debug_assert!(w_logical >= 0.0, "Quad width must be non-negative");
     debug_assert!(h_logical >= 0.0, "Quad height must be non-negative");
+
+    // TEMPORARY LOGGING: Final quad Y with bearing info
+    {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static LOG_COUNT: AtomicU64 = AtomicU64::new(0);
+        let count = LOG_COUNT.fetch_add(1, Ordering::Relaxed);
+        if count < 5 {
+            eprintln!(
+                "[GLYPH_QUAD FINAL] bearing_y_raw={:.2}, bearing_y_phys={:.2}, gy_phys={:.2}, ideal_y_phys={:.2}, y_logical={:.2}",
+                entry.bearing_y, bearing_y_phys, gy_phys, ideal_y_phys, y_logical
+            );
+        }
+    }
 
     Some(GlyphQuad {
         x: x_logical,
