@@ -37,6 +37,7 @@ use crate::core::text_edit_delegate as delegate;
 use crate::core::text_edit_policy::{
     PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy,
 };
+use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -642,8 +643,13 @@ impl Widget for TextField {
         let descent = self.descent;
 
         let text_viewport = self.text_viewport(rect, padding_x, padding_y);
-        // Text Y is top-left origin (draw() invariant). baseline_offset is a theme-defined vertical adjustment.
-        let text_top_y = text_viewport.y + baseline_offset;
+        // RFC-HAL-092 Section 8A: Use baseline-anchored text placement
+        // INV-TYPO-CTRL-1: Control text uses actual font metrics, not line_height
+        // INV-TYPO-CTRL-2: Glyphs must be fully contained within control bounds
+        let baseline_y =
+            rect.y + compute_control_text_baseline_y(rect.height, ascent, descent, baseline_offset);
+        // draw() takes top-of-text-box, so subtract ascent from baseline
+        let text_top_y = baseline_y - ascent;
 
         // Get current caret position (for rendering)
         let caret_idx = self.state.cursor.pos;

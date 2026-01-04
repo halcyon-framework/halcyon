@@ -308,7 +308,9 @@ vertical padding   = P-XS (4U)
 horizontal padding = P-S  (6U)
 ```
 
-Optical vertical centering:
+**DEPRECATED:** The formula below is superseded by Section 8A for control text placement.
+
+Optical vertical centering (legacy, for layout spacing only):
 
 ```
 text_y = (control_height − line_height) / 2 + baseline_correction
@@ -323,6 +325,81 @@ This prevents:
 * jitter during animated resizing
 
 This is one of the core foundations for **pixel-perfect compact UI**.
+
+---
+
+# **8A. Control Text Placement Invariant (Binding)**
+
+**Status:** BINDING — All controls MUST implement this.
+
+The formula in Section 8 centers based on `line_height`, but the renderer positions
+glyphs using `ascent`. This mismatch causes glyphs to visually touch or cross the
+control's top edge even when the math appears correct.
+
+### 8A.1 Invariants
+
+**INV-TYPO-CTRL-1: Metrics-Based Placement**
+Control text vertical placement MUST be computed from actual font metrics
+(ascent + descent), not from line_height.
+
+**INV-TYPO-CTRL-2: Glyph Containment**
+The glyph bounding box (ascent + descent) MUST be fully contained within the
+control's content rect.
+
+**INV-TYPO-CTRL-3: line_height Prohibition**
+`line_height` is a layout spacing metric only and MUST NOT be used to position
+glyphs vertically inside controls.
+
+**INV-TYPO-CTRL-4: Baseline-Anchored Computation**
+All controls MUST place text via a baseline-anchored computation.
+Top-left text placement derived from line_height is architecturally invalid.
+
+### 8A.2 Canonical Formula
+
+```rust
+/// Compute baseline Y for control text placement.
+fn compute_control_text_baseline_y(
+    control_height: f32,
+    ascent: f32,
+    descent: f32,
+    baseline_offset: f32,
+) -> f32 {
+    // Center actual glyph box (ascent + descent), not line_height
+    let glyph_height = ascent + descent;
+    let top = (control_height - glyph_height) * 0.5;
+    // Baseline = top of glyph box + ascent
+    top + ascent + baseline_offset
+}
+```
+
+### 8A.3 Usage Pattern
+
+```rust
+let metrics = cx.text_engine.font_metrics(font_size);
+let baseline_y = rect.y + compute_control_text_baseline_y(
+    rect.height,
+    metrics.ascent,
+    metrics.descent,
+    cx.theme.typography.baseline_offset,
+);
+// draw() takes top-of-text-box, so subtract ascent from baseline
+let text_top_y = baseline_y - metrics.ascent;
+cx.text_engine.draw(&run, x, text_top_y, color, scene);
+```
+
+### 8A.4 Deprecation
+
+Any formula of the form `(control_height - line_height) / 2 + offset` is
+**deprecated** for control text placement. It is retained only for:
+
+* Layout spacing calculations (line box stacking, multiline flow)
+* Non-control contexts where line_height is the correct abstraction
+
+### 8A.5 Implementation Reference
+
+See `src/core/text_engine.rs`:
+* `compute_control_text_baseline_y()` — canonical helper (REQUIRED)
+* `compute_control_text_top_y()` — deprecated for controls
 
 ---
 

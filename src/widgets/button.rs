@@ -10,7 +10,7 @@ use crate::core::layout::{
 };
 use crate::core::math::{RectF, Size};
 use crate::core::scene::{Color, LAYER_FOCUS};
-use crate::core::text_engine::text_top_y_in_rect;
+use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::WidgetDowncast;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
@@ -215,8 +215,19 @@ impl Widget for Button {
                 let horizontal_offset = (rect.width - run.width) * 0.5;
                 let label_x = rect.x + horizontal_offset;
 
-                // Engine invariant: text_top_y_in_rect returns top-left origin Y for draw()
-                let label_y = text_top_y_in_rect(&rect, &run);
+                // RFC-HAL-092 Section 8A: Use baseline-anchored text placement
+                // INV-TYPO-CTRL-1: Control text uses actual font metrics, not line_height
+                // INV-TYPO-CTRL-2: Glyphs must be fully contained within control bounds
+                let metrics = cx.text_engine.font_metrics(font_size);
+                let baseline_y = rect.y
+                    + compute_control_text_baseline_y(
+                        rect.height,
+                        metrics.ascent,
+                        metrics.descent,
+                        cx.theme.typography.baseline_offset,
+                    );
+                // draw() takes top-of-text-box, so subtract ascent from baseline
+                let label_y = baseline_y - metrics.ascent;
 
                 cx.text_engine.draw(&run, label_x, label_y, color, cx.scene);
             }

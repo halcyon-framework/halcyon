@@ -121,6 +121,41 @@ This ensures geometric silence across controls.
 
 ---
 
+# **3A. Glyph Containment Invariant (Binding)**
+
+**Status:** BINDING — All controls MUST satisfy this.
+
+Control geometry MUST guarantee that rendered glyphs never cross control boundaries.
+
+### 3A.1 Invariants
+
+**INV-GEOM-CTRL-TEXT-1: Glyph Containment**
+Control geometry MUST guarantee that rendered glyphs do not cross the
+control's top or bottom edges.
+
+**INV-GEOM-CTRL-TEXT-2: Container Definition**
+Control height is defined as a container for glyph metrics (ascent + descent),
+not line boxes (line_height).
+
+### 3A.2 Verification
+
+For any control with text content:
+
+```
+glyph_top    = baseline_y - ascent
+glyph_bottom = baseline_y + descent
+
+REQUIRE: glyph_top >= control_rect.y
+REQUIRE: glyph_bottom <= control_rect.y + control_rect.height
+```
+
+### 3A.3 Implementation Reference
+
+See RFC-HAL-092 Section 8A for the canonical text placement formula that
+satisfies these invariants.
+
+---
+
 # **4. Font Stack**
 
 Halcyon uses platform-optimized font stacks:

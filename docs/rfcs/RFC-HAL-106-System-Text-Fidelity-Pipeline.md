@@ -524,12 +524,51 @@ If later a truly identical Apple private path is required, stop and reassess. Th
 
 ## 17. Completion criteria
 
-RFC-HAL-106 is “done” when:
+RFC-HAL-106 is "done" when:
 1) On macOS: SF system font (Text + Display selection) renders with contrast and rhythm comparable to SwiftUI in the same sizes.
 2) On Windows: Segoe UI renders with expected native clarity.
 3) No wobble under fractional scroll.
 4) Gamma toggle shows clear improvement; gamma-correct mode becomes default.
 5) Debug overlay confirms baseline and line height stability.
+
+---
+
+## 17A. Control Text Placement Enforcement (Binding)
+
+**Status:** BINDING — This is a fidelity enforcement rule.
+
+### 17A.1 Invariant
+
+**INV-TEXT-FIDELITY-3: Metrics-Based Control Placement**
+Any control text placement that does not use actual font ascent/descent
+metrics is considered a text fidelity violation.
+
+Such placement MUST be rejected during review and is not eligible for
+visual correctness claims.
+
+### 17A.2 Rationale
+
+Text fidelity requires that glyphs are placed where they will actually render.
+Using `line_height` (a layout abstraction) instead of actual font metrics
+(ascent + descent) causes a mismatch between placement intent and render reality.
+
+This manifests as:
+- Glyphs touching or crossing control edges
+- Inconsistent baseline alignment across controls
+- "Almost correct but not quite" visual appearance
+
+### 17A.3 Enforcement
+
+During code review and visual QA:
+1. Controls MUST use `compute_control_text_baseline_y()` (RFC-HAL-092 Section 8A)
+2. Controls MUST NOT use `line_height` for vertical text placement
+3. Any use of `(control_height - line_height) / 2` for control text is rejected
+
+### 17A.4 Cross-References
+
+- RFC-HAL-092 Section 8A: Canonical formula
+- RFC-HAL-094 Section 3A: Glyph containment invariant
+- `src/core/text_engine.rs`: `compute_control_text_baseline_y()`
 
 ---
 

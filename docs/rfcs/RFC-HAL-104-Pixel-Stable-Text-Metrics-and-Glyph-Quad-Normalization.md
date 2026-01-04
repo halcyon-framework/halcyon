@@ -469,3 +469,23 @@ Add galley/text-block origin snapping before quad generation.
 * **RFC-HAL-066** — Defines glyph raster pipeline and subpixel bin model used by Stage D.
 * **RFC-HAL-067** — Defines SDF/subpixel rendering formats compatible with this pipeline.
 * **RFC-HAL-069** — Defines animated text effects that operate on top of RFC-HAL-104-compliant geometry.
+
+---
+
+# 11. **Note: Control Text Placement Invariants**
+
+Control text placement invariants (RFC-HAL-092 Section 8A) rely on the glyph metric
+definitions and normalization guarantees defined in this RFC.
+
+Specifically:
+* `NormalizedFontMetrics.ascent_px` and `descent_px` are the authoritative values
+  for control text vertical placement.
+* Controls MUST use these metrics (via `compute_control_text_baseline_y()`) rather
+  than `line_height` for glyph containment within control bounds.
+* The glyph containment guarantee (INV-GEOM-CTRL-TEXT-1 in RFC-HAL-094) depends on
+  the normalized metrics being accurate and stable.
+
+See:
+* RFC-HAL-092 Section 8A — Canonical control text placement formula
+* RFC-HAL-094 Section 3A — Glyph containment invariant
+* RFC-HAL-106 Section 17A — Fidelity enforcement rule
