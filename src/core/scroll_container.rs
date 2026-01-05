@@ -426,6 +426,72 @@ impl ScrollContainer {
 }
 
 // ============================================================================
+// Horizontal Scroll Link
+// ============================================================================
+//
+// RFC-HAL-086 Stage N: Explicit scroll offset linkage for external alignment.
+//
+// Problem: Header/footer are outside ScrollArea but must align with body scroll.
+// Solution: Shared link that ScrollArea writes and header/footer read.
+//
+// INV-HSCROLL-LINK-1: ScrollArea is the ONLY writer.
+// INV-HSCROLL-LINK-2: Readers (header/footer) must not write.
+// INV-HSCROLL-LINK-3: Link is updated during ScrollArea layout/event processing.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// Shared horizontal scroll offset for external alignment.
+///
+/// ScrollArea writes the current visual horizontal offset.
+/// Header/footer widgets read it during paint to apply the same X translation.
+///
+/// # Example
+///
+/// ```ignore
+/// // Setup: Create link and wire to ScrollArea and header
+/// let link = HorizontalScrollLink::new();
+/// scroll_area.set_horizontal_scroll_link(link.clone());
+/// header.set_horizontal_scroll_link(link.clone());
+///
+/// // ScrollArea writes during layout/event
+/// link.set(visual_offset_x);
+///
+/// // Header reads during paint
+/// let scroll_x = link.get();
+/// let header_x = rect.x - scroll_x;
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct HorizontalScrollLink {
+    offset: Rc<Cell<f32>>,
+}
+
+impl HorizontalScrollLink {
+    /// Create a new horizontal scroll link with offset 0.
+    pub fn new() -> Self {
+        Self {
+            offset: Rc::new(Cell::new(0.0)),
+        }
+    }
+
+    /// Get the current horizontal scroll offset.
+    ///
+    /// INV-HSCROLL-LINK-2: This is the read API for header/footer.
+    #[inline]
+    pub fn get(&self) -> f32 {
+        self.offset.get()
+    }
+
+    /// Set the horizontal scroll offset.
+    ///
+    /// INV-HSCROLL-LINK-1: Only ScrollArea should call this.
+    #[inline]
+    pub fn set(&self, offset: f32) {
+        self.offset.set(offset);
+    }
+}
+
+// ============================================================================
 // Test Harness (RFC-HAL-109 Stage D)
 // ============================================================================
 

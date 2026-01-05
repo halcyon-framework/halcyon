@@ -34,7 +34,7 @@ use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::scene::LAYER_SCROLLBAR;
-use crate::core::scroll_container::ScrollContainer;
+use crate::core::scroll_container::{HorizontalScrollLink, ScrollContainer};
 use crate::core::scroll_link::ScrollAxis;
 use crate::core::scroll_state::{
     AnchorId, AnchorResolver, ScrollAnchor, ScrollGroupId, ScrollState,
@@ -87,6 +87,10 @@ pub struct ScrollArea {
     /// Input events update state.logical_offset (the target), frame loop smooths
     /// visual_offset toward it via update_visual(). scroll_offset() returns visual.
     smooth: ScrollContainer,
+    /// RFC-HAL-086 Stage N: Optional horizontal scroll link for external alignment.
+    /// When set, ScrollArea writes its visual horizontal offset to this link.
+    /// Header/footer widgets read it to apply the same X translation.
+    horizontal_scroll_link: Option<HorizontalScrollLink>,
     /// Debug-only: Track if we've warned about missing tight constraints.
     /// Rate-limits the warning to once per instance until a final pass occurs.
     #[cfg(debug_assertions)]
@@ -122,6 +126,7 @@ impl ScrollArea {
             scroll_group: None,
             link_frame_token: 0,
             smooth: ScrollContainer::new(),
+            horizontal_scroll_link: None,
             #[cfg(debug_assertions)]
             warned_no_tight_constraints: false,
         }
@@ -170,6 +175,32 @@ impl ScrollArea {
     pub fn enable_horizontal_scrollbar(mut self, enable: bool) -> Self {
         self.enable_scrollbar_h = enable;
         self
+    }
+
+    /// Set a horizontal scroll link for external alignment.
+    ///
+    /// RFC-HAL-086 Stage N: When set, ScrollArea writes its visual horizontal
+    /// offset to this link during layout and event processing. Header/footer
+    /// widgets can read the link to apply the same X translation.
+    ///
+    /// INV-HSCROLL-LINK-1: ScrollArea is the ONLY writer.
+    pub fn with_horizontal_scroll_link(mut self, link: HorizontalScrollLink) -> Self {
+        self.horizontal_scroll_link = Some(link);
+        self
+    }
+
+    /// Set horizontal scroll link (mutable setter).
+    ///
+    /// RFC-HAL-086 Stage N: For post-construction wiring.
+    pub fn set_horizontal_scroll_link(&mut self, link: HorizontalScrollLink) {
+        self.horizontal_scroll_link = Some(link);
+    }
+
+    /// Get the current horizontal scroll visual offset.
+    ///
+    /// Returns the X component of the visual scroll offset.
+    pub fn horizontal_scroll_offset(&self) -> f32 {
+        self.smooth.visual_offset().0
     }
 
     // =========================================================================
@@ -1251,6 +1282,14 @@ impl Widget for ScrollArea {
         // Anchor resolution affects state.logical_offset (the target).
         // Visual offset smooths toward it; anchor logic does not affect visual directly.
         let offset = self.smooth.visual_offset();
+
+        // RFC-HAL-086 Stage N: Update horizontal scroll link for external alignment.
+        // INV-HSCROLL-LINK-1: ScrollArea is the ONLY writer.
+        // INV-HSCROLL-LINK-3: Updated during scroll_offset() which is called each frame.
+        if let Some(ref link) = self.horizontal_scroll_link {
+            link.set(offset.0);
+        }
+
         Some(offset)
     }
 

@@ -68,6 +68,7 @@
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::scene::Color;
+use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::NodeId;
 use halcyon::model::{ColumnId, ColumnModel, ColumnStructureController};
@@ -198,10 +199,17 @@ impl Screen for ListViewDemo {
 
         // --- 4. Create ScrollArea (RFC-HAL-154: unwired, content wired after mount) ---
         let total_content_height = ITEM_COUNT as f32 * ITEM_HEIGHT;
+
+        // RFC-HAL-086 Stage N: Create horizontal scroll link for header/footer alignment.
+        // ScrollArea writes its visual horizontal offset to this link.
+        // Header and footer read it to apply the same X translation as the body.
+        let horizontal_scroll_link = HorizontalScrollLink::new();
+
         // RFC-HAL-154: Use new_unwired() for deferred wiring pattern
         let scroll_area = ScrollArea::new_unwired()
             .with_content_size(INITIAL_WIDTH, total_content_height)
-            .enable_horizontal_scrollbar(true);
+            .enable_horizontal_scrollbar(true)
+            .with_horizontal_scroll_link(horizontal_scroll_link.clone());
         let scroll_area_id = cx
             .tree
             .add_child(content_id, Box::new(scroll_area), None, 0);
@@ -293,6 +301,7 @@ impl Screen for ListViewDemo {
 
         // Stage 42B: Wire shared geometry source to header.
         // INV-LV-42B-GEOM-2: Header reads from the SAME geometry as body slots.
+        // RFC-HAL-086 Stage N: Wire horizontal scroll link for body alignment.
         if let Some(node) = cx.tree.node_mut(header_id) {
             if let Some(header) = node
                 .widget
@@ -300,11 +309,13 @@ impl Screen for ListViewDemo {
                 .downcast_mut::<ListViewHeaderContainer>()
             {
                 header.wire_column_geometry_source(Rc::clone(&shared_column_geometry));
+                header.wire_horizontal_scroll_link(horizontal_scroll_link.clone());
             }
         }
 
         // Stage 42B: Wire shared geometry source to footer.
         // INV-LV-42B-GEOM-2: Footer reads from the SAME geometry as body slots.
+        // RFC-HAL-086 Stage N: Wire horizontal scroll link for body alignment.
         if let Some(node) = cx.tree.node_mut(footer_id) {
             if let Some(footer) = node
                 .widget
@@ -312,6 +323,7 @@ impl Screen for ListViewDemo {
                 .downcast_mut::<ListViewFooterContainer>()
             {
                 footer.wire_column_geometry_source(Rc::clone(&shared_column_geometry));
+                footer.wire_horizontal_scroll_link(horizontal_scroll_link.clone());
             }
         }
 

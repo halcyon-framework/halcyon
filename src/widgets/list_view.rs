@@ -178,6 +178,7 @@ use crate::core::event::PointerButton;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::scene::Color;
+use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::model::{ColumnId, ColumnIndex, ColumnStructureDirective};
@@ -1485,6 +1486,11 @@ pub struct ListViewHeaderContainer {
     /// INV-LV-42B-GEOM-1: Read from shared reference, not owned.
     /// This is the SAME instance used by body slots and footer.
     column_geometry_source: Option<Rc<RefCell<ComputedColumnGeometry>>>,
+    /// RFC-HAL-086 Stage N: Horizontal scroll link for body alignment.
+    ///
+    /// When set, header reads the horizontal scroll offset from this link
+    /// and applies the same X translation as the body.
+    horizontal_scroll_link: Option<HorizontalScrollLink>,
     /// Whether to render separators (RFC-HAL-118J).
     show_separators: bool,
     /// Separator color.
@@ -1505,6 +1511,7 @@ impl ListViewHeaderContainer {
             id: WidgetInternalId::new(),
             height,
             column_geometry_source: None,
+            horizontal_scroll_link: None,
             show_separators: true,
             separator_color: Color::rgba(0.5, 0.5, 0.5, 0.5),
             background: None,
@@ -1549,6 +1556,16 @@ impl ListViewHeaderContainer {
     /// Now header reads from the same Rc<RefCell<>> as all other consumers.
     pub fn wire_column_geometry_source(&mut self, source: Rc<RefCell<ComputedColumnGeometry>>) {
         self.column_geometry_source = Some(source);
+    }
+
+    /// RFC-HAL-086 Stage N: Wire horizontal scroll link for body alignment.
+    ///
+    /// When set, header applies the same horizontal scroll offset as the body.
+    /// This ensures header labels and separators move in sync with body content.
+    ///
+    /// INV-HSCROLL-LINK-2: Header only reads from the link, never writes.
+    pub fn wire_horizontal_scroll_link(&mut self, link: HorizontalScrollLink) {
+        self.horizontal_scroll_link = Some(link);
     }
 
     /// Get the fixed height of this header.
@@ -1597,6 +1614,14 @@ impl Widget for ListViewHeaderContainer {
         };
         let geom = source.borrow();
 
+        // RFC-HAL-086 Stage N: Read horizontal scroll offset for body alignment.
+        // INV-HSCROLL-LINK-2: Header only reads, never writes.
+        let scroll_x = self
+            .horizontal_scroll_link
+            .as_ref()
+            .map(|link| link.get())
+            .unwrap_or(0.0);
+
         // Render header cell labels at each column position.
         // Stage 44: Per-column clip enforces text does not overflow column bounds.
         // Uses scoped with_clip for panic-safe cleanup.
@@ -1610,14 +1635,17 @@ impl Widget for ListViewHeaderContainer {
             if let Some(label) = geom.header_labels.get(i) {
                 if !label.is_empty() {
                     // Compute column clip rect (tight to column width, full header height).
-                    let column_rect = RectF::new(rect.x + col.x, rect.y, col.w, rect.height);
+                    // RFC-HAL-086 Stage N: Apply horizontal scroll offset.
+                    let column_rect =
+                        RectF::new(rect.x + col.x - scroll_x, rect.y, col.w, rect.height);
 
                     // Only render if column intersects visible rect.
                     if column_rect.x < rect.x + rect.width
                         && column_rect.x + column_rect.width > rect.x
                     {
                         // Cell position with padding.
-                        let text_x = rect.x + col.x + padding_x;
+                        // RFC-HAL-086 Stage N: Apply horizontal scroll offset.
+                        let text_x = rect.x + col.x - scroll_x + padding_x;
                         // Vertically center text in header.
                         let metrics = cx.text_engine.metrics(label, self.text_size);
                         let text_y = rect.y + (rect.height - metrics.line_height) / 2.0;
@@ -1663,7 +1691,8 @@ impl Widget for ListViewHeaderContainer {
                 // Stage 42C: Apply shared pixel-snap rule.
                 // INV-LV-42C-SNAP-1: All zones use snap_separator().
                 let (snapped_x, snapped_w) = snap_separator(sep.x, logical_width);
-                let sep_x = rect.x + snapped_x;
+                // RFC-HAL-086 Stage N: Apply horizontal scroll offset.
+                let sep_x = rect.x + snapped_x - scroll_x;
 
                 // Only render if separator is within visible rect.
                 if sep_x >= rect.x && sep_x < rect.x + rect.width {
@@ -1681,7 +1710,8 @@ impl Widget for ListViewHeaderContainer {
                 .iter()
                 .find(|c| c.col_id == dragging_id)
             {
-                let ghost_rect = RectF::new(rect.x + col.x, rect.y, col.w, rect.height);
+                // RFC-HAL-086 Stage N: Apply horizontal scroll offset.
+                let ghost_rect = RectF::new(rect.x + col.x - scroll_x, rect.y, col.w, rect.height);
                 // Semi-transparent overlay for dragged column
                 let ghost_color = Color::rgba(0.3, 0.5, 0.8, 0.4);
                 cx.scene.push_rect(ghost_rect, ghost_color, 100);
@@ -1697,8 +1727,13 @@ impl Widget for ListViewHeaderContainer {
                     geom.total_width
                 };
 
-                let indicator_rect =
-                    RectF::new(rect.x + indicator_x - 1.5, rect.y, 3.0, rect.height);
+                // RFC-HAL-086 Stage N: Apply horizontal scroll offset.
+                let indicator_rect = RectF::new(
+                    rect.x + indicator_x - scroll_x - 1.5,
+                    rect.y,
+                    3.0,
+                    rect.height,
+                );
                 let indicator_color = Color::rgba(1.0, 0.6, 0.0, 0.9);
                 cx.scene.push_rect(indicator_rect, indicator_color, 101);
             }
@@ -1962,6 +1997,11 @@ pub struct ListViewFooterContainer {
     /// INV-LV-42B-GEOM-1: Read from shared reference, not owned.
     /// This is the SAME instance used by header and body slots.
     column_geometry_source: Option<Rc<RefCell<ComputedColumnGeometry>>>,
+    /// RFC-HAL-086 Stage N: Horizontal scroll link for body alignment.
+    ///
+    /// When set, footer reads the horizontal scroll offset from this link
+    /// and applies the same X translation as the body.
+    horizontal_scroll_link: Option<HorizontalScrollLink>,
     /// Whether to render separators (RFC-HAL-118J).
     show_separators: bool,
     /// Separator color.
@@ -1978,6 +2018,7 @@ impl ListViewFooterContainer {
             id: WidgetInternalId::new(),
             height,
             column_geometry_source: None,
+            horizontal_scroll_link: None,
             show_separators: true,
             separator_color: Color::rgba(0.5, 0.5, 0.5, 0.5),
             background: None,
@@ -2010,6 +2051,16 @@ impl ListViewFooterContainer {
     /// Now footer reads from the same Rc<RefCell<>> as all other consumers.
     pub fn wire_column_geometry_source(&mut self, source: Rc<RefCell<ComputedColumnGeometry>>) {
         self.column_geometry_source = Some(source);
+    }
+
+    /// RFC-HAL-086 Stage N: Wire horizontal scroll link for body alignment.
+    ///
+    /// When set, footer applies the same horizontal scroll offset as the body.
+    /// This ensures footer separators move in sync with body content.
+    ///
+    /// INV-HSCROLL-LINK-2: Footer only reads from the link, never writes.
+    pub fn wire_horizontal_scroll_link(&mut self, link: HorizontalScrollLink) {
+        self.horizontal_scroll_link = Some(link);
     }
 
     /// Get the fixed height of this footer.
@@ -2062,6 +2113,14 @@ impl Widget for ListViewFooterContainer {
         };
         let geom = source.borrow();
 
+        // RFC-HAL-086 Stage N: Read horizontal scroll offset for body alignment.
+        // INV-HSCROLL-LINK-2: Footer only reads, never writes.
+        let scroll_x = self
+            .horizontal_scroll_link
+            .as_ref()
+            .map(|link| link.get())
+            .unwrap_or(0.0);
+
         // RFC-HAL-118J: Render separators in footer region.
         // Stage 42: Highlight separators during resize hover/active.
         // Stage 42C: Use shared pixel-snap helper for consistent alignment.
@@ -2084,7 +2143,8 @@ impl Widget for ListViewFooterContainer {
                 // Stage 42C: Apply shared pixel-snap rule.
                 // INV-LV-42C-SNAP-1: All zones use snap_separator().
                 let (snapped_x, snapped_w) = snap_separator(sep.x, logical_width);
-                let sep_x = rect.x + snapped_x;
+                // RFC-HAL-086 Stage N: Apply horizontal scroll offset.
+                let sep_x = rect.x + snapped_x - scroll_x;
 
                 // Only render if separator is within visible rect.
                 if sep_x >= rect.x && sep_x < rect.x + rect.width {
@@ -2103,8 +2163,13 @@ impl Widget for ListViewFooterContainer {
                     geom.total_width
                 };
 
-                let indicator_rect =
-                    RectF::new(rect.x + indicator_x - 1.5, rect.y, 3.0, rect.height);
+                // RFC-HAL-086 Stage N: Apply horizontal scroll offset.
+                let indicator_rect = RectF::new(
+                    rect.x + indicator_x - scroll_x - 1.5,
+                    rect.y,
+                    3.0,
+                    rect.height,
+                );
                 let indicator_color = Color::rgba(1.0, 0.6, 0.0, 0.9);
                 cx.scene.push_rect(indicator_rect, indicator_color, 101);
             }
