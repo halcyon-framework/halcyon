@@ -4834,7 +4834,15 @@ impl Widget for ListView {
         // Stage 1.5: Mark layout as performed for debug assertion in hit_test_column().
         self.layout_performed = true;
 
-        LayoutResult::fit(Size::new(total_width, total_height))
+        // RFC-HAL-118D: Report horizontal content extent (W_content) via content_size.width.
+        // - size.width = viewport width (constrained/realized size)
+        // - content_size.width = sum of resolved visible column widths (W_content)
+        // ScrollArea uses content_size to detect overflow and enable horizontal scrolling.
+        let w_content = self.frame_column_geometry.total_width;
+        LayoutResult::new(
+            Size::new(total_width, total_height),
+            Size::new(w_content, total_height),
+        )
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

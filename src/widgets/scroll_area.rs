@@ -945,7 +945,30 @@ impl Widget for ScrollArea {
         // premature clamping based on incorrect max_scroll values.
         if is_final_pass {
             self.state.set_viewport_extent(viewport_size);
-            self.state.set_content_extent(content_size);
+
+            // RFC-HAL-086 Stage 11: Guard against INFINITY content_size from child.
+            //
+            // When horizontal scrolling is enabled, ScrollArea passes INFINITY constraint
+            // to the child. If the child naively echoes this back as content_size.width,
+            // it produces INFINITY max_scroll, causing content to scroll off-screen.
+            //
+            // Fix: If child returns INFINITY width/height, preserve existing content_extent.
+            // The caller can set explicit content_size via with_content_size() which is
+            // stored in old_content. This preserves the RFC-HAL-086 semantic while preventing
+            // the scroll-to-infinity bug.
+            let effective_content_size = Size::new(
+                if content_size.width.is_finite() {
+                    content_size.width
+                } else {
+                    old_content.width
+                },
+                if content_size.height.is_finite() {
+                    content_size.height
+                } else {
+                    old_content.height
+                },
+            );
+            self.state.set_content_extent(effective_content_size);
 
             // Stage 2.5: Clamp state.logical_offset to new valid range on resize.
             // This ensures scrollbar paint uses a valid offset immediately, without
@@ -955,7 +978,7 @@ impl Widget for ScrollArea {
             // Sync geometry to smooth container for frame-driven visual smoothing.
             // smooth mirrors state extents so update_visual() clamps correctly.
             self.smooth.set_viewport_size(viewport_size);
-            self.smooth.set_content_size(content_size);
+            self.smooth.set_content_size(effective_content_size);
 
             // Stage 2.5: Clamp smooth offsets to new valid range on resize.
             // This ensures scroll_offset() returns a valid visual position immediately,
@@ -976,8 +999,21 @@ impl Widget for ScrollArea {
         // This oscillation (e.g., 500 → 358.1 → 500 → 358.1) would cancel drags
         // every frame. Only content size changes represent real geometry changes
         // that require drag cancellation.
-        let content_changed = (old_content.width - content_size.width).abs() > 0.5
-            || (old_content.height - content_size.height).abs() > 0.5;
+        //
+        // RFC-HAL-086 Stage 11: Use finite content_size for comparison; INFINITY is not
+        // a real change but a sentinel from child that didn't report actual width.
+        let compare_width = if content_size.width.is_finite() {
+            content_size.width
+        } else {
+            old_content.width
+        };
+        let compare_height = if content_size.height.is_finite() {
+            content_size.height
+        } else {
+            old_content.height
+        };
+        let content_changed = (old_content.width - compare_width).abs() > 0.5
+            || (old_content.height - compare_height).abs() > 0.5;
 
         if content_changed && (self.scrollbar_v.dragging || self.scrollbar_h.dragging) {
             self.scrollbar_v.dragging = false;

@@ -199,8 +199,9 @@ impl Screen for ListViewDemo {
         // --- 4. Create ScrollArea (RFC-HAL-154: unwired, content wired after mount) ---
         let total_content_height = ITEM_COUNT as f32 * ITEM_HEIGHT;
         // RFC-HAL-154: Use new_unwired() for deferred wiring pattern
-        let scroll_area =
-            ScrollArea::new_unwired().with_content_size(INITIAL_WIDTH, total_content_height);
+        let scroll_area = ScrollArea::new_unwired()
+            .with_content_size(INITIAL_WIDTH, total_content_height)
+            .enable_horizontal_scrollbar(true);
         let scroll_area_id = cx
             .tree
             .add_child(content_id, Box::new(scroll_area), None, 0);
