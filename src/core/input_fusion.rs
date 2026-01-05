@@ -561,18 +561,6 @@ impl InputFusion {
     pub fn flush(&mut self, out: &mut Vec<FusedInputEvent>) {
         // Flush pending pointer move
         if let Some(pending) = self.pending_pointer.take() {
-            // TEMP INSTRUMENTATION: Log coalesced pointer data when buttons are pressed (drag)
-            if pending.buttons.any_pressed() {
-                tracing::info!(
-                    "[FUSION-DIAG] flush pointer: pos=({:.1},{:.1}) delta=({:.1},{:.1}) buttons={:?}",
-                    pending.pos.x,
-                    pending.pos.y,
-                    pending.delta.0,
-                    pending.delta.1,
-                    pending.buttons
-                );
-            }
-            // END TEMP INSTRUMENTATION
             out.push(FusedInputEvent::PointerMove {
                 time: pending.time,
                 pos: pending.pos,

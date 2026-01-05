@@ -3580,22 +3580,6 @@ impl App {
                                 // RFC-HAL-041/042: Canonical frame timing
                                 let frame_time = ticker.begin_frame();
 
-                                // TEMP INSTRUMENTATION: Log frame timing when continuous frames active
-                                // This helps diagnose if frame cadence jitter causes chunky drag.
-                                static DRAG_FRAME_COUNT: std::sync::atomic::AtomicU64 =
-                                    std::sync::atomic::AtomicU64::new(0);
-                                let continuous_active = event_router.continuous_frames_requested();
-                                if continuous_active {
-                                    let count = DRAG_FRAME_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                    tracing::info!(
-                                        "[FRAME-DIAG] frame={} dt_ms={:.2} reason={:?} continuous=true",
-                                        count,
-                                        frame_time.dt.as_secs_f64() * 1000.0,
-                                        frame_time.reason
-                                    );
-                                }
-                                // END TEMP INSTRUMENTATION
-
                                 // RFC-HAL-088 Stage 3: Update scroll animations BEFORE event routing
                                 let dt_secs = frame_time.dt.as_secs_f32();
                                 widget_tree.update_scroll_animations(dt_secs);

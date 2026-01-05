@@ -5007,25 +5007,7 @@ impl Widget for ListView {
                 // INV-LV-42E-7 (Layout Scheduling): Request layout so geometry updates.
                 // INV-42G-3 (Active Resize Frame Pump): Request continuous frames.
                 if self.is_resizing() {
-                    // TEMP INSTRUMENTATION: Log resize update with position and computed width
-                    let old_intent_x = self.resize_intent_x;
                     self.update_resize_position(point.x);
-                    if let Some(proposed) = self.compute_proposed_widths(point.x) {
-                        if let Some(ref state) = self.active_resize {
-                            let resized_idx =
-                                state.resized_column_index().map(|i| i.0).unwrap_or(0);
-                            let new_width =
-                                proposed.widths.get(resized_idx).copied().unwrap_or(0.0);
-                            tracing::info!(
-                                "[DRAG-DIAG] pointer_x={:.1} old_intent={:.1} new_width={:.1} sep_idx={}",
-                                point.x,
-                                old_intent_x,
-                                new_width,
-                                resized_idx
-                            );
-                        }
-                    }
-                    // END TEMP INSTRUMENTATION
                     cx.invalidate_layout();
                     cx.request_continuous_frames();
                     return true;
