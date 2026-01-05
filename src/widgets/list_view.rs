@@ -2370,6 +2370,30 @@ pub struct ListView {
     /// Layout reads from this sink, never from column_width_sink directly.
     /// This guarantees auto-size always uses measured data, not an empty sink.
     column_width_sink_read: ColumnContentWidthSink,
+
+    // ========================================================================
+    // Horizontal Content Extent (Single Authoritative Value)
+    // ========================================================================
+    //
+    // INV-HEXTENT-SINGLE-1: This is the ONLY authoritative horizontal content extent.
+    // INV-HEXTENT-SINGLE-2: ScrollArea consumes it ONLY via LayoutResult.content_size.width.
+    // INV-HEXTENT-SINGLE-3: No other component may compute, infer, clamp, or modify extent.
+    //
+    // Definition:
+    //   horizontal_content_extent = max(
+    //       right_edge_of_last_column_geometry,
+    //       max_right_edge_of_all_measured_cell_content
+    //   )
+    //
+    // This captures both:
+    //   - Column geometry extent (frame_column_geometry.total_width)
+    //   - Actual content extent (column.x + measured_content_width for each column)
+    //
+    /// Single authoritative horizontal content extent.
+    ///
+    /// Computed during layout from max(column geometry, measured content).
+    /// Reported to ScrollArea via LayoutResult.content_size.width.
+    horizontal_content_extent: f32,
 }
 
 // ============================================================================
@@ -2450,6 +2474,8 @@ impl ListView {
             cached_column_content_widths: Vec::new(),
             column_width_sink: None,
             column_width_sink_read: ColumnContentWidthSink::new(),
+            // INV-HEXTENT-SINGLE-1: Single authoritative horizontal content extent.
+            horizontal_content_extent: 0.0,
         }
     }
 
@@ -4785,6 +4811,53 @@ impl Widget for ListView {
             );
         }
 
+        // ====================================================================
+        // Compute horizontal_content_extent (Single Authoritative Value)
+        //
+        // INV-HEXTENT-SINGLE-1: This is the ONLY authoritative horizontal extent.
+        // INV-HEXTENT-SINGLE-2: ScrollArea consumes via LayoutResult.content_size.width.
+        //
+        // Definition:
+        //   horizontal_content_extent = max(
+        //       right_edge_of_last_column_geometry,
+        //       max_right_edge_of_all_measured_cell_content
+        //   )
+        //
+        // The max_content_right_edge is computed by iterating visible columns,
+        // tracking their x positions (same as geometry computation), and finding
+        // max(col.x + content_width) across all columns.
+        // ====================================================================
+        let mut max_content_right_edge: f32 = 0.0;
+        let mut x: f32 = 0.0;
+        for (i, col) in self.columns.iter().enumerate() {
+            if !col.visible {
+                continue;
+            }
+            // Content width for this column (parallel to self.columns).
+            let content_width = self
+                .cached_column_content_widths
+                .get(i)
+                .copied()
+                .unwrap_or(0.0);
+            // Right edge of content = column x + content width.
+            let content_right_edge = x + content_width;
+            max_content_right_edge = max_content_right_edge.max(content_right_edge);
+            // Advance x by column width (same as geometry computation).
+            x += col.width;
+        }
+        // Column geometry extent = sum of visible column widths.
+        let column_geometry_extent = self.frame_column_geometry.total_width;
+        // Authoritative extent = max of geometry and content.
+        self.horizontal_content_extent = column_geometry_extent.max(max_content_right_edge);
+
+        #[cfg(feature = "trace-listview")]
+        tracing::trace!(
+            "[LV-HEXTENT] col_geom={:.1} content={:.1} → extent={:.1}",
+            column_geometry_extent,
+            max_content_right_edge,
+            self.horizontal_content_extent
+        );
+
         // INV-LV-LAYOUT-1: Compute three non-overlapping rects.
         let total_width = constraints.max_width;
         let total_height = constraints.max_height;
@@ -4835,14 +4908,13 @@ impl Widget for ListView {
         // Stage 1.5: Mark layout as performed for debug assertion in hit_test_column().
         self.layout_performed = true;
 
-        // RFC-HAL-118D: Report horizontal content extent (W_content) via content_size.width.
+        // INV-HEXTENT-SINGLE-2: Report horizontal_content_extent via content_size.width.
         // - size.width = viewport width (constrained/realized size)
-        // - content_size.width = sum of resolved visible column widths (W_content)
+        // - content_size.width = horizontal_content_extent (single authoritative value)
         // ScrollArea uses content_size to detect overflow and enable horizontal scrolling.
-        let w_content = self.frame_column_geometry.total_width;
         LayoutResult::new(
             Size::new(total_width, total_height),
-            Size::new(w_content, total_height),
+            Size::new(self.horizontal_content_extent, total_height),
         )
     }
 
