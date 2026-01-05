@@ -76,8 +76,9 @@ use halcyon::widgets::label::Label;
 use halcyon::widgets::list::{List, SlotFactory, demo::VirtualizedSlot};
 use halcyon::widgets::list_state::SelectionMode;
 use halcyon::widgets::list_view::{
-    ColumnContentWidthSink, ColumnDef, ComputedColumnGeometry, ListView, ListViewContentContainer,
-    ListViewFooterContainer, ListViewHeaderContainer,
+    ColumnContentWidthSink, ColumnDef, ComputedColumnGeometry, ListView,
+    ListViewBodyContentAdapter, ListViewContentContainer, ListViewFooterContainer,
+    ListViewHeaderContainer,
 };
 use halcyon::widgets::scroll_area::ScrollArea;
 use std::cell::RefCell;
@@ -166,9 +167,10 @@ impl Screen for ListViewDemo {
         //
         // ListView (root)
         // ├── ListViewHeaderContainer [slot 0]
-        // ├── ListViewContentContainer [slot 1]
-        // │   └── ScrollArea
-        // │       └── List
+        // ├── ListViewContentContainer [slot 1] (clip + separators)
+        // │   └── ScrollArea (real tree node - scroll authority)
+        // │       └── ListViewBodyContentAdapter (extent authority)
+        // │           └── List
         // └── ListViewFooterContainer [slot 2]
         //
         // Deferred wiring pattern:
@@ -176,6 +178,11 @@ impl Screen for ListViewDemo {
         //   2. Mount to tree (get NodeIds)
         //   3. Wire NodeIds via wire_* methods
         //   4. Sealing happens automatically on first layout
+        //
+        // Key architectural point:
+        // - ScrollArea is a REAL TREE NODE (not embedded)
+        // - This allows scroll routing (wheel, keyboard) to work correctly
+        // - BodyContentAdapter reports horizontal extent via LayoutResult.content_size
         // =====================================================================
 
         // --- 1. Create ListView (placeholder wiring, will be wired after mount) ---
@@ -193,28 +200,47 @@ impl Screen for ListViewDemo {
             .with_separator_color(Color::rgba(0.5, 0.5, 0.6, 0.8));
         let header_id = cx.tree.add_child(list_view_id, Box::new(header), None, 0);
 
-        // --- 3. Create content container (placeholder wiring) ---
-        let content = ListViewContentContainer::new();
-        let content_id = cx.tree.add_child(list_view_id, Box::new(content), None, 1);
+        // --- 3. Create ContentContainer (clip + separator rendering) ---
+        //
+        // ContentContainer provides:
+        // - Hard clip boundary for body rect
+        // - Separator rendering at viewport level (not scrolled)
+        //
+        // ScrollArea is a REAL TREE NODE child (not embedded), so event routing works.
+        let content_container =
+            ListViewContentContainer::new().with_separator_color(Color::rgba(0.4, 0.4, 0.5, 0.6));
+        let content_container_id =
+            cx.tree
+                .add_child(list_view_id, Box::new(content_container), None, 1);
 
-        // --- 4. Create ScrollArea (RFC-HAL-154: unwired, content wired after mount) ---
-        let total_content_height = ITEM_COUNT as f32 * ITEM_HEIGHT;
+        // --- 4. Create ScrollArea as tree child of ContentContainer ---
+        //
+        // ScrollArea is the scroll authority. It is a REAL TREE NODE so:
+        // - Hit-testing finds it in the path
+        // - Wheel/keyboard events route to it correctly
+        // - Focus can land on scrollable nodes
+        let scroll_area = ScrollArea::new_unwired()
+            .enable_horizontal_scrollbar(true)
+            .enable_vertical_scrollbar(true);
+        let scroll_area_id =
+            cx.tree
+                .add_child(content_container_id, Box::new(scroll_area), None, 0);
 
-        // RFC-HAL-086 Stage N: Create horizontal scroll link for header/footer alignment.
-        // ScrollArea writes its visual horizontal offset to this link.
-        // Header and footer read it to apply the same X translation as the body.
+        // Create horizontal scroll link for header/footer visual alignment.
+        // The link propagates scroll OFFSET (not extent) for paint alignment.
         let horizontal_scroll_link = HorizontalScrollLink::new();
 
-        // RFC-HAL-154: Use new_unwired() for deferred wiring pattern
-        let scroll_area = ScrollArea::new_unwired()
-            .with_content_size(INITIAL_WIDTH, total_content_height)
-            .enable_horizontal_scrollbar(true)
-            .with_horizontal_scroll_link(horizontal_scroll_link.clone());
-        let scroll_area_id = cx
+        // --- 5. Create BodyContentAdapter as tree child of ScrollArea ---
+        //
+        // Adapter is the IMMEDIATE CONTENT of ScrollArea.
+        // It reports horizontal extent via LayoutResult.content_size.width.
+        // This is the correct scroll contract: content reports extent, ScrollArea scrolls.
+        let adapter = ListViewBodyContentAdapter::new();
+        let adapter_id = cx
             .tree
-            .add_child(content_id, Box::new(scroll_area), None, 0);
+            .add_child(scroll_area_id, Box::new(adapter), None, 0);
 
-        // --- 5. Create and mount List inside ScrollArea ---
+        // --- 6. Create and mount List inside Adapter ---
         // Stage 41: Create shared geometry holder for body columnization.
         // This is updated by ListView::layout() and read by VirtualizedSlot::paint().
         let shared_column_geometry = Rc::new(RefCell::new(ComputedColumnGeometry::default()));
@@ -239,20 +265,48 @@ impl Screen for ListViewDemo {
         });
         list.set_slot_factory(slot_factory);
 
-        let list_id = cx.tree.add_child(scroll_area_id, Box::new(list), None, 0);
+        // List is a tree child of Adapter.
+        let list_id = cx.tree.add_child(adapter_id, Box::new(list), None, 0);
 
-        // --- 6. Create and mount footer container ---
+        // --- 7. Create and mount footer container ---
         let footer = ListViewFooterContainer::new(FOOTER_HEIGHT)
             .with_background(Color::rgba(0.19, 0.25, 0.19, 1.0)) // #304030
             .with_separator_color(Color::rgba(0.5, 0.6, 0.5, 0.8));
         let footer_id = cx.tree.add_child(list_view_id, Box::new(footer), None, 2);
 
-        // --- 7. Wire up all the NodeId references (deferred wiring phase) ---
+        // --- 8. Wire up all the NodeId references (deferred wiring phase) ---
         // RFC-HAL-154: Deferred wiring phase — NodeIds exist, layout not started
 
+        // Wire ScrollArea content to Adapter.
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
-            if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
-                sa.wire_content(list_id);
+            if let Some(scroll_area) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                scroll_area.wire_content(adapter_id);
+                // Wire horizontal scroll link for header/footer alignment.
+                scroll_area.set_horizontal_scroll_link(horizontal_scroll_link.clone());
+            }
+        }
+
+        // Wire Adapter content to List.
+        if let Some(node) = cx.tree.node_mut(adapter_id) {
+            if let Some(adapter) = node
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ListViewBodyContentAdapter>()
+            {
+                adapter.wire_list_content(list_id);
+            }
+        }
+
+        // Wire ContentContainer to ScrollArea.
+        if let Some(node) = cx.tree.node_mut(content_container_id) {
+            if let Some(container) = node
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ListViewContentContainer>()
+            {
+                container.wire_scroll_area(scroll_area_id);
+                // Wire column geometry source for body separator rendering.
+                container.wire_column_geometry_source(Rc::clone(&shared_column_geometry));
             }
         }
 
@@ -263,35 +317,13 @@ impl Screen for ListViewDemo {
             }
         }
 
-        // Wire ContentContainer.scroll_area
-        if let Some(node) = cx.tree.node_mut(content_id) {
-            if let Some(cc) = node
-                .widget
-                .as_any_mut()
-                .downcast_mut::<ListViewContentContainer>()
-            {
-                cc.wire_scroll_area(scroll_area_id);
-            }
-        }
-
-        // Stage 42C: Wire shared geometry source to content container.
-        // INV-LV-42C-SEP-1: Content container draws body separators, not per-row slots.
-        if let Some(node) = cx.tree.node_mut(content_id) {
-            if let Some(cc) = node
-                .widget
-                .as_any_mut()
-                .downcast_mut::<ListViewContentContainer>()
-            {
-                cc.wire_column_geometry_source(Rc::clone(&shared_column_geometry));
-            }
-        }
-
-        // Wire ListView header/content/footer references + geometry sink + width sink
+        // Wire ListView header/content/footer/adapter references + geometry sink + width sink
         if let Some(node) = cx.tree.node_mut(list_view_id) {
             if let Some(lv) = node.widget.as_any_mut().downcast_mut::<ListView>() {
                 lv.wire_header(header_id);
-                lv.wire_content(content_id);
+                lv.wire_content(content_container_id);
                 lv.wire_footer(footer_id);
+                lv.wire_body_content_adapter(adapter_id);
                 // Stage 41: Wire external geometry sink for body columnization.
                 lv.set_external_geometry_sink(Rc::clone(&shared_column_geometry));
                 // Phase 3: Wire column width sink for slot → ListView feedback.
@@ -301,7 +333,7 @@ impl Screen for ListViewDemo {
 
         // Stage 42B: Wire shared geometry source to header.
         // INV-LV-42B-GEOM-2: Header reads from the SAME geometry as body slots.
-        // RFC-HAL-086 Stage N: Wire horizontal scroll link for body alignment.
+        // Wire horizontal scroll link for body alignment.
         if let Some(node) = cx.tree.node_mut(header_id) {
             if let Some(header) = node
                 .widget
@@ -315,7 +347,7 @@ impl Screen for ListViewDemo {
 
         // Stage 42B: Wire shared geometry source to footer.
         // INV-LV-42B-GEOM-2: Footer reads from the SAME geometry as body slots.
-        // RFC-HAL-086 Stage N: Wire horizontal scroll link for body alignment.
+        // Wire horizontal scroll link for body alignment.
         if let Some(node) = cx.tree.node_mut(footer_id) {
             if let Some(footer) = node
                 .widget
@@ -328,13 +360,14 @@ impl Screen for ListViewDemo {
         }
 
         tracing::info!(
-            "Built: ListView={:?}, header={:?}, content={:?}, footer={:?}, scroll={:?}, list={:?}",
+            "Built: ListView={:?}, header={:?}, content={:?}, scroll_area={:?}, adapter={:?}, list={:?}, footer={:?}",
             list_view_id,
             header_id,
-            content_id,
-            footer_id,
+            content_container_id,
             scroll_area_id,
-            list_id
+            adapter_id,
+            list_id,
+            footer_id
         );
 
         &mut self.placeholder

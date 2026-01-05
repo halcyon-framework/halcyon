@@ -174,12 +174,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::core::deferred_wiring::{Deferred, DeferredWiring};
-use crate::core::event::PointerButton;
+use crate::core::event::{Event, EventPhase, PointerButton};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::scene::Color;
 use crate::core::scroll_container::HorizontalScrollLink;
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::model::{ColumnId, ColumnIndex, ColumnStructureDirective};
 use crate::utils::id::WidgetInternalId;
@@ -1975,6 +1975,195 @@ impl Widget for ListViewContentContainer {
 }
 
 // ============================================================================
+// 4.4B ListViewBodyContentAdapter (Extent Authority for ScrollArea)
+// ============================================================================
+//
+// This is a thin adapter widget that is the IMMEDIATE CONTENT of ScrollArea.
+// Its sole job is to report the authoritative horizontal content extent.
+//
+// ARCHITECTURAL INVARIANTS:
+//
+// INV-ADAPTER-1: Adapter is the immediate content of ScrollArea (tree child).
+//   ScrollArea reads extent from its content's LayoutResult.content_size.
+//
+// INV-ADAPTER-2: Adapter receives horizontal extent from ListView.
+//   ListView passes extent via set_horizontal_content_extent() before layout.
+//
+// INV-ADAPTER-3: Adapter returns extent in LayoutResult.content_size.width.
+//   This is how ScrollArea learns the authoritative horizontal extent.
+//
+// INV-ADAPTER-4: Adapter does NOT handle scroll events.
+//   ScrollArea is the scroll authority. Adapter just reports extent and
+//   lays out its List child.
+
+/// Body content adapter for ListView - reports authoritative horizontal extent.
+///
+/// This widget is the immediate content of ScrollArea. It lays out the List
+/// normally and returns a LayoutResult whose content_size.width is the
+/// authoritative horizontal extent computed by ListView.
+///
+/// # Architecture
+///
+/// ```text
+/// ContentContainer (clip + separators)
+///   └── ScrollArea (TREE NODE - scroll authority)
+///       └── BodyContentAdapter (THIS WIDGET - extent authority)
+///           └── List (TREE NODE)
+/// ```
+///
+/// # Horizontal Extent Flow
+///
+/// 1. ListView computes authoritative horizontal extent in layout()
+/// 2. ListView calls set_horizontal_content_extent() on Adapter (via tree access)
+/// 3. Adapter returns extent in LayoutResult.content_size.width
+/// 4. ScrollArea reads content_size from content during layout
+/// 5. ScrollArea uses correct extent for scrollbar visibility
+///
+/// This fixes the original bug: ScrollArea now gets correct extent from its
+/// immediate content, per the scroll substrate contract.
+pub struct ListViewBodyContentAdapter {
+    id: WidgetInternalId,
+    /// List content NodeId (tree child of this widget).
+    list_content: Deferred<NodeId>,
+    /// Authoritative horizontal content extent.
+    /// INV-ADAPTER-2: Set directly by ListView before layout.
+    horizontal_content_extent: f32,
+    /// Sealing complete flag.
+    sealed: bool,
+}
+
+impl ListViewBodyContentAdapter {
+    /// Create a new body content adapter.
+    ///
+    /// The list content must be wired via `wire_list_content()` after tree mount.
+    pub fn new() -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            list_content: Deferred::new(),
+            horizontal_content_extent: 0.0,
+            sealed: false,
+        }
+    }
+
+    /// Wire the List content NodeId (deferred wiring phase only).
+    ///
+    /// # Panics
+    /// Panics if called after seal.
+    pub fn wire_list_content(&mut self, list_id: NodeId) {
+        assert!(
+            !self.is_sealed(),
+            "ListViewBodyContentAdapter::wire_list_content called after seal"
+        );
+        self.list_content.set(list_id);
+    }
+
+    /// Set the authoritative horizontal content extent.
+    ///
+    /// INV-ADAPTER-2: Called directly by ListView during layout.
+    /// This value is returned in LayoutResult.content_size.width.
+    pub fn set_horizontal_content_extent(&mut self, extent: f32) {
+        self.horizontal_content_extent = extent;
+    }
+}
+
+impl Default for ListViewBodyContentAdapter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DeferredWiring for ListViewBodyContentAdapter {
+    fn is_fully_wired(&self) -> bool {
+        self.list_content.is_set()
+    }
+
+    fn seal(&mut self) {
+        assert!(
+            self.is_fully_wired(),
+            "ListViewBodyContentAdapter::seal called before fully wired"
+        );
+        self.list_content.seal();
+        self.sealed = true;
+    }
+
+    fn is_sealed(&self) -> bool {
+        self.sealed
+    }
+}
+
+impl WidgetDowncast for ListViewBodyContentAdapter {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for ListViewBodyContentAdapter {
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        // Get the List child NodeId.
+        let list_id = self.list_content.get();
+
+        // Layout the List. Use layout_child_full to get the full LayoutResult
+        // including content_size (which List uses to report total scrollable height).
+        let list_result = cx.layout_child_full(list_id, constraints);
+
+        // Position List at (0, 0) relative to adapter.
+        cx.set_child_rect(
+            list_id,
+            RectF::new(0.0, 0.0, list_result.size.width, list_result.size.height),
+        );
+
+        // INV-ADAPTER-3: Return extent in content_size.width.
+        // - size = List's realized size (constrained by ScrollArea's viewport)
+        // - content_size.width = authoritative horizontal extent from ListView
+        // - content_size.height = List's content height (total scrollable height)
+        LayoutResult::new(
+            list_result.size,
+            Size::new(
+                self.horizontal_content_extent,
+                list_result.content_size.height,
+            ),
+        )
+    }
+
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
+        // Adapter does not paint anything itself.
+        // List paints via standard tree traversal.
+        // Separators are drawn by ContentContainer (outside ScrollArea transform).
+    }
+
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
+        // INV-ADAPTER-4: Adapter does NOT handle events.
+        // ScrollArea handles scroll events; List handles selection events.
+        false
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn hit_testable(&self) -> bool {
+        // Allow hit testing to pass through to List child.
+        true
+    }
+
+    fn deferred_wiring_mut(&mut self) -> Option<&mut dyn DeferredWiring> {
+        Some(self)
+    }
+
+    fn deferred_wiring(&self) -> Option<&dyn DeferredWiring> {
+        Some(self)
+    }
+}
+
+// ============================================================================
 // 4.5 ListViewFooterContainer
 // ============================================================================
 
@@ -2211,6 +2400,11 @@ pub struct ListView {
     content: Deferred<NodeId>,
     /// Footer container NodeId (deferred wiring).
     footer: Deferred<NodeId>,
+    /// Body content adapter NodeId (deferred wiring).
+    ///
+    /// This is the ListViewBodyContentAdapter inside ScrollArea.
+    /// ListView passes horizontal extent to the adapter before layout.
+    body_content_adapter: Deferred<NodeId>,
     /// Column definitions (externally owned per RFC-HAL-118N).
     pub(crate) columns: Vec<ColumnDef>,
     /// Header height (fixed scalar per RFC-HAL-118P).
@@ -2509,6 +2703,7 @@ impl ListView {
             header: Deferred::new(),
             content: Deferred::new(),
             footer: Deferred::new(),
+            body_content_adapter: Deferred::new(),
             columns: Vec::new(),
             header_height,
             footer_height,
@@ -2783,6 +2978,21 @@ impl ListView {
             "ListView::wire_footer called after seal (RFC-HAL-154: wiring phase violation)"
         );
         self.footer.set(footer);
+    }
+
+    /// Wire body content adapter NodeId (deferred wiring phase only).
+    ///
+    /// The adapter is a ListViewBodyContentAdapter inside ScrollArea.
+    /// ListView passes horizontal extent to the adapter before layout.
+    ///
+    /// # Panics
+    /// Panics if called after seal (RFC-HAL-154).
+    pub fn wire_body_content_adapter(&mut self, adapter: NodeId) {
+        assert!(
+            !self.is_sealed(),
+            "ListView::wire_body_content_adapter called after seal (RFC-HAL-154: wiring phase violation)"
+        );
+        self.body_content_adapter.set(adapter);
     }
 
     // ========================================================================
@@ -4641,7 +4851,10 @@ impl ListView {
 
 impl DeferredWiring for ListView {
     fn is_fully_wired(&self) -> bool {
-        self.header.is_set() && self.content.is_set() && self.footer.is_set()
+        self.header.is_set()
+            && self.content.is_set()
+            && self.footer.is_set()
+            && self.body_content_adapter.is_set()
     }
 
     fn seal(&mut self) {
@@ -4652,6 +4865,7 @@ impl DeferredWiring for ListView {
         self.header.seal();
         self.content.seal();
         self.footer.seal();
+        self.body_content_adapter.seal();
         self.sealed = true;
     }
 
@@ -4950,6 +5164,20 @@ impl Widget for ListView {
         );
 
         // Body rect: y=header_h..(h-footer_h)
+        //
+        // INV-ADAPTER-2: Pass horizontal extent DIRECTLY to BodyContentAdapter.
+        // This is done via tree access BEFORE layout_child(), ensuring the
+        // adapter's LayoutResult.content_size.width is correct for ScrollArea.
+        let adapter_id = self.body_content_adapter.get();
+        if let Some(node) = cx.tree.node_mut(adapter_id) {
+            if let Some(adapter) = node
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ListViewBodyContentAdapter>()
+            {
+                adapter.set_horizontal_content_extent(self.horizontal_content_extent);
+            }
+        }
         let body_constraints = Constraints::tight(Size::new(total_width, body_h));
         let body_size = cx.layout_child(content_id, body_constraints);
         cx.set_child_rect(
