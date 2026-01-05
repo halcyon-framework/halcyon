@@ -893,17 +893,13 @@ impl Widget for ScrollArea {
         // Content receives viewport height as max_height, enabling constraint-driven
         // virtualization. List derives visible slot count from this constraint.
         //
-        // RFC-HAL-086 Stage 8: Width constraint depends on horizontal scroll setting
-        // - If horizontal scroll enabled: infinite width (content can exceed viewport)
-        // - If horizontal scroll disabled: constrained to viewport (content wraps)
-        let max_content_width = if self.enable_scrollbar_h {
-            f32::INFINITY
-        } else {
-            viewport_size.width
-        };
+        // RFC-HAL-086 Stage 8 (REVISED): Width ALWAYS constrained to viewport.
+        // - Child uses LayoutResult.content_size.width to report overflow (W_content).
+        // - ScrollArea compares content_size.width > viewport.width for scrollbar visibility.
+        // - NEVER pass INFINITY: child must report content_size, not echo constraints.
         // INV-LIST-VIEWPORT-1: Viewport height passed as constraint, not via setter.
         let content_constraints =
-            Constraints::new(0.0, max_content_width, 0.0, viewport_size.height);
+            Constraints::new(0.0, viewport_size.width, 0.0, viewport_size.height);
 
         // RFC-HAL-131A Stage 14: Anchor resolution moved to post-layout phase.
         // See post_layout_resolve_scroll_anchors() in app.rs.
@@ -946,29 +942,13 @@ impl Widget for ScrollArea {
         if is_final_pass {
             self.state.set_viewport_extent(viewport_size);
 
-            // RFC-HAL-086 Stage 11: Guard against INFINITY content_size from child.
-            //
-            // When horizontal scrolling is enabled, ScrollArea passes INFINITY constraint
-            // to the child. If the child naively echoes this back as content_size.width,
-            // it produces INFINITY max_scroll, causing content to scroll off-screen.
-            //
-            // Fix: If child returns INFINITY width/height, preserve existing content_extent.
-            // The caller can set explicit content_size via with_content_size() which is
-            // stored in old_content. This preserves the RFC-HAL-086 semantic while preventing
-            // the scroll-to-infinity bug.
-            let effective_content_size = Size::new(
-                if content_size.width.is_finite() {
-                    content_size.width
-                } else {
-                    old_content.width
-                },
-                if content_size.height.is_finite() {
-                    content_size.height
-                } else {
-                    old_content.height
-                },
+            // RFC-HAL-086 Stage 8 (REVISED): Since we always pass finite viewport width,
+            // child should always return finite content_size. Set content_extent directly.
+            debug_assert!(
+                content_size.width.is_finite() && content_size.height.is_finite(),
+                "Child returned INFINITY content_size; this should not happen with finite constraints"
             );
-            self.state.set_content_extent(effective_content_size);
+            self.state.set_content_extent(content_size);
 
             // Stage 2.5: Clamp state.logical_offset to new valid range on resize.
             // This ensures scrollbar paint uses a valid offset immediately, without
@@ -978,7 +958,7 @@ impl Widget for ScrollArea {
             // Sync geometry to smooth container for frame-driven visual smoothing.
             // smooth mirrors state extents so update_visual() clamps correctly.
             self.smooth.set_viewport_size(viewport_size);
-            self.smooth.set_content_size(effective_content_size);
+            self.smooth.set_content_size(content_size);
 
             // Stage 2.5: Clamp smooth offsets to new valid range on resize.
             // This ensures scroll_offset() returns a valid visual position immediately,
@@ -999,21 +979,8 @@ impl Widget for ScrollArea {
         // This oscillation (e.g., 500 → 358.1 → 500 → 358.1) would cancel drags
         // every frame. Only content size changes represent real geometry changes
         // that require drag cancellation.
-        //
-        // RFC-HAL-086 Stage 11: Use finite content_size for comparison; INFINITY is not
-        // a real change but a sentinel from child that didn't report actual width.
-        let compare_width = if content_size.width.is_finite() {
-            content_size.width
-        } else {
-            old_content.width
-        };
-        let compare_height = if content_size.height.is_finite() {
-            content_size.height
-        } else {
-            old_content.height
-        };
-        let content_changed = (old_content.width - compare_width).abs() > 0.5
-            || (old_content.height - compare_height).abs() > 0.5;
+        let content_changed = (old_content.width - content_size.width).abs() > 0.5
+            || (old_content.height - content_size.height).abs() > 0.5;
 
         if content_changed && (self.scrollbar_v.dragging || self.scrollbar_h.dragging) {
             self.scrollbar_v.dragging = false;

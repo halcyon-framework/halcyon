@@ -1118,21 +1118,23 @@ pub struct ComputedColumnGeometry {
 }
 
 impl ComputedColumnGeometry {
-    /// Compute column geometry from column definitions and horizontal scroll offset.
+    /// Compute column geometry from column definitions.
     ///
     /// INV-LV-COLS-1: This is the single source of truth for column positions.
-    /// INV-LV-SCROLL-2: Horizontal scroll offset applied uniformly.
     /// INV-LV-42D-WIDTH-1: Geometry bound to specific layout width.
+    ///
+    /// RFC-HAL-118D INV-HX-SCROLL-1: ListView does NOT apply horizontal offset.
+    /// Horizontal scrolling is handled by ScrollArea via ScrollNode transform.
+    /// All geometry starts at x=0; ScrollArea translates the entire subtree.
     ///
     /// # Arguments
     /// * `columns` - Column definitions
-    /// * `h_scroll_offset` - Horizontal scroll offset
     /// * `layout_width` - Current layout width (for invalidation tracking)
-    pub fn compute(columns: &[ColumnDef], h_scroll_offset: f32, layout_width: f32) -> Self {
+    pub fn compute(columns: &[ColumnDef], layout_width: f32) -> Self {
         let mut visible_columns = Vec::with_capacity(columns.len());
         let mut header_labels = Vec::with_capacity(columns.len());
         let mut separators = Vec::new();
-        let mut x = -h_scroll_offset; // Apply horizontal scroll offset
+        let mut x = 0.0; // Columns start at x=0; ScrollArea handles horizontal translation
 
         for col in columns {
             // RFC-HAL-118O: Hidden columns are excluded structurally.
@@ -1188,15 +1190,16 @@ impl ComputedColumnGeometry {
     /// changes without modifying the actual column model.
     /// INV-LV-42D-WIDTH-1: Geometry bound to specific layout width.
     ///
+    /// RFC-HAL-118D INV-HX-SCROLL-1: ListView does NOT apply horizontal offset.
+    /// Horizontal scrolling is handled by ScrollArea via ScrollNode transform.
+    ///
     /// # Arguments
     /// * `columns` - Column definitions
-    /// * `h_scroll_offset` - Horizontal scroll offset
     /// * `preview_widths` - Proposed column widths (indexed by visual position)
     /// * `resized_separator_index` - Which separator is being resized
     /// * `layout_width` - Current layout width (for invalidation tracking)
     pub fn compute_with_preview_widths(
         columns: &[ColumnDef],
-        h_scroll_offset: f32,
         preview_widths: &[f32],
         resized_separator_index: usize,
         layout_width: f32,
@@ -1204,7 +1207,7 @@ impl ComputedColumnGeometry {
         let mut visible_columns = Vec::with_capacity(columns.len());
         let mut header_labels = Vec::with_capacity(columns.len());
         let mut separators = Vec::new();
-        let mut x = -h_scroll_offset;
+        let mut x = 0.0; // Columns start at x=0; ScrollArea handles horizontal translation
         let mut visual_idx = 0;
 
         for col in columns {
@@ -1260,16 +1263,17 @@ impl ComputedColumnGeometry {
     /// in their preview positions without modifying the actual column model.
     /// INV-LV-42D-WIDTH-1: Geometry bound to specific layout width.
     ///
+    /// RFC-HAL-118D INV-HX-SCROLL-1: ListView does NOT apply horizontal offset.
+    /// Horizontal scrolling is handled by ScrollArea via ScrollNode transform.
+    ///
     /// # Arguments
     /// * `columns` - Column definitions
-    /// * `h_scroll_offset` - Horizontal scroll offset
     /// * `from_index` - Original position of dragged column
     /// * `to_index` - Target position for dragged column
     /// * `dragging_column_id` - ColumnId of the column being dragged
     /// * `layout_width` - Current layout width (for invalidation tracking)
     pub fn compute_with_preview_order(
         columns: &[ColumnDef],
-        h_scroll_offset: f32,
         from_index: usize,
         to_index: usize,
         dragging_column_id: ColumnId,
@@ -1320,7 +1324,7 @@ impl ComputedColumnGeometry {
         let mut visible_columns = Vec::with_capacity(reordered.len());
         let mut header_labels = Vec::with_capacity(reordered.len());
         let mut separators = Vec::new();
-        let mut x = -h_scroll_offset;
+        let mut x = 0.0; // Columns start at x=0; ScrollArea handles horizontal translation
 
         for col in &reordered {
             visible_columns.push(ColumnGeom {
@@ -2715,9 +2719,8 @@ impl ListView {
     #[doc(hidden)]
     pub fn prepare_test_geometry(&mut self, constrained_header_height: f32, layout_width: f32) {
         // Same geometry computation as layout().
-        // Stage 44: h_scroll_offset removed; horizontal scrolling handled by ScrollArea.
-        self.frame_column_geometry =
-            ComputedColumnGeometry::compute(&self.columns, 0.0, layout_width);
+        // RFC-HAL-118D: ListView does not apply h_scroll_offset; ScrollArea handles it.
+        self.frame_column_geometry = ComputedColumnGeometry::compute(&self.columns, layout_width);
         self.frame_header_height = constrained_header_height;
         self.layout_performed = true;
     }
@@ -4633,19 +4636,18 @@ impl Widget for ListView {
                     .map(|i| i.0)
                     .unwrap_or(0);
 
-                // Stage 44: h_scroll_offset removed; horizontal scrolling handled by ScrollArea.
+                // RFC-HAL-118D: ListView does not apply h_scroll_offset; ScrollArea handles it.
                 self.frame_column_geometry = ComputedColumnGeometry::compute_with_preview_widths(
                     &self.columns,
-                    0.0,
                     &proposed.widths,
                     sep_idx,
                     current_layout_width,
                 );
             } else {
                 // Fallback to normal geometry if proposed computation fails
-                // Stage 44: h_scroll_offset removed; horizontal scrolling handled by ScrollArea.
+                // RFC-HAL-118D: ListView does not apply h_scroll_offset; ScrollArea handles it.
                 self.frame_column_geometry =
-                    ComputedColumnGeometry::compute(&self.columns, 0.0, current_layout_width);
+                    ComputedColumnGeometry::compute(&self.columns, current_layout_width);
             }
         }
         // Check for active reorder: use preview column order
@@ -4664,10 +4666,9 @@ impl Widget for ListView {
                 _ => origin_index, // During Dragging, target is same as origin initially
             };
 
-            // Stage 44: h_scroll_offset removed; horizontal scrolling handled by ScrollArea.
+            // RFC-HAL-118D: ListView does not apply h_scroll_offset; ScrollArea handles it.
             self.frame_column_geometry = ComputedColumnGeometry::compute_with_preview_order(
                 &self.columns,
-                0.0,
                 origin_index,
                 target_idx,
                 column_id,
@@ -4678,9 +4679,9 @@ impl Widget for ListView {
         else {
             // INV-LV-COLS-1: Compute column geometry once per frame.
             // Stage 1.5: Store in frame-local geometry for hit_test_column().
-            // Stage 44: h_scroll_offset removed; horizontal scrolling handled by ScrollArea.
+            // RFC-HAL-118D: ListView does not apply h_scroll_offset; ScrollArea handles it.
             self.frame_column_geometry =
-                ComputedColumnGeometry::compute(&self.columns, 0.0, current_layout_width);
+                ComputedColumnGeometry::compute(&self.columns, current_layout_width);
         }
 
         // Stage 42: Set hover state on geometry for visual feedback
