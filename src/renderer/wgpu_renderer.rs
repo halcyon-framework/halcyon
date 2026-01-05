@@ -894,6 +894,14 @@ impl WgpuRenderer {
     /// RFC-HAL-040 Stage 7: Only increments pipeline_generation if format changed.
     /// Resize-only reconfigures do NOT invalidate pipelines (format unchanged).
     fn reconfigure_surface(&mut self) {
+        // TEMP INSTRUMENTATION: Log surface reconfiguration
+        tracing::info!(
+            "[SURFACE-DIAG] reconfigure_surface called: {}x{} mode={:?}",
+            self.surface_config.width,
+            self.surface_config.height,
+            self.surface_config.present_mode
+        );
+        // END TEMP INSTRUMENTATION
         self.surface.configure(&self.device, &self.surface_config);
         // RFC-HAL-040 Stage 7: Only invalidate pipelines if format actually changed
         // (happens on monitor switch or color space change, NOT on resize)
