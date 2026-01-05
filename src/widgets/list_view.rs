@@ -1763,9 +1763,10 @@ impl Widget for ListViewHeaderContainer {
 /// INV-LV-CONTAIN-2: Real container with its own layout rect and hard clip boundary.
 /// INV-LV-SCROLL-3: Owns a ScrollArea child which owns scroll state.
 ///
-/// Stage 42C: Content container now draws body separators ONCE for the entire
-/// viewport, rather than per-row in slots. This ensures pixel-perfect alignment
-/// with header/footer separators.
+/// Content container for ListView (vertical clip only).
+///
+/// Separators are NOT drawn here. They are drawn by ListViewBodySeparators
+/// inside ScrollArea's transform space, so they scroll with content.
 pub struct ListViewContentContainer {
     id: WidgetInternalId,
     /// Child ScrollArea node (owns scroll state per RFC-HAL-131A).
@@ -1779,13 +1780,6 @@ pub struct ListViewContentContainer {
     /// "sealing complete" semantics. During `seal()`, individual Deferred members
     /// are sealed sequentially; this flag marks completion.
     sealed: bool,
-    /// Stage 42C: Column geometry source for body separator rendering.
-    ///
-    /// When set, paint() draws separators once for entire body viewport.
-    /// Uses same shared geometry as header/footer for perfect alignment.
-    column_geometry_source: Option<Rc<RefCell<ComputedColumnGeometry>>>,
-    /// Stage 42C: Separator color for body separators.
-    separator_color: Color,
 }
 
 impl ListViewContentContainer {
@@ -1799,8 +1793,6 @@ impl ListViewContentContainer {
             scroll_area: Deferred::new(),
             cached_rect: RectF::zero(),
             sealed: false,
-            column_geometry_source: None,
-            separator_color: Color::rgba(0.4, 0.4, 0.5, 0.6),
         }
     }
 
@@ -1822,21 +1814,6 @@ impl ListViewContentContainer {
             "ListViewContentContainer::wire_scroll_area called after seal (RFC-HAL-154: wiring phase violation)"
         );
         self.scroll_area.set(scroll_area);
-    }
-
-    /// Stage 42C: Wire column geometry source for body separator rendering.
-    ///
-    /// When set, paint() draws separators once for entire body viewport
-    /// using the shared geometry. This replaces per-row separator drawing
-    /// in slots for pixel-perfect alignment with header/footer.
-    pub fn wire_column_geometry_source(&mut self, source: Rc<RefCell<ComputedColumnGeometry>>) {
-        self.column_geometry_source = Some(source);
-    }
-
-    /// Stage 42C: Set separator color for body separators.
-    pub fn with_separator_color(mut self, color: Color) -> Self {
-        self.separator_color = color;
-        self
     }
 }
 
@@ -1902,48 +1879,12 @@ impl Widget for ListViewContentContainer {
         LayoutResult::fit(size)
     }
 
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Stage 42C: Draw body separators ONCE for entire viewport.
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
+        // Content container no longer paints separators.
+        // Separators are now drawn by ListViewBodySeparators inside ScrollArea's
+        // transform space, so they scroll horizontally with content.
         //
-        // INV-LV-42C-SNAP-1: Use shared pixel-snap helper for consistent alignment.
-        // INV-LV-42C-SEP-1: Body separators drawn by content container, NOT per-row.
-        //
-        // Separators are rendered at z-order 2 (below row content at z-order 0).
-        // They span the full height of the visible body viewport.
-        if let Some(ref source) = self.column_geometry_source {
-            let geom = source.borrow();
-
-            for (i, sep) in geom.separators.iter().enumerate() {
-                // Stage 42: Determine separator style based on interaction state
-                let is_hover = geom.resize_hover_separator_index == Some(i);
-                let is_active = geom.resize_active_separator_index == Some(i);
-
-                // Stage 42F: Use constants for separator thickness.
-                // INV-LV-42F-5: Separator thickness rules enforced via constants.
-                let (sep_color, logical_width, z_order) = if is_active {
-                    // Active resize: bright highlight, wide
-                    (Color::rgba(0.2, 0.8, 1.0, 1.0), SEPARATOR_WIDTH_ACTIVE, 10)
-                } else if is_hover {
-                    // Hover: visible highlight, slightly wider
-                    (Color::rgba(0.4, 0.7, 0.9, 0.9), SEPARATOR_WIDTH_HOVER, 5)
-                } else {
-                    // Normal: default separator style
-                    (self.separator_color, SEPARATOR_WIDTH_NORMAL, 2)
-                };
-
-                // Stage 42C: Apply shared pixel-snap rule.
-                // INV-LV-42C-SNAP-1: All zones use snap_separator().
-                let (snapped_x, snapped_w) = snap_separator(sep.x, logical_width);
-                let sep_x = rect.x + snapped_x;
-
-                // Only render if separator is within visible rect.
-                if sep_x >= rect.x && sep_x < rect.x + rect.width {
-                    let sep_rect = RectF::new(sep_x, rect.y, snapped_w, rect.height);
-                    cx.scene.push_rect(sep_rect, sep_color, z_order);
-                }
-            }
-        }
-        // Children (ScrollArea → List) paint themselves via standard tree traversal.
+        // Children (ScrollArea → Adapter → List) paint themselves via tree traversal.
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -1975,11 +1916,166 @@ impl Widget for ListViewContentContainer {
 }
 
 // ============================================================================
+// 4.4A ListViewBodySeparators (Body Separator Rendering in Scroll Space)
+// ============================================================================
+//
+// This widget renders column separators INSIDE ScrollArea's transform space.
+// This ensures separators scroll horizontally together with list content.
+//
+// ARCHITECTURAL INVARIANTS:
+//
+// INV-BODYSEP-1: Separators are painted inside ScrollArea horizontal transform.
+//   Horizontal scroll moves list content AND separators together.
+//
+// INV-BODYSEP-2: Separators use shared ComputedColumnGeometry.
+//   Same geometry as header/footer for perfect alignment.
+//
+// INV-BODYSEP-3: Separators do not affect layout.
+//   Size is (0, 0) or matches viewport; no content contribution.
+//
+// INV-BODYSEP-4: Separators do not handle events.
+//   Resize interaction is handled by ListView, not separators.
+
+/// Body separator widget for ListView.
+///
+/// Renders column separators inside ScrollArea's transform space so they
+/// scroll horizontally with the list content. This is a sibling of List
+/// inside ListViewBodyContentAdapter.
+///
+/// # Architecture
+///
+/// ```text
+/// ScrollArea (scroll authority)
+///   └── BodyContentAdapter (extent authority)
+///       ├── BodySeparators (THIS WIDGET - separator rendering)
+///       └── List
+/// ```
+///
+/// Separators are painted at z-order 2 (behind row content).
+pub struct ListViewBodySeparators {
+    id: WidgetInternalId,
+    /// Shared column geometry source.
+    /// Same instance used by header/footer for perfect alignment.
+    column_geometry_source: Option<Rc<RefCell<ComputedColumnGeometry>>>,
+    /// Separator color for normal state.
+    separator_color: Color,
+    /// Cached height for painting (set during layout).
+    cached_height: f32,
+}
+
+impl ListViewBodySeparators {
+    /// Create a new body separator widget.
+    pub fn new() -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            column_geometry_source: None,
+            separator_color: Color::rgba(0.4, 0.4, 0.5, 0.6),
+            cached_height: 0.0,
+        }
+    }
+
+    /// Wire column geometry source for separator rendering.
+    pub fn wire_column_geometry_source(&mut self, source: Rc<RefCell<ComputedColumnGeometry>>) {
+        self.column_geometry_source = Some(source);
+    }
+
+    /// Set separator color.
+    pub fn with_separator_color(mut self, color: Color) -> Self {
+        self.separator_color = color;
+        self
+    }
+
+    /// Set cached height (called by adapter during layout).
+    pub fn set_height(&mut self, height: f32) {
+        self.cached_height = height;
+    }
+}
+
+impl Default for ListViewBodySeparators {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WidgetDowncast for ListViewBodySeparators {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for ListViewBodySeparators {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        // INV-BODYSEP-3: Separators do not affect layout.
+        // Return zero size so List determines adapter's size.
+        // Height is cached for paint.
+        self.cached_height = constraints.max_height;
+        LayoutResult::fit(Size::new(0.0, 0.0))
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // INV-BODYSEP-1: Paint separators inside ScrollArea transform.
+        // rect.x is 0 in scroll content space (ScrollArea applies transform).
+        let Some(ref source) = self.column_geometry_source else {
+            return;
+        };
+        let geom = source.borrow();
+
+        for (i, sep) in geom.separators.iter().enumerate() {
+            // Determine separator style based on interaction state.
+            let is_hover = geom.resize_hover_separator_index == Some(i);
+            let is_active = geom.resize_active_separator_index == Some(i);
+
+            let (sep_color, logical_width, z_order) = if is_active {
+                // Active resize: bright highlight, wide
+                (Color::rgba(0.2, 0.8, 1.0, 1.0), SEPARATOR_WIDTH_ACTIVE, 10)
+            } else if is_hover {
+                // Hover: visible highlight, slightly wider
+                (Color::rgba(0.4, 0.7, 0.9, 0.9), SEPARATOR_WIDTH_HOVER, 5)
+            } else {
+                // Normal: default separator style
+                (self.separator_color, SEPARATOR_WIDTH_NORMAL, 2)
+            };
+
+            // INV-LV-42C-SNAP-1: Use shared pixel-snap helper.
+            let (snapped_x, snapped_w) = snap_separator(sep.x, logical_width);
+
+            // Paint separator at snapped X, full viewport height.
+            // rect.x is 0 in content space; separator X is already in content coords.
+            let sep_rect = RectF::new(rect.x + snapped_x, rect.y, snapped_w, self.cached_height);
+            cx.scene.push_rect(sep_rect, sep_color, z_order);
+        }
+    }
+
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
+        // INV-BODYSEP-4: Separators do not handle events.
+        false
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn hit_testable(&self) -> bool {
+        // Allow hit testing to pass through to siblings.
+        false
+    }
+}
+
+// ============================================================================
 // 4.4B ListViewBodyContentAdapter (Extent Authority for ScrollArea)
 // ============================================================================
 //
 // This is a thin adapter widget that is the IMMEDIATE CONTENT of ScrollArea.
-// Its sole job is to report the authoritative horizontal content extent.
+// Its job is to report the authoritative horizontal content extent and host
+// both the List and BodySeparators widgets.
 //
 // ARCHITECTURAL INVARIANTS:
 //
@@ -1993,21 +2089,24 @@ impl Widget for ListViewContentContainer {
 //   This is how ScrollArea learns the authoritative horizontal extent.
 //
 // INV-ADAPTER-4: Adapter does NOT handle scroll events.
-//   ScrollArea is the scroll authority. Adapter just reports extent and
-//   lays out its List child.
+//   ScrollArea is the scroll authority. Adapter reports extent and lays out children.
+//
+// INV-ADAPTER-5: Adapter hosts both BodySeparators and List as siblings.
+//   Separators are inside ScrollArea transform, so they scroll with content.
 
 /// Body content adapter for ListView - reports authoritative horizontal extent.
 ///
-/// This widget is the immediate content of ScrollArea. It lays out the List
-/// normally and returns a LayoutResult whose content_size.width is the
-/// authoritative horizontal extent computed by ListView.
+/// This widget is the immediate content of ScrollArea. It lays out both the
+/// List and BodySeparators widgets, and returns a LayoutResult whose
+/// content_size.width is the authoritative horizontal extent computed by ListView.
 ///
 /// # Architecture
 ///
 /// ```text
-/// ContentContainer (clip + separators)
+/// ContentContainer (vertical clip only)
 ///   └── ScrollArea (TREE NODE - scroll authority)
 ///       └── BodyContentAdapter (THIS WIDGET - extent authority)
+///           ├── BodySeparators (sibling - separator rendering)
 ///           └── List (TREE NODE)
 /// ```
 ///
@@ -2025,6 +2124,9 @@ pub struct ListViewBodyContentAdapter {
     id: WidgetInternalId,
     /// List content NodeId (tree child of this widget).
     list_content: Deferred<NodeId>,
+    /// Body separators NodeId (tree child of this widget, sibling of List).
+    /// Optional: if not wired, separators are not rendered in body.
+    body_separators: Option<NodeId>,
     /// Authoritative horizontal content extent.
     /// INV-ADAPTER-2: Set directly by ListView before layout.
     horizontal_content_extent: f32,
@@ -2036,10 +2138,12 @@ impl ListViewBodyContentAdapter {
     /// Create a new body content adapter.
     ///
     /// The list content must be wired via `wire_list_content()` after tree mount.
+    /// Body separators are optional and can be wired via `wire_body_separators()`.
     pub fn new() -> Self {
         Self {
             id: WidgetInternalId::new(),
             list_content: Deferred::new(),
+            body_separators: None,
             horizontal_content_extent: 0.0,
             sealed: false,
         }
@@ -2055,6 +2159,21 @@ impl ListViewBodyContentAdapter {
             "ListViewBodyContentAdapter::wire_list_content called after seal"
         );
         self.list_content.set(list_id);
+    }
+
+    /// Wire the body separators NodeId (deferred wiring phase only).
+    ///
+    /// The separators widget is a sibling of List inside this adapter.
+    /// It renders column separators inside ScrollArea's transform space.
+    ///
+    /// # Panics
+    /// Panics if called after seal.
+    pub fn wire_body_separators(&mut self, separators_id: NodeId) {
+        assert!(
+            !self.is_sealed(),
+            "ListViewBodyContentAdapter::wire_body_separators called after seal"
+        );
+        self.body_separators = Some(separators_id);
     }
 
     /// Set the authoritative horizontal content extent.
@@ -2120,6 +2239,20 @@ impl Widget for ListViewBodyContentAdapter {
             RectF::new(0.0, 0.0, list_result.size.width, list_result.size.height),
         );
 
+        // INV-ADAPTER-5: Layout body separators (sibling of List).
+        // Separators are inside ScrollArea transform, so they scroll with content.
+        // Separators return (0, 0) size; they don't affect adapter size.
+        if let Some(sep_id) = self.body_separators {
+            // Layout separators with same constraints as List.
+            // Separators need height for painting.
+            let _sep_size = cx.layout_child(sep_id, constraints);
+            // Position separators at (0, 0) - they overlay the List.
+            cx.set_child_rect(
+                sep_id,
+                RectF::new(0.0, 0.0, list_result.size.width, list_result.size.height),
+            );
+        }
+
         // INV-ADAPTER-3: Return extent in content_size.width.
         // - size = List's realized size (constrained by ScrollArea's viewport)
         // - content_size.width = authoritative horizontal extent from ListView
@@ -2135,8 +2268,7 @@ impl Widget for ListViewBodyContentAdapter {
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
         // Adapter does not paint anything itself.
-        // List paints via standard tree traversal.
-        // Separators are drawn by ContentContainer (outside ScrollArea transform).
+        // Children (BodySeparators, List) paint via standard tree traversal.
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {

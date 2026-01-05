@@ -77,8 +77,8 @@ use halcyon::widgets::list::{List, SlotFactory, demo::VirtualizedSlot};
 use halcyon::widgets::list_state::SelectionMode;
 use halcyon::widgets::list_view::{
     ColumnContentWidthSink, ColumnDef, ComputedColumnGeometry, ListView,
-    ListViewBodyContentAdapter, ListViewContentContainer, ListViewFooterContainer,
-    ListViewHeaderContainer,
+    ListViewBodyContentAdapter, ListViewBodySeparators, ListViewContentContainer,
+    ListViewFooterContainer, ListViewHeaderContainer,
 };
 use halcyon::widgets::scroll_area::ScrollArea;
 use std::cell::RefCell;
@@ -167,9 +167,10 @@ impl Screen for ListViewDemo {
         //
         // ListView (root)
         // ├── ListViewHeaderContainer [slot 0]
-        // ├── ListViewContentContainer [slot 1] (clip + separators)
+        // ├── ListViewContentContainer [slot 1] (vertical clip only)
         // │   └── ScrollArea (real tree node - scroll authority)
         // │       └── ListViewBodyContentAdapter (extent authority)
+        // │           ├── ListViewBodySeparators (separator rendering in scroll space)
         // │           └── List
         // └── ListViewFooterContainer [slot 2]
         //
@@ -179,10 +180,11 @@ impl Screen for ListViewDemo {
         //   3. Wire NodeIds via wire_* methods
         //   4. Sealing happens automatically on first layout
         //
-        // Key architectural point:
+        // Key architectural points:
         // - ScrollArea is a REAL TREE NODE (not embedded)
         // - This allows scroll routing (wheel, keyboard) to work correctly
         // - BodyContentAdapter reports horizontal extent via LayoutResult.content_size
+        // - BodySeparators is INSIDE ScrollArea transform, so separators scroll with content
         // =====================================================================
 
         // --- 1. Create ListView (placeholder wiring, will be wired after mount) ---
@@ -200,15 +202,16 @@ impl Screen for ListViewDemo {
             .with_separator_color(Color::rgba(0.5, 0.5, 0.6, 0.8));
         let header_id = cx.tree.add_child(list_view_id, Box::new(header), None, 0);
 
-        // --- 3. Create ContentContainer (clip + separator rendering) ---
+        // --- 3. Create ContentContainer (vertical clip only) ---
         //
         // ContentContainer provides:
-        // - Hard clip boundary for body rect
-        // - Separator rendering at viewport level (not scrolled)
+        // - Hard clip boundary for body rect (vertical clip)
+        //
+        // Separators are NOT rendered here. They are rendered by ListViewBodySeparators
+        // inside ScrollArea's transform space, so they scroll with content.
         //
         // ScrollArea is a REAL TREE NODE child (not embedded), so event routing works.
-        let content_container =
-            ListViewContentContainer::new().with_separator_color(Color::rgba(0.4, 0.4, 0.5, 0.6));
+        let content_container = ListViewContentContainer::new();
         let content_container_id =
             cx.tree
                 .add_child(list_view_id, Box::new(content_container), None, 1);
@@ -240,7 +243,7 @@ impl Screen for ListViewDemo {
             .tree
             .add_child(scroll_area_id, Box::new(adapter), None, 0);
 
-        // --- 6. Create and mount List inside Adapter ---
+        // --- 6. Create shared geometry and separators ---
         // Stage 41: Create shared geometry holder for body columnization.
         // This is updated by ListView::layout() and read by VirtualizedSlot::paint().
         let shared_column_geometry = Rc::new(RefCell::new(ComputedColumnGeometry::default()));
@@ -250,6 +253,17 @@ impl Screen for ListViewDemo {
         // ListView consumes these reports during layout to compute auto-size widths.
         let shared_width_sink = Rc::new(RefCell::new(ColumnContentWidthSink::new()));
 
+        // --- 6a. Create BodySeparators inside Adapter (in scroll space) ---
+        //
+        // Separators are INSIDE ScrollArea transform, so they scroll with content.
+        // This is a sibling of List, child of Adapter.
+        let body_separators =
+            ListViewBodySeparators::new().with_separator_color(Color::rgba(0.4, 0.4, 0.5, 0.6));
+        let body_separators_id = cx
+            .tree
+            .add_child(adapter_id, Box::new(body_separators), None, 0);
+
+        // --- 6b. Create and mount List inside Adapter ---
         let mut list = List::new(SelectionMode::Multi);
         list.set_item_count(ITEM_COUNT);
         list.set_item_height(ITEM_HEIGHT);
@@ -265,8 +279,8 @@ impl Screen for ListViewDemo {
         });
         list.set_slot_factory(slot_factory);
 
-        // List is a tree child of Adapter.
-        let list_id = cx.tree.add_child(adapter_id, Box::new(list), None, 0);
+        // List is a tree child of Adapter (sibling of BodySeparators).
+        let list_id = cx.tree.add_child(adapter_id, Box::new(list), None, 1);
 
         // --- 7. Create and mount footer container ---
         let footer = ListViewFooterContainer::new(FOOTER_HEIGHT)
@@ -286,7 +300,7 @@ impl Screen for ListViewDemo {
             }
         }
 
-        // Wire Adapter content to List.
+        // Wire Adapter content to List and BodySeparators.
         if let Some(node) = cx.tree.node_mut(adapter_id) {
             if let Some(adapter) = node
                 .widget
@@ -294,6 +308,18 @@ impl Screen for ListViewDemo {
                 .downcast_mut::<ListViewBodyContentAdapter>()
             {
                 adapter.wire_list_content(list_id);
+                adapter.wire_body_separators(body_separators_id);
+            }
+        }
+
+        // Wire BodySeparators with column geometry source.
+        if let Some(node) = cx.tree.node_mut(body_separators_id) {
+            if let Some(separators) = node
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ListViewBodySeparators>()
+            {
+                separators.wire_column_geometry_source(Rc::clone(&shared_column_geometry));
             }
         }
 
@@ -305,8 +331,6 @@ impl Screen for ListViewDemo {
                 .downcast_mut::<ListViewContentContainer>()
             {
                 container.wire_scroll_area(scroll_area_id);
-                // Wire column geometry source for body separator rendering.
-                container.wire_column_geometry_source(Rc::clone(&shared_column_geometry));
             }
         }
 
@@ -360,12 +384,13 @@ impl Screen for ListViewDemo {
         }
 
         tracing::info!(
-            "Built: ListView={:?}, header={:?}, content={:?}, scroll_area={:?}, adapter={:?}, list={:?}, footer={:?}",
+            "Built: ListView={:?}, header={:?}, content={:?}, scroll_area={:?}, adapter={:?}, separators={:?}, list={:?}, footer={:?}",
             list_view_id,
             header_id,
             content_container_id,
             scroll_area_id,
             adapter_id,
+            body_separators_id,
             list_id,
             footer_id
         );
