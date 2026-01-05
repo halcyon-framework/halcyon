@@ -2166,6 +2166,18 @@ pub trait Screen {
         false
     }
 
+    /// Flush pending actions after widget tree routing, before build_scene.
+    ///
+    /// Called once per frame after all events have been routed through the widget tree.
+    /// Use this to poll pending actions from widgets and apply them to models,
+    /// ensuring same-frame application of discrete actions (e.g., auto-size).
+    ///
+    /// This runs after route_input_event but before build_scene, so any model
+    /// changes made here will be reflected in the same frame's render.
+    ///
+    /// Do NOT call request_redraw() from this method.
+    fn flush_pending_actions(&mut self, _cx: &mut ScreenContext<'_>) {}
+
     /// RFC-HAL-018 Stage 8: Return true if this modal covers the given logical point.
     ///
     /// This is used for modal hit-test shielding. When a modal is open, pointer
@@ -3234,6 +3246,43 @@ impl AppRoot {
         false
     }
 
+    /// Flush pending actions from all screens after event routing.
+    ///
+    /// Called once per frame after all events have been routed through the widget tree
+    /// but before build_scene. This allows screens to poll pending actions from widgets
+    /// and apply them to models, ensuring same-frame application.
+    ///
+    /// Order: modal (if any), then base screen.
+    pub fn flush_pending_actions_all(&mut self, tree: &mut WidgetTree) {
+        // 1. Modal flush (if any)
+        if let Some(mut entry) = self.modals.pop_entry() {
+            {
+                let mut cx = ScreenContext {
+                    app: &mut self.context,
+                    screens: &mut self.screens,
+                    modals: &mut self.modals,
+                    tree: Some(tree),
+                };
+                entry.screen.flush_pending_actions(&mut cx);
+            }
+            self.modals.open_entry(entry);
+        }
+
+        // 2. Base screen flush (if any)
+        if let Some(mut entry) = self.screens.pop_entry() {
+            {
+                let mut cx = ScreenContext {
+                    app: &mut self.context,
+                    screens: &mut self.screens,
+                    modals: &mut self.modals,
+                    tree: Some(tree),
+                };
+                entry.screen.flush_pending_actions(&mut cx);
+            }
+            self.screens.push_entry(entry);
+        }
+    }
+
     /// RFC-HAL-018 Stage 9: Process navigation commands queued by screens/modals.
     ///
     /// Executes commands using existing lifecycle-aware methods:
@@ -3592,6 +3641,12 @@ impl App {
                                         animation,
                                     );
                                 }
+
+                                // Post-route flush: Apply pending actions from screens/widgets
+                                // before build_scene. Enables same-frame application of discrete
+                                // actions (e.g., column auto-size) without affecting continuous
+                                // smoothing paths like drag-resize.
+                                app_root.flush_pending_actions_all(&mut widget_tree);
 
                                 // Stage 42I: Immediate redraw after event routing when continuous frames needed.
                                 // INV-42I-SMOOTH-1: During resize drag, request_redraw() immediately after

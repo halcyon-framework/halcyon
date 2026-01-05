@@ -329,28 +329,24 @@ impl Screen for ListViewDemo {
 
     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {}
 
-    fn handle_input(&mut self, _event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        // Stage 44: Poll ListView for pending resize directive.
-        // This runs BEFORE widget routing (we return false to let widgets handle events first).
-        // Directives produced in the previous event's routing are polled here.
-        //
-        // Note: The directive is produced when the user releases the resize drag.
-        // We poll on every input event; if there's a directive from a previous event, we apply it.
+    fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        // Post-route flush: Apply pending column actions (e.g., auto-size).
+        // This runs AFTER widget routing, before build_scene, so changes apply same-frame.
         let Some(list_view_id) = self.list_view_id else {
-            return false;
+            return;
         };
         let Some(controller) = self.column_controller.as_mut() else {
-            return false;
+            return;
         };
         let Some(tree) = cx.tree.as_mut() else {
-            return false;
+            return;
         };
 
         let Some(node) = tree.node_mut(list_view_id) else {
-            return false;
+            return;
         };
         let Some(lv) = node.widget.as_any_mut().downcast_mut::<ListView>() else {
-            return false;
+            return;
         };
 
         // INV-LV-ACTION-COMMIT-1:
@@ -379,6 +375,31 @@ impl Screen for ListViewDemo {
             }
             lv.set_columns(defs);
         }
+    }
+
+    fn handle_input(&mut self, _event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+        // Stage 44: Poll ListView for pending resize directive.
+        // This runs BEFORE widget routing (we return false to let widgets handle events first).
+        // Directives produced in the previous event's routing are polled here.
+        //
+        // Note: The directive is produced when the user releases the resize drag.
+        // We poll on every input event; if there's a directive from a previous event, we apply it.
+        let Some(list_view_id) = self.list_view_id else {
+            return false;
+        };
+        let Some(controller) = self.column_controller.as_mut() else {
+            return false;
+        };
+        let Some(tree) = cx.tree.as_mut() else {
+            return false;
+        };
+
+        let Some(node) = tree.node_mut(list_view_id) else {
+            return false;
+        };
+        let Some(lv) = node.widget.as_any_mut().downcast_mut::<ListView>() else {
+            return false;
+        };
 
         if let Some(directive) = lv.take_pending_resize_directive() {
             // =================================================================
