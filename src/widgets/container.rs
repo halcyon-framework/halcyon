@@ -6,6 +6,7 @@ use crate::core::layout::{
 };
 use crate::core::math::{RectF, Size};
 use crate::core::scene::Color;
+use crate::core::style::{DecorationStack, DecorationState};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -134,11 +135,15 @@ impl Widget for Container {
         // RFC-HAL-010: Paint uses rect directly from traversal
         if let Some(bg_color) = self.background {
             let radius = self.radius.uniform();
-            if radius > 0.0 {
-                cx.scene.push_rounded_rect(rect, bg_color, radius, 1);
-            } else {
-                cx.scene.push_rect(rect, bg_color, 1);
-            }
+
+            // Build decoration stack with background only (no border for Container)
+            let stack = DecorationStack::background(bg_color, radius);
+
+            // No focus, no hover for Container (pure chrome)
+            let state = DecorationState::default();
+
+            // base_z=1: background at z=1 (preserved)
+            stack.paint(cx.scene, rect, state, 1);
         }
     }
 

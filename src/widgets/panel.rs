@@ -7,6 +7,7 @@ use crate::core::layout::{
 };
 use crate::core::math::{RectF, Size};
 use crate::core::scene::Color;
+use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -127,26 +128,26 @@ impl Widget for Panel {
             rect.height - self.margin.vertical(),
         );
 
-        // Draw background
         let bg_color = self.background.unwrap_or(cx.theme.colors.surfaces.content);
         let radius = self.radius.uniform();
-        if radius > 0.0 {
-            cx.scene.push_rounded_rect(panel_rect, bg_color, radius, 2);
-        } else {
-            cx.scene.push_rect(panel_rect, bg_color, 2);
-        }
-
-        // Draw border
         let border_width = self.border.width.left; // Use uniform border width
-        if border_width > 0.0 {
-            cx.scene.push_border_rect(
-                panel_rect,
-                Color::TRANSPARENT,
-                self.border.color,
+
+        // Build decoration stack with background and optional border
+        let stack = if border_width > 0.0 {
+            DecorationStack::background(bg_color, radius).with_border(BorderStyle::new(
                 border_width,
-                2,
-            );
-        }
+                self.border.color,
+                radius,
+            ))
+        } else {
+            DecorationStack::background(bg_color, radius)
+        };
+
+        // No focus, no hover for Panel (pure chrome)
+        let state = DecorationState::default();
+
+        // base_z=2: border outer at z=2, background inner at z=3
+        stack.paint(cx.scene, panel_rect, state, 2);
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
