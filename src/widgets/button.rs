@@ -10,6 +10,8 @@ use crate::core::layout::{
 };
 use crate::core::math::{RectF, Size};
 use crate::core::scene::{Color, LAYER_FOCUS};
+#[cfg(feature = "style-stack-experimental")]
+use crate::core::style::{DecorationStack, DecorationState, FocusStyle, HoverStyle};
 use crate::core::text_engine::{compute_control_text_baseline_y, draw_text_debug_overlay};
 use crate::core::widget::WidgetDowncast;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
@@ -167,38 +169,76 @@ impl Widget for Button {
             _ => cx.theme.colors.accents.primary,
         };
 
-        // Draw background with border radius from theme
-        // rect is already absolute coordinates from paint_node()
-        cx.scene
-            .push_rounded_rect(rect, bg_color, cx.theme.geometry.button.radius, 2);
+        // ========================================================================
+        // RFC-HAL-096A: Experimental DecorationStack path
+        // Feature-gated to verify visual equivalence before full migration.
+        // ========================================================================
+        #[cfg(feature = "style-stack-experimental")]
+        {
+            let radius = cx.theme.geometry.button.radius;
 
-        // RFC-HAL-038: Draw focus ring AFTER background
-        // Clean white outline - visible against dark button, doesn't interfere with states
-        //
-        // INV-PAINT-LAYERS-FOCUS: Focus ring uses LAYER_FOCUS to ensure it renders
-        // above widget content but below scrollbars and system overlays.
-        if self.focused {
-            cx.scene.push_border_rect(
-                rect,
-                Color::TRANSPARENT,
-                cx.theme.colors.borders.focus,
-                1.5,
-                LAYER_FOCUS,
-            );
+            // Build decoration stack from theme values
+            let stack = DecorationStack::background(bg_color, radius)
+                .with_focus(FocusStyle::new(
+                    cx.theme.styles.focus.thickness, // 1.5
+                    cx.theme.colors.borders.focus,
+                    radius,
+                ))
+                .with_hover(HoverStyle::new(
+                    cx.theme.styles.hover.max_alpha, // 0.20
+                    radius,
+                ));
+
+            // Build runtime state
+            let state = DecorationState {
+                focused: self.focused,
+                hover_t: self.hover_t.get(),
+                draw_hover: self.state != ButtonState::Pressed,
+            };
+
+            // Paint all decorations in correct order
+            // base_z=2 matches existing: background at 2, hover at 3, focus at LAYER_FOCUS
+            stack.paint(cx.scene, rect, state, 2);
         }
 
-        // RFC-HAL-021: Draw animated hover overlay using hover_t as alpha
-        // Only draw hover overlay when NOT in Pressed state (pressed takes visual priority)
-        // This prevents double-overlay that washes out button appearance
-        let hover_alpha = self.hover_t.get();
-        if hover_alpha > 0.001 && self.state != ButtonState::Pressed {
-            // Light overlay for hover brightening effect
-            // Quadratic ramp gives faster visual response without harsh snap
-            let a = hover_alpha * hover_alpha * 0.20;
-            let overlay_color = Color::premul(a, a, a, a); // White overlay (premul)
-
+        // ========================================================================
+        // Original path (default, no feature flag)
+        // ========================================================================
+        #[cfg(not(feature = "style-stack-experimental"))]
+        {
+            // Draw background with border radius from theme
+            // rect is already absolute coordinates from paint_node()
             cx.scene
-                .push_rounded_rect(rect, overlay_color, cx.theme.geometry.button.radius, 3);
+                .push_rounded_rect(rect, bg_color, cx.theme.geometry.button.radius, 2);
+
+            // RFC-HAL-038: Draw focus ring AFTER background
+            // Clean white outline - visible against dark button, doesn't interfere with states
+            //
+            // INV-PAINT-LAYERS-FOCUS: Focus ring uses LAYER_FOCUS to ensure it renders
+            // above widget content but below scrollbars and system overlays.
+            if self.focused {
+                cx.scene.push_border_rect(
+                    rect,
+                    Color::TRANSPARENT,
+                    cx.theme.colors.borders.focus,
+                    1.5,
+                    LAYER_FOCUS,
+                );
+            }
+
+            // RFC-HAL-021: Draw animated hover overlay using hover_t as alpha
+            // Only draw hover overlay when NOT in Pressed state (pressed takes visual priority)
+            // This prevents double-overlay that washes out button appearance
+            let hover_alpha = self.hover_t.get();
+            if hover_alpha > 0.001 && self.state != ButtonState::Pressed {
+                // Light overlay for hover brightening effect
+                // Quadratic ramp gives faster visual response without harsh snap
+                let a = hover_alpha * hover_alpha * 0.20;
+                let overlay_color = Color::premul(a, a, a, a); // White overlay (premul)
+
+                cx.scene
+                    .push_rounded_rect(rect, overlay_color, cx.theme.geometry.button.radius, 3);
+            }
         }
 
         // RFC-HAL-021-A: Pressed state uses button_active color directly (no overlay)

@@ -1,4 +1,5 @@
 use crate::core::scene::Color;
+use crate::core::style::StyleSpec;
 
 // ============================================================================
 // Canonical Theme System
@@ -505,6 +506,8 @@ pub struct Theme {
     pub typography: TypographySpec,
     pub colors: ColorSpec,
     pub interaction: InteractionSpec,
+    /// RFC-HAL-096A: Style primitives defaults
+    pub styles: StyleSpec,
     /// Track whether this is a dark theme (for toggle logic)
     is_dark: bool,
 }
@@ -524,6 +527,7 @@ impl Theme {
             typography,
             colors: ColorSpec::dark(),
             interaction: InteractionSpec::default(),
+            styles: StyleSpec::default(),
             is_dark: true,
         }
     }
@@ -542,6 +546,7 @@ impl Theme {
             typography,
             colors: ColorSpec::light(),
             interaction: InteractionSpec::default(),
+            styles: StyleSpec::default(),
             is_dark: false,
         }
     }
