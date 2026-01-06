@@ -5,7 +5,6 @@
 
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::scene::Color;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -65,8 +64,7 @@ impl Widget for TextEdit {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Draw a simple background rect - no text, no caret
-        let bg_color = Color::rgba(0.15, 0.15, 0.2, 1.0);
-        cx.scene.push_rect(rect, bg_color, 0);
+        cx.scene.push_rect(rect, cx.theme.colors.surface, 0);
     }
 
     fn id(&self) -> WidgetInternalId {

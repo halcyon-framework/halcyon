@@ -2216,7 +2216,7 @@ impl Widget for TextArea {
                 layout.thumb.width,
                 layout.thumb.height,
             );
-            let thumb_color = self.scrollbar_v.thumb_color();
+            let thumb_color = self.scrollbar_v.thumb_color(&cx.theme.colors);
             let corner_radius = self.scrollbar_v.config.corner_radius;
             cx.scene
                 .push_rounded_rect(abs_thumb, thumb_color, corner_radius, 3);
@@ -2239,7 +2239,7 @@ impl Widget for TextArea {
                 layout.thumb.width,
                 layout.thumb.height,
             );
-            let thumb_color = self.scrollbar_h.thumb_color();
+            let thumb_color = self.scrollbar_h.thumb_color(&cx.theme.colors);
             let corner_radius = self.scrollbar_h.config.corner_radius;
             cx.scene
                 .push_rounded_rect(abs_thumb, thumb_color, corner_radius, 3);

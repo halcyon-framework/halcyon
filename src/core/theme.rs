@@ -228,36 +228,87 @@ impl Default for TypographySpec {
 }
 
 // ============================================================================
-// ColorSpec: Widget-focused color tokens (text, selection, caret, buttons, etc.)
+// ColorSpec: Semantic color tokens organized by role
 // ============================================================================
 
-/// Widget-focused color specification
+/// Semantic color specification.
+///
+/// Colors are grouped by semantic role for consistent theming:
+/// - **Text**: content colors (text, muted, placeholder)
+/// - **Surface**: background colors (background, surface, hover states)
+/// - **Border**: outline colors (border, focused border)
+/// - **Accent**: primary interactive color
+/// - **Focus**: focus indicator colors
+/// - **Selection**: selection highlight colors
+/// - **Disabled**: disabled state colors
+/// - **Widget-specific**: button, scrollbar, list tokens
 #[derive(Debug, Clone, Copy)]
 pub struct ColorSpec {
-    // Text colors
+    // ========================================================================
+    // Text — content colors
+    // ========================================================================
     pub text: Color,
     pub text_muted: Color,
     pub placeholder: Color,
 
-    // Surface colors
+    // ========================================================================
+    // Surface — background colors
+    // ========================================================================
     pub background: Color,
     pub surface: Color,
     pub surface_hover: Color,
     pub surface_active: Color,
 
-    // Border colors
+    // ========================================================================
+    // Border — outline colors
+    // ========================================================================
     pub border: Color,
     pub border_focused: Color,
 
-    // Interactive element colors
+    // ========================================================================
+    // Accent — primary interactive color
+    // ========================================================================
     pub primary: Color,
+
+    // ========================================================================
+    // Focus — focus indicator colors
+    // ========================================================================
+    pub focus_ring: Color,
+
+    // ========================================================================
+    // Selection — selection highlight colors
+    // ========================================================================
     pub selection: Color,
     pub caret: Color,
 
-    // Button-specific colors
+    // ========================================================================
+    // Disabled — disabled state colors
+    // ========================================================================
+    pub disabled_text: Color,
+    pub disabled_background: Color,
+
+    // ========================================================================
+    // Widget-specific: Button
+    // ========================================================================
     pub button_background: Color,
     pub button_hover: Color,
     pub button_active: Color,
+
+    // ========================================================================
+    // Widget-specific: Scrollbar
+    // ========================================================================
+    pub scrollbar_track: Color,
+    pub scrollbar_thumb: Color,
+    pub scrollbar_thumb_hover: Color,
+    pub scrollbar_thumb_active: Color,
+
+    // ========================================================================
+    // Widget-specific: List
+    // ========================================================================
+    pub list_background: Color,
+    pub list_background_alt: Color,
+    pub list_selection: Color,
+    pub list_focus_outline: Color,
 }
 
 impl ColorSpec {
@@ -279,15 +330,36 @@ impl ColorSpec {
             border: Color::from_hex(0x505050),
             border_focused: Color::from_hex(0x5bc0ff),
 
-            // Interactive
+            // Accent
             primary: Color::from_hex(0x5bc0ff),
+
+            // Focus
+            focus_ring: Color::from_hex(0x5bc0ff),
+
+            // Selection
             selection: Color::rgba(0.357, 0.753, 1.0, 0.3),
             caret: Color::from_hex(0x5bc0ff),
+
+            // Disabled (placeholder values)
+            disabled_text: Color::rgba(1.0, 1.0, 1.0, 0.38),
+            disabled_background: Color::from_hex(0x3a3a3a),
 
             // Buttons
             button_background: Color::from_hex(0x1a5276),
             button_hover: Color::from_hex(0x2980b9),
             button_active: Color::from_hex(0x3498db),
+
+            // Scrollbar (placeholder values from former ScrollbarColors)
+            scrollbar_track: Color::from_hex(0x303030),
+            scrollbar_thumb: Color::from_hex(0x606060),
+            scrollbar_thumb_hover: Color::from_hex(0x808080),
+            scrollbar_thumb_active: Color::from_hex(0xA0A0A0),
+
+            // List (placeholder values from former ListVisualStyle)
+            list_background: Color::new(0.12, 0.12, 0.12, 1.0),
+            list_background_alt: Color::new(0.16, 0.16, 0.16, 1.0),
+            list_selection: Color::new(0.10, 0.45, 0.85, 1.0),
+            list_focus_outline: Color::new(1.0, 0.55, 0.0, 1.0),
         }
     }
 
@@ -309,15 +381,36 @@ impl ColorSpec {
             border: Color::from_hex(0xd0d0d0),
             border_focused: Color::from_hex(0x1976d2),
 
-            // Interactive
+            // Accent
             primary: Color::from_hex(0x1976d2),
+
+            // Focus
+            focus_ring: Color::from_hex(0x1976d2),
+
+            // Selection
             selection: Color::rgba(0.098, 0.463, 0.824, 0.3),
             caret: Color::from_hex(0x1976d2),
+
+            // Disabled (placeholder values)
+            disabled_text: Color::rgba(0.0, 0.0, 0.0, 0.38),
+            disabled_background: Color::from_hex(0xe0e0e0),
 
             // Buttons
             button_background: Color::from_hex(0x1a5276),
             button_hover: Color::from_hex(0x2980b9),
             button_active: Color::from_hex(0x3498db),
+
+            // Scrollbar (light theme placeholder values)
+            scrollbar_track: Color::from_hex(0xe0e0e0),
+            scrollbar_thumb: Color::from_hex(0xa0a0a0),
+            scrollbar_thumb_hover: Color::from_hex(0x808080),
+            scrollbar_thumb_active: Color::from_hex(0x606060),
+
+            // List (light theme placeholder values)
+            list_background: Color::new(0.95, 0.95, 0.95, 1.0),
+            list_background_alt: Color::new(0.90, 0.90, 0.90, 1.0),
+            list_selection: Color::new(0.10, 0.45, 0.85, 1.0),
+            list_focus_outline: Color::new(0.0, 0.45, 0.85, 1.0),
         }
     }
 }

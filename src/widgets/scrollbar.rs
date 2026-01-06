@@ -46,6 +46,7 @@
 
 use crate::core::math::RectF;
 use crate::core::scene::Color;
+use crate::core::theme::ColorSpec;
 
 // =============================================================================
 // RFC-HAL-086 Stage 10: Correct thumb→scroll mapping helpers
@@ -168,26 +169,6 @@ impl Default for ScrollbarConfig {
     }
 }
 
-/// Scrollbar colors based on state
-#[derive(Debug, Clone, Copy)]
-pub struct ScrollbarColors {
-    pub track: Color,
-    pub thumb_normal: Color,
-    pub thumb_hovered: Color,
-    pub thumb_pressed: Color,
-}
-
-impl Default for ScrollbarColors {
-    fn default() -> Self {
-        Self {
-            track: Color::from_hex(0x303030),
-            thumb_normal: Color::from_hex(0x606060),
-            thumb_hovered: Color::from_hex(0x808080),
-            thumb_pressed: Color::from_hex(0xA0A0A0),
-        }
-    }
-}
-
 // =============================================================================
 // RFC-HAL-110: Unified Scrollbar Layout (single source of truth)
 // =============================================================================
@@ -228,8 +209,6 @@ pub struct ScrollbarV {
     pub drag_max_scroll: f32,
     /// Configuration
     pub config: ScrollbarConfig,
-    /// Colors
-    pub colors: ScrollbarColors,
 }
 
 impl Default for ScrollbarV {
@@ -250,7 +229,6 @@ impl ScrollbarV {
             drag_thumb_len: 0.0,
             drag_max_scroll: 0.0,
             config: ScrollbarConfig::default(),
-            colors: ScrollbarColors::default(),
         }
     }
 
@@ -400,12 +378,13 @@ impl ScrollbarV {
         self.state = ScrollbarState::Normal;
     }
 
-    /// Get thumb color based on current state
-    pub fn thumb_color(&self) -> Color {
+    /// Get thumb color based on current state.
+    /// Colors are read from theme's ColorSpec (single source of truth).
+    pub fn thumb_color(&self, colors: &ColorSpec) -> Color {
         match self.state {
-            ScrollbarState::Normal => self.colors.thumb_normal,
-            ScrollbarState::Hovered => self.colors.thumb_hovered,
-            ScrollbarState::Pressed => self.colors.thumb_pressed,
+            ScrollbarState::Normal => colors.scrollbar_thumb,
+            ScrollbarState::Hovered => colors.scrollbar_thumb_hover,
+            ScrollbarState::Pressed => colors.scrollbar_thumb_active,
         }
     }
 
@@ -436,8 +415,6 @@ pub struct ScrollbarH {
     pub drag_max_scroll: f32,
     /// Configuration
     pub config: ScrollbarConfig,
-    /// Colors
-    pub colors: ScrollbarColors,
 }
 
 impl Default for ScrollbarH {
@@ -458,7 +435,6 @@ impl ScrollbarH {
             drag_thumb_len: 0.0,
             drag_max_scroll: 0.0,
             config: ScrollbarConfig::default(),
-            colors: ScrollbarColors::default(),
         }
     }
 
@@ -594,12 +570,13 @@ impl ScrollbarH {
         self.state = ScrollbarState::Normal;
     }
 
-    /// Get thumb color based on current state
-    pub fn thumb_color(&self) -> Color {
+    /// Get thumb color based on current state.
+    /// Colors are read from theme's ColorSpec (single source of truth).
+    pub fn thumb_color(&self, colors: &ColorSpec) -> Color {
         match self.state {
-            ScrollbarState::Normal => self.colors.thumb_normal,
-            ScrollbarState::Hovered => self.colors.thumb_hovered,
-            ScrollbarState::Pressed => self.colors.thumb_pressed,
+            ScrollbarState::Normal => colors.scrollbar_thumb,
+            ScrollbarState::Hovered => colors.scrollbar_thumb_hover,
+            ScrollbarState::Pressed => colors.scrollbar_thumb_active,
         }
     }
 

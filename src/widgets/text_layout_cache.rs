@@ -223,6 +223,7 @@ impl TextLayoutCache {
 
 impl Default for TextLayoutCache {
     fn default() -> Self {
+        // TODO: Default color should be resolved from theme at point of use
         Self::new(16.0, Color::WHITE)
     }
 }

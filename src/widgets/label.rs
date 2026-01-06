@@ -13,7 +13,8 @@ pub struct Label {
     id: WidgetInternalId,
     pub text: String,
     pub size: f32,
-    pub color: Color,
+    /// Text color. None = use theme.colors.text (default).
+    pub color: Option<Color>,
     paint_disabled: bool,
 }
 
@@ -23,7 +24,7 @@ impl Label {
             id: WidgetInternalId::new(),
             text: text.into(),
             size: 18.0,
-            color: Color::WHITE,
+            color: None, // Default: use theme.colors.text
             paint_disabled: false,
         }
     }
@@ -34,7 +35,7 @@ impl Label {
     }
 
     pub fn with_color(mut self, color: Color) -> Self {
-        self.color = color;
+        self.color = Some(color);
         self
     }
 }
@@ -78,8 +79,8 @@ impl Widget for Label {
 
         // RFC-HAL-011 Section 3.5: Single text draw at rect.x/y (top-left origin)
         let run = cx.text_engine.shape(&self.text, self.size);
-        cx.text_engine
-            .draw(&run, rect.x, rect.y, self.color, cx.scene);
+        let color = self.color.unwrap_or(cx.theme.colors.text);
+        cx.text_engine.draw(&run, rect.x, rect.y, color, cx.scene);
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
@@ -96,7 +97,8 @@ impl Widget for Label {
     }
 
     fn text_info(&self) -> Option<(&str, f32, crate::core::scene::Color)> {
-        Some((&self.text, self.size, self.color))
+        // TODO: text_info should ideally return Option<Color> and let caller use theme fallback
+        Some((&self.text, self.size, self.color.unwrap_or(Color::WHITE)))
     }
 
     fn set_paint_disabled(&mut self, disabled: bool) {

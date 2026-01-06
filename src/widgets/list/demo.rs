@@ -30,58 +30,13 @@ use crate::utils::id::WidgetInternalId;
 use crate::widgets::list_state::ItemUiState;
 
 // =========================================================================
-// ListVisualStyle - Enterprise-safe hardcoded colors for list item states.
-//
-// Design principles:
-// - Selection = fill only (persistent identity)
-// - Hover = brightness modifier only (never changes hue)
-// - Focus = outline only (always visible, even when selected+hovered)
-// - Each state uses exactly one visual channel (fill OR outline OR brightness)
-//
-// All six state combinations must be visually distinguishable:
-// 1. hovered (unselected)
-// 2. focused (unselected)
-// 3. selected
-// 4. selected+hovered
-// 5. selected+focused
-// 6. selected+focused+hovered
+// List item visual style constants (non-color)
+// Colors are now read from Theme::colors (single source of truth).
 // =========================================================================
-struct ListVisualStyle {
-    /// Zebra stripe for even rows (dark)
-    zebra_even: Color,
-    /// Zebra stripe for odd rows (slightly lighter)
-    zebra_odd: Color,
-    /// Selection fill color (blue accent - distinct from zebra)
-    selection_fill: Color,
-    /// Focus outline color (bright cyan - high contrast against all fills)
-    focus_outline: Color,
-    /// Focus outline stroke width in pixels
-    focus_outline_width: f32,
-    /// Hover brightness increase (added to RGB channels)
-    #[allow(dead_code)]
-    hover_lighten: f32,
-    /// Pressed brightness decrease (multiplied to RGB channels)
-    pressed_darken: f32,
-}
-
-impl Default for ListVisualStyle {
-    fn default() -> Self {
-        Self {
-            // Zebra: neutral, boring, background only
-            zebra_even: Color::new(0.12, 0.12, 0.12, 1.0),
-            zebra_odd: Color::new(0.16, 0.16, 0.16, 1.0),
-            // Selection: STRONG blue, no ambiguity
-            selection_fill: Color::new(0.10, 0.45, 0.85, 1.0),
-            // Focus: AGGRESSIVE orange outline (cannot be missed)
-            focus_outline: Color::new(1.0, 0.55, 0.0, 1.0),
-            focus_outline_width: 3.0,
-            // Hover: handled separately with yellow tint
-            hover_lighten: 0.0,
-            // Pressed: darken
-            pressed_darken: 0.70,
-        }
-    }
-}
+/// Focus outline stroke width in pixels
+const FOCUS_OUTLINE_WIDTH: f32 = 3.0;
+/// Pressed brightness decrease (multiplied to RGB channels)
+const PRESSED_DARKEN: f32 = 0.70;
 
 /// Visual state provider type for VirtualizedSlot.
 ///
@@ -219,18 +174,18 @@ impl Widget for VirtualizedSlot {
         //   - Focus = outline stroke
         // This ensures all 6 combinations are visually distinct.
         // ===================================================================
-        let style = ListVisualStyle::default();
+        let colors = &cx.theme.colors;
 
         // Step 1: Base fill from zebra or selection
         // INV-ZEBRA-LIST-OWNED-1: Check zebra_enabled before applying alternating colors.
         let base_color = if ui_state.selected {
-            style.selection_fill
+            colors.list_selection
         } else if self.zebra_enabled.get() && logical_index % 2 != 0 {
             // Zebra enabled AND odd row: use lighter background
-            style.zebra_odd
+            colors.list_background_alt
         } else {
             // Zebra disabled OR even row: use base dark background
-            style.zebra_even
+            colors.list_background
         };
 
         // Step 2: Apply hover modifier (YELLOW TINT - different hue family)
@@ -248,9 +203,9 @@ impl Widget for VirtualizedSlot {
         // Step 3: Apply pressed modifier (darken, multiplicative)
         let bg_color = if ui_state.pressed {
             Color::new(
-                hover_modified.r * style.pressed_darken,
-                hover_modified.g * style.pressed_darken,
-                hover_modified.b * style.pressed_darken,
+                hover_modified.r * PRESSED_DARKEN,
+                hover_modified.g * PRESSED_DARKEN,
+                hover_modified.b * PRESSED_DARKEN,
                 hover_modified.a,
             )
         } else {
@@ -262,8 +217,8 @@ impl Widget for VirtualizedSlot {
             cx.scene.push_border_rect(
                 rect,
                 bg_color,
-                style.focus_outline,
-                style.focus_outline_width,
+                colors.list_focus_outline,
+                FOCUS_OUTLINE_WIDTH,
                 0,
             );
         } else {

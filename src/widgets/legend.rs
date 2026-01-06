@@ -17,12 +17,14 @@ pub struct Legend {
     pub label: String,
     pub padding: Padding,
     pub border_thickness: f32,
-    pub border_color: Color,
+    /// Border color. None = use theme.colors.border (default).
+    pub border_color: Option<Color>,
     pub background: Option<Color>,
     pub label_margin_left: f32,
     pub label_gap: f32,
     pub label_size: f32,
-    pub label_color: Color,
+    /// Label text color. None = use theme.colors.text (default).
+    pub label_color: Option<Color>,
 }
 
 impl Legend {
@@ -33,12 +35,12 @@ impl Legend {
             label: label.into(),
             padding: Padding::all(8.0),
             border_thickness: 1.0,
-            border_color: Color::from_hex(0xcccccc),
+            border_color: None, // Default: use theme.colors.border
             background: None,
             label_margin_left: 8.0,
             label_gap: 6.0,
             label_size: 14.0,
-            label_color: Color::WHITE,
+            label_color: None, // Default: use theme.colors.text
         }
     }
 
@@ -54,7 +56,7 @@ impl Legend {
 
     pub fn with_border(mut self, thickness: f32, color: Color) -> Self {
         self.border_thickness = thickness;
-        self.border_color = color;
+        self.border_color = Some(color);
         self
     }
 
@@ -64,7 +66,7 @@ impl Legend {
     }
 
     pub fn with_label_color(mut self, color: Color) -> Self {
-        self.label_color = color;
+        self.label_color = Some(color);
         self
     }
 
@@ -154,6 +156,10 @@ impl Widget for Legend {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // Resolve theme colors
+        let border_color = self.border_color.unwrap_or(cx.theme.colors.border);
+        let label_color = self.label_color.unwrap_or(cx.theme.colors.text);
+
         // 1. Calculate label geometry (must match layout exactly)
         let label_font_size = self.label_size * 0.85;
         let metrics = cx.text_engine.metrics(&self.label, label_font_size);
@@ -194,7 +200,7 @@ impl Widget for Legend {
         if gap_start > rect.x {
             cx.scene.push_rect(
                 RectF::new(rect.x, border_y, gap_start - rect.x, bt),
-                self.border_color,
+                border_color,
                 2,
             );
         }
@@ -203,7 +209,7 @@ impl Widget for Legend {
         if gap_end < rect.x + rect.width {
             cx.scene.push_rect(
                 RectF::new(gap_end, border_y, rect.x + rect.width - gap_end, bt),
-                self.border_color,
+                border_color,
                 2,
             );
         }
@@ -211,28 +217,28 @@ impl Widget for Legend {
         // Bottom border
         cx.scene.push_rect(
             RectF::new(rect.x, rect.y + rect.height - bt, rect.width, bt),
-            self.border_color,
+            border_color,
             2,
         );
 
         // Left border
         cx.scene.push_rect(
             RectF::new(rect.x, border_y, bt, border_rect_height),
-            self.border_color,
+            border_color,
             2,
         );
 
         // Right border
         cx.scene.push_rect(
             RectF::new(rect.x + rect.width - bt, border_y, bt, border_rect_height),
-            self.border_color,
+            border_color,
             2,
         );
 
         // 6. Draw label text (on top of border, not clipped)
         let run = cx.text_engine.shape(&self.label, label_font_size);
         cx.text_engine
-            .draw(&run, label_x, label_y, self.label_color, cx.scene);
+            .draw(&run, label_x, label_y, label_color, cx.scene);
 
         // Children are painted by tree traversal
     }

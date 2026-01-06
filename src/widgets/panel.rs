@@ -19,7 +19,8 @@ pub struct Panel {
     pub padding: Padding,
     pub border: Borders,
     pub radius: CornerRadius,
-    pub background: Color,
+    /// Background color. None = use theme.colors.surface (default).
+    pub background: Option<Color>,
 }
 
 impl Panel {
@@ -29,9 +30,10 @@ impl Panel {
             child,
             margin: Margins::zero(),
             padding: Padding::all(8.0),
+            // TODO: Borders struct stores color directly; should be Option<Color> resolved at paint
             border: Borders::new(1.0, Color::from_hex(0x505050)),
             radius: CornerRadius::all(6.0),
-            background: Color::from_hex(0x2a2a2a),
+            background: None, // Default: use theme.colors.surface
         }
     }
 
@@ -56,7 +58,7 @@ impl Panel {
     }
 
     pub fn with_background(mut self, color: Color) -> Self {
-        self.background = color;
+        self.background = Some(color);
         self
     }
 }
@@ -126,12 +128,12 @@ impl Widget for Panel {
         );
 
         // Draw background
+        let bg_color = self.background.unwrap_or(cx.theme.colors.surface);
         let radius = self.radius.uniform();
         if radius > 0.0 {
-            cx.scene
-                .push_rounded_rect(panel_rect, self.background, radius, 2);
+            cx.scene.push_rounded_rect(panel_rect, bg_color, radius, 2);
         } else {
-            cx.scene.push_rect(panel_rect, self.background, 2);
+            cx.scene.push_rect(panel_rect, bg_color, 2);
         }
 
         // Draw border

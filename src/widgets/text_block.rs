@@ -19,7 +19,8 @@ pub struct TextBlock {
     id: WidgetInternalId,
     text: String,
     font_size: f32,
-    color: Color,
+    /// Text color. None = use theme.colors.text (default).
+    color: Option<Color>,
     align: TextAlign,
     wrap: bool,
     // Internal cache (RFC-048: uses paragraph::Line instead of LineModel)
@@ -34,7 +35,7 @@ impl TextBlock {
             id: WidgetInternalId::new(),
             text: text.into(),
             font_size: 18.0,
-            color: Color::WHITE,
+            color: None, // Default: use theme.colors.text
             align: TextAlign::Left,
             wrap: true,
             lines: Vec::new(),
@@ -50,7 +51,7 @@ impl TextBlock {
     }
 
     pub fn with_color(mut self, color: Color) -> Self {
-        self.color = color;
+        self.color = Some(color);
         self
     }
 
@@ -174,8 +175,8 @@ impl Widget for TextBlock {
             };
 
             // Build paragraph with uniform styling
-            let paragraph =
-                Paragraph::from_plain_text(self.text.clone(), self.font_size, self.color);
+            let color = self.color.unwrap_or(cx.theme.colors.text);
+            let paragraph = Paragraph::from_plain_text(self.text.clone(), self.font_size, color);
 
             // Use ParagraphLayoutEngine with the TextEngine's shaper
             self.lines = if let Some(shaper) = cx.text_engine.shaper() {
@@ -199,6 +200,7 @@ impl Widget for TextBlock {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let container_width = rect.width;
+        let color = self.color.unwrap_or(cx.theme.colors.text);
         let mut cumulative_y = 0.0_f32;
 
         for line in &self.lines {
@@ -214,8 +216,7 @@ impl Widget for TextBlock {
             if let Some(line_text) = self.extract_line_text(line) {
                 if !line_text.is_empty() {
                     let run = cx.text_engine.shape(&line_text, self.font_size);
-                    cx.text_engine
-                        .draw(&run, line_x, line_y, self.color, cx.scene);
+                    cx.text_engine.draw(&run, line_x, line_y, color, cx.scene);
                 }
             }
 

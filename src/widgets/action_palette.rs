@@ -5,7 +5,6 @@
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::scene::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::runtime::actions::{Action, ActionId, ActionRegistry};
@@ -223,15 +222,16 @@ impl Widget for ActionPalette {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Stage 6: Minimal palette rendering
         // Background
-        cx.scene.push_rect(rect, Color::from_hex(0x2a2a2a), 0);
+        cx.scene.push_rect(rect, cx.theme.colors.surface, 0);
 
         // Search input area (top 40px)
         let input_rect = RectF::new(rect.x + 10.0, rect.y + 10.0, rect.width - 20.0, 30.0);
-        cx.scene.push_rect(input_rect, Color::from_hex(0x1e1e1e), 1);
+        cx.scene
+            .push_rect(input_rect, cx.theme.colors.background, 1);
 
         // Render query text
         let text_size = 16.0;
-        let text_color = Color::WHITE;
+        let text_color = cx.theme.colors.text;
         if !self.query.is_empty() {
             let run = cx.text_engine.shape(&self.query, text_size);
             cx.text_engine.draw(
@@ -254,7 +254,8 @@ impl Widget for ActionPalette {
 
             // Highlight selected row
             if idx == self.selected {
-                cx.scene.push_rect(row_rect, Color::from_hex(0x3a3a3a), 2);
+                cx.scene
+                    .push_rect(row_rect, cx.theme.colors.surface_hover, 2);
             }
 
             // Result text (action name + shortcut if present)

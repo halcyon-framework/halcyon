@@ -1385,7 +1385,7 @@ impl ScrollArea {
                 layout.thumb.width,
                 layout.thumb.height,
             );
-            let thumb_color = self.scrollbar_v.thumb_color();
+            let thumb_color = self.scrollbar_v.thumb_color(&cx.theme.colors);
             let corner_radius = self.scrollbar_v.config.corner_radius;
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
             cx.scene
@@ -1424,7 +1424,7 @@ impl ScrollArea {
                 layout.thumb.width,
                 layout.thumb.height,
             );
-            let thumb_color = self.scrollbar_h.thumb_color();
+            let thumb_color = self.scrollbar_h.thumb_color(&cx.theme.colors);
             let corner_radius = self.scrollbar_h.config.corner_radius;
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
             cx.scene

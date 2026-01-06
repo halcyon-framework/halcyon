@@ -19,7 +19,8 @@ pub struct Divider {
     id: WidgetInternalId,
     pub orientation: Orientation,
     pub thickness: f32,
-    pub color: Color,
+    /// Divider color. None = use theme.colors.border (default).
+    pub color: Option<Color>,
 }
 
 impl Divider {
@@ -28,7 +29,7 @@ impl Divider {
             id: WidgetInternalId::new(),
             orientation: Orientation::Horizontal,
             thickness,
-            color: Color::from_hex(0x505050),
+            color: None, // Default: use theme.colors.border
         }
     }
 
@@ -37,12 +38,12 @@ impl Divider {
             id: WidgetInternalId::new(),
             orientation: Orientation::Vertical,
             thickness,
-            color: Color::from_hex(0x505050),
+            color: None, // Default: use theme.colors.border
         }
     }
 
     pub fn with_color(mut self, color: Color) -> Self {
-        self.color = color;
+        self.color = Some(color);
         self
     }
 }
@@ -88,7 +89,8 @@ impl Widget for Divider {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // RFC-HAL-011 Section 3.8: Draw single rect
-        cx.scene.push_rect(rect, self.color, 1);
+        let color = self.color.unwrap_or(cx.theme.colors.border);
+        cx.scene.push_rect(rect, color, 1);
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {

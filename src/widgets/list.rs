@@ -39,7 +39,6 @@ use crate::core::event::{
 use crate::core::input_projection::{FocusAnchorHint, InputProjectionProvider, LogicalItemId};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
-use crate::core::scene::Color;
 use crate::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -2621,8 +2620,7 @@ impl Widget for List {
         // The background scrolls with content (same as realized items), but since it
         // covers the FULL content height, any unrealized gaps show this background
         // instead of black. Realized items paint on top via tree traversal.
-        const LIST_BACKGROUND: Color = Color::new(0.12, 0.12, 0.12, 1.0);
-        cx.scene.push_rect(rect, LIST_BACKGROUND, 0);
+        cx.scene.push_rect(rect, cx.theme.colors.list_background, 0);
     }
 
     fn id(&self) -> WidgetInternalId {
