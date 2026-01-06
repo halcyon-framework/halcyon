@@ -106,6 +106,11 @@ impl Widget for Legend {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
+        // Geometry precedence: theme token (if available) → constructor default
+        // RFC-HAL-090 / RFC-HAL-096C
+        let padding = Padding::all(cx.theme.padding.m);
+        let border_thickness = cx.theme.borders.b1;
+
         // 1. Measure label text (85% of configured size)
         let label_font_size = self.label_size * 0.85;
         let metrics = cx.text_engine.metrics(&self.label, label_font_size);
@@ -114,19 +119,18 @@ impl Widget for Legend {
         // 2. Calculate label protrusion above border
         // Label is centered on the border's vertical midpoint
         // If label_height > border_thickness, label protrudes above
-        let extra_above = ((label_height - self.border_thickness) / 2.0).max(0.0);
+        let extra_above = ((label_height - border_thickness) / 2.0).max(0.0);
 
         // 3. Content starts below: extra_above + border + padding_top
         // Content is NOT affected by label height - only by border and padding
-        let content_y = extra_above + self.border_thickness + self.padding.top;
+        let content_y = extra_above + border_thickness + padding.top;
 
         // 4. Derive inner constraints for content
-        let content_max_height =
-            (constraints.max_height - content_y - self.padding.bottom).max(0.0);
+        let content_max_height = (constraints.max_height - content_y - padding.bottom).max(0.0);
 
         let inner_constraints = Constraints::new(
             0.0,
-            (constraints.max_width - self.padding.left - self.padding.right).max(0.0),
+            (constraints.max_width - padding.left - padding.right).max(0.0),
             0.0,
             content_max_height,
         );
@@ -143,8 +147,7 @@ impl Widget for Legend {
             let size = result.size;
 
             // FIX #4: Position content with FULL available width, not content's natural width
-            let content_rect =
-                RectF::new(self.padding.left, content_y, content_max_width, size.height);
+            let content_rect = RectF::new(padding.left, content_y, content_max_width, size.height);
             cx.tree
                 .restore_widget(self.content, content_widget, content_rect);
 
@@ -162,7 +165,7 @@ impl Widget for Legend {
             content_y
         };
 
-        let height = content_bottom + self.padding.bottom;
+        let height = content_bottom + padding.bottom;
 
         // FIX #4: Return constraints.max_width as our width (parent-assigned)
         let size = Size::new(constraints.max_width, height);
@@ -170,6 +173,12 @@ impl Widget for Legend {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // Geometry precedence: theme token (if available) → constructor default
+        // RFC-HAL-090 / RFC-HAL-096C
+        let border_thickness = cx.theme.borders.b1;
+        let label_margin_left = cx.theme.padding.m;
+        let label_gap = cx.theme.spacing.s;
+
         // Resolve theme colors
         let border_color = self.border_color.unwrap_or(cx.theme.colors.borders.default);
         let label_color = self
@@ -180,7 +189,7 @@ impl Widget for Legend {
         let label_font_size = self.label_size * 0.85;
         let metrics = cx.text_engine.metrics(&self.label, label_font_size);
         let label_height = metrics.line_height;
-        let extra_above = ((label_height - self.border_thickness) / 2.0).max(0.0);
+        let extra_above = ((label_height - border_thickness) / 2.0).max(0.0);
 
         // 2. Border starts at extra_above offset
         let border_y = rect.y + extra_above;
@@ -197,20 +206,20 @@ impl Widget for Legend {
 
         // 4. Calculate label position - baseline-correct vertical placement
         let (label_width, _) = cx.text_engine.measure(&self.label, label_font_size);
-        let label_x = rect.x + self.label_margin_left + self.label_gap;
+        let label_x = rect.x + label_margin_left + label_gap;
 
         // Baseline in logical coordinates - centered on border
-        let border_center_y = border_y + self.border_thickness / 2.0;
+        let border_center_y = border_y + border_thickness / 2.0;
 
         // Text origin = baseline - ascent (since draw expects top-left)
         let label_y = border_center_y - (metrics.line_height / 2.0);
 
         // 5. Draw border with gap for label
-        let bt = self.border_thickness;
+        let bt = border_thickness;
 
         // Gap around label on top border
-        let gap_start = rect.x + self.label_margin_left;
-        let gap_end = label_x + label_width + self.label_gap;
+        let gap_start = rect.x + label_margin_left;
+        let gap_end = label_x + label_width + label_gap;
 
         // Left segment of top border
         if gap_start > rect.x {

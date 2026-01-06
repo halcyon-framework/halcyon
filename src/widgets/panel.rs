@@ -89,9 +89,13 @@ impl Widget for Panel {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
+        // Geometry precedence: theme token (if available) → constructor default
+        // RFC-HAL-090 / RFC-HAL-096C
+        let padding = Padding::all(cx.theme.padding.m);
+        let border = Borders::new(cx.theme.borders.b1, self.border.color);
+
         // RFC-HAL-010: Use canonical box model
-        let child_constraints =
-            shrink_constraints(constraints, self.margin, self.border, self.padding);
+        let child_constraints = shrink_constraints(constraints, self.margin, border, padding);
 
         // Layout child
         let child_size =
@@ -101,7 +105,7 @@ impl Widget for Panel {
                 let size = result.size;
 
                 // RFC-HAL-010: Compute box model and position child
-                let box_model = compute_box_model(size, self.margin, self.border, self.padding);
+                let box_model = compute_box_model(size, self.margin, border, padding);
                 let new_rect = RectF::new(
                     box_model.content_offset.0,
                     box_model.content_offset.1,
@@ -123,11 +127,16 @@ impl Widget for Panel {
 
         // RFC-HAL-010: Final size from box model
         // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
-        let size = compute_box_model(child_size, self.margin, self.border, self.padding).size;
+        let size = compute_box_model(child_size, self.margin, border, padding).size;
         LayoutResult::fit(size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // Geometry precedence: theme token (if available) → constructor default
+        // RFC-HAL-090 / RFC-HAL-096C
+        let border_width = cx.theme.borders.b1;
+        let radius = cx.theme.radii.l;
+
         // RFC-HAL-010: Paint uses rect from traversal
         // Apply margin inset to get visual panel rect
         let panel_rect = RectF::new(
@@ -138,8 +147,6 @@ impl Widget for Panel {
         );
 
         let bg_color = self.background.unwrap_or(cx.theme.colors.surfaces.content);
-        let radius = self.radius.uniform();
-        let border_width = self.border.width.left; // Use uniform border width
 
         // Build decoration stack with background and optional border
         let stack = if border_width > 0.0 {

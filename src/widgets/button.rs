@@ -103,44 +103,46 @@ impl Widget for Button {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
+        // Geometry precedence: theme token (if available) → constructor default
+        // RFC-HAL-090 / RFC-HAL-096C
+        let padding = Padding::all(cx.theme.padding.m);
+
         // RFC-HAL-010: Use canonical box model
         let child_constraints =
-            shrink_constraints(constraints, Margins::zero(), Borders::none(), self.padding);
+            shrink_constraints(constraints, Margins::zero(), Borders::none(), padding);
 
-        let child_size = if let Some((mut child_widget, child_children, _)) =
-            cx.tree.take_widget(self.child)
-        {
-            // RFC-HAL-086 Stage 2: Extract size from LayoutResult
-            let result = child_widget.layout(cx, child_constraints, &child_children);
-            let size = result.size;
+        let child_size =
+            if let Some((mut child_widget, child_children, _)) = cx.tree.take_widget(self.child) {
+                // RFC-HAL-086 Stage 2: Extract size from LayoutResult
+                let result = child_widget.layout(cx, child_constraints, &child_children);
+                let size = result.size;
 
-            // Disable child Label painting - Button handles text rendering with centering
-            child_widget.set_paint_disabled(true);
+                // Disable child Label painting - Button handles text rendering with centering
+                child_widget.set_paint_disabled(true);
 
-            // RFC-HAL-010: Compute box model and position child
-            let box_model = compute_box_model(size, Margins::zero(), Borders::none(), self.padding);
-            let new_rect = RectF::new(
-                box_model.content_offset.0,
-                box_model.content_offset.1,
-                size.width,
-                size.height,
-            );
-            cx.tree.restore_widget(self.child, child_widget, new_rect);
+                // RFC-HAL-010: Compute box model and position child
+                let box_model = compute_box_model(size, Margins::zero(), Borders::none(), padding);
+                let new_rect = RectF::new(
+                    box_model.content_offset.0,
+                    box_model.content_offset.1,
+                    size.width,
+                    size.height,
+                );
+                cx.tree.restore_widget(self.child, child_widget, new_rect);
 
-            // DEBUG: Stamp layout epoch (Button bypasses layout_child, must stamp manually)
-            #[cfg(debug_assertions)]
-            if let Some(node) = cx.tree.node_mut(self.child) {
-                node.layout_epoch = crate::core::app::current_layout_epoch();
-            }
+                // DEBUG: Stamp layout epoch (Button bypasses layout_child, must stamp manually)
+                #[cfg(debug_assertions)]
+                if let Some(node) = cx.tree.node_mut(self.child) {
+                    node.layout_epoch = crate::core::app::current_layout_epoch();
+                }
 
-            size
-        } else {
-            Size::zero()
-        };
+                size
+            } else {
+                Size::zero()
+            };
 
         // RFC-HAL-010: Final size from box model
-        let box_model =
-            compute_box_model(child_size, Margins::zero(), Borders::none(), self.padding);
+        let box_model = compute_box_model(child_size, Margins::zero(), Borders::none(), padding);
         self.bounds = box_model.size;
         // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
         LayoutResult::fit(box_model.size)
