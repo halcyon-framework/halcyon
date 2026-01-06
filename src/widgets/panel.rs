@@ -30,9 +30,18 @@ impl Panel {
             id: WidgetInternalId::new(),
             child,
             margin: Margins::zero(),
+            // UNMAPPED-GEOMETRY: padding.m = 8.0
+            // reason: no theme access in constructor
+            // RFC-HAL-096C
             padding: Padding::all(8.0),
+            // UNMAPPED-GEOMETRY: borders.b1 = 1.0
+            // reason: no theme access in constructor
+            // RFC-HAL-096C
             // TODO: Borders struct stores color directly; should be Option<Color> resolved at paint
             border: Borders::new(1.0, Color::from_hex(0x505050)),
+            // UNMAPPED-GEOMETRY: radii.l = 6.0
+            // reason: no theme access in constructor
+            // RFC-HAL-096C
             radius: CornerRadius::all(6.0),
             background: None, // Default: use theme.colors.surfaces.content
         }

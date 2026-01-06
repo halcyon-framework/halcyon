@@ -58,6 +58,9 @@ impl Button {
         Self {
             id: WidgetInternalId::new(),
             child,
+            // UNMAPPED-GEOMETRY: padding.m = 8.0
+            // reason: no theme access in constructor
+            // RFC-HAL-096C
             padding: Padding::all(8.0),
             state: ButtonState::Normal,
             on_click: None,

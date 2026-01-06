@@ -161,9 +161,23 @@ pub struct ScrollbarConfig {
 impl Default for ScrollbarConfig {
     fn default() -> Self {
         Self {
+            // UNMAPPED-GEOMETRY: scrollbar-specific, no exact RFC token
+            // spacing.l = 10.0, but scrollbar thickness is component-specific
+            // reason: no theme access in constructor
+            // RFC-HAL-096C
             thickness: 10.0, // Balanced scrollbar width
+            // UNMAPPED-GEOMETRY: scrollbar thumb min size
+            // RFC-HAL-094 defined, token not yet wired
+            // RFC-HAL-096C
             min_thumb_size: 22.0,
+            // UNMAPPED-GEOMETRY: scrollbar-specific, no exact RFC token
+            // Between radii.m (4.0) and radii.l (6.0)
+            // reason: no theme access in constructor
+            // RFC-HAL-096C
             corner_radius: 5.0, // Half thickness for fully rounded ends
+            // UNMAPPED-GEOMETRY: hit-testing threshold
+            // RFC-HAL-096B Section 5.3: hit-testing MUST remain literal
+            // RFC-HAL-096C
             hit_expansion: 6.0, // Extra hit area for easier clicking
         }
     }

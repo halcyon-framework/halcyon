@@ -236,11 +236,17 @@ impl Widget for ListItem {
                 self.bounds = result.size;
                 result.size.height
             } else {
+                // UNMAPPED-GEOMETRY: fallback row height = 24.0
+                // RFC-HAL-094 defined, token not yet wired
+                // RFC-HAL-096C
                 let size = Size::new(constraints.min_width, constraints.min_height.max(24.0));
                 self.bounds = size;
                 size.height
             }
         } else {
+            // UNMAPPED-GEOMETRY: fallback row height = 24.0
+            // RFC-HAL-094 defined, token not yet wired
+            // RFC-HAL-096C
             let size = Size::new(constraints.min_width, constraints.min_height.max(24.0));
             self.bounds = size;
             size.height
