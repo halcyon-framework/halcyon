@@ -238,7 +238,8 @@ impl Screen for ListViewDemo {
         // Adapter is the IMMEDIATE CONTENT of ScrollArea.
         // It reports horizontal extent via LayoutResult.content_size.width.
         // This is the correct scroll contract: content reports extent, ScrollArea scrolls.
-        let adapter = ListViewBodyContentAdapter::new();
+        let adapter =
+            ListViewBodyContentAdapter::new().with_background(Color::rgba(0.12, 0.12, 0.14, 1.0)); // Dark grey body background
         let adapter_id = cx
             .tree
             .add_child(scroll_area_id, Box::new(adapter), None, 0);
@@ -413,13 +414,6 @@ impl Screen for ListViewDemo {
             return;
         };
 
-        let Some(node) = tree.node_mut(list_view_id) else {
-            return;
-        };
-        let Some(lv) = node.widget.as_any_mut().downcast_mut::<ListView>() else {
-            return;
-        };
-
         // INV-LV-ACTION-COMMIT-1:
         // All PendingColumnAction MUST be converted and applied
         // at the same structural commit point as resize directives.
@@ -428,8 +422,25 @@ impl Screen for ListViewDemo {
         // - take_pending_column_action() now returns Vec<ColumnStructureDirective>
         // - Bulk actions (AutoSizeAll, ResetWidths) emit one directive per column
         // - All directives are applied to controller, then ListView syncs from model
-        let directives = lv.take_pending_column_action();
-        if !directives.is_empty() {
+
+        // Extract data in a scope to release node borrow before tree operations
+        let (directives, defs_snapshot) = {
+            let Some(node) = tree.node_mut(list_view_id) else {
+                return;
+            };
+            let Some(lv) = node.widget.as_any_mut().downcast_mut::<ListView>() else {
+                return;
+            };
+            let directives = lv.take_pending_column_action();
+            let defs_snapshot = if !directives.is_empty() {
+                Some(lv.columns().to_vec())
+            } else {
+                None
+            };
+            (directives, defs_snapshot)
+        }; // node borrow ends here
+
+        if let Some(mut defs) = defs_snapshot {
             for directive in directives {
                 controller.apply_directive(directive);
             }
@@ -437,14 +448,23 @@ impl Screen for ListViewDemo {
             let model_map: HashMap<ColumnId, &ColumnModel> =
                 controller.columns().iter().map(|m| (m.id, m)).collect();
 
-            let mut defs = lv.columns().to_vec();
             for def in &mut defs {
                 if let Some(model) = model_map.get(&def.id) {
                     def.width = model.width;
                     def.visible = model.visible;
                 }
             }
-            lv.set_columns(defs);
+
+            // Mark layout dirty BEFORE re-borrowing to set columns.
+            // This ensures ScrollArea recalculates metrics on the new extent.
+            tree.mark_layout_dirty(list_view_id);
+
+            // Re-borrow to set columns
+            if let Some(node) = tree.node_mut(list_view_id) {
+                if let Some(lv) = node.widget.as_any_mut().downcast_mut::<ListView>() {
+                    lv.set_columns(defs);
+                }
+            }
         }
     }
 
@@ -465,14 +485,24 @@ impl Screen for ListViewDemo {
             return false;
         };
 
-        let Some(node) = tree.node_mut(list_view_id) else {
-            return false;
-        };
-        let Some(lv) = node.widget.as_any_mut().downcast_mut::<ListView>() else {
-            return false;
-        };
+        // Extract data in a scope to release node borrow before tree operations
+        let (pending, defs_snapshot) = {
+            let Some(node) = tree.node_mut(list_view_id) else {
+                return false;
+            };
+            let Some(lv) = node.widget.as_any_mut().downcast_mut::<ListView>() else {
+                return false;
+            };
+            let pending = lv.take_pending_resize_directive();
+            let defs_snapshot = if pending.is_some() {
+                Some(lv.columns().to_vec())
+            } else {
+                None
+            };
+            (pending, defs_snapshot)
+        }; // node borrow ends here
 
-        if let Some(directive) = lv.take_pending_resize_directive() {
+        if let (Some(directive), Some(mut defs)) = (pending, defs_snapshot) {
             // =================================================================
             // Stage 44 Patch-Sync Invariants (BINDING)
             // =================================================================
@@ -495,9 +525,6 @@ impl Screen for ListViewDemo {
             let model_map: HashMap<ColumnId, &ColumnModel> =
                 controller.columns().iter().map(|m| (m.id, m)).collect();
 
-            // Snapshot existing ColumnDefs from ListView (preserves labels)
-            let mut defs = lv.columns().to_vec();
-
             // Patch widths & visibility ONLY (preserves labels) — O(n)
             for def in &mut defs {
                 if let Some(model) = model_map.get(&def.id) {
@@ -507,12 +534,17 @@ impl Screen for ListViewDemo {
                 }
             }
 
-            // Re-apply WITHOUT touching labels
-            lv.set_columns(defs);
-        }
+            // Mark layout dirty BEFORE re-borrowing to set columns.
+            // This ensures ScrollArea recalculates metrics on the new extent.
+            tree.mark_layout_dirty(list_view_id);
 
-        // Note: mark_layout_dirty requires a separate borrow of tree, but lv borrows node.
-        // ListView::set_columns() already invalidates its own layout via layout_performed = false.
+            // Re-borrow to set columns
+            if let Some(node) = tree.node_mut(list_view_id) {
+                if let Some(lv) = node.widget.as_any_mut().downcast_mut::<ListView>() {
+                    lv.set_columns(defs);
+                }
+            }
+        }
 
         false // Don't consume event, let it propagate to widget tree
     }

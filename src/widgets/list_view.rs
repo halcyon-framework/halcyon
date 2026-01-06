@@ -2132,6 +2132,11 @@ pub struct ListViewBodyContentAdapter {
     horizontal_content_extent: f32,
     /// Sealing complete flag.
     sealed: bool,
+    /// Background color for the scroll backing plane.
+    /// Materializes the full horizontal extent so ScrollArea never scrolls into void.
+    background_color: Color,
+    /// Cached content height from layout for use in paint().
+    cached_content_height: f32,
 }
 
 impl ListViewBodyContentAdapter {
@@ -2146,7 +2151,18 @@ impl ListViewBodyContentAdapter {
             body_separators: None,
             horizontal_content_extent: 0.0,
             sealed: false,
+            background_color: Color::TRANSPARENT,
+            cached_content_height: 0.0,
         }
+    }
+
+    /// Set the background color for the scroll backing plane.
+    ///
+    /// This color fills the full horizontal content extent, preventing
+    /// black void when scrolling horizontally.
+    pub fn with_background(mut self, color: Color) -> Self {
+        self.background_color = color;
+        self
     }
 
     /// Wire the List content NodeId (deferred wiring phase only).
@@ -2253,6 +2269,9 @@ impl Widget for ListViewBodyContentAdapter {
             );
         }
 
+        // Cache content height for paint() to use when rendering backing plane.
+        self.cached_content_height = list_result.content_size.height;
+
         // INV-ADAPTER-3: Return extent in content_size.width.
         // - size = List's realized size (constrained by ScrollArea's viewport)
         // - content_size.width = authoritative horizontal extent from ListView
@@ -2266,8 +2285,19 @@ impl Widget for ListViewBodyContentAdapter {
         )
     }
 
-    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
-        // Adapter does not paint anything itself.
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // Paint backing plane spanning full horizontal extent.
+        // This materializes the scroll space so ScrollArea never scrolls into void.
+        // Z-order 0: painted first, so children (List, separators) paint on top.
+        if self.background_color.a > 0.0 && self.horizontal_content_extent > 0.0 {
+            let backing_rect = RectF::new(
+                0.0,
+                0.0,
+                self.horizontal_content_extent,
+                rect.height.max(self.cached_content_height),
+            );
+            cx.scene.push_rect(backing_rect, self.background_color, 0);
+        }
         // Children (BodySeparators, List) paint via standard tree traversal.
     }
 
