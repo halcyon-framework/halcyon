@@ -2047,9 +2047,10 @@ impl Widget for ListViewBodySeparators {
             // INV-LV-42C-SNAP-1: Use shared pixel-snap helper.
             let (snapped_x, snapped_w) = snap_separator(sep.x, logical_width);
 
-            // Paint separator at snapped X, full viewport height.
-            // rect.x is 0 in content space; separator X is already in content coords.
-            let sep_rect = RectF::new(rect.x + snapped_x, rect.y, snapped_w, self.cached_height);
+            // Paint separator at snapped X, full visible viewport height.
+            // Use rect.height (visible ScrollArea viewport) instead of cached_height (from layout).
+            // This ensures separators span the full visible area during vertical scroll.
+            let sep_rect = RectF::new(rect.x + snapped_x, rect.y, snapped_w, rect.height);
             cx.scene.push_rect(sep_rect, sep_color, z_order);
         }
     }
@@ -2314,6 +2315,25 @@ impl Widget for ListViewBodyContentAdapter {
     fn hit_testable(&self) -> bool {
         // Allow hit testing to pass through to List child.
         true
+    }
+
+    fn clip_bounds(&self) -> Option<RectF> {
+        // Expand clip rect for children to full horizontal content extent.
+        // This allows List rows to paint into the extended scroll space
+        // even though their layout width equals viewport width.
+        //
+        // Without this, children are implicitly clipped to their layout bounds,
+        // causing rows to truncate when scrolled horizontally.
+        if self.horizontal_content_extent > 0.0 {
+            Some(RectF::new(
+                0.0,
+                0.0,
+                self.horizontal_content_extent,
+                self.cached_content_height,
+            ))
+        } else {
+            None
+        }
     }
 
     fn deferred_wiring_mut(&mut self) -> Option<&mut dyn DeferredWiring> {

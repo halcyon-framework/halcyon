@@ -124,6 +124,8 @@ struct ListViewDemo {
     placeholder: Label,
     /// Stage 44: NodeId of the ListView for directive polling.
     list_view_id: Option<NodeId>,
+    /// ScrollArea NodeId for invalidation when horizontal extent changes.
+    scroll_area_id: Option<NodeId>,
     /// Stage 44: Controller is sole authority for column state.
     column_controller: Option<ColumnStructureController>,
 }
@@ -134,6 +136,7 @@ impl ListViewDemo {
             built: false,
             placeholder: Label::new(""),
             list_view_id: None,
+            scroll_area_id: None,
             column_controller: None,
         }
     }
@@ -228,6 +231,8 @@ impl Screen for ListViewDemo {
         let scroll_area_id =
             cx.tree
                 .add_child(content_container_id, Box::new(scroll_area), None, 0);
+        // Store scroll_area_id for invalidation when horizontal extent changes.
+        self.scroll_area_id = Some(scroll_area_id);
 
         // Create horizontal scroll link for header/footer visual alignment.
         // The link propagates scroll OFFSET (not extent) for paint alignment.
@@ -458,6 +463,11 @@ impl Screen for ListViewDemo {
             // Mark layout dirty BEFORE re-borrowing to set columns.
             // This ensures ScrollArea recalculates metrics on the new extent.
             tree.mark_layout_dirty(list_view_id);
+            // Mark ScrollArea dirty to force recalculation of scroll metrics.
+            // Without this, ScrollArea may be cached and won't update scrollbar visibility.
+            if let Some(scroll_area_id) = self.scroll_area_id {
+                tree.mark_layout_dirty(scroll_area_id);
+            }
 
             // Re-borrow to set columns
             if let Some(node) = tree.node_mut(list_view_id) {
@@ -537,6 +547,11 @@ impl Screen for ListViewDemo {
             // Mark layout dirty BEFORE re-borrowing to set columns.
             // This ensures ScrollArea recalculates metrics on the new extent.
             tree.mark_layout_dirty(list_view_id);
+            // Mark ScrollArea dirty to force recalculation of scroll metrics.
+            // Without this, ScrollArea may be cached and won't update scrollbar visibility.
+            if let Some(scroll_area_id) = self.scroll_area_id {
+                tree.mark_layout_dirty(scroll_area_id);
+            }
 
             // Re-borrow to set columns
             if let Some(node) = tree.node_mut(list_view_id) {
