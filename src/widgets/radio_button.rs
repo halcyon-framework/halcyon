@@ -89,11 +89,11 @@ impl RadioButton {
 
         // Colors based on projected state
         let (bg_color, border_color) = if state.disabled {
-            (theme.colors.surface, theme.colors.border)
+            (theme.colors.surfaces.content, theme.colors.borders.default)
         } else if state.active {
-            (theme.colors.surface_active, theme.colors.border_focused)
+            (theme.colors.surfaces.level3, theme.colors.borders.focus)
         } else {
-            (theme.colors.surface, theme.colors.border)
+            (theme.colors.surfaces.content, theme.colors.borders.default)
         };
 
         // Draw focus ring if focused (and not disabled)
@@ -108,7 +108,7 @@ impl RadioButton {
             // Use full radius for circular focus ring
             let focus_radius = (focus_rect.width) * geom.checkmark_leg_ratio;
             cx.scene
-                .push_rounded_rect(focus_rect, theme.colors.border_focused, focus_radius, 1);
+                .push_rounded_rect(focus_rect, theme.colors.borders.focus, focus_radius, 1);
         }
 
         // Draw outer circle (border)
@@ -131,9 +131,9 @@ impl RadioButton {
         // Draw selection dot if checked
         if state.checked {
             let dot_color = if state.disabled {
-                theme.colors.text_muted
+                theme.colors.typography.muted
             } else {
-                theme.colors.primary
+                theme.colors.accents.primary
             };
 
             let inset = geom.checkmark_inset;

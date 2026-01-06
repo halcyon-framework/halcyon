@@ -179,13 +179,13 @@ impl Widget for VirtualizedSlot {
         // Step 1: Base fill from zebra or selection
         // INV-ZEBRA-LIST-OWNED-1: Check zebra_enabled before applying alternating colors.
         let base_color = if ui_state.selected {
-            colors.list_selection
+            colors.accents.muted
         } else if self.zebra_enabled.get() && logical_index % 2 != 0 {
             // Zebra enabled AND odd row: use lighter background
-            colors.list_background_alt
+            colors.surfaces.level1
         } else {
             // Zebra disabled OR even row: use base dark background
-            colors.list_background
+            colors.surfaces.content
         };
 
         // Step 2: Apply hover modifier (YELLOW TINT - different hue family)
@@ -214,13 +214,8 @@ impl Widget for VirtualizedSlot {
 
         // Step 4: Draw fill, then focused outline if applicable
         if ui_state.focused {
-            cx.scene.push_border_rect(
-                rect,
-                bg_color,
-                colors.list_focus_outline,
-                FOCUS_OUTLINE_WIDTH,
-                0,
-            );
+            cx.scene
+                .push_border_rect(rect, bg_color, colors.borders.focus, FOCUS_OUTLINE_WIDTH, 0);
         } else {
             cx.scene.push_rect(rect, bg_color, 0);
         }
@@ -230,8 +225,13 @@ impl Widget for VirtualizedSlot {
         let run = cx.text_engine.shape(&text, 14.0);
         let text_x = rect.x + 16.0;
         let text_y = text_top_y_in_rect(&rect, &run);
-        cx.text_engine
-            .draw(&run, text_x, text_y, cx.theme.colors.text, cx.scene);
+        cx.text_engine.draw(
+            &run,
+            text_x,
+            text_y,
+            cx.theme.colors.typography.primary,
+            cx.scene,
+        );
 
         // Visual truth probe: draw debug overlay when HALCYON_TEXT_DEBUG=1
         let metrics = cx.text_engine.font_metrics(14.0);

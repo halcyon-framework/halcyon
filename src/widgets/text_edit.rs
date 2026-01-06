@@ -64,7 +64,8 @@ impl Widget for TextEdit {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Draw a simple background rect - no text, no caret
-        cx.scene.push_rect(rect, cx.theme.colors.surface, 0);
+        cx.scene
+            .push_rect(rect, cx.theme.colors.surfaces.content, 0);
     }
 
     fn id(&self) -> WidgetInternalId {

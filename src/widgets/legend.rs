@@ -157,8 +157,10 @@ impl Widget for Legend {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Resolve theme colors
-        let border_color = self.border_color.unwrap_or(cx.theme.colors.border);
-        let label_color = self.label_color.unwrap_or(cx.theme.colors.text);
+        let border_color = self.border_color.unwrap_or(cx.theme.colors.borders.default);
+        let label_color = self
+            .label_color
+            .unwrap_or(cx.theme.colors.typography.primary);
 
         // 1. Calculate label geometry (must match layout exactly)
         let label_font_size = self.label_size * 0.85;

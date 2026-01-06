@@ -79,7 +79,7 @@ impl Widget for Label {
 
         // RFC-HAL-011 Section 3.5: Single text draw at rect.x/y (top-left origin)
         let run = cx.text_engine.shape(&self.text, self.size);
-        let color = self.color.unwrap_or(cx.theme.colors.text);
+        let color = self.color.unwrap_or(cx.theme.colors.typography.primary);
         cx.text_engine.draw(&run, rect.x, rect.y, color, cx.scene);
     }
 

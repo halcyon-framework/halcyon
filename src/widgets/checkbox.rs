@@ -303,11 +303,11 @@ impl Widget for Checkbox {
 
         // Colors based on state
         let (bg_color, border_color) = if self.state.disabled {
-            (theme.colors.surface, theme.colors.border)
+            (theme.colors.surfaces.content, theme.colors.borders.default)
         } else if self.state.active {
-            (theme.colors.surface_active, theme.colors.border_focused)
+            (theme.colors.surfaces.level3, theme.colors.borders.focus)
         } else {
-            (theme.colors.surface, theme.colors.border)
+            (theme.colors.surfaces.content, theme.colors.borders.default)
         };
 
         // Draw focus ring if focused (and not disabled)
@@ -321,7 +321,7 @@ impl Widget for Checkbox {
             );
             cx.scene.push_rounded_rect(
                 focus_rect,
-                theme.colors.border_focused,
+                theme.colors.borders.focus,
                 geom.radius + geom.focus_ring_thickness,
                 1,
             );
@@ -350,9 +350,9 @@ impl Widget for Checkbox {
         // Draw checkmark if checked
         if self.state.checked {
             let check_color = if self.state.disabled {
-                theme.colors.text_muted
+                theme.colors.typography.muted
             } else {
-                theme.colors.primary
+                theme.colors.accents.primary
             };
 
             let inset = geom.checkmark_inset;

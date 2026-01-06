@@ -567,7 +567,7 @@ impl Widget for TextField {
         // Configure cache
         let cache = &mut self.state.layout_cache;
         cache.set_font_size(font_size);
-        cache.set_color(cx.theme.colors.text); // use the main text color
+        cache.set_color(cx.theme.colors.typography.primary); // use the main text color
 
         // RFC-HAL-107: Rebuild if layout_dirty OR cache needs rebuild
         // layout_dirty is set by editing events in handle_event()
@@ -617,15 +617,15 @@ impl Widget for TextField {
 
         // Border
         let border_color = if self.focused {
-            t.colors.border_focused
+            t.colors.borders.focus
         } else {
-            t.colors.border
+            t.colors.borders.default
         };
         cx.scene
             .push_rounded_rect(rect, border_color, geom.radius, 0);
 
         // Background
-        let bg_color = t.colors.surface;
+        let bg_color = t.colors.surfaces.content;
         let inset_rect = RectF::new(
             rect.x + 1.0,
             rect.y + 1.0,
@@ -687,7 +687,7 @@ impl Widget for TextField {
                 // Selection rect matches text viewport vertically
                 cx.scene.push_rect(
                     RectF::new(left, text_viewport.y, right - left, text_viewport.height),
-                    t.colors.selection,
+                    t.colors.accents.muted,
                     2,
                 );
             }
@@ -697,12 +697,17 @@ impl Widget for TextField {
         let text = self.state.document.text();
         if !text.is_empty() {
             let run = cx.text_engine.shape(text, font_size);
-            cx.text_engine
-                .draw(&run, text_x, text_top_y, t.colors.text, cx.scene);
+            cx.text_engine.draw(
+                &run,
+                text_x,
+                text_top_y,
+                t.colors.typography.primary,
+                cx.scene,
+            );
         } else if let Some(ref placeholder) = self.config.placeholder {
             if !placeholder.is_empty() {
                 let run = cx.text_engine.shape(placeholder, font_size);
-                let mut color = t.colors.placeholder;
+                let mut color = t.colors.typography.muted;
                 color.a = t.typography.placeholder_opacity;
                 cx.text_engine
                     .draw(&run, text_viewport.x, text_top_y, color, cx.scene);
@@ -722,7 +727,7 @@ impl Widget for TextField {
                     t.typography.caret_thickness,
                     caret_height,
                 ),
-                t.colors.caret,
+                t.colors.accents.primary,
                 3,
             );
         }

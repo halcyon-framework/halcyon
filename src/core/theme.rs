@@ -366,11 +366,11 @@ pub struct ColorSpec {
     pub scrollbars: ScrollbarColors,
 
     // ========================================================================
-    // TEMP: RFC-096 Migration Shims — remove in Phase 3
+    // TEMP: RFC-096 Migration Shims — remove in Phase 2B
     //
     // Legacy flat fields for backward compatibility.
-    // Widgets currently access these directly (e.g., `cx.theme.colors.text`).
-    // These are initialized from the hierarchical structure above.
+    // After Phase 2A, widgets use hierarchical tokens (e.g., `cx.theme.colors.typography.primary`).
+    // These shims are now UNUSED and will be deleted in Phase 2B.
     // ========================================================================
 
     // Text shims

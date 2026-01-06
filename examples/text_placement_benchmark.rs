@@ -272,7 +272,7 @@ impl Widget for InspectorRow {
             &label_run,
             label_rect.x,
             label_text_top_y,
-            t.colors.text,
+            t.colors.typography.primary,
             cx.scene,
         );
 
@@ -289,7 +289,7 @@ impl Widget for InspectorRow {
                 // Draw button background
                 cx.scene.push_rounded_rect(
                     control_rect,
-                    t.colors.button_background,
+                    t.colors.accents.primary,
                     t.geometry.button.radius,
                     2,
                 );
@@ -297,21 +297,26 @@ impl Widget for InspectorRow {
                 // Draw button text (horizontally centered)
                 let run = cx.text_engine.shape(text, font_size);
                 let text_x = control_rect.x + (control_rect.width - run.width) / 2.0;
-                cx.text_engine
-                    .draw(&run, text_x, control_text_top_y, t.colors.text, cx.scene);
+                cx.text_engine.draw(
+                    &run,
+                    text_x,
+                    control_text_top_y,
+                    t.colors.typography.primary,
+                    cx.scene,
+                );
             }
             ControlType::TextField(text) => {
                 // Draw text field background
                 cx.scene.push_rounded_rect(
                     control_rect,
-                    t.colors.surface,
+                    t.colors.surfaces.content,
                     t.geometry.text_field.radius,
                     2,
                 );
                 cx.scene.push_border_rect(
                     control_rect,
                     Color::TRANSPARENT,
-                    t.colors.border,
+                    t.colors.borders.default,
                     1.0,
                     3,
                 );
@@ -323,7 +328,7 @@ impl Widget for InspectorRow {
                     &run,
                     control_rect.x + padding_x,
                     control_text_top_y,
-                    t.colors.text,
+                    t.colors.typography.primary,
                     cx.scene,
                 );
             }
@@ -335,8 +340,12 @@ impl Widget for InspectorRow {
                 let tag_rect =
                     RectF::new(control_rect.x, control_rect.y, tag_width, control_height);
 
-                cx.scene
-                    .push_rounded_rect(tag_rect, t.colors.primary, control_height / 2.0, 2);
+                cx.scene.push_rounded_rect(
+                    tag_rect,
+                    t.colors.accents.primary,
+                    control_height / 2.0,
+                    2,
+                );
 
                 // Draw tag text
                 let text_x = tag_rect.x + tag_padding;
@@ -352,13 +361,18 @@ impl Widget for InspectorRow {
                     icon_size,
                     icon_size,
                 );
-                cx.scene.push_rect(icon_rect, t.colors.primary, 2);
+                cx.scene.push_rect(icon_rect, t.colors.accents.primary, 2);
 
                 // Draw text next to icon
                 let text_x = control_rect.x + icon_size + 6.0;
                 let run = cx.text_engine.shape(text, font_size);
-                cx.text_engine
-                    .draw(&run, text_x, control_text_top_y, t.colors.text, cx.scene);
+                cx.text_engine.draw(
+                    &run,
+                    text_x,
+                    control_text_top_y,
+                    t.colors.typography.primary,
+                    cx.scene,
+                );
             }
         }
 

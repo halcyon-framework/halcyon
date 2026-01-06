@@ -1155,7 +1155,7 @@ impl Widget for TextArea {
         // Configure cache
         let cache = &mut self.state.layout_cache;
         cache.set_font_size(font_size);
-        cache.set_color(cx.theme.colors.text);
+        cache.set_color(cx.theme.colors.typography.primary);
 
         // Rebuild if layout_dirty OR cache needs rebuild
         if self.layout_dirty.get() || cache.needs_rebuild(doc_version, layout_width) {
@@ -1287,15 +1287,15 @@ impl Widget for TextArea {
 
         // Border
         let border_color = if self.focused {
-            t.colors.border_focused
+            t.colors.borders.focus
         } else {
-            t.colors.border
+            t.colors.borders.default
         };
         cx.scene
             .push_rounded_rect(rect, border_color, geom.radius, 0);
 
         // Background
-        let bg_color = t.colors.surface;
+        let bg_color = t.colors.surfaces.content;
         let inset_rect = RectF::new(
             rect.x + 1.0,
             rect.y + 1.0,
@@ -1370,7 +1370,7 @@ impl Widget for TextArea {
                 // S1.INV5: Apply horizontal scroll offset
                 let text_top_y = text_viewport.y;
                 let run = cx.text_engine.shape(placeholder, font_size);
-                let mut color = t.colors.placeholder;
+                let mut color = t.colors.typography.muted;
                 color.a = t.typography.placeholder_opacity;
                 cx.text_engine.draw(
                     &run,
@@ -1397,7 +1397,7 @@ impl Widget for TextArea {
                     t.typography.caret_thickness,
                     caret_h,
                 ),
-                t.colors.caret,
+                t.colors.accents.primary,
                 3,
             );
         }
@@ -2408,7 +2408,7 @@ impl TextArea {
                         width,
                         line.height,
                     ),
-                    cx.theme.colors.selection,
+                    cx.theme.colors.accents.muted,
                     2,
                 );
             }

@@ -175,7 +175,7 @@ impl Widget for TextBlock {
             };
 
             // Build paragraph with uniform styling
-            let color = self.color.unwrap_or(cx.theme.colors.text);
+            let color = self.color.unwrap_or(cx.theme.colors.typography.primary);
             let paragraph = Paragraph::from_plain_text(self.text.clone(), self.font_size, color);
 
             // Use ParagraphLayoutEngine with the TextEngine's shaper
@@ -200,7 +200,7 @@ impl Widget for TextBlock {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let container_width = rect.width;
-        let color = self.color.unwrap_or(cx.theme.colors.text);
+        let color = self.color.unwrap_or(cx.theme.colors.typography.primary);
         let mut cumulative_y = 0.0_f32;
 
         for line in &self.lines {

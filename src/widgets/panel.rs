@@ -128,7 +128,7 @@ impl Widget for Panel {
         );
 
         // Draw background
-        let bg_color = self.background.unwrap_or(cx.theme.colors.surface);
+        let bg_color = self.background.unwrap_or(cx.theme.colors.surfaces.content);
         let radius = self.radius.uniform();
         if radius > 0.0 {
             cx.scene.push_rounded_rect(panel_rect, bg_color, radius, 2);

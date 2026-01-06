@@ -222,16 +222,17 @@ impl Widget for ActionPalette {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Stage 6: Minimal palette rendering
         // Background
-        cx.scene.push_rect(rect, cx.theme.colors.surface, 0);
+        cx.scene
+            .push_rect(rect, cx.theme.colors.surfaces.content, 0);
 
         // Search input area (top 40px)
         let input_rect = RectF::new(rect.x + 10.0, rect.y + 10.0, rect.width - 20.0, 30.0);
         cx.scene
-            .push_rect(input_rect, cx.theme.colors.background, 1);
+            .push_rect(input_rect, cx.theme.colors.surfaces.base0, 1);
 
         // Render query text
         let text_size = 16.0;
-        let text_color = cx.theme.colors.text;
+        let text_color = cx.theme.colors.typography.primary;
         if !self.query.is_empty() {
             let run = cx.text_engine.shape(&self.query, text_size);
             cx.text_engine.draw(
@@ -255,7 +256,7 @@ impl Widget for ActionPalette {
             // Highlight selected row
             if idx == self.selected {
                 cx.scene
-                    .push_rect(row_rect, cx.theme.colors.surface_hover, 2);
+                    .push_rect(row_rect, cx.theme.colors.surfaces.level2, 2);
             }
 
             // Result text (action name + shortcut if present)

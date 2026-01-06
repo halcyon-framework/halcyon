@@ -382,9 +382,9 @@ impl ScrollbarV {
     /// Colors are read from theme's ColorSpec (single source of truth).
     pub fn thumb_color(&self, colors: &ColorSpec) -> Color {
         match self.state {
-            ScrollbarState::Normal => colors.scrollbar_thumb,
-            ScrollbarState::Hovered => colors.scrollbar_thumb_hover,
-            ScrollbarState::Pressed => colors.scrollbar_thumb_active,
+            ScrollbarState::Normal => colors.scrollbars.thumb,
+            ScrollbarState::Hovered => colors.scrollbars.thumb_hover,
+            ScrollbarState::Pressed => colors.scrollbars.thumb_hover, // RFC-096 has no active
         }
     }
 
@@ -574,9 +574,9 @@ impl ScrollbarH {
     /// Colors are read from theme's ColorSpec (single source of truth).
     pub fn thumb_color(&self, colors: &ColorSpec) -> Color {
         match self.state {
-            ScrollbarState::Normal => colors.scrollbar_thumb,
-            ScrollbarState::Hovered => colors.scrollbar_thumb_hover,
-            ScrollbarState::Pressed => colors.scrollbar_thumb_active,
+            ScrollbarState::Normal => colors.scrollbars.thumb,
+            ScrollbarState::Hovered => colors.scrollbars.thumb_hover,
+            ScrollbarState::Pressed => colors.scrollbars.thumb_hover, // RFC-096 has no active
         }
     }
 

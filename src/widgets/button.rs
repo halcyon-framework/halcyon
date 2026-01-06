@@ -163,8 +163,8 @@ impl Widget for Button {
 
         // RFC-HAL-011 Section 3.6: Draw background based on state
         let bg_color = match self.state {
-            ButtonState::Pressed => cx.theme.colors.button_active,
-            _ => cx.theme.colors.button_background,
+            ButtonState::Pressed => cx.theme.colors.accents.hover,
+            _ => cx.theme.colors.accents.primary,
         };
 
         // Draw background with border radius from theme
@@ -181,7 +181,7 @@ impl Widget for Button {
             cx.scene.push_border_rect(
                 rect,
                 Color::TRANSPARENT,
-                cx.theme.colors.focus_ring,
+                cx.theme.colors.borders.focus,
                 1.5,
                 LAYER_FOCUS,
             );
