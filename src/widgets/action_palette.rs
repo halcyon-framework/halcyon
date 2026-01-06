@@ -165,11 +165,16 @@ impl ActionPalette {
     /// Returns the row index if the point is inside a result row.
     /// Does NOT mutate state. Does NOT close modal. Does NOT execute actions.
     /// Palette remains strictly presentation + internal state.
+    ///
+    /// RFC-HAL-090 NOTE: Hardcoded values here MUST stay in sync with paint().
+    /// Theme access unavailable in this method (no context). If layout changes,
+    /// update both paint() and hit_row() together.
     pub fn hit_row(&self, point: crate::core::math::Point, palette_rect: RectF) -> Option<usize> {
-        // Input area: top 40px (10px padding + 30px input + gap)
-        let input_height = 50.0; // 10px top + 30px input + 10px gap
+        // Input area: padding_l (10px) + input_height (30px) + padding_l (10px) = 50px
+        // UNMAPPED: No theme access - must match paint() values manually
+        let input_height = 50.0;
         let results_y = palette_rect.y + input_height;
-        let row_height = 30.0;
+        let row_height = 30.0; // UNMAPPED: component-specific
         let max_visible = 20;
 
         // Check if point is within palette bounds
@@ -221,37 +226,55 @@ impl Widget for ActionPalette {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Stage 6: Minimal palette rendering
+        // RFC-HAL-090: Use spacing/padding tokens instead of hardcoded literals
+        let padding_l = cx.theme.padding.l;
+        let padding_m = cx.theme.padding.m;
+        let spacing_s = cx.theme.spacing.s;
+
         // Background
         cx.scene
             .push_rect(rect, cx.theme.colors.surfaces.content, 0);
 
-        // Search input area (top 40px)
-        let input_rect = RectF::new(rect.x + 10.0, rect.y + 10.0, rect.width - 20.0, 30.0);
+        // Search input area (top section)
+        // UNMAPPED: input_height = 30.0 is component-specific (needs RFC-HAL-094 spec)
+        let input_height = 30.0;
+        let input_rect = RectF::new(
+            rect.x + padding_l,
+            rect.y + padding_l,
+            rect.width - padding_l * 2.0,
+            input_height,
+        );
         cx.scene
             .push_rect(input_rect, cx.theme.colors.surfaces.base0, 1);
 
         // Render query text
-        let text_size = 16.0;
+        let text_size = cx.theme.typography.font_size;
         let text_color = cx.theme.colors.typography.primary;
         if !self.query.is_empty() {
             let run = cx.text_engine.shape(&self.query, text_size);
             cx.text_engine.draw(
                 &run,
-                input_rect.x + 8.0,
-                input_rect.y + 8.0,
+                input_rect.x + padding_m,
+                input_rect.y + padding_m,
                 text_color,
                 cx.scene,
             );
         }
 
         // Results area (below input)
-        let results_y = input_rect.y + input_rect.height + 10.0;
+        let results_y = input_rect.y + input_rect.height + padding_l;
+        // UNMAPPED: row_height = 30.0 is component-specific (needs RFC-HAL-094 spec)
         let row_height = 30.0;
         let max_visible = 20; // Show first 20 results max
 
         for (idx, result_name) in self.result_names.iter().take(max_visible).enumerate() {
             let row_y = results_y + (idx as f32 * row_height);
-            let row_rect = RectF::new(rect.x + 10.0, row_y, rect.width - 20.0, row_height - 2.0);
+            let row_rect = RectF::new(
+                rect.x + padding_l,
+                row_y,
+                rect.width - padding_l * 2.0,
+                row_height - 2.0,
+            );
 
             // Highlight selected row
             if idx == self.selected {
@@ -263,8 +286,8 @@ impl Widget for ActionPalette {
             let name_run = cx.text_engine.shape(result_name, text_size);
             cx.text_engine.draw(
                 &name_run,
-                row_rect.x + 8.0,
-                row_rect.y + 6.0,
+                row_rect.x + padding_m,
+                row_rect.y + spacing_s,
                 text_color,
                 cx.scene,
             );

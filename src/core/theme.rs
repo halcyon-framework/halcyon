@@ -465,6 +465,123 @@ impl ColorSpec {
 }
 
 // ============================================================================
+// SpacingSpec: RFC-HAL-090 Spacing Tokens
+// ============================================================================
+
+/// RFC-HAL-090 spacing tokens (Balanced mode values).
+///
+/// All values in logical pixels (1U = 1px @ 96 DPI).
+/// Widgets MUST use these tokens instead of hardcoding pixel values.
+#[derive(Debug, Clone, Copy)]
+pub struct SpacingSpec {
+    /// XS = 4U — Minimal gaps, icon-to-text, tight groups
+    pub xs: f32,
+    /// S = 6U — Inner padding, label→input separation
+    pub s: f32,
+    /// M = 8U — Standard gaps, panel padding
+    pub m: f32,
+    /// L = 10U — Section separation
+    pub l: f32,
+    /// XL = 12U — Major section breaks
+    pub xl: f32,
+}
+
+impl Default for SpacingSpec {
+    fn default() -> Self {
+        // RFC-HAL-090 Section 3.1: Balanced mode values
+        Self {
+            xs: 4.0,
+            s: 6.0,
+            m: 8.0,
+            l: 10.0,
+            xl: 12.0,
+        }
+    }
+}
+
+// ============================================================================
+// PaddingSpec: RFC-HAL-090 Padding Tokens
+// ============================================================================
+
+/// RFC-HAL-090 padding tokens.
+///
+/// Padding is specialized spacing for internal element boundaries.
+/// All values in logical pixels (1U = 1px @ 96 DPI).
+#[derive(Debug, Clone, Copy)]
+pub struct PaddingSpec {
+    /// P-XS = 4U — Vertical padding in controls
+    pub xs: f32,
+    /// P-S = 6U — Horizontal padding in controls
+    pub s: f32,
+    /// P-M = 8U — Panel internal padding
+    pub m: f32,
+    /// P-L = 10U — Section padding, dialog padding
+    pub l: f32,
+}
+
+impl Default for PaddingSpec {
+    fn default() -> Self {
+        // RFC-HAL-090 Section 4: Padding tokens
+        Self {
+            xs: 4.0,
+            s: 6.0,
+            m: 8.0,
+            l: 10.0,
+        }
+    }
+}
+
+// ============================================================================
+// BorderSpec: RFC-HAL-094 Border Thickness Tokens
+// ============================================================================
+
+/// Border thickness tokens.
+///
+/// Standard border thicknesses for controls and containers.
+#[derive(Debug, Clone, Copy)]
+pub struct BorderSpec {
+    /// B-1 = 1px — Standard control border
+    pub standard: f32,
+}
+
+impl Default for BorderSpec {
+    fn default() -> Self {
+        Self { standard: 1.0 }
+    }
+}
+
+// ============================================================================
+// RadiusSpec: RFC-HAL-094 Corner Radius Tokens
+// ============================================================================
+
+/// RFC-HAL-094 corner radius tokens.
+///
+/// R-XS through R-L as defined in RFC-HAL-094 Section 2.3.
+#[derive(Debug, Clone, Copy)]
+pub struct RadiusSpec {
+    /// R-XS = 2px — Inputs, toolbar buttons
+    pub xs: f32,
+    /// R-S = 3px — Buttons, dropdowns, tags
+    pub s: f32,
+    /// R-M = 4px — Containers, dialog bodies
+    pub m: f32,
+    /// R-L = 6px — Popovers, floating panels
+    pub l: f32,
+}
+
+impl Default for RadiusSpec {
+    fn default() -> Self {
+        // RFC-HAL-094 Section 2.3
+        Self {
+            xs: 2.0,
+            s: 3.0,
+            m: 4.0,
+            l: 6.0,
+        }
+    }
+}
+
+// ============================================================================
 // InteractionSpec: Timing values for caret blink, clicks, hover, etc.
 // ============================================================================
 
@@ -508,6 +625,14 @@ pub struct Theme {
     pub interaction: InteractionSpec,
     /// RFC-HAL-096A: Style primitives defaults
     pub styles: StyleSpec,
+    /// RFC-HAL-090: Spacing tokens (XS/S/M/L/XL)
+    pub spacing: SpacingSpec,
+    /// RFC-HAL-090: Padding tokens (XS/S/M/L)
+    pub padding: PaddingSpec,
+    /// RFC-HAL-094: Border thickness tokens
+    pub borders: BorderSpec,
+    /// RFC-HAL-094: Corner radius tokens (XS/S/M/L)
+    pub radii: RadiusSpec,
     /// Track whether this is a dark theme (for toggle logic)
     is_dark: bool,
 }
@@ -528,6 +653,10 @@ impl Theme {
             colors: ColorSpec::dark(),
             interaction: InteractionSpec::default(),
             styles: StyleSpec::default(),
+            spacing: SpacingSpec::default(),
+            padding: PaddingSpec::default(),
+            borders: BorderSpec::default(),
+            radii: RadiusSpec::default(),
             is_dark: true,
         }
     }
@@ -547,6 +676,10 @@ impl Theme {
             colors: ColorSpec::light(),
             interaction: InteractionSpec::default(),
             styles: StyleSpec::default(),
+            spacing: SpacingSpec::default(),
+            padding: PaddingSpec::default(),
+            borders: BorderSpec::default(),
+            radii: RadiusSpec::default(),
             is_dark: false,
         }
     }
