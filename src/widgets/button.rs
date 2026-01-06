@@ -195,8 +195,8 @@ impl Widget for Button {
 
             // Build decoration stack from theme values
             let stack = DecorationStack::background(bg_color, radius)
-                .with_focus(FocusStyle::new(
-                    cx.theme.styles.focus.thickness, // 1.5
+                .with_focus(FocusStyle::stroke_rect(
+                    cx.theme.styles.focus_button.thickness, // 1.5
                     cx.theme.colors.borders.focus,
                     radius,
                 ))

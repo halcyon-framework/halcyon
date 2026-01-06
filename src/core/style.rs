@@ -60,43 +60,84 @@ impl BorderStyle {
 }
 
 // ============================================================================
-// FocusStyle: Keyboard focus indicator
+// FocusStyle: Keyboard focus indicator (enum-backed for multiple techniques)
 // ============================================================================
 
-/// Focus ring decoration at LAYER_FOCUS.
+/// Focus ring decoration supporting multiple rendering techniques.
 ///
-/// Rendering: stroke-only border rect at z=LAYER_FOCUS.
-/// Must render above content but below scrollbars.
+/// Two variants exist to cover existing widget patterns:
+/// - `StrokeRect`: stroke-only border (Button pattern, renders at layer)
+/// - `FillExpandedRect`: filled expanded rect (Checkbox pattern, renders at z)
 #[derive(Debug, Clone, Copy)]
-pub struct FocusStyle {
-    /// Focus ring thickness
-    pub thickness: f32,
-    /// Focus ring color
-    pub color: Color,
-    /// Corner radius (matches widget radius)
-    pub radius: f32,
+pub enum FocusStyle {
+    /// Stroke-only border rect (Button pattern).
+    /// Renders at specified layer (default: LAYER_FOCUS).
+    StrokeRect {
+        thickness: f32,
+        color: Color,
+        radius: f32,
+        layer: u32,
+    },
+    /// Filled expanded rect (Checkbox pattern).
+    /// Expands rect by `expansion` pixels, renders filled rect at specified z.
+    FillExpandedRect {
+        expansion: f32,
+        color: Color,
+        radius: f32,
+        z: u32,
+    },
 }
 
 impl FocusStyle {
-    pub fn new(thickness: f32, color: Color, radius: f32) -> Self {
-        Self {
+    /// Create a stroke-rect focus style (Button default).
+    pub fn stroke_rect(thickness: f32, color: Color, radius: f32) -> Self {
+        Self::StrokeRect {
             thickness,
             color,
             radius,
+            layer: LAYER_FOCUS,
         }
     }
 
-    /// Render focus ring using stroke-only border rect.
+    /// Create a fill-expanded-rect focus style (Checkbox default).
+    pub fn fill_expanded(expansion: f32, color: Color, radius: f32, z: u32) -> Self {
+        Self::FillExpandedRect {
+            expansion,
+            color,
+            radius,
+            z,
+        }
+    }
+
+    /// Render focus ring.
     ///
-    /// Always renders at LAYER_FOCUS regardless of caller's z-index.
+    /// StrokeRect: uses `push_border_rect` at `layer`.
+    /// FillExpandedRect: expands rect by `expansion`, uses `push_rounded_rect` at `z`.
     pub fn paint(&self, scene: &mut SceneBuilder, rect: RectF) {
-        scene.push_border_rect(
-            rect,
-            Color::TRANSPARENT,
-            self.color,
-            self.thickness,
-            LAYER_FOCUS,
-        );
+        match self {
+            Self::StrokeRect {
+                thickness,
+                color,
+                radius,
+                layer,
+            } => {
+                scene.push_border_rect(rect, Color::TRANSPARENT, *color, *thickness, *layer);
+            }
+            Self::FillExpandedRect {
+                expansion,
+                color,
+                radius,
+                z,
+            } => {
+                let expanded = RectF::new(
+                    rect.x - expansion,
+                    rect.y - expansion,
+                    rect.width + expansion + expansion,
+                    rect.height + expansion + expansion,
+                );
+                scene.push_rounded_rect(expanded, *color, *radius, *z);
+            }
+        }
     }
 }
 
@@ -210,10 +251,10 @@ impl DecorationStack {
 
     /// Paint all decorations in correct order.
     ///
-    /// Order: Background (z) → Border (z) → Hover (z+1) → Focus (LAYER_FOCUS)
+    /// Order: Background (z) → Border (z) → Hover (z+1) → Focus (style-determined z/layer)
     ///
     /// INVARIANT: This ordering is FIXED. Widgets may omit layers but CANNOT
-    /// reorder them. Any violation breaks visual equivalence guarantees.
+    /// reorder them. Focus style determines its own z/layer target.
     pub fn paint(
         &self,
         scene: &mut SceneBuilder,
@@ -240,7 +281,7 @@ impl DecorationStack {
             }
         }
 
-        // 3. Focus ring (always at LAYER_FOCUS)
+        // 3. Focus ring (z/layer determined by FocusStyle variant)
         if state.focused {
             if let Some(focus) = &self.focus {
                 focus.paint(scene, rect);
@@ -269,17 +310,32 @@ impl DecorationStack {
 /// this system proves itself on Button → Checkbox → TextField → List.
 #[derive(Debug, Clone, Copy)]
 pub struct StyleSpec {
-    /// Default focus ring style (extracted from Button: 1.5px, borders.focus)
-    pub focus: FocusStyleDefaults,
+    /// Focus style defaults for Button (StrokeRect pattern)
+    pub focus_button: FocusButtonDefaults,
+    /// Focus style defaults for Checkbox (FillExpandedRect pattern)
+    pub focus_checkbox: FocusCheckboxDefaults,
     /// Default hover overlay style (extracted from Button: 0.20 max alpha)
     pub hover: HoverStyleDefaults,
 }
 
-/// Focus style defaults (color comes from theme.colors.borders.focus at runtime)
+/// Focus style defaults for Button (StrokeRect pattern).
+/// Color comes from theme.colors.borders.focus at runtime.
 #[derive(Debug, Clone, Copy)]
-pub struct FocusStyleDefaults {
+pub struct FocusButtonDefaults {
     /// Focus ring thickness (Button: 1.5)
     pub thickness: f32,
+    /// Layer for focus ring (default: LAYER_FOCUS)
+    pub layer: u32,
+}
+
+/// Focus style defaults for Checkbox (FillExpandedRect pattern).
+/// Color comes from theme.colors.borders.focus at runtime.
+#[derive(Debug, Clone, Copy)]
+pub struct FocusCheckboxDefaults {
+    /// Expansion amount in pixels (Checkbox: focus_ring_padding)
+    pub expansion: f32,
+    /// Z-index for focus rect (Checkbox: 1, behind border)
+    pub z: u32,
 }
 
 /// Hover style defaults
@@ -292,11 +348,16 @@ pub struct HoverStyleDefaults {
 impl Default for StyleSpec {
     fn default() -> Self {
         Self {
-            focus: FocusStyleDefaults {
+            focus_button: FocusButtonDefaults {
                 thickness: 1.5, // From Button paint()
+                layer: LAYER_FOCUS,
+            },
+            focus_checkbox: FocusCheckboxDefaults {
+                expansion: 2.0, // From theme.geometry.checkbox.focus_ring_padding
+                z: 1,           // Checkbox focus renders behind border (z=2)
             },
             hover: HoverStyleDefaults {
-                max_alpha: 0.20, // From Button paint(): hover_alpha * hover_alpha * 0.20
+                max_alpha: 0.20, // From Button paint(): hover_t² × 0.20
             },
         }
     }
