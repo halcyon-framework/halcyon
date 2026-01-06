@@ -28,9 +28,6 @@ use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::list_state::ItemUiState;
-use crate::widgets::list_view::{
-    ColumnContentWidthSink, ColumnWidthReport, ComputedColumnGeometry,
-};
 
 // =========================================================================
 // ListVisualStyle - Enterprise-safe hardcoded colors for list item states.
@@ -99,9 +96,6 @@ pub type VisualStateProvider = Rc<RefCell<dyn FnMut(usize) -> ItemUiState>>;
 /// by querying a central ListInteractionModel, never stored.
 ///
 /// base_index is set by List during layout, NOT derived from geometry.
-///
-/// Stage 41: Column geometry source enables per-cell rendering when used in ListView.
-/// When set, paint() renders cells per column instead of a single text blob.
 pub struct VirtualizedSlot {
     id: WidgetInternalId,
     slot_index: usize,
@@ -111,17 +105,6 @@ pub struct VirtualizedSlot {
     /// INV-ITEM-STATELESS-1: Provider closure, not state values.
     /// Queries authoritative state from List during paint.
     visual_state_provider: Option<VisualStateProvider>,
-    /// Stage 41: Column geometry source for per-cell rendering.
-    ///
-    /// When set, paint() renders cells per column aligned with header columns.
-    /// The geometry is shared via Rc<RefCell<>> and updated by ListView::layout()
-    /// each frame.
-    column_geometry_source: Option<Rc<RefCell<ComputedColumnGeometry>>>,
-    /// Phase 3: Column width sink for reporting rendered cell widths.
-    ///
-    /// INV-AUTOSIZE-BOUNDARY-1: Slot reports actual rendered widths to this sink.
-    /// ListView consumes these reports during its next layout cycle.
-    column_width_sink: Option<Rc<RefCell<ColumnContentWidthSink>>>,
 }
 
 impl VirtualizedSlot {
@@ -132,25 +115,7 @@ impl VirtualizedSlot {
             item_height,
             base_index: Cell::new(0),
             visual_state_provider: None,
-            column_geometry_source: None,
-            column_width_sink: None,
         }
-    }
-
-    /// Set column geometry source for per-cell rendering.
-    ///
-    /// Stage 41: When set, paint() renders cells per column instead of a single
-    /// text blob. The geometry is shared with ListView which updates it each frame.
-    pub fn set_column_geometry_source(&mut self, source: Rc<RefCell<ComputedColumnGeometry>>) {
-        self.column_geometry_source = Some(source);
-    }
-
-    /// Set column width sink for reporting rendered cell widths.
-    ///
-    /// Phase 3: When set, paint() reports actual rendered widths for each column.
-    /// INV-AUTOSIZE-BOUNDARY-1: Slot owns cell measurement, reports to sink.
-    pub fn set_column_width_sink(&mut self, sink: Rc<RefCell<ColumnContentWidthSink>>) {
-        self.column_width_sink = Some(sink);
     }
 
     /// Called by List::layout() to set the base_index for this frame.
@@ -292,99 +257,18 @@ impl Widget for VirtualizedSlot {
             cx.scene.push_rect(rect, bg_color, 0);
         }
 
-        // ===================================================================
-        // Stage 41: Per-cell rendering when column geometry is available.
-        //
-        // When column_geometry_source is set:
-        //   - Render text per column, clipped to column bounds
-        //   - Text content shows "Row X / Col 'Name'"
-        //
-        // Stage 42C: Separators are now drawn by ListViewContentContainer,
-        // NOT per-row in slots. This ensures pixel-perfect alignment across
-        // header/body/footer without per-row rounding drift.
-        //
-        // Stage 42F: Per-cell hard clip to prevent text overlap during resize.
-        // INV-LV-42F-4: Each cell's content hard-clipped to column rect.
-        //
-        // When not set:
-        //   - Fall back to original single-text-blob rendering
-        // ===================================================================
-        if let Some(ref source) = self.column_geometry_source {
-            let geom = source.borrow();
-            let padding_x = 8.0;
-            let text_size = 12.0;
+        // Single-text-blob rendering
+        let text = format!("Slot {:2} → Item {:6}", self.slot_index, logical_index);
+        let run = cx.text_engine.shape(&text, 14.0);
+        let text_x = rect.x + 16.0;
+        let text_y = text_top_y_in_rect(&rect, &run);
+        cx.text_engine
+            .draw(&run, text_x, text_y, cx.theme.colors.text, cx.scene);
 
-            // Render each column's cell content.
-            for (col_idx, col) in geom.visible_columns.iter().enumerate() {
-                let cell_x = rect.x + col.x;
-                let cell_w = col.w;
-
-                // Skip if cell is completely outside visible area.
-                if cell_x + cell_w < rect.x || cell_x > rect.x + rect.width {
-                    continue;
-                }
-
-                // Stage 42F: Compute cell clip rect (minus padding for aesthetics).
-                // INV-LV-42F-4: Hard clip prevents text overflow into adjacent columns.
-                let clip_rect = RectF::new(cell_x, rect.y, cell_w, rect.height);
-
-                // Get header label for this column if available.
-                let col_label = geom
-                    .header_labels
-                    .get(col_idx)
-                    .map(|s| s.as_str())
-                    .unwrap_or("?");
-
-                // Cell content: "Row X / ColName"
-                let cell_text = format!("R{} / {}", logical_index, col_label);
-                let run = cx.text_engine.shape(&cell_text, text_size);
-
-                // Phase 3: Report rendered width to sink.
-                // INV-AUTOSIZE-BOUNDARY-1: Slot owns cell measurement, reports to sink.
-                // Rendered width = text width + padding on both sides.
-                if let Some(ref sink) = self.column_width_sink {
-                    let rendered_width = run.width + 2.0 * padding_x;
-                    sink.borrow_mut().report(ColumnWidthReport {
-                        column_id: col.col_id,
-                        rendered_width,
-                    });
-                }
-
-                // Position text within cell with padding.
-                let text_x = cell_x + padding_x;
-                let text_y = text_top_y_in_rect(&rect, &run);
-
-                // Stage 42F: Hard clip the cell content.
-                // This prevents text from overflowing into adjacent columns during resize.
-                cx.scene.begin_clip(clip_rect, None);
-                cx.text_engine
-                    .draw(&run, text_x, text_y, cx.theme.colors.text, cx.scene);
-                cx.scene.end_clip();
-
-                // Visual truth probe: draw debug overlay when HALCYON_TEXT_DEBUG=1
-                // NOTE: VirtualizedSlot uses text_top_y_in_rect (deprecated), not baseline-anchored placement.
-                // For debug overlay, derive baseline_y = text_y + ascent (approximate).
-                let metrics = cx.text_engine.font_metrics(text_size);
-                let baseline_y = text_y + run.ascent; // run.ascent from shape(), matches font metrics
-                draw_text_debug_overlay(cx.scene, clip_rect, text_y, baseline_y, &metrics, 100);
-            }
-
-            // Stage 42C: Per-row separator drawing REMOVED.
-            // Separators are drawn once by ListViewContentContainer.
-        } else {
-            // Original single-text-blob rendering (no column geometry).
-            let text = format!("Slot {:2} → Item {:6}", self.slot_index, logical_index);
-            let run = cx.text_engine.shape(&text, 14.0);
-            let text_x = rect.x + 16.0;
-            let text_y = text_top_y_in_rect(&rect, &run);
-            cx.text_engine
-                .draw(&run, text_x, text_y, cx.theme.colors.text, cx.scene);
-
-            // Visual truth probe: draw debug overlay when HALCYON_TEXT_DEBUG=1
-            let metrics = cx.text_engine.font_metrics(14.0);
-            let baseline_y = text_y + run.ascent;
-            draw_text_debug_overlay(cx.scene, rect, text_y, baseline_y, &metrics, 100);
-        }
+        // Visual truth probe: draw debug overlay when HALCYON_TEXT_DEBUG=1
+        let metrics = cx.text_engine.font_metrics(14.0);
+        let baseline_y = text_y + run.ascent;
+        draw_text_debug_overlay(cx.scene, rect, text_y, baseline_y, &metrics, 100);
     }
 
     fn id(&self) -> WidgetInternalId {

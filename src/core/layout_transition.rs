@@ -40,7 +40,7 @@
 // ============================================================================
 
 use crate::core::animation::{Animation, Easing, TransitionHandle};
-use crate::core::math::{Point, RectF};
+use crate::core::math::RectF;
 use crate::core::transition::TransitionLayer;
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;

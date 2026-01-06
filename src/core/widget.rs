@@ -418,7 +418,7 @@ pub struct EventContext<'a> {
     /// INV-42G-3 (Active Resize Frame Pump): While this is true, the app MUST
     /// schedule continuous frames independent of further input.
     ///
-    /// Set by widgets that need frame-driven updates (e.g., ListView during resize).
+    /// Set by widgets that need frame-driven updates (e.g., during resize).
     /// Checked by event router and propagated to app's frame scheduling.
     request_continuous_frames: bool,
 }

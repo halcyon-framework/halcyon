@@ -7,7 +7,6 @@ edition = "2024"
 default = []
 test-harness = []    # Enables test-only APIs for widget testing
 widget-demo = []     # Enables demo-only widgets (VirtualizedSlot, etc.) - for examples only
-trace-listview = []  # Enables verbose debug logging for ListView (DoubleClick, resize, etc.)
 
 [dependencies]
 winit = "0.30.12"
@@ -46,6 +45,3 @@ required-features = ["widget-demo"]
 name = "list_transactional_demo"
 required-features = ["widget-demo"]
 
-[[example]]
-name = "list_view_demo"
-required-features = ["widget-demo"]
