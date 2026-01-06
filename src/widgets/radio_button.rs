@@ -3,6 +3,7 @@
 
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
+use crate::core::style::{BorderStyle, DecorationStack, DecorationState, FocusStyle};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -96,39 +97,35 @@ impl RadioButton {
             (theme.colors.surfaces.content, theme.colors.borders.default)
         };
 
-        // Draw focus ring if focused (and not disabled)
-        if state.focused && !state.disabled {
-            let padding = geom.focus_ring_padding;
-            let focus_rect = RectF::new(
-                circle_rect.x - padding,
-                circle_rect.y - padding,
-                circle_rect.width + padding + padding,
-                circle_rect.height + padding + padding,
-            );
-            // Use full radius for circular focus ring
-            let focus_radius = (focus_rect.width) * geom.checkmark_leg_ratio;
-            cx.scene
-                .push_rounded_rect(focus_rect, theme.colors.borders.focus, focus_radius, 1);
-        }
-
-        // Draw outer circle (border)
+        // Circular radius = half the size
         let outer_radius = circle_size * geom.checkmark_leg_ratio;
-        cx.scene
-            .push_rounded_rect(circle_rect, border_color, outer_radius, 2);
+        let expansion = theme.styles.focus_checkbox.expansion;
 
-        // Draw inner circle (background)
-        let bt = geom.border_thickness;
-        let inner_rect = RectF::new(
-            circle_rect.x + bt,
-            circle_rect.y + bt,
-            circle_rect.width - bt - bt,
-            circle_rect.height - bt - bt,
-        );
-        let inner_radius = (circle_size - bt - bt) * geom.checkmark_leg_ratio;
-        cx.scene
-            .push_rounded_rect(inner_rect, bg_color, inner_radius, 3);
+        // Build decoration stack with border and focus
+        let stack = DecorationStack::background(bg_color, outer_radius)
+            .with_border(BorderStyle::new(
+                geom.border_thickness,
+                border_color,
+                outer_radius,
+            ))
+            .with_focus(FocusStyle::fill_expanded(
+                expansion,
+                theme.colors.borders.focus,
+                outer_radius + expansion, // Concentric circle radius
+                theme.styles.focus_checkbox.z,
+            ));
 
-        // Draw selection dot if checked
+        // Build runtime state
+        let deco_state = DecorationState {
+            focused: state.focused && !state.disabled,
+            hover_t: 0.0,
+            draw_hover: false,
+        };
+
+        // Paint decorations: base_z=2 → border at z=2, background at z=3, focus at z=1
+        stack.paint(cx.scene, circle_rect, deco_state, 2);
+
+        // Draw selection dot if checked (widget-specific glyph)
         if state.checked {
             let dot_color = if state.disabled {
                 theme.colors.typography.muted

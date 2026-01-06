@@ -33,6 +33,7 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
+use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::text_edit_delegate as delegate;
 use crate::core::text_edit_policy::{
     PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy,
@@ -615,25 +616,27 @@ impl Widget for TextField {
         let t = cx.theme;
         let geom = t.geometry.text_field;
 
-        // Border
+        // Border color based on focus state
         let border_color = if self.focused {
             t.colors.borders.focus
         } else {
             t.colors.borders.default
         };
-        cx.scene
-            .push_rounded_rect(rect, border_color, geom.radius, 0);
-
-        // Background
         let bg_color = t.colors.surfaces.content;
-        let inset_rect = RectF::new(
-            rect.x + 1.0,
-            rect.y + 1.0,
-            rect.width - 2.0,
-            rect.height - 2.0,
-        );
-        cx.scene
-            .push_rounded_rect(inset_rect, bg_color, (geom.radius - 1.0).max(0.0), 1);
+
+        // Build decoration stack with border only (no focus ring - TextField uses border color change)
+        let stack = DecorationStack::background(bg_color, geom.radius)
+            .with_border(BorderStyle::new(1.0, border_color, geom.radius));
+
+        // Build runtime state (no hover, no focus ring for TextField)
+        let deco_state = DecorationState {
+            focused: false,
+            hover_t: 0.0,
+            draw_hover: false,
+        };
+
+        // Paint decorations: base_z=0 → border at z=0, background at z=1 (preserves original)
+        stack.paint(cx.scene, rect, deco_state, 0);
 
         let padding_x = geom.padding_x;
         let padding_y = geom.padding_y;

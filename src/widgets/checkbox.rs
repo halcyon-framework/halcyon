@@ -6,6 +6,7 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
+use crate::core::style::{BorderStyle, DecorationStack, DecorationState, FocusStyle};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -310,44 +311,31 @@ impl Widget for Checkbox {
             (theme.colors.surfaces.content, theme.colors.borders.default)
         };
 
-        // Draw focus ring if focused (and not disabled)
-        if self.state.focused && !self.state.disabled {
-            let padding = geom.focus_ring_padding;
-            let focus_rect = RectF::new(
-                box_rect.x - padding,
-                box_rect.y - padding,
-                box_rect.width + padding + padding,
-                box_rect.height + padding + padding,
-            );
-            cx.scene.push_rounded_rect(
-                focus_rect,
+        // Build decoration stack with border and focus
+        let stack = DecorationStack::background(bg_color, geom.radius)
+            .with_border(BorderStyle::new(
+                geom.border_thickness,
+                border_color,
+                geom.radius,
+            ))
+            .with_focus(FocusStyle::fill_expanded(
+                theme.styles.focus_checkbox.expansion,
                 theme.colors.borders.focus,
                 geom.radius + geom.focus_ring_thickness,
-                1,
-            );
-        }
+                theme.styles.focus_checkbox.z,
+            ));
 
-        // Draw border as outer rounded rect
-        cx.scene
-            .push_rounded_rect(box_rect, border_color, geom.radius, 2);
-
-        // Draw checkbox background (inset by border_thickness)
-        let bt = geom.border_thickness;
-        let inner_rect = RectF::new(
-            box_rect.x + bt,
-            box_rect.y + bt,
-            box_rect.width - bt - bt,
-            box_rect.height - bt - bt,
-        );
-        let inner_radius = if geom.radius > bt {
-            geom.radius - bt
-        } else {
-            geom.radius - geom.radius
+        // Build runtime state
+        let state = DecorationState {
+            focused: self.state.focused && !self.state.disabled,
+            hover_t: 0.0,
+            draw_hover: false,
         };
-        cx.scene
-            .push_rounded_rect(inner_rect, bg_color, inner_radius, 3);
 
-        // Draw checkmark if checked
+        // Paint decorations: base_z=2 → border at z=2, background at z=3, focus at z=1
+        stack.paint(cx.scene, box_rect, state, 2);
+
+        // Draw checkmark if checked (widget-specific glyph)
         if self.state.checked {
             let check_color = if self.state.disabled {
                 theme.colors.typography.muted
