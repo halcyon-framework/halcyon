@@ -228,83 +228,188 @@ impl Default for TypographySpec {
 }
 
 // ============================================================================
-// ColorSpec: Semantic color tokens organized by role
+// ColorSpec: RFC-HAL-096 Hierarchical Semantic Color Tokens
 // ============================================================================
 
-/// Semantic color specification.
+/// Surface colors — background layers per RFC-HAL-096 Section 2
+#[derive(Debug, Clone, Copy)]
+pub struct SurfaceColors {
+    /// Window frame, title bar, toolbar backgrounds
+    pub chrome: Color,
+    /// Main canvas background (root)
+    pub base0: Color,
+    /// Text fields, lists, table cells, editable regions
+    pub content: Color,
+    /// Sidebars, panels, inspectors
+    pub level1: Color,
+    /// Hover states, selected rows, elevated surfaces
+    pub level2: Color,
+    /// Dropdowns, popovers, tooltips, modal overlays
+    pub level3: Color,
+}
+
+/// Text colors — typography per RFC-HAL-096 Section 3.1
+#[derive(Debug, Clone, Copy)]
+pub struct TextColors {
+    /// Body text, data, labels
+    pub primary: Color,
+    /// Hints, metadata, descriptions
+    pub secondary: Color,
+    /// Disabled text, placeholders
+    pub muted: Color,
+    /// Text on accent backgrounds
+    pub inverse: Color,
+}
+
+/// Icon colors — per RFC-HAL-096 Section 3.2
+#[derive(Debug, Clone, Copy)]
+pub struct IconColors {
+    /// Default icon color
+    pub primary: Color,
+    /// De-emphasized icons
+    pub secondary: Color,
+    /// Disabled icons
+    pub muted: Color,
+    /// Active/selected state icons
+    pub accent: Color,
+}
+
+/// Border colors — per RFC-HAL-096 Section 3.3
+#[derive(Debug, Clone, Copy)]
+pub struct BorderColors {
+    /// Panel dividers, inactive separators
+    pub subtle: Color,
+    /// Input fields, buttons, containers
+    pub default: Color,
+    /// High-contrast borders, active containers
+    pub strong: Color,
+    /// Keyboard focus indicator
+    pub focus: Color,
+}
+
+/// Accent colors — per RFC-HAL-096 Section 3.4
+#[derive(Debug, Clone, Copy)]
+pub struct AccentColors {
+    /// Primary actions, active selections
+    pub primary: Color,
+    /// Hover state on primary actions
+    pub hover: Color,
+    /// Subtle selection backgrounds
+    pub muted: Color,
+    /// Tinted surface for selected regions
+    pub background: Color,
+}
+
+/// Semantic state colors — per RFC-HAL-096 Section 3.5
+#[derive(Debug, Clone, Copy)]
+pub struct SemanticColors {
+    /// Confirmations, valid states
+    pub success: Color,
+    /// Thresholds, caution
+    pub warning: Color,
+    /// Failed states, invalid input
+    pub error: Color,
+    /// Neutral information
+    pub info: Color,
+}
+
+/// Scrollbar colors — per RFC-HAL-096 Section 8
+#[derive(Debug, Clone, Copy)]
+pub struct ScrollbarColors {
+    /// Scrollbar background
+    pub track: Color,
+    /// Draggable thumb
+    pub thumb: Color,
+    /// Thumb on hover
+    pub thumb_hover: Color,
+}
+
+/// RFC-HAL-096 compliant hierarchical color specification.
 ///
-/// Colors are grouped by semantic role for consistent theming:
-/// - **Text**: content colors (text, muted, placeholder)
-/// - **Surface**: background colors (background, surface, hover states)
-/// - **Border**: outline colors (border, focused border)
-/// - **Accent**: primary interactive color
-/// - **Focus**: focus indicator colors
-/// - **Selection**: selection highlight colors
-/// - **Disabled**: disabled state colors
-/// - **Widget-specific**: button, scrollbar, list tokens
+/// ## New Hierarchical Access (RFC-096)
+///
+/// Colors are organized by semantic role using plural-named groups:
+/// - **surfaces**: Background layers (chrome, base0, content, level1-3)
+/// - **typography**: Text colors (primary, secondary, muted, inverse)
+/// - **icons**: Iconography (primary, secondary, muted, accent)
+/// - **borders**: Outlines (subtle, default, strong, focus)
+/// - **accents**: Interactive highlights (primary, hover, muted, background)
+/// - **semantic**: States (success, warning, error, info)
+/// - **scrollbars**: Scrollbar theming (track, thumb, thumb_hover)
+///
+/// ## Legacy Flat Fields (Migration Shims)
+///
+/// For backward compatibility, flat fields (`text`, `surface`, `border`, etc.)
+/// are preserved. These map to the hierarchical structure:
+/// - `text` → `typography.primary`
+/// - `surface` → `surfaces.content`
+/// - `border` → `borders.default`
+///
+/// Phase 3 will migrate widgets to hierarchical access and remove flat fields.
 #[derive(Debug, Clone, Copy)]
 pub struct ColorSpec {
     // ========================================================================
-    // Text — content colors
+    // RFC-HAL-096 Hierarchical Color Groups (New API)
+    //
+    // Use plural names to avoid collision with legacy flat fields:
+    // - surfaces (not surface)
+    // - typography (not text)
+    // - borders (not border)
+    // - icons, accents, scrollbars
     // ========================================================================
+    pub surfaces: SurfaceColors,
+    pub typography: TextColors,
+    pub icons: IconColors,
+    pub borders: BorderColors,
+    pub accents: AccentColors,
+    pub semantic: SemanticColors,
+    pub scrollbars: ScrollbarColors,
+
+    // ========================================================================
+    // TEMP: RFC-096 Migration Shims — remove in Phase 3
+    //
+    // Legacy flat fields for backward compatibility.
+    // Widgets currently access these directly (e.g., `cx.theme.colors.text`).
+    // These are initialized from the hierarchical structure above.
+    // ========================================================================
+
+    // Text shims
     pub text: Color,
     pub text_muted: Color,
     pub placeholder: Color,
 
-    // ========================================================================
-    // Surface — background colors
-    // ========================================================================
+    // Surface shims
     pub background: Color,
     pub surface: Color,
     pub surface_hover: Color,
     pub surface_active: Color,
 
-    // ========================================================================
-    // Border — outline colors
-    // ========================================================================
+    // Border shims
     pub border: Color,
     pub border_focused: Color,
 
-    // ========================================================================
-    // Accent — primary interactive color
-    // ========================================================================
+    // Accent shims
     pub primary: Color,
-
-    // ========================================================================
-    // Focus — focus indicator colors
-    // ========================================================================
     pub focus_ring: Color,
-
-    // ========================================================================
-    // Selection — selection highlight colors
-    // ========================================================================
     pub selection: Color,
     pub caret: Color,
 
-    // ========================================================================
-    // Disabled — disabled state colors
-    // ========================================================================
+    // Disabled state shims
     pub disabled_text: Color,
     pub disabled_background: Color,
 
-    // ========================================================================
-    // Widget-specific: Button
-    // ========================================================================
+    // Button shims (widget-specific — to be removed)
     pub button_background: Color,
     pub button_hover: Color,
     pub button_active: Color,
 
-    // ========================================================================
-    // Widget-specific: Scrollbar
-    // ========================================================================
+    // Scrollbar shims
     pub scrollbar_track: Color,
     pub scrollbar_thumb: Color,
     pub scrollbar_thumb_hover: Color,
     pub scrollbar_thumb_active: Color,
 
-    // ========================================================================
-    // Widget-specific: List
-    // ========================================================================
+    // List shims (widget-specific — to be removed)
     pub list_background: Color,
     pub list_background_alt: Color,
     pub list_selection: Color,
@@ -312,105 +417,211 @@ pub struct ColorSpec {
 }
 
 impl ColorSpec {
-    /// Dark theme color spec
+    /// Dark theme color spec — Halcyon Dark (RFC-HAL-096 Section 9)
     pub fn dark() -> Self {
+        // Build hierarchical structures with RFC-096 exact values
+        let surfaces = SurfaceColors {
+            chrome: Color::from_hex(0x0D0E10),  // Title bar, window frame
+            base0: Color::from_hex(0x141618),   // Main canvas background
+            content: Color::from_hex(0x1A1C1E), // Text fields, lists, table cells
+            level1: Color::from_hex(0x1C1E22),  // Sidebars, panels
+            level2: Color::from_hex(0x24272C),  // Hover states, selected rows
+            level3: Color::from_hex(0x2C3038),  // Dropdowns, popovers, tooltips
+        };
+        let typography = TextColors {
+            primary: Color::from_hex(0xE8EAED),   // Body text, data, labels
+            secondary: Color::from_hex(0x9DA3AE), // Hints, metadata, descriptions
+            muted: Color::from_hex(0x5C6370),     // Disabled text, placeholders
+            inverse: Color::from_hex(0x141618),   // Text on accent backgrounds
+        };
+        let icons = IconColors {
+            primary: Color::from_hex(0xE8EAED),
+            secondary: Color::from_hex(0x9DA3AE),
+            muted: Color::from_hex(0x5C6370),
+            accent: Color::from_hex(0x5A9BF0),
+        };
+        let borders = BorderColors {
+            subtle: Color::from_hex(0x2A2D33),
+            default: Color::from_hex(0x3A3F47),
+            strong: Color::from_hex(0x4A5058),
+            focus: Color::from_hex(0x5A9BF0),
+        };
+        let accents = AccentColors {
+            primary: Color::from_hex(0x4A90D9),
+            hover: Color::from_hex(0x5A9FE8),
+            muted: Color::from_hex(0x2D4A6B),
+            background: Color::from_hex(0x1E2A3A),
+        };
+        let semantic = SemanticColors {
+            success: Color::from_hex(0x5A9E6F),
+            warning: Color::from_hex(0xC9A035),
+            error: Color::from_hex(0xD45A5A),
+            info: Color::from_hex(0x5A8EC9),
+        };
+        let scrollbars = ScrollbarColors {
+            track: Color::from_hex(0x141618),
+            thumb: Color::from_hex(0x3A3F47),
+            thumb_hover: Color::from_hex(0x4A5058),
+        };
+
         Self {
-            // Text
-            text: Color::from_hex(0xffffff),
-            text_muted: Color::rgba(1.0, 1.0, 1.0, 0.6),
-            placeholder: Color::rgba(1.0, 1.0, 1.0, 0.45),
+            // RFC-HAL-096 Hierarchical Groups
+            surfaces,
+            typography,
+            icons,
+            borders,
+            accents,
+            semantic,
+            scrollbars,
 
-            // Surfaces
-            background: Color::from_hex(0x1e1e1e),
-            surface: Color::from_hex(0x2a2a2a),
-            surface_hover: Color::from_hex(0x3a3a3a),
-            surface_active: Color::from_hex(0x4a4a4a),
+            // TEMP: RFC-096 Migration Shims — remove in Phase 3
+            // Legacy flat fields derived from hierarchical structure
 
-            // Borders
-            border: Color::from_hex(0x505050),
-            border_focused: Color::from_hex(0x5bc0ff),
+            // Text shims
+            text: typography.primary,
+            text_muted: typography.muted,
+            placeholder: typography.muted,
 
-            // Accent
-            primary: Color::from_hex(0x5bc0ff),
+            // Surface shims
+            background: surfaces.base0,
+            surface: surfaces.content,
+            surface_hover: surfaces.level2,
+            surface_active: surfaces.level3,
 
-            // Focus
-            focus_ring: Color::from_hex(0x5bc0ff),
+            // Border shims
+            border: borders.default,
+            border_focused: borders.focus,
 
-            // Selection
-            selection: Color::rgba(0.357, 0.753, 1.0, 0.3),
-            caret: Color::from_hex(0x5bc0ff),
+            // Accent shims
+            primary: accents.primary,
+            focus_ring: borders.focus,
+            selection: accents.muted,
+            caret: accents.primary,
 
-            // Disabled (placeholder values)
-            disabled_text: Color::rgba(1.0, 1.0, 1.0, 0.38),
-            disabled_background: Color::from_hex(0x3a3a3a),
+            // Disabled state shims
+            disabled_text: typography.muted,
+            disabled_background: surfaces.level1,
 
-            // Buttons
-            button_background: Color::from_hex(0x1a5276),
-            button_hover: Color::from_hex(0x2980b9),
-            button_active: Color::from_hex(0x3498db),
+            // Button shims (maps to accent semantic roles)
+            button_background: accents.primary,
+            button_hover: accents.hover,
+            button_active: accents.hover,
 
-            // Scrollbar (placeholder values from former ScrollbarColors)
-            scrollbar_track: Color::from_hex(0x303030),
-            scrollbar_thumb: Color::from_hex(0x606060),
-            scrollbar_thumb_hover: Color::from_hex(0x808080),
-            scrollbar_thumb_active: Color::from_hex(0xA0A0A0),
+            // Scrollbar shims
+            scrollbar_track: scrollbars.track,
+            scrollbar_thumb: scrollbars.thumb,
+            scrollbar_thumb_hover: scrollbars.thumb_hover,
+            scrollbar_thumb_active: scrollbars.thumb_hover, // RFC-096 has no thumb_active
 
-            // List (placeholder values from former ListVisualStyle)
-            list_background: Color::new(0.12, 0.12, 0.12, 1.0),
-            list_background_alt: Color::new(0.16, 0.16, 0.16, 1.0),
-            list_selection: Color::new(0.10, 0.45, 0.85, 1.0),
-            list_focus_outline: Color::new(1.0, 0.55, 0.0, 1.0),
+            // List shims (maps to surface/accent semantic roles)
+            list_background: surfaces.content,
+            list_background_alt: surfaces.level1,
+            list_selection: accents.muted,
+            list_focus_outline: borders.focus,
         }
     }
 
-    /// Light theme color spec
+    /// Light theme color spec — Halcyon Light (RFC-HAL-096 Section 10)
     pub fn light() -> Self {
+        // Build hierarchical structures with RFC-096 exact values
+        let surfaces = SurfaceColors {
+            chrome: Color::from_hex(0xE8EAED),  // Title bar, window frame
+            base0: Color::from_hex(0xFFFFFF),   // Main canvas background
+            content: Color::from_hex(0xF5F6F7), // Text fields, lists, table cells
+            level1: Color::from_hex(0xF5F6F7),  // Sidebars, panels
+            level2: Color::from_hex(0xEBEDEF),  // Hover states, selected rows
+            level3: Color::from_hex(0xE0E2E5),  // Dropdowns, popovers, tooltips
+        };
+        let typography = TextColors {
+            primary: Color::from_hex(0x1C1E22),   // Body text, data, labels
+            secondary: Color::from_hex(0x5C6370), // Hints, metadata, descriptions
+            muted: Color::from_hex(0x9DA3AE),     // Disabled text, placeholders
+            inverse: Color::from_hex(0xFFFFFF),   // Text on accent backgrounds
+        };
+        let icons = IconColors {
+            primary: Color::from_hex(0x1C1E22),
+            secondary: Color::from_hex(0x5C6370),
+            muted: Color::from_hex(0x9DA3AE),
+            accent: Color::from_hex(0x4A90D9),
+        };
+        let borders = BorderColors {
+            subtle: Color::from_hex(0xE0E2E5),
+            default: Color::from_hex(0xC8CCD2),
+            strong: Color::from_hex(0xA8AEB8),
+            focus: Color::from_hex(0x4A90D9),
+        };
+        let accents = AccentColors {
+            primary: Color::from_hex(0x3A7BC8),
+            hover: Color::from_hex(0x2A6AB8),
+            muted: Color::from_hex(0xD8E6F5),
+            background: Color::from_hex(0xEBF2FA),
+        };
+        let semantic = SemanticColors {
+            success: Color::from_hex(0x4A8E5F),
+            warning: Color::from_hex(0xB89025),
+            error: Color::from_hex(0xC44A4A),
+            info: Color::from_hex(0x4A7EB9),
+        };
+        let scrollbars = ScrollbarColors {
+            track: Color::from_hex(0xF5F6F7),
+            thumb: Color::from_hex(0xC8CCD2),
+            thumb_hover: Color::from_hex(0xA8AEB8),
+        };
+
         Self {
-            // Text
-            text: Color::from_hex(0x000000),
-            text_muted: Color::rgba(0.0, 0.0, 0.0, 0.6),
-            placeholder: Color::rgba(0.0, 0.0, 0.0, 0.45),
+            // RFC-HAL-096 Hierarchical Groups
+            surfaces,
+            typography,
+            icons,
+            borders,
+            accents,
+            semantic,
+            scrollbars,
 
-            // Surfaces
-            background: Color::from_hex(0xffffff),
-            surface: Color::from_hex(0xf5f5f5),
-            surface_hover: Color::from_hex(0xe8e8e8),
-            surface_active: Color::from_hex(0xd0d0d0),
+            // TEMP: RFC-096 Migration Shims — remove in Phase 3
+            // Legacy flat fields derived from hierarchical structure
 
-            // Borders
-            border: Color::from_hex(0xd0d0d0),
-            border_focused: Color::from_hex(0x1976d2),
+            // Text shims
+            text: typography.primary,
+            text_muted: typography.muted,
+            placeholder: typography.muted,
 
-            // Accent
-            primary: Color::from_hex(0x1976d2),
+            // Surface shims
+            background: surfaces.base0,
+            surface: surfaces.content,
+            surface_hover: surfaces.level2,
+            surface_active: surfaces.level3,
 
-            // Focus
-            focus_ring: Color::from_hex(0x1976d2),
+            // Border shims
+            border: borders.default,
+            border_focused: borders.focus,
 
-            // Selection
-            selection: Color::rgba(0.098, 0.463, 0.824, 0.3),
-            caret: Color::from_hex(0x1976d2),
+            // Accent shims
+            primary: accents.primary,
+            focus_ring: borders.focus,
+            selection: accents.muted,
+            caret: accents.primary,
 
-            // Disabled (placeholder values)
-            disabled_text: Color::rgba(0.0, 0.0, 0.0, 0.38),
-            disabled_background: Color::from_hex(0xe0e0e0),
+            // Disabled state shims
+            disabled_text: typography.muted,
+            disabled_background: surfaces.level1,
 
-            // Buttons
-            button_background: Color::from_hex(0x1a5276),
-            button_hover: Color::from_hex(0x2980b9),
-            button_active: Color::from_hex(0x3498db),
+            // Button shims (maps to accent semantic roles)
+            button_background: accents.primary,
+            button_hover: accents.hover,
+            button_active: accents.hover,
 
-            // Scrollbar (light theme placeholder values)
-            scrollbar_track: Color::from_hex(0xe0e0e0),
-            scrollbar_thumb: Color::from_hex(0xa0a0a0),
-            scrollbar_thumb_hover: Color::from_hex(0x808080),
-            scrollbar_thumb_active: Color::from_hex(0x606060),
+            // Scrollbar shims
+            scrollbar_track: scrollbars.track,
+            scrollbar_thumb: scrollbars.thumb,
+            scrollbar_thumb_hover: scrollbars.thumb_hover,
+            scrollbar_thumb_active: scrollbars.thumb_hover, // RFC-096 has no thumb_active
 
-            // List (light theme placeholder values)
-            list_background: Color::new(0.95, 0.95, 0.95, 1.0),
-            list_background_alt: Color::new(0.90, 0.90, 0.90, 1.0),
-            list_selection: Color::new(0.10, 0.45, 0.85, 1.0),
-            list_focus_outline: Color::new(0.0, 0.45, 0.85, 1.0),
+            // List shims (maps to surface/accent semantic roles)
+            list_background: surfaces.content,
+            list_background_alt: surfaces.level1,
+            list_selection: accents.muted,
+            list_focus_outline: borders.focus,
         }
     }
 }
