@@ -625,10 +625,9 @@ impl Widget for TextField {
         let bg_color = t.colors.surfaces.content;
 
         // Build decoration stack with border only (no focus ring - TextField uses border color change)
-        // RFC-HAL-090: Use border thickness token instead of hardcoded literal
-        let stack = DecorationStack::background(bg_color, geom.radius).with_border(
-            BorderStyle::new(t.borders.standard, border_color, geom.radius),
-        );
+        // RFC-HAL-093: Use border thickness token instead of hardcoded literal
+        let stack = DecorationStack::background(bg_color, geom.radius)
+            .with_border(BorderStyle::new(t.borders.b1, border_color, geom.radius));
 
         // Build runtime state (no hover, no focus ring for TextField)
         let deco_state = DecorationState {

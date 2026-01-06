@@ -248,7 +248,9 @@ impl Widget for ActionPalette {
             .push_rect(input_rect, cx.theme.colors.surfaces.base0, 1);
 
         // Render query text
-        let text_size = cx.theme.typography.font_size;
+        // NOTE: Hardcoded 16.0 - not using theme.typography.font_size to avoid
+        // visual drift (RFC-HAL-092 defines multiple typography roles).
+        let text_size = 16.0;
         let text_color = cx.theme.colors.typography.primary;
         if !self.query.is_empty() {
             let run = cx.text_engine.shape(&self.query, text_size);

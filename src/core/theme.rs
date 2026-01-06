@@ -472,6 +472,10 @@ impl ColorSpec {
 ///
 /// All values in logical pixels (1U = 1px @ 96 DPI).
 /// Widgets MUST use these tokens instead of hardcoding pixel values.
+///
+/// TODO: Density mode scaling (RFC-HAL-091) is future work. Currently only
+/// Balanced mode defaults are wired. Do not implement density switching until
+/// explicit user request.
 #[derive(Debug, Clone, Copy)]
 pub struct SpacingSpec {
     /// XS = 4U — Minimal gaps, icon-to-text, tight groups
@@ -484,6 +488,41 @@ pub struct SpacingSpec {
     pub l: f32,
     /// XL = 12U — Major section breaks
     pub xl: f32,
+    /// 2XL = 16U — Extra-large section breaks
+    pub x2l: f32,
+}
+
+impl SpacingSpec {
+    // =========================================================================
+    // RFC-HAL-094 Spacing Aliases
+    // =========================================================================
+    // RFC-HAL-094 uses S-XS/S-S/S-M/S-L naming. These are pure aliases to
+    // RFC-HAL-090 tokens with NO new numeric values.
+
+    /// RFC-HAL-094 S-XS = RFC-HAL-090 XS (4U)
+    #[inline]
+    pub fn s_xs(&self) -> f32 {
+        self.xs
+    }
+
+    /// RFC-HAL-094 S-S = RFC-HAL-090 S (6U)
+    #[inline]
+    pub fn s_s(&self) -> f32 {
+        self.s
+    }
+
+    /// RFC-HAL-094 S-M = RFC-HAL-090 M (8U)
+    #[inline]
+    pub fn s_m(&self) -> f32 {
+        self.m
+    }
+
+    /// RFC-HAL-094 S-L = RFC-HAL-090 XL (12U)
+    /// Note: RFC-HAL-094's S-L is 12U, which corresponds to RFC-HAL-090's XL.
+    #[inline]
+    pub fn s_l(&self) -> f32 {
+        self.xl
+    }
 }
 
 impl Default for SpacingSpec {
@@ -495,6 +534,7 @@ impl Default for SpacingSpec {
             m: 8.0,
             l: 10.0,
             xl: 12.0,
+            x2l: 16.0,
         }
     }
 }
@@ -532,33 +572,53 @@ impl Default for PaddingSpec {
 }
 
 // ============================================================================
-// BorderSpec: RFC-HAL-094 Border Thickness Tokens
+// BorderSpec: RFC-HAL-093 Border Thickness Tokens
 // ============================================================================
 
-/// Border thickness tokens.
+/// RFC-HAL-093 border thickness tokens.
 ///
-/// Standard border thicknesses for controls and containers.
+/// Border thicknesses for controls and containers.
+/// B-0/B-1/B-2 as defined in RFC-HAL-093.
 #[derive(Debug, Clone, Copy)]
 pub struct BorderSpec {
+    /// B-0 = 0px — No border
+    pub b0: f32,
     /// B-1 = 1px — Standard control border
-    pub standard: f32,
+    pub b1: f32,
+    /// B-2 = 2px — Heavy/emphasized border
+    pub b2: f32,
+}
+
+impl BorderSpec {
+    /// Deprecated alias for b1. Prefer `borders.b1` in new code.
+    #[inline]
+    pub fn standard(&self) -> f32 {
+        self.b1
+    }
 }
 
 impl Default for BorderSpec {
     fn default() -> Self {
-        Self { standard: 1.0 }
+        // RFC-HAL-093 border thickness tokens
+        Self {
+            b0: 0.0,
+            b1: 1.0,
+            b2: 2.0,
+        }
     }
 }
 
 // ============================================================================
-// RadiusSpec: RFC-HAL-094 Corner Radius Tokens
+// RadiusSpec: RFC-HAL-093 Corner Radius Tokens
 // ============================================================================
 
-/// RFC-HAL-094 corner radius tokens.
+/// RFC-HAL-093 corner radius tokens.
 ///
-/// R-XS through R-L as defined in RFC-HAL-094 Section 2.3.
+/// R-0 through R-L as defined in RFC-HAL-093.
 #[derive(Debug, Clone, Copy)]
 pub struct RadiusSpec {
+    /// R-0 = 0px — No rounding (sharp corners)
+    pub r0: f32,
     /// R-XS = 2px — Inputs, toolbar buttons
     pub xs: f32,
     /// R-S = 3px — Buttons, dropdowns, tags
@@ -571,8 +631,9 @@ pub struct RadiusSpec {
 
 impl Default for RadiusSpec {
     fn default() -> Self {
-        // RFC-HAL-094 Section 2.3
+        // RFC-HAL-093 corner radius tokens (Balanced mode)
         Self {
+            r0: 0.0,
             xs: 2.0,
             s: 3.0,
             m: 4.0,
@@ -625,13 +686,13 @@ pub struct Theme {
     pub interaction: InteractionSpec,
     /// RFC-HAL-096A: Style primitives defaults
     pub styles: StyleSpec,
-    /// RFC-HAL-090: Spacing tokens (XS/S/M/L/XL)
+    /// RFC-HAL-090: Spacing tokens (XS/S/M/L/XL/2XL)
     pub spacing: SpacingSpec,
-    /// RFC-HAL-090: Padding tokens (XS/S/M/L)
+    /// RFC-HAL-090: Padding tokens (P-XS/P-S/P-M/P-L)
     pub padding: PaddingSpec,
-    /// RFC-HAL-094: Border thickness tokens
+    /// RFC-HAL-093: Border thickness tokens (B-0/B-1/B-2)
     pub borders: BorderSpec,
-    /// RFC-HAL-094: Corner radius tokens (XS/S/M/L)
+    /// RFC-HAL-093: Corner radius tokens (R-0/R-XS/R-S/R-M/R-L)
     pub radii: RadiusSpec,
     /// Track whether this is a dark theme (for toggle logic)
     is_dark: bool,
