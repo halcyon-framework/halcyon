@@ -69,6 +69,35 @@ use crate::widgets::list_item::ListItem;
 #[cfg(any(test, feature = "widget-demo"))]
 pub mod demo;
 
+// =============================================================================
+// LIST VISUAL OPTIONS
+// =============================================================================
+
+/// Visual options for List widget rendering.
+///
+/// These options control presentation aspects that are:
+/// - List-owned (not per-item)
+/// - Opt-in configurable (with sensible defaults)
+/// - Extensible for future theming
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ListVisualOptions {
+    /// Whether to apply zebra striping (alternating row colors).
+    ///
+    /// When enabled, rows alternate between two background colors.
+    /// When disabled, all rows use a uniform background.
+    ///
+    /// Default: true (zebra ON for backwards compatibility)
+    pub zebra_enabled: bool,
+}
+
+impl Default for ListVisualOptions {
+    fn default() -> Self {
+        Self {
+            zebra_enabled: true, // INV-ZEBRA-DEFAULT-1: Zebra ON by default for backwards compatibility
+        }
+    }
+}
+
 /// RFC-HAL-134: Layout/Scroll Phase Separation
 ///
 /// INV-PHASE-SCROLL-COMPUTE: During ScrollCompute, scroll math and visible_range are computed.
@@ -469,6 +498,7 @@ pub type SlotFactory = Rc<dyn Fn(usize, f32) -> Box<dyn Widget>>;
 pub struct ListBuilder {
     selection_mode: SelectionMode,
     slot_factory: Option<SlotFactory>,
+    visual_options: ListVisualOptions,
 }
 
 impl ListBuilder {
@@ -478,6 +508,15 @@ impl ListBuilder {
     /// setting a slot_factory will panic.
     pub fn slot_factory(mut self, factory: SlotFactory) -> Self {
         self.slot_factory = Some(factory);
+        self
+    }
+
+    /// Set visual options for the list.
+    ///
+    /// Visual options control presentation aspects like zebra striping.
+    /// If not called, defaults are used (zebra enabled).
+    pub fn visual_options(mut self, options: ListVisualOptions) -> Self {
+        self.visual_options = options;
         self
     }
 
@@ -493,6 +532,7 @@ impl ListBuilder {
         );
         let mut list = List::new_internal(self.selection_mode);
         list.slot_factory = Some(factory);
+        list.visual_options = self.visual_options;
         list
     }
 
@@ -512,6 +552,7 @@ impl ListBuilder {
                 Box::new(demo::VirtualizedSlot::new(slot_idx, height)) as Box<dyn Widget>
             }))
         });
+        list.visual_options = self.visual_options;
         list
     }
 }
@@ -578,6 +619,12 @@ pub struct List {
     // Demo/test code: May be None, falls back to VirtualizedSlot.
     slot_factory: Option<SlotFactory>,
     // =========================================================================
+    // Visual Options (List-level presentation configuration)
+    // =========================================================================
+    // INV-ZEBRA-DEFAULT-1: Zebra ON by default for backwards compatibility.
+    // INV-ZEBRA-LIST-OWNED-1: Visual options are List-owned, not per-item.
+    visual_options: ListVisualOptions,
+    // =========================================================================
     // Hover/Pressed Interaction State (RFC-HAL-131C Input Projection)
     // =========================================================================
     // INV-LIST-HOVER-1: Hover state is List-owned, bound to LogicalItemId.
@@ -626,6 +673,7 @@ impl List {
         ListBuilder {
             selection_mode,
             slot_factory: None,
+            visual_options: ListVisualOptions::default(),
         }
     }
 
@@ -675,6 +723,7 @@ impl List {
             sealed: false,
             self_node_id: Deferred::new(),
             slot_factory: None,
+            visual_options: ListVisualOptions::default(),
             hovered_index: None,
             pressed_index: None,
             drag_active: false,
@@ -2384,6 +2433,9 @@ impl Widget for List {
                     // INV-VIRT-INDEX-SOURCE-1: base_index set during layout, NOT from geometry.
                     // INV-VIRT-BASE-INDEX-AUTHORITY-1: base_index MUST equal realized.start.
                     slot.set_base_index(realized.start);
+
+                    // INV-ZEBRA-LIST-OWNED-1: Pass zebra config from List to slot.
+                    slot.set_zebra_enabled(self.visual_options.zebra_enabled);
 
                     // INV-ITEM-STATELESS-1: Wire visual state provider.
                     let snapshot = Rc::clone(&self.visual_snapshot);

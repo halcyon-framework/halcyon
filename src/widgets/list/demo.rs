@@ -105,6 +105,9 @@ pub struct VirtualizedSlot {
     /// INV-ITEM-STATELESS-1: Provider closure, not state values.
     /// Queries authoritative state from List during paint.
     visual_state_provider: Option<VisualStateProvider>,
+    /// Whether zebra striping is enabled (set from List.visual_options).
+    /// INV-ZEBRA-LIST-OWNED-1: This reflects List-level config, not per-slot state.
+    zebra_enabled: Cell<bool>,
 }
 
 impl VirtualizedSlot {
@@ -115,6 +118,7 @@ impl VirtualizedSlot {
             item_height,
             base_index: Cell::new(0),
             visual_state_provider: None,
+            zebra_enabled: Cell::new(true), // Default: zebra ON for backwards compatibility
         }
     }
 
@@ -122,6 +126,12 @@ impl VirtualizedSlot {
     /// INV-VIRT-INDEX-SOURCE-1: base_index from virtualization state, not geometry.
     pub fn set_base_index(&self, base: usize) {
         self.base_index.set(base);
+    }
+
+    /// Called by List::layout() to set zebra striping state.
+    /// INV-ZEBRA-LIST-OWNED-1: Reflects List.visual_options.zebra_enabled.
+    pub fn set_zebra_enabled(&self, enabled: bool) {
+        self.zebra_enabled.set(enabled);
     }
 
     /// Returns slot_index for List to identify this slot.
@@ -212,12 +222,15 @@ impl Widget for VirtualizedSlot {
         let style = ListVisualStyle::default();
 
         // Step 1: Base fill from zebra or selection
+        // INV-ZEBRA-LIST-OWNED-1: Check zebra_enabled before applying alternating colors.
         let base_color = if ui_state.selected {
             style.selection_fill
-        } else if logical_index % 2 == 0 {
-            style.zebra_even
-        } else {
+        } else if self.zebra_enabled.get() && logical_index % 2 != 0 {
+            // Zebra enabled AND odd row: use lighter background
             style.zebra_odd
+        } else {
+            // Zebra disabled OR even row: use base dark background
+            style.zebra_even
         };
 
         // Step 2: Apply hover modifier (YELLOW TINT - different hue family)
