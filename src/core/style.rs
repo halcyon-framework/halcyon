@@ -211,6 +211,9 @@ impl DecorationStack {
     /// Paint all decorations in correct order.
     ///
     /// Order: Background (z) → Border (z) → Hover (z+1) → Focus (LAYER_FOCUS)
+    ///
+    /// INVARIANT: This ordering is FIXED. Widgets may omit layers but CANNOT
+    /// reorder them. Any violation breaks visual equivalence guarantees.
     pub fn paint(
         &self,
         scene: &mut SceneBuilder,
@@ -218,6 +221,9 @@ impl DecorationStack {
         state: DecorationState,
         base_z: u32,
     ) {
+        // ORDERING INVARIANT: These steps MUST execute in this exact sequence.
+        // Do NOT add conditional reordering logic.
+
         // 1. Background
         if let Some(border) = &self.border {
             // Use border's 2-rect technique
@@ -252,6 +258,15 @@ impl DecorationStack {
 /// Holds default BorderStyle, FocusStyle, HoverStyle values derived from
 /// current hardcoded widget values. Widgets can use these directly or
 /// override per-instance.
+///
+/// INTENTIONALLY INCOMPLETE (RFC-HAL-096A scope lock):
+/// - No shadows
+/// - No gradients
+/// - No strokes beyond rect primitives
+/// - Depth is color-only, per RFC
+///
+/// Do NOT add new knobs (elevation, shadow, multi-layer borders) until
+/// this system proves itself on Button → Checkbox → TextField → List.
 #[derive(Debug, Clone, Copy)]
 pub struct StyleSpec {
     /// Default focus ring style (extracted from Button: 1.5px, borders.focus)

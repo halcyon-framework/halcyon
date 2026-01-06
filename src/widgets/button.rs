@@ -9,6 +9,7 @@ use crate::core::layout::{
     Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints,
 };
 use crate::core::math::{RectF, Size};
+#[cfg(not(feature = "style-stack-experimental"))]
 use crate::core::scene::{Color, LAYER_FOCUS};
 #[cfg(feature = "style-stack-experimental")]
 use crate::core::style::{DecorationStack, DecorationState, FocusStyle, HoverStyle};
@@ -172,6 +173,21 @@ impl Widget for Button {
         // ========================================================================
         // RFC-HAL-096A: Experimental DecorationStack path
         // Feature-gated to verify visual equivalence before full migration.
+        //
+        // INVARIANT CONTRACT (non-negotiable):
+        //   - background z = 2
+        //   - hover z = 3
+        //   - focus z = LAYER_FOCUS (5)
+        //   - radius source = theme.geometry.button.radius
+        //   - hover alpha formula = hover_t² × max_alpha
+        //
+        // DecorationStack::paint() enforces this exact ordering:
+        //   1. Background (base_z)
+        //   2. Border (base_z, if present)
+        //   3. Hover (base_z + 1)
+        //   4. Focus (LAYER_FOCUS)
+        //
+        // Any reordering or z-index change breaks visual equivalence.
         // ========================================================================
         #[cfg(feature = "style-stack-experimental")]
         {
