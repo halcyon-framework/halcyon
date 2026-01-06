@@ -19,7 +19,7 @@ pub struct Panel {
     pub padding: Padding,
     pub border: Borders,
     pub radius: CornerRadius,
-    /// Background color. None = use theme.colors.surface (default).
+    /// Background color. None = use theme.colors.surfaces.content (default).
     pub background: Option<Color>,
 }
 
@@ -33,7 +33,7 @@ impl Panel {
             // TODO: Borders struct stores color directly; should be Option<Color> resolved at paint
             border: Borders::new(1.0, Color::from_hex(0x505050)),
             radius: CornerRadius::all(6.0),
-            background: None, // Default: use theme.colors.surface
+            background: None, // Default: use theme.colors.surfaces.content
         }
     }
 

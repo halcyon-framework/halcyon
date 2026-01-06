@@ -19,7 +19,7 @@ pub struct TextBlock {
     id: WidgetInternalId,
     text: String,
     font_size: f32,
-    /// Text color. None = use theme.colors.text (default).
+    /// Text color. None = use theme.colors.typography.primary (default).
     color: Option<Color>,
     align: TextAlign,
     wrap: bool,
@@ -35,7 +35,7 @@ impl TextBlock {
             id: WidgetInternalId::new(),
             text: text.into(),
             font_size: 18.0,
-            color: None, // Default: use theme.colors.text
+            color: None, // Default: use theme.colors.typography.primary
             align: TextAlign::Left,
             wrap: true,
             lines: Vec::new(),

@@ -13,7 +13,7 @@ pub struct Label {
     id: WidgetInternalId,
     pub text: String,
     pub size: f32,
-    /// Text color. None = use theme.colors.text (default).
+    /// Text color. None = use theme.colors.typography.primary (default).
     pub color: Option<Color>,
     paint_disabled: bool,
 }
@@ -24,7 +24,7 @@ impl Label {
             id: WidgetInternalId::new(),
             text: text.into(),
             size: 18.0,
-            color: None, // Default: use theme.colors.text
+            color: None, // Default: use theme.colors.typography.primary
             paint_disabled: false,
         }
     }

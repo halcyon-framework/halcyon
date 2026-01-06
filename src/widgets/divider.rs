@@ -19,7 +19,7 @@ pub struct Divider {
     id: WidgetInternalId,
     pub orientation: Orientation,
     pub thickness: f32,
-    /// Divider color. None = use theme.colors.border (default).
+    /// Divider color. None = use theme.colors.borders.default (default).
     pub color: Option<Color>,
 }
 
@@ -29,7 +29,7 @@ impl Divider {
             id: WidgetInternalId::new(),
             orientation: Orientation::Horizontal,
             thickness,
-            color: None, // Default: use theme.colors.border
+            color: None, // Default: use theme.colors.borders.default
         }
     }
 
@@ -38,7 +38,7 @@ impl Divider {
             id: WidgetInternalId::new(),
             orientation: Orientation::Vertical,
             thickness,
-            color: None, // Default: use theme.colors.border
+            color: None, // Default: use theme.colors.borders.default
         }
     }
 

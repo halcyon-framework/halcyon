@@ -326,8 +326,6 @@ pub struct ScrollbarColors {
 
 /// RFC-HAL-096 compliant hierarchical color specification.
 ///
-/// ## New Hierarchical Access (RFC-096)
-///
 /// Colors are organized by semantic role using plural-named groups:
 /// - **surfaces**: Background layers (chrome, base0, content, level1-3)
 /// - **typography**: Text colors (primary, secondary, muted, inverse)
@@ -336,27 +334,8 @@ pub struct ScrollbarColors {
 /// - **accents**: Interactive highlights (primary, hover, muted, background)
 /// - **semantic**: States (success, warning, error, info)
 /// - **scrollbars**: Scrollbar theming (track, thumb, thumb_hover)
-///
-/// ## Legacy Flat Fields (Migration Shims)
-///
-/// For backward compatibility, flat fields (`text`, `surface`, `border`, etc.)
-/// are preserved. These map to the hierarchical structure:
-/// - `text` → `typography.primary`
-/// - `surface` → `surfaces.content`
-/// - `border` → `borders.default`
-///
-/// Phase 3 will migrate widgets to hierarchical access and remove flat fields.
 #[derive(Debug, Clone, Copy)]
 pub struct ColorSpec {
-    // ========================================================================
-    // RFC-HAL-096 Hierarchical Color Groups (New API)
-    //
-    // Use plural names to avoid collision with legacy flat fields:
-    // - surfaces (not surface)
-    // - typography (not text)
-    // - borders (not border)
-    // - icons, accents, scrollbars
-    // ========================================================================
     pub surfaces: SurfaceColors,
     pub typography: TextColors,
     pub icons: IconColors,
@@ -364,56 +343,6 @@ pub struct ColorSpec {
     pub accents: AccentColors,
     pub semantic: SemanticColors,
     pub scrollbars: ScrollbarColors,
-
-    // ========================================================================
-    // TEMP: RFC-096 Migration Shims — remove in Phase 2B
-    //
-    // Legacy flat fields for backward compatibility.
-    // After Phase 2A, widgets use hierarchical tokens (e.g., `cx.theme.colors.typography.primary`).
-    // These shims are now UNUSED and will be deleted in Phase 2B.
-    // ========================================================================
-
-    // Text shims
-    pub text: Color,
-    pub text_muted: Color,
-    pub placeholder: Color,
-
-    // Surface shims
-    pub background: Color,
-    pub surface: Color,
-    pub surface_hover: Color,
-    pub surface_active: Color,
-
-    // Border shims
-    pub border: Color,
-    pub border_focused: Color,
-
-    // Accent shims
-    pub primary: Color,
-    pub focus_ring: Color,
-    pub selection: Color,
-    pub caret: Color,
-
-    // Disabled state shims
-    pub disabled_text: Color,
-    pub disabled_background: Color,
-
-    // Button shims (widget-specific — to be removed)
-    pub button_background: Color,
-    pub button_hover: Color,
-    pub button_active: Color,
-
-    // Scrollbar shims
-    pub scrollbar_track: Color,
-    pub scrollbar_thumb: Color,
-    pub scrollbar_thumb_hover: Color,
-    pub scrollbar_thumb_active: Color,
-
-    // List shims (widget-specific — to be removed)
-    pub list_background: Color,
-    pub list_background_alt: Color,
-    pub list_selection: Color,
-    pub list_focus_outline: Color,
 }
 
 impl ColorSpec {
@@ -465,7 +394,6 @@ impl ColorSpec {
         };
 
         Self {
-            // RFC-HAL-096 Hierarchical Groups
             surfaces,
             typography,
             icons,
@@ -473,51 +401,6 @@ impl ColorSpec {
             accents,
             semantic,
             scrollbars,
-
-            // TEMP: RFC-096 Migration Shims — remove in Phase 3
-            // Legacy flat fields derived from hierarchical structure
-
-            // Text shims
-            text: typography.primary,
-            text_muted: typography.muted,
-            placeholder: typography.muted,
-
-            // Surface shims
-            background: surfaces.base0,
-            surface: surfaces.content,
-            surface_hover: surfaces.level2,
-            surface_active: surfaces.level3,
-
-            // Border shims
-            border: borders.default,
-            border_focused: borders.focus,
-
-            // Accent shims
-            primary: accents.primary,
-            focus_ring: borders.focus,
-            selection: accents.muted,
-            caret: accents.primary,
-
-            // Disabled state shims
-            disabled_text: typography.muted,
-            disabled_background: surfaces.level1,
-
-            // Button shims (maps to accent semantic roles)
-            button_background: accents.primary,
-            button_hover: accents.hover,
-            button_active: accents.hover,
-
-            // Scrollbar shims
-            scrollbar_track: scrollbars.track,
-            scrollbar_thumb: scrollbars.thumb,
-            scrollbar_thumb_hover: scrollbars.thumb_hover,
-            scrollbar_thumb_active: scrollbars.thumb_hover, // RFC-096 has no thumb_active
-
-            // List shims (maps to surface/accent semantic roles)
-            list_background: surfaces.content,
-            list_background_alt: surfaces.level1,
-            list_selection: accents.muted,
-            list_focus_outline: borders.focus,
         }
     }
 
@@ -569,7 +452,6 @@ impl ColorSpec {
         };
 
         Self {
-            // RFC-HAL-096 Hierarchical Groups
             surfaces,
             typography,
             icons,
@@ -577,51 +459,6 @@ impl ColorSpec {
             accents,
             semantic,
             scrollbars,
-
-            // TEMP: RFC-096 Migration Shims — remove in Phase 3
-            // Legacy flat fields derived from hierarchical structure
-
-            // Text shims
-            text: typography.primary,
-            text_muted: typography.muted,
-            placeholder: typography.muted,
-
-            // Surface shims
-            background: surfaces.base0,
-            surface: surfaces.content,
-            surface_hover: surfaces.level2,
-            surface_active: surfaces.level3,
-
-            // Border shims
-            border: borders.default,
-            border_focused: borders.focus,
-
-            // Accent shims
-            primary: accents.primary,
-            focus_ring: borders.focus,
-            selection: accents.muted,
-            caret: accents.primary,
-
-            // Disabled state shims
-            disabled_text: typography.muted,
-            disabled_background: surfaces.level1,
-
-            // Button shims (maps to accent semantic roles)
-            button_background: accents.primary,
-            button_hover: accents.hover,
-            button_active: accents.hover,
-
-            // Scrollbar shims
-            scrollbar_track: scrollbars.track,
-            scrollbar_thumb: scrollbars.thumb,
-            scrollbar_thumb_hover: scrollbars.thumb_hover,
-            scrollbar_thumb_active: scrollbars.thumb_hover, // RFC-096 has no thumb_active
-
-            // List shims (maps to surface/accent semantic roles)
-            list_background: surfaces.content,
-            list_background_alt: surfaces.level1,
-            list_selection: accents.muted,
-            list_focus_outline: borders.focus,
         }
     }
 }

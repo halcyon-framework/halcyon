@@ -17,13 +17,13 @@ pub struct Legend {
     pub label: String,
     pub padding: Padding,
     pub border_thickness: f32,
-    /// Border color. None = use theme.colors.border (default).
+    /// Border color. None = use theme.colors.borders.default (default).
     pub border_color: Option<Color>,
     pub background: Option<Color>,
     pub label_margin_left: f32,
     pub label_gap: f32,
     pub label_size: f32,
-    /// Label text color. None = use theme.colors.text (default).
+    /// Label text color. None = use theme.colors.typography.primary (default).
     pub label_color: Option<Color>,
 }
 
@@ -35,12 +35,12 @@ impl Legend {
             label: label.into(),
             padding: Padding::all(8.0),
             border_thickness: 1.0,
-            border_color: None, // Default: use theme.colors.border
+            border_color: None, // Default: use theme.colors.borders.default
             background: None,
             label_margin_left: 8.0,
             label_gap: 6.0,
             label_size: 14.0,
-            label_color: None, // Default: use theme.colors.text
+            label_color: None, // Default: use theme.colors.typography.primary
         }
     }
 
