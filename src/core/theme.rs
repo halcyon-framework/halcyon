@@ -643,6 +643,54 @@ impl Default for RadiusSpec {
 }
 
 // ============================================================================
+// ScrollbarGeometrySpec: RFC-HAL-094 Scrollbar Geometry Tokens
+// ============================================================================
+
+/// Scrollbar geometry values.
+///
+/// Default values match existing literals exactly (visual output unchanged).
+#[derive(Debug, Clone, Copy)]
+pub struct ScrollbarGeometrySpec {
+    /// Scrollbar track thickness (width for vertical, height for horizontal)
+    pub thickness: f32,
+    /// Minimum thumb size (never smaller than this)
+    pub min_thumb_size: f32,
+    /// Corner radius for rounded thumb ends
+    pub corner_radius: f32,
+}
+
+impl Default for ScrollbarGeometrySpec {
+    fn default() -> Self {
+        Self {
+            thickness: 10.0,      // Matches ScrollbarConfig::default().thickness
+            min_thumb_size: 22.0, // Matches ScrollbarConfig::default().min_thumb_size
+            corner_radius: 5.0,   // Matches ScrollbarConfig::default().corner_radius
+        }
+    }
+}
+
+// ============================================================================
+// ListGeometrySpec: RFC-HAL-094 List Item Geometry Tokens
+// ============================================================================
+
+/// List item geometry values.
+///
+/// Default values match existing literals exactly (visual output unchanged).
+#[derive(Debug, Clone, Copy)]
+pub struct ListGeometrySpec {
+    /// Minimum row height for list items (fallback when no child content)
+    pub row_height_min: f32,
+}
+
+impl Default for ListGeometrySpec {
+    fn default() -> Self {
+        Self {
+            row_height_min: 24.0, // Matches ListItem fallback .max(24.0)
+        }
+    }
+}
+
+// ============================================================================
 // InteractionSpec: Timing values for caret blink, clicks, hover, etc.
 // ============================================================================
 
@@ -694,6 +742,10 @@ pub struct Theme {
     pub borders: BorderSpec,
     /// RFC-HAL-093: Corner radius tokens (R-0/R-XS/R-S/R-M/R-L)
     pub radii: RadiusSpec,
+    /// RFC-HAL-094: Scrollbar geometry tokens
+    pub scrollbar_geom: ScrollbarGeometrySpec,
+    /// RFC-HAL-094: List item geometry tokens
+    pub list_geom: ListGeometrySpec,
     /// Track whether this is a dark theme (for toggle logic)
     is_dark: bool,
 }
@@ -718,6 +770,8 @@ impl Theme {
             padding: PaddingSpec::default(),
             borders: BorderSpec::default(),
             radii: RadiusSpec::default(),
+            scrollbar_geom: ScrollbarGeometrySpec::default(),
+            list_geom: ListGeometrySpec::default(),
             is_dark: true,
         }
     }
@@ -741,6 +795,8 @@ impl Theme {
             padding: PaddingSpec::default(),
             borders: BorderSpec::default(),
             radii: RadiusSpec::default(),
+            scrollbar_geom: ScrollbarGeometrySpec::default(),
+            list_geom: ListGeometrySpec::default(),
             is_dark: false,
         }
     }

@@ -1333,6 +1333,11 @@ impl ScrollArea {
         // FIX #2: PAINT MUST USE rect.width, NOT viewport.width, FOR SCROLLBAR GEOMETRY
         // Guaranteed correct behavior: scrollbar.right = rect.x + rect.width - scrollbar_thickness
 
+        // Geometry precedence: theme token (if available) → config/constructor default
+        // RFC-HAL-094 / RFC-HAL-096C
+        let thickness = cx.theme.scrollbar_geom.thickness;
+        let corner_radius = cx.theme.scrollbar_geom.corner_radius;
+
         let scroll_x = self.state.logical_offset.x;
         let scroll_y = self.state.logical_offset.y;
         let viewport = self.state.viewport_extent;
@@ -1355,7 +1360,7 @@ impl ScrollArea {
 
         // Vertical scrollbar
         if v_visible {
-            let h_thickness = self.scrollbar_h.config.thickness;
+            let h_thickness = thickness;
             let track_limit = if h_visible {
                 rect.height - h_thickness
             } else {
@@ -1386,7 +1391,6 @@ impl ScrollArea {
                 layout.thumb.height,
             );
             let thumb_color = self.scrollbar_v.thumb_color(&cx.theme.colors);
-            let corner_radius = self.scrollbar_v.config.corner_radius;
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
             cx.scene
                 .push_rounded_rect(abs_thumb, thumb_color, corner_radius, LAYER_SCROLLBAR);
@@ -1394,7 +1398,7 @@ impl ScrollArea {
 
         // Horizontal scrollbar
         if h_visible {
-            let v_thickness = self.scrollbar_v.config.thickness;
+            let v_thickness = thickness;
             let track_limit = if v_visible {
                 rect.width - v_thickness
             } else {
@@ -1425,7 +1429,6 @@ impl ScrollArea {
                 layout.thumb.height,
             );
             let thumb_color = self.scrollbar_h.thumb_color(&cx.theme.colors);
-            let corner_radius = self.scrollbar_h.config.corner_radius;
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
             cx.scene
                 .push_rounded_rect(abs_thumb, thumb_color, corner_radius, LAYER_SCROLLBAR);

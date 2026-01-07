@@ -2186,6 +2186,11 @@ impl Widget for TextArea {
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, _tree_widget_id: TreeWidgetId) {
+        // Geometry precedence: theme token (if available) → config/constructor default
+        // RFC-HAL-094 / RFC-HAL-096C
+        let thickness = cx.theme.scrollbar_geom.thickness;
+        let corner_radius = cx.theme.scrollbar_geom.corner_radius;
+
         let scroll = self.state.scroll.borrow();
         let content_w = scroll.content_size.width;
         let content_h = scroll.content_size.height;
@@ -2202,7 +2207,7 @@ impl Widget for TextArea {
         // RFC-HAL-110: Paint vertical scrollbar using unified layout
         if v_visible {
             let track_limit = if h_visible {
-                rect.height - self.scrollbar_h.config.thickness
+                rect.height - thickness
             } else {
                 rect.height
             };
@@ -2217,7 +2222,6 @@ impl Widget for TextArea {
                 layout.thumb.height,
             );
             let thumb_color = self.scrollbar_v.thumb_color(&cx.theme.colors);
-            let corner_radius = self.scrollbar_v.config.corner_radius;
             cx.scene
                 .push_rounded_rect(abs_thumb, thumb_color, corner_radius, 3);
         }
@@ -2225,7 +2229,7 @@ impl Widget for TextArea {
         // RFC-HAL-110: Paint horizontal scrollbar using unified layout
         if h_visible {
             let track_limit = if v_visible {
-                rect.width - self.scrollbar_v.config.thickness
+                rect.width - thickness
             } else {
                 rect.width
             };
@@ -2240,7 +2244,6 @@ impl Widget for TextArea {
                 layout.thumb.height,
             );
             let thumb_color = self.scrollbar_h.thumb_color(&cx.theme.colors);
-            let corner_radius = self.scrollbar_h.config.corner_radius;
             cx.scene
                 .push_rounded_rect(abs_thumb, thumb_color, corner_radius, 3);
         }

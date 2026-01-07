@@ -219,6 +219,10 @@ impl Widget for ListItem {
         constraints: Constraints,
         children: &[NodeId],
     ) -> LayoutResult {
+        // Geometry precedence: theme token (if available) → constructor default
+        // RFC-HAL-094 / RFC-HAL-096C
+        let min_row_h = cx.theme.list_geom.row_height_min;
+
         let child = self.child.or_else(|| children.first().copied());
 
         let new_height = if let Some(child_id) = child {
@@ -236,18 +240,12 @@ impl Widget for ListItem {
                 self.bounds = result.size;
                 result.size.height
             } else {
-                // UNMAPPED-GEOMETRY: fallback row height = 24.0
-                // RFC-HAL-094 defined, token not yet wired
-                // RFC-HAL-096C
-                let size = Size::new(constraints.min_width, constraints.min_height.max(24.0));
+                let size = Size::new(constraints.min_width, constraints.min_height.max(min_row_h));
                 self.bounds = size;
                 size.height
             }
         } else {
-            // UNMAPPED-GEOMETRY: fallback row height = 24.0
-            // RFC-HAL-094 defined, token not yet wired
-            // RFC-HAL-096C
-            let size = Size::new(constraints.min_width, constraints.min_height.max(24.0));
+            let size = Size::new(constraints.min_width, constraints.min_height.max(min_row_h));
             self.bounds = size;
             size.height
         };
