@@ -363,7 +363,7 @@ impl ColorSpec {
     /// Dark theme color spec — Halcyon Dark (RFC-HAL-096 Section 9)
     pub fn dark() -> Self {
         // Build hierarchical structures
-        // Phase 1 Visual Rollout: Teal accent palette for visible differentiation
+        // Phase 2 Visual Rollout: Muted slate-blue accent palette for enterprise calm
         let surfaces = SurfaceColors {
             chrome: Color::from_hex(0x0D0E10),  // Title bar, window frame
             base0: Color::from_hex(0x141618),   // Main canvas background
@@ -382,19 +382,19 @@ impl ColorSpec {
             primary: Color::from_hex(0xE8EAED),
             secondary: Color::from_hex(0x9DA3AE),
             muted: Color::from_hex(0x5C6370),
-            accent: Color::from_hex(0x3AA8A0), // Teal accent
+            accent: Color::from_hex(0x5A7896), // Muted slate blue
         };
         let borders = BorderColors {
             subtle: Color::from_hex(0x2A2D33),
             default: Color::from_hex(0x3A3F47),
             strong: Color::from_hex(0x4A5058),
-            focus: Color::from_hex(0x3AA8A0), // Teal focus ring
+            focus: Color::from_hex(0x506A7F), // Subdued slate (softer list active border)
         };
         let accents = AccentColors {
-            primary: Color::from_hex(0x3AA8A0),    // Teal button background
-            hover: Color::from_hex(0x4CBFB7),      // Lighter teal (pressed state)
-            muted: Color::from_hex(0x264A48),      // Dark teal
-            background: Color::from_hex(0x1C3533), // Very dark teal
+            primary: Color::from_hex(0x5A7896), // Muted slate blue (enterprise-calm)
+            hover: Color::from_hex(0x6A88A6),   // Subtle luminance lift (pressed state)
+            muted: Color::from_hex(0x3A4A5A),   // Dark slate
+            background: Color::from_hex(0x1C3533), // Very dark teal (unchanged)
         };
         let semantic = SemanticColors {
             success: Color::from_hex(0x5A9E6F),
