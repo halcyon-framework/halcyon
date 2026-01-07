@@ -891,6 +891,14 @@ impl Widget for ScrollArea {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
+        // Geometry authority: theme drives scrollbar config; all paths consume config (paint/event/helper).
+        self.scrollbar_v.config.thickness = cx.theme.scrollbar_geom.thickness;
+        self.scrollbar_v.config.corner_radius = cx.theme.scrollbar_geom.corner_radius;
+        self.scrollbar_v.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
+        self.scrollbar_h.config.thickness = cx.theme.scrollbar_geom.thickness;
+        self.scrollbar_h.config.corner_radius = cx.theme.scrollbar_geom.corner_radius;
+        self.scrollbar_h.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
+
         // RFC-HAL-154: content is guaranteed wired+sealed at this point.
         let content = self.content.get();
 
@@ -1333,10 +1341,9 @@ impl ScrollArea {
         // FIX #2: PAINT MUST USE rect.width, NOT viewport.width, FOR SCROLLBAR GEOMETRY
         // Guaranteed correct behavior: scrollbar.right = rect.x + rect.width - scrollbar_thickness
 
-        // Geometry precedence: theme token (if available) → config/constructor default
-        // RFC-HAL-094 / RFC-HAL-096C
-        let thickness = cx.theme.scrollbar_geom.thickness;
-        let corner_radius = cx.theme.scrollbar_geom.corner_radius;
+        // Geometry authority: config is synced from theme in layout(); all paths consume config.
+        let thickness = self.scrollbar_v.config.thickness;
+        let corner_radius = self.scrollbar_v.config.corner_radius;
 
         let scroll_x = self.state.logical_offset.x;
         let scroll_y = self.state.logical_offset.y;

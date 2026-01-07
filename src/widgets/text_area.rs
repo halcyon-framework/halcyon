@@ -1137,6 +1137,14 @@ impl Widget for TextArea {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
+        // Geometry authority: theme drives scrollbar config; all paths consume config (paint/event/helper).
+        self.scrollbar_v.config.thickness = cx.theme.scrollbar_geom.thickness;
+        self.scrollbar_v.config.corner_radius = cx.theme.scrollbar_geom.corner_radius;
+        self.scrollbar_v.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
+        self.scrollbar_h.config.thickness = cx.theme.scrollbar_geom.thickness;
+        self.scrollbar_h.config.corner_radius = cx.theme.scrollbar_geom.corner_radius;
+        self.scrollbar_h.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
+
         let font_size = cx.theme.typography.font_size;
         let metrics = cx.text_engine.font_metrics(font_size);
         self.ascent = metrics.ascent;
@@ -2186,10 +2194,9 @@ impl Widget for TextArea {
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, _tree_widget_id: TreeWidgetId) {
-        // Geometry precedence: theme token (if available) → config/constructor default
-        // RFC-HAL-094 / RFC-HAL-096C
-        let thickness = cx.theme.scrollbar_geom.thickness;
-        let corner_radius = cx.theme.scrollbar_geom.corner_radius;
+        // Geometry authority: config is synced from theme in layout(); all paths consume config.
+        let thickness = self.scrollbar_v.config.thickness;
+        let corner_radius = self.scrollbar_v.config.corner_radius;
 
         let scroll = self.state.scroll.borrow();
         let content_w = scroll.content_size.width;
