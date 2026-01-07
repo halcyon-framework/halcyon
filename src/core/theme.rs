@@ -5,6 +5,16 @@ use crate::core::style::StyleSpec;
 // Canonical Theme System
 // Single source of truth for ALL spacing, radii, typography, colors, density.
 // ============================================================================
+//
+// GEOMETRY-AUDIT-STATUS: CLOSED
+// All framework geometry values are either:
+//   - theme-authoritative (defined in Theme structs)
+//   - runtime-synced from theme (cached in layout(), consumed elsewhere)
+//   - explicitly invariant (documented with INV-* comments)
+// Demo/test widgets are exempt (see widgets/list/demo.rs).
+// Future geometry changes require RFC process.
+//
+// ============================================================================
 
 /// Density mode drives all geometry calculations
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

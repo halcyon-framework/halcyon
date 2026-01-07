@@ -30,8 +30,11 @@ use crate::utils::id::WidgetInternalId;
 use crate::widgets::list_state::ItemUiState;
 
 // =========================================================================
-// List item visual style constants (non-color)
-// Colors are now read from Theme::colors (single source of truth).
+// Demo-only geometry constants
+// =========================================================================
+// These values are NOT framework geometry — they exist only for demo/test widgets.
+// Production widgets MUST use theme-authoritative geometry tokens.
+// These constants are explicitly exempt from geometry audit invariants.
 // =========================================================================
 /// Focus outline stroke width in pixels
 const FOCUS_OUTLINE_WIDTH: f32 = 3.0;

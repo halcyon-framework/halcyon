@@ -1324,16 +1324,17 @@ impl Widget for TextArea {
         cx.scene
             .push_rounded_rect(rect, border_color, geom.radius, 0);
 
-        // Background
+        // Background (inset by border width to avoid overlap)
         let bg_color = t.colors.surfaces.content;
+        let border_w = t.borders.b1;
         let inset_rect = RectF::new(
-            rect.x + 1.0,
-            rect.y + 1.0,
-            rect.width - 2.0,
-            rect.height - 2.0,
+            rect.x + border_w,
+            rect.y + border_w,
+            rect.width - border_w * 2.0,
+            rect.height - border_w * 2.0,
         );
         cx.scene
-            .push_rounded_rect(inset_rect, bg_color, (geom.radius - 1.0).max(0.0), 1);
+            .push_rounded_rect(inset_rect, bg_color, (geom.radius - border_w).max(0.0), 1);
 
         let font_size = t.typography.font_size;
         let text_viewport = self.text_viewport();
