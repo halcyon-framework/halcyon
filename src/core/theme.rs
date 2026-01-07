@@ -212,6 +212,8 @@ pub struct TypographySpec {
     pub baseline_offset: f32,
     pub placeholder_opacity: f32,
     pub caret_thickness: f32,
+    /// Margin around caret for scroll visibility (keeps caret from edge)
+    pub caret_margin: f32,
 }
 
 impl Default for TypographySpec {
@@ -224,6 +226,7 @@ impl Default for TypographySpec {
             baseline_offset: 0.0,
             placeholder_opacity: 0.45,
             caret_thickness: 2.0,
+            caret_margin: 4.0,
         }
     }
 }
@@ -478,6 +481,8 @@ impl ColorSpec {
 /// explicit user request.
 #[derive(Debug, Clone, Copy)]
 pub struct SpacingSpec {
+    /// XXS = 2U — Micro gaps, gutter spacing, tight internal margins
+    pub xxs: f32,
     /// XS = 4U — Minimal gaps, icon-to-text, tight groups
     pub xs: f32,
     /// S = 6U — Inner padding, label→input separation
@@ -529,6 +534,7 @@ impl Default for SpacingSpec {
     fn default() -> Self {
         // RFC-HAL-090 Section 3.1: Balanced mode values
         Self {
+            xxs: 2.0,
             xs: 4.0,
             s: 6.0,
             m: 8.0,

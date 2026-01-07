@@ -228,13 +228,13 @@ pub struct TextArea {
     // Vertical height stabilization: once laid out with finite height, preserve it.
     // This prevents Flex second-pass (max_height=INFINITY) from triggering auto-grow.
     bounded_height: Cell<Option<f32>>,
+    // Cached geometry from theme (synced in layout for use in event handler and text_viewport)
+    padding: f32,
+    caret_margin: f32,
+    gutter_gap: f32,
 }
 
 impl TextArea {
-    /// Padding inside the text area
-    const PADDING: f32 = 8.0;
-    /// Small margin so caret is not glued to edges
-    const CARET_MARGIN: f32 = 4.0;
     /// RFC-HAL-109 Stage F: Single-line mode uses huge width to prevent wrapping.
     const SINGLE_LINE_LAYOUT_WIDTH: f32 = 100_000.0;
 
@@ -269,6 +269,10 @@ impl TextArea {
             scrollbar_v_dragging: false,
             scrollbar_h_dragging: false,
             bounded_height: Cell::new(None),
+            // Defaults synced from theme in layout()
+            padding: 8.0,
+            caret_margin: 4.0,
+            gutter_gap: 2.0,
         }
     }
 
@@ -411,16 +415,19 @@ impl TextArea {
         let content_h = scroll.content_size.height;
         drop(scroll);
 
+        // Use cached geometry (synced from theme in layout)
+        let padding = self.padding;
+        let gutter_gap = self.gutter_gap;
+
         // Base viewport (widget rect minus padding)
-        let base_w = (rect.width - Self::PADDING * 2.0).max(0.0);
-        let base_h = (rect.height - Self::PADDING * 2.0).max(0.0);
+        let base_w = (rect.width - padding * 2.0).max(0.0);
+        let base_h = (rect.height - padding * 2.0).max(0.0);
 
         // Reserve gutter for scrollbars when visible
         let v_scrollbar_visible = content_h > base_h;
         let h_scrollbar_visible = content_w > base_w;
 
         let scrollbar_thickness = self.scrollbar_v.config.thickness;
-        let gutter_gap = 2.0; // Small gap between content and scrollbar
 
         let width = if v_scrollbar_visible {
             (base_w - scrollbar_thickness - gutter_gap).max(0.0)
@@ -433,12 +440,7 @@ impl TextArea {
             base_h
         };
 
-        RectF::new(
-            rect.x + Self::PADDING,
-            rect.y + Self::PADDING,
-            width,
-            height,
-        )
+        RectF::new(rect.x + padding, rect.y + padding, width, height)
     }
 
     /// Find the line index and x_logical for a given byte position
@@ -672,24 +674,26 @@ impl TextArea {
         // S1.INV5: Horizontal scroll handling
         // ================================================================
 
+        // Use cached caret_margin (synced from theme in layout)
+        let caret_margin = self.caret_margin;
+
         let mut final_scroll_x = scroll_x_before;
         if content_width > viewport_width {
             let target_x = self.focus_target_content_x();
             let target_w = 2.0; // Caret thickness for visibility check
 
             // Visibility bounds with margin
-            let visible_left = scroll_x_before + Self::CARET_MARGIN;
-            let visible_right = scroll_x_before + viewport_width - Self::CARET_MARGIN - target_w;
+            let visible_left = scroll_x_before + caret_margin;
+            let visible_right = scroll_x_before + viewport_width - caret_margin - target_w;
 
             // Compute new scroll position if not visible
             if !(target_x >= visible_left && target_x <= visible_right) {
                 let new_scroll_x = if target_x < visible_left {
-                    (target_x - Self::CARET_MARGIN).max(0.0)
+                    (target_x - caret_margin).max(0.0)
                 } else {
-                    target_x + target_w + Self::CARET_MARGIN - viewport_width
+                    target_x + target_w + caret_margin - viewport_width
                 };
-                let max_scroll_x =
-                    (content_width - viewport_width + Self::CARET_MARGIN * 2.0).max(0.0);
+                let max_scroll_x = (content_width - viewport_width + caret_margin * 2.0).max(0.0);
                 final_scroll_x = new_scroll_x.clamp(0.0, max_scroll_x);
             }
         }
@@ -1152,6 +1156,11 @@ impl Widget for TextArea {
         self.scrollbar_h.config.corner_radius = cx.theme.scrollbar_geom.corner_radius;
         self.scrollbar_h.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
 
+        // Sync cached geometry for event handler and text_viewport use
+        self.padding = cx.theme.padding.m;
+        self.caret_margin = cx.theme.typography.caret_margin;
+        self.gutter_gap = cx.theme.spacing.xxs;
+
         let font_size = cx.theme.typography.font_size;
         let metrics = cx.text_engine.font_metrics(font_size);
         self.ascent = metrics.ascent;
@@ -1159,7 +1168,7 @@ impl Widget for TextArea {
 
         // Text viewport width (inside padding)
         let max_width = constraints.max_width;
-        let text_width = (max_width - Self::PADDING * 2.0).max(0.0);
+        let text_width = (max_width - self.padding * 2.0).max(0.0);
 
         let doc = &self.state.document;
         let doc_version = doc.version();
@@ -1207,7 +1216,7 @@ impl Widget for TextArea {
         }
 
         // Compute content height (text content plus padding)
-        let content_height = cache.content_height() + Self::PADDING * 2.0;
+        let content_height = cache.content_height() + self.padding * 2.0;
 
         // Widget size: width from constraints, height from policy
         let width = constraints.max_width;
@@ -1264,7 +1273,7 @@ impl Widget for TextArea {
         let stable_vp_height = if text_vp.height > 0.0 {
             text_vp.height
         } else {
-            (height - Self::PADDING * 2.0).max(0.0)
+            (height - self.padding * 2.0).max(0.0)
         };
 
         {
@@ -1479,6 +1488,8 @@ impl Widget for TextArea {
                 // content at the position it will end up, not where it's currently
                 // animating from.
                 let (scroll_x, scroll_y) = self.state.scroll.borrow().target_offset();
+                // Use cached padding (synced from theme in layout)
+                let padding = self.padding;
 
                 match pe.kind {
                     PointerEventKind::Down => {
@@ -1502,8 +1513,8 @@ impl Widget for TextArea {
                         // Hit test with proper multi-line support
                         let boundaries = self.state.layout_cache.boundaries();
                         let lines = self.state.layout_cache.lines();
-                        let x_logical = pe.local_pos.0 - Self::PADDING + scroll_x;
-                        let y_logical = pe.local_pos.1 - Self::PADDING + scroll_y;
+                        let x_logical = pe.local_pos.0 - padding + scroll_x;
+                        let y_logical = pe.local_pos.1 - padding + scroll_y;
                         let hit_pos = hit_test(boundaries, lines, x_logical, y_logical);
 
                         // RFC-HAL-107 §6.7: Selection reset rules
@@ -1532,8 +1543,8 @@ impl Widget for TextArea {
                         if let TextAreaDragMode::Character { anchor } = self.state.drag_mode {
                             let boundaries = self.state.layout_cache.boundaries();
                             let lines = self.state.layout_cache.lines();
-                            let x_logical = pe.local_pos.0 - Self::PADDING + scroll_x;
-                            let y_logical = pe.local_pos.1 - Self::PADDING + scroll_y;
+                            let x_logical = pe.local_pos.0 - padding + scroll_x;
+                            let y_logical = pe.local_pos.1 - padding + scroll_y;
                             let hit_pos = hit_test(boundaries, lines, x_logical, y_logical);
 
                             self.state.selection.anchor = anchor;
@@ -1561,8 +1572,8 @@ impl Widget for TextArea {
                         let boundaries = self.state.layout_cache.boundaries();
                         let lines = self.state.layout_cache.lines();
                         let text = self.state.document.text();
-                        let x_logical = pe.local_pos.0 - Self::PADDING + scroll_x;
-                        let y_logical = pe.local_pos.1 - Self::PADDING + scroll_y;
+                        let x_logical = pe.local_pos.0 - padding + scroll_x;
+                        let y_logical = pe.local_pos.1 - padding + scroll_y;
                         let hit_pos = hit_test(boundaries, lines, x_logical, y_logical);
                         let word = find_word_at(boundaries, text, hit_pos);
 
@@ -1581,8 +1592,8 @@ impl Widget for TextArea {
                         // Triple-click: select entire line
                         let boundaries = self.state.layout_cache.boundaries();
                         let lines = self.state.layout_cache.lines();
-                        let x_logical = pe.local_pos.0 - Self::PADDING + scroll_x;
-                        let y_logical = pe.local_pos.1 - Self::PADDING + scroll_y;
+                        let x_logical = pe.local_pos.0 - padding + scroll_x;
+                        let y_logical = pe.local_pos.1 - padding + scroll_y;
                         let hit_pos = hit_test(boundaries, lines, x_logical, y_logical);
 
                         // Use line selection from substrate

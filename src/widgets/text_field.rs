@@ -167,6 +167,8 @@ pub struct TextField {
     // Cached metrics for paint (computed in layout)
     ascent: f32,
     descent: f32,
+    // Cached geometry from theme (synced in layout for event handler use)
+    padding_x: f32,
 }
 
 impl TextField {
@@ -183,6 +185,7 @@ impl TextField {
             layout_dirty: Cell::new(true),
             ascent: 0.0,
             descent: 0.0,
+            padding_x: 6.0, // Default Regular density padding_x, synced from theme in layout()
         }
     }
 
@@ -314,9 +317,6 @@ impl TextField {
     // Scrolling helpers
     // =========================================================================
 
-    /// Small margin so caret is not glued to edges
-    const CARET_MARGIN: f32 = 4.0;
-
     /// RFC-HAL-107: Single-line TextField uses huge width to prevent wrapping.
     /// Paragraph engine will never wrap at this width, ensuring single visual line.
     /// RFC-HAL-109 Stage F: Used when editing_policy.single_line is true.
@@ -418,7 +418,7 @@ impl TextField {
     /// Ensure focus target is visible within text viewport.
     /// RFC-HAL-107: Uses boundary lookup instead of prefix-shaping.
     /// RFC-HAL-109 Stage H.1: Uses unified focus target (INV-H.FOCUS1).
-    fn ensure_focus_visible(&self, text_viewport: RectF) {
+    fn ensure_focus_visible(&self, text_viewport: RectF, caret_margin: f32) {
         let viewport_width = text_viewport.width;
         let content_width = self.text_width_from_boundaries();
         let scroll_x_before = self.state.scroll_x.get();
@@ -434,8 +434,8 @@ impl TextField {
         let target_w = 2.0; // Caret thickness for visibility check
 
         // Visibility bounds with margin
-        let visible_left = scroll_x_before + Self::CARET_MARGIN;
-        let visible_right = scroll_x_before + viewport_width - Self::CARET_MARGIN - target_w;
+        let visible_left = scroll_x_before + caret_margin;
+        let visible_right = scroll_x_before + viewport_width - caret_margin - target_w;
 
         // INV-H.VIS2: Target fully visible → return (idempotence)
         if target_x >= visible_left && target_x <= visible_right {
@@ -445,14 +445,14 @@ impl TextField {
         // Compute new scroll position
         let new_scroll_x = if target_x < visible_left {
             // Target left of viewport → align left edge
-            (target_x - Self::CARET_MARGIN).max(0.0)
+            (target_x - caret_margin).max(0.0)
         } else {
             // Target right of viewport → align right edge
-            target_x + target_w + Self::CARET_MARGIN - viewport_width
+            target_x + target_w + caret_margin - viewport_width
         };
 
         // INV-H.VIS4: Clamp to valid range (no overscroll)
-        let max_scroll = (content_width - viewport_width + Self::CARET_MARGIN * 2.0).max(0.0);
+        let max_scroll = (content_width - viewport_width + caret_margin * 2.0).max(0.0);
         let clamped_scroll_x = new_scroll_x.clamp(0.0, max_scroll);
 
         self.state.scroll_x.set(clamped_scroll_x);
@@ -471,8 +471,8 @@ impl TextField {
             // INV-H.VIS1: Target should be visible (with epsilon tolerance)
             let target_viewport_x = target_x - final_scroll;
             debug_assert!(
-                target_viewport_x >= Self::CARET_MARGIN - 0.001
-                    && target_viewport_x + target_w <= viewport_width - Self::CARET_MARGIN + 0.001,
+                target_viewport_x >= caret_margin - 0.001
+                    && target_viewport_x + target_w <= viewport_width - caret_margin + 0.001,
                 "INV-H.VIS1 violated: target at {} not visible in viewport width {}",
                 target_viewport_x,
                 viewport_width
@@ -550,6 +550,9 @@ impl Widget for TextField {
         let line_height = cx.theme.typography.line_height;
         let padding_y = geom.padding_y;
         let padding_x = geom.padding_x;
+
+        // Sync cached geometry for event handler use
+        self.padding_x = padding_x;
 
         let metrics = cx.text_engine.font_metrics(font_size);
         self.ascent = metrics.ascent;
@@ -659,7 +662,7 @@ impl Widget for TextField {
         let caret_idx = self.state.cursor.pos;
 
         // RFC-HAL-109 Stage H.1: Ensure focus target visible (uses INV-H.FOCUS1)
-        self.ensure_focus_visible(text_viewport);
+        self.ensure_focus_visible(text_viewport, t.typography.caret_margin);
 
         // Text X with scroll offset applied
         let text_x = text_viewport.x - self.state.scroll_x.get();
@@ -762,7 +765,8 @@ impl Widget for TextField {
 
         match event {
             Event::Pointer(pe) => {
-                const PADDING_X: f32 = 8.0; // Match layout padding
+                // Use cached padding_x (synced from theme in layout)
+                let padding_x = self.padding_x;
 
                 match pe.kind {
                     PointerEventKind::Down => {
@@ -778,7 +782,7 @@ impl Widget for TextField {
                         // Immediate caret placement via hit-test
                         let boundaries = self.state.layout_cache.boundaries();
                         let scroll_x = self.state.scroll_x.get();
-                        let x_logical = pe.local_pos.0 - PADDING_X + scroll_x;
+                        let x_logical = pe.local_pos.0 - padding_x + scroll_x;
                         let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
 
                         // RFC-HAL-107 §6.7: Selection reset rules
@@ -806,7 +810,7 @@ impl Widget for TextField {
                         if let TextFieldDragMode::Character { anchor } = self.state.drag_mode {
                             let boundaries = self.state.layout_cache.boundaries();
                             let scroll_x = self.state.scroll_x.get();
-                            let x_logical = pe.local_pos.0 - PADDING_X + scroll_x;
+                            let x_logical = pe.local_pos.0 - padding_x + scroll_x;
                             let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
 
                             // Update selection: anchor stays, head follows mouse
@@ -837,7 +841,7 @@ impl Widget for TextField {
                         let boundaries = self.state.layout_cache.boundaries();
                         let text = self.state.document.text();
                         let scroll_x = self.state.scroll_x.get();
-                        let x_logical = pe.local_pos.0 - PADDING_X + scroll_x;
+                        let x_logical = pe.local_pos.0 - padding_x + scroll_x;
                         let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
                         let word = find_word_at(boundaries, text, hit_pos);
 
@@ -1297,6 +1301,7 @@ impl TextField {
     /// Call ensure_focus_visible with test viewport.
     pub fn ensure_visible_for_test(&self, viewport_width: f32) {
         let viewport = self.text_viewport_for_test(viewport_width);
-        self.ensure_focus_visible(viewport);
+        // Use default caret_margin (4.0) for tests
+        self.ensure_focus_visible(viewport, 4.0);
     }
 }
