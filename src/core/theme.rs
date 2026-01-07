@@ -117,11 +117,11 @@ impl GeometrySpec {
                         height: control_height,
                         padding_x: 6.0, // RFC-HAL-094: P-S
                         padding_y,
-                        radius: 3.0, // RFC-HAL-094: R-S
+                        radius: 2.0, // Tightened: barely perceptible rounding
                     },
                     checkbox: CheckboxGeometry {
                         size: 14.0,
-                        radius: 3.0,
+                        radius: 2.0,
                         border_thickness: 1.0,
                         focus_ring_thickness: 2.0,
                         focus_ring_padding: 2.0,
@@ -152,11 +152,11 @@ impl GeometrySpec {
                         height: control_height,
                         padding_x: 6.0, // RFC-HAL-094: P-S
                         padding_y,
-                        radius: 3.0, // RFC-HAL-094: R-S
+                        radius: 2.0, // Tightened: barely perceptible rounding
                     },
                     checkbox: CheckboxGeometry {
                         size: 16.0,
-                        radius: 4.0,
+                        radius: 2.0,
                         border_thickness: 1.0,
                         focus_ring_thickness: 2.0,
                         focus_ring_padding: 2.0,
@@ -179,7 +179,7 @@ impl GeometrySpec {
                         height: control_height,
                         padding_x: 8.0,
                         padding_y,
-                        radius: 8.0,
+                        radius: 2.0, // Tightened: barely perceptible rounding
                         icon_size: 18.0,
                         min_hit_size: control_height,
                     },
@@ -187,11 +187,11 @@ impl GeometrySpec {
                         height: control_height,
                         padding_x: 16.0,
                         padding_y,
-                        radius: 8.0,
+                        radius: 2.0, // Tightened: barely perceptible rounding
                     },
                     checkbox: CheckboxGeometry {
                         size: 18.0,
-                        radius: 5.0,
+                        radius: 2.0,
                         border_thickness: 1.0,
                         focus_ring_thickness: 2.0,
                         focus_ring_padding: 2.0,
@@ -403,9 +403,9 @@ impl ColorSpec {
             info: Color::from_hex(0x5A8EC9),
         };
         let scrollbars = ScrollbarColors {
-            track: Color::from_hex(0x141618),
-            thumb: Color::from_hex(0x454B54), // More visible thumb
-            thumb_hover: Color::from_hex(0x5A6068), // Brighter hover
+            track: Color::from_hex(0x0E1012), // Darker than base0, creates visible gutter
+            thumb: Color::from_hex(0x32383F), // Distinct from button fills (level2/level3)
+            thumb_hover: Color::from_hex(0x424850), // Subtle lift on hover
         };
 
         Self {
