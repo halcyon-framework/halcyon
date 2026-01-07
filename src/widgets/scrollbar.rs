@@ -158,6 +158,29 @@ pub struct ScrollbarConfig {
     pub hit_expansion: f32,
 }
 
+// =============================================================================
+// RFC-HAL-096D: Scrollbar Hit Expansion Invariants
+// =============================================================================
+//
+// INV-SCROLLBAR-HIT-1: Hit expansion authority
+//   Scrollbar hit expansion is read ONLY from `ScrollbarConfig.hit_expansion`.
+//   No hardcoded literals allowed at consumption sites.
+//
+// INV-SCROLLBAR-HIT-2: Hit expansion scope
+//   Hit expansion affects ONLY hit-testing (pointer targeting).
+//   Must NEVER affect:
+//     - layout constraints or sizing
+//     - paint geometry (visual bounds)
+//     - scroll offsets or math
+//     - visibility logic
+//
+// INV-SCROLLBAR-HIT-3: Theme sync location
+//   Theme values must be synced ONLY in layout() (canonical sync point).
+//   Event handlers and paint code must NEVER read theme directly.
+//   They consume only from cached config values.
+//
+// =============================================================================
+
 impl Default for ScrollbarConfig {
     fn default() -> Self {
         Self {
