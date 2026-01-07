@@ -8,10 +8,6 @@ use crate::core::paragraph::{LayoutParams, Line, Paragraph, ParagraphLayoutEngin
 use crate::core::scene::Color;
 use crate::core::text_engine::TextEngine;
 
-/// Caret thickness constant for content width calculation.
-/// This ensures content_width includes space for the trailing caret.
-const CARET_THICKNESS: f32 = 2.0;
-
 /// Cached text layout data for efficient rendering and hit-testing.
 ///
 /// Stores:
@@ -44,6 +40,8 @@ pub struct TextLayoutCache {
     line_height: f32,
     /// K.INV1: Document length when cache was built (for stale detection)
     cached_doc_len: usize,
+    /// Caret thickness for content width calculation (theme-backed)
+    caret_thickness: f32,
 }
 
 impl TextLayoutCache {
@@ -60,6 +58,7 @@ impl TextLayoutCache {
             content_width: 0.0,
             line_height: font_size * 1.2, // Default line height
             cached_doc_len: 0,
+            caret_thickness: 2.0, // Default matches theme.typography.caret_thickness
         }
     }
 
@@ -133,7 +132,7 @@ impl TextLayoutCache {
             .iter()
             .map(|l| l.width)
             .fold(0.0_f32, |a, b| a.max(b));
-        self.content_width = max_line_width + CARET_THICKNESS;
+        self.content_width = max_line_width + self.caret_thickness;
 
         // Update cache keys
         self.cached_version = document_version;
@@ -187,6 +186,12 @@ impl TextLayoutCache {
     /// Set text color.
     pub fn set_color(&mut self, color: Color) {
         self.color = color;
+    }
+
+    /// Set caret thickness for content width calculation.
+    /// Should be synced from theme.typography.caret_thickness during layout.
+    pub fn set_caret_thickness(&mut self, thickness: f32) {
+        self.caret_thickness = thickness;
     }
 
     /// Force cache invalidation.

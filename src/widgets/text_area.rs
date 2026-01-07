@@ -1180,6 +1180,7 @@ impl Widget for TextArea {
         let cache = &mut self.state.layout_cache;
         cache.set_font_size(font_size);
         cache.set_color(cx.theme.colors.typography.primary);
+        cache.set_caret_thickness(cx.theme.typography.caret_thickness);
 
         // Rebuild if layout_dirty OR cache needs rebuild
         if self.layout_dirty.get() || cache.needs_rebuild(doc_version, layout_width) {

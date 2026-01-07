@@ -572,6 +572,7 @@ impl Widget for TextField {
         let cache = &mut self.state.layout_cache;
         cache.set_font_size(font_size);
         cache.set_color(cx.theme.colors.typography.primary); // use the main text color
+        cache.set_caret_thickness(cx.theme.typography.caret_thickness);
 
         // RFC-HAL-107: Rebuild if layout_dirty OR cache needs rebuild
         // layout_dirty is set by editing events in handle_event()
