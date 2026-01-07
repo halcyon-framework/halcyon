@@ -902,9 +902,11 @@ impl Widget for ScrollArea {
         self.scrollbar_v.config.thickness = cx.theme.scrollbar_geom.thickness;
         self.scrollbar_v.config.corner_radius = cx.theme.scrollbar_geom.corner_radius;
         self.scrollbar_v.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
+        self.scrollbar_v.config.hit_expansion = cx.theme.scrollbar_geom.hit_expansion;
         self.scrollbar_h.config.thickness = cx.theme.scrollbar_geom.thickness;
         self.scrollbar_h.config.corner_radius = cx.theme.scrollbar_geom.corner_radius;
         self.scrollbar_h.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
+        self.scrollbar_h.config.hit_expansion = cx.theme.scrollbar_geom.hit_expansion;
 
         // RFC-HAL-154: content is guaranteed wired+sealed at this point.
         let content = self.content.get();

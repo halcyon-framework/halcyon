@@ -663,6 +663,9 @@ pub struct ScrollbarGeometrySpec {
     pub min_thumb_size: f32,
     /// Corner radius for rounded thumb ends
     pub corner_radius: f32,
+    /// Hit area expansion for easier clicking (RFC-HAL-096D)
+    /// Extends hit-test region beyond visual bounds; does NOT affect layout or paint
+    pub hit_expansion: f32,
 }
 
 impl Default for ScrollbarGeometrySpec {
@@ -671,6 +674,7 @@ impl Default for ScrollbarGeometrySpec {
             thickness: 10.0,      // Matches ScrollbarConfig::default().thickness
             min_thumb_size: 22.0, // Matches ScrollbarConfig::default().min_thumb_size
             corner_radius: 5.0,   // Matches ScrollbarConfig::default().corner_radius
+            hit_expansion: 6.0,   // Matches ScrollbarConfig::default().hit_expansion
         }
     }
 }
