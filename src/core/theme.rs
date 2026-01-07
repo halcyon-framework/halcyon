@@ -362,11 +362,12 @@ pub struct ColorSpec {
 impl ColorSpec {
     /// Dark theme color spec — Halcyon Dark (RFC-HAL-096 Section 9)
     pub fn dark() -> Self {
-        // Build hierarchical structures with RFC-096 exact values
+        // Build hierarchical structures
+        // Phase 1 Visual Rollout: Teal accent palette for visible differentiation
         let surfaces = SurfaceColors {
             chrome: Color::from_hex(0x0D0E10),  // Title bar, window frame
             base0: Color::from_hex(0x141618),   // Main canvas background
-            content: Color::from_hex(0x1A1C1E), // Text fields, lists, table cells
+            content: Color::from_hex(0x1E2024), // Text fields, lists, table cells (lifted)
             level1: Color::from_hex(0x1C1E22),  // Sidebars, panels
             level2: Color::from_hex(0x24272C),  // Hover states, selected rows
             level3: Color::from_hex(0x2C3038),  // Dropdowns, popovers, tooltips
@@ -381,19 +382,19 @@ impl ColorSpec {
             primary: Color::from_hex(0xE8EAED),
             secondary: Color::from_hex(0x9DA3AE),
             muted: Color::from_hex(0x5C6370),
-            accent: Color::from_hex(0x5A9BF0),
+            accent: Color::from_hex(0x3AA8A0), // Teal accent
         };
         let borders = BorderColors {
             subtle: Color::from_hex(0x2A2D33),
             default: Color::from_hex(0x3A3F47),
             strong: Color::from_hex(0x4A5058),
-            focus: Color::from_hex(0x5A9BF0),
+            focus: Color::from_hex(0x3AA8A0), // Teal focus ring
         };
         let accents = AccentColors {
-            primary: Color::from_hex(0x4A90D9),
-            hover: Color::from_hex(0x5A9FE8),
-            muted: Color::from_hex(0x2D4A6B),
-            background: Color::from_hex(0x1E2A3A),
+            primary: Color::from_hex(0x3AA8A0),    // Teal button background
+            hover: Color::from_hex(0x4CBFB7),      // Lighter teal (pressed state)
+            muted: Color::from_hex(0x264A48),      // Dark teal
+            background: Color::from_hex(0x1C3533), // Very dark teal
         };
         let semantic = SemanticColors {
             success: Color::from_hex(0x5A9E6F),
@@ -403,8 +404,8 @@ impl ColorSpec {
         };
         let scrollbars = ScrollbarColors {
             track: Color::from_hex(0x141618),
-            thumb: Color::from_hex(0x3A3F47),
-            thumb_hover: Color::from_hex(0x4A5058),
+            thumb: Color::from_hex(0x454B54), // More visible thumb
+            thumb_hover: Color::from_hex(0x5A6068), // Brighter hover
         };
 
         Self {
