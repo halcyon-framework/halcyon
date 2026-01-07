@@ -1137,7 +1137,14 @@ impl Widget for TextArea {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // Geometry authority: theme drives scrollbar config; all paths consume config (paint/event/helper).
+        // =======================================================================
+        // INV-SCROLLBAR-GEOM-1: Scrollbar config sync (CANONICAL LOCATION)
+        // =======================================================================
+        // Theme → Config sync MUST happen here, before any paint/event consumer.
+        // Layout always runs before paint/event each frame (engine guarantee).
+        // All consumers (paint_overlay, handle_scrollbar_down, update_scrollbar_hover,
+        // ScrollbarV/H::layout helper) read from config, never theme directly.
+        // =======================================================================
         self.scrollbar_v.config.thickness = cx.theme.scrollbar_geom.thickness;
         self.scrollbar_v.config.corner_radius = cx.theme.scrollbar_geom.corner_radius;
         self.scrollbar_v.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
