@@ -232,6 +232,7 @@ pub struct TextArea {
     padding: f32,
     caret_margin: f32,
     gutter_gap: f32,
+    caret_thickness: f32,
 }
 
 impl TextArea {
@@ -273,6 +274,7 @@ impl TextArea {
             padding: 8.0,
             caret_margin: 4.0,
             gutter_gap: 2.0,
+            caret_thickness: 2.0,
         }
     }
 
@@ -680,7 +682,7 @@ impl TextArea {
         let mut final_scroll_x = scroll_x_before;
         if content_width > viewport_width {
             let target_x = self.focus_target_content_x();
-            let target_w = 2.0; // Caret thickness for visibility check
+            let target_w = self.caret_thickness;
 
             // Visibility bounds with margin
             let visible_left = scroll_x_before + caret_margin;
@@ -1160,6 +1162,7 @@ impl Widget for TextArea {
         self.padding = cx.theme.padding.m;
         self.caret_margin = cx.theme.typography.caret_margin;
         self.gutter_gap = cx.theme.spacing.xxs;
+        self.caret_thickness = cx.theme.typography.caret_thickness;
 
         let font_size = cx.theme.typography.font_size;
         let metrics = cx.text_engine.font_metrics(font_size);
