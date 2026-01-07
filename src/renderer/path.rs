@@ -194,6 +194,64 @@ impl Default for Path {
     }
 }
 
+impl Path {
+    /// Build a rounded rectangle path.
+    ///
+    /// Creates a closed path for a rectangle with rounded corners.
+    /// Uses quadratic Bezier curves to approximate quarter-circle arcs.
+    ///
+    /// # Arguments
+    /// * `x`, `y` - Top-left corner of the bounding rectangle
+    /// * `width`, `height` - Dimensions of the rectangle
+    /// * `radius` - Corner radius (clamped to min(width, height) / 2)
+    ///
+    /// # Returns
+    /// A closed Path representing the rounded rectangle.
+    pub fn rounded_rect(x: f32, y: f32, width: f32, height: f32, radius: f32) -> Self {
+        let mut path = Path::new();
+
+        // Clamp radius to avoid degenerate geometry
+        let max_radius = (width.min(height) / 2.0).max(0.0);
+        let r = radius.clamp(0.0, max_radius);
+
+        if r < 0.001 {
+            // Degenerate case: just a rectangle
+            path.move_to(x, y);
+            path.line_to(x + width, y);
+            path.line_to(x + width, y + height);
+            path.line_to(x, y + height);
+            path.close();
+            return path;
+        }
+
+        // Start at top edge, after top-left corner arc
+        path.move_to(x + r, y);
+
+        // Top edge → top-right corner
+        path.line_to(x + width - r, y);
+        // Top-right corner arc (quadratic Bezier with control at corner)
+        path.quad_to(x + width, y, x + width, y + r);
+
+        // Right edge → bottom-right corner
+        path.line_to(x + width, y + height - r);
+        // Bottom-right corner arc
+        path.quad_to(x + width, y + height, x + width - r, y + height);
+
+        // Bottom edge → bottom-left corner
+        path.line_to(x + r, y + height);
+        // Bottom-left corner arc
+        path.quad_to(x, y + height, x, y + height - r);
+
+        // Left edge → top-left corner
+        path.line_to(x, y + r);
+        // Top-left corner arc
+        path.quad_to(x, y, x + r, y);
+
+        path.close();
+        path
+    }
+}
+
 // ============================================================================
 // PathMesh - Triangulated path output
 // ============================================================================

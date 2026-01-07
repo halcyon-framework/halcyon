@@ -44,7 +44,7 @@
 
 use crate::core::math::{Point, RectF};
 use crate::core::scene::{Color, SceneNode, ZIndex};
-use crate::renderer::path::{PathDebugMode, PathDraw};
+use crate::renderer::path::{Path, PathDebugMode, PathDraw};
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -813,19 +813,30 @@ impl Batcher {
     /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
     pub fn add_rounded_rect(&mut self, rect: RectF, color: Color, radius: f32, z_index: ZIndex) {
         let scrolled_rect = self.apply_scroll_to_rect(rect);
-        let clip_state = self.clip_state();
-        let key = DrawBatchKey::rect(clip_state.hash, z_index);
-        let order_key = self.next_order_key();
-        self.primitives.push(FlatPrimitive {
-            key,
-            data: PrimitiveData::RoundedRect {
-                rect: scrolled_rect,
-                color,
-                radius,
-            },
-            clip_state,
-            order_key,
-        });
+
+        // If radius is effectively zero, emit as plain rect (more efficient)
+        if radius <= 0.001 {
+            self.add_rect(rect, color, z_index);
+            return;
+        }
+
+        // Build rounded rect path, triangulate, and emit via path pipeline.
+        // This ensures rounded corners actually render as rounded.
+        let path = Path::rounded_rect(
+            scrolled_rect.x,
+            scrolled_rect.y,
+            scrolled_rect.width,
+            scrolled_rect.height,
+            radius,
+        );
+        let mesh = path.to_mesh();
+
+        // Convert Color to [f32; 4] for PathDraw
+        let color_array = [color.r, color.g, color.b, color.a];
+        let path_draw = PathDraw::fill(mesh, color_array);
+
+        // Route through path pipeline with same z_index
+        self.add_path(path_draw, z_index);
     }
 
     /// Add a text primitive (placeholder - actual text rendering via glyphon)
