@@ -625,11 +625,16 @@ pub struct PathNode {
 #[derive(Debug)]
 pub struct SceneGraph {
     pub root: Vec<SceneNode>,
+    /// Background clear color for the frame (set from theme.colors.surfaces.base0)
+    pub clear_color: Color,
 }
 
 impl SceneGraph {
     pub fn new() -> Self {
-        Self { root: Vec::new() }
+        Self {
+            root: Vec::new(),
+            clear_color: Color::BLACK,
+        }
     }
 
     pub fn clear(&mut self) {
@@ -664,6 +669,8 @@ pub struct SceneBuilder {
     clip_stack: Vec<(RectF, Option<RoundedCorners>, usize)>,
     /// RFC-HAL-086 Stage 7: Stack stores (offset, start_index) for scroll transforms
     scroll_stack: Vec<((f32, f32), usize)>,
+    /// Background clear color for the frame
+    clear_color: Color,
 }
 
 impl SceneBuilder {
@@ -672,7 +679,13 @@ impl SceneBuilder {
             nodes: Vec::new(),
             clip_stack: Vec::new(),
             scroll_stack: Vec::new(),
+            clear_color: Color::BLACK,
         }
+    }
+
+    /// Set the background clear color (typically from theme.colors.surfaces.base0)
+    pub fn set_clear_color(&mut self, color: Color) {
+        self.clear_color = color;
     }
 
     /// RFC-R-001: Begin a clipping region (stack-based).
@@ -1057,7 +1070,10 @@ impl SceneBuilder {
             );
         }
 
-        SceneGraph { root: self.nodes }
+        SceneGraph {
+            root: self.nodes,
+            clear_color: self.clear_color,
+        }
     }
 }
 

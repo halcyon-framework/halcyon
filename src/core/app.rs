@@ -1298,6 +1298,10 @@ pub fn paint_tree(
     interpolated_rects: &InterpolatedVisualRects,
 ) -> SceneGraph {
     let mut scene_builder = SceneBuilder::new();
+
+    // Set clear color from theme (fixes black background issue)
+    scene_builder.set_clear_color(theme.colors.surfaces.base0);
+
     let mut cx = PaintContext::new(
         tree,
         &mut scene_builder,

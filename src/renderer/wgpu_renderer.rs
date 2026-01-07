@@ -1097,6 +1097,15 @@ impl WgpuRenderer {
         // Render ALL non-text batches to the background texture.
         // This texture is sampled by the text shader for LCD-AA compositing.
         // ====================================================================
+
+        // Convert scene clear color (from theme.colors.surfaces.base0) to wgpu format
+        let clear_color = wgpu::Color {
+            r: scene.clear_color.r as f64,
+            g: scene.clear_color.g as f64,
+            b: scene.clear_color.b as f64,
+            a: scene.clear_color.a as f64,
+        };
+
         {
             let mut bg_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Background Prepass"),
@@ -1104,8 +1113,8 @@ impl WgpuRenderer {
                     view: &self.text_bg_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        // RFC-HAL-064 Phase 5: Use same clear color as main pass
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        // Use theme-driven clear color (formerly hardcoded BLACK)
+                        load: wgpu::LoadOp::Clear(clear_color),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -1214,7 +1223,8 @@ impl WgpuRenderer {
                     view: &view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        // Use theme-driven clear color (formerly hardcoded BLACK)
+                        load: wgpu::LoadOp::Clear(clear_color),
                         store: wgpu::StoreOp::Store,
                     },
                 })],

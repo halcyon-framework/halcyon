@@ -37,7 +37,7 @@ use crate::widgets::list_state::ItemUiState;
 // These constants are explicitly exempt from geometry audit invariants.
 // =========================================================================
 /// Focus outline stroke width in pixels
-const FOCUS_OUTLINE_WIDTH: f32 = 3.0;
+const FOCUS_OUTLINE_WIDTH: f32 = 1.5;
 /// Pressed brightness decrease (multiplied to RGB channels)
 const PRESSED_DARKEN: f32 = 0.70;
 
