@@ -109,15 +109,15 @@ impl GeometrySpec {
                         height: control_height,
                         padding_x: 4.0,
                         padding_y,
-                        radius: 4.0,
+                        radius: 2.0, // RFC-HAL-094: R-XS
                         icon_size: 14.0,
                         min_hit_size: control_height,
                     },
                     button: ButtonGeometry {
                         height: control_height,
-                        padding_x: 8.0,
+                        padding_x: 6.0, // RFC-HAL-094: P-S
                         padding_y,
-                        radius: 4.0,
+                        radius: 3.0, // RFC-HAL-094: R-S
                     },
                     checkbox: CheckboxGeometry {
                         size: 14.0,
@@ -144,15 +144,15 @@ impl GeometrySpec {
                         height: control_height,
                         padding_x: 6.0,
                         padding_y,
-                        radius: 6.0,
+                        radius: 2.0, // RFC-HAL-094: R-XS
                         icon_size: 16.0,
                         min_hit_size: control_height,
                     },
                     button: ButtonGeometry {
                         height: control_height,
-                        padding_x: 12.0,
+                        padding_x: 6.0, // RFC-HAL-094: P-S
                         padding_y,
-                        radius: 6.0,
+                        radius: 3.0, // RFC-HAL-094: R-S
                     },
                     checkbox: CheckboxGeometry {
                         size: 16.0,
