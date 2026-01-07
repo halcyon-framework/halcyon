@@ -2,6 +2,17 @@
 // Canonical: FlexRow/FlexColumn, Container, Panel, Label, Button, Divider, ScrollArea
 // Spacers: FixedSpacer, FlexSpacer
 // Tier-2: FlowGrid
+//
+// =============================================================================
+// GEOMETRY AUTHORITY ENFORCEMENT
+// =============================================================================
+// Framework widgets may NOT introduce new geometry literals.
+// Any new geometry requires:
+//   - A theme token (spacing, radii, borders, geometry.*), OR
+//   - An explicit INV-* invariant comment justifying the literal
+// Demo/test widgets (list/demo.rs) are exempt from this rule.
+// See theme.rs GEOMETRY-AUDIT-STATUS for audit closure marker.
+// =============================================================================
 
 pub mod action_palette;
 pub mod button;

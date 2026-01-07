@@ -33,25 +33,17 @@ impl Legend {
             id: WidgetInternalId::new(),
             content,
             label: label.into(),
-            // UNMAPPED-GEOMETRY: padding.m = 8.0
-            // reason: no theme access in constructor
-            // RFC-HAL-096C
+            // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
             padding: Padding::all(8.0),
-            // UNMAPPED-GEOMETRY: borders.b1 = 1.0
-            // reason: no theme access in constructor
-            // RFC-HAL-096C
+            // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
             border_thickness: 1.0,
             border_color: None, // Default: use theme.colors.borders.default
             background: None,
-            // UNMAPPED-GEOMETRY: padding.m = 8.0
-            // reason: no theme access in constructor
-            // RFC-HAL-096C
+            // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
             label_margin_left: 8.0,
-            // UNMAPPED-GEOMETRY: spacing.s = 6.0
-            // reason: no theme access in constructor
-            // RFC-HAL-096C
+            // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
             label_gap: 6.0,
-            // UNMAPPED-GEOMETRY: typography token, not geometry
+            // INV-TYPOGRAPHY-LITERAL: Font size is typography, not geometry
             // RFC-HAL-096B Section 5.1 forbids typography substitution
             label_size: 14.0,
             label_color: None, // Default: use theme.colors.typography.primary
@@ -106,8 +98,10 @@ impl Widget for Legend {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // Geometry precedence: theme token (if available) → constructor default
-        // RFC-HAL-090 / RFC-HAL-096C
+        // INV-GEOM-SYNC-LEGEND: Theme geometry sync (CANONICAL LOCATION)
+        // Theme → local sync MUST happen here in layout(), before paint/event.
+        // Paint/event code MUST NOT read theme directly for geometry.
+        // Constructor defaults are inert fallbacks only.
         let padding = Padding::all(cx.theme.padding.m);
         let border_thickness = cx.theme.borders.b1;
 

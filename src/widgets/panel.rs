@@ -30,18 +30,12 @@ impl Panel {
             id: WidgetInternalId::new(),
             child,
             margin: Margins::zero(),
-            // UNMAPPED-GEOMETRY: padding.m = 8.0
-            // reason: no theme access in constructor
-            // RFC-HAL-096C
+            // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
             padding: Padding::all(8.0),
-            // UNMAPPED-GEOMETRY: borders.b1 = 1.0
-            // reason: no theme access in constructor
-            // RFC-HAL-096C
+            // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
             // TODO: Borders struct stores color directly; should be Option<Color> resolved at paint
             border: Borders::new(1.0, Color::from_hex(0x505050)),
-            // UNMAPPED-GEOMETRY: radii.l = 6.0
-            // reason: no theme access in constructor
-            // RFC-HAL-096C
+            // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
             radius: CornerRadius::all(6.0),
             background: None, // Default: use theme.colors.surfaces.content
         }
@@ -89,8 +83,10 @@ impl Widget for Panel {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // Geometry precedence: theme token (if available) → constructor default
-        // RFC-HAL-090 / RFC-HAL-096C
+        // INV-GEOM-SYNC-PANEL: Theme geometry sync (CANONICAL LOCATION)
+        // Theme → local sync MUST happen here in layout(), before paint/event.
+        // Paint/event code MUST NOT read theme directly for geometry.
+        // Constructor defaults are inert fallbacks only.
         let padding = Padding::all(cx.theme.padding.m);
         let border = Borders::new(cx.theme.borders.b1, self.border.color);
 

@@ -545,6 +545,10 @@ impl Widget for TextField {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
+        // INV-GEOM-SYNC-TEXTFIELD: Theme geometry sync (CANONICAL LOCATION)
+        // Theme → cached field sync MUST happen here in layout(), before paint/event.
+        // Paint/event code MUST NOT read theme directly for geometry.
+        // Constructor defaults are inert fallbacks only.
         let geom = cx.theme.geometry.text_field;
         let font_size = cx.theme.typography.font_size;
         let line_height = cx.theme.typography.line_height;

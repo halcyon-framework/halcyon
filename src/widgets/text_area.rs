@@ -1160,7 +1160,9 @@ impl Widget for TextArea {
         self.scrollbar_h.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
         self.scrollbar_h.config.hit_expansion = cx.theme.scrollbar_geom.hit_expansion;
 
-        // Sync cached geometry for event handler and text_viewport use
+        // INV-GEOM-SYNC-TEXTAREA: Theme geometry sync (CANONICAL LOCATION)
+        // Theme → cached field sync for event handler and text_viewport use.
+        // Paint/event code MUST NOT read theme directly for geometry.
         self.padding = cx.theme.padding.m;
         self.caret_margin = cx.theme.typography.caret_margin;
         self.gutter_gap = cx.theme.spacing.xxs;
