@@ -815,30 +815,25 @@ impl Batcher {
         });
     }
 
-    /// Add a rounded rectangle primitive
+    /// Add a rounded rectangle primitive via clip ownership.
+    ///
+    /// RFC-R-022 Phase 3: Silhouette is owned by clip system, not fill pipeline.
+    /// Transformed into: push_clip(rounded) → add_rect → pop_clip
+    ///
+    /// This ensures:
+    /// - Rect pipeline stays pure (no shape semantics)
+    /// - Silhouette is invariant across visual states
+    /// - No SDF math in rect shader
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     /// RFC-R-002: Assigns monotonically increasing order_key.
     /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
-    ///
-    /// **RFC-R-021 CONTRACT**: This function MUST use the rect pipeline (PrimitiveData::RoundedRect).
-    /// DO NOT route through path pipeline - it lacks per-batch GPU scissor clipping, causing
-    /// hover bleed across widget boundaries. See RFC-R-021-RoundedRect-Pipeline-Contract.md.
     pub fn add_rounded_rect(&mut self, rect: RectF, color: Color, radius: f32, z_index: ZIndex) {
-        let scrolled_rect = self.apply_scroll_to_rect(rect);
-        let clip_state = self.clip_state();
-        let key = DrawBatchKey::rect(clip_state.hash, z_index);
-        let order_key = self.next_order_key();
-        self.primitives.push(FlatPrimitive {
-            key,
-            data: PrimitiveData::RoundedRect {
-                rect: scrolled_rect,
-                color,
-                radius,
-            },
-            clip_state,
-            order_key,
-        });
+        // RFC-R-022: Clip-owned silhouette
+        let rounded = Some(crate::core::scene::RoundedCorners::uniform(radius));
+        self.push_clip(rect, rounded);
+        self.add_rect(rect, color, z_index);
+        self.pop_clip();
     }
 
     /// Add a text primitive (placeholder - actual text rendering via glyphon)
@@ -1103,12 +1098,17 @@ impl Batcher {
                 );
             }
             SceneNode::RoundedRect(rounded_node) => {
-                self.add_rounded_rect(
-                    rounded_node.rect,
-                    rounded_node.color,
+                // Phase 3 (RFC-R-022): Clip-owned silhouette.
+                // Option 2 — Batcher-Level Expansion:
+                // RoundedRect is transformed into: push_clip → rect → pop_clip
+                // This ensures silhouette is owned by clip system, not fill pipeline.
+                // Rect pipeline stays pure (no shape semantics).
+                let rounded = Some(crate::core::scene::RoundedCorners::uniform(
                     rounded_node.radius,
-                    rounded_node.z_index,
-                );
+                ));
+                self.push_clip(rounded_node.rect, rounded);
+                self.add_rect(rounded_node.rect, rounded_node.color, rounded_node.z_index);
+                self.pop_clip();
             }
             SceneNode::Text(text_node) => {
                 self.add_text(
