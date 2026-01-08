@@ -225,11 +225,14 @@ impl Color {
     pub const BLACK: Color = Color::rgb(0.0, 0.0, 0.0);
     pub const TRANSPARENT: Color = Color::rgba(0.0, 0.0, 0.0, 0.0);
 
-    /// Create a premultiplied-alpha color.
+    /// Create a premultiplied-alpha color (for CPU-side math only).
     ///
-    /// Use this for any overlay or transparent color passed to the rect pipeline.
-    /// The pipeline uses premultiplied alpha blending; passing straight-alpha
-    /// colors causes incorrect blending (e.g., white bleed on hover overlays).
+    /// **WARNING**: Do NOT use this for colors passed to GPU render pipelines!
+    /// The shader already premultiplies, so using this causes double-premultiplication
+    /// (colors appear too dark/washed out).
+    ///
+    /// For GPU colors, use `Color::rgba(r, g, b, a)` with straight alpha instead.
+    /// This function is only for CPU-side color math that needs premultiplied format.
     pub fn premul(r: f32, g: f32, b: f32, a: f32) -> Self {
         Self {
             r: r * a,

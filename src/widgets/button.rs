@@ -254,8 +254,9 @@ impl Widget for Button {
             if hover_alpha > 0.001 && self.state != ButtonState::Pressed {
                 // Light overlay for hover brightening effect
                 // Quadratic ramp gives faster visual response without harsh snap
-                let a = hover_alpha * hover_alpha * 0.20;
-                let overlay_color = Color::premul(a, a, a, a); // White overlay (premul)
+                // Alpha contract: pass STRAIGHT alpha to GPU, shader premultiplies
+                let alpha = hover_alpha * hover_alpha * 0.20;
+                let overlay_color = Color::rgba(1.0, 1.0, 1.0, alpha); // White overlay (straight)
 
                 cx.scene
                     .push_rounded_rect(rect, overlay_color, cx.theme.geometry.button.radius, 3);

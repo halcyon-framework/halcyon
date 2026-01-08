@@ -165,16 +165,16 @@ impl HoverStyle {
     /// Render hover overlay with given animation value.
     ///
     /// `hover_t`: Animation value [0.0, 1.0] from hover animation.
-    /// Uses quadratic ramp and premultiplied white.
+    /// Uses quadratic ramp and straight-alpha white (shader premultiplies).
     pub fn paint(&self, scene: &mut SceneBuilder, rect: RectF, hover_t: f32, z_index: u32) {
         if hover_t <= 0.001 {
             return;
         }
 
         // Quadratic ramp for faster visual response
-        let a = hover_t * hover_t * self.max_alpha;
-        // Premultiplied white overlay
-        let overlay_color = Color::premul(a, a, a, a);
+        // Alpha contract: pass STRAIGHT alpha to GPU, shader premultiplies
+        let alpha = hover_t * hover_t * self.max_alpha;
+        let overlay_color = Color::rgba(1.0, 1.0, 1.0, alpha); // White overlay (straight)
 
         scene.push_rounded_rect(rect, overlay_color, self.radius, z_index);
     }

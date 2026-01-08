@@ -1146,6 +1146,24 @@ impl WgpuRenderer {
             a: scene.clear_color.a as f64,
         };
 
+        // DEBUG: Log surface format and clear color for alpha probe
+        #[cfg(debug_assertions)]
+        {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static FRAME_LOG: AtomicU64 = AtomicU64::new(0);
+            let count = FRAME_LOG.fetch_add(1, Ordering::Relaxed) + 1;
+            if count == 1 {
+                tracing::info!(
+                    "[ALPHA-PROBE] surface_format={:?} clear_color=({:.4},{:.4},{:.4},{:.4})",
+                    self.surface_config.format,
+                    scene.clear_color.r,
+                    scene.clear_color.g,
+                    scene.clear_color.b,
+                    scene.clear_color.a
+                );
+            }
+        }
+
         {
             let mut bg_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Background Prepass"),
@@ -2509,7 +2527,10 @@ impl WgpuRenderer {
     /// - N vertices (from mesh.vertices)
     /// - M indices (from mesh.indices, rebased by vertex offset)
     /// - 1 instance (color, transform, clip_id, stroke_flag)
+    /// - 1 draw command (for correct per-path rendering)
     fn build_path_batch_from_frame(&mut self, frame: &FrameBatches) {
+        use crate::renderer::pipelines::path_pipeline::PathDrawCommand;
+
         let batch = self.path_renderer.batch_mut();
         batch.clear();
 
@@ -2518,12 +2539,16 @@ impl WgpuRenderer {
         }
 
         let mut vertex_offset: u32 = 0;
+        let mut index_offset: u32 = 0;
+        let mut instance_id: u32 = 0;
 
         for path_draw in &frame.paths {
             // Skip empty meshes
             if path_draw.mesh.vertices.is_empty() || path_draw.mesh.indices.is_empty() {
                 continue;
             }
+
+            let path_index_count = path_draw.mesh.indices.len() as u32;
 
             // 1) Push vertices
             for v in &path_draw.mesh.vertices {
@@ -2538,7 +2563,16 @@ impl WgpuRenderer {
             // 3) Push instance (Stage 20: use to_instance() for clean CPU→GPU packaging)
             batch.instances.push(path_draw.to_instance());
 
+            // 4) Push draw command for per-path rendering (fixes hover bleed bug)
+            batch.draw_commands.push(PathDrawCommand {
+                start_index: index_offset,
+                index_count: path_index_count,
+                instance_id,
+            });
+
             vertex_offset += path_draw.mesh.vertices.len() as u32;
+            index_offset += path_index_count;
+            instance_id += 1;
         }
     }
 }

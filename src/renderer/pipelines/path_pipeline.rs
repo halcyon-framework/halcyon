@@ -39,6 +39,21 @@ pub struct PathBatch<'a> {
     pub instances: &'a [PathInstance],
 }
 
+/// Per-path draw command for correct instanced rendering.
+///
+/// Each path has its own geometry (vertices/indices) and instance data.
+/// We need separate draw calls per path to avoid hover bleed bug where
+/// all paths would be drawn with all instance colors.
+#[derive(Debug, Clone, Copy)]
+pub struct PathDrawCommand {
+    /// Start index in the index buffer
+    pub start_index: u32,
+    /// Number of indices for this path
+    pub index_count: u32,
+    /// Instance ID (index into instance buffer)
+    pub instance_id: u32,
+}
+
 /// Owned container for tessellated path data.
 ///
 /// This is the owned variant of `PathBatch<'a>` that stores data in vectors.
@@ -48,6 +63,8 @@ pub struct PathBatchOwned {
     pub vertices: Vec<PathVertex>,
     pub indices: Vec<u32>,
     pub instances: Vec<PathInstance>,
+    /// Per-path draw commands for correct rendering (one draw call per path)
+    pub draw_commands: Vec<PathDrawCommand>,
 }
 
 impl PathBatchOwned {
@@ -60,14 +77,15 @@ impl PathBatchOwned {
         }
     }
 
-    /// Clears all three vectors without shrinking capacity.
+    /// Clears all vectors without shrinking capacity.
     pub fn clear(&mut self) {
         self.vertices.clear();
         self.indices.clear();
         self.instances.clear();
+        self.draw_commands.clear();
     }
 
-    /// Returns `true` only if all three buffers are empty.
+    /// Returns `true` only if all buffers are empty.
     pub fn is_empty(&self) -> bool {
         self.vertices.is_empty() && self.indices.is_empty() && self.instances.is_empty()
     }
@@ -567,6 +585,26 @@ impl PathPipeline {
     /// Get readonly access to bind group layouts.
     pub fn bind_group_layouts(&self) -> &PathBindGroupLayouts {
         &self.bind_group_layouts
+    }
+
+    /// Get readonly access to vertex buffer (for PathRenderer draw encoding).
+    pub fn vertex_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.vertex_buffer.as_ref()
+    }
+
+    /// Get readonly access to index buffer (for PathRenderer draw encoding).
+    pub fn index_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.index_buffer.as_ref()
+    }
+
+    /// Get readonly access to instance buffer (for PathRenderer draw encoding).
+    pub fn instance_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.instance_buffer.as_ref()
+    }
+
+    /// Get readonly access to render pipeline (for PathRenderer draw encoding).
+    pub fn render_pipeline(&self) -> &wgpu::RenderPipeline {
+        &self.render_pipeline
     }
 
     // ========================================================================

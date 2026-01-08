@@ -52,6 +52,10 @@ impl PathRenderer {
 
     /// Encode draw commands into a render pass.
     ///
+    /// Uses per-path draw calls to ensure correct rendering. Each path gets its own
+    /// draw call with its specific index range and instance data. This fixes the
+    /// hover bleed bug where all paths would incorrectly share all instance colors.
+    ///
     /// # Arguments
     /// * `pass` - The render pass to encode into
     /// * `globals_bg` - Bind group for globals (group 0)
@@ -62,7 +66,41 @@ impl PathRenderer {
         globals_bg: &'a wgpu::BindGroup,
         clips_bg: &'a wgpu::BindGroup,
     ) {
-        self.pipeline.encode_draws(pass, globals_bg, clips_bg);
+        // Skip if nothing to draw
+        if self.batch.draw_commands.is_empty() {
+            return;
+        }
+
+        // Get buffers from pipeline
+        let vertex_buffer = match self.pipeline.vertex_buffer() {
+            Some(b) => b,
+            None => return,
+        };
+        let index_buffer = match self.pipeline.index_buffer() {
+            Some(b) => b,
+            None => return,
+        };
+        let instance_buffer = match self.pipeline.instance_buffer() {
+            Some(b) => b,
+            None => return,
+        };
+
+        // Set up pipeline state once
+        pass.set_pipeline(self.pipeline.render_pipeline());
+        pass.set_bind_group(0, globals_bg, &[]);
+        pass.set_bind_group(1, clips_bg, &[]);
+        pass.set_vertex_buffer(0, vertex_buffer.slice(..));
+        pass.set_vertex_buffer(1, instance_buffer.slice(..));
+        pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+
+        // Emit one draw call per path (fixes hover bleed bug)
+        for cmd in &self.batch.draw_commands {
+            pass.draw_indexed(
+                cmd.start_index..(cmd.start_index + cmd.index_count),
+                0,
+                cmd.instance_id..(cmd.instance_id + 1),
+            );
+        }
     }
 
     /// Get readonly access to the pipeline (for bind group creation).

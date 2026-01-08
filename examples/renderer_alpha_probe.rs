@@ -102,11 +102,11 @@ impl Widget for AlphaProbeWidget {
         let bg_color = Color::rgb(0.1, 0.1, 0.1);
         cx.scene.push_rect(bg_rect, bg_color, 0);
 
-        // Test colors - using premul() to match what HoverStyle does
-        // White @ alpha 0.20 (premultiplied)
-        let white_20 = Color::premul(1.0, 1.0, 1.0, 0.20);
-        // Mid-gray @ alpha 0.50 (premultiplied)
-        let gray_50 = Color::premul(0.5, 0.5, 0.5, 0.50);
+        // Test colors - STRAIGHT alpha (shader premultiplies)
+        // White @ alpha 0.20
+        let white_20 = Color::rgba(1.0, 1.0, 1.0, 0.20);
+        // Mid-gray @ alpha 0.50
+        let gray_50 = Color::rgba(0.5, 0.5, 0.5, 0.50);
 
         // Row 1: Primitive rects (rect.wgsl) - TOP
         let row1_y = PADDING;

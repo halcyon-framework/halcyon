@@ -765,6 +765,28 @@ impl Batcher {
         // RFC-HAL-086 Stage 7: Apply scroll offset (content shifts by -offset)
         let scrolled_rect = self.apply_scroll_to_rect(rect);
 
+        // DEBUG: Log color values sent to rect pipeline
+        #[cfg(debug_assertions)]
+        {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static RECT_COLOR_LOG: AtomicU64 = AtomicU64::new(0);
+            let count = RECT_COLOR_LOG.fetch_add(1, Ordering::Relaxed) + 1;
+            if count <= 10 {
+                tracing::info!(
+                    "[ALPHA-PROBE] add_rect: color=({:.4},{:.4},{:.4},{:.4}) rect=({:.1},{:.1},{:.1},{:.1}) z={}",
+                    color.r,
+                    color.g,
+                    color.b,
+                    color.a,
+                    scrolled_rect.x,
+                    scrolled_rect.y,
+                    scrolled_rect.width,
+                    scrolled_rect.height,
+                    z_index
+                );
+            }
+        }
+
         let clip_state = self.clip_state();
         let key = DrawBatchKey::rect(clip_state.hash, z_index);
         let order_key = self.next_order_key();
@@ -829,6 +851,29 @@ impl Batcher {
             rect.width,
             rect.height,
         );
+
+        // DEBUG: Log color values sent to path pipeline (for alpha probe)
+        #[cfg(debug_assertions)]
+        {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static ROUNDED_RECT_COLOR_LOG: AtomicU64 = AtomicU64::new(0);
+            let count = ROUNDED_RECT_COLOR_LOG.fetch_add(1, Ordering::Relaxed) + 1;
+            if count <= 10 {
+                tracing::info!(
+                    "[ALPHA-PROBE] add_rounded_rect: color=({:.4},{:.4},{:.4},{:.4}) rect=({:.1},{:.1},{:.1},{:.1}) r={:.1} z={}",
+                    color.r,
+                    color.g,
+                    color.b,
+                    color.a,
+                    scrolled_rect.x,
+                    scrolled_rect.y,
+                    scrolled_rect.width,
+                    scrolled_rect.height,
+                    radius,
+                    z_index
+                );
+            }
+        }
 
         // Create path geometry with real curves (4 arcs + 4 lines)
         let path = Path::rounded_rect(
