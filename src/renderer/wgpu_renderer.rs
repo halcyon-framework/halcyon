@@ -1244,30 +1244,6 @@ impl WgpuRenderer {
         // ====================================================================
 
         // Convert scene clear color (from theme.colors.surfaces.base0) to wgpu format
-        // DEBUG: Hard proof test - alternate clear color by frame parity
-        // If flicker follows clear color → stale present confirmed
-        #[cfg(debug_assertions)]
-        let clear_color = {
-            let frame_parity = self.frame_epoch.0 % 2;
-            if frame_parity == 0 {
-                // Even frames: slightly red tint
-                wgpu::Color {
-                    r: (scene.clear_color.r as f64).min(1.0) + 0.05,
-                    g: scene.clear_color.g as f64,
-                    b: scene.clear_color.b as f64,
-                    a: scene.clear_color.a as f64,
-                }
-            } else {
-                // Odd frames: slightly blue tint
-                wgpu::Color {
-                    r: scene.clear_color.r as f64,
-                    g: scene.clear_color.g as f64,
-                    b: (scene.clear_color.b as f64).min(1.0) + 0.05,
-                    a: scene.clear_color.a as f64,
-                }
-            }
-        };
-        #[cfg(not(debug_assertions))]
         let clear_color = wgpu::Color {
             r: scene.clear_color.r as f64,
             g: scene.clear_color.g as f64,
