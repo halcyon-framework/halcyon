@@ -1,4 +1,6 @@
 // RFC-R-020 Stage 4+10+12: Uniform definitions
+// Alpha model: PREMULTIPLIED - all outputs are (r*a, g*a, b*a, a)
+// Blend state: One / OneMinusSrcAlpha (premultiplied alpha blending)
 // Note: Struct size must be multiple of 8 (vec2 alignment) = 24 bytes
 struct RectGlobals {
     viewport_size: vec2<f32>,   // physical
@@ -44,8 +46,10 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // RFC-R-020: Global toggle - when disabled, skip all clipping
+    // All outputs use premultiplied alpha: (r*a, g*a, b*a, a)
+    let c = input.color;
     if (globals.rounded_clip_enabled < 0.5) {
-        return input.color;
+        return vec4<f32>(c.rgb * c.a, c.a);
     }
 
     // Skip all clipping if no rounded corners are active
@@ -55,7 +59,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                        rounded_clip.radii_logical.w > 0.0;
 
     if (!has_rounding) {
-        return input.color;
+        return vec4<f32>(c.rgb * c.a, c.a);
     }
 
     let frag_physical = input.position.xy;
@@ -73,7 +77,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Inner safe zone accept (AA-aware)
     if (local.x >= rounded_clip.inner_min.x && local.x <= rounded_clip.inner_max.x &&
         local.y >= rounded_clip.inner_min.y && local.y <= rounded_clip.inner_max.y) {
-        return input.color;
+        return vec4<f32>(c.rgb * c.a, c.a);
     }
 
     var coverage = 1.0;
@@ -116,5 +120,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
     if (coverage <= 0.0) { discard; }
 
-    return vec4<f32>(input.color.rgb, input.color.a * coverage);
+    // Premultiplied alpha with coverage: (r*a*cov, g*a*cov, b*a*cov, a*cov)
+    let final_alpha = c.a * coverage;
+    return vec4<f32>(c.rgb * final_alpha, final_alpha);
 }

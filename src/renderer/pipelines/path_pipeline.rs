@@ -340,6 +340,8 @@ impl PathPipeline {
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("fs_main"),
+                // Alpha model: PREMULTIPLIED - shader outputs (r*a, g*a, b*a, a)
+                // BlendComponent::OVER = One / OneMinusSrcAlpha (premultiplied blending)
                 targets: &[Some(wgpu::ColorTargetState {
                     format: config.format,
                     blend: Some(wgpu::BlendState {

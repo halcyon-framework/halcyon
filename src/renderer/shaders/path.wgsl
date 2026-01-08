@@ -1,3 +1,7 @@
+// Path pipeline shader
+// Alpha model: PREMULTIPLIED - all outputs are (r*a, g*a, b*a, a)
+// Blend state: One / OneMinusSrcAlpha (premultiplied alpha blending)
+
 // Globals uniform buffer (group 0, binding 0)
 struct Globals {
     viewport_size: vec2<f32>,  // Physical pixel dimensions (width, height)
