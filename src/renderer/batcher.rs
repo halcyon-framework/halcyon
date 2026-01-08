@@ -811,6 +811,10 @@ impl Batcher {
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     /// RFC-R-002: Assigns monotonically increasing order_key.
     /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
+    ///
+    /// **RFC-R-021 CONTRACT**: This function MUST use the rect pipeline (PrimitiveData::RoundedRect).
+    /// DO NOT route through path pipeline - it lacks per-batch GPU scissor clipping, causing
+    /// hover bleed across widget boundaries. See RFC-R-021-RoundedRect-Pipeline-Contract.md.
     pub fn add_rounded_rect(&mut self, rect: RectF, color: Color, radius: f32, z_index: ZIndex) {
         let scrolled_rect = self.apply_scroll_to_rect(rect);
         let clip_state = self.clip_state();
