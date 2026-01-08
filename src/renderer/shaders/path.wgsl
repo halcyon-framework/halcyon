@@ -98,5 +98,5 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
     // Output with premultiplied alpha
     let c = input.color;
-    return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+    return vec4<f32>(c.rgb * c.a, c.a);
 }

@@ -57,7 +57,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // All outputs use premultiplied alpha: (r*a, g*a, b*a, a)
     let c = input.color;
     if (globals.rounded_clip_enabled < 0.5) {
-        return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+        return vec4<f32>(1.0, 0.0, 1.0, 1.0); // DEBUG: magenta = rounded disabled
     }
 
     // Skip all clipping if no rounded corners are active
@@ -67,7 +67,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                        rounded_clip.radii_logical.w > 0.0;
 
     if (!has_rounding) {
-        return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+        return vec4<f32>(0.0, 1.0, 1.0, 1.0); // DEBUG: cyan = no rounding radii
     }
 
     let frag_physical = input.position.xy;
@@ -85,7 +85,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Inner safe zone accept (AA-aware)
     if (local.x >= rounded_clip.inner_min.x && local.x <= rounded_clip.inner_max.x &&
         local.y >= rounded_clip.inner_min.y && local.y <= rounded_clip.inner_max.y) {
-        return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+        return vec4<f32>(0.0, 1.0, 0.0, 1.0); // DEBUG: green = inner safe zone
     }
 
     var coverage = 1.0;
@@ -130,5 +130,5 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
     // Premultiplied alpha with coverage: (r*a*cov, g*a*cov, b*a*cov, a*cov)
     let final_alpha = c.a * coverage;
-    return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+    return vec4<f32>(1.0, 1.0, 0.0, 1.0); // DEBUG: yellow = coverage path
 }
