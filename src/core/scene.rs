@@ -336,19 +336,21 @@ pub struct BorderRectNode {
 
 /// Rectangle with rounded corners.
 ///
-/// **Semantic Contract (RFC-R-021):**
-/// RoundedRect defines the **silhouette** (shape boundary), NOT fill behavior.
+/// **Semantic Contract (Shape-Owned Silhouette):**
+/// RoundedRect defines the **silhouette** (shape boundary) via real geometry.
+/// The silhouette is NOT clip-defined - it uses PathBuilder::rounded_rect
+/// for true curved corners (4 quadratic arcs + 4 lines).
+///
 /// The silhouette must be invariant across visual states (hover, pressed, focus).
 /// Overlay layers must NOT redefine the shape - only fill color changes.
 ///
-/// **Implementation Status:**
-/// Currently renders as plain rect (silhouette NOT implemented).
-/// TODO (Phase 2+): Implement via clip/mask or dedicated path primitive.
+/// **Implementation:**
+/// Routed through the path pipeline (RFC-R-004) for tessellated rendering.
 #[derive(Debug, Clone)]
 pub struct RoundedRectNode {
     pub rect: RectF,
     pub color: Color,
-    /// Corner radius that defines the silhouette. NOT used by rect fill pipeline.
+    /// Corner radius defining the silhouette. Used by path tessellation.
     pub radius: f32,
     pub z_index: ZIndex,
 }
@@ -681,6 +683,15 @@ pub struct SceneBuilder {
     scroll_stack: Vec<((f32, f32), usize)>,
     /// Background clear color for the frame
     clear_color: Color,
+    /// DEBUG: Counter for push_rect calls this frame
+    #[cfg(debug_assertions)]
+    pub debug_rect_count: u32,
+    /// DEBUG: Counter for push_rounded_rect calls this frame
+    #[cfg(debug_assertions)]
+    pub debug_rounded_rect_count: u32,
+    /// DEBUG: Callsite info for rounded rects (file:line, rect, radius)
+    #[cfg(debug_assertions)]
+    pub debug_rounded_rect_callsites: Vec<(&'static str, u32, RectF, f32)>,
 }
 
 impl SceneBuilder {
@@ -690,6 +701,12 @@ impl SceneBuilder {
             clip_stack: Vec::new(),
             scroll_stack: Vec::new(),
             clear_color: Color::BLACK,
+            #[cfg(debug_assertions)]
+            debug_rect_count: 0,
+            #[cfg(debug_assertions)]
+            debug_rounded_rect_count: 0,
+            #[cfg(debug_assertions)]
+            debug_rounded_rect_callsites: Vec::new(),
         }
     }
 
@@ -830,7 +847,12 @@ impl SceneBuilder {
         }
     }
 
+    #[track_caller]
     pub fn push_rect(&mut self, rect: RectF, color: Color, z_index: ZIndex) {
+        #[cfg(debug_assertions)]
+        {
+            self.debug_rect_count += 1;
+        }
         self.nodes.push(SceneNode::Rect(RectNode {
             rect,
             color,
@@ -855,7 +877,15 @@ impl SceneBuilder {
         }));
     }
 
+    #[track_caller]
     pub fn push_rounded_rect(&mut self, rect: RectF, color: Color, radius: f32, z_index: ZIndex) {
+        #[cfg(debug_assertions)]
+        {
+            self.debug_rounded_rect_count += 1;
+            let loc = std::panic::Location::caller();
+            self.debug_rounded_rect_callsites
+                .push((loc.file(), loc.line(), rect, radius));
+        }
         self.nodes.push(SceneNode::RoundedRect(RoundedRectNode {
             rect,
             color,
@@ -1057,6 +1087,30 @@ impl SceneBuilder {
             owner_abs_rect: owner_abs,
             widget_id,
         }));
+    }
+
+    /// DEBUG: Print per-frame primitive counts and callsites.
+    /// Call this before build() to see what was pushed this frame.
+    #[cfg(debug_assertions)]
+    pub fn debug_print_stats(&self, label: &str) {
+        tracing::debug!(
+            "[SceneBuilder] {} | rect={} rounded_rect={}",
+            label,
+            self.debug_rect_count,
+            self.debug_rounded_rect_count
+        );
+        for (file, line, rect, radius) in &self.debug_rounded_rect_callsites {
+            tracing::debug!(
+                "  rounded_rect @ {}:{} | rect=({:.1},{:.1},{:.1},{:.1}) r={:.1}",
+                file,
+                line,
+                rect.x,
+                rect.y,
+                rect.width,
+                rect.height,
+                radius
+            );
+        }
     }
 
     /// RFC-R-001: Build the scene graph from accumulated nodes.

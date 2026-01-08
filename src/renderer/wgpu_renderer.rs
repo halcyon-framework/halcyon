@@ -1519,9 +1519,9 @@ impl WgpuRenderer {
                     }
                 }
                 PrimitiveData::RoundedRect { rect, color, .. } => {
-                    // RFC-R-021: RoundedRect renders as plain rect (temporarily).
-                    // Shape semantics must NOT be owned by rect pipeline.
-                    // TODO: Implement via clip/mask or path primitive (Phase 2+).
+                    // DEPRECATED: This branch is dead code.
+                    // RoundedRect now routes through path pipeline (add_rounded_rect -> add_path).
+                    // Kept for enum exhaustiveness; fallback renders as plain rect.
                     self.add_rect(rect, color, &mut vertices, &mut indices);
                 }
                 PrimitiveData::Text { .. } => {

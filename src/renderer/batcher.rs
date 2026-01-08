@@ -44,7 +44,7 @@
 
 use crate::core::math::{Point, RectF};
 use crate::core::scene::{Color, SceneNode, ZIndex};
-use crate::renderer::path::{PathDebugMode, PathDraw};
+use crate::renderer::path::{Path, PathDebugMode, PathDraw};
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -411,18 +411,12 @@ pub enum PrimitiveData {
         border_width: f32,
     },
     /// Rounded rectangle.
-    ///
-    /// **Semantic Contract (RFC-R-021):**
-    /// - RoundedRect defines **silhouette** (shape boundary), not fill behavior
-    /// - Radius field carries the shape definition but is NOT consumed by rect fill shader
-    /// - Silhouette must be resolved BEFORE fill layers are drawn
-    /// - Fill layers assume silhouette already exists (inherit shape from mask/clip)
-    ///
-    /// **Current Status:** Renders as plain rect. Silhouette implementation pending (Phase 2+).
+    /// **DEPRECATED**: This variant is no longer created.
+    /// RoundedRect now routes through the path pipeline as shape-owned geometry.
+    /// Kept for enum exhaustiveness; will be removed in future cleanup.
     RoundedRect {
         rect: RectF,
         color: Color,
-        /// Corner radius defining the silhouette. NOT used by rect fill pipeline.
         radius: f32,
     },
     /// Text placeholder (text handled separately by glyphon)
@@ -817,21 +811,80 @@ impl Batcher {
 
     /// Add a rounded rectangle primitive.
     ///
-    /// **Architecture (RFC-R-020 Stage 14):**
-    /// Uses clip-owned silhouette: push_clip with rounded corners, draw rect fill, pop_clip.
-    /// Per-batch dynamic uniform offsets ensure each clip is correctly applied without
-    /// the "last clip wins" overwrite bug.
+    /// **Architecture (Shape-Owned Silhouette):**
+    /// RoundedRect is shape-owned geometry, NOT clip-defined.
+    /// Uses PathBuilder::rounded_rect for real curved geometry (4 arcs + 4 lines)
+    /// routed through the path pipeline (RFC-R-004).
     ///
-    /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
-    /// RFC-R-002: Assigns monotonically increasing order_key.
+    /// The clip stack is NOT used for the silhouette - clips may still wrap
+    /// a RoundedRect externally for containment/masking, but never define it.
+    ///
     /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
     pub fn add_rounded_rect(&mut self, rect: RectF, color: Color, radius: f32, z_index: ZIndex) {
-        // RFC-R-020 Stage 14: Clip-owned silhouette for rounded rectangle
-        // Push clip with rounded corners, draw fill, pop clip
-        let rounded = crate::core::scene::RoundedCorners::uniform(radius);
-        self.push_clip(rect, Some(rounded));
-        self.add_rect(rect, color, z_index);
-        self.pop_clip();
+        // Apply scroll offset to position
+        let offset = self.current_scroll();
+        let scrolled_rect = RectF::new(
+            rect.x - offset.0,
+            rect.y - offset.1,
+            rect.width,
+            rect.height,
+        );
+
+        // Create path geometry with real curves (4 arcs + 4 lines)
+        let path = Path::rounded_rect(
+            scrolled_rect.x,
+            scrolled_rect.y,
+            scrolled_rect.width,
+            scrolled_rect.height,
+            radius,
+        );
+
+        // Tessellate to mesh
+        let mesh = path.to_mesh();
+
+        // DEBUG: Log geometry hash for stability verification
+        #[cfg(debug_assertions)]
+        {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = DefaultHasher::new();
+            // Hash rect + radius (geometry definition)
+            scrolled_rect.x.to_bits().hash(&mut hasher);
+            scrolled_rect.y.to_bits().hash(&mut hasher);
+            scrolled_rect.width.to_bits().hash(&mut hasher);
+            scrolled_rect.height.to_bits().hash(&mut hasher);
+            radius.to_bits().hash(&mut hasher);
+            // Hash mesh stats
+            mesh.vertices.len().hash(&mut hasher);
+            mesh.indices.len().hash(&mut hasher);
+            // Hash first few vertices for stability check
+            for v in mesh.vertices.iter().take(4) {
+                v[0].to_bits().hash(&mut hasher);
+                v[1].to_bits().hash(&mut hasher);
+            }
+            let geom_hash = hasher.finish();
+            tracing::debug!(
+                "[Batcher::add_rounded_rect] rect=({:.1},{:.1},{:.1},{:.1}) r={:.1} | verts={} idx={} hash={:016x} color=({:.2},{:.2},{:.2},{:.2})",
+                scrolled_rect.x,
+                scrolled_rect.y,
+                scrolled_rect.width,
+                scrolled_rect.height,
+                radius,
+                mesh.vertices.len(),
+                mesh.indices.len(),
+                geom_hash,
+                color.r,
+                color.g,
+                color.b,
+                color.a
+            );
+        }
+
+        // Create PathDraw with fill color
+        let color_arr = [color.r, color.g, color.b, color.a];
+        let path_draw = PathDraw::new(mesh, color_arr, 0); // 0 = fill
+
+        // Route through path pipeline
+        self.add_path(path_draw, z_index);
     }
 
     /// Add a text primitive (placeholder - actual text rendering via glyphon)
@@ -1096,7 +1149,7 @@ impl Batcher {
                 );
             }
             SceneNode::RoundedRect(rounded_node) => {
-                // RFC-R-020 Stage 14: Route through add_rounded_rect for clip-owned silhouette
+                // Shape-owned geometry: routes through path pipeline with real curves
                 self.add_rounded_rect(
                     rounded_node.rect,
                     rounded_node.color,
@@ -1476,7 +1529,7 @@ pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
                 (4, 6) // Just the fill rect
             }
         }
-        PrimitiveData::RoundedRect { .. } => (4, 6), // Same for now (SDF shader would handle corners)
+        PrimitiveData::RoundedRect { .. } => (4, 6), // DEPRECATED: dead code, routes through path pipeline
         PrimitiveData::Text { .. } => (0, 0),        // Text handled separately
         PrimitiveData::Image { .. } => (4, 6),       // Same as rect
         // RFC-R-003: Shape primitives (Stage 1 - no geometry yet)
