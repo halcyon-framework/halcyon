@@ -410,10 +410,19 @@ pub enum PrimitiveData {
         border_color: Color,
         border_width: f32,
     },
-    /// Rounded rectangle
+    /// Rounded rectangle.
+    ///
+    /// **Semantic Contract (RFC-R-021):**
+    /// - RoundedRect defines **silhouette** (shape boundary), not fill behavior
+    /// - Radius field carries the shape definition but is NOT consumed by rect fill shader
+    /// - Silhouette must be resolved BEFORE fill layers are drawn
+    /// - Fill layers assume silhouette already exists (inherit shape from mask/clip)
+    ///
+    /// **Current Status:** Renders as plain rect. Silhouette implementation pending (Phase 2+).
     RoundedRect {
         rect: RectF,
         color: Color,
+        /// Corner radius defining the silhouette. NOT used by rect fill pipeline.
         radius: f32,
     },
     /// Text placeholder (text handled separately by glyphon)

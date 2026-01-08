@@ -30,19 +30,13 @@ use crate::renderer::text_vertex::TextVertex;
 use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 
-/// Vertex for rectangle rendering
-/// Supports rounded corners via SDF in fragment shader.
+/// Vertex for rectangle rendering.
+/// Rect pipeline is a dumb, batchable quad renderer - NO shape semantics.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct RectVertex {
     position: [f32; 2],
     color: [f32; 4],
-    /// Logical rect bounds: [x, y, width, height]
-    rect_bounds: [f32; 4],
-    /// Corner radius in logical pixels (uniform for all corners)
-    radius: f32,
-    /// Padding for alignment (total struct size should be multiple of 4)
-    _padding: [f32; 3],
 }
 
 impl RectVertex {
@@ -62,18 +56,6 @@ impl RectVertex {
                     offset: 8,
                     shader_location: 1,
                     format: wgpu::VertexFormat::Float32x4,
-                },
-                // rect_bounds: vec4<f32> @ location(2)
-                wgpu::VertexAttribute {
-                    offset: 24,
-                    shader_location: 2,
-                    format: wgpu::VertexFormat::Float32x4,
-                },
-                // radius: f32 @ location(3)
-                wgpu::VertexAttribute {
-                    offset: 40,
-                    shader_location: 3,
-                    format: wgpu::VertexFormat::Float32,
                 },
             ],
         }
@@ -1511,6 +1493,22 @@ impl WgpuRenderer {
     /// Uses FrameBatches totals to pre-allocate buffers so geometry layout matches
     /// the batch index ranges exactly. Geometry order strictly follows the
     /// flattened primitive order produced by the batcher.
+    ///
+    /// # Architectural Constraint (PERMANENT)
+    ///
+    /// **Rect pipeline must NEVER own shape semantics.**
+    ///
+    /// The rect pipeline is a dumb, batchable quad renderer. It must NOT:
+    /// - Contain SDF math for shape computation
+    /// - Have per-primitive masking logic
+    /// - Define silhouettes (shape boundaries)
+    ///
+    /// Shape (silhouette) ownership belongs to:
+    /// - Clip/mask system (preferred)
+    /// - Path primitive with per-batch scissor
+    ///
+    /// If you are tempted to add shape semantics to rect vertices or shader,
+    /// **STOP**. That path is architecturally invalid. See RFC-R-021.
     fn build_buffers_from_primitives(
         &self,
         frame_batches: &FrameBatches,
@@ -1559,14 +1557,11 @@ impl WgpuRenderer {
                         self.add_rect(&right, border_color, &mut vertices, &mut indices);
                     }
                 }
-                PrimitiveData::RoundedRect {
-                    rect,
-                    color,
-                    radius,
-                } => {
-                    // RFC-R-021: RoundedRect with SDF-based corner rendering
-                    // Radius is passed to shader for per-rect AA rounded corners.
-                    self.add_rect_with_radius(rect, color, *radius, &mut vertices, &mut indices);
+                PrimitiveData::RoundedRect { rect, color, .. } => {
+                    // RFC-R-021: RoundedRect renders as plain rect (temporarily).
+                    // Shape semantics must NOT be owned by rect pipeline.
+                    // TODO: Implement via clip/mask or path primitive (Phase 2+).
+                    self.add_rect(rect, color, &mut vertices, &mut indices);
                 }
                 PrimitiveData::Text { .. } => {
                     // Text is handled by NativeFontBackend via collect_text_quads.
@@ -2195,51 +2190,26 @@ impl WgpuRenderer {
         vertices: &mut Vec<RectVertex>,
         indices: &mut Vec<u16>,
     ) {
-        // Non-rounded rect: radius = 0
-        self.add_rect_with_radius(rect, color, 0.0, vertices, indices);
-    }
-
-    fn add_rect_with_radius(
-        &self,
-        rect: &RectF,
-        color: &Color,
-        radius: f32,
-        vertices: &mut Vec<RectVertex>,
-        indices: &mut Vec<u16>,
-    ) {
         let (x0, y0, x1, y1) = self.rect_to_ndc(rect);
 
         let base = vertices.len() as u16;
         let color_array = [color.r, color.g, color.b, color.a];
-        let rect_bounds = [rect.x, rect.y, rect.width, rect.height];
 
         vertices.push(RectVertex {
             position: [x0, y0],
             color: color_array,
-            rect_bounds,
-            radius,
-            _padding: [0.0; 3],
         });
         vertices.push(RectVertex {
             position: [x1, y0],
             color: color_array,
-            rect_bounds,
-            radius,
-            _padding: [0.0; 3],
         });
         vertices.push(RectVertex {
             position: [x1, y1],
             color: color_array,
-            rect_bounds,
-            radius,
-            _padding: [0.0; 3],
         });
         vertices.push(RectVertex {
             position: [x0, y1],
             color: color_array,
-            rect_bounds,
-            radius,
-            _padding: [0.0; 3],
         });
 
         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);

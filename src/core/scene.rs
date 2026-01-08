@@ -334,11 +334,21 @@ pub struct BorderRectNode {
     pub z_index: ZIndex,
 }
 
-/// Rectangle with rounded corners
+/// Rectangle with rounded corners.
+///
+/// **Semantic Contract (RFC-R-021):**
+/// RoundedRect defines the **silhouette** (shape boundary), NOT fill behavior.
+/// The silhouette must be invariant across visual states (hover, pressed, focus).
+/// Overlay layers must NOT redefine the shape - only fill color changes.
+///
+/// **Implementation Status:**
+/// Currently renders as plain rect (silhouette NOT implemented).
+/// TODO (Phase 2+): Implement via clip/mask or dedicated path primitive.
 #[derive(Debug, Clone)]
 pub struct RoundedRectNode {
     pub rect: RectF,
     pub color: Color,
+    /// Corner radius that defines the silhouette. NOT used by rect fill pipeline.
     pub radius: f32,
     pub z_index: ZIndex,
 }
