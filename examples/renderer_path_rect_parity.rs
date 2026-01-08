@@ -1,6 +1,6 @@
 //! Renderer Path/Rect Parity Test
 //!
-//! Deterministic visual comparison between primitive rect and path rounded rect pipelines.
+//! This test compares identical square geometry rendered via rect vs path pipelines.
 //!
 //! Controls:
 //! - Space: Cycle through display modes (Both | Primitive Only | Path Only | Blink Diff)
@@ -23,7 +23,6 @@ use std::rc::Rc;
 const RECT_SIZE: f32 = 100.0;
 const PADDING: f32 = 30.0;
 const GAP: f32 = 15.0;
-const RADIUS: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum DisplayMode {
@@ -137,7 +136,7 @@ impl ParityWidget {
             cx.scene.push_rect(rect, color, 1);
         }
 
-        // Column 2: Path rounded rect (or empty)
+        // Column 2: Path rect as square (radius=0 for parity test)
         if show_path {
             let path_x = if show_primitive {
                 x + RECT_SIZE + GAP
@@ -145,7 +144,7 @@ impl ParityWidget {
                 x
             };
             let rect = RectF::new(path_x, y, RECT_SIZE, RECT_SIZE);
-            cx.scene.push_rounded_rect(rect, color, RADIUS, 1);
+            cx.scene.push_rounded_rect(rect, color, 0.0, 1);
         }
 
         // Label below
