@@ -815,25 +815,24 @@ impl Batcher {
         });
     }
 
-    /// Add a rounded rectangle primitive via clip ownership.
+    /// Add a rounded rectangle primitive.
     ///
-    /// RFC-R-022 Phase 3: Silhouette is owned by clip system, not fill pipeline.
-    /// Transformed into: push_clip(rounded) → add_rect → pop_clip
+    /// **Architecture Note (RFC-R-020 constraint):**
+    /// The rounded clip uniform buffer is a SINGLE global buffer. Per-RoundedRect
+    /// clip wrapping (push_clip → add_rect → pop_clip) causes uniform overwrites
+    /// during command encoding, making all batches see the LAST clip value.
     ///
-    /// This ensures:
-    /// - Rect pipeline stays pure (no shape semantics)
-    /// - Silhouette is invariant across visual states
-    /// - No SDF math in rect shader
+    /// For now, RoundedRect renders as a plain rect. The `radius` parameter is
+    /// preserved for future use when multi-clip support is implemented.
+    /// Rounded clipping is available via explicit ClipNode in the scene graph.
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     /// RFC-R-002: Assigns monotonically increasing order_key.
     /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
-    pub fn add_rounded_rect(&mut self, rect: RectF, color: Color, radius: f32, z_index: ZIndex) {
-        // RFC-R-022: Clip-owned silhouette
-        let rounded = Some(crate::core::scene::RoundedCorners::uniform(radius));
-        self.push_clip(rect, rounded);
+    pub fn add_rounded_rect(&mut self, rect: RectF, color: Color, _radius: f32, z_index: ZIndex) {
+        // RFC-R-020 limitation: single rounded clip buffer, cannot do per-primitive clips
+        // Render as plain rect; widget layer can use ClipNode for rounded clipping
         self.add_rect(rect, color, z_index);
-        self.pop_clip();
     }
 
     /// Add a text primitive (placeholder - actual text rendering via glyphon)
@@ -1098,17 +1097,10 @@ impl Batcher {
                 );
             }
             SceneNode::RoundedRect(rounded_node) => {
-                // Phase 3 (RFC-R-022): Clip-owned silhouette.
-                // Option 2 — Batcher-Level Expansion:
-                // RoundedRect is transformed into: push_clip → rect → pop_clip
-                // This ensures silhouette is owned by clip system, not fill pipeline.
-                // Rect pipeline stays pure (no shape semantics).
-                let rounded = Some(crate::core::scene::RoundedCorners::uniform(
-                    rounded_node.radius,
-                ));
-                self.push_clip(rounded_node.rect, rounded);
+                // RFC-R-020 limitation: single rounded clip buffer cannot support per-primitive clips.
+                // Per-RoundedRect clip wrapping causes uniform overwrites during command encoding.
+                // Render as plain rect; radius preserved in node for widget-level ClipNode usage.
                 self.add_rect(rounded_node.rect, rounded_node.color, rounded_node.z_index);
-                self.pop_clip();
             }
             SceneNode::Text(text_node) => {
                 self.add_text(
