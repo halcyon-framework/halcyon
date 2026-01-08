@@ -1248,6 +1248,17 @@ impl WidgetTree {
         }
     }
 
+    /// Replace only the widget at a node, keeping the existing rect unchanged.
+    ///
+    /// This is safe to call during build() because it doesn't mutate the rect.
+    /// Use this for placeholder replacement patterns where layout will set the
+    /// rect later.
+    pub fn replace_widget_only(&mut self, node_id: NodeId, widget: Box<dyn Widget>) {
+        if let Some(node) = self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
+            node.widget = widget;
+        }
+    }
+
     // ========================================================================
     // RFC-HAL-024: Absolute Coordinate Computation
     // ========================================================================
