@@ -682,7 +682,7 @@ impl WgpuRenderer {
                 label: Some("Rect Globals Bind Group Layout"),
                 entries: &[wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -2171,7 +2171,10 @@ impl WgpuRenderer {
         vertices: &mut Vec<RectVertex>,
         indices: &mut Vec<u16>,
     ) {
-        let (x0, y0, x1, y1) = self.rect_to_ndc(rect);
+        let x0 = rect.x;
+        let y0 = rect.y;
+        let x1 = rect.x + rect.width;
+        let y1 = rect.y + rect.height;
 
         let base = vertices.len() as u16;
         let color_array = [color.r, color.g, color.b, color.a];
@@ -2194,17 +2197,6 @@ impl WgpuRenderer {
         });
 
         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-    }
-
-    fn rect_to_ndc(&self, rect: &RectF) -> (f32, f32, f32, f32) {
-        // Convert logical pixel coordinates to NDC
-        // rect is in logical pixels, self.width/height are logical
-        // This is correct: logical / logical = normalized [0,1], then scaled to NDC [-1,1]
-        let x0 = (rect.x / self.width as f32) * 2.0 - 1.0;
-        let y0 = 1.0 - (rect.y / self.height as f32) * 2.0;
-        let x1 = ((rect.x + rect.width) / self.width as f32) * 2.0 - 1.0;
-        let y1 = 1.0 - ((rect.y + rect.height) / self.height as f32) * 2.0;
-        (x0, y0, x1, y1)
     }
 
     /// Convert text quad to NDC using physical coordinates.

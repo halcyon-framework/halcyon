@@ -38,7 +38,15 @@ struct VertexOutput {
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
-    output.position = vec4<f32>(input.position, 0.0, 1.0);
+
+    let logical_pos = input.position;
+    let physical_pos = logical_pos * globals.scale_factor;
+    let ndc = vec2<f32>(
+        (physical_pos.x / globals.viewport_size.x) * 2.0 - 1.0,
+        1.0 - (physical_pos.y / globals.viewport_size.y) * 2.0
+    );
+
+    output.position = vec4<f32>(ndc, 0.0, 1.0);
     output.color = input.color;
     return output;
 }
