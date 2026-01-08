@@ -31,11 +31,18 @@ use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 
 /// Vertex for rectangle rendering
+/// Supports rounded corners via SDF in fragment shader.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct RectVertex {
     position: [f32; 2],
     color: [f32; 4],
+    /// Logical rect bounds: [x, y, width, height]
+    rect_bounds: [f32; 4],
+    /// Corner radius in logical pixels (uniform for all corners)
+    radius: f32,
+    /// Padding for alignment (total struct size should be multiple of 4)
+    _padding: [f32; 3],
 }
 
 impl RectVertex {
@@ -44,15 +51,29 @@ impl RectVertex {
             array_stride: std::mem::size_of::<RectVertex>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &[
+                // position: vec2<f32> @ location(0)
                 wgpu::VertexAttribute {
                     offset: 0,
                     shader_location: 0,
                     format: wgpu::VertexFormat::Float32x2,
                 },
+                // color: vec4<f32> @ location(1)
                 wgpu::VertexAttribute {
                     offset: 8,
                     shader_location: 1,
                     format: wgpu::VertexFormat::Float32x4,
+                },
+                // rect_bounds: vec4<f32> @ location(2)
+                wgpu::VertexAttribute {
+                    offset: 24,
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+                // radius: f32 @ location(3)
+                wgpu::VertexAttribute {
+                    offset: 40,
+                    shader_location: 3,
+                    format: wgpu::VertexFormat::Float32,
                 },
             ],
         }
@@ -1538,10 +1559,14 @@ impl WgpuRenderer {
                         self.add_rect(&right, border_color, &mut vertices, &mut indices);
                     }
                 }
-                PrimitiveData::RoundedRect { rect, color, .. } => {
-                    // For now rounded rects are rendered as plain rects;
-                    // SDF corner handling will come with the path/clip RFCs.
-                    self.add_rect(rect, color, &mut vertices, &mut indices);
+                PrimitiveData::RoundedRect {
+                    rect,
+                    color,
+                    radius,
+                } => {
+                    // RFC-R-021: RoundedRect with SDF-based corner rendering
+                    // Radius is passed to shader for per-rect AA rounded corners.
+                    self.add_rect_with_radius(rect, color, *radius, &mut vertices, &mut indices);
                 }
                 PrimitiveData::Text { .. } => {
                     // Text is handled by NativeFontBackend via collect_text_quads.
@@ -2170,26 +2195,51 @@ impl WgpuRenderer {
         vertices: &mut Vec<RectVertex>,
         indices: &mut Vec<u16>,
     ) {
+        // Non-rounded rect: radius = 0
+        self.add_rect_with_radius(rect, color, 0.0, vertices, indices);
+    }
+
+    fn add_rect_with_radius(
+        &self,
+        rect: &RectF,
+        color: &Color,
+        radius: f32,
+        vertices: &mut Vec<RectVertex>,
+        indices: &mut Vec<u16>,
+    ) {
         let (x0, y0, x1, y1) = self.rect_to_ndc(rect);
 
         let base = vertices.len() as u16;
         let color_array = [color.r, color.g, color.b, color.a];
+        let rect_bounds = [rect.x, rect.y, rect.width, rect.height];
 
         vertices.push(RectVertex {
             position: [x0, y0],
             color: color_array,
+            rect_bounds,
+            radius,
+            _padding: [0.0; 3],
         });
         vertices.push(RectVertex {
             position: [x1, y0],
             color: color_array,
+            rect_bounds,
+            radius,
+            _padding: [0.0; 3],
         });
         vertices.push(RectVertex {
             position: [x1, y1],
             color: color_array,
+            rect_bounds,
+            radius,
+            _padding: [0.0; 3],
         });
         vertices.push(RectVertex {
             position: [x0, y1],
             color: color_array,
+            rect_bounds,
+            radius,
+            _padding: [0.0; 3],
         });
 
         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
