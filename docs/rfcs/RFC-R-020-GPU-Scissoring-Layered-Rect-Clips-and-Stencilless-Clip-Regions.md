@@ -45,6 +45,62 @@
 
 ---
 
+# **Invariants**
+
+## **AA-RECT-INV-01: Unified Analytic Anti-Aliasing**
+
+**Statement:**
+All rectangle edges participate in analytic anti-aliasing.
+A rectangle with `radius = 0` is treated as a degenerate rounded rectangle.
+No shader path may bypass edge coverage computation based on radius.
+
+**Scope:**
+This invariant applies equally to:
+* Primitive rect pipeline (`rect.wgsl`)
+* Path-based rect pipeline (`path.wgsl`)
+
+**Requirements:**
+
+1. **AA is edge-based, not shape-based**
+   - Every edge (straight or curved) receives distance-based coverage
+   - Signed distance field (SDF) computation must handle `radius = 0` naturally
+   - No boolean `has_rounding` branches that skip coverage math
+
+2. **Forbidden patterns:**
+   ```wgsl
+   // FORBIDDEN: Early return skipping AA
+   if (!has_rounding) {
+       return vec4<f32>(c.rgb * c.a, c.a);
+   }
+   ```
+
+3. **Required pattern:**
+   ```wgsl
+   // REQUIRED: Unified coverage for all edges
+   let d = rounded_box_sdf(local, half_size, corner_radii);
+   let coverage = 1.0 - smoothstep(-aa, aa, d);
+   return vec4<f32>(c.rgb * c.a * coverage, c.a * coverage);
+   ```
+
+4. **Rect / path pipeline constraints:**
+   - Pipelines may differ only in distance computation method
+   - Pipelines must NOT differ in:
+     - When AA runs (always)
+     - How coverage is applied (premultiplied alpha)
+     - How final color is computed
+
+**Rationale:**
+
+* **Prevents coverage discontinuities** — No visible seam between rounded corners and straight edges
+* **Guarantees rect/path visual equivalence** — Both pipelines produce identical output for identical geometry
+* **Eliminates AA fringe artifacts** — Empty pixels and halos at edges are structurally impossible
+* **Simplifies reasoning** — Single code path, no special cases to audit
+
+**Violation consequences:**
+Any shader fast-path that bypasses edge AA creates a class of visual artifacts that cannot be fixed by parameter tuning.
+
+---
+
 **Implements:**
 A high-performance, **stencil-free**, **depth-free**, **GPU scissor stack** for rectangular clips and layered cutouts.
 The goal is:

@@ -51,6 +51,16 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     return output;
 }
 
+// RFC-R-020 AA-RECT-INV-01: Rounded box signed distance field
+// Handles all corner radii including radius=0 (degenerate to box SDF)
+// p = position relative to box center
+// b = half-size of box
+// r = corner radius for the current quadrant
+fn rounded_box_sdf(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
+    let q = abs(p) - b + r;
+    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // RFC-R-020: Global toggle - when disabled, skip all clipping
@@ -61,73 +71,48 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(c.rgb * c.a, c.a);
     }
 
-    // Skip all clipping if no rounded corners are active
-    let has_rounding = rounded_clip.radii_logical.x > 0.0 ||
-                       rounded_clip.radii_logical.y > 0.0 ||
-                       rounded_clip.radii_logical.z > 0.0 ||
-                       rounded_clip.radii_logical.w > 0.0;
-
-    if (!has_rounding) {
-        // No rounding - output premultiplied color directly
-        return vec4<f32>(c.rgb * c.a, c.a);
-    }
-
     let frag_physical = input.position.xy;
     let frag_logical = frag_physical / globals.scale_factor;
     let aa = globals.aa_radius_logical;
     let local = frag_logical - rounded_clip.rect_logical.xy;
     let rect_size = rounded_clip.rect_logical.zw;
 
-    // Outer bounds reject (AA-extended rect)
+    // Outer bounds reject (AA-extended rect) - performance optimization only
     if (local.x < rounded_clip.outer_min.x || local.y < rounded_clip.outer_min.y ||
         local.x > rounded_clip.outer_max.x || local.y > rounded_clip.outer_max.y) {
         discard;
     }
 
-    // Inner safe zone accept (AA-aware)
-    if (local.x >= rounded_clip.inner_min.x && local.x <= rounded_clip.inner_max.x &&
-        local.y >= rounded_clip.inner_min.y && local.y <= rounded_clip.inner_max.y) {
-        // Inside safe zone - output premultiplied color directly
-        return vec4<f32>(c.rgb * c.a, c.a);
+    // RFC-R-020 AA-RECT-INV-01: Unified SDF-based AA for all edges
+    // No has_rounding fast-path - radius=0 is handled naturally by SDF
+    let half_size = rect_size * 0.5;
+    let p = local - half_size;  // Center-relative position
+
+    // Select corner radius based on quadrant
+    let radii = rounded_clip.radii_logical;
+    var r: f32;
+    if (p.x < 0.0) {
+        if (p.y < 0.0) {
+            r = radii.x; // top-left
+        } else {
+            r = radii.z; // bottom-left
+        }
+    } else {
+        if (p.y < 0.0) {
+            r = radii.y; // top-right
+        } else {
+            r = radii.w; // bottom-right
+        }
     }
 
-    var coverage = 1.0;
+    // Compute signed distance (negative inside, positive outside)
+    let d = rounded_box_sdf(p, half_size, r);
 
-    // Top-left corner
-    let tl_r = rounded_clip.radii_logical.x;
-    if (tl_r > 0.0 && local.x < tl_r && local.y < tl_r) {
-        let center = vec2<f32>(tl_r, tl_r);
-        let dist = distance(local, center);
-        if (dist > tl_r + aa) { discard; }
-        coverage = min(coverage, 1.0 - smoothstep(tl_r, tl_r + aa, dist));
-    }
-
-    // Top-right corner
-    let tr_r = rounded_clip.radii_logical.y;
-    if (tr_r > 0.0 && local.x > rect_size.x - tr_r && local.y < tr_r) {
-        let center = vec2<f32>(rect_size.x - tr_r, tr_r);
-        let dist = distance(local, center);
-        if (dist > tr_r + aa) { discard; }
-        coverage = min(coverage, 1.0 - smoothstep(tr_r, tr_r + aa, dist));
-    }
-
-    // Bottom-left corner
-    let bl_r = rounded_clip.radii_logical.z;
-    if (bl_r > 0.0 && local.x < bl_r && local.y > rect_size.y - bl_r) {
-        let center = vec2<f32>(bl_r, rect_size.y - bl_r);
-        let dist = distance(local, center);
-        if (dist > bl_r + aa) { discard; }
-        coverage = min(coverage, 1.0 - smoothstep(bl_r, bl_r + aa, dist));
-    }
-
-    // Bottom-right corner
-    let br_r = rounded_clip.radii_logical.w;
-    if (br_r > 0.0 && local.x > rect_size.x - br_r && local.y > rect_size.y - br_r) {
-        let center = vec2<f32>(rect_size.x - br_r, rect_size.y - br_r);
-        let dist = distance(local, center);
-        if (dist > br_r + aa) { discard; }
-        coverage = min(coverage, 1.0 - smoothstep(br_r, br_r + aa, dist));
-    }
+    // Coverage: smoothstep from -aa to +aa around the boundary (d=0)
+    // Inside (d < -aa): coverage = 1.0
+    // Outside (d > aa): coverage = 0.0
+    // Boundary: smooth transition
+    let coverage = 1.0 - smoothstep(-aa, aa, d);
 
     if (coverage <= 0.0) { discard; }
 
