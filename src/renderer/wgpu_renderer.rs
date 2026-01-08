@@ -1696,6 +1696,7 @@ impl WgpuRenderer {
                     fill_color,
                     border_color,
                     border_width,
+                    radius: _,
                 } => {
                     // Draw fill first
                     self.add_rect(rect, fill_color, &mut vertices, &mut indices);

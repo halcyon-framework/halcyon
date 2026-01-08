@@ -47,57 +47,59 @@
 
 # **Invariants**
 
-## **AA-RECT-INV-01: Unified Analytic Anti-Aliasing**
+## **AA-CLIP-INV-01: Unified Analytic Anti-Aliasing for Rounded Clip Edges**
 
 **Statement:**
-All rectangle edges participate in analytic anti-aliasing.
-A rectangle with `radius = 0` is treated as a degenerate rounded rectangle.
-No shader path may bypass edge coverage computation based on radius.
+All rounded clip edges in `rect.wgsl` participate in analytic anti-aliasing.
+A clip with `radius = 0` on any corner still receives edge-based AA for that region.
+No shader path may bypass clip edge coverage computation based on whether radii are zero.
 
 **Scope:**
-This invariant applies equally to:
-* Primitive rect pipeline (`rect.wgsl`)
-* Path-based rect pipeline (`path.wgsl`)
+This invariant applies to the **rounded clip shader** (`rect.wgsl`) only.
+It does NOT apply to:
+* Path pipeline (`path.wgsl`) — tessellated geometry, clip is rectangular bounds only
+* Shape silhouette AA — out of scope; this invariant governs clip mask edges
 
 **Requirements:**
 
-1. **AA is edge-based, not shape-based**
-   - Every edge (straight or curved) receives distance-based coverage
-   - Signed distance field (SDF) computation must handle `radius = 0` naturally
+1. **AA is edge-based, not radius-based**
+   - Every clip edge (straight or curved) receives distance-based coverage
+   - Per-corner radii (`radii_logical: vec4`) must be handled correctly (TL/TR/BL/BR)
    - No boolean `has_rounding` branches that skip coverage math
 
 2. **Forbidden patterns:**
    ```wgsl
-   // FORBIDDEN: Early return skipping AA
+   // FORBIDDEN: Early return skipping AA based on radii
    if (!has_rounding) {
        return vec4<f32>(c.rgb * c.a, c.a);
    }
    ```
 
-3. **Required pattern:**
+3. **Allowed performance shortcuts:**
    ```wgsl
-   // REQUIRED: Unified coverage for all edges
-   let d = rounded_box_sdf(local, half_size, corner_radii);
-   let coverage = 1.0 - smoothstep(-aa, aa, d);
-   return vec4<f32>(c.rgb * c.a * coverage, c.a * coverage);
+   // ALLOWED: Outer reject (definitely outside clip + AA band)
+   if (outside_outer_bounds) { discard; }
+
+   // ALLOWED: Inner accept (proven coverage=1.0, >= aa from all boundaries)
+   if (inside_inner_bounds) { return vec4<f32>(c.rgb * c.a, c.a); }
    ```
 
-4. **Rect / path pipeline constraints:**
-   - Pipelines may differ only in distance computation method
-   - Pipelines must NOT differ in:
-     - When AA runs (always)
-     - How coverage is applied (premultiplied alpha)
-     - How final color is computed
+4. **Per-corner distance computation:**
+   - Corner zones use circular distance to corner center
+   - Straight edge zones use linear distance to edge
+   - Coverage via `smoothstep` in both cases
+   - No uniform-radius SDF that ignores per-corner radii
 
 **Rationale:**
 
 * **Prevents coverage discontinuities** — No visible seam between rounded corners and straight edges
-* **Guarantees rect/path visual equivalence** — Both pipelines produce identical output for identical geometry
-* **Eliminates AA fringe artifacts** — Empty pixels and halos at edges are structurally impossible
-* **Simplifies reasoning** — Single code path, no special cases to audit
+* **Correct per-corner radii** — Mixed radii (e.g., TL=8, TR=0, BL=4, BR=12) render correctly
+* **Eliminates AA fringe artifacts** — Empty pixels at clip edges are structurally impossible
 
-**Violation consequences:**
-Any shader fast-path that bypasses edge AA creates a class of visual artifacts that cannot be fixed by parameter tuning.
+**Path pipeline note:**
+The path pipeline (`path.wgsl`) uses tessellated geometry and rectangular clip bounds.
+Edge AA for path shapes comes from tessellation quality or MSAA, not fragment shader coverage.
+This invariant does not govern path pipeline AA behavior.
 
 ---
 

@@ -51,16 +51,6 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     return output;
 }
 
-// RFC-R-020 AA-RECT-INV-01: Rounded box signed distance field
-// Handles all corner radii including radius=0 (degenerate to box SDF)
-// p = position relative to box center
-// b = half-size of box
-// r = corner radius for the current quadrant
-fn rounded_box_sdf(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
-    let q = abs(p) - b + r;
-    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
-}
-
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // RFC-R-020: Global toggle - when disabled, skip all clipping
@@ -77,42 +67,96 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let local = frag_logical - rounded_clip.rect_logical.xy;
     let rect_size = rounded_clip.rect_logical.zw;
 
-    // Outer bounds reject (AA-extended rect) - performance optimization only
+    // Outer bounds reject (AA-extended rect) - valid performance optimization
     if (local.x < rounded_clip.outer_min.x || local.y < rounded_clip.outer_min.y ||
         local.x > rounded_clip.outer_max.x || local.y > rounded_clip.outer_max.y) {
         discard;
     }
 
-    // RFC-R-020 AA-RECT-INV-01: Unified SDF-based AA for all edges
-    // No has_rounding fast-path - radius=0 is handled naturally by SDF
-    let half_size = rect_size * 0.5;
-    let p = local - half_size;  // Center-relative position
-
-    // Select corner radius based on quadrant
-    let radii = rounded_clip.radii_logical;
-    var r: f32;
-    if (p.x < 0.0) {
-        if (p.y < 0.0) {
-            r = radii.x; // top-left
-        } else {
-            r = radii.z; // bottom-left
-        }
-    } else {
-        if (p.y < 0.0) {
-            r = radii.y; // top-right
-        } else {
-            r = radii.w; // bottom-right
-        }
+    // Inner safe zone accept - valid: proves coverage=1.0 (>= aa from all boundaries)
+    if (local.x >= rounded_clip.inner_min.x && local.x <= rounded_clip.inner_max.x &&
+        local.y >= rounded_clip.inner_min.y && local.y <= rounded_clip.inner_max.y) {
+        return vec4<f32>(c.rgb * c.a, c.a);
     }
 
-    // Compute signed distance (negative inside, positive outside)
-    let d = rounded_box_sdf(p, half_size, r);
+    // RFC-R-020 AA-CLIP-INV-01: Per-corner + straight edge AA
+    // No has_rounding fast-path - all clip edges get AA regardless of radii
+    let tl_r = rounded_clip.radii_logical.x;
+    let tr_r = rounded_clip.radii_logical.y;
+    let bl_r = rounded_clip.radii_logical.z;
+    let br_r = rounded_clip.radii_logical.w;
 
-    // Coverage: smoothstep from -aa to +aa around the boundary (d=0)
-    // Inside (d < -aa): coverage = 1.0
-    // Outside (d > aa): coverage = 0.0
-    // Boundary: smooth transition
-    let coverage = 1.0 - smoothstep(-aa, aa, d);
+    var coverage = 1.0;
+
+    // Top-left corner zone
+    if (local.x < tl_r && local.y < tl_r) {
+        if (tl_r > 0.0) {
+            // Rounded corner: circular distance
+            let center = vec2<f32>(tl_r, tl_r);
+            let dist = distance(local, center);
+            if (dist > tl_r + aa) { discard; }
+            coverage = min(coverage, 1.0 - smoothstep(tl_r, tl_r + aa, dist));
+        } else {
+            // Sharp corner (radius=0): use max of edge distances
+            let edge_dist = max(-local.x, -local.y);
+            coverage = min(coverage, 1.0 - smoothstep(0.0, aa, edge_dist));
+        }
+    }
+    // Top-right corner zone
+    else if (local.x > rect_size.x - tr_r && local.y < tr_r) {
+        if (tr_r > 0.0) {
+            let center = vec2<f32>(rect_size.x - tr_r, tr_r);
+            let dist = distance(local, center);
+            if (dist > tr_r + aa) { discard; }
+            coverage = min(coverage, 1.0 - smoothstep(tr_r, tr_r + aa, dist));
+        } else {
+            let edge_dist = max(local.x - rect_size.x, -local.y);
+            coverage = min(coverage, 1.0 - smoothstep(0.0, aa, edge_dist));
+        }
+    }
+    // Bottom-left corner zone
+    else if (local.x < bl_r && local.y > rect_size.y - bl_r) {
+        if (bl_r > 0.0) {
+            let center = vec2<f32>(bl_r, rect_size.y - bl_r);
+            let dist = distance(local, center);
+            if (dist > bl_r + aa) { discard; }
+            coverage = min(coverage, 1.0 - smoothstep(bl_r, bl_r + aa, dist));
+        } else {
+            let edge_dist = max(-local.x, local.y - rect_size.y);
+            coverage = min(coverage, 1.0 - smoothstep(0.0, aa, edge_dist));
+        }
+    }
+    // Bottom-right corner zone
+    else if (local.x > rect_size.x - br_r && local.y > rect_size.y - br_r) {
+        if (br_r > 0.0) {
+            let center = vec2<f32>(rect_size.x - br_r, rect_size.y - br_r);
+            let dist = distance(local, center);
+            if (dist > br_r + aa) { discard; }
+            coverage = min(coverage, 1.0 - smoothstep(br_r, br_r + aa, dist));
+        } else {
+            let edge_dist = max(local.x - rect_size.x, local.y - rect_size.y);
+            coverage = min(coverage, 1.0 - smoothstep(0.0, aa, edge_dist));
+        }
+    }
+    // Straight edge zones (between corners)
+    else {
+        // Left edge
+        if (local.x < aa) {
+            coverage = min(coverage, smoothstep(0.0, aa, local.x));
+        }
+        // Right edge
+        if (local.x > rect_size.x - aa) {
+            coverage = min(coverage, smoothstep(0.0, aa, rect_size.x - local.x));
+        }
+        // Top edge
+        if (local.y < aa) {
+            coverage = min(coverage, smoothstep(0.0, aa, local.y));
+        }
+        // Bottom edge
+        if (local.y > rect_size.y - aa) {
+            coverage = min(coverage, smoothstep(0.0, aa, rect_size.y - local.y));
+        }
+    }
 
     if (coverage <= 0.0) { discard; }
 

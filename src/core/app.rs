@@ -1472,6 +1472,7 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
                 crate::core::scene::Color::TRANSPARENT,
                 outline_color,
                 2.0,
+                0.0,
                 100,
             );
         }

@@ -243,6 +243,7 @@ impl Widget for Button {
                     Color::TRANSPARENT,
                     cx.theme.colors.borders.focus,
                     1.5,
+                    cx.theme.geometry.button.radius,
                     LAYER_FOCUS,
                 );
             }

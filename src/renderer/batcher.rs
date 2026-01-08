@@ -44,7 +44,9 @@
 
 use crate::core::math::{Point, RectF};
 use crate::core::scene::{Color, SceneNode, ZIndex};
-use crate::renderer::path::{Path, PathDebugMode, PathDraw};
+use crate::renderer::path::{
+    Path, PathDebugMode, PathDraw, PathMesh, StrokeCap, StrokeJoin, StrokeParams,
+};
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -403,12 +405,14 @@ pub struct FlatPrimitive {
 pub enum PrimitiveData {
     /// Rectangle: 4 vertices, 6 indices
     Rect { rect: RectF, color: Color },
-    /// Border rectangle: fill + stroke
+    /// Border rectangle: fill + stroke with optional rounded corners.
+    /// INV-BORDER-GEOMETRY-01: Border conforms to shape geometry.
     BorderRect {
         rect: RectF,
         fill_color: Color,
         border_color: Color,
         border_width: f32,
+        radius: f32,
     },
     /// Rounded rectangle.
     /// **DEPRECATED**: This variant is no longer created.
@@ -806,12 +810,17 @@ impl Batcher {
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     /// RFC-R-002: Assigns monotonically increasing order_key.
     /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
+    /// Add a border rectangle with optional rounded corners.
+    ///
+    /// INV-BORDER-GEOMETRY-01: Border visuals conform to shape geometry.
+    /// When radius > 0, border is rendered as rounded ring (outer - inner).
     pub fn add_border_rect(
         &mut self,
         rect: RectF,
         fill_color: Color,
         border_color: Color,
         border_width: f32,
+        radius: f32,
         z_index: ZIndex,
     ) {
         let scrolled_rect = self.apply_scroll_to_rect(rect);
@@ -825,6 +834,7 @@ impl Batcher {
                 fill_color,
                 border_color,
                 border_width,
+                radius,
             },
             clip_state,
             order_key,
@@ -930,6 +940,73 @@ impl Batcher {
 
         // Route through path pipeline
         self.add_path(path_draw, z_index);
+    }
+
+    /// Add a rounded border (fill + stroke) via the path pipeline.
+    ///
+    /// INV-BORDER-GEOMETRY-01: Border visuals conform to shape geometry.
+    /// Renders as: fill (if not transparent) + stroke (if border_width > 0).
+    /// Uses path tessellation for correct rounded geometry.
+    pub fn add_rounded_border(
+        &mut self,
+        rect: RectF,
+        fill_color: Color,
+        border_color: Color,
+        border_width: f32,
+        radius: f32,
+        z_index: ZIndex,
+    ) {
+        // Apply scroll offset
+        let offset = self.current_scroll();
+        let scrolled_rect = RectF::new(
+            rect.x - offset.0,
+            rect.y - offset.1,
+            rect.width,
+            rect.height,
+        );
+
+        // Create the rounded rect path
+        let path = Path::rounded_rect(
+            scrolled_rect.x,
+            scrolled_rect.y,
+            scrolled_rect.width,
+            scrolled_rect.height,
+            radius,
+        );
+
+        // Draw fill if not transparent
+        if fill_color.a > 0.001 {
+            let mesh = path.to_mesh();
+            let color_arr = [fill_color.r, fill_color.g, fill_color.b, fill_color.a];
+            let path_draw = PathDraw::fill(mesh, color_arr);
+            self.add_path(path_draw, z_index);
+        }
+
+        // Draw stroke if border is visible
+        if border_color.a > 0.001 && border_width > 0.0 {
+            let params = StrokeParams {
+                width: border_width,
+                join: StrokeJoin::Round, // Round joins for smooth corners
+                cap: StrokeCap::Butt,    // Butt cap (closed path, caps don't matter)
+                miter_limit: 4.0,
+            };
+            if let Some(stroke_mesh) = path.build_stroke_mesh(params) {
+                let color_arr = [
+                    border_color.r,
+                    border_color.g,
+                    border_color.b,
+                    border_color.a,
+                ];
+                // Convert StrokeMesh to PathMesh for PathDraw
+                let path_mesh = PathMesh {
+                    vertices: stroke_mesh.vertices,
+                    indices: stroke_mesh.indices,
+                    bounds: stroke_mesh.bounds,
+                };
+                let path_draw = PathDraw::stroke(path_mesh, color_arr);
+                self.add_path(path_draw, z_index);
+            }
+        }
     }
 
     /// Add a text primitive (placeholder - actual text rendering via glyphon)
@@ -1185,13 +1262,28 @@ impl Batcher {
                 self.add_rect(rect_node.rect, rect_node.color, rect_node.z_index);
             }
             SceneNode::BorderRect(border_node) => {
-                self.add_border_rect(
-                    border_node.rect,
-                    border_node.fill_color,
-                    border_node.border_color,
-                    border_node.border_width,
-                    border_node.z_index,
-                );
+                // INV-BORDER-GEOMETRY-01: Border visuals conform to shape geometry
+                if border_node.radius > 0.0 {
+                    // Rounded border: route through path pipeline for correct geometry
+                    self.add_rounded_border(
+                        border_node.rect,
+                        border_node.fill_color,
+                        border_node.border_color,
+                        border_node.border_width,
+                        border_node.radius,
+                        border_node.z_index,
+                    );
+                } else {
+                    // Rectangular border: use rect pipeline
+                    self.add_border_rect(
+                        border_node.rect,
+                        border_node.fill_color,
+                        border_node.border_color,
+                        border_node.border_width,
+                        0.0,
+                        border_node.z_index,
+                    );
+                }
             }
             SceneNode::RoundedRect(rounded_node) => {
                 // Shape-owned geometry: routes through path pipeline with real curves

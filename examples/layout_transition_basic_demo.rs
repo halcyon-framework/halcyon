@@ -287,6 +287,7 @@ impl Widget for ToggleButton {
             Color::rgba(0.0, 0.0, 0.0, 0.0),
             Color::rgb(0.1, 0.3, 0.5),
             2.0,
+            4.0,
             3,
         );
     }
@@ -427,6 +428,7 @@ impl Widget for CollapsiblePanel {
             Color::rgba(0.0, 0.0, 0.0, 0.0),
             Color::rgb(0.4, 0.6, 0.5),
             2.0,
+            4.0,
             3,
         );
     }

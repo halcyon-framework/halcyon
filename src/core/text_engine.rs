@@ -305,7 +305,7 @@ pub fn draw_text_debug_overlay(
     let magenta = Color::rgba(1.0, 0.0, 1.0, 0.6);
 
     // Control rect bounds (cyan border)
-    scene.push_border_rect(control_rect, Color::TRANSPARENT, cyan, 1.0, layer);
+    scene.push_border_rect(control_rect, Color::TRANSPARENT, cyan, 1.0, 0.0, layer);
 
     // Baseline (green line)
     scene.push_rect(

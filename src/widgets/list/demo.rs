@@ -217,8 +217,14 @@ impl Widget for VirtualizedSlot {
 
         // Step 4: Draw fill, then focused outline if applicable
         if ui_state.focused {
-            cx.scene
-                .push_border_rect(rect, bg_color, colors.borders.focus, FOCUS_OUTLINE_WIDTH, 0);
+            cx.scene.push_border_rect(
+                rect,
+                bg_color,
+                colors.borders.focus,
+                FOCUS_OUTLINE_WIDTH,
+                0.0,
+                0,
+            );
         } else {
             cx.scene.push_rect(rect, bg_color, 0);
         }

@@ -121,7 +121,14 @@ impl FocusStyle {
                 radius,
                 layer,
             } => {
-                scene.push_border_rect(rect, Color::TRANSPARENT, *color, *thickness, *layer);
+                scene.push_border_rect(
+                    rect,
+                    Color::TRANSPARENT,
+                    *color,
+                    *thickness,
+                    *radius,
+                    *layer,
+                );
             }
             Self::FillExpandedRect {
                 expansion,

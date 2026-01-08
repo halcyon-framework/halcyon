@@ -327,13 +327,20 @@ pub struct RectNode {
     pub z_index: ZIndex,
 }
 
-/// Rectangle with border stroke
+/// Rectangle with border stroke and optional rounded corners.
+///
+/// **INV-BORDER-GEOMETRY-01:** Border visuals must conform exactly to the
+/// geometry of the shape they decorate. When `radius > 0`, the border is
+/// rendered as a rounded ring (outer rounded rect - inner rounded rect).
 #[derive(Debug, Clone)]
 pub struct BorderRectNode {
     pub rect: RectF,
     pub fill_color: Color,
     pub border_color: Color,
     pub border_width: f32,
+    /// Corner radius for rounded borders. Matches RoundedRectNode semantics.
+    /// radius = 0 produces sharp corners (rectangular border).
+    pub radius: f32,
     pub z_index: ZIndex,
 }
 
@@ -863,12 +870,18 @@ impl SceneBuilder {
         }));
     }
 
+    /// Push a border rectangle with optional rounded corners.
+    ///
+    /// INV-BORDER-GEOMETRY-01: Border visuals conform to shape geometry.
+    /// Pass the same radius used for the underlying shape to ensure
+    /// focus rings and selection borders hug rounded widgets correctly.
     pub fn push_border_rect(
         &mut self,
         rect: RectF,
         fill_color: Color,
         border_color: Color,
         border_width: f32,
+        radius: f32,
         z_index: ZIndex,
     ) {
         self.nodes.push(SceneNode::BorderRect(BorderRectNode {
@@ -876,6 +889,7 @@ impl SceneBuilder {
             fill_color,
             border_color,
             border_width,
+            radius,
             z_index,
         }));
     }

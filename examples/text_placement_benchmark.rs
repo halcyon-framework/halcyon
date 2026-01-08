@@ -318,6 +318,7 @@ impl Widget for InspectorRow {
                     Color::TRANSPARENT,
                     t.colors.borders.default,
                     1.0,
+                    t.geometry.text_field.radius,
                     3,
                 );
 
@@ -386,11 +387,11 @@ impl Widget for InspectorRow {
 
             // Draw label bounds
             cx.scene
-                .push_border_rect(label_rect, Color::TRANSPARENT, cyan, 1.0, 50);
+                .push_border_rect(label_rect, Color::TRANSPARENT, cyan, 1.0, 0.0, 50);
 
             // Draw control bounds
             cx.scene
-                .push_border_rect(control_rect, Color::TRANSPARENT, cyan, 1.0, 50);
+                .push_border_rect(control_rect, Color::TRANSPARENT, cyan, 1.0, 0.0, 50);
 
             // Draw text baseline for label (green line)
             // label_baseline_y is now computed directly from compute_control_text_baseline_y
