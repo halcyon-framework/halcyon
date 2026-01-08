@@ -817,22 +817,21 @@ impl Batcher {
 
     /// Add a rounded rectangle primitive.
     ///
-    /// **Architecture Note (RFC-R-020 constraint):**
-    /// The rounded clip uniform buffer is a SINGLE global buffer. Per-RoundedRect
-    /// clip wrapping (push_clip → add_rect → pop_clip) causes uniform overwrites
-    /// during command encoding, making all batches see the LAST clip value.
-    ///
-    /// For now, RoundedRect renders as a plain rect. The `radius` parameter is
-    /// preserved for future use when multi-clip support is implemented.
-    /// Rounded clipping is available via explicit ClipNode in the scene graph.
+    /// **Architecture (RFC-R-020 Stage 14):**
+    /// Uses clip-owned silhouette: push_clip with rounded corners, draw rect fill, pop_clip.
+    /// Per-batch dynamic uniform offsets ensure each clip is correctly applied without
+    /// the "last clip wins" overwrite bug.
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     /// RFC-R-002: Assigns monotonically increasing order_key.
     /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
-    pub fn add_rounded_rect(&mut self, rect: RectF, color: Color, _radius: f32, z_index: ZIndex) {
-        // RFC-R-020 limitation: single rounded clip buffer, cannot do per-primitive clips
-        // Render as plain rect; widget layer can use ClipNode for rounded clipping
+    pub fn add_rounded_rect(&mut self, rect: RectF, color: Color, radius: f32, z_index: ZIndex) {
+        // RFC-R-020 Stage 14: Clip-owned silhouette for rounded rectangle
+        // Push clip with rounded corners, draw fill, pop clip
+        let rounded = crate::core::scene::RoundedCorners::uniform(radius);
+        self.push_clip(rect, Some(rounded));
         self.add_rect(rect, color, z_index);
+        self.pop_clip();
     }
 
     /// Add a text primitive (placeholder - actual text rendering via glyphon)
@@ -1097,10 +1096,13 @@ impl Batcher {
                 );
             }
             SceneNode::RoundedRect(rounded_node) => {
-                // RFC-R-020 limitation: single rounded clip buffer cannot support per-primitive clips.
-                // Per-RoundedRect clip wrapping causes uniform overwrites during command encoding.
-                // Render as plain rect; radius preserved in node for widget-level ClipNode usage.
-                self.add_rect(rounded_node.rect, rounded_node.color, rounded_node.z_index);
+                // RFC-R-020 Stage 14: Route through add_rounded_rect for clip-owned silhouette
+                self.add_rounded_rect(
+                    rounded_node.rect,
+                    rounded_node.color,
+                    rounded_node.radius,
+                    rounded_node.z_index,
+                );
             }
             SceneNode::Text(text_node) => {
                 self.add_text(

@@ -30,6 +30,19 @@ use crate::renderer::text_vertex::TextVertex;
 use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 
+// ============================================================================
+// RFC-R-020 Stage 14: Dynamic Uniform Buffer Constants for Per-Batch Clips
+// ============================================================================
+
+/// Maximum number of unique rounded clips per frame.
+/// Each clip takes one aligned slot in the uniform buffer.
+const MAX_ROUNDED_CLIPS_PER_FRAME: usize = 64;
+
+/// Alignment for uniform buffer dynamic offsets.
+/// WGPU's default `min_uniform_buffer_offset_alignment` is 256 bytes.
+/// RoundedClipUniform is 64 bytes, so each slot is padded to 256 bytes.
+const ROUNDED_CLIP_UNIFORM_ALIGNMENT: u64 = 256;
+
 /// Vertex for rectangle rendering.
 /// Rect pipeline is a dumb, batchable quad renderer - NO shape semantics.
 #[repr(C)]
@@ -452,19 +465,29 @@ impl WgpuRenderer {
             }],
         });
 
+        // RFC-R-020 Stage 14: Create buffer sized for multiple clips with alignment
+        // Each clip uses ROUNDED_CLIP_UNIFORM_ALIGNMENT bytes (256), not sizeof(RoundedClipUniform)
         let rounded_clip_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Rounded Clip Buffer"),
-            size: std::mem::size_of::<RoundedClipUniform>() as u64,
+            size: MAX_ROUNDED_CLIPS_PER_FRAME as u64 * ROUNDED_CLIP_UNIFORM_ALIGNMENT,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
+        // RFC-R-020 Stage 14: Bind only one uniform-sized window for dynamic offset
         let rounded_clip_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Rounded Clip Bind Group"),
             layout: &rect_rounded_clip_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: rounded_clip_buffer.as_entire_binding(),
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &rounded_clip_buffer,
+                    offset: 0,
+                    size: Some(
+                        std::num::NonZeroU64::new(std::mem::size_of::<RoundedClipUniform>() as u64)
+                            .unwrap(),
+                    ),
+                }),
             }],
         });
 
@@ -669,6 +692,7 @@ impl WgpuRenderer {
                 }],
             });
 
+        // RFC-R-020 Stage 14: Enable dynamic offsets for per-batch clip binding
         let rounded_clip_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Rounded Clip Bind Group Layout"),
@@ -677,7 +701,7 @@ impl WgpuRenderer {
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
+                        has_dynamic_offset: true,
                         min_binding_size: None,
                     },
                     count: None,
@@ -937,12 +961,20 @@ impl WgpuRenderer {
             }],
         });
 
+        // RFC-R-020 Stage 14: Bind only one uniform-sized window for dynamic offset
         self.rounded_clip_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Rounded Clip Bind Group"),
             layout: &rect_rounded_clip_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: self.rounded_clip_buffer.as_entire_binding(),
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &self.rounded_clip_buffer,
+                    offset: 0,
+                    size: Some(
+                        std::num::NonZeroU64::new(std::mem::size_of::<RoundedClipUniform>() as u64)
+                            .unwrap(),
+                    ),
+                }),
             }],
         });
 
@@ -1094,6 +1126,9 @@ impl WgpuRenderer {
         self.build_path_batch_from_frame(&frame_batches);
         self.path_renderer.prepare_frame(&self.device, &self.queue);
 
+        // RFC-R-020 Stage 14: Prepare rounded clips ring buffer for dynamic binding
+        let rounded_clip_offsets = self.prepare_rounded_clips(&frame_batches);
+
         // ====================================================================
         // RFC-HAL-064 Phase 5: Background Prepass
         //
@@ -1146,49 +1181,12 @@ impl WgpuRenderer {
                         continue;
                     }
 
-                    // RFC-R-020 Stage 4: Upload rounded clip uniform and bind group 1
-                    let (rect_logical, radii_logical) = if batch.clip_state.is_none() {
-                        // No clip at all: use full logical viewport, radii = 0
-                        (
-                            [0.0, 0.0, self.width as f32, self.height as f32],
-                            [0.0, 0.0, 0.0, 0.0],
-                        )
-                    } else if let Some(rounded) = &batch.clip_state.rounded {
-                        // Rounded clip: use clip rect + radii
-                        (
-                            [
-                                batch.clip_state.rect.x,
-                                batch.clip_state.rect.y,
-                                batch.clip_state.rect.width,
-                                batch.clip_state.rect.height,
-                            ],
-                            [rounded.tl, rounded.tr, rounded.bl, rounded.br],
-                        )
-                    } else {
-                        // Rect-only clip: use clip rect, radii = 0
-                        (
-                            [
-                                batch.clip_state.rect.x,
-                                batch.clip_state.rect.y,
-                                batch.clip_state.rect.width,
-                                batch.clip_state.rect.height,
-                            ],
-                            [0.0, 0.0, 0.0, 0.0],
-                        )
-                    };
-
-                    // RFC-R-020 Stage 9+12: Use constructor for CPU precomputation with AA radius
-                    let rounded_clip_uniform = RoundedClipUniform::new(
-                        rect_logical,
-                        radii_logical,
-                        self.rounded_clip_aa_radius,
-                    );
-                    self.queue.write_buffer(
-                        &self.rounded_clip_buffer,
-                        0,
-                        bytemuck::bytes_of(&rounded_clip_uniform),
-                    );
-                    bg_pass.set_bind_group(1, &self.rounded_clip_bind_group, &[]);
+                    // RFC-R-020 Stage 14: Use dynamic offset to bind per-batch clip
+                    let clip_offset = rounded_clip_offsets
+                        .get(&batch.clip_state.hash)
+                        .copied()
+                        .unwrap_or(0); // Fallback to "no clip" entry at offset 0
+                    bg_pass.set_bind_group(1, &self.rounded_clip_bind_group, &[clip_offset]);
 
                     let clip_ref = if batch.clip_state.is_none() {
                         None
@@ -1291,49 +1289,12 @@ impl WgpuRenderer {
                         batch.clip_state.hash, batch.key.clip_hash
                     );
 
-                    // RFC-R-020 Stage 4: Upload rounded clip uniform and bind group 1
-                    let (rect_logical, radii_logical) = if batch.clip_state.is_none() {
-                        // No clip at all: use full logical viewport, radii = 0
-                        (
-                            [0.0, 0.0, self.width as f32, self.height as f32],
-                            [0.0, 0.0, 0.0, 0.0],
-                        )
-                    } else if let Some(rounded) = &batch.clip_state.rounded {
-                        // Rounded clip: use clip rect + radii
-                        (
-                            [
-                                batch.clip_state.rect.x,
-                                batch.clip_state.rect.y,
-                                batch.clip_state.rect.width,
-                                batch.clip_state.rect.height,
-                            ],
-                            [rounded.tl, rounded.tr, rounded.bl, rounded.br],
-                        )
-                    } else {
-                        // Rect-only clip: use clip rect, radii = 0
-                        (
-                            [
-                                batch.clip_state.rect.x,
-                                batch.clip_state.rect.y,
-                                batch.clip_state.rect.width,
-                                batch.clip_state.rect.height,
-                            ],
-                            [0.0, 0.0, 0.0, 0.0],
-                        )
-                    };
-
-                    // RFC-R-020 Stage 9+12: Use constructor for CPU precomputation with AA radius
-                    let rounded_clip_uniform = RoundedClipUniform::new(
-                        rect_logical,
-                        radii_logical,
-                        self.rounded_clip_aa_radius,
-                    );
-                    self.queue.write_buffer(
-                        &self.rounded_clip_buffer,
-                        0,
-                        bytemuck::bytes_of(&rounded_clip_uniform),
-                    );
-                    render_pass.set_bind_group(1, &self.rounded_clip_bind_group, &[]);
+                    // RFC-R-020 Stage 14: Use dynamic offset to bind per-batch clip
+                    let clip_offset = rounded_clip_offsets
+                        .get(&batch.clip_state.hash)
+                        .copied()
+                        .unwrap_or(0); // Fallback to "no clip" entry at offset 0
+                    render_pass.set_bind_group(1, &self.rounded_clip_bind_group, &[clip_offset]);
 
                     // RFC-R-001 Stage 3: Canonical scissor path for batched primitives
                     let clip_ref = if batch.clip_state.is_none() {
@@ -2359,6 +2320,102 @@ impl WgpuRenderer {
         // Update logical dimensions based on current physical size
         self.width = (self.physical_width as f32 / sf).round() as u32;
         self.height = (self.physical_height as f32 / sf).round() as u32;
+    }
+
+    // ========================================================================
+    // RFC-R-020 Stage 14: Rounded Clip Ring Buffer Preparation
+    // ========================================================================
+
+    /// Prepare rounded clips for a frame: collect unique clips, upload to ring buffer.
+    ///
+    /// Returns a HashMap mapping clip_hash to the byte offset in the buffer.
+    /// This offset is used with `set_bind_group(..., &[offset])` for dynamic binding.
+    fn prepare_rounded_clips(&self, frame: &FrameBatches) -> std::collections::HashMap<u64, u32> {
+        use std::collections::HashMap;
+
+        let mut clip_offsets: HashMap<u64, u32> = HashMap::new();
+        let mut clip_data: Vec<u8> = Vec::new();
+        let mut current_index: usize = 0;
+
+        // Always include a "no clip" entry at index 0 for batches without clips
+        let no_clip_uniform = RoundedClipUniform::new(
+            [0.0, 0.0, self.width as f32, self.height as f32],
+            [0.0, 0.0, 0.0, 0.0],
+            self.rounded_clip_aa_radius,
+        );
+        clip_offsets.insert(0, 0); // hash 0 = no clip = offset 0
+        let uniform_bytes = bytemuck::bytes_of(&no_clip_uniform);
+        clip_data.extend_from_slice(uniform_bytes);
+        // Pad to alignment
+        clip_data.resize(ROUNDED_CLIP_UNIFORM_ALIGNMENT as usize, 0);
+        current_index += 1;
+
+        // Collect unique clips from batches
+        for batch in &frame.batches {
+            if batch.key.pipeline != PipelineId::Rect {
+                continue;
+            }
+
+            let hash = batch.clip_state.hash;
+            if clip_offsets.contains_key(&hash) {
+                continue; // Already have this clip
+            }
+
+            if current_index >= MAX_ROUNDED_CLIPS_PER_FRAME {
+                // Exceeded capacity - use offset 0 (no clip) for remaining batches
+                // This is a fallback; in practice, 64 unique clips per frame is plenty
+                continue;
+            }
+
+            let (rect_logical, radii_logical) = if batch.clip_state.is_none() {
+                (
+                    [0.0, 0.0, self.width as f32, self.height as f32],
+                    [0.0, 0.0, 0.0, 0.0],
+                )
+            } else if let Some(rounded) = &batch.clip_state.rounded {
+                (
+                    [
+                        batch.clip_state.rect.x,
+                        batch.clip_state.rect.y,
+                        batch.clip_state.rect.width,
+                        batch.clip_state.rect.height,
+                    ],
+                    [rounded.tl, rounded.tr, rounded.bl, rounded.br],
+                )
+            } else {
+                (
+                    [
+                        batch.clip_state.rect.x,
+                        batch.clip_state.rect.y,
+                        batch.clip_state.rect.width,
+                        batch.clip_state.rect.height,
+                    ],
+                    [0.0, 0.0, 0.0, 0.0],
+                )
+            };
+
+            let uniform =
+                RoundedClipUniform::new(rect_logical, radii_logical, self.rounded_clip_aa_radius);
+            let offset = (current_index as u64 * ROUNDED_CLIP_UNIFORM_ALIGNMENT) as u32;
+            clip_offsets.insert(hash, offset);
+
+            let uniform_bytes = bytemuck::bytes_of(&uniform);
+            clip_data.extend_from_slice(uniform_bytes);
+            // Pad to alignment
+            clip_data.resize(
+                (current_index + 1) * ROUNDED_CLIP_UNIFORM_ALIGNMENT as usize,
+                0,
+            );
+            current_index += 1;
+        }
+
+        // Upload all clips at once
+        if !clip_data.is_empty() {
+            self.queue
+                .write_buffer(&self.rounded_clip_buffer, 0, &clip_data);
+        }
+
+        clip_offsets
     }
 
     // ========================================================================
