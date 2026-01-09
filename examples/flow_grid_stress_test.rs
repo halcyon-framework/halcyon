@@ -4,29 +4,48 @@
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::scene::Color;
+use halcyon::core::theme::Theme;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
 use halcyon::replace_widget;
 
 const NUM_BUTTONS: usize = 100;
-const MIN_BUTTON_WIDTH: f32 = 120.0;
-const GUTTER: f32 = 8.0;
-const BUTTON_HEIGHT: f32 = 50.0;
+const MIN_BUTTON_WIDTH: f32 = 100.0;
+const GUTTER: f32 = 6.0;
+// Button height now comes from theme geometry (Compact: 24px, Regular: 28px)
 
 fn main() {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== FlowGrid Stress Test ===");
+    // Print theme geometry instrumentation for density verification
+    let theme = Theme::dark();
+    println!("=== FlowGrid Stress Test - Density Verification ===");
+    println!("Density mode:        {:?}", theme.density);
+    println!("Button height token: {:.1}px", theme.geometry.button.height);
     println!(
-        "{} buttons with min width {}px",
-        NUM_BUTTONS, MIN_BUTTON_WIDTH
+        "Button padding_x:    {:.1}px",
+        theme.geometry.button.padding_x
     );
-    println!("Window: 800x600");
-    println!("Resize window to see buttons reflow into different column counts");
-    println!("Hover over buttons to see RFC-HAL-021 smooth hover animations");
-    println!("==============================");
+    println!(
+        "Button padding_y:    {:.1}px",
+        theme.geometry.button.padding_y
+    );
+    println!("Button radius:       {:.1}px", theme.geometry.button.radius);
+    println!("Typography font:     {:.1}px", theme.typography.font_size);
+    println!("Typography line_h:   {:.1}px", theme.typography.line_height);
+    println!(
+        "Baseline offset:     {:.1}px (optical)",
+        theme.typography.baseline_offset
+    );
+    println!("---");
+    println!(
+        "{} buttons, min width {}px, gutter {}px",
+        NUM_BUTTONS, MIN_BUTTON_WIDTH, GUTTER
+    );
+    println!("Resize window to see buttons reflow");
+    println!("===================================================");
 
     let app =
         App::new(AppConfig::new("FlowGrid Stress Test - 100 Buttons").with_size(800.0, 600.0));
@@ -70,45 +89,26 @@ impl Screen for FlowGridStressScreen {
         );
 
         // Create buttons directly in the FlowGrid
+        // No Container wrapper, no explicit padding/size - uses theme defaults
         for button_num in 1..=NUM_BUTTONS {
-            // Create container to hold button with fixed height
-            let container =
-                tree.add_child(flow_grid, Box::new(Container::new(NodeId(0), 0.0)), None, 0);
+            // Create button placeholder
+            let button = tree.add_child(flow_grid, Box::new(Button::new(NodeId(0))), None, 0);
 
-            // Create button with label child
-            let button = tree.add_child(
-                container,
-                Box::new(Button::new(NodeId(0)).with_padding(8.0)),
-                None,
-                0,
-            );
-
-            // Create label for button text
+            // Create label for button text (uses theme.typography.font_size by default)
             let label = tree.add_child(
                 button,
-                Box::new(
-                    Label::new(&format!("Button {}", button_num))
-                        .with_size(14.0)
-                        .with_color(Color::WHITE),
-                ),
+                Box::new(Label::new(&format!("Button {}", button_num)).with_color(Color::WHITE)),
                 None,
                 0,
             );
 
-            // Update button with correct child
+            // Update button with correct child (uses theme.geometry.button.padding_* by default)
             replace_widget!(
                 tree,
                 button,
-                Button::new(label).with_padding(8.0).on_click(move || {
+                Button::new(label).on_click(move || {
                     println!("CLICK: Button {}", button_num);
                 })
-            );
-
-            // Update container with button and fixed height
-            replace_widget!(
-                tree,
-                container,
-                Container::new(button, 0.0).with_height(BUTTON_HEIGHT)
             );
         }
 

@@ -16,12 +16,44 @@ use crate::core::style::StyleSpec;
 //
 // ============================================================================
 
-/// Density mode drives all geometry calculations
+/// Density mode drives all geometry calculations.
+///
+/// # EnterpriseGrid Anchor
+///
+/// `Compact` is the **canonical EnterpriseGrid mode** — the visual calibration
+/// anchor for Halcyon. Other modes are defined relative to it, not independently.
+///
+/// EnterpriseGrid is optimized for:
+/// - Dense grids and data tables
+/// - Trading terminals
+/// - IDE / professional desktop software
+///
+/// It is explicitly **not** a touch mode and **not** web-comfort spacing.
+///
+/// # Mode Invariants
+///
+/// Each mode locks a closed set of parameters:
+/// - control_height
+/// - font_size
+/// - line_height
+/// - padding_x / padding_y
+/// - radius
+/// - baseline_offset
+///
+/// **Changing any parameter without switching modes is architecturally invalid.**
+/// Widgets MUST NOT override individual geometry values — they consume the
+/// resolved mode as a whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DensityMode {
-    Compact,
+    /// EnterpriseGrid anchor: 24px controls, 13px text, 2px radius.
+    /// Maximum density for power users and data-heavy layouts.
     #[default]
+    Compact,
+    /// Balanced desktop: 28px controls, 13px text, 2px radius.
+    /// General-purpose desktop use.
     Regular,
+    /// Relaxed spacing: 32px controls.
+    /// Accessibility-friendly, touch-compatible.
     Comfortable,
 }
 
@@ -101,6 +133,21 @@ impl GeometrySpec {
         let line_height = typography.line_height;
 
         match d {
+            // =================================================================
+            // ENTERPRISEGRID MODE (Compact)
+            // =================================================================
+            // Canonical dense desktop density. All values are LOCKED as a set.
+            // Do NOT tune individual parameters — switch modes instead.
+            //
+            // Derived: control_height = ceil(line_height + 2×padding_y)
+            //        = ceil(20 + 4) = 24px
+            //
+            // This mode is optimized for:
+            //   - Dense grids and data tables
+            //   - Trading terminals
+            //   - IDE / professional desktop software
+            // This is NOT a touch mode. This is NOT web-comfort spacing.
+            // =================================================================
             DensityMode::Compact => {
                 let padding_y = 2.0;
                 let control_height = (line_height + 2.0 * padding_y).ceil();
@@ -109,15 +156,15 @@ impl GeometrySpec {
                         height: control_height,
                         padding_x: 4.0,
                         padding_y,
-                        radius: 2.0, // RFC-HAL-094: R-XS
+                        radius: 2.0, // RFC-HAL-093: R-XS
                         icon_size: 14.0,
                         min_hit_size: control_height,
                     },
                     button: ButtonGeometry {
-                        height: control_height,
-                        padding_x: 6.0, // RFC-HAL-094: P-S
+                        height: control_height, // 24px — LOCKED (do not override)
+                        padding_x: 6.0,         // RFC-HAL-094: P-S
                         padding_y,
-                        radius: 2.0, // Tightened: barely perceptible rounding
+                        radius: 2.0, // RFC-HAL-093: R-XS (tight)
                     },
                     checkbox: CheckboxGeometry {
                         size: 14.0,
@@ -228,12 +275,22 @@ pub struct TypographySpec {
 
 impl Default for TypographySpec {
     fn default() -> Self {
+        // =====================================================================
+        // ENTERPRISEGRID TYPOGRAPHY BASELINE (RFC-HAL-092 + RFC-HAL-092A)
+        // =====================================================================
+        // This is the canonical typography configuration for dense desktop UI.
+        // These values are LOCKED as a set — do not tune individually.
+        //
+        // Target: Trading terminals, IDE inspectors, data-heavy grids
+        // Anti-target: Touch UI, web comfort spacing
+        // =====================================================================
         Self {
-            font_size: 14.0,
-            line_height: 20.0,
-            // INV-TYPO-CTRL-1: baseline_offset must be 0 for geometric centering.
-            // Non-zero values break the "glyph box centered in control" invariant.
-            baseline_offset: 0.0,
+            font_size: 13.0,   // T-M token (RFC-HAL-092 §4)
+            line_height: 20.0, // 5×4U grid (RFC-HAL-092 §3)
+            // RFC-HAL-092A: Optical baseline correction.
+            // Negative = move text up slightly to counteract visual sinking.
+            // Applied at paint time via compute_control_text_baseline_y().
+            baseline_offset: -1.0,
             placeholder_opacity: 0.45,
             caret_thickness: 2.0,
             caret_margin: 4.0,

@@ -30,7 +30,9 @@ pub enum ButtonState {
 pub struct Button {
     id: WidgetInternalId,
     pub child: NodeId,
-    pub padding: Padding,
+    /// Explicit padding override. None = use theme geometry tokens.
+    /// Set via `.with_padding()` for per-instance customization.
+    pub padding: Option<Padding>,
     pub state: ButtonState,
     pub on_click: Option<Box<dyn FnMut()>>,
     /// Internal state for hit-testing. Exposed for testing.
@@ -58,8 +60,8 @@ impl Button {
         Self {
             id: WidgetInternalId::new(),
             child,
-            // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
-            padding: Padding::all(8.0),
+            // None = use theme.geometry.button.padding_x/padding_y
+            padding: None,
             state: ButtonState::Normal,
             on_click: None,
             bounds: Size::zero(),
@@ -72,7 +74,7 @@ impl Button {
     }
 
     pub fn with_padding(mut self, padding: f32) -> Self {
-        self.padding = Padding::all(padding);
+        self.padding = Some(Padding::all(padding));
         self
     }
 
@@ -102,10 +104,13 @@ impl Widget for Button {
         _children: &[NodeId],
     ) -> LayoutResult {
         // INV-GEOM-SYNC-BUTTON: Theme geometry sync (CANONICAL LOCATION)
-        // Theme → local sync MUST happen here in layout(), before paint/event.
-        // Paint/event code MUST NOT read theme directly for geometry.
-        // Constructor defaults are inert fallbacks only.
-        let padding = Padding::all(cx.theme.padding.m);
+        // Use explicit padding override if set, otherwise consume theme geometry tokens.
+        let padding = self.padding.unwrap_or_else(|| {
+            Padding::symmetric(
+                cx.theme.geometry.button.padding_x,
+                cx.theme.geometry.button.padding_y,
+            )
+        });
 
         // RFC-HAL-010: Use canonical box model
         let child_constraints =
