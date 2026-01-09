@@ -2060,15 +2060,15 @@ impl WgpuRenderer {
 
                 // RFC-EXIT-A1: Emit background quads BEFORE glyphs
                 // Background spans are rendered as solid color quads (downsample_u = -1.0)
+                // COORDINATE FIX: TextQuad.pos expects LOGICAL coordinates (scaled in build_text_buffers)
                 for bg in &text_node.backgrounds {
-                    // Convert background span to physical coordinates
-                    let bg_phys_x = origin_phys_x + (bg.x_offset * self.scale_factor);
-                    let bg_phys_y = origin_phys_y + (bg.y_offset * self.scale_factor);
-                    let bg_phys_w = bg.width * self.scale_factor;
-                    let bg_phys_h = bg.height * self.scale_factor;
-
                     text_quads.push(TextQuad {
-                        pos: RectF::new(bg_phys_x, bg_phys_y, bg_phys_w, bg_phys_h),
+                        pos: RectF::new(
+                            scrolled_x + bg.x_offset,
+                            scrolled_y + bg.y_offset,
+                            bg.width,
+                            bg.height,
+                        ),
                         uv: RectF::new(0.0, 0.0, 0.0, 0.0), // Unused in solid color mode
                         color: bg.color,
                         clip_rect: current_clip,
