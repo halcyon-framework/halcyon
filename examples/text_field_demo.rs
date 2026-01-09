@@ -57,10 +57,14 @@ impl Screen for TextFieldDemoScreen {
         cx.tree
             .add_child(row, Box::new(FixedSpacer::horizontal(32.0)), None, 0);
 
-        // TextField
+        // TextField with initial text
         cx.tree.add_child(
             row,
-            Box::new(TextField::new().with_placeholder("Enter text...")),
+            Box::new(
+                TextField::new()
+                    .with_text("Click here and select some text")
+                    .with_placeholder("Enter text..."),
+            ),
             None,
             1,
         );

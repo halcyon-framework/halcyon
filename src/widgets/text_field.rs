@@ -32,7 +32,8 @@ use crate::core::event::{
     Event, EventPhase, ImeEvent, KeyCode, KeyEvent, PointerButton, PointerEventKind,
 };
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{Point, RectF, Size};
+use crate::core::scene::TextBackgroundSpan;
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::text_edit_delegate as delegate;
 use crate::core::text_edit_policy::{
@@ -675,45 +676,58 @@ impl Widget for TextField {
         // Begin clip
         cx.scene.begin_clip(text_viewport, None);
 
-        // Draw selection highlight (before text, z-order 2)
-        if self.focused && self.state.selection.anchor != self.state.selection.head {
-            let sel_start = self.state.selection.anchor.min(self.state.selection.head);
-            let sel_end = self.state.selection.anchor.max(self.state.selection.head);
+        // Selection color (semi-transparent like TextArea for consistency)
+        let mut sel_color = t.colors.accents.muted;
+        sel_color.a = 0.35;
 
-            // Get x positions from boundaries (start = left edge, end = right edge of last glyph)
-            let x0_logical = self.x_for_selection_start(sel_start);
-            let x1_logical = self.x_for_selection_end(sel_end);
+        let scroll_x = self.state.scroll_x.get();
+        let caret_height = ascent + descent;
 
-            // Clamp in logical space first
-            let scroll_x = self.state.scroll_x.get();
-            let visible_left = scroll_x;
-            let visible_right = scroll_x + text_viewport.width;
-            let clamped_x0 = x0_logical.max(visible_left).min(visible_right);
-            let clamped_x1 = x1_logical.max(visible_left).min(visible_right);
-
-            // Convert to widget space
-            let left = text_viewport.x + clamped_x0 - scroll_x;
-            let right = text_viewport.x + clamped_x1 - scroll_x;
-
-            if right > left {
-                // Selection rect matches text viewport vertically
-                cx.scene.push_rect(
-                    RectF::new(left, text_viewport.y, right - left, text_viewport.height),
-                    t.colors.accents.muted,
-                    2,
-                );
-            }
-        }
-
-        // Draw text or placeholder
+        // Draw text or placeholder with integrated selection/caret backgrounds
         let text = self.state.document.text();
         if !text.is_empty() {
+            let mut backgrounds = Vec::new();
+
+            // Build selection background span if focused and selection active
+            if self.focused && self.state.selection.anchor != self.state.selection.head {
+                let sel_start = self.state.selection.anchor.min(self.state.selection.head);
+                let sel_end = self.state.selection.anchor.max(self.state.selection.head);
+
+                let x0_logical = self.x_for_selection_start(sel_start);
+                let x1_logical = self.x_for_selection_end(sel_end);
+                let sel_width = x1_logical - x0_logical;
+
+                if sel_width > 0.01 {
+                    backgrounds.push(TextBackgroundSpan {
+                        x_offset: x0_logical,
+                        y_offset: 0.0,
+                        width: sel_width,
+                        height: caret_height,
+                        color: sel_color,
+                    });
+                }
+            }
+
+            // Build caret background span if focused and visible
+            if self.focused && self.caret_visible.get() {
+                let caret_x_logical = self.caret_x_from_boundaries(caret_idx);
+                backgrounds.push(TextBackgroundSpan {
+                    x_offset: caret_x_logical,
+                    y_offset: 0.0,
+                    width: t.typography.caret_thickness,
+                    height: caret_height,
+                    color: t.colors.accents.primary,
+                });
+            }
+
+            // Draw text with integrated backgrounds (selection renders before glyphs, caret after)
             let run = cx.text_engine.shape(text, font_size);
-            cx.text_engine.draw(
+            cx.text_engine.draw_with_backgrounds(
                 &run,
                 text_x,
                 text_top_y,
                 t.colors.typography.primary,
+                backgrounds,
                 cx.scene,
             );
         } else if let Some(ref placeholder) = self.config.placeholder {
@@ -724,24 +738,44 @@ impl Widget for TextField {
                 cx.text_engine
                     .draw(&run, text_viewport.x, text_top_y, color, cx.scene);
             }
-        }
 
-        // RFC-HAL-107: Caret position from boundaries
-        let caret_x = self.caret_x_scrolled(caret_idx, text_viewport);
-
-        if self.focused && self.caret_visible.get() {
-            let caret_top = text_top_y;
-            let caret_height = ascent + descent;
-            cx.scene.push_rect(
-                RectF::new(
-                    caret_x,
-                    caret_top,
-                    t.typography.caret_thickness,
-                    caret_height,
-                ),
-                t.colors.accents.primary,
-                3,
-            );
+            // Draw caret even when empty (for empty field with focus)
+            if self.focused && self.caret_visible.get() {
+                let caret_background = vec![TextBackgroundSpan {
+                    x_offset: 0.0,
+                    y_offset: 0.0,
+                    width: t.typography.caret_thickness,
+                    height: caret_height,
+                    color: t.colors.accents.primary,
+                }];
+                cx.scene.push_text_with_backgrounds(
+                    Point::new(text_viewport.x, text_top_y),
+                    String::new(),
+                    font_size,
+                    t.colors.accents.primary,
+                    caret_background,
+                    0,
+                );
+            }
+        } else {
+            // No text and no placeholder - just draw caret if focused
+            if self.focused && self.caret_visible.get() {
+                let caret_background = vec![TextBackgroundSpan {
+                    x_offset: 0.0,
+                    y_offset: 0.0,
+                    width: t.typography.caret_thickness,
+                    height: caret_height,
+                    color: t.colors.accents.primary,
+                }];
+                cx.scene.push_text_with_backgrounds(
+                    Point::new(text_viewport.x, text_top_y),
+                    String::new(),
+                    font_size,
+                    t.colors.accents.primary,
+                    caret_background,
+                    0,
+                );
+            }
         }
 
         // End clip
