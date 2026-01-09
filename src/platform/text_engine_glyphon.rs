@@ -1,5 +1,5 @@
 use crate::core::math::Point;
-use crate::core::scene::{Color, SceneBuilder};
+use crate::core::scene::{Color, SceneBuilder, TextBackgroundSpan};
 use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
 use crate::platform::font_loader::load_inter_font;
 use crate::renderer::glyph_atlas::GlyphMetrics;
@@ -381,5 +381,25 @@ impl TextEngine for GlyphonTextEngine {
         // Push a text node to the scene builder
         // Uses top-left origin as documented
         builder.push_text(Point::new(x, y), run.text.clone(), run.font_size, color, 0);
+    }
+
+    fn draw_with_backgrounds(
+        &mut self,
+        run: &GlyphRun,
+        x: f32,
+        y: f32,
+        color: Color,
+        backgrounds: Vec<TextBackgroundSpan>,
+        builder: &mut SceneBuilder,
+    ) {
+        // RFC-EXIT-A1: Push text with background spans for selection/caret
+        builder.push_text_with_backgrounds(
+            Point::new(x, y),
+            run.text.clone(),
+            run.font_size,
+            color,
+            backgrounds,
+            0,
+        );
     }
 }

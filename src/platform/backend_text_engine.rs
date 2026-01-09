@@ -5,7 +5,7 @@
 //! Widgets and layout code continue using `TextEngine` unchanged.
 
 use crate::core::math::Point;
-use crate::core::scene::{Color, SceneBuilder};
+use crate::core::scene::{Color, SceneBuilder, TextBackgroundSpan};
 use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
 use crate::core::text_shaper::TextShaper;
 use crate::platform::native_font_backend::NativeFontBackend;
@@ -250,6 +250,26 @@ impl<B: NativeFontBackend> TextEngine for BackendTextEngine<B> {
     fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, builder: &mut SceneBuilder) {
         // Push text node to scene builder (same as current implementation)
         builder.push_text(Point::new(x, y), run.text.clone(), run.font_size, color, 0);
+    }
+
+    fn draw_with_backgrounds(
+        &mut self,
+        run: &GlyphRun,
+        x: f32,
+        y: f32,
+        color: Color,
+        backgrounds: Vec<TextBackgroundSpan>,
+        builder: &mut SceneBuilder,
+    ) {
+        // RFC-EXIT-A1: Push text with background spans for selection/caret
+        builder.push_text_with_backgrounds(
+            Point::new(x, y),
+            run.text.clone(),
+            run.font_size,
+            color,
+            backgrounds,
+            0,
+        );
     }
 
     fn shaper(&self) -> Option<&TextShaper> {

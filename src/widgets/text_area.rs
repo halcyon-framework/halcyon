@@ -79,6 +79,7 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
+use crate::core::scene::TextBackgroundSpan;
 use crate::core::scroll_container::ScrollContainer;
 use crate::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor};
 use crate::core::text_edit_delegate as delegate;
@@ -1357,14 +1358,19 @@ impl Widget for TextArea {
         // Begin clip
         cx.scene.begin_clip(text_viewport, None);
 
-        // Draw selection (before text, z-order 2)
-        // S1.INV5: Pass scroll_x for horizontal scroll support
-        if self.focused && self.state.selection.anchor != self.state.selection.head {
-            self.paint_selection(cx, text_viewport, scroll_x, scroll_y);
-        }
+        // Determine selection range (if any)
+        let has_selection =
+            self.focused && self.state.selection.anchor != self.state.selection.head;
+        let sel_start = self.state.selection.anchor.min(self.state.selection.head);
+        let sel_end = self.state.selection.anchor.max(self.state.selection.head);
 
-        // Auto-height mode: no vertical clipping, no scrolling
-        // Draw text line by line - all lines painted unconditionally
+        // Selection color (semi-transparent to show text through)
+        let mut sel_color = t.colors.accents.muted;
+        sel_color.a = 0.35;
+
+        // RFC-EXIT-A1: Text-native selection and caret rendering
+        // Selection/caret are rendered as part of the text pass (backgrounds before glyphs)
+        // This guarantees correct layering without z-index or submission order dependencies.
         let text = self.state.document.text();
         let lines = self.state.layout_cache.lines();
 
@@ -1372,23 +1378,65 @@ impl Widget for TextArea {
             let mut y_offset = 0.0_f32;
             for (_line_idx, line) in lines.iter().enumerate() {
                 let line_top = y_offset - scroll_y;
-                // Stage 3.1: draw() expects top-left origin (engine invariant).
-                // line_top_y is the Y of the line's top edge in viewport space.
-                let line_top_y = text_viewport.y + line_top;
 
-                // Draw each run in this line
-                // S1.INV5: Apply horizontal scroll offset
+                // Draw each run in this line with text-native selection backgrounds
                 let mut run_x = 0.0_f32;
                 for run in &line.runs {
-                    // Shape the run text
                     let run_text = text.get(run.range.clone()).unwrap_or("");
+                    let run_start = run.range.start;
+                    let run_end = run.range.end;
+
+                    // Build background spans for this run (selection highlight)
+                    let mut backgrounds = Vec::new();
+
+                    // Check if this run overlaps with selection
+                    if has_selection && run_end > sel_start && run_start < sel_end {
+                        // Calculate selection overlap within this run
+                        let overlap_start = sel_start.max(run_start);
+                        let overlap_end = sel_end.min(run_end);
+
+                        // Calculate X positions for selection span
+                        let sel_x_start = if overlap_start == run_start {
+                            0.0 // Relative to run start
+                        } else {
+                            // Measure text before selection start
+                            let prefix = &run_text[..(overlap_start - run_start)];
+                            let (prefix_w, _) = cx.text_engine.measure(prefix, font_size);
+                            prefix_w
+                        };
+
+                        let sel_x_end = if overlap_end == run_end {
+                            run.width
+                        } else {
+                            // Measure text up to selection end
+                            let selected_prefix = &run_text[..(overlap_end - run_start)];
+                            let (sel_prefix_w, _) =
+                                cx.text_engine.measure(selected_prefix, font_size);
+                            sel_prefix_w
+                        };
+
+                        let sel_width = sel_x_end - sel_x_start;
+                        if sel_width > 0.01 {
+                            // RFC-EXIT-A1: Selection as text background span
+                            backgrounds.push(TextBackgroundSpan {
+                                x_offset: sel_x_start,
+                                y_offset: 1.5, // SELECTION_Y_OFFSET
+                                width: sel_width,
+                                height: line.height,
+                                color: sel_color,
+                            });
+                        }
+                    }
+
+                    // RFC-EXIT-A1: Draw text with integrated selection backgrounds
                     if !run_text.is_empty() {
                         let glyph_run = cx.text_engine.shape(run_text, font_size);
-                        cx.text_engine.draw(
+                        cx.text_engine.draw_with_backgrounds(
                             &glyph_run,
                             text_viewport.x + run_x - scroll_x,
-                            line_top_y,
+                            text_viewport.y + line_top,
                             run.style.color,
+                            backgrounds,
                             cx.scene,
                         );
                     }
@@ -1399,8 +1447,6 @@ impl Widget for TextArea {
             }
         } else if let Some(ref placeholder) = self.config.placeholder {
             if !placeholder.is_empty() {
-                // Stage 3.1: draw() expects top-left origin (engine invariant).
-                // S1.INV5: Apply horizontal scroll offset
                 let text_top_y = text_viewport.y;
                 let run = cx.text_engine.shape(placeholder, font_size);
                 let mut color = t.colors.typography.muted;
@@ -1415,23 +1461,35 @@ impl Widget for TextArea {
             }
         }
 
-        // Draw caret if focused
-        // S1.INV5: Apply horizontal scroll offset to caret
+        // RFC-EXIT-A1: Caret as text-native vertical bar
+        // Rendered after all text nodes so it appears above glyphs
         if self.focused && self.caret_visible.get() {
             let (_, caret_x) = self.caret_position(self.state.cursor.pos);
             let caret_y = self.caret_content_y();
-            let caret_top = text_viewport.y + caret_y - scroll_y;
+            let caret_top = caret_y - scroll_y;
             let caret_h = self.caret_height();
 
-            cx.scene.push_rect(
-                RectF::new(
+            // Caret rendered via TextEngine with empty text and caret as background
+            let caret_background = vec![TextBackgroundSpan {
+                x_offset: 0.0,
+                y_offset: 0.0,
+                width: t.typography.caret_thickness,
+                height: caret_h,
+                color: t.colors.accents.primary,
+            }];
+
+            // Push empty text with caret background - backgrounds will render,
+            // no glyphs since text is empty
+            cx.scene.push_text_with_backgrounds(
+                Point::new(
                     text_viewport.x + caret_x - scroll_x,
-                    caret_top,
-                    t.typography.caret_thickness,
-                    caret_h,
+                    text_viewport.y + caret_top,
                 ),
-                t.colors.accents.primary,
-                3,
+                String::new(),
+                font_size,
+                t.colors.accents.primary, // Color doesn't matter for empty text
+                caret_background,
+                0,
             );
         }
 
@@ -2352,104 +2410,6 @@ impl AnchorResolver for TextArea {
             anchor.target_offset,
             anchor.viewport_offset,
         ))
-    }
-}
-
-// ============================================================================
-// Selection Painting Helper
-// ============================================================================
-
-impl TextArea {
-    /// Paint multi-line selection rects
-    ///
-    /// K.INV4: Selection rendering consistency.
-    /// K.INV0: scroll_y is already normalized by paint() - 0.0 in auto-height mode.
-    /// S1.INV5: scroll_x for horizontal scroll support.
-    fn paint_selection(
-        &self,
-        cx: &mut PaintContext,
-        text_viewport: RectF,
-        scroll_x: f32,
-        scroll_y: f32,
-    ) {
-        // K.INV4: Use fresh layout_cache (already enforced by line_for_byte/x_for_byte guards)
-        let sel_start = self.state.selection.anchor.min(self.state.selection.head);
-        let sel_end = self.state.selection.anchor.max(self.state.selection.head);
-
-        if sel_start == sel_end {
-            return;
-        }
-
-        let start_line = self.line_for_byte(sel_start);
-        let end_line = self.line_for_byte(sel_end);
-
-        let lines = self.state.layout_cache.lines();
-
-        for line_idx in start_line..=end_line {
-            let line = match lines.get(line_idx) {
-                Some(l) => l,
-                None => continue,
-            };
-
-            let line_y = self.state.layout_cache.line_y(line_idx);
-            let rect_top = text_viewport.y + line_y - scroll_y;
-
-            // K.INV0/K.INV4: Skip viewport clipping in auto-height mode
-            // In scroll mode, skip lines outside viewport for efficiency
-            // Note: rect_top is in absolute coords, so compare against text_viewport.y + text_viewport.height
-            if !self.is_auto_height_mode()
-                && (rect_top + line.height < text_viewport.y
-                    || rect_top > text_viewport.y + text_viewport.height)
-            {
-                continue;
-            }
-
-            // Compute X range for this line's selection
-            //
-            // Selection Paint Invariant:
-            // - Newlines are logically selectable but never painted
-            // - Only glyph-bearing clusters may produce selection rects
-            // - Empty lines (bare \n, consecutive \n\n) have no visual highlight
-            let line_width = self.line_end_x(line_idx);
-
-            // Visual polish: Offset selection rect down slightly to center behind glyphs.
-            // Applies only to selection background painting, not caret/hit-test/scroll.
-            const SELECTION_Y_OFFSET: f32 = 1.5;
-
-            let (rect_left, rect_right) = if line_idx == start_line && line_idx == end_line {
-                // Single line selection: paint glyph span only
-                let start_x = self.x_for_byte(sel_start);
-                let end_x = self.x_for_byte(sel_end);
-                (start_x, end_x)
-            } else if line_idx == start_line {
-                // First line: from sel_start to end of glyph content
-                let start_x = self.x_for_byte(sel_start);
-                (start_x, line_width)
-            } else if line_idx == end_line {
-                // Last line: from start of line to sel_end (glyph extent only)
-                let end_x = self.x_for_byte(sel_end);
-                (0.0, end_x)
-            } else {
-                // Middle line: full glyph extent (excludes trailing newline)
-                (0.0, line_width)
-            };
-
-            let width = (rect_right - rect_left).max(0.0);
-            // Only draw if there's actual glyph content to highlight
-            // S1.INV5: Apply horizontal scroll offset
-            if width > 0.01 {
-                cx.scene.push_rect(
-                    RectF::new(
-                        text_viewport.x + rect_left - scroll_x,
-                        rect_top + SELECTION_Y_OFFSET,
-                        width,
-                        line.height,
-                    ),
-                    cx.theme.colors.accents.muted,
-                    2,
-                );
-            }
-        }
     }
 }
 

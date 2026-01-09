@@ -365,6 +365,25 @@ pub struct RoundedRectNode {
     pub z_index: ZIndex,
 }
 
+/// Background span for text-native selection/caret rendering.
+///
+/// RFC-EXIT-A1: Background quads rendered as part of the text pass,
+/// guaranteeing correct ordering (backgrounds before glyphs) without
+/// relying on z-index or submission order.
+#[derive(Debug, Clone)]
+pub struct TextBackgroundSpan {
+    /// X offset from text position (logical pixels)
+    pub x_offset: f32,
+    /// Y offset from text position (logical pixels)
+    pub y_offset: f32,
+    /// Width of background span (logical pixels)
+    pub width: f32,
+    /// Height of background span (logical pixels)
+    pub height: f32,
+    /// Background color
+    pub color: Color,
+}
+
 /// Text run with layouted glyphs
 #[derive(Debug, Clone)]
 pub struct TextNode {
@@ -373,6 +392,9 @@ pub struct TextNode {
     pub font_size: f32,
     pub color: Color,
     pub z_index: ZIndex,
+    /// RFC-EXIT-A1: Background spans rendered before glyphs in text pass.
+    /// Used for selection highlighting and caret rendering.
+    pub backgrounds: Vec<TextBackgroundSpan>,
 }
 
 // ============================================================================
@@ -925,6 +947,30 @@ impl SceneBuilder {
             font_size,
             color,
             z_index,
+            backgrounds: Vec::new(),
+        }));
+    }
+
+    /// RFC-EXIT-A1: Push text with background spans for selection/caret rendering.
+    ///
+    /// Background spans are rendered BEFORE glyphs in the text pass, guaranteeing
+    /// correct layering without z-index or submission order dependencies.
+    pub fn push_text_with_backgrounds(
+        &mut self,
+        position: Point,
+        text: String,
+        font_size: f32,
+        color: Color,
+        backgrounds: Vec<TextBackgroundSpan>,
+        z_index: ZIndex,
+    ) {
+        self.nodes.push(SceneNode::Text(TextNode {
+            position,
+            text,
+            font_size,
+            color,
+            z_index,
+            backgrounds,
         }));
     }
 

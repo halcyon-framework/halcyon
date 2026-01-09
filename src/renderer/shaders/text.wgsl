@@ -50,9 +50,19 @@ fn vs_main(input: VertexInput) -> VSOut {
 
 // R-010C: TRUE SUBPIXEL LCD RENDERING (RGB MASK MODE)
 // Per-channel subpixel sampling matching CoreText / Quartz
+//
+// RFC-EXIT-A1: Solid color mode for text backgrounds.
+// When downsample_u < 0, render as solid vertex color (no atlas sampling).
+// This enables selection/caret backgrounds to render in the text pass.
 @fragment
 fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let offset = in.downsample_u;
+
+    // RFC-EXIT-A1: Solid color mode for text backgrounds
+    // When downsample_u < 0, skip texture sampling and output solid color
+    if (offset < 0.0) {
+        return in.color;
+    }
 
     // Three taps for RGB subpixel structure
     let left   = textureSample(atlas_tex, atlas_sampler, in.uv - vec2<f32>(offset, 0.0));

@@ -1,5 +1,5 @@
 use crate::core::math::RectF;
-use crate::core::scene::{Color, SceneBuilder};
+use crate::core::scene::{Color, SceneBuilder, TextBackgroundSpan};
 use crate::core::text_shaper::TextShaper;
 
 /// A single shaped glyph with position information
@@ -243,6 +243,23 @@ pub trait TextEngine {
     /// x, y specify the top-left origin position (not baseline).
     /// Baseline-origin semantics will be introduced in the typography overhaul.
     fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, builder: &mut SceneBuilder);
+
+    /// RFC-EXIT-A1: Draw a shaped glyph run with background spans.
+    ///
+    /// Background spans are rendered BEFORE glyphs in the text pass, ensuring
+    /// selection highlights and carets appear behind text without z-index hacks.
+    ///
+    /// x, y specify the top-left origin position. Background span offsets are
+    /// relative to this position.
+    fn draw_with_backgrounds(
+        &mut self,
+        run: &GlyphRun,
+        x: f32,
+        y: f32,
+        color: Color,
+        backgrounds: Vec<TextBackgroundSpan>,
+        builder: &mut SceneBuilder,
+    );
 
     /// Optional access to the underlying TextShaper implementation.
     ///

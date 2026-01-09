@@ -2058,6 +2058,24 @@ impl WgpuRenderer {
                     color: text_node.color,
                 };
 
+                // RFC-EXIT-A1: Emit background quads BEFORE glyphs
+                // Background spans are rendered as solid color quads (downsample_u = -1.0)
+                for bg in &text_node.backgrounds {
+                    // Convert background span to physical coordinates
+                    let bg_phys_x = origin_phys_x + (bg.x_offset * self.scale_factor);
+                    let bg_phys_y = origin_phys_y + (bg.y_offset * self.scale_factor);
+                    let bg_phys_w = bg.width * self.scale_factor;
+                    let bg_phys_h = bg.height * self.scale_factor;
+
+                    text_quads.push(TextQuad {
+                        pos: RectF::new(bg_phys_x, bg_phys_y, bg_phys_w, bg_phys_h),
+                        uv: RectF::new(0.0, 0.0, 0.0, 0.0), // Unused in solid color mode
+                        color: bg.color,
+                        clip_rect: current_clip,
+                        downsample_u: -1.0, // Signal solid color mode to shader
+                    });
+                }
+
                 // PHASE 2: Process each glyph (rasterize if needed, build quads)
                 for (glyph, key) in glyph_run.glyphs.iter().zip(glyph_keys.iter()) {
                     /*
