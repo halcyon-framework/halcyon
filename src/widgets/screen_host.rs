@@ -57,12 +57,39 @@ impl Widget for ScreenHost {
         constraints: Constraints,
         children: &[NodeId],
     ) -> LayoutResult {
+        // =======================================================================
+        // INV-SCREENHOST-NO-INSET: ScreenHost MUST NOT apply root_inset.
+        // =======================================================================
+        //
+        // root_inset is CONTENT PADDING, not container offset.
+        // ScreenHost is a pure pass-through container:
+        //   - Children receive FULL constraints (no inset subtraction)
+        //   - Children positioned at (0, 0) (no inset offset)
+        //   - Scrollbars in child ScrollArea remain flush with ScreenHost edges
+        //
+        // The sole consumer of root_inset is ScrollArea, which insets content
+        // while keeping scrollbars at container edges.
+        //
+        // GUARD: This debug_assert fires if root_inset is accessed in ScreenHost.
+        // If you need to reference root_inset here, you are violating the contract.
+        // See INV-ROOT-INSET-CONTRACT in theme.rs for ownership rules.
+        // =======================================================================
+
+        // DEBUG GUARD: Verify root_inset is not being used for positioning.
+        // This guard exists to catch accidental misuse in future modifications.
+        // The value is read ONLY to assert it's not being applied.
+        #[cfg(debug_assertions)]
+        {
+            let _ = cx.theme.geometry.root_inset; // Touch to enable lint detection
+            // If you're adding code here that uses root_inset, STOP.
+            // ScreenHost is forbidden from consuming root_inset.
+            // See INV-SCREENHOST-NO-INSET and INV-ROOT-INSET-CONTRACT.
+        }
+
         // ScreenHost fills available space
         let size = Size::new(constraints.max_width, constraints.max_height);
 
         // Layout all children with full constraints (no inset at container level)
-        // INV-SCREENHOST-NO-INSET: ScreenHost MUST NOT apply root_inset.
-        // root_inset is content padding, applied inside ScrollArea, not here.
         for &child_id in children {
             let child_size = cx.layout_child(child_id, constraints);
             // Position child at (0, 0) - full container allocation

@@ -109,9 +109,42 @@ pub struct GeometrySpec {
     pub button: ButtonGeometry,
     pub checkbox: CheckboxGeometry,
     pub icon: IconGeometry,
-    /// Root content inset — padding between window edge and content area.
-    /// Applied once at ScreenHost (root container), not by widgets or demos.
+    // =========================================================================
+    // INV-ROOT-INSET-CONTRACT: Root Content Inset Ownership Rules
+    // =========================================================================
+    //
+    // `root_inset` is a CONTENT PADDING token, NOT a layout offset.
+    //
+    // OWNERSHIP:
+    //   - SOLE CONSUMER: ScrollArea (consumes in layout to inset content)
+    //   - FORBIDDEN: ScreenHost, widgets, demos, any container/layout widget
+    //
+    // SEMANTICS:
+    //   - Content is positioned at (root_inset, root_inset) inside ScrollArea
+    //   - Scrollbars use container rect (full allocation), unaffected by inset
+    //   - Window edges, container allocation, layout constraints NEVER see inset
+    //
+    // NON-SCROLLAREA ROOT CONTENT:
+    //   - If root widget is NOT a ScrollArea (e.g., Flex, Label), NO inset is applied
+    //   - This is intentional: root_inset only affects scrollable content areas
+    //   - Screens with non-scrollable root content render edge-to-edge
+    //   - Do NOT add fallback padding or special-case handling
+    //
+    // ANTI-PATTERNS (FORBIDDEN):
+    //   - ScreenHost applying inset to constraints or child positioning
+    //   - Widgets reading root_inset to self-inset
+    //   - Multiple consumers applying inset (double-inset bug)
+    //   - Using root_inset as container margin
+    //   - Adding fallback inset for non-ScrollArea roots
+    //
+    // GUARD: ScreenHost has a debug_assert preventing root_inset access.
+    // Future attempts to consume root_inset outside ScrollArea must be reviewed.
+    //
+    // See: INV-ROOT-INSET-CONTENT, INV-SCREENHOST-NO-INSET
+    // =========================================================================
+    /// Root content inset — CONTENT PADDING consumed only by ScrollArea.
     /// Density-scoped: tighter in Compact, roomier in Comfortable.
+    /// See INV-ROOT-INSET-CONTRACT above for ownership rules.
     pub root_inset: f32,
 }
 

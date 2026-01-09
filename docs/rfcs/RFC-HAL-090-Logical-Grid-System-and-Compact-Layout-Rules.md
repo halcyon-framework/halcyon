@@ -174,6 +174,66 @@ content inset from window frame = P-L (10U)
 
 ---
 
+# **4B. Root Content Inset Contract (INV-ROOT-INSET-CONTRACT)**
+
+The `root_inset` token defines **content padding** between the window edge and scrollable content areas. This token has strict ownership rules to prevent double-application bugs.
+
+### **4B.1 Token Definition**
+
+| Token         | Compact | Regular | Comfortable |
+|---------------|---------|---------|-------------|
+| `root_inset`  | 6U      | 8U      | 12U         |
+
+The value scales with density mode: tighter in Compact, roomier in Comfortable.
+
+### **4B.2 Ownership Contract**
+
+**SOLE CONSUMER:** `ScrollArea`
+
+`root_inset` is consumed **only** by `ScrollArea` in its `layout()` method. No other widget, container, or layout system may consume this token.
+
+**FORBIDDEN CONSUMERS:**
+- `ScreenHost` (pure pass-through container)
+- Any widget (no self-insetting)
+- Demo/example code
+- Any container or layout widget
+
+### **4B.3 Semantic Rules**
+
+1. **Content is inset, not the container.** Content is positioned at `(root_inset, root_inset)` inside ScrollArea. The container allocation remains unchanged.
+
+2. **Scrollbars use container rect.** Scrollbars are positioned relative to the full container allocation, not the inset content area. This keeps scrollbars flush with container edges.
+
+3. **Non-ScrollArea root content gets no inset.** If the root widget is not a ScrollArea (e.g., Flex, Label), no inset is applied. This is intentional; root_inset only affects scrollable content areas.
+
+4. **No fallback padding.** Do not add special-case handling for non-ScrollArea roots.
+
+### **4B.4 Invariants**
+
+```
+INV-ROOT-INSET-CONTENT:
+  root_inset is content padding, not layout offset.
+  Applied inside ScrollArea, never at container level.
+
+INV-SCREENHOST-NO-INSET:
+  ScreenHost MUST NOT apply root_inset.
+  Children receive full constraints, positioned at (0, 0).
+```
+
+### **4B.5 Guard Mechanism**
+
+ScreenHost contains a debug-time guard (`#[cfg(debug_assertions)]`) that touches `root_inset` to enable lint detection. Any attempt to use this value in ScreenHost layout logic should trigger review.
+
+### **4B.6 Anti-Patterns (Forbidden)**
+
+- ScreenHost applying inset to constraints or child positioning
+- Widgets reading root_inset to self-inset
+- Multiple consumers applying inset (double-inset bug)
+- Using root_inset as container margin
+- Adding fallback inset for non-ScrollArea roots
+
+---
+
 # **5. DPI Scaling Rules**
 
 Spacing tokens are in **logical units**, not physical pixels.
