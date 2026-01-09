@@ -546,7 +546,7 @@ impl ColorSpec {
             subtle: Color::from_hex(0xE0E2E5),
             default: Color::from_hex(0xC8CCD2),
             strong: Color::from_hex(0xA8AEB8),
-            focus: Color::from_hex(0x4A90D9),
+            focus: Color::from_hex(0x7A9AB8), // Muted gray-blue for light theme
         };
         let accents = AccentColors {
             primary: Color::from_hex(0x3A7BC8),
@@ -562,8 +562,8 @@ impl ColorSpec {
         };
         let scrollbars = ScrollbarColors {
             track: Color::from_hex(0xF5F6F7),
-            thumb: Color::from_hex(0xC8CCD2),
-            thumb_hover: Color::from_hex(0xA8AEB8),
+            thumb: Color::from_hex(0xA0A4AA), // Darker for better visibility
+            thumb_hover: Color::from_hex(0x808488),
         };
 
         Self {
