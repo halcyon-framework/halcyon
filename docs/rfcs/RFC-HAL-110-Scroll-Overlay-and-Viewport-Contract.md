@@ -306,3 +306,143 @@ These invariants formalize the architectural boundary between ScrollArea and its
 
 This RFC exists because scrolling bugs are **structural**, not accidental.
 From this point forward, any new scrollable widget that violates this contract is **incorrect by definition**.
+
+---
+
+## 18. Scrollbar Visibility & Gutter Semantics (Binding Contract)
+
+This section formalizes the rules governing scrollbar visibility, gutter reservation, and the
+distinction between container and viewport geometry. These rules are **architecturally binding**
+and exist to prevent the class of bugs where:
+
+* Right-edge padding exceeds left-edge padding when scrollbar is hidden
+* Scrollbar is not clickable/draggable (hit testing mismatch)
+* Scrollbar space is reserved unconditionally
+
+### 18.1 Canonical Geometry Definitions
+
+These definitions are authoritative and must be used consistently across all code paths:
+
+| Term | Definition | Used For |
+|------|------------|----------|
+| **Container rect** | Full allocation from parent (e.g., `rect` in paint, `constraints.max_*` in layout) | Scrollbar positioning, hit testing, painting |
+| **Viewport extent** | Scrollable content area after insets (container minus padding/root_inset) | Scroll math, content layout, clip bounds |
+| **Content extent** | Total logical size of scrollable content | Max scroll calculation |
+| **Gutter** | Space occupied by visible scrollbar track | Only reserved when scrollbar visible |
+
+### 18.2 Binding Invariants
+
+#### INV-SCROLLBAR-GUTTER
+
+> Scrollbar track space MUST be reserved iff the scrollbar is visible in the current layout pass.
+
+* Scrollbars render ONLY when content exceeds viewport (`content > viewport`)
+* NO unconditional space reservation in layout
+* Content gets full viewport width/height when scrollbar hidden
+* Scrollbar appears when content overflows; no layout jump needed
+* Left/right content padding MUST be identical when scrollbar is hidden
+* Padding asymmetry permitted ONLY when scrollbar is actually rendered
+
+#### INV-SCROLLBAR-CONTAINER-SPACE
+
+> Scrollbar geometry, hit-testing, and painting MUST use container rect, never viewport extent.
+
+All scrollbar-related code paths must use consistent geometry:
+
+| Operation | Geometry Source |
+|-----------|-----------------|
+| `paint_scrollbars()` | `rect` (container) |
+| `handle_scrollbar_down()` | `container_size` field |
+| `update_scrollbar_hover()` | `container_size` field |
+| `ScrollbarV::layout()` / `ScrollbarH::layout()` | `widget_rect` parameter (container) |
+
+The `viewport` parameter in `scrollbar.layout()` is used ONLY for `max_scroll` calculation,
+not for positioning.
+
+#### INV-VIEWPORT-CONTENT-ONLY
+
+> `viewport_extent` represents scrollable content area only.
+> It MUST NOT be used for scrollbar layout or hit-testing.
+
+`viewport_extent` is authoritative for:
+* Scroll domain bounds (`max_scroll = content - viewport`)
+* Content widget constraints
+* Clip bounds origin/size
+
+`viewport_extent` MUST NOT be used for:
+* Scrollbar track positioning
+* Scrollbar hit rect dimensions
+* Scrollbar thumb placement
+
+### 18.3 Implementation Notes
+
+The bug this section prevents:
+
+```
+// WRONG: Using viewport for scrollbar geometry
+let local_rect = RectF::new(0.0, 0.0, viewport.width, viewport.height);
+let layout = scrollbar.layout(local_rect, ...);
+
+// Hit testing fails because:
+// - paint uses rect (container) → scrollbar at x=490
+// - hit test uses viewport → expects scrollbar at x=470
+// Result: scrollbar visible but not clickable
+```
+
+The fix:
+
+```
+// CORRECT: Using container for scrollbar geometry
+let local_rect = RectF::new(0.0, 0.0, container.width, container.height);
+let layout = scrollbar.layout(local_rect, ...);
+
+// All paths now agree on scrollbar position
+```
+
+### 18.4 Forbidden Patterns
+
+The following patterns are **explicitly prohibited**:
+
+1. **Reserving scrollbar space unconditionally**
+   ```rust
+   // FORBIDDEN: Always subtracting scrollbar width from content
+   let content_width = viewport.width - scrollbar_thickness;
+   ```
+
+2. **Mixing viewport and container geometry**
+   ```rust
+   // FORBIDDEN: Using viewport for scrollbar hit rect
+   let hit_rect = RectF::new(viewport.width - thickness, ...);
+   // While paint uses container
+   let paint_rect = RectF::new(rect.width - thickness, ...);
+   ```
+
+3. **Layout-time scrollbar assumptions**
+   ```rust
+   // FORBIDDEN: Assuming scrollbar will be visible during layout
+   let available_width = container.width - scrollbar_thickness; // unconditional
+   ```
+
+4. **Deriving scrollbar position from content size**
+   ```rust
+   // FORBIDDEN: Scrollbar position based on content
+   let scrollbar_x = content.width; // Wrong! Use container.width
+   ```
+
+### 18.5 Historical Context
+
+This contract exists because the following bug occurred:
+
+1. `clip_bounds()` returned `(0, 0, viewport.width, viewport.height)`
+2. Content was positioned at `(root_inset, root_inset)`
+3. Result: left edge had `root_inset` padding, right edge had `root_inset + clipping` = asymmetric
+
+Additionally:
+
+1. `handle_scrollbar_down()` used `viewport.width` for hit testing
+2. `paint_scrollbars()` used `rect.width` for rendering
+3. Result: scrollbar rendered at X=490 but hit test expected X=470 = not clickable
+
+The invariants in this section ensure these bugs cannot recur.
+
+---

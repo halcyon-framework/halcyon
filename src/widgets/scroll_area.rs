@@ -95,6 +95,22 @@ pub struct ScrollArea {
     /// Rate-limits the warning to once per instance until a final pass occurs.
     #[cfg(debug_assertions)]
     warned_no_tight_constraints: bool,
+    // =========================================================================
+    // RFC-HAL-110 Section 18: Scrollbar Visibility & Gutter Semantics
+    // =========================================================================
+    //
+    // INV-SCROLLBAR-CONTAINER-SPACE: container_size used for scrollbar geometry.
+    // INV-VIEWPORT-CONTENT-ONLY: viewport_extent used for scroll math only.
+    //
+    // container_size: Full allocation from parent (scrollbar positioning)
+    // content_offset: root_inset value (clip origin offset)
+    // =========================================================================
+    /// Full container size (for scrollbar hit testing).
+    /// RFC-HAL-110 INV-SCROLLBAR-CONTAINER-SPACE: Scrollbars use this, not viewport_extent.
+    container_size: Size,
+    /// Content offset from container origin (root_inset).
+    /// Used by clip_bounds() to position clip at content origin.
+    content_offset: f32,
 }
 
 impl ScrollArea {
@@ -129,6 +145,8 @@ impl ScrollArea {
             horizontal_scroll_link: None,
             #[cfg(debug_assertions)]
             warned_no_tight_constraints: false,
+            container_size: Size::zero(),
+            content_offset: 0.0,
         }
     }
 
@@ -947,6 +965,12 @@ impl Widget for ScrollArea {
             (container_size.height - 2.0 * root_inset).max(0.0),
         );
 
+        // Cache geometry for clip_bounds() and scrollbar hit testing.
+        // - container_size: scrollbar positioning uses full allocation
+        // - content_offset: clip_bounds uses this to offset clip to content origin
+        self.container_size = container_size;
+        self.content_offset = root_inset;
+
         // Track old extents for drag cancellation check
         let old_viewport = self.state.viewport_extent;
         let old_content = self.state.content_extent;
@@ -1291,12 +1315,16 @@ impl Widget for ScrollArea {
     }
 
     fn clip_bounds(&self) -> Option<RectF> {
-        // RFC-HAL-086 Stage 6: Return viewport bounds relative to self (0, 0, width, height)
+        // RFC-HAL-086 Stage 6: Return viewport bounds relative to self.
         // paint_node() converts to absolute coordinates and wraps children in ClipNode.
         // Batcher captures clip state, renderer applies scissor for GPU clipping.
+        //
+        // INV-ROOT-INSET-CONTENT: Clip must be offset by content_offset to match
+        // content positioning. Content is at (content_offset, content_offset),
+        // so clip must start there to avoid asymmetric clipping.
         Some(RectF::new(
-            0.0,
-            0.0,
+            self.content_offset,
+            self.content_offset,
             self.state.viewport_extent.width,
             self.state.viewport_extent.height,
         ))
@@ -1366,6 +1394,30 @@ impl Widget for ScrollArea {
 
 impl ScrollArea {
     fn paint_scrollbars(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
+        // =======================================================================
+        // RFC-HAL-110 Section 18: Scrollbar Visibility & Gutter Semantics
+        // =======================================================================
+        //
+        // INV-SCROLLBAR-GUTTER:
+        //   Scrollbar track space MUST be reserved iff scrollbar is visible.
+        //   - Scrollbars render ONLY when content > viewport
+        //   - NO unconditional space reservation in layout
+        //   - Left/right padding identical when scrollbar hidden
+        //   - Padding asymmetry permitted ONLY when scrollbar rendered
+        //
+        // INV-SCROLLBAR-CONTAINER-SPACE:
+        //   Scrollbar geometry, hit-testing, and painting MUST use container rect.
+        //   - paint_scrollbars(): uses rect (container)
+        //   - handle_scrollbar_down(): uses container_size
+        //   - update_scrollbar_hover(): uses container_size
+        //   - scrollbar.layout(): widget_rect = container, viewport for max_scroll only
+        //
+        // INV-VIEWPORT-CONTENT-ONLY:
+        //   viewport_extent is for scroll math and clipping only.
+        //   MUST NOT be used for scrollbar track/hit geometry.
+        //
+        // =======================================================================
+
         // RFC-HAL-086 Stage 8: Scrollbar rendering with visual states + SceneNode hit-targets
         // FIX #2: PAINT MUST USE rect.width, NOT viewport.width, FOR SCROLLBAR GEOMETRY
         // Guaranteed correct behavior: scrollbar.right = rect.x + rect.width - scrollbar_thickness
@@ -1473,6 +1525,9 @@ impl ScrollArea {
     }
 
     /// Handle scrollbar click (PointerDown) - called in Target phase
+    ///
+    /// RFC-HAL-110 Section 18 INV-SCROLLBAR-CONTAINER-SPACE:
+    /// Uses container_size for scrollbar geometry, matching paint_scrollbars().
     fn handle_scrollbar_down(
         &mut self,
         cx: &mut EventContext,
@@ -1484,7 +1539,7 @@ impl ScrollArea {
 
         let (local_x, local_y) = pe.local_pos;
         let (global_x, global_y) = pe.global_pos;
-        let viewport = self.state.viewport_extent;
+        let viewport = self.state.viewport_extent; // For scroll math only (INV-VIEWPORT-CONTENT-ONLY)
         let content = self.state.content_extent;
         let scroll_x = self.state.logical_offset.x;
         let scroll_y = self.state.logical_offset.y;
@@ -1492,10 +1547,10 @@ impl ScrollArea {
         let max_x = max_scroll.x;
         let max_y = max_scroll.y;
 
-        // With SceneNode overlay hit-test, local_pos is already in ScrollArea
-        // viewport space (0,0 = top-left of viewport). No scroll offset here.
-        let viewport_x = local_x;
-        let viewport_y = local_y;
+        // local_pos is in container space (0,0 = container top-left).
+        // INV-SCROLLBAR-CONTAINER-SPACE: Scrollbar layout uses container dimensions.
+        let container_x = local_x;
+        let container_y = local_y;
 
         // RFC-HAL-086 Stage 10: Get canonical global rect from WidgetNode.absolute_paint_rect
         // This is the source of truth for global coordinates, NOT pointer-derived hacks.
@@ -1507,21 +1562,24 @@ impl ScrollArea {
             }
         };
 
-        // RFC-HAL-110: Use unified layout() for all scrollbar geometry
+        // RFC-HAL-110 INV-SCROLLBAR-CONTAINER-SPACE:
+        // Use container_size for scrollbar rect, matching paint_scrollbars.
+        // Scrollbars are positioned relative to container, not inset viewport.
+        let container = self.container_size;
         let v_visible =
             self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height);
         let h_visible =
             self.enable_scrollbar_h && self.scrollbar_h.is_visible(content.width, viewport.width);
-        let local_rect = RectF::new(0.0, 0.0, viewport.width, viewport.height);
-        let point = Point::new(viewport_x, viewport_y);
+        let local_rect = RectF::new(0.0, 0.0, container.width, container.height);
+        let point = Point::new(container_x, container_y);
 
         // Check vertical scrollbar
         if v_visible {
             let h_thickness = self.scrollbar_h.config.thickness;
             let track_limit = if h_visible {
-                viewport.height - h_thickness
+                container.height - h_thickness
             } else {
-                viewport.height
+                container.height
             };
             let layout = self.scrollbar_v.layout(
                 local_rect,
@@ -1555,7 +1613,7 @@ impl ScrollArea {
                 return true;
             } else if hit_area_contains {
                 // Click in track area (not on thumb) - jump to position AND start drag
-                let click_ratio = (viewport_y - layout.track.y) / layout.track.height;
+                let click_ratio = (container_y - layout.track.y) / layout.track.height;
                 let new_scroll = click_ratio * max_y;
                 self.state.set_offset(Point::new(scroll_x, new_scroll));
                 // Sync target for jump
@@ -1583,9 +1641,9 @@ impl ScrollArea {
         if h_visible {
             let v_thickness = self.scrollbar_v.config.thickness;
             let track_limit = if v_visible {
-                viewport.width - v_thickness
+                container.width - v_thickness
             } else {
-                viewport.width
+                container.width
             };
             let layout = self.scrollbar_h.layout(
                 local_rect,
@@ -1619,7 +1677,7 @@ impl ScrollArea {
                 return true;
             } else if hit_area_contains {
                 // Click in track area (not on thumb) - jump to position AND start drag
-                let click_ratio = (viewport_x - layout.track.x) / layout.track.width;
+                let click_ratio = (container_x - layout.track.x) / layout.track.width;
                 let new_scroll = click_ratio * max_x;
                 self.state.set_offset(Point::new(new_scroll, scroll_y));
                 // Sync target for jump
@@ -1675,28 +1733,34 @@ impl ScrollArea {
     }
 
     /// Update scrollbar hover state
+    ///
+    /// RFC-HAL-110 Section 18 INV-SCROLLBAR-CONTAINER-SPACE:
+    /// Uses container_size for scrollbar geometry, matching paint_scrollbars().
     fn update_scrollbar_hover(&mut self, pe: &crate::core::event::PointerEvent) {
         if !self.show_scrollbars {
             return;
         }
 
         let (local_x, local_y) = pe.local_pos;
-        let viewport = self.state.viewport_extent;
+        let viewport = self.state.viewport_extent; // For scroll math only (INV-VIEWPORT-CONTENT-ONLY)
         let content = self.state.content_extent;
         let scroll_x = self.state.logical_offset.x;
         let scroll_y = self.state.logical_offset.y;
 
-        // Local is viewport-local (no scroll offset subtraction needed)
-        let viewport_x = local_x;
-        let viewport_y = local_y;
+        // local_pos is in container space (0,0 = container top-left).
+        // INV-SCROLLBAR-CONTAINER-SPACE: Scrollbar layout uses container dimensions.
+        let container_x = local_x;
+        let container_y = local_y;
 
-        // RFC-HAL-110: Use unified layout() for all scrollbar geometry
+        // RFC-HAL-110 INV-SCROLLBAR-CONTAINER-SPACE:
+        // Use container_size for scrollbar rect, matching paint_scrollbars.
+        let container = self.container_size;
         let v_visible =
             self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height);
         let h_visible =
             self.enable_scrollbar_h && self.scrollbar_h.is_visible(content.width, viewport.width);
-        let local_rect = RectF::new(0.0, 0.0, viewport.width, viewport.height);
-        let point = Point::new(viewport_x, viewport_y);
+        let local_rect = RectF::new(0.0, 0.0, container.width, container.height);
+        let point = Point::new(container_x, container_y);
 
         let mut hovered_v = false;
         let mut hovered_h = false;
@@ -1704,9 +1768,9 @@ impl ScrollArea {
         if v_visible {
             let h_thickness = self.scrollbar_h.config.thickness;
             let track_limit = if h_visible {
-                viewport.height - h_thickness
+                container.height - h_thickness
             } else {
-                viewport.height
+                container.height
             };
             let layout = self.scrollbar_v.layout(
                 local_rect,
@@ -1721,9 +1785,9 @@ impl ScrollArea {
         if h_visible {
             let v_thickness = self.scrollbar_v.config.thickness;
             let track_limit = if v_visible {
-                viewport.width - v_thickness
+                container.width - v_thickness
             } else {
-                viewport.width
+                container.width
             };
             let layout = self.scrollbar_h.layout(
                 local_rect,
