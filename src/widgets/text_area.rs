@@ -237,6 +237,9 @@ pub struct TextArea {
     // Auto-scroll velocity during drag-selection (pixels per frame, 0 = inactive)
     // Positive = scroll down, negative = scroll up
     auto_scroll_velocity: Cell<f32>,
+    // Last frame's dt for anticipating scroll delta in selection hit-test
+    // Stored in update(), used in PointerMove to eliminate selection-scroll phase skew
+    last_frame_dt: Cell<f32>,
 }
 
 impl TextArea {
@@ -288,6 +291,8 @@ impl TextArea {
             caret_thickness: 2.0,
             // Auto-scroll inactive by default
             auto_scroll_velocity: Cell::new(0.0),
+            // Default dt estimate (~60fps) until first frame
+            last_frame_dt: Cell::new(1.0 / 60.0),
         }
     }
 
@@ -1240,6 +1245,9 @@ impl Widget for TextArea {
 
         // Animate scroll visual toward target with real dt
         self.state.scroll.borrow_mut().update_visual(dt);
+
+        // Store dt for next frame's selection hit-test anticipation
+        self.last_frame_dt.set(dt);
     }
 
     fn layout(
@@ -1781,10 +1789,16 @@ impl Widget for TextArea {
                                 cx.request_continuous_frames();
                             }
 
+                            // Anticipate scroll delta that will be applied in update() this frame.
+                            // This eliminates selection-scroll phase skew: selection observes the
+                            // same effective scroll position that will be used for rendering.
+                            let pending_scroll_delta = velocity * self.last_frame_dt.get() * 60.0;
+                            let effective_scroll_y = scroll_y + pending_scroll_delta;
+
                             let boundaries = self.state.layout_cache.boundaries();
                             let lines = self.state.layout_cache.lines();
                             let x_logical = pe.local_pos.0 - padding + scroll_x;
-                            let y_logical = pe.local_pos.1 - padding + scroll_y;
+                            let y_logical = pe.local_pos.1 - padding + effective_scroll_y;
                             let hit_pos = hit_test(boundaries, lines, x_logical, y_logical);
 
                             self.state.selection.anchor = anchor;
