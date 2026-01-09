@@ -248,6 +248,19 @@ impl Widget for Button {
                 );
             }
 
+            // RFC-HAL-021-A: Draw animated pressed overlay using pressed_t as alpha
+            // Pressed overlay is a darkening effect (black overlay)
+            let pressed_alpha = self.pressed_t.get();
+            if pressed_alpha > 0.001 {
+                // Quadratic ramp for smooth visual response
+                // Alpha contract: pass STRAIGHT alpha to GPU, shader premultiplies
+                let alpha = pressed_alpha * pressed_alpha * 0.18; // 18% max darken
+                let overlay_color = Color::rgba(0.0, 0.0, 0.0, alpha); // Black overlay (straight)
+
+                cx.scene
+                    .push_rounded_rect(rect, overlay_color, cx.theme.geometry.button.radius, 3);
+            }
+
             // RFC-HAL-021: Draw animated hover overlay using hover_t as alpha
             // Only draw hover overlay when NOT in Pressed state (pressed takes visual priority)
             // This prevents double-overlay that washes out button appearance
@@ -264,7 +277,7 @@ impl Widget for Button {
             }
         }
 
-        // RFC-HAL-021-A: Pressed state uses button_active color directly (no overlay)
+        // RFC-HAL-021-A: Pressed overlay now handled above
 
         // Paint text with proper vertical centering
         // Get text info from child Label if available
@@ -332,7 +345,7 @@ impl Widget for Button {
                     let anim = Animation {
                         from: self.pressed_t.get(),
                         to: 1.0,
-                        duration: 0.08, // ≤100ms per spec
+                        duration: 0.035, // ~35ms for snappy tactile response
                         easing: Easing::EaseOut,
                     };
                     // PRE-STAGE-8 FIX: When animation unavailable, set value directly.
