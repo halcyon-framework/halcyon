@@ -667,6 +667,33 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
     }
 }
 
+/// Per-frame widget update for time-based state changes.
+///
+/// Called before layout_tree() to allow widgets to update scroll, animation,
+/// or other time-dependent state based on real frame delta time.
+///
+/// INV-UPDATE-1: Runs once per frame, before layout.
+/// INV-UPDATE-2: Widgets receive real dt (seconds since last frame).
+/// INV-UPDATE-3: This is the only place for time-based scroll mutation.
+fn pre_layout_update_widgets(tree: &mut WidgetTree, root: NodeId, dt: f32) {
+    update_widget_recursive(tree, root, dt);
+}
+
+fn update_widget_recursive(tree: &mut WidgetTree, node_id: NodeId, dt: f32) {
+    // Collect children first to avoid borrow issues
+    let children: Vec<NodeId> = tree.children(node_id);
+
+    // Update this widget
+    if let Some(node) = tree.node_mut(node_id) {
+        node.widget.update(dt);
+    }
+
+    // Recursively update children
+    for child_id in children {
+        update_widget_recursive(tree, child_id, dt);
+    }
+}
+
 /// RFC-HAL-131C: Populates input projection snapshots for virtualizing containers.
 ///
 /// INV-PROJECTION-SNAPSHOT-1: Called after layout_tree(), projections are read-only after.
@@ -895,6 +922,7 @@ pub fn build_scene(
     theme: &Theme,
     text_engine: &mut dyn TextEngine,
     frame_time_ms: u64,
+    frame_dt: f32,
     timeline: &crate::core::animation::Timeline,
     active_layout_transitions: &ActiveLayoutTransitions,
     pending_focus_reveal: Option<TreeWidgetId>,
@@ -942,6 +970,9 @@ pub fn build_scene(
 
     // 0b. Pre-layout scroll→List sync (ensures visible_range matches scroll_y BEFORE layout)
     pre_layout_sync_scroll_to_lists(widget_tree);
+
+    // 0c. Per-frame widget update (time-based state changes like auto-scroll)
+    pre_layout_update_widgets(widget_tree, root, frame_dt);
 
     // RFC-HAL-021: Mark layout phase started (debug invariant ANIM-INV-4).
     // After this point, Timeline must not be mutated until paint completes.
@@ -1055,6 +1086,7 @@ pub fn run_single_frame(
             theme,
             text_engine,
             0,
+            0.016, // Default dt for single-frame render
             transition_layer.timeline(),
             &active_layout_transitions,
             None, // No focus reveal in single-frame render
@@ -1817,6 +1849,7 @@ pub fn run_ui_loop<F>(
         // RFC-HAL-078 Stage 3: Pass active_layout_transitions for paint-time interpolation
         // INV-TL-1: Widgets query values via handles, not references
         let frame_time_ms = ticker.frame_time_ms(frame_time.now);
+        let frame_dt = frame_time.dt.as_secs_f32();
         // Take pending focus reveal for post-layout scroll adjustment
         let pending_focus_reveal = event_router.take_pending_focus_reveal();
         let scene = build_scene(
@@ -1826,6 +1859,7 @@ pub fn run_ui_loop<F>(
             &theme,
             text_engine.as_mut(),
             frame_time_ms,
+            frame_dt,
             transition_layer.timeline(),
             &active_layout_transitions,
             pending_focus_reveal,
@@ -3695,6 +3729,7 @@ impl App {
                                 let now_secs = ticker.frame_time_ms(frame_time.now) as f64 / 1000.0;
                                 transition_layer.advance(now_secs);
                                 let frame_time_ms = ticker.frame_time_ms(frame_time.now);
+                                let frame_dt = frame_time.dt.as_secs_f32();
                                 // Take pending focus reveal for post-layout scroll adjustment
                                 let pending_focus_reveal = event_router.take_pending_focus_reveal();
                                 let scene = build_scene(
@@ -3704,6 +3739,7 @@ impl App {
                                     &theme,
                                     renderer.text_engine_mut(),
                                     frame_time_ms,
+                                    frame_dt,
                                     transition_layer.timeline(),
                                     &active_layout_transitions,
                                     pending_focus_reveal,

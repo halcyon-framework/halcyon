@@ -714,6 +714,19 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Default implementation does nothing
     fn paint_overlay(&self, _cx: &mut PaintContext, _rect: RectF, _tree_widget_id: TreeWidgetId) {}
 
+    /// Per-frame update for time-based state changes.
+    ///
+    /// Called once per frame, before layout. Use for:
+    /// - Scroll animation/auto-scroll
+    /// - Time-based state transitions
+    /// - Any mutation that depends on frame timing
+    ///
+    /// # Parameters
+    /// - `dt`: Frame delta time in seconds (real time since last frame)
+    ///
+    /// Default implementation does nothing.
+    fn update(&mut self, _dt: f32) {}
+
     /// Handle an input event with phase-aware routing
     /// Return true if event was handled and should stop propagation
     /// Use cx to request pointer capture or keyboard focus

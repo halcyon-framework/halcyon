@@ -1222,6 +1222,26 @@ impl WidgetDowncast for TextArea {
 }
 
 impl Widget for TextArea {
+    /// Per-frame update for time-based state changes.
+    ///
+    /// Handles auto-scroll during drag-selection and scroll visual animation.
+    /// This is the single authority for time-based scroll mutation.
+    fn update(&mut self, dt: f32) {
+        // Auto-scroll: apply stored velocity if drag-selection is active outside viewport
+        let velocity = self.auto_scroll_velocity.get();
+        if velocity.abs() > 0.1
+            && matches!(self.state.drag_mode, TextAreaDragMode::Character { .. })
+        {
+            // Scale velocity by dt (velocity is in pixels/frame at 60fps baseline)
+            // Normalize to ~60fps: dt * 60 gives frame-equivalent multiplier
+            let scroll_delta = velocity * dt * 60.0;
+            self.state.scroll.borrow_mut().scroll_by(0.0, scroll_delta);
+        }
+
+        // Animate scroll visual toward target with real dt
+        self.state.scroll.borrow_mut().update_visual(dt);
+    }
+
     fn layout(
         &mut self,
         cx: &mut LayoutContext,
@@ -1387,17 +1407,6 @@ impl Widget for TextArea {
             let mut scroll = self.state.scroll.borrow_mut();
             scroll.set_content_size(Size::new(cache_content_width, cache_content_height));
             scroll.set_viewport_size(Size::new(stable_vp_width, stable_vp_height));
-
-            // Auto-scroll: apply stored velocity if drag-selection is active outside viewport.
-            // This is the single authority for scroll mutation during auto-scroll.
-            // Paint only reads scroll state, never mutates it.
-            let velocity = self.auto_scroll_velocity.get();
-            if velocity.abs() > 0.1
-                && matches!(self.state.drag_mode, TextAreaDragMode::Character { .. })
-            {
-                scroll.scroll_by(0.0, velocity);
-            }
-
             // NOTE: clamp_target() moved after ensure_focus_visible() to avoid
             // clamping before caret-follow scroll adjustment is applied.
         }
@@ -1426,7 +1435,7 @@ impl Widget for TextArea {
             let text_vp = self.text_viewport();
             let mut scroll = self.state.scroll.borrow_mut();
             scroll.set_viewport_size(Size::new(text_vp.width, text_vp.height));
-            scroll.update_visual(0.016);
+            // Note: update_visual() is called in update() with real dt, not here
         }
 
         self.update_caret_blink_from_frame_time(cx.frame_time_ms(), 530);
@@ -1764,17 +1773,13 @@ impl Widget for TextArea {
                                 0.0
                             };
 
-                            // Store velocity for paint() to apply on each frame
+                            // Store velocity for update() to apply each frame
                             self.auto_scroll_velocity.set(velocity);
 
-                            // If auto-scrolling, apply immediate scroll and request continuous frames
+                            // Request continuous frames to drive auto-scroll in update()
                             if velocity.abs() > 0.1 {
-                                self.state.scroll.borrow_mut().scroll_by(0.0, velocity);
                                 cx.request_continuous_frames();
                             }
-
-                            // Re-fetch scroll offset after potential scroll_by
-                            let (scroll_x, scroll_y) = self.state.scroll.borrow().target_offset();
 
                             let boundaries = self.state.layout_cache.boundaries();
                             let lines = self.state.layout_cache.lines();
