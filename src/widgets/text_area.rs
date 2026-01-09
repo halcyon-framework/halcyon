@@ -234,11 +234,21 @@ pub struct TextArea {
     caret_margin: f32,
     gutter_gap: f32,
     caret_thickness: f32,
+    // Auto-scroll velocity during drag-selection (pixels per frame, 0 = inactive)
+    // Positive = scroll down, negative = scroll up
+    auto_scroll_velocity: Cell<f32>,
 }
 
 impl TextArea {
     /// RFC-HAL-109 Stage F: Single-line mode uses huge width to prevent wrapping.
     const SINGLE_LINE_LAYOUT_WIDTH: f32 = 100_000.0;
+
+    /// Auto-scroll speed (pixels per frame at distance threshold)
+    const AUTO_SCROLL_BASE_SPEED: f32 = 8.0;
+    /// Distance threshold where auto-scroll reaches max speed (pixels outside viewport)
+    const AUTO_SCROLL_DISTANCE_THRESHOLD: f32 = 100.0;
+    /// Maximum auto-scroll speed (pixels per frame)
+    const AUTO_SCROLL_MAX_SPEED: f32 = 24.0;
 
     /// Get layout width based on editing policy.
     fn layout_width_for_policy(&self, constrained_width: f32) -> f32 {
@@ -276,6 +286,8 @@ impl TextArea {
             caret_margin: 4.0,
             gutter_gap: 2.0,
             caret_thickness: 2.0,
+            // Auto-scroll inactive by default
+            auto_scroll_velocity: Cell::new(0.0),
         }
     }
 
@@ -1403,6 +1415,16 @@ impl Widget for TextArea {
             let text_vp = self.text_viewport();
             let mut scroll = self.state.scroll.borrow_mut();
             scroll.set_viewport_size(Size::new(text_vp.width, text_vp.height));
+
+            // Auto-scroll: apply stored velocity if drag-selection is active outside viewport.
+            // This enables continuous scrolling even when pointer is stationary but held outside.
+            let velocity = self.auto_scroll_velocity.get();
+            if velocity.abs() > 0.1
+                && matches!(self.state.drag_mode, TextAreaDragMode::Character { .. })
+            {
+                scroll.scroll_by(0.0, velocity);
+            }
+
             scroll.update_visual(0.016);
         }
 
@@ -1707,6 +1729,52 @@ impl Widget for TextArea {
                         self.update_scrollbar_hover(pe);
 
                         if let TextAreaDragMode::Character { anchor } = self.state.drag_mode {
+                            let text_vp = self.text_viewport();
+
+                            // Compute auto-scroll velocity based on pointer position relative to viewport
+                            // Positive velocity = scroll down (pointer below viewport)
+                            // Negative velocity = scroll up (pointer above viewport)
+                            let pointer_y = pe.local_pos.1;
+                            let viewport_top = text_vp.y;
+                            let viewport_bottom = text_vp.y + text_vp.height;
+
+                            let velocity = if pointer_y < viewport_top {
+                                // Pointer above viewport - scroll up
+                                let distance = viewport_top - pointer_y;
+                                let factor =
+                                    (distance / Self::AUTO_SCROLL_DISTANCE_THRESHOLD).min(1.0);
+                                let speed = Self::AUTO_SCROLL_BASE_SPEED
+                                    + factor
+                                        * (Self::AUTO_SCROLL_MAX_SPEED
+                                            - Self::AUTO_SCROLL_BASE_SPEED);
+                                -speed
+                            } else if pointer_y > viewport_bottom {
+                                // Pointer below viewport - scroll down
+                                let distance = pointer_y - viewport_bottom;
+                                let factor =
+                                    (distance / Self::AUTO_SCROLL_DISTANCE_THRESHOLD).min(1.0);
+                                let speed = Self::AUTO_SCROLL_BASE_SPEED
+                                    + factor
+                                        * (Self::AUTO_SCROLL_MAX_SPEED
+                                            - Self::AUTO_SCROLL_BASE_SPEED);
+                                speed
+                            } else {
+                                // Pointer inside viewport - no auto-scroll
+                                0.0
+                            };
+
+                            // Store velocity for paint() to apply on each frame
+                            self.auto_scroll_velocity.set(velocity);
+
+                            // If auto-scrolling, apply immediate scroll and request continuous frames
+                            if velocity.abs() > 0.1 {
+                                self.state.scroll.borrow_mut().scroll_by(0.0, velocity);
+                                cx.request_continuous_frames();
+                            }
+
+                            // Re-fetch scroll offset after potential scroll_by
+                            let (scroll_x, scroll_y) = self.state.scroll.borrow().target_offset();
+
                             let boundaries = self.state.layout_cache.boundaries();
                             let lines = self.state.layout_cache.lines();
                             let x_logical = pe.local_pos.0 - padding + scroll_x;
@@ -1720,6 +1788,8 @@ impl Widget for TextArea {
                             self.reset_caret_blink(cx);
                             true
                         } else {
+                            // Clear auto-scroll when not dragging
+                            self.auto_scroll_velocity.set(0.0);
                             false
                         }
                     }
@@ -1728,6 +1798,8 @@ impl Widget for TextArea {
                             return false;
                         }
                         self.state.drag_mode = TextAreaDragMode::None;
+                        // Stop auto-scroll immediately on button release
+                        self.auto_scroll_velocity.set(0.0);
                         cx.release_pointer();
                         true
                     }
