@@ -924,7 +924,8 @@ impl Widget for ScrollArea {
         let is_tight_h = (constraints.min_height - constraints.max_height).abs() < 0.01;
         let is_final_pass = is_tight_w && is_tight_h;
 
-        let viewport_size = if let Some(config) = self.configured_viewport {
+        // Container size = full allocation (for scrollbar positioning in paint)
+        let container_size = if let Some(config) = self.configured_viewport {
             Size::new(
                 config.width.min(constraints.max_width),
                 config.height.min(constraints.max_height),
@@ -932,6 +933,19 @@ impl Widget for ScrollArea {
         } else {
             Size::new(constraints.max_width, constraints.max_height)
         };
+
+        // =======================================================================
+        // INV-ROOT-INSET-CONTENT: root_inset is CONTENT padding, not container offset.
+        // =======================================================================
+        // ScrollArea consumes root_inset here (and ONLY here) to inset content.
+        // Scrollbars use container_size (full allocation) for their track/thumb.
+        // Content uses content_viewport_size (container minus inset) for layout.
+        // =======================================================================
+        let root_inset = cx.theme.geometry.root_inset;
+        let content_viewport_size = Size::new(
+            (container_size.width - 2.0 * root_inset).max(0.0),
+            (container_size.height - 2.0 * root_inset).max(0.0),
+        );
 
         // Track old extents for drag cancellation check
         let old_viewport = self.state.viewport_extent;
@@ -946,8 +960,12 @@ impl Widget for ScrollArea {
         // - ScrollArea compares content_size.width > viewport.width for scrollbar visibility.
         // - NEVER pass INFINITY: child must report content_size, not echo constraints.
         // INV-LIST-VIEWPORT-1: Viewport height passed as constraint, not via setter.
-        let content_constraints =
-            Constraints::new(0.0, viewport_size.width, 0.0, viewport_size.height);
+        let content_constraints = Constraints::new(
+            0.0,
+            content_viewport_size.width,
+            0.0,
+            content_viewport_size.height,
+        );
 
         // RFC-HAL-131A Stage 14: Anchor resolution moved to post-layout phase.
         // See post_layout_resolve_scroll_anchors() in app.rs.
@@ -966,29 +984,31 @@ impl Widget for ScrollArea {
         // Scroll offsets applied by traversal, not layout
         //
         // INV-SA-GEOM-1 (ScrollArea content coverage):
-        // The child rect height assigned to content MUST be >= viewport_size.height.
+        // The child rect height assigned to content MUST be >= content_viewport_size.height.
         // This ensures the content rect always covers the viewport, preventing black gaps
         // when the realized content (e.g., virtualized List) is shorter than viewport.
-        let child_rect_height = result.size.height.max(viewport_size.height);
-        let child_rect_width = result.size.width.max(viewport_size.width);
+        let child_rect_height = result.size.height.max(content_viewport_size.height);
+        let child_rect_width = result.size.width.max(content_viewport_size.width);
 
         debug_assert!(
-            child_rect_height >= viewport_size.height - 0.01,
-            "INV-SA-GEOM-1 VIOLATION: child_rect_height ({}) < viewport_size.height ({})",
+            child_rect_height >= content_viewport_size.height - 0.01,
+            "INV-SA-GEOM-1 VIOLATION: child_rect_height ({}) < content_viewport_size.height ({})",
             child_rect_height,
-            viewport_size.height
+            content_viewport_size.height
         );
 
+        // Position content at (inset, inset) - scrollbars remain at container edges
         cx.set_child_rect(
             content,
-            RectF::new(0.0, 0.0, child_rect_width, child_rect_height),
+            RectF::new(root_inset, root_inset, child_rect_width, child_rect_height),
         );
 
         // Stage 2.8: Only update scroll metrics on the final/tight pass.
         // In measurement passes (loose constraints), skip all state mutations to avoid
         // premature clamping based on incorrect max_scroll values.
         if is_final_pass {
-            self.state.set_viewport_extent(viewport_size);
+            // Use content_viewport_size for scroll calculations (inset from container)
+            self.state.set_viewport_extent(content_viewport_size);
 
             // RFC-HAL-086 Stage 8 (REVISED): Since we always pass finite viewport width,
             // child should always return finite content_size. Set content_extent directly.
@@ -1005,7 +1025,7 @@ impl Widget for ScrollArea {
 
             // Sync geometry to smooth container for frame-driven visual smoothing.
             // smooth mirrors state extents so update_visual() clamps correctly.
-            self.smooth.set_viewport_size(viewport_size);
+            self.smooth.set_viewport_size(content_viewport_size);
             self.smooth.set_content_size(content_size);
 
             // Stage 2.5: Clamp smooth offsets to new valid range on resize.
@@ -1067,14 +1087,14 @@ impl Widget for ScrollArea {
             let max_scroll = self.state.max_scroll();
 
             // Verify max_scroll formula: max_scroll_y = content_height - viewport_height
-            let expected_max_y = (content_size.height - viewport_size.height).max(0.0);
+            let expected_max_y = (content_size.height - content_viewport_size.height).max(0.0);
             debug_assert!(
                 (max_scroll.y - expected_max_y).abs() < 0.01,
                 "INV-SCROLL-DOMAIN-CLOSED VIOLATION: max_scroll.y ({}) != content_height ({}) - viewport_height ({}). \
                  Formula mismatch.",
                 max_scroll.y,
                 content_size.height,
-                viewport_size.height
+                content_viewport_size.height
             );
 
             // NOTE: logical_offset may temporarily exceed max_scroll during Flex measurement pass.
@@ -1106,7 +1126,7 @@ impl Widget for ScrollArea {
                     if is_final_pass { 1 } else { 0 },
                     constraints.min_height,
                     constraints.max_height,
-                    viewport_size.height,
+                    content_viewport_size.height,
                     content_size.height,
                     max_scroll.y,
                     logical_y,
@@ -1138,9 +1158,9 @@ impl Widget for ScrollArea {
                 self.warned_no_tight_constraints = false;
             } else {
                 // Check if content exceeds viewport and we haven't warned yet
-                let content_exceeds_v = content_size.height > viewport_size.height + 0.5;
-                let content_exceeds_h =
-                    self.enable_scrollbar_h && content_size.width > viewport_size.width + 0.5;
+                let content_exceeds_v = content_size.height > content_viewport_size.height + 0.5;
+                let content_exceeds_h = self.enable_scrollbar_h
+                    && content_size.width > content_viewport_size.width + 0.5;
 
                 if (content_exceeds_v || content_exceeds_h) && !self.warned_no_tight_constraints {
                     // Only warn if env var is set
@@ -1149,7 +1169,7 @@ impl Widget for ScrollArea {
                             "[INV-SCROLL-TIGHT-CONSTRAINTS] ScrollArea content exceeds viewport but no tight pass received. \
                              Scrolling will NOT work. Fix: Wrap ScrollArea in Flex/other parent that gives tight constraints. \
                              viewport_h={:.1} content_h={:.1} c_min_h={:.1} c_max_h={:.1} final={}",
-                            viewport_size.height,
+                            content_viewport_size.height,
                             content_size.height,
                             constraints.min_height,
                             constraints.max_height,
@@ -1359,10 +1379,11 @@ impl ScrollArea {
         let viewport = self.state.viewport_extent;
         let content = self.state.content_extent;
 
-        // FIX #6: Runtime assertion - rect.width must equal viewport.width
+        // INV-ROOT-INSET-CONTENT: rect is container (full allocation), viewport is content area.
+        // rect.width >= viewport.width (difference is 2 * root_inset)
         debug_assert!(
-            (rect.width - viewport.width).abs() < 0.1,
-            "ScrollArea paint: rect.width ({}) must equal viewport.width ({})",
+            rect.width >= viewport.width - 0.1,
+            "ScrollArea paint: rect.width ({}) must be >= viewport.width ({})",
             rect.width,
             viewport.width
         );

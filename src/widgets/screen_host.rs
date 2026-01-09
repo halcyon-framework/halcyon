@@ -60,10 +60,12 @@ impl Widget for ScreenHost {
         // ScreenHost fills available space
         let size = Size::new(constraints.max_width, constraints.max_height);
 
-        // Layout all children with the same constraints (full screen)
+        // Layout all children with full constraints (no inset at container level)
+        // INV-SCREENHOST-NO-INSET: ScreenHost MUST NOT apply root_inset.
+        // root_inset is content padding, applied inside ScrollArea, not here.
         for &child_id in children {
             let child_size = cx.layout_child(child_id, constraints);
-            // Position child at (0, 0) - all screens/modals stack at origin
+            // Position child at (0, 0) - full container allocation
             cx.set_child_rect(
                 child_id,
                 RectF::new(0.0, 0.0, child_size.width, child_size.height),

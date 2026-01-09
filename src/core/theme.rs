@@ -109,6 +109,10 @@ pub struct GeometrySpec {
     pub button: ButtonGeometry,
     pub checkbox: CheckboxGeometry,
     pub icon: IconGeometry,
+    /// Root content inset — padding between window edge and content area.
+    /// Applied once at ScreenHost (root container), not by widgets or demos.
+    /// Density-scoped: tighter in Compact, roomier in Comfortable.
+    pub root_inset: f32,
 }
 
 impl GeometrySpec {
@@ -181,6 +185,8 @@ impl GeometrySpec {
                         size_regular: 14.0,
                         size_large: 18.0,
                     },
+                    // EnterpriseGrid: tight but non-zero inset for visual finish
+                    root_inset: 6.0,
                 }
             }
             DensityMode::Regular => {
@@ -216,6 +222,8 @@ impl GeometrySpec {
                         size_regular: 16.0,
                         size_large: 20.0,
                     },
+                    // Regular: balanced desktop inset
+                    root_inset: 8.0,
                 }
             }
             DensityMode::Comfortable => {
@@ -251,6 +259,8 @@ impl GeometrySpec {
                         size_regular: 18.0,
                         size_large: 24.0,
                     },
+                    // Comfortable: relaxed touch-friendly inset
+                    root_inset: 12.0,
                 }
             }
         }
