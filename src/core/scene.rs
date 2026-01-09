@@ -850,6 +850,11 @@ impl SceneBuilder {
         }
     }
 
+    /// Get current clip stack depth (for debugging).
+    pub fn clip_stack_depth(&self) -> usize {
+        self.clip_stack.len()
+    }
+
     /// RFC-HAL-086 Stage 7: Begin a scroll transform region.
     ///
     /// All nodes pushed between begin_scroll() and end_scroll() become children

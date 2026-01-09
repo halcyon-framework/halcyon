@@ -79,7 +79,7 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
-use crate::core::scene::TextBackgroundSpan;
+use crate::core::scene::{LAYER_SCROLLBAR, TextBackgroundSpan};
 use crate::core::scroll_container::ScrollContainer;
 use crate::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor};
 use crate::core::text_edit_delegate as delegate;
@@ -1120,6 +1120,78 @@ impl TextArea {
             self.scrollbar_h.state = ScrollbarState::Normal;
         }
     }
+
+    /// Paint scrollbars outside the text clip region.
+    /// Called from paint() after end_clip() to ensure scrollbars aren't clipped.
+    fn paint_scrollbars(&self, cx: &mut PaintContext, rect: RectF) {
+        let thickness = self.scrollbar_v.config.thickness;
+        let corner_radius = self.scrollbar_v.config.corner_radius;
+
+        let scroll = self.state.scroll.borrow();
+        let content_w = scroll.content_size.width;
+        let content_h = scroll.content_size.height;
+        let viewport_w = scroll.viewport_size.width;
+        let viewport_h = scroll.viewport_size.height;
+        let (scroll_x, scroll_y) = scroll.target_offset();
+        drop(scroll);
+
+        let v_visible = self.scrollbar_v.is_visible(content_h, viewport_h);
+        let h_visible = self.scrollbar_h.is_visible(content_w, viewport_w);
+        let local_rect = RectF::new(0.0, 0.0, rect.width, rect.height);
+
+        // Begin a new clip scope at widget rect level for scrollbars
+        // This ensures scrollbars are clipped to widget bounds, not text_viewport
+        cx.scene.begin_clip(rect, None);
+
+        // Vertical scrollbar
+        if v_visible {
+            let track_limit = if h_visible {
+                rect.height - thickness
+            } else {
+                rect.height
+            };
+            let layout =
+                self.scrollbar_v
+                    .layout(local_rect, track_limit, content_h, viewport_h, scroll_y);
+
+            let abs_thumb = RectF::new(
+                rect.x + layout.thumb.x,
+                rect.y + layout.thumb.y,
+                layout.thumb.width,
+                layout.thumb.height,
+            );
+            let thumb_color = self.scrollbar_v.thumb_color(&cx.theme.colors);
+            // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
+            cx.scene
+                .push_rounded_rect(abs_thumb, thumb_color, corner_radius, LAYER_SCROLLBAR);
+        }
+
+        // Horizontal scrollbar
+        if h_visible {
+            let track_limit = if v_visible {
+                rect.width - thickness
+            } else {
+                rect.width
+            };
+            let layout =
+                self.scrollbar_h
+                    .layout(local_rect, track_limit, content_w, viewport_w, scroll_x);
+
+            let abs_thumb = RectF::new(
+                rect.x + layout.thumb.x,
+                rect.y + layout.thumb.y,
+                layout.thumb.width,
+                layout.thumb.height,
+            );
+            let thumb_color = self.scrollbar_h.thumb_color(&cx.theme.colors);
+            // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
+            cx.scene
+                .push_rounded_rect(abs_thumb, thumb_color, corner_radius, LAYER_SCROLLBAR);
+        }
+
+        // End the widget-rect clip scope
+        cx.scene.end_clip();
+    }
 }
 
 impl Default for TextArea {
@@ -1237,13 +1309,20 @@ impl Widget for TextArea {
         // VERTICAL HEIGHT STABILIZATION INVARIANT:
         // Once we compute a bounded height, preserve it across Flex second pass
         // (which gives max_height=INFINITY).
+        //
+        // VIEWPORT-CONTENT-SEPARATION INVARIANT:
+        // Viewport height must come from layout constraints, never from content height.
+        // max_h must respect BOTH config.max_height AND constraints.max_height.
+        // Without this, viewport == content → no scroll possible.
         let policy_height = if let Some(fixed) = self.config.fixed_height {
             // Fixed height mode: always use this
             fixed
         } else {
             // Auto-grow mode: grow with content, clamped by min/max
             let min_h = self.config.min_height;
-            let max_h = self.config.max_height.unwrap_or(f32::INFINITY);
+            let config_max = self.config.max_height.unwrap_or(f32::INFINITY);
+            // CRITICAL: Also respect parent's layout constraint
+            let max_h = config_max.min(constraints.max_height);
             content_height.clamp(min_h, max_h)
         };
 
@@ -1279,9 +1358,16 @@ impl Widget for TextArea {
         } else {
             text_width
         };
+        // FRAME-1-FIX: On first frame, widget_rect is zero (set in paint()).
+        // Using content-derived height makes viewport == content → no scroll.
+        // Instead, use constraints.max_height directly as the viewport bound.
         let stable_vp_height = if text_vp.height > 0.0 {
             text_vp.height
+        } else if constraints.max_height.is_finite() {
+            // Frame 1 with bounded constraint: use constraint as viewport
+            (constraints.max_height - self.padding * 2.0).max(0.0)
         } else {
+            // Unbounded layout query: use computed height
             (height - self.padding * 2.0).max(0.0)
         };
 
@@ -1291,16 +1377,6 @@ impl Widget for TextArea {
             scroll.set_viewport_size(Size::new(stable_vp_width, stable_vp_height));
             // NOTE: clamp_target() moved after ensure_focus_visible() to avoid
             // clamping before caret-follow scroll adjustment is applied.
-
-            // DEBUG: Trace scroll container sizes
-            eprintln!(
-                "[TEXTAREA_LAYOUT] content=({:.1}, {:.1}), viewport=({:.1}, {:.1}), v_scroll_possible={}",
-                cache_content_width,
-                cache_content_height,
-                stable_vp_width,
-                stable_vp_height,
-                cache_content_height > stable_vp_height
-            );
         }
 
         // K.INV1: Deferred focus visibility update (after layout rebuild)
@@ -1320,8 +1396,15 @@ impl Widget for TextArea {
         // Store rect for event handling (Cell provides interior mutability)
         self.widget_rect.set(rect);
 
-        // Update scroll visual each frame
-        self.state.scroll.borrow_mut().update_visual(0.016);
+        // FRAME-1-FIX: Now that widget_rect is set, update scroll viewport with correct size.
+        // Layout runs before paint and may have used a fallback viewport estimate.
+        // This ensures scrollbar visibility is computed with the actual painted dimensions.
+        {
+            let text_vp = self.text_viewport();
+            let mut scroll = self.state.scroll.borrow_mut();
+            scroll.set_viewport_size(Size::new(text_vp.width, text_vp.height));
+            scroll.update_visual(0.016);
+        }
 
         self.update_caret_blink_from_frame_time(cx.frame_time_ms(), 530);
 
@@ -1505,6 +1588,12 @@ impl Widget for TextArea {
 
         // End clip
         cx.scene.end_clip();
+
+        // RFC-HAL-XXX: Paint scrollbars AFTER text clip ends
+        // Scrollbars are overlays - they must NOT be clipped by text_viewport.
+        // Painting them here (after end_clip but still in paint()) ensures
+        // they're outside the text clip but in the same scene context.
+        self.paint_scrollbars(cx, rect);
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -2288,67 +2377,10 @@ impl Widget for TextArea {
         self.hover = false;
     }
 
-    fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, _tree_widget_id: TreeWidgetId) {
-        // Geometry authority: config is synced from theme in layout(); all paths consume config.
-        let thickness = self.scrollbar_v.config.thickness;
-        let corner_radius = self.scrollbar_v.config.corner_radius;
-
-        let scroll = self.state.scroll.borrow();
-        let content_w = scroll.content_size.width;
-        let content_h = scroll.content_size.height;
-        let viewport_w = scroll.viewport_size.width;
-        let viewport_h = scroll.viewport_size.height;
-        let (scroll_x, scroll_y) = scroll.target_offset();
-        let (max_scroll_x, max_scroll_y) = scroll.max_scroll();
-        drop(scroll);
-
-        let v_visible = self.scrollbar_v.is_visible(content_h, viewport_h);
-        let h_visible = self.scrollbar_h.is_visible(content_w, viewport_w);
-        let local_rect = RectF::new(0.0, 0.0, rect.width, rect.height);
-
-        // RFC-HAL-110: Paint vertical scrollbar using unified layout
-        if v_visible {
-            let track_limit = if h_visible {
-                rect.height - thickness
-            } else {
-                rect.height
-            };
-            let layout =
-                self.scrollbar_v
-                    .layout(local_rect, track_limit, content_h, viewport_h, scroll_y);
-
-            let abs_thumb = RectF::new(
-                rect.x + layout.thumb.x,
-                rect.y + layout.thumb.y,
-                layout.thumb.width,
-                layout.thumb.height,
-            );
-            let thumb_color = self.scrollbar_v.thumb_color(&cx.theme.colors);
-            cx.scene
-                .push_rounded_rect(abs_thumb, thumb_color, corner_radius, 3);
-        }
-
-        // RFC-HAL-110: Paint horizontal scrollbar using unified layout
-        if h_visible {
-            let track_limit = if v_visible {
-                rect.width - thickness
-            } else {
-                rect.width
-            };
-            let layout =
-                self.scrollbar_h
-                    .layout(local_rect, track_limit, content_w, viewport_w, scroll_x);
-
-            let abs_thumb = RectF::new(
-                rect.x + layout.thumb.x,
-                rect.y + layout.thumb.y,
-                layout.thumb.width,
-                layout.thumb.height,
-            );
-            let thumb_color = self.scrollbar_h.thumb_color(&cx.theme.colors);
-            cx.scene
-                .push_rounded_rect(abs_thumb, thumb_color, corner_radius, 3);
-        }
+    fn paint_overlay(&self, _cx: &mut PaintContext, _rect: RectF, _tree_widget_id: TreeWidgetId) {
+        // RFC-HAL-XXX: Scrollbars are now painted in paint() after end_clip().
+        // This ensures they're outside the text_viewport clip.
+        // paint_overlay is intentionally empty for TextArea.
     }
 
     /// RFC-HAL-131A: Return self as AnchorResolver when layout cache is valid.
