@@ -1291,6 +1291,16 @@ impl Widget for TextArea {
             scroll.set_viewport_size(Size::new(stable_vp_width, stable_vp_height));
             // NOTE: clamp_target() moved after ensure_focus_visible() to avoid
             // clamping before caret-follow scroll adjustment is applied.
+
+            // DEBUG: Trace scroll container sizes
+            eprintln!(
+                "[TEXTAREA_LAYOUT] content=({:.1}, {:.1}), viewport=({:.1}, {:.1}), v_scroll_possible={}",
+                cache_content_width,
+                cache_content_height,
+                stable_vp_width,
+                stable_vp_height,
+                cache_content_height > stable_vp_height
+            );
         }
 
         // K.INV1: Deferred focus visibility update (after layout rebuild)
