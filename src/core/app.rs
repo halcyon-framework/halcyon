@@ -3405,7 +3405,7 @@ impl Default for AppConfig {
             title: "Halcyon App".to_string(),
             width: 800.0,
             height: 600.0,
-            theme: Theme::dark(),
+            theme: Theme::light(),
         }
     }
 }

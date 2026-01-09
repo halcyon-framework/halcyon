@@ -57,7 +57,7 @@ fn main() {
     ));
 
     let config = UiThreadConfig {
-        theme: Theme::dark(),
+        theme: Theme::light(),
         text_engine: Box::new(FontManagerTextEngine::new_with_system_ui()),
         initial_constraints,
         // No initial screen - this is a minimal harness.
