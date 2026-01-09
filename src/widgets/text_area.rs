@@ -1387,6 +1387,17 @@ impl Widget for TextArea {
             let mut scroll = self.state.scroll.borrow_mut();
             scroll.set_content_size(Size::new(cache_content_width, cache_content_height));
             scroll.set_viewport_size(Size::new(stable_vp_width, stable_vp_height));
+
+            // Auto-scroll: apply stored velocity if drag-selection is active outside viewport.
+            // This is the single authority for scroll mutation during auto-scroll.
+            // Paint only reads scroll state, never mutates it.
+            let velocity = self.auto_scroll_velocity.get();
+            if velocity.abs() > 0.1
+                && matches!(self.state.drag_mode, TextAreaDragMode::Character { .. })
+            {
+                scroll.scroll_by(0.0, velocity);
+            }
+
             // NOTE: clamp_target() moved after ensure_focus_visible() to avoid
             // clamping before caret-follow scroll adjustment is applied.
         }
@@ -1415,16 +1426,6 @@ impl Widget for TextArea {
             let text_vp = self.text_viewport();
             let mut scroll = self.state.scroll.borrow_mut();
             scroll.set_viewport_size(Size::new(text_vp.width, text_vp.height));
-
-            // Auto-scroll: apply stored velocity if drag-selection is active outside viewport.
-            // This enables continuous scrolling even when pointer is stationary but held outside.
-            let velocity = self.auto_scroll_velocity.get();
-            if velocity.abs() > 0.1
-                && matches!(self.state.drag_mode, TextAreaDragMode::Character { .. })
-            {
-                scroll.scroll_by(0.0, velocity);
-            }
-
             scroll.update_visual(0.016);
         }
 
