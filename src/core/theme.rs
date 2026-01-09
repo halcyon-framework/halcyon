@@ -551,7 +551,7 @@ impl ColorSpec {
         let accents = AccentColors {
             primary: Color::from_hex(0x3A7BC8),
             hover: Color::from_hex(0x2A6AB8),
-            muted: Color::from_hex(0xD8E6F5),
+            muted: Color::from_hex(0x0066FF), // Selection background - max saturation for 35% alpha
             background: Color::from_hex(0xEBF2FA),
         };
         let semantic = SemanticColors {
