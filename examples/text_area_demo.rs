@@ -77,7 +77,7 @@ impl Screen for TextAreaDemoScreen {
             0,
         );
 
-        // TextArea with sample content
+        // TextArea with sample content (enough to require scrolling)
         let sample_text = "Welcome to TextArea!\n\
             \n\
             This is a multi-line text editor that supports:\n\
@@ -97,7 +97,33 @@ impl Screen for TextAreaDemoScreen {
             Use Backspace to delete backwards.\n\
             Use Delete to delete forwards.\n\
             \n\
-            End of sample content.";
+            === Additional Content for Scrollbar Testing ===\n\
+            \n\
+            Line 1: The quick brown fox jumps over the lazy dog.\n\
+            Line 2: Pack my box with five dozen liquor jugs.\n\
+            Line 3: How vexingly quick daft zebras jump!\n\
+            Line 4: The five boxing wizards jump quickly.\n\
+            Line 5: Sphinx of black quartz, judge my vow.\n\
+            \n\
+            Line 6: Two driven jocks help fax my big quiz.\n\
+            Line 7: The jay, pig, fox, zebra and my wolves quack!\n\
+            Line 8: Sympathizing would fix Quaker objectives.\n\
+            Line 9: A wizard's job is to vex chumps quickly in fog.\n\
+            Line 10: Watch Jeopardy, Alex Trebek's fun TV quiz game.\n\
+            \n\
+            Line 11: By Jove, my quick study of lexicography won a prize!\n\
+            Line 12: Crazy Frederick bought many very exquisite opal jewels.\n\
+            Line 13: Sixty zippers were quickly picked from the woven jute bag.\n\
+            Line 14: A quick movement of the enemy will jeopardize six gunboats.\n\
+            Line 15: The job requires extra pluck and zeal from every young wage earner.\n\
+            \n\
+            Line 16: Just keep examining every low bid quoted for zinc etchings.\n\
+            Line 17: How razorback-jumping frogs can level six piqued gymnasts!\n\
+            Line 18: Cozy lummox gives smart squid who asks for job pen.\n\
+            Line 19: Adjusting quiver and bow, Zompyc killed the fox.\n\
+            Line 20: My faxed joke won a pager in the cable TV quiz show.\n\
+            \n\
+            === End of Sample Content ===";
 
         let text_area_node = cx.tree.add_child(
             content_row,
