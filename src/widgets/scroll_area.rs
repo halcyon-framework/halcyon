@@ -97,19 +97,22 @@ pub struct ScrollArea {
     warned_no_tight_constraints: bool,
     // =========================================================================
     // RFC-HAL-110 Section 18: Scrollbar Visibility & Gutter Semantics
+    // INV-ROOT-INSET-SCROLLABLE: root_inset is scroll-domain padding.
     // =========================================================================
     //
     // INV-SCROLLBAR-CONTAINER-SPACE: container_size used for scrollbar geometry.
-    // INV-VIEWPORT-CONTENT-ONLY: viewport_extent used for scroll math only.
+    // INV-VIEWPORT-ORIGIN-ZERO: viewport_extent = container (clip at origin).
+    // INV-NO-FROZEN-GUTTER: content_offset positions child, clip is at (0,0).
     //
     // container_size: Full allocation from parent (scrollbar positioning)
-    // content_offset: root_inset value (clip origin offset)
+    // content_offset: root_inset value (child positioning, NOT clip origin)
     // =========================================================================
     /// Full container size (for scrollbar hit testing).
     /// RFC-HAL-110 INV-SCROLLBAR-CONTAINER-SPACE: Scrollbars use this, not viewport_extent.
     container_size: Size,
     /// Content offset from container origin (root_inset).
-    /// Used by clip_bounds() to position clip at content origin.
+    /// INV-ROOT-INSET-SCROLLABLE: Used to position child at (root_inset, root_inset).
+    /// Clip origin is (0, 0), so the inset is visible at scroll=0 and scrolls away.
     content_offset: f32,
 }
 
@@ -953,11 +956,14 @@ impl Widget for ScrollArea {
         };
 
         // =======================================================================
-        // INV-ROOT-INSET-CONTENT: root_inset is CONTENT padding, not container offset.
+        // INV-ROOT-INSET-SCROLLABLE: root_inset is scroll-domain padding.
         // =======================================================================
-        // ScrollArea consumes root_inset here (and ONLY here) to inset content.
-        // Scrollbars use container_size (full allocation) for their track/thumb.
-        // Content uses content_viewport_size (container minus inset) for layout.
+        // ScrollArea consumes root_inset here (and ONLY here) to position content.
+        // - Scrollbars use container_size (full allocation) for their track/thumb.
+        // - Content constraints use content_viewport_size (container minus inset).
+        // - Child positioned at (root_inset, root_inset) in container.
+        // - Clip at (0, 0) so inset is visible at scroll=0 and scrolls away.
+        // - viewport_extent = container; content_extent = child + 2*inset.
         // =======================================================================
         let root_inset = cx.theme.geometry.root_inset;
         let content_viewport_size = Size::new(
@@ -965,9 +971,10 @@ impl Widget for ScrollArea {
             (container_size.height - 2.0 * root_inset).max(0.0),
         );
 
-        // Cache geometry for clip_bounds() and scrollbar hit testing.
+        // Cache geometry for scrollbar hit testing and child positioning.
         // - container_size: scrollbar positioning uses full allocation
-        // - content_offset: clip_bounds uses this to offset clip to content origin
+        // - content_offset: child positioned at (offset, offset); clip at (0,0)
+        // INV-ROOT-INSET-SCROLLABLE: content_offset positions child, NOT clip origin.
         self.container_size = container_size;
         self.content_offset = root_inset;
 
@@ -1031,8 +1038,23 @@ impl Widget for ScrollArea {
         // In measurement passes (loose constraints), skip all state mutations to avoid
         // premature clamping based on incorrect max_scroll values.
         if is_final_pass {
-            // Use content_viewport_size for scroll calculations (inset from container)
-            self.state.set_viewport_extent(content_viewport_size);
+            // =======================================================================
+            // INV-ROOT-INSET-SCROLLABLE: root_inset is part of scroll domain.
+            // INV-VIEWPORT-ORIGIN-ZERO: viewport_extent = container (no offset).
+            // =======================================================================
+            //
+            // viewport_extent = container_size (the clip area, not inset).
+            // content_extent = child content + 2*root_inset (padding in scroll domain).
+            //
+            // This ensures:
+            // - At scroll=0: child at (root_inset, root_inset) is visually inset
+            // - As scroll increases: inset scrolls away, content reaches container edge
+            // - At scroll=max: bottom inset visible (symmetric with top)
+            //
+            // max_scroll = (content + 2*inset) - container = content - (container - 2*inset)
+            // which equals the old formula, preserving scroll range.
+            // =======================================================================
+            self.state.set_viewport_extent(container_size);
 
             // RFC-HAL-086 Stage 8 (REVISED): Since we always pass finite viewport width,
             // child should always return finite content_size. Set content_extent directly.
@@ -1040,7 +1062,12 @@ impl Widget for ScrollArea {
                 content_size.width.is_finite() && content_size.height.is_finite(),
                 "Child returned INFINITY content_size; this should not happen with finite constraints"
             );
-            self.state.set_content_extent(content_size);
+            // INV-ROOT-INSET-SCROLLABLE: Expand content by 2*root_inset (top + bottom padding).
+            let expanded_content = Size::new(
+                content_size.width + 2.0 * root_inset,
+                content_size.height + 2.0 * root_inset,
+            );
+            self.state.set_content_extent(expanded_content);
 
             // Stage 2.5: Clamp state.logical_offset to new valid range on resize.
             // This ensures scrollbar paint uses a valid offset immediately, without
@@ -1049,8 +1076,9 @@ impl Widget for ScrollArea {
 
             // Sync geometry to smooth container for frame-driven visual smoothing.
             // smooth mirrors state extents so update_visual() clamps correctly.
-            self.smooth.set_viewport_size(content_viewport_size);
-            self.smooth.set_content_size(content_size);
+            // INV-ROOT-INSET-SCROLLABLE: Use same expanded extents as state.
+            self.smooth.set_viewport_size(container_size);
+            self.smooth.set_content_size(expanded_content);
 
             // Stage 2.5: Clamp smooth offsets to new valid range on resize.
             // This ensures scroll_offset() returns a valid visual position immediately,
@@ -1098,23 +1126,30 @@ impl Widget for ScrollArea {
         // INV-SCROLL-DOMAIN-CLOSED: Scroll domain boundary assertions
         // =========================================================================
         //
-        // Verify that:
-        // - max_scroll_y = content_height - viewport_height
-        // - logical_offset is within [0, max_scroll]
-        // - At scroll_y == 0: viewport.top == content.top (0)
-        // - At scroll_y == max: viewport.bottom == content.bottom
+        // With INV-ROOT-INSET-SCROLLABLE, the scroll domain is:
+        // - viewport_extent = container_size
+        // - content_extent = child_content + 2*root_inset
+        // - max_scroll = content_extent - viewport_extent
+        //              = (child_content + 2*inset) - container
+        //              = child_content - (container - 2*inset)
+        //              = child_content - content_viewport_size  (same as old formula!)
         //
-        // These are TEMPORARY debug assertions for verification.
+        // Verify that:
+        // - max_scroll_y = child_content - content_viewport_size (scroll range preserved)
+        // - At scroll_y == 0: child appears at root_inset from container top (INV-NO-FROZEN-GUTTER)
+        // - At scroll_y == max: child_bottom at container - root_inset (symmetric padding)
+        //
         // Stage 2.8: Only check on final pass, since state is only updated then.
         #[cfg(debug_assertions)]
         if is_final_pass {
             let max_scroll = self.state.max_scroll();
 
-            // Verify max_scroll formula: max_scroll_y = content_height - viewport_height
+            // Verify max_scroll formula: max_scroll_y = child_content - content_viewport_size
+            // This equals (content_extent - viewport_extent) with expanded extents.
             let expected_max_y = (content_size.height - content_viewport_size.height).max(0.0);
             debug_assert!(
                 (max_scroll.y - expected_max_y).abs() < 0.01,
-                "INV-SCROLL-DOMAIN-CLOSED VIOLATION: max_scroll.y ({}) != content_height ({}) - viewport_height ({}). \
+                "INV-SCROLL-DOMAIN-CLOSED VIOLATION: max_scroll.y ({}) != child_content ({}) - content_viewport ({}).  \
                  Formula mismatch.",
                 max_scroll.y,
                 content_size.height,
@@ -1125,14 +1160,14 @@ impl Widget for ScrollArea {
             // Clamping happens in scroll input handlers, not during layout.
             // This is intentional to avoid premature clamping based on measurement-pass viewport.
 
-            // INV-ORIGIN-ZERO: At scroll_y == 0, first content pixel is at viewport.top
-            // This is implicit: scroll transform applies -offset, so at offset=0, content at y=0
-            // appears at viewport y=0.
+            // INV-ROOT-INSET-SCROLLABLE: At scroll_y == 0, child is at (root_inset, root_inset).
+            // Content appears inset from container top. Clip is at (0, 0), so no frozen gutter.
+            // The inset is visible and scrolls away as user scrolls.
 
-            // INV-SCROLL-DOMAIN-CLOSED: At scroll_y == max, last content pixel is at viewport.bottom
-            // At max_scroll, viewport.top = max_scroll_y, viewport.bottom = max_scroll_y + viewport_height
-            // = (content_height - viewport_height) + viewport_height = content_height
-            // So viewport.bottom == content.bottom.
+            // INV-SCROLL-DOMAIN-CLOSED: At scroll_y == max, child_bottom at container - root_inset.
+            // viewport shows [max_scroll, max_scroll + container] of content space.
+            // Child bottom = root_inset + child_h - max_scroll = container - root_inset.
+            // Bottom inset is symmetric with top inset.
         }
 
         // =========================================================================
@@ -1319,12 +1354,22 @@ impl Widget for ScrollArea {
         // paint_node() converts to absolute coordinates and wraps children in ClipNode.
         // Batcher captures clip state, renderer applies scissor for GPU clipping.
         //
-        // INV-ROOT-INSET-CONTENT: Clip must be offset by content_offset to match
-        // content positioning. Content is at (content_offset, content_offset),
-        // so clip must start there to avoid asymmetric clipping.
+        // =======================================================================
+        // INV-VIEWPORT-ORIGIN-ZERO: Clip origin at (0, 0).
+        // INV-NO-FROZEN-GUTTER: No permanent Y-offset in clip bounds.
+        // =======================================================================
+        //
+        // Clip at container origin, not content_offset. Content is positioned at
+        // (root_inset, root_inset) and scrolls within the container. At scroll=0,
+        // the inset is visible. As scroll increases, the inset scrolls away and
+        // content can reach the container edge.
+        //
+        // viewport_extent = container_size (set in layout), so this returns
+        // (0, 0, container.width, container.height).
+        // =======================================================================
         Some(RectF::new(
-            self.content_offset,
-            self.content_offset,
+            0.0,
+            0.0,
             self.state.viewport_extent.width,
             self.state.viewport_extent.height,
         ))
@@ -1431,8 +1476,8 @@ impl ScrollArea {
         let viewport = self.state.viewport_extent;
         let content = self.state.content_extent;
 
-        // INV-ROOT-INSET-CONTENT: rect is container (full allocation), viewport is content area.
-        // rect.width >= viewport.width (difference is 2 * root_inset)
+        // INV-ROOT-INSET-SCROLLABLE: rect and viewport both equal container_size.
+        // This assertion is trivially true now but kept for documentation.
         debug_assert!(
             rect.width >= viewport.width - 0.1,
             "ScrollArea paint: rect.width ({}) must be >= viewport.width ({})",
