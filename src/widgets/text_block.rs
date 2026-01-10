@@ -68,13 +68,19 @@ impl TextBlock {
 
     /// Set the text content (runtime mutation)
     ///
-    /// RFC-HAL-087 Stage 3: Widgets no longer have access to their TreeWidgetId,
-    /// so layout invalidation must be handled by the caller who has access to the tree.
-    /// The LayoutContext parameter is retained for potential future use.
-    pub fn set_text(&mut self, text: impl Into<String>, _cx: &mut LayoutContext) {
+    /// RFC-HAL-158 INV-DIRTY-1: Automatic invalidation on state mutation.
+    /// Caller must provide the NodeId so tree invalidation is enforced atomically.
+    /// This makes it impossible to mutate layout-affecting state without propagation.
+    pub fn set_text(
+        &mut self,
+        text: impl Into<String>,
+        cx: &mut LayoutContext,
+        node_id: crate::core::widget_tree::NodeId,
+    ) {
         self.text = text.into();
         self.invalidate_cache();
-        // Layout invalidation must be handled by caller with access to TreeWidgetId
+        // RFC-HAL-158 INV-DIRTY-1: Automatic tree invalidation (enforced, not caller-responsible)
+        cx.tree.mark_layout_dirty(node_id);
     }
 
     /// Get the text content
@@ -82,17 +88,11 @@ impl TextBlock {
         &self.text
     }
 
-    /// Invalidate cache (call after external changes)
-    pub fn invalidate(&mut self) {
-        self.invalidate_cache();
-    }
-
-    /// Internal cache invalidation
+    /// Internal cache invalidation (private)
     ///
-    /// RFC-HAL-026: When used with runtime state changes (after widget is mounted),
-    /// callers must also call `cx.invalidate_layout(self.id())` to propagate layout
-    /// dirtiness up the tree. Builder-time methods (with_size, with_wrap, etc.) do not
-    /// need this since the widget is not yet in the tree.
+    /// RFC-HAL-158 INV-DIRTY-1: This is internal-only. Public mutation paths
+    /// (set_text) handle tree invalidation atomically. Builder-time methods
+    /// (with_size, with_wrap, etc.) call this directly since widget is not yet in tree.
     fn invalidate_cache(&mut self) {
         self.cached_width = -1.0;
         self.lines.clear();

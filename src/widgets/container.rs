@@ -117,6 +117,17 @@ impl Widget for Container {
 
             size
         } else {
+            // RFC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
+            // Container requires a child; missing child is a layout error.
+            debug_assert!(
+                false,
+                "INV-ZERO-2 VIOLATION: Container failed to take child widget for NodeId {:?}",
+                self.child
+            );
+            tracing::error!(
+                "INV-ZERO-2: Container returning zero for missing child NodeId {:?}",
+                self.child
+            );
             Size::zero()
         };
 

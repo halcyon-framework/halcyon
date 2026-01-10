@@ -86,7 +86,20 @@ impl<'a> LayoutContext<'a> {
         // Take widget out of tree
         let (mut widget, children, rect) = match self.tree.take_widget(child_id) {
             Some(data) => data,
-            None => return Size::zero(),
+            None => {
+                // RFC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
+                // Missing child node is a layout error, not an intentional zero.
+                debug_assert!(
+                    false,
+                    "INV-ZERO-2 VIOLATION: layout_child() failed to take widget for NodeId {:?}",
+                    child_id
+                );
+                tracing::error!(
+                    "INV-ZERO-2: layout_child() returning zero for missing NodeId {:?}",
+                    child_id
+                );
+                return Size::zero();
+            }
         };
 
         // RFC-HAL-134: Engine-controlled pre-layout hook.
@@ -137,7 +150,20 @@ impl<'a> LayoutContext<'a> {
         // Take widget out of tree
         let (mut widget, children, rect) = match self.tree.take_widget(child_id) {
             Some(data) => data,
-            None => return LayoutResult::new(Size::zero(), Size::zero()),
+            None => {
+                // RFC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
+                // Missing child node is a layout error, not an intentional zero.
+                debug_assert!(
+                    false,
+                    "INV-ZERO-2 VIOLATION: layout_child_full() failed to take widget for NodeId {:?}",
+                    child_id
+                );
+                tracing::error!(
+                    "INV-ZERO-2: layout_child_full() returning zero for missing NodeId {:?}",
+                    child_id
+                );
+                return LayoutResult::new(Size::zero(), Size::zero());
+            }
         };
 
         // RFC-HAL-134: Engine-controlled pre-layout hook.
