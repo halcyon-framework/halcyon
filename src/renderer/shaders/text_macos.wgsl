@@ -53,14 +53,19 @@ fn vs_main(input: VertexInput) -> VSOut {
 // RFC-EXIT-A1: Solid color mode for text backgrounds.
 // When downsample_u < 0, render as solid vertex color (no atlas sampling).
 // This enables selection/caret backgrounds to render in the text pass.
+//
+// ALPHA FIX: All outputs must be premultiplied for correct blending.
+// Blend state is One/OneMinusSrcAlpha (premultiplied alpha blending).
 @fragment
 fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let offset = in.downsample_u;
 
     // RFC-EXIT-A1: Solid color mode for text backgrounds
     // When downsample_u < 0, skip texture sampling and output solid color
+    // ALPHA FIX: Premultiply for correct blending
     if (offset < 0.0) {
-        return in.color;
+        let c = in.color;
+        return vec4<f32>(c.rgb * c.a, c.a);
     }
 
     // Three taps for RGB subpixel structure
@@ -84,11 +89,14 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let cov_b2 = pow(cov_b, 1.0 / gamma_b);
 
     // Apply coverage to glyph color
+    // ALPHA FIX: Multiply by input alpha for correct opacity support
+    // Output is premultiplied: (r * a * cov, g * a * cov, b * a * cov, a * max_cov)
+    let a = in.color.a;
     let final_color = vec4<f32>(
-        in.color.r * cov_r2,
-        in.color.g * cov_g2,
-        in.color.b * cov_b2,
-        max(max(cov_r2, cov_g2), cov_b2)
+        in.color.r * a * cov_r2,
+        in.color.g * a * cov_g2,
+        in.color.b * a * cov_b2,
+        a * max(max(cov_r2, cov_g2), cov_b2)
     );
 
     return final_color;
