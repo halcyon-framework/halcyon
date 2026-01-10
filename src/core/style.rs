@@ -181,7 +181,7 @@ impl HoverStyle {
         // Quadratic ramp for faster visual response
         // Alpha contract: pass STRAIGHT alpha to GPU, shader premultiplies
         let alpha = hover_t * hover_t * self.max_alpha;
-        let overlay_color = Color::rgba(1.0, 1.0, 1.0, alpha); // White overlay (straight)
+        let overlay_color = Color::from_srgb(1.0, 1.0, 1.0, alpha); // White overlay (straight)
 
         scene.push_rounded_rect(rect, overlay_color, self.radius, z_index);
     }

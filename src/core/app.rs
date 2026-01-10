@@ -1511,7 +1511,7 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
         #[cfg(debug_assertions)]
         if std::env::var("HALCYON_DEBUG_CLIPS").is_ok() {
             // Draw colored outline for clip rect (z-order 100 to appear on top)
-            let outline_color = crate::core::scene::Color::rgba(1.0, 0.0, 1.0, 0.8); // Magenta
+            let outline_color = crate::core::scene::Color::from_srgb(1.0, 0.0, 1.0, 0.8); // Magenta
             cx.scene.push_border_rect(
                 abs_clip,
                 crate::core::scene::Color::TRANSPARENT,

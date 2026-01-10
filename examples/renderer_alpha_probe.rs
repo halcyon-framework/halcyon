@@ -99,14 +99,14 @@ impl Widget for AlphaProbeWidget {
     fn paint(&self, cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
         // Dark background
         let bg_rect = RectF::new(0.0, 0.0, 500.0, 500.0);
-        let bg_color = Color::rgb(0.1, 0.1, 0.1);
+        let bg_color = Color::from_srgb(0.1, 0.1, 0.1, 1.0);
         cx.scene.push_rect(bg_rect, bg_color, 0);
 
         // Test colors - STRAIGHT alpha (shader premultiplies)
         // White @ alpha 0.20
-        let white_20 = Color::rgba(1.0, 1.0, 1.0, 0.20);
+        let white_20 = Color::from_srgb(1.0, 1.0, 1.0, 0.20);
         // Mid-gray @ alpha 0.50
-        let gray_50 = Color::rgba(0.5, 0.5, 0.5, 0.50);
+        let gray_50 = Color::from_srgb(0.5, 0.5, 0.5, 0.50);
 
         // Row 1: Primitive rects (rect.wgsl) - TOP
         let row1_y = PADDING;

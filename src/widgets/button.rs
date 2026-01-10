@@ -271,7 +271,7 @@ impl Widget for Button {
                 // Quadratic ramp for smooth visual response
                 // Alpha contract: pass STRAIGHT alpha to GPU, shader premultiplies
                 let alpha = pressed_alpha * pressed_alpha * 0.18; // 18% max darken
-                let overlay_color = Color::rgba(0.0, 0.0, 0.0, alpha); // Black overlay (straight)
+                let overlay_color = Color::from_srgb(0.0, 0.0, 0.0, alpha); // Black overlay (straight)
 
                 cx.scene
                     .push_rounded_rect(rect, overlay_color, cx.theme.geometry.button.radius, 3);
@@ -286,7 +286,7 @@ impl Widget for Button {
                 // Quadratic ramp gives faster visual response without harsh snap
                 // Alpha contract: pass STRAIGHT alpha to GPU, shader premultiplies
                 let alpha = hover_alpha * hover_alpha * 0.20;
-                let overlay_color = Color::rgba(1.0, 1.0, 1.0, alpha); // White overlay (straight)
+                let overlay_color = Color::from_srgb(1.0, 1.0, 1.0, alpha); // White overlay (straight)
 
                 cx.scene
                     .push_rounded_rect(rect, overlay_color, cx.theme.geometry.button.radius, 3);

@@ -135,7 +135,7 @@ impl Widget for DebugOverlay {
             return;
         }
 
-        let grid_color = Color::rgba(1.0, 0.2, 0.2, 0.3); // Red, semi-transparent
+        let grid_color = Color::from_srgb(1.0, 0.2, 0.2, 0.3); // Red, semi-transparent
 
         // Draw 4U baseline grid across the entire area
         // 4U = 4 logical units (baseline grid per RFC-HAL-090)
@@ -381,9 +381,9 @@ impl Widget for InspectorRow {
         // DEBUG OVERLAY
         // =========================================================================
         if self.overlay_state.is_enabled() {
-            let cyan = Color::rgba(0.0, 1.0, 1.0, 0.5);
-            let green = Color::rgba(0.0, 1.0, 0.0, 0.8);
-            let magenta = Color::rgba(1.0, 0.0, 1.0, 0.4);
+            let cyan = Color::from_srgb(0.0, 1.0, 1.0, 0.5);
+            let green = Color::from_srgb(0.0, 1.0, 0.0, 0.8);
+            let magenta = Color::from_srgb(1.0, 0.0, 1.0, 0.4);
 
             // Draw label bounds
             cx.scene

@@ -193,7 +193,7 @@ impl Widget for VirtualizedSlot {
 
         // Step 2: Apply hover modifier (YELLOW TINT - different hue family)
         let hover_modified = if ui_state.hovered {
-            Color::new(
+            Color::from_linear(
                 (base_color.r * 0.7 + 0.3).min(1.0), // push toward yellow
                 (base_color.g * 0.7 + 0.3).min(1.0),
                 (base_color.b * 0.3).min(1.0),
@@ -205,7 +205,7 @@ impl Widget for VirtualizedSlot {
 
         // Step 3: Apply pressed modifier (darken, multiplicative)
         let bg_color = if ui_state.pressed {
-            Color::new(
+            Color::from_linear(
                 hover_modified.r * PRESSED_DARKEN,
                 hover_modified.g * PRESSED_DARKEN,
                 hover_modified.b * PRESSED_DARKEN,

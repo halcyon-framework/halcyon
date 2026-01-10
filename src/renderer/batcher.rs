@@ -1447,7 +1447,7 @@ impl Batcher {
         use crate::core::math::Point;
 
         // Debug overlay color: bright magenta for visibility
-        let debug_color = Color::rgba(1.0, 0.0, 1.0, 1.0);
+        let debug_color = Color::from_srgb(1.0, 0.0, 1.0, 1.0);
         // Use a high z-index so overlays appear on top
         let debug_z: ZIndex = u32::MAX - 1;
 
@@ -2971,7 +2971,7 @@ mod tests {
         let path_node = PathNode {
             path,
             mesh: None,
-            color: Color::rgba(0.2, 0.4, 0.8, 0.5),
+            color: Color::from_srgb(0.2, 0.4, 0.8, 0.5),
             is_stroke: false,
             debug: None,
             z_index: 0,
@@ -3026,9 +3026,9 @@ mod tests {
 
         // Create three paths with different colors
         let colors = [
-            Color::rgba(1.0, 0.0, 0.0, 1.0), // Red
-            Color::rgba(0.0, 1.0, 0.0, 0.8), // Green with alpha
-            Color::rgba(0.0, 0.0, 1.0, 0.5), // Blue with alpha
+            Color::from_srgb(1.0, 0.0, 0.0, 1.0), // Red
+            Color::from_srgb(0.0, 1.0, 0.0, 0.8), // Green with alpha
+            Color::from_srgb(0.0, 0.0, 1.0, 0.5), // Blue with alpha
         ];
 
         let scene_nodes: Vec<_> = colors
@@ -3105,7 +3105,7 @@ mod tests {
         let path_node = PathNode {
             path,
             mesh: Some(mesh),
-            color: Color::rgba(0.5, 0.25, 0.75, 0.9),
+            color: Color::from_srgb(0.5, 0.25, 0.75, 0.9),
             is_stroke: false,
             debug: None,
             z_index: 0,
@@ -3149,7 +3149,7 @@ mod tests {
         path.line_to(50.0, 100.0);
         path.close();
 
-        builder.push_path(path, Color::rgba(0.3, 0.6, 0.9, 1.0), 0);
+        builder.push_path(path, Color::from_srgb(0.3, 0.6, 0.9, 1.0), 0);
 
         let scene = builder.build();
 
@@ -3196,7 +3196,7 @@ mod tests {
         let path_node = PathNode {
             path,
             mesh: None,
-            color: Color::rgba(0.8, 0.2, 0.4, 1.0),
+            color: Color::from_srgb(0.8, 0.2, 0.4, 1.0),
             is_stroke: true, // Stage 16: mark as stroke
             debug: None,
             z_index: 0,
@@ -3234,7 +3234,7 @@ mod tests {
         path.line_to(50.0, 100.0);
         path.close();
 
-        builder.push_path(path, Color::rgba(0.3, 0.6, 0.9, 1.0), 0);
+        builder.push_path(path, Color::from_srgb(0.3, 0.6, 0.9, 1.0), 0);
 
         let scene = builder.build();
 
@@ -3273,7 +3273,7 @@ mod tests {
             path
         };
 
-        let color = Color::rgba(0.5, 0.5, 0.5, 1.0);
+        let color = Color::from_srgb(0.5, 0.5, 0.5, 1.0);
 
         // Fill path
         let fill_node = PathNode {
@@ -3346,7 +3346,7 @@ mod tests {
         let path_node = PathNode {
             path,
             mesh: Some(mesh),
-            color: Color::rgba(0.9, 0.1, 0.1, 1.0),
+            color: Color::from_srgb(0.9, 0.1, 0.1, 1.0),
             is_stroke: true,
             debug: None,
             z_index: 0,

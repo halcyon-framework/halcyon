@@ -317,9 +317,9 @@ pub fn draw_text_debug_overlay(
         return;
     }
 
-    let cyan = Color::rgba(0.0, 1.0, 1.0, 0.8);
-    let green = Color::rgba(0.0, 1.0, 0.0, 0.8);
-    let magenta = Color::rgba(1.0, 0.0, 1.0, 0.6);
+    let cyan = Color::from_srgb(0.0, 1.0, 1.0, 0.8);
+    let green = Color::from_srgb(0.0, 1.0, 0.0, 0.8);
+    let magenta = Color::from_srgb(1.0, 0.0, 1.0, 0.6);
 
     // Control rect bounds (cyan border)
     scene.push_border_rect(control_rect, Color::TRANSPARENT, cyan, 1.0, 0.0, layer);

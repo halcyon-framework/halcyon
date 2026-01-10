@@ -275,17 +275,17 @@ impl Widget for ToggleButton {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Draw button background
         let color = if self.pressed {
-            Color::rgb(0.2, 0.5, 0.8)
+            Color::from_srgb(0.2, 0.5, 0.8, 1.0)
         } else {
-            Color::rgb(0.3, 0.6, 0.9)
+            Color::from_srgb(0.3, 0.6, 0.9, 1.0)
         };
         cx.scene.push_rounded_rect(rect, color, 4.0, 2);
 
         // Draw border
         cx.scene.push_border_rect(
             rect,
-            Color::rgba(0.0, 0.0, 0.0, 0.0),
-            Color::rgb(0.1, 0.3, 0.5),
+            Color::from_srgb(0.0, 0.0, 0.0, 0.0),
+            Color::from_srgb(0.1, 0.3, 0.5, 1.0),
             2.0,
             4.0,
             3,
@@ -416,17 +416,17 @@ impl Widget for CollapsiblePanel {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Draw panel background
         let bg_color = if self.expanded {
-            Color::rgb(0.2, 0.4, 0.3)
+            Color::from_srgb(0.2, 0.4, 0.3, 1.0)
         } else {
-            Color::rgb(0.3, 0.3, 0.3)
+            Color::from_srgb(0.3, 0.3, 0.3, 1.0)
         };
         cx.scene.push_rounded_rect(rect, bg_color, 4.0, 2);
 
         // Draw border
         cx.scene.push_border_rect(
             rect,
-            Color::rgba(0.0, 0.0, 0.0, 0.0),
-            Color::rgb(0.4, 0.6, 0.5),
+            Color::from_srgb(0.0, 0.0, 0.0, 0.0),
+            Color::from_srgb(0.4, 0.6, 0.5, 1.0),
             2.0,
             4.0,
             3,

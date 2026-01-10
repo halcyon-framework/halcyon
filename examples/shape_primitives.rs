@@ -18,10 +18,10 @@ fn main() {
     let mut builder = SceneBuilder::new();
 
     // Colors for demonstration
-    let red = Color::rgb(1.0, 0.3, 0.3);
-    let green = Color::rgb(0.3, 1.0, 0.3);
-    let blue = Color::rgb(0.3, 0.3, 1.0);
-    let yellow = Color::rgb(1.0, 1.0, 0.3);
+    let red = Color::from_srgb(1.0, 0.3, 0.3, 1.0);
+    let green = Color::from_srgb(0.3, 1.0, 0.3, 1.0);
+    let blue = Color::from_srgb(0.3, 0.3, 1.0, 1.0);
+    let yellow = Color::from_srgb(1.0, 1.0, 0.3, 1.0);
 
     // ========================================
     // Circle example

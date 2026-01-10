@@ -188,7 +188,7 @@ impl Interpolatable for Color {
     #[inline]
     fn lerp(a: &Self, b: &Self, t: f32) -> Self {
         // Linear interpolation in linear color space
-        Color::new(
+        Color::from_linear(
             a.r + (b.r - a.r) * t,
             a.g + (b.g - a.g) * t,
             a.b + (b.b - a.b) * t,

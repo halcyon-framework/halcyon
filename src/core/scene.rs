@@ -192,7 +192,60 @@ impl RoundedCorners {
     }
 }
 
-/// Color in RGBA format (0.0-1.0 range)
+// ============================================================================
+// COLOR SPACE CONTRACT (BINDING LAW)
+// ============================================================================
+//
+// 1. All CPU-side colors inside Halcyon are stored in LINEAR space.
+// 2. All external colors (hex, CSS-style RGB) are interpreted as sRGB and
+//    converted exactly once at input.
+// 3. GPU output assumes linear input and relies on sRGB swapchain for final
+//    conversion.
+// 4. No mixed color spaces internally. Ever.
+//
+// ============================================================================
+
+/// Convert a single channel from sRGB to linear space.
+///
+/// Uses the standard IEC 61966-2-1 transfer function.
+#[inline]
+pub fn srgb_to_linear(s: f32) -> f32 {
+    if s <= 0.04045 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Convert a single channel from linear to sRGB space.
+///
+/// For debugging/screenshots only. Not used in normal rendering.
+#[inline]
+pub fn linear_to_srgb(l: f32) -> f32 {
+    if l <= 0.0031308 {
+        l * 12.92
+    } else {
+        1.055 * l.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+/// Decode hex value to sRGB floats [0-1].
+///
+/// Returns [r, g, b] in sRGB space (NOT linear).
+#[inline]
+pub const fn decode_hex_srgb(hex: u32) -> [f32; 3] {
+    [
+        ((hex >> 16) & 0xFF) as f32 / 255.0,
+        ((hex >> 8) & 0xFF) as f32 / 255.0,
+        (hex & 0xFF) as f32 / 255.0,
+    ]
+}
+
+/// Color in LINEAR RGBA format (0.0-1.0 range)
+///
+/// **COLOR SPACE CONTRACT**: All Color values are stored in LINEAR space.
+/// Use `from_hex` or `from_srgb` for UI/theme colors (they convert from sRGB).
+/// Use `from_linear` only for renderer-internal colors already in linear space.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Color {
     pub r: f32,
@@ -202,28 +255,75 @@ pub struct Color {
 }
 
 impl Color {
-    pub const fn new(r: f32, g: f32, b: f32, a: f32) -> Self {
+    // ========================================================================
+    // PRIMARY CONSTRUCTORS (use these for UI/theme colors)
+    // ========================================================================
+
+    /// Create color from hex value (interpreted as sRGB, converted to linear).
+    ///
+    /// This is the primary constructor for UI colors. Hex values match what you
+    /// see in browsers, Photoshop, and OS color pickers.
+    ///
+    /// # Example
+    /// ```
+    /// let red = Color::from_hex(0xFF0000);
+    /// let gray = Color::from_hex(0x808080);
+    /// ```
+    #[inline]
+    pub fn from_hex(hex: u32) -> Self {
+        let [r, g, b] = decode_hex_srgb(hex);
+        Self {
+            r: srgb_to_linear(r),
+            g: srgb_to_linear(g),
+            b: srgb_to_linear(b),
+            a: 1.0,
+        }
+    }
+
+    /// Create color from sRGB components (converted to linear).
+    ///
+    /// Use this when you have sRGB float values (e.g., from CSS parsing).
+    /// Alpha is NOT gamma-corrected (it's linear by definition).
+    #[inline]
+    pub fn from_srgb(r: f32, g: f32, b: f32, a: f32) -> Self {
+        Self {
+            r: srgb_to_linear(r),
+            g: srgb_to_linear(g),
+            b: srgb_to_linear(b),
+            a,
+        }
+    }
+
+    // ========================================================================
+    // LOW-LEVEL CONSTRUCTOR (renderer-internal use only)
+    // ========================================================================
+
+    /// Create color from LINEAR components (no conversion).
+    ///
+    /// **WARNING**: Only use this for colors already in linear space
+    /// (e.g., renderer math, interpolation results, pre-converted values).
+    /// For UI/theme colors, use `from_hex` or `from_srgb` instead.
+    #[inline]
+    pub const fn from_linear(r: f32, g: f32, b: f32, a: f32) -> Self {
         Self { r, g, b, a }
     }
 
-    pub const fn rgb(r: f32, g: f32, b: f32) -> Self {
-        Self { r, g, b, a: 1.0 }
-    }
+    // ========================================================================
+    // CONSTANTS (defined in linear space)
+    // ========================================================================
 
-    pub const fn rgba(r: f32, g: f32, b: f32, a: f32) -> Self {
-        Self { r, g, b, a }
-    }
+    /// Pure white in linear space
+    pub const WHITE: Color = Color::from_linear(1.0, 1.0, 1.0, 1.0);
 
-    pub const fn from_hex(hex: u32) -> Self {
-        let r = ((hex >> 16) & 0xFF) as f32 / 255.0;
-        let g = ((hex >> 8) & 0xFF) as f32 / 255.0;
-        let b = (hex & 0xFF) as f32 / 255.0;
-        Self { r, g, b, a: 1.0 }
-    }
+    /// Pure black in linear space
+    pub const BLACK: Color = Color::from_linear(0.0, 0.0, 0.0, 1.0);
 
-    pub const WHITE: Color = Color::rgb(1.0, 1.0, 1.0);
-    pub const BLACK: Color = Color::rgb(0.0, 0.0, 0.0);
-    pub const TRANSPARENT: Color = Color::rgba(0.0, 0.0, 0.0, 0.0);
+    /// Fully transparent (linear)
+    pub const TRANSPARENT: Color = Color::from_linear(0.0, 0.0, 0.0, 0.0);
+
+    // ========================================================================
+    // UTILITY METHODS
+    // ========================================================================
 
     /// Create a premultiplied-alpha color (for CPU-side math only).
     ///
@@ -231,8 +331,7 @@ impl Color {
     /// The shader already premultiplies, so using this causes double-premultiplication
     /// (colors appear too dark/washed out).
     ///
-    /// For GPU colors, use `Color::rgba(r, g, b, a)` with straight alpha instead.
-    /// This function is only for CPU-side color math that needs premultiplied format.
+    /// Input values should already be in LINEAR space.
     pub fn premul(r: f32, g: f32, b: f32, a: f32) -> Self {
         Self {
             r: r * a,

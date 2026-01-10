@@ -381,7 +381,7 @@ let caret_thickness = t.typography.caret_thickness;
 ## Placeholder
 
 ```
-Color::rgba(
+Color::from_linear(
     t.colors.placeholder.r,
     t.colors.placeholder.g,
     t.colors.placeholder.b,

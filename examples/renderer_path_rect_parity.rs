@@ -202,13 +202,14 @@ impl Widget for ParityWidget {
 
         // Dark background
         let bg_rect = RectF::new(0.0, 0.0, 800.0, 600.0);
-        cx.scene.push_rect(bg_rect, Color::rgb(0.1, 0.1, 0.1), 0);
+        cx.scene
+            .push_rect(bg_rect, Color::from_srgb(0.1, 0.1, 0.1, 1.0), 0);
 
         // Test colors - STRAIGHT alpha (shader premultiplies)
-        let white_20 = Color::rgba(1.0, 1.0, 1.0, 0.20);
-        let white_50 = Color::rgba(1.0, 1.0, 1.0, 0.50);
+        let white_20 = Color::from_srgb(1.0, 1.0, 1.0, 0.20);
+        let white_50 = Color::from_srgb(1.0, 1.0, 1.0, 0.50);
         let white_100 = Color::WHITE;
-        let red_50 = Color::rgba(1.0, 0.0, 0.0, 0.50);
+        let red_50 = Color::from_srgb(1.0, 0.0, 0.0, 0.50);
 
         // Row 1: Alpha 0.20
         self.draw_test_pair(
@@ -265,7 +266,7 @@ impl Widget for ParityWidget {
             Point::new(PADDING, 580.0),
             "Space=cycle mode".to_string(),
             12.0,
-            Color::rgb(0.6, 0.6, 0.6),
+            Color::from_srgb(0.6, 0.6, 0.6, 1.0),
             3,
         );
     }
