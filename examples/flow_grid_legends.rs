@@ -58,7 +58,7 @@ impl Screen for FlowGridLegendsScreen {
         // Main vertical column to stack all sections
         let main_column = tree.add_child(
             padded_root,
-            Box::new(Flex::column().with_spacing(16.0)),
+            Box::new(Flex::column().with_spacing(24.0)),
             None,
             0,
         );
@@ -206,7 +206,7 @@ fn build_section3(tree: &mut WidgetTree, parent: NodeId) {
     // Vertical stack for nested legends
     let v_stack = tree.add_child(
         outer_legend,
-        Box::new(Flex::column().with_spacing(8.0)),
+        Box::new(Flex::column().with_spacing(16.0)),
         None,
         0,
     );
