@@ -47,10 +47,10 @@ impl Screen for FlowGridLegendsScreen {
         let scroll_area = cx.mount_child(Box::new(ScrollArea::new(NodeId(0))));
         let tree = &mut cx.tree;
 
-        // Inner container for padding + background INSIDE the ScrollArea
+        // Inner container for padding INSIDE the ScrollArea
         let padded_root = tree.add_child(
             scroll_area,
-            Box::new(Container::new(NodeId(0), 8.0).with_background(Color::from_hex(0x1a1a1a))),
+            Box::new(Container::new(NodeId(0), 8.0)),
             None,
             0,
         );
@@ -79,11 +79,7 @@ impl Screen for FlowGridLegendsScreen {
         build_section3(tree, main_column);
 
         // Wire padded_root Container to use main_column as its child
-        replace_widget!(
-            tree,
-            padded_root,
-            Container::new(main_column, 8.0).with_background(Color::from_hex(0x1a1a1a))
-        );
+        replace_widget!(tree, padded_root, Container::new(main_column, 8.0));
 
         // Wire ScrollArea to use padded_root as its content
         replace_widget!(tree, scroll_area, ScrollArea::new(padded_root));
@@ -128,9 +124,6 @@ fn build_section1(tree: &mut WidgetTree, parent: NodeId) {
         tree,
         legend,
         Legend::new(flow_grid, "Section 1 - Simple Grid")
-            .with_padding(12.0)
-            .with_background(Color::from_hex(0x2a2a2a))
-            .with_border(1.0, Color::from_hex(0x444444))
     );
 }
 
@@ -163,14 +156,7 @@ fn build_section2(tree: &mut WidgetTree, parent: NodeId) {
     }
 
     // Update Legend A
-    replace_widget!(
-        tree,
-        legend_a,
-        Legend::new(grid_a, "Grid A")
-            .with_padding(8.0)
-            .with_background(Color::from_hex(0x2a3a2a))
-            .with_border(1.0, Color::from_hex(0x4a6a4a))
-    );
+    replace_widget!(tree, legend_a, Legend::new(grid_a, "Grid A"));
 
     tree.set_flex(
         legend_a,
@@ -196,14 +182,7 @@ fn build_section2(tree: &mut WidgetTree, parent: NodeId) {
     }
 
     // Update Legend B
-    replace_widget!(
-        tree,
-        legend_b,
-        Legend::new(grid_b, "Grid B")
-            .with_padding(8.0)
-            .with_background(Color::from_hex(0x3a2a2a))
-            .with_border(1.0, Color::from_hex(0x6a4a4a))
-    );
+    replace_widget!(tree, legend_b, Legend::new(grid_b, "Grid B"));
 
     tree.set_flex(
         legend_b,
@@ -256,9 +235,6 @@ fn build_section3(tree: &mut WidgetTree, parent: NodeId) {
         tree,
         inner_legend_a,
         Legend::new(inner_grid_a, "Inner Legend A")
-            .with_padding(8.0)
-            .with_background(Color::from_hex(0x2a2a3a))
-            .with_border(1.0, Color::from_hex(0x4a4aaa))
     );
 
     // Inner Legend B
@@ -285,9 +261,6 @@ fn build_section3(tree: &mut WidgetTree, parent: NodeId) {
         tree,
         inner_legend_b,
         Legend::new(inner_grid_b, "Inner Legend B")
-            .with_padding(8.0)
-            .with_background(Color::from_hex(0x3a2a3a))
-            .with_border(1.0, Color::from_hex(0xaa4aaa))
     );
 
     // Update outer Legend
@@ -295,9 +268,6 @@ fn build_section3(tree: &mut WidgetTree, parent: NodeId) {
         tree,
         outer_legend,
         Legend::new(v_stack, "Section 3 - Nested")
-            .with_padding(12.0)
-            .with_background(Color::from_hex(0x222222))
-            .with_border(2.0, Color::from_hex(0x666666))
     );
 }
 
@@ -312,12 +282,7 @@ fn add_grid_item(tree: &mut WidgetTree, parent: NodeId, text: &str, id: usize) {
         0,
     );
 
-    let label = tree.add_child(
-        button,
-        Box::new(Label::new(text).with_size(11.0).with_color(Color::WHITE)),
-        None,
-        0,
-    );
+    let label = tree.add_child(button, Box::new(Label::new(text).with_size(11.0)), None, 0);
 
     // Update button with label + click handler
     replace_widget!(
