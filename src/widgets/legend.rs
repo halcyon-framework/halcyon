@@ -161,9 +161,10 @@ impl Widget for Legend {
 
         let height = content_bottom + padding.bottom;
 
-        // FIX #4: Return constraints.max_width as our width (parent-assigned)
+        // Width: fill parent (constraints.max_width)
+        // Height: actual content height (NOT constrained - parent needs true size for positioning)
         let size = Size::new(constraints.max_width, height);
-        LayoutResult::fit(constraints.constrain(size))
+        LayoutResult::fit(size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

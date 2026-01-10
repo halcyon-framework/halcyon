@@ -132,19 +132,11 @@ impl Widget for FlowGrid {
             );
         }
 
-        // RFC-HAL-086: size vs content_size semantics:
-        // - size: The widget's layout size (MUST respect constraints for proper positioning)
-        // - content_size: The scrollable content extent (can exceed constraints)
-        //
-        // FlowGrid reports:
-        // - size.height = min(content_height, max_height) - constrained for layout
-        // - content_size.height = actual content height - for ScrollArea scroll extent
-        //
-        // This ensures parent widgets (Legend, Flex) position children correctly
-        // while ScrollArea still receives the full content extent for scrolling.
-        let constrained_height = max_child_bottom.min(constraints.max_height);
+        // FlowGrid reports actual content height for both size and content_size.
+        // Parent containers (Legend, Flex) need the true height to position siblings correctly.
+        // ScrollArea will clip and scroll if content exceeds viewport.
         LayoutResult::new(
-            crate::core::math::Size::new(result.size.width, constrained_height),
+            crate::core::math::Size::new(result.size.width, max_child_bottom),
             crate::core::math::Size::new(result.content_size.width, max_child_bottom),
         )
     }
