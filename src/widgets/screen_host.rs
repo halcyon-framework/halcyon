@@ -89,9 +89,15 @@ impl Widget for ScreenHost {
         // ScreenHost fills available space
         let size = Size::new(constraints.max_width, constraints.max_height);
 
-        // Layout all children with full constraints (no inset at container level)
+        // RFC-HAL-158: Pass TIGHT constraints to children.
+        // ScrollArea's is_final_pass check requires min ≈ max to set viewport_extent.
+        // Loose constraints (min=0) cause viewport_extent to stay at zero,
+        // resulting in a zero-sized clip rect that clips away all content.
+        let child_constraints = Constraints::tight(size);
+
+        // Layout all children with tight constraints
         for &child_id in children {
-            let child_size = cx.layout_child(child_id, constraints);
+            let child_size = cx.layout_child(child_id, child_constraints);
             // Position child at (0, 0) - full container allocation
             cx.set_child_rect(
                 child_id,
