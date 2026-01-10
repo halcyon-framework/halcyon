@@ -524,7 +524,7 @@ impl ColorSpec {
         // Build hierarchical structures with RFC-096 exact values
         let surfaces = SurfaceColors {
             chrome: Color::from_hex(0xE8EAED),  // Title bar, window frame
-            base0: Color::from_hex(0xC9CBCE),   // Main canvas background (off-white)
+            base0: Color::from_hex(0xE4E5E5),   // Main canvas background
             content: Color::from_hex(0xF5F6F7), // Text fields, lists, table cells
             level1: Color::from_hex(0xF5F6F7),  // Sidebars, panels
             level2: Color::from_hex(0xEBEDEF),  // Hover states, selected rows
