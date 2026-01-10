@@ -1169,7 +1169,20 @@ fn layout_node(
     // Take/restore pattern: temporarily extract widget from tree
     let (mut widget, children, rect) = match tree.take_widget(node_id) {
         Some(data) => data,
-        None => return Size::zero(),
+        None => {
+            // RFC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
+            // Missing node in layout_node is a layout error, not an intentional zero.
+            debug_assert!(
+                false,
+                "INV-ZERO-2 VIOLATION: layout_node() failed to take widget for NodeId {:?}",
+                node_id
+            );
+            tracing::error!(
+                "INV-ZERO-2: layout_node() returning zero for missing NodeId {:?}",
+                node_id
+            );
+            return Size::zero();
+        }
     };
 
     // Create context with mutable tree reference
