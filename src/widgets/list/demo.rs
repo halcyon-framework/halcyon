@@ -215,32 +215,15 @@ impl Widget for VirtualizedSlot {
         // Step 3: Draw background fill (selection/hover/zebra state shows through)
         cx.scene.push_rect(rect, bg_color, 0);
 
-        // Step 4: Draw focus ring - double outline for better visibility
-        // Inner bright ring + outer dark ring makes focus clear regardless of background
+        // Step 4: Draw thin focus outline
         if ui_state.focused {
-            // Outer dark outline (helps on light backgrounds)
-            let outer_rect = RectF::new(
-                rect.x - 1.0,
-                rect.y - 1.0,
-                rect.width + 2.0,
-                rect.height + 2.0,
-            );
-            cx.scene.push_border_rect(
-                outer_rect,
-                Color::TRANSPARENT,
-                Color::from_linear(0.0, 0.0, 0.0, 0.5), // Semi-transparent black
-                1.0,
-                0.0,
-                1,
-            );
-            // Inner bright outline (the actual focus color)
             cx.scene.push_border_rect(
                 rect,
                 Color::TRANSPARENT,
                 cx.theme.colors.borders.focus,
-                1.5,
+                1.0,
                 0.0,
-                2,
+                1,
             );
         }
 

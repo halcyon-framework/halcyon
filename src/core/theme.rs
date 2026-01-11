@@ -561,17 +561,16 @@ impl ColorSpec {
             border_hover: Color::from_hex(0x464C53), // Subtle lift on hover
             text: Color::from_hex(0xE8EAED),       // High-contrast (same as typography.primary)
         };
-        // List colors: neutral grayscale for information-dense display
-        // Selection uses value contrast only — no accent hues
+        // List colors: blue-tinted selection for clear distinction from zebra stripes
         let list = ListColors {
             row_background: Color::from_hex(0x1E2024), // Same as surfaces.content
             row_background_alt: Color::from_hex(0x1A1C1F), // Zebra stripe (slightly darker)
             row_hover: Color::from_hex(0x282C32),      // Subtle lift on hover
-            row_selected: Color::from_hex(0x3A3F47),   // Clear selection (neutral gray)
-            row_selected_inactive: Color::from_hex(0x2A2D33), // Subdued when unfocused
+            row_selected: Color::from_hex(0x264F78),   // Blue-tinted selection (clearly distinct)
+            row_selected_inactive: Color::from_hex(0x1E3A50), // Subdued blue when unfocused
             text: Color::from_hex(0xE8EAED),           // Same as typography.primary
-            text_selected: Color::from_hex(0xE8EAED),  // No change needed in dark
-            selection_indicator: Color::from_hex(0x8090A0), // Neutral light gray stripe
+            text_selected: Color::from_hex(0xFFFFFF),  // Bright white on blue selection
+            selection_indicator: Color::from_hex(0x4A9FD4), // Blue indicator stripe
         };
 
         Self {
@@ -642,17 +641,16 @@ impl ColorSpec {
             border_hover: Color::from_hex(0xB4B9BF), // Subtle darken on hover
             text: Color::from_hex(0x1C1E22), // High-contrast dark (same as typography.primary)
         };
-        // List colors: neutral grayscale for information-dense display
-        // Selection uses value contrast only — no accent hues
+        // List colors: blue-tinted selection for clear distinction from zebra stripes
         let list = ListColors {
             row_background: Color::from_hex(0xF5F6F7), // Same as surfaces.content
             row_background_alt: Color::from_hex(0xECEEF0), // Zebra stripe (slightly darker)
             row_hover: Color::from_hex(0xEBEDEF),      // Subtle darken on hover
-            row_selected: Color::from_hex(0xD8DADD),   // Clear selection (neutral gray)
-            row_selected_inactive: Color::from_hex(0xE8EAED), // Subdued when unfocused
+            row_selected: Color::from_hex(0xCCE4F7),   // Light blue selection (clearly distinct)
+            row_selected_inactive: Color::from_hex(0xDCE8F0), // Subdued blue when unfocused
             text: Color::from_hex(0x1C1E22),           // Same as typography.primary
-            text_selected: Color::from_hex(0x1C1E22),  // Dark text on light selection
-            selection_indicator: Color::from_hex(0x707880), // Neutral dark gray stripe
+            text_selected: Color::from_hex(0x1C1E22),  // Dark text on light blue selection
+            selection_indicator: Color::from_hex(0x2680C2), // Blue indicator stripe
         };
 
         Self {
