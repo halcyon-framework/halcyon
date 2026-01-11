@@ -456,6 +456,26 @@ pub struct ControlColors {
     pub text: Color,
 }
 
+/// List widget colors — neutral grayscale for information-dense displays.
+///
+/// Lists are structural data views, not decorative UI. Selection is expressed
+/// by luminance/value contrast only — no accent hues, no brand colors.
+#[derive(Debug, Clone, Copy)]
+pub struct ListColors {
+    /// Default row background (alternates with row_background_alt for zebra)
+    pub row_background: Color,
+    /// Hovered row background (weaker than selection)
+    pub row_hover: Color,
+    /// Selected row background (value contrast, no hue)
+    pub row_selected: Color,
+    /// Selected row when list is unfocused (subdued but visible)
+    pub row_selected_inactive: Color,
+    /// Default row text color
+    pub text: Color,
+    /// Text color on selected rows (may invert for contrast)
+    pub text_selected: Color,
+}
+
 /// RFC-HAL-096 compliant hierarchical color specification.
 ///
 /// Colors are organized by semantic role using plural-named groups:
@@ -475,6 +495,7 @@ pub struct ColorSpec {
     pub borders: BorderColors,
     pub accents: AccentColors,
     pub controls: ControlColors,
+    pub list: ListColors,
     pub semantic: SemanticColors,
     pub scrollbars: ScrollbarColors,
 }
@@ -536,6 +557,16 @@ impl ColorSpec {
             border_hover: Color::from_hex(0x464C53), // Subtle lift on hover
             text: Color::from_hex(0xE8EAED),       // High-contrast (same as typography.primary)
         };
+        // List colors: neutral grayscale for information-dense display
+        // Selection uses value contrast only — no accent hues
+        let list = ListColors {
+            row_background: Color::from_hex(0x1E2024), // Same as surfaces.content
+            row_hover: Color::from_hex(0x282C32),      // Subtle lift on hover
+            row_selected: Color::from_hex(0x3A3F47),   // Clear selection (neutral gray)
+            row_selected_inactive: Color::from_hex(0x2A2D33), // Subdued when unfocused
+            text: Color::from_hex(0xE8EAED),           // Same as typography.primary
+            text_selected: Color::from_hex(0xE8EAED),  // No change needed in dark
+        };
 
         Self {
             surfaces,
@@ -544,6 +575,7 @@ impl ColorSpec {
             borders,
             accents,
             controls,
+            list,
             semantic,
             scrollbars,
         }
@@ -604,6 +636,16 @@ impl ColorSpec {
             border_hover: Color::from_hex(0xB4B9BF), // Subtle darken on hover
             text: Color::from_hex(0x1C1E22), // High-contrast dark (same as typography.primary)
         };
+        // List colors: neutral grayscale for information-dense display
+        // Selection uses value contrast only — no accent hues
+        let list = ListColors {
+            row_background: Color::from_hex(0xF5F6F7), // Same as surfaces.content
+            row_hover: Color::from_hex(0xEBEDEF),      // Subtle darken on hover
+            row_selected: Color::from_hex(0xD8DADD),   // Clear selection (neutral gray)
+            row_selected_inactive: Color::from_hex(0xE8EAED), // Subdued when unfocused
+            text: Color::from_hex(0x1C1E22),           // Same as typography.primary
+            text_selected: Color::from_hex(0x1C1E22),  // Dark text on light selection
+        };
 
         Self {
             surfaces,
@@ -612,6 +654,7 @@ impl ColorSpec {
             borders,
             accents,
             controls,
+            list,
             semantic,
             scrollbars,
         }
@@ -878,8 +921,10 @@ impl ListGeometrySpec {
 
 impl Default for ListGeometrySpec {
     fn default() -> Self {
-        // Default to Regular density for backwards compatibility
-        Self::for_density(DensityMode::Regular)
+        // Lists ALWAYS default to compact density for information-dense display.
+        // Lists are data views, not touch controls — density favors readability.
+        // To use Regular/Comfortable, explicitly call for_density().
+        Self::for_density(DensityMode::Compact)
     }
 }
 
@@ -964,7 +1009,7 @@ impl Theme {
             borders: BorderSpec::default(),
             radii: RadiusSpec::default(),
             scrollbar_geom: ScrollbarGeometrySpec::default(),
-            list_geom: ListGeometrySpec::for_density(density),
+            list_geom: ListGeometrySpec::default(),
             is_dark: true,
         }
     }
@@ -989,7 +1034,7 @@ impl Theme {
             borders: BorderSpec::default(),
             radii: RadiusSpec::default(),
             scrollbar_geom: ScrollbarGeometrySpec::default(),
-            list_geom: ListGeometrySpec::for_density(density),
+            list_geom: ListGeometrySpec::default(),
             is_dark: false,
         }
     }

@@ -26,8 +26,9 @@ use halcyon::widgets::scroll_area::ScrollArea;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Row height matching Regular density (theme.list_geom.row_height)
-const ITEM_HEIGHT: f32 = 28.0;
+/// Row height matching Compact density (theme.list_geom.row_height)
+/// Lists default to compact for information-dense display.
+const ITEM_HEIGHT: f32 = 24.0;
 const ITEM_COUNT: usize = 50;
 const INITIAL_WIDTH: f32 = 500.0;
 const INITIAL_HEIGHT: f32 = 500.0;

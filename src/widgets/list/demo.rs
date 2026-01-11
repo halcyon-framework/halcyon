@@ -162,65 +162,47 @@ impl Widget for VirtualizedSlot {
         // ===================================================================
 
         // ===================================================================
-        // INV-ITEM-STATELESS-1: Background color from layered composition.
+        // INV-ITEM-STATELESS-1: Background color from list tokens.
         //
-        // Layered model (deterministic priority):
-        //   1. zebra (lowest) - alternating row colors
-        //   2. selected - accent fill (selection identity, never replaced)
-        //   3. hovered - brightness modifier (additive lightening)
-        //   4. pressed - brightness modifier (multiplicative darkening)
-        //   5. focused - OUTLINE only (always visible, even when selected+hovered)
+        // Neutral grayscale rendering — no accent hues, no brand colors.
+        // Selection is expressed by value/luminance contrast only.
         //
-        // Design: Each state uses exactly ONE visual channel:
-        //   - Selection = fill color
-        //   - Hover = brightness increase
-        //   - Focus = outline stroke
-        // This ensures all 6 combinations are visually distinct.
+        // Priority (highest wins):
+        //   1. selected → list.row_selected
+        //   2. hovered → list.row_hover
+        //   3. zebra/default → list.row_background
+        //   4. pressed → darken modifier on top
+        //   5. focused → outline stroke (always visible)
         // ===================================================================
-        let colors = &cx.theme.colors;
+        let list = &cx.theme.colors.list;
 
-        // Step 1: Base fill from zebra or selection
-        // INV-ZEBRA-LIST-OWNED-1: Check zebra_enabled before applying alternating colors.
+        // Step 1: Determine base color from state
         let base_color = if ui_state.selected {
-            colors.accents.muted
-        } else if self.zebra_enabled.get() && logical_index % 2 != 0 {
-            // Zebra enabled AND odd row: use lighter background
-            colors.surfaces.level1
+            list.row_selected
+        } else if ui_state.hovered {
+            list.row_hover
         } else {
-            // Zebra disabled OR even row: use base dark background
-            colors.surfaces.content
+            list.row_background
         };
 
-        // Step 2: Apply hover modifier (YELLOW TINT - different hue family)
-        let hover_modified = if ui_state.hovered {
+        // Step 2: Apply pressed modifier (darken, multiplicative)
+        let bg_color = if ui_state.pressed {
             Color::from_linear(
-                (base_color.r * 0.7 + 0.3).min(1.0), // push toward yellow
-                (base_color.g * 0.7 + 0.3).min(1.0),
-                (base_color.b * 0.3).min(1.0),
+                base_color.r * PRESSED_DARKEN,
+                base_color.g * PRESSED_DARKEN,
+                base_color.b * PRESSED_DARKEN,
                 base_color.a,
             )
         } else {
             base_color
         };
 
-        // Step 3: Apply pressed modifier (darken, multiplicative)
-        let bg_color = if ui_state.pressed {
-            Color::from_linear(
-                hover_modified.r * PRESSED_DARKEN,
-                hover_modified.g * PRESSED_DARKEN,
-                hover_modified.b * PRESSED_DARKEN,
-                hover_modified.a,
-            )
-        } else {
-            hover_modified
-        };
-
-        // Step 4: Draw fill, then focused outline if applicable
+        // Step 3: Draw fill, then focused outline if applicable
         if ui_state.focused {
             cx.scene.push_border_rect(
                 rect,
                 bg_color,
-                colors.borders.focus,
+                cx.theme.colors.borders.focus,
                 FOCUS_OUTLINE_WIDTH,
                 0.0,
                 0,
@@ -236,13 +218,14 @@ impl Widget for VirtualizedSlot {
         let run = cx.text_engine.shape(&text, font_size);
         let text_x = rect.x + padding_x;
         let text_y = text_top_y_in_rect(&rect, &run);
-        cx.text_engine.draw(
-            &run,
-            text_x,
-            text_y,
-            cx.theme.colors.typography.primary,
-            cx.scene,
-        );
+        // Use list text color (may differ on selection)
+        let text_color = if ui_state.selected {
+            list.text_selected
+        } else {
+            list.text
+        };
+        cx.text_engine
+            .draw(&run, text_x, text_y, text_color, cx.scene);
 
         // Visual truth probe: draw debug overlay when HALCYON_TEXT_DEBUG=1
         let metrics = cx.text_engine.font_metrics(font_size);
