@@ -438,6 +438,24 @@ pub struct ScrollbarColors {
     pub thumb_hover: Color,
 }
 
+/// Control colors — dedicated tokens for interactive controls (buttons, etc.)
+/// These provide proper contrast against surfaces without using accent colors.
+#[derive(Debug, Clone, Copy)]
+pub struct ControlColors {
+    /// Default control background (clearly visible against base0/level1)
+    pub background: Color,
+    /// Hover state background (subtle lift)
+    pub background_hover: Color,
+    /// Pressed state background (subtle press)
+    pub background_pressed: Color,
+    /// Control border (visible but quiet)
+    pub border: Color,
+    /// Control border on hover
+    pub border_hover: Color,
+    /// Control text (high-contrast neutral)
+    pub text: Color,
+}
+
 /// RFC-HAL-096 compliant hierarchical color specification.
 ///
 /// Colors are organized by semantic role using plural-named groups:
@@ -446,6 +464,7 @@ pub struct ScrollbarColors {
 /// - **icons**: Iconography (primary, secondary, muted, accent)
 /// - **borders**: Outlines (subtle, default, strong, focus)
 /// - **accents**: Interactive highlights (primary, hover, muted, background)
+/// - **controls**: Interactive control surfaces (background, hover, pressed, border, text)
 /// - **semantic**: States (success, warning, error, info)
 /// - **scrollbars**: Scrollbar theming (track, thumb, thumb_hover)
 #[derive(Debug, Clone, Copy)]
@@ -455,6 +474,7 @@ pub struct ColorSpec {
     pub icons: IconColors,
     pub borders: BorderColors,
     pub accents: AccentColors,
+    pub controls: ControlColors,
     pub semantic: SemanticColors,
     pub scrollbars: ScrollbarColors,
 }
@@ -507,6 +527,15 @@ impl ColorSpec {
             thumb: Color::from_hex(0x32383F), // Distinct from button fills (level2/level3)
             thumb_hover: Color::from_hex(0x424850), // Subtle lift on hover
         };
+        // Control surfaces: clearly visible against base0/level1, neutral (no accent)
+        let controls = ControlColors {
+            background: Color::from_hex(0x32383F), // Lifted from background, clearly visible
+            background_hover: Color::from_hex(0x3C4248), // Subtle lift
+            background_pressed: Color::from_hex(0x282C32), // Subtle press (darken)
+            border: Color::from_hex(0x3E444B),     // Subdued edge (50% delta from background)
+            border_hover: Color::from_hex(0x464C53), // Subtle lift on hover
+            text: Color::from_hex(0xE8EAED),       // High-contrast (same as typography.primary)
+        };
 
         Self {
             surfaces,
@@ -514,6 +543,7 @@ impl ColorSpec {
             icons,
             borders,
             accents,
+            controls,
             semantic,
             scrollbars,
         }
@@ -565,6 +595,15 @@ impl ColorSpec {
             thumb: Color::from_hex(0xA0A4AA), // Darker for better visibility
             thumb_hover: Color::from_hex(0x808488),
         };
+        // Control surfaces: clearly visible against base0/level1, neutral (no accent)
+        let controls = ControlColors {
+            background: Color::from_hex(0xD0D2D5), // Darker than base0, clearly visible
+            background_hover: Color::from_hex(0xC8CACD), // Subtle darken on hover
+            background_pressed: Color::from_hex(0xD8DADD), // Subtle lift on press
+            border: Color::from_hex(0xBCC0C6),     // Subdued edge (50% delta from background)
+            border_hover: Color::from_hex(0xB4B9BF), // Subtle darken on hover
+            text: Color::from_hex(0x1C1E22), // High-contrast dark (same as typography.primary)
+        };
 
         Self {
             surfaces,
@@ -572,6 +611,7 @@ impl ColorSpec {
             icons,
             borders,
             accents,
+            controls,
             semantic,
             scrollbars,
         }

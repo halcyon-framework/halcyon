@@ -186,9 +186,11 @@ impl Widget for Button {
         }
 
         // RFC-HAL-011 Section 3.6: Draw background based on state
+        // Use dedicated control tokens for proper contrast (no accent colors)
         let bg_color = match self.state {
-            ButtonState::Pressed => cx.theme.colors.accents.hover,
-            _ => cx.theme.colors.accents.primary,
+            ButtonState::Pressed => cx.theme.colors.controls.background_pressed,
+            ButtonState::Hovered => cx.theme.colors.controls.background_hover,
+            ButtonState::Normal => cx.theme.colors.controls.background,
         };
 
         // ========================================================================
@@ -245,8 +247,23 @@ impl Widget for Button {
         {
             // Draw background with border radius from theme
             // rect is already absolute coordinates from paint_node()
-            cx.scene
-                .push_rounded_rect(rect, bg_color, cx.theme.geometry.button.radius, 2);
+            let radius = cx.theme.geometry.button.radius;
+            cx.scene.push_rounded_rect(rect, bg_color, radius, 2);
+
+            // Draw 1px border for edge definition (structural affordance)
+            // Border color varies by state for subtle feedback
+            let border_color = match self.state {
+                ButtonState::Hovered => cx.theme.colors.controls.border_hover,
+                _ => cx.theme.colors.controls.border,
+            };
+            cx.scene.push_border_rect(
+                rect,
+                Color::TRANSPARENT, // No fill, border only
+                border_color,
+                1.0, // 1 logical pixel (maps to 1-2 physical depending on DPI)
+                radius,
+                2, // Same z as background
+            );
 
             // RFC-HAL-038: Draw focus ring AFTER background
             // Clean white outline - visible against dark button, doesn't interfere with states
@@ -298,7 +315,7 @@ impl Widget for Button {
         // Paint text with proper vertical centering
         // Get text info from child Label if available
         if let Some(node) = cx.tree.node(self.child) {
-            if let Some((text, font_size, color)) = node.widget.text_info() {
+            if let Some((text, font_size, _label_color)) = node.widget.text_info() {
                 // Shape text first to get accurate dimensions
                 let run = cx.text_engine.shape(text, font_size);
 
@@ -320,7 +337,10 @@ impl Widget for Button {
                 // draw() takes top-of-text-box, so subtract ascent from baseline
                 let label_y = baseline_y - metrics.ascent;
 
-                cx.text_engine.draw(&run, label_x, label_y, color, cx.scene);
+                // Use controls.text for proper contrast (ignores label's color)
+                let text_color = cx.theme.colors.controls.text;
+                cx.text_engine
+                    .draw(&run, label_x, label_y, text_color, cx.scene);
 
                 // Visual truth probe: draw debug overlay when HALCYON_TEXT_DEBUG=1
                 draw_text_debug_overlay(cx.scene, rect, label_y, baseline_y, &metrics, 100);
