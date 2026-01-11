@@ -1500,15 +1500,22 @@ impl ScrollArea {
             self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height);
         let h_visible =
             self.enable_scrollbar_h && self.scrollbar_h.is_visible(content.width, viewport.width);
-        let local_rect = RectF::new(0.0, 0.0, rect.width, rect.height);
+
+        // INV-SCROLLBAR-INSET: Scrollbar track must align with content area, not full container.
+        // content_offset (from root_inset) insets the List within ScrollArea. The scrollbar
+        // track should span only the visible content area, not extend into the inset margins.
+        let inset = self.content_offset;
+        let inset_height = (rect.height - 2.0 * inset).max(0.0);
+        let inset_width = (rect.width - 2.0 * inset).max(0.0);
+        let local_rect = RectF::new(0.0, 0.0, rect.width, inset_height);
 
         // Vertical scrollbar
         if v_visible {
             let h_thickness = thickness;
             let track_limit = if h_visible {
-                rect.height - h_thickness
+                inset_height - h_thickness
             } else {
-                rect.height
+                inset_height
             };
             let layout = self.scrollbar_v.layout(
                 local_rect,
@@ -1518,19 +1525,19 @@ impl ScrollArea {
                 scroll_y,
             );
 
-            // Hit rect for scene overlay
+            // Hit rect for scene overlay - offset by inset to align with content
             let abs_hit = RectF::new(
                 rect.x + layout.hit_rect.x,
-                rect.y + layout.hit_rect.y,
+                rect.y + inset + layout.hit_rect.y,
                 layout.hit_rect.width,
                 layout.hit_rect.height,
             );
             cx.scene.push_scrollbar_v(abs_hit, rect, tree_widget_id);
 
-            // Convert thumb to absolute coords for rendering
+            // Convert thumb to absolute coords for rendering - offset by inset
             let abs_thumb = RectF::new(
                 rect.x + layout.thumb.x,
-                rect.y + layout.thumb.y,
+                rect.y + inset + layout.thumb.y,
                 layout.thumb.width,
                 layout.thumb.height,
             );
@@ -1543,32 +1550,34 @@ impl ScrollArea {
         // Horizontal scrollbar
         if h_visible {
             let v_thickness = thickness;
+            // Use inset_height so track bottom aligns with visible content bottom
+            let local_rect_h = RectF::new(0.0, 0.0, inset_width, inset_height);
             let track_limit = if v_visible {
-                rect.width - v_thickness
+                inset_width - v_thickness
             } else {
-                rect.width
+                inset_width
             };
             let layout = self.scrollbar_h.layout(
-                local_rect,
+                local_rect_h,
                 track_limit,
                 content.width,
                 viewport.width,
                 scroll_x,
             );
 
-            // Hit rect for scene overlay
+            // Hit rect for scene overlay - offset by inset to align with content
             let abs_hit = RectF::new(
-                rect.x + layout.hit_rect.x,
-                rect.y + layout.hit_rect.y,
+                rect.x + inset + layout.hit_rect.x,
+                rect.y + inset + layout.hit_rect.y,
                 layout.hit_rect.width,
                 layout.hit_rect.height,
             );
             cx.scene.push_scrollbar_h(abs_hit, rect, tree_widget_id);
 
-            // Convert thumb to absolute coords for rendering
+            // Convert thumb to absolute coords for rendering - offset by inset
             let abs_thumb = RectF::new(
-                rect.x + layout.thumb.x,
-                rect.y + layout.thumb.y,
+                rect.x + inset + layout.thumb.x,
+                rect.y + inset + layout.thumb.y,
                 layout.thumb.width,
                 layout.thumb.height,
             );
@@ -1619,22 +1628,26 @@ impl ScrollArea {
 
         // RFC-HAL-110 INV-SCROLLBAR-CONTAINER-SPACE:
         // Use container_size for scrollbar rect, matching paint_scrollbars.
-        // Scrollbars are positioned relative to container, not inset viewport.
+        // INV-SCROLLBAR-INSET: Scrollbar aligned with content area, offset by content_offset.
         let container = self.container_size;
+        let inset = self.content_offset;
+        let inset_height = (container.height - 2.0 * inset).max(0.0);
+        let inset_width = (container.width - 2.0 * inset).max(0.0);
         let v_visible =
             self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height);
         let h_visible =
             self.enable_scrollbar_h && self.scrollbar_h.is_visible(content.width, viewport.width);
-        let local_rect = RectF::new(0.0, 0.0, container.width, container.height);
-        let point = Point::new(container_x, container_y);
+        let local_rect = RectF::new(0.0, 0.0, container.width, inset_height);
+        // Adjust point to inset-relative coordinates for hit-testing
+        let point = Point::new(container_x, container_y - inset);
 
         // Check vertical scrollbar
         if v_visible {
             let h_thickness = self.scrollbar_h.config.thickness;
             let track_limit = if h_visible {
-                container.height - h_thickness
+                inset_height - h_thickness
             } else {
-                container.height
+                inset_height
             };
             let layout = self.scrollbar_v.layout(
                 local_rect,
@@ -1648,7 +1661,8 @@ impl ScrollArea {
             let hit_area_contains = layout.hit_rect.contains(point);
 
             // RFC-HAL-086 Stage 10: Capture track geometry in global coords
-            let track_top = global_rect.y + layout.track.y;
+            // Add inset offset to match paint position
+            let track_top = global_rect.y + inset + layout.track.y;
             let track_bottom = track_top + layout.track.height;
             let thumb_len = layout.thumb.height;
 
@@ -1668,7 +1682,8 @@ impl ScrollArea {
                 return true;
             } else if hit_area_contains {
                 // Click in track area (not on thumb) - jump to position AND start drag
-                let click_ratio = (container_y - layout.track.y) / layout.track.height;
+                // point.y is already inset-relative
+                let click_ratio = (point.y - layout.track.y) / layout.track.height;
                 let new_scroll = click_ratio * max_y;
                 self.state.set_offset(Point::new(scroll_x, new_scroll));
                 // Sync target for jump
@@ -1695,24 +1710,28 @@ impl ScrollArea {
         // Check horizontal scrollbar
         if h_visible {
             let v_thickness = self.scrollbar_v.config.thickness;
+            let local_rect_h = RectF::new(0.0, 0.0, inset_width, inset_height);
             let track_limit = if v_visible {
-                container.width - v_thickness
+                inset_width - v_thickness
             } else {
-                container.width
+                inset_width
             };
             let layout = self.scrollbar_h.layout(
-                local_rect,
+                local_rect_h,
                 track_limit,
                 content.width,
                 viewport.width,
                 scroll_x,
             );
 
-            let thumb_hit = layout.thumb.contains(point);
-            let hit_area_contains = layout.hit_rect.contains(point);
+            // Adjust point for horizontal: x is inset-relative, y is also inset-relative
+            let point_h = Point::new(container_x - inset, container_y - inset);
+            let thumb_hit = layout.thumb.contains(point_h);
+            let hit_area_contains = layout.hit_rect.contains(point_h);
 
             // RFC-HAL-086 Stage 10: Capture track geometry in global coords
-            let track_left = global_rect.x + layout.track.x;
+            // Add inset offset to match paint position
+            let track_left = global_rect.x + inset + layout.track.x;
             let track_right = track_left + layout.track.width;
             let thumb_len = layout.thumb.width;
 
@@ -1732,7 +1751,8 @@ impl ScrollArea {
                 return true;
             } else if hit_area_contains {
                 // Click in track area (not on thumb) - jump to position AND start drag
-                let click_ratio = (container_x - layout.track.x) / layout.track.width;
+                // point_h.x is already inset-relative
+                let click_ratio = (point_h.x - layout.track.x) / layout.track.width;
                 let new_scroll = click_ratio * max_x;
                 self.state.set_offset(Point::new(new_scroll, scroll_y));
                 // Sync target for jump
@@ -1809,13 +1829,18 @@ impl ScrollArea {
 
         // RFC-HAL-110 INV-SCROLLBAR-CONTAINER-SPACE:
         // Use container_size for scrollbar rect, matching paint_scrollbars.
+        // INV-SCROLLBAR-INSET: Scrollbar aligned with content area, offset by content_offset.
         let container = self.container_size;
+        let inset = self.content_offset;
+        let inset_height = (container.height - 2.0 * inset).max(0.0);
+        let inset_width = (container.width - 2.0 * inset).max(0.0);
         let v_visible =
             self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height);
         let h_visible =
             self.enable_scrollbar_h && self.scrollbar_h.is_visible(content.width, viewport.width);
-        let local_rect = RectF::new(0.0, 0.0, container.width, container.height);
-        let point = Point::new(container_x, container_y);
+        let local_rect = RectF::new(0.0, 0.0, container.width, inset_height);
+        // Adjust point to inset-relative coordinates for hover testing
+        let point = Point::new(container_x, container_y - inset);
 
         let mut hovered_v = false;
         let mut hovered_h = false;
@@ -1823,9 +1848,9 @@ impl ScrollArea {
         if v_visible {
             let h_thickness = self.scrollbar_h.config.thickness;
             let track_limit = if h_visible {
-                container.height - h_thickness
+                inset_height - h_thickness
             } else {
-                container.height
+                inset_height
             };
             let layout = self.scrollbar_v.layout(
                 local_rect,
@@ -1839,19 +1864,22 @@ impl ScrollArea {
 
         if h_visible {
             let v_thickness = self.scrollbar_v.config.thickness;
+            let local_rect_h = RectF::new(0.0, 0.0, inset_width, inset_height);
             let track_limit = if v_visible {
-                container.width - v_thickness
+                inset_width - v_thickness
             } else {
-                container.width
+                inset_width
             };
             let layout = self.scrollbar_h.layout(
-                local_rect,
+                local_rect_h,
                 track_limit,
                 content.width,
                 viewport.width,
                 scroll_x,
             );
-            hovered_h = layout.thumb.contains(point);
+            // Adjust point for horizontal: x is inset-relative, y is also inset-relative
+            let point_h = Point::new(container_x - inset, container_y - inset);
+            hovered_h = layout.thumb.contains(point_h);
         }
 
         use crate::widgets::scrollbar::ScrollbarState;
