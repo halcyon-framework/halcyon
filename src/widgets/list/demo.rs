@@ -40,6 +40,8 @@ use crate::widgets::list_state::ItemUiState;
 const FOCUS_OUTLINE_WIDTH: f32 = 1.5;
 /// Pressed brightness decrease (multiplied to RGB channels)
 const PRESSED_DARKEN: f32 = 0.70;
+/// Selection indicator stripe width (left-edge inset)
+const SELECTION_INDICATOR_WIDTH: f32 = 2.0;
 
 /// Visual state provider type for VirtualizedSlot.
 ///
@@ -168,17 +170,23 @@ impl Widget for VirtualizedSlot {
         // Selection is expressed by value/luminance contrast only.
         //
         // Priority (highest wins):
-        //   1. selected → list.row_selected
-        //   2. hovered → list.row_hover
-        //   3. zebra/default → list.row_background
-        //   4. pressed → darken modifier on top
-        //   5. focused → outline stroke (always visible)
+        //   1. selected+active → row_selected + indicator stripe
+        //   2. selected+inactive → row_selected_inactive, no stripe
+        //   3. hovered → row_hover
+        //   4. default → row_background
+        //   5. pressed → darken modifier on top
+        //   6. focused → outline stroke (always visible)
         // ===================================================================
         let list = &cx.theme.colors.list;
 
         // Step 1: Determine base color from state
+        // Active selection (list focused) vs inactive selection (list unfocused)
         let base_color = if ui_state.selected {
-            list.row_selected
+            if ui_state.list_focused {
+                list.row_selected
+            } else {
+                list.row_selected_inactive
+            }
         } else if ui_state.hovered {
             list.row_hover
         } else {
@@ -209,6 +217,13 @@ impl Widget for VirtualizedSlot {
             );
         } else {
             cx.scene.push_rect(rect, bg_color, 0);
+        }
+
+        // Step 4: Draw selection indicator stripe (active selection only)
+        // Left-edge inset stripe, 2px wide, full row height
+        if ui_state.is_active_selection() {
+            let stripe_rect = RectF::new(rect.x, rect.y, SELECTION_INDICATOR_WIDTH, rect.height);
+            cx.scene.push_rect(stripe_rect, list.selection_indicator, 1);
         }
 
         // Single-text-blob rendering - use theme tokens for native density

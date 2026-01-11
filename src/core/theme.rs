@@ -474,6 +474,8 @@ pub struct ListColors {
     pub text: Color,
     /// Text color on selected rows (may invert for contrast)
     pub text_selected: Color,
+    /// Left-edge indicator stripe for active selection (neutral grayscale)
+    pub selection_indicator: Color,
 }
 
 /// RFC-HAL-096 compliant hierarchical color specification.
@@ -566,6 +568,7 @@ impl ColorSpec {
             row_selected_inactive: Color::from_hex(0x2A2D33), // Subdued when unfocused
             text: Color::from_hex(0xE8EAED),           // Same as typography.primary
             text_selected: Color::from_hex(0xE8EAED),  // No change needed in dark
+            selection_indicator: Color::from_hex(0x8090A0), // Neutral light gray stripe
         };
 
         Self {
@@ -645,6 +648,7 @@ impl ColorSpec {
             row_selected_inactive: Color::from_hex(0xE8EAED), // Subdued when unfocused
             text: Color::from_hex(0x1C1E22),           // Same as typography.primary
             text_selected: Color::from_hex(0x1C1E22),  // Dark text on light selection
+            selection_indicator: Color::from_hex(0x707880), // Neutral dark gray stripe
         };
 
         Self {

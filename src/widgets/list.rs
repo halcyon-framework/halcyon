@@ -2446,6 +2446,7 @@ impl Widget for List {
                             pressed: snap.pressed_index == Some(index),
                             focused: visual.focused,
                             selected: visual.selected,
+                            list_focused: snap.list_has_focus,
                         }
                     });
                 }

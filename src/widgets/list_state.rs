@@ -149,6 +149,8 @@ pub struct ItemUiState {
     pub focused: bool,
     /// True if this item is selected (from ListState.selected_ids).
     pub selected: bool,
+    /// True if the parent List widget has keyboard focus.
+    pub list_focused: bool,
 }
 
 impl ItemUiState {
@@ -160,6 +162,12 @@ impl ItemUiState {
     /// Check if any visual state is active (for conditional rendering).
     pub fn is_active(&self) -> bool {
         self.hovered || self.pressed || self.focused || self.selected
+    }
+
+    /// Check if this item should show active selection indicator.
+    /// Requires both selection AND list focus.
+    pub fn is_active_selection(&self) -> bool {
+        self.selected && self.list_focused
     }
 }
 
@@ -253,6 +261,7 @@ impl ListInteractionModel {
             pressed: self.pressed == Some(id),
             focused: self.focused == Some(id),
             selected: self.selection.is_selected(id),
+            list_focused: false, // Deprecated struct doesn't track list focus
         }
     }
 
