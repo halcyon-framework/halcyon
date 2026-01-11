@@ -10,12 +10,12 @@
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{Event, EventPhase, FusedInputEvent, KeyCode};
-use halcyon::core::layout::{Constraints, LayoutResult};
-use halcyon::core::math::{Point, RectF, Size};
+use halcyon::core::layout::{Alignment, Constraints, LayoutResult};
+use halcyon::core::math::{RectF, Size};
 use halcyon::core::scene::Color;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
-use halcyon::prelude::Label;
+use halcyon::prelude::{FixedSpacer, Flex, FlexParams, FlexSpacer, Label};
 use halcyon::utils::id::WidgetInternalId;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -84,10 +84,92 @@ impl ParityScreen {
 
 impl Screen for ParityScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        cx.mount_child(Box::new(ParityWidget::new(
-            self.mode.clone(),
-            self.frame_counter.clone(),
-        )));
+        // RFC-HAL-159: Build proper widget tree with Labels for UI text
+        let root = cx.mount_child(Box::new(
+            Flex::column()
+                .with_spacing(0.0)
+                .with_align_items(Alignment::Stretch),
+        ));
+
+        // Top padding
+        cx.tree
+            .add_child(root, Box::new(FixedSpacer::vertical(PADDING)), None, 0);
+
+        // Test grid area (renders the actual test primitives)
+        let grid_row = cx
+            .tree
+            .add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 1);
+        cx.tree.add_child(
+            grid_row,
+            Box::new(FixedSpacer::horizontal(PADDING)),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            grid_row,
+            Box::new(ParityTestGrid::new(
+                self.mode.clone(),
+                self.frame_counter.clone(),
+            )),
+            None,
+            1,
+        );
+
+        // Flexible spacer to push status to bottom
+        let spacer = cx
+            .tree
+            .add_child(root, Box::new(FlexSpacer::new()), None, 2);
+        cx.tree.set_flex(spacer, FlexParams::flexible(1.0));
+
+        // Status line (dynamic - shows mode and frame)
+        let status_row = cx
+            .tree
+            .add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 3);
+        cx.tree.add_child(
+            status_row,
+            Box::new(FixedSpacer::horizontal(PADDING)),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            status_row,
+            Box::new(StatusLabel::new(
+                self.mode.clone(),
+                self.frame_counter.clone(),
+            )),
+            None,
+            1,
+        );
+
+        // Instructions line (static)
+        let instr_row = cx
+            .tree
+            .add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 4);
+        cx.tree.add_child(
+            instr_row,
+            Box::new(FixedSpacer::horizontal(PADDING)),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            instr_row,
+            Box::new(
+                Label::new("Space=cycle mode")
+                    .with_size(12.0)
+                    .with_color(Color::from_srgb(0.6, 0.6, 0.6, 1.0)),
+            ),
+            None,
+            1,
+        );
+
+        // Bottom padding
+        cx.tree.add_child(
+            root,
+            Box::new(FixedSpacer::vertical(PADDING / 2.0)),
+            None,
+            5,
+        );
+
         &mut self.placeholder
     }
 
@@ -105,13 +187,15 @@ impl Screen for ParityScreen {
     }
 }
 
-struct ParityWidget {
+/// Test grid widget - renders only the test primitives (rect vs path comparisons)
+/// UI elements (status, instructions) are handled by proper widgets in the tree.
+struct ParityTestGrid {
     id: WidgetInternalId,
     mode: Rc<Cell<DisplayMode>>,
     frame_counter: Rc<Cell<u64>>,
 }
 
-impl ParityWidget {
+impl ParityTestGrid {
     fn new(mode: Rc<Cell<DisplayMode>>, frame_counter: Rc<Cell<u64>>) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -123,17 +207,21 @@ impl ParityWidget {
     fn draw_test_pair(
         &self,
         cx: &mut PaintContext,
-        x: f32,
-        y: f32,
+        rect: &RectF,
+        x_offset: f32,
+        y_offset: f32,
         color: Color,
         label: &str,
         show_primitive: bool,
         show_path: bool,
     ) {
+        let x = rect.x + x_offset;
+        let y = rect.y + y_offset;
+
         // Column 1: Primitive rect (or empty)
         if show_primitive {
-            let rect = RectF::new(x, y, RECT_SIZE, RECT_SIZE);
-            cx.scene.push_rect(rect, color, 1);
+            let r = RectF::new(x, y, RECT_SIZE, RECT_SIZE);
+            cx.scene.push_rect(r, color, 1);
         }
 
         // Column 2: Path rect as square (radius=0 for parity test)
@@ -143,23 +231,18 @@ impl ParityWidget {
             } else {
                 x
             };
-            let rect = RectF::new(path_x, y, RECT_SIZE, RECT_SIZE);
-            cx.scene.push_rounded_rect(rect, color, 0.0, 1);
+            let r = RectF::new(path_x, y, RECT_SIZE, RECT_SIZE);
+            cx.scene.push_rounded_rect(r, color, 0.0, 1);
         }
 
-        // Label below
-        let label_y = y + RECT_SIZE + 5.0;
-        cx.scene.push_text(
-            Point::new(x, label_y),
-            label.to_string(),
-            12.0,
-            Color::WHITE,
-            2,
-        );
+        // Label below test pair - rendered via text_engine (widget owns this space)
+        let run = cx.text_engine.shape(label, 12.0);
+        cx.text_engine
+            .draw(&run, x, y + RECT_SIZE + 5.0, Color::WHITE, cx.scene);
     }
 }
 
-impl WidgetDowncast for ParityWidget {
+impl WidgetDowncast for ParityTestGrid {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -168,17 +251,20 @@ impl WidgetDowncast for ParityWidget {
     }
 }
 
-impl Widget for ParityWidget {
+impl Widget for ParityTestGrid {
     fn layout(
         &mut self,
         _cx: &mut LayoutContext,
         _constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        LayoutResult::fit(Size::new(800.0, 600.0))
+        // Size for test grid area
+        let width = (RECT_SIZE + GAP) * 6.0 + 80.0;
+        let height = RECT_SIZE * 2.0 + 60.0;
+        LayoutResult::fit(Size::new(width, height))
     }
 
-    fn paint(&self, cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Increment frame counter
         let frame = self.frame_counter.get();
         self.frame_counter.set(frame + 1);
@@ -191,7 +277,6 @@ impl Widget for ParityWidget {
             DisplayMode::PrimitiveOnly => (true, false),
             DisplayMode::PathOnly => (false, true),
             DisplayMode::BlinkDiff => {
-                // Alternate every frame
                 if frame % 2 == 0 {
                     (true, false)
                 } else {
@@ -200,10 +285,9 @@ impl Widget for ParityWidget {
             }
         };
 
-        // Dark background
-        let bg_rect = RectF::new(0.0, 0.0, 800.0, 600.0);
+        // Dark background for test area
         cx.scene
-            .push_rect(bg_rect, Color::from_srgb(0.1, 0.1, 0.1, 1.0), 0);
+            .push_rect(rect, Color::from_srgb(0.1, 0.1, 0.1, 1.0), 0);
 
         // Test colors - STRAIGHT alpha (shader premultiplies)
         let white_20 = Color::from_srgb(1.0, 1.0, 1.0, 0.20);
@@ -211,33 +295,32 @@ impl Widget for ParityWidget {
         let white_100 = Color::WHITE;
         let red_50 = Color::from_srgb(1.0, 0.0, 0.0, 0.50);
 
-        // Row 1: Alpha 0.20
+        // Row 1: Three test pairs
         self.draw_test_pair(
             cx,
-            PADDING,
-            PADDING,
+            &rect,
+            0.0,
+            0.0,
             white_20,
             "alpha=0.20",
             show_primitive,
             show_path,
         );
-
-        // Row 1: Alpha 0.50
         self.draw_test_pair(
             cx,
-            PADDING + (RECT_SIZE + GAP) * 2.0 + 40.0,
-            PADDING,
+            &rect,
+            (RECT_SIZE + GAP) * 2.0 + 40.0,
+            0.0,
             white_50,
             "alpha=0.50",
             show_primitive,
             show_path,
         );
-
-        // Row 1: Alpha 1.0
         self.draw_test_pair(
             cx,
-            PADDING + (RECT_SIZE + GAP) * 4.0 + 80.0,
-            PADDING,
+            &rect,
+            (RECT_SIZE + GAP) * 4.0 + 80.0,
+            0.0,
             white_100,
             "alpha=1.0",
             show_primitive,
@@ -245,30 +328,75 @@ impl Widget for ParityWidget {
         );
 
         // Row 2: Red at 0.50 alpha
-        let row2_y = PADDING + RECT_SIZE + 40.0;
         self.draw_test_pair(
             cx,
-            PADDING,
-            row2_y,
+            &rect,
+            0.0,
+            RECT_SIZE + 40.0,
             red_50,
             "red alpha=0.50",
             show_primitive,
             show_path,
         );
+    }
 
-        // Mode indicator
-        let mode_text = format!("Mode: {} | Frame: {}", mode.name(), frame);
-        cx.scene
-            .push_text(Point::new(PADDING, 560.0), mode_text, 14.0, Color::WHITE, 3);
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
+        false
+    }
 
-        // Instructions
-        cx.scene.push_text(
-            Point::new(PADDING, 580.0),
-            "Space=cycle mode".to_string(),
-            12.0,
-            Color::from_srgb(0.6, 0.6, 0.6, 1.0),
-            3,
-        );
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+}
+
+/// Dynamic status label widget - displays current mode and frame count
+/// Uses text_engine.draw() which is compliant since this widget owns its layout space.
+struct StatusLabel {
+    id: WidgetInternalId,
+    mode: Rc<Cell<DisplayMode>>,
+    frame_counter: Rc<Cell<u64>>,
+}
+
+impl StatusLabel {
+    fn new(mode: Rc<Cell<DisplayMode>>, frame_counter: Rc<Cell<u64>>) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            mode,
+            frame_counter,
+        }
+    }
+}
+
+impl WidgetDowncast for StatusLabel {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for StatusLabel {
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        _constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        // Measure approximate text width for layout
+        let sample_text = "Mode: Blink Diff (flicker=bug) | Frame: 99999";
+        let (width, _) = cx.text_engine.measure(sample_text, 14.0);
+        let metrics = cx.text_engine.metrics(sample_text, 14.0);
+        LayoutResult::fit(Size::new(width, metrics.line_height))
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        let mode = self.mode.get();
+        let frame = self.frame_counter.get();
+        let text = format!("Mode: {} | Frame: {}", mode.name(), frame);
+        let run = cx.text_engine.shape(&text, 14.0);
+        cx.text_engine
+            .draw(&run, rect.x, rect.y, Color::WHITE, cx.scene);
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {

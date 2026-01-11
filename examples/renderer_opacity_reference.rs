@@ -30,12 +30,12 @@
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{Event, EventPhase, FusedInputEvent};
-use halcyon::core::layout::{Constraints, LayoutResult};
+use halcyon::core::layout::{Alignment, Constraints, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
 use halcyon::core::scene::Color;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
-use halcyon::prelude::Label;
+use halcyon::prelude::{FixedSpacer, Flex, FlexParams, FlexSpacer, Label};
 use halcyon::renderer::path::Path;
 use halcyon::utils::id::WidgetInternalId;
 
@@ -95,7 +95,141 @@ impl OpacityReferenceScreen {
 
 impl Screen for OpacityReferenceScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        cx.mount_child(Box::new(OpacityReferenceWidget::new()));
+        // RFC-HAL-159: Build proper widget tree with Labels for UI text
+        let root = cx.mount_child(Box::new(
+            Flex::column()
+                .with_spacing(0.0)
+                .with_align_items(Alignment::Stretch),
+        ));
+
+        // Top padding
+        cx.tree
+            .add_child(root, Box::new(FixedSpacer::vertical(PADDING)), None, 0);
+
+        // Column headers row
+        let header_row =
+            cx.tree
+                .add_child(root, Box::new(Flex::row().with_spacing(CELL_GAP)), None, 1);
+        // Left padding + row label width spacer
+        cx.tree.add_child(
+            header_row,
+            Box::new(FixedSpacer::horizontal(PADDING + ROW_LABEL_WIDTH)),
+            None,
+            0,
+        );
+        // Alpha column headers
+        for (i, &alpha) in ALPHA_LEVELS.iter().enumerate() {
+            let header_text = format!("a={:.2}", alpha);
+            let label = Label::new(header_text)
+                .with_size(12.0)
+                .with_color(Color::WHITE);
+            let label_node = cx
+                .tree
+                .add_child(header_row, Box::new(label), None, (i + 1) as i16);
+            // Fixed width for each column
+            cx.tree.set_flex(label_node, FlexParams::fixed(CELL_SIZE));
+        }
+
+        // Header height spacer
+        cx.tree.add_child(
+            root,
+            Box::new(FixedSpacer::vertical(COL_HEADER_HEIGHT - 12.0)),
+            None,
+            2,
+        );
+
+        // Test grid with row labels
+        let grid_row = cx
+            .tree
+            .add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 3);
+        // Left padding
+        cx.tree.add_child(
+            grid_row,
+            Box::new(FixedSpacer::horizontal(PADDING)),
+            None,
+            0,
+        );
+        // Row labels column
+        let row_labels = cx.tree.add_child(
+            grid_row,
+            Box::new(Flex::column().with_spacing(CELL_GAP)),
+            None,
+            1,
+        );
+        for (i, &name) in ROW_NAMES.iter().enumerate() {
+            // Vertical centering within cell height
+            let label_row = cx.tree.add_child(
+                row_labels,
+                Box::new(Flex::row().with_spacing(0.0)),
+                None,
+                i as i16,
+            );
+            cx.tree.set_flex(label_row, FlexParams::fixed(CELL_SIZE));
+            let label = Label::new(name).with_size(12.0).with_color(Color::WHITE);
+            cx.tree.add_child(label_row, Box::new(label), None, 0);
+        }
+        // Fixed width for row label column
+        cx.tree
+            .set_flex(row_labels, FlexParams::fixed(ROW_LABEL_WIDTH));
+
+        // Test grid widget (renders the actual test cells)
+        cx.tree
+            .add_child(grid_row, Box::new(OpacityTestGrid::new()), None, 2);
+
+        // Flexible spacer
+        let spacer = cx
+            .tree
+            .add_child(root, Box::new(FlexSpacer::new()), None, 4);
+        cx.tree.set_flex(spacer, FlexParams::flexible(1.0));
+
+        // Footer with instructions
+        let footer_col =
+            cx.tree
+                .add_child(root, Box::new(Flex::column().with_spacing(4.0)), None, 5);
+        let footer_row1 =
+            cx.tree
+                .add_child(footer_col, Box::new(Flex::row().with_spacing(0.0)), None, 0);
+        cx.tree.add_child(
+            footer_row1,
+            Box::new(FixedSpacer::horizontal(PADDING)),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            footer_row1,
+            Box::new(
+                Label::new("All rows should appear identical at each alpha level.")
+                    .with_size(12.0)
+                    .with_color(Color::WHITE),
+            ),
+            None,
+            1,
+        );
+
+        let footer_row2 =
+            cx.tree
+                .add_child(footer_col, Box::new(Flex::row().with_spacing(0.0)), None, 1);
+        cx.tree.add_child(
+            footer_row2,
+            Box::new(FixedSpacer::horizontal(PADDING)),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            footer_row2,
+            Box::new(
+                Label::new("Mismatch = alpha handling bug in that pipeline.")
+                    .with_size(12.0)
+                    .with_color(Color::from_srgb(0.8, 0.8, 0.8, 1.0)),
+            ),
+            None,
+            1,
+        );
+
+        // Bottom padding
+        cx.tree
+            .add_child(root, Box::new(FixedSpacer::vertical(PADDING)), None, 6);
+
         &mut self.placeholder
     }
 
@@ -104,27 +238,30 @@ impl Screen for OpacityReferenceScreen {
     }
 }
 
-struct OpacityReferenceWidget {
+/// Test grid widget - renders only the test cells (colored shapes + text for Row D)
+/// UI elements (headers, row labels, footer) are handled by proper Label widgets.
+///
+/// Note: Row D text ("ABC") uses scene.push_text because it IS the test - we're testing
+/// text pipeline opacity parity with other primitives. The in-cell alpha labels also
+/// use scene text because they demonstrate alpha blending at the primitive level.
+struct OpacityTestGrid {
     id: WidgetInternalId,
 }
 
-impl OpacityReferenceWidget {
+impl OpacityTestGrid {
     fn new() -> Self {
         Self {
             id: WidgetInternalId::new(),
         }
     }
 
-    /// Draw a single cell at the given row/column with the specified alpha
-    fn draw_cell(&self, cx: &mut PaintContext, row: usize, col: usize, alpha: f32) {
-        let x = PADDING + ROW_LABEL_WIDTH + col as f32 * (CELL_SIZE + CELL_GAP);
-        let y = PADDING + COL_HEADER_HEIGHT + row as f32 * (CELL_SIZE + CELL_GAP);
+    /// Draw a single test cell at the given row/column with the specified alpha
+    fn draw_cell(&self, cx: &mut PaintContext, rect: &RectF, row: usize, col: usize, alpha: f32) {
+        let x = rect.x + col as f32 * (CELL_SIZE + CELL_GAP);
+        let y = rect.y + row as f32 * (CELL_SIZE + CELL_GAP);
 
         // Foreground color: bright red in sRGB, with given alpha
-        // Using from_srgb to ensure proper sRGB → linear conversion
         let fg_color = Color::from_srgb(1.0, 0.2, 0.2, alpha);
-
-        // Cell rect (slightly smaller to show grid)
         let cell_rect = RectF::new(x, y, CELL_SIZE, CELL_SIZE);
 
         match row {
@@ -134,8 +271,7 @@ impl OpacityReferenceWidget {
             }
             1 => {
                 // Row B: RoundedRect (path pipeline with radius)
-                let radius = 8.0;
-                cx.scene.push_rounded_rect(cell_rect, fg_color, radius, 2);
+                cx.scene.push_rounded_rect(cell_rect, fg_color, 8.0, 2);
             }
             2 => {
                 // Row C: Path (explicit filled path)
@@ -143,16 +279,14 @@ impl OpacityReferenceWidget {
                 cx.scene.push_path(path, fg_color, 2);
             }
             3 => {
-                // Row D: Text glyphs - fill entire cell with text
-                // Use large text to fill the cell area
-                let text = "ABC";
-                let font_size = 32.0;
-                let text_y = y + CELL_SIZE / 2.0 - font_size / 2.0;
+                // Row D: Text glyphs - THIS IS THE TEST, not UI text
+                // Testing that text pipeline has same opacity behavior as other pipelines
+                let text_y = y + CELL_SIZE / 2.0 - 16.0;
                 let text_x = x + 8.0;
                 cx.scene.push_text(
                     Point::new(text_x, text_y),
-                    text.to_string(),
-                    font_size,
+                    "ABC".to_string(),
+                    32.0,
                     fg_color,
                     2,
                 );
@@ -160,18 +294,21 @@ impl OpacityReferenceWidget {
             _ => {}
         }
 
-        // Draw alpha label inside each cell
+        // In-cell alpha label - demonstrates alpha blending at primitive level
+        // This is test annotation, not UI chrome
         let label = format!("a={:.2}", alpha);
-        let label_y = y + CELL_SIZE - 14.0;
-        let label_x = x + 4.0;
-        // Label uses the same alpha as the cell content
         let label_color = Color::from_srgb(1.0, 1.0, 1.0, alpha);
-        cx.scene
-            .push_text(Point::new(label_x, label_y), label, 11.0, label_color, 3);
+        cx.scene.push_text(
+            Point::new(x + 4.0, y + CELL_SIZE - 14.0),
+            label,
+            11.0,
+            label_color,
+            3,
+        );
     }
 }
 
-impl WidgetDowncast for OpacityReferenceWidget {
+impl WidgetDowncast for OpacityTestGrid {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -180,64 +317,30 @@ impl WidgetDowncast for OpacityReferenceWidget {
     }
 }
 
-impl Widget for OpacityReferenceWidget {
+impl Widget for OpacityTestGrid {
     fn layout(
         &mut self,
         _cx: &mut LayoutContext,
-        constraints: Constraints,
+        _constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        LayoutResult::fit(Size::new(constraints.max_width, constraints.max_height))
+        // Fixed size: 5 columns × 4 rows of cells
+        let width = (CELL_SIZE + CELL_GAP) * 5.0 - CELL_GAP;
+        let height = (CELL_SIZE + CELL_GAP) * 4.0 - CELL_GAP;
+        LayoutResult::fit(Size::new(width, height))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Background: mid-gray in sRGB space (0.5, 0.5, 0.5)
-        // This is the reference background that opacity blends against
+        // Background: mid-gray reference for opacity blending
         let bg_color = Color::from_srgb(0.5, 0.5, 0.5, 1.0);
         cx.scene.push_rect(rect, bg_color, 0);
 
-        // Column headers (alpha values)
-        for (col, &alpha) in ALPHA_LEVELS.iter().enumerate() {
-            let x = PADDING + ROW_LABEL_WIDTH + col as f32 * (CELL_SIZE + CELL_GAP);
-            let y = PADDING;
-            let header = format!("a={:.2}", alpha);
-            cx.scene
-                .push_text(Point::new(x, y), header, 12.0, Color::WHITE, 1);
-        }
-
-        // Row labels
-        for (row, &name) in ROW_NAMES.iter().enumerate() {
-            let x = PADDING;
-            let y =
-                PADDING + COL_HEADER_HEIGHT + row as f32 * (CELL_SIZE + CELL_GAP) + CELL_SIZE / 2.0
-                    - 6.0;
-            cx.scene
-                .push_text(Point::new(x, y), name.to_string(), 12.0, Color::WHITE, 1);
-        }
-
-        // Draw all cells
+        // Draw all test cells
         for row in 0..4 {
             for (col, &alpha) in ALPHA_LEVELS.iter().enumerate() {
-                self.draw_cell(cx, row, col, alpha);
+                self.draw_cell(cx, &rect, row, col, alpha);
             }
         }
-
-        // Footer with test description
-        let footer_y = rect.height - 40.0;
-        cx.scene.push_text(
-            Point::new(PADDING, footer_y),
-            "All rows should appear identical at each alpha level.".to_string(),
-            12.0,
-            Color::WHITE,
-            1,
-        );
-        cx.scene.push_text(
-            Point::new(PADDING, footer_y + 16.0),
-            "Mismatch = alpha handling bug in that pipeline.".to_string(),
-            12.0,
-            Color::from_srgb(0.8, 0.8, 0.8, 1.0),
-            1,
-        );
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
