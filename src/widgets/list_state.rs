@@ -1473,11 +1473,24 @@ fn apply_toggle_selection(state: &mut ListState, index: usize) -> bool {
         SelectionMode::Multi => {
             // Multi mode: toggle the index without affecting others
             // INV-A2: Anchor unchanged on toggle.
-            if state.selected_ids.contains(&id) {
+            let was_selected = state.selected_ids.contains(&id);
+            tracing::debug!(
+                "[TOGGLE] index={} id={:?} was_selected={} selection_before={:?}",
+                index,
+                id,
+                was_selected,
+                state.selected_ids
+            );
+            if was_selected {
                 state.selected_ids.remove(&id);
+                tracing::debug!("[TOGGLE] REMOVED, selection_after={:?}", state.selected_ids);
                 true
             } else {
                 state.selected_ids.insert(id);
+                tracing::debug!(
+                    "[TOGGLE] INSERTED, selection_after={:?}",
+                    state.selected_ids
+                );
                 true
             }
         }

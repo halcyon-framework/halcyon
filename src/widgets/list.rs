@@ -694,6 +694,10 @@ pub struct List {
     drag_anchor: Option<usize>,
     drag_last_index: Option<usize>,
     drag_did_extend: bool,
+    // FIX: Track CTRL+Click handled in capture phase to prevent double dispatch.
+    // Set in capture phase, checked/cleared in projected routing.
+    // This allows the event to continue (for repaint) while preventing double toggle.
+    ctrl_click_handled_index: Option<usize>,
 }
 
 impl List {
@@ -775,6 +779,7 @@ impl List {
             drag_anchor: None,
             drag_last_index: None,
             drag_did_extend: false,
+            ctrl_click_handled_index: None,
         }
     }
 
@@ -2776,6 +2781,16 @@ impl Widget for List {
                             let hit_index = self.hit_test_item(list_local_y);
                             self.pressed_index = hit_index;
 
+                            // Debug: Log coordinate details for CTRL+Click diagnosis
+                            tracing::debug!(
+                                "[CAPTURE] PointerDown: global_y={:.1} rect_y={:.1} list_local_y={:.1} scroll_y={:.1} hit_index={:?}",
+                                pe.global_pos.1,
+                                rect.y,
+                                list_local_y,
+                                self.scroll_y,
+                                hit_index
+                            );
+
                             if let Some(idx) = hit_index {
                                 let is_ctrl_or_cmd = pe.modifiers.ctrl || pe.modifiers.meta;
                                 let is_shift = pe.modifiers.shift;
@@ -2785,11 +2800,21 @@ impl Widget for List {
                                 if is_ctrl_or_cmd {
                                     // D.2 Ctrl+Click: toggle, no drag, anchor unchanged
                                     // RFC-HAL-136: In transactional mode, still toggles working selection
-                                    // FIX A2: MUST consume event to prevent projected routing from
-                                    // dispatching CtrlClick again. toggle(toggle(x)) = x = "nothing happens".
+                                    // FIX: Set flag to prevent double dispatch in projected routing,
+                                    // but DON'T consume event - let normal flow continue for repaint.
+                                    tracing::debug!(
+                                        "[CTRL+CLICK] Capture phase: idx={} selection_before={:?}",
+                                        idx,
+                                        self.state.selected_indices()
+                                    );
                                     self.dispatch(ListAction::CtrlClick { index: idx });
-                                    self.sync_visual_snapshot();
-                                    return true; // Consume - prevent double dispatch
+                                    self.ctrl_click_handled_index = Some(idx);
+                                    tracing::debug!(
+                                        "[CTRL+CLICK] Capture phase: idx={} selection_after={:?}",
+                                        idx,
+                                        self.state.selected_indices()
+                                    );
+                                    // Don't return true - let event continue for proper repaint
                                 } else if is_shift {
                                     // D.4 Shift+Down: Start drag, set drag_anchor
                                     // INV-LIST-SEL-DRAG-START-1: NO selection mutation yet
@@ -2947,9 +2972,22 @@ impl Widget for List {
 
                 if ctrl_or_cmd {
                     // D.2: Ctrl+Click toggles, no drag
-                    self.dispatch(ListAction::CtrlClick {
-                        index: logical_index,
-                    });
+                    // FIX: Check if already handled in capture phase to prevent double dispatch.
+                    if self.ctrl_click_handled_index == Some(logical_index) {
+                        tracing::debug!(
+                            "[CTRL+CLICK] Projected routing: SKIPPED (already handled in capture) index={}",
+                            logical_index
+                        );
+                        self.ctrl_click_handled_index = None; // Clear flag
+                    } else {
+                        tracing::debug!(
+                            "[CTRL+CLICK] Projected routing: dispatching CtrlClick for index={}",
+                            logical_index
+                        );
+                        self.dispatch(ListAction::CtrlClick {
+                            index: logical_index,
+                        });
+                    }
                 } else if shift {
                     // D.4: Shift+Down starts drag session
                     // INV-LIST-SEL-DRAG-START-1: NO selection mutation yet

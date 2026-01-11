@@ -212,21 +212,39 @@ impl Widget for VirtualizedSlot {
             base_color
         };
 
-        // Step 3: Draw fill, then focused outline if applicable
+        // Step 3: Draw background fill (selection/hover/zebra state shows through)
+        cx.scene.push_rect(rect, bg_color, 0);
+
+        // Step 4: Draw focus ring - double outline for better visibility
+        // Inner bright ring + outer dark ring makes focus clear regardless of background
         if ui_state.focused {
+            // Outer dark outline (helps on light backgrounds)
+            let outer_rect = RectF::new(
+                rect.x - 1.0,
+                rect.y - 1.0,
+                rect.width + 2.0,
+                rect.height + 2.0,
+            );
+            cx.scene.push_border_rect(
+                outer_rect,
+                Color::TRANSPARENT,
+                Color::from_linear(0.0, 0.0, 0.0, 0.5), // Semi-transparent black
+                1.0,
+                0.0,
+                1,
+            );
+            // Inner bright outline (the actual focus color)
             cx.scene.push_border_rect(
                 rect,
-                bg_color,
+                Color::TRANSPARENT,
                 cx.theme.colors.borders.focus,
-                FOCUS_OUTLINE_WIDTH,
+                1.5,
                 0.0,
-                0,
+                2,
             );
-        } else {
-            cx.scene.push_rect(rect, bg_color, 0);
         }
 
-        // Step 4: Draw selection indicator stripe (active selection only)
+        // Step 5: Draw selection indicator stripe (active selection only)
         // Left-edge inset stripe, 2px wide, full row height
         if ui_state.is_active_selection() {
             let stripe_rect = RectF::new(rect.x, rect.y, SELECTION_INDICATOR_WIDTH, rect.height);
