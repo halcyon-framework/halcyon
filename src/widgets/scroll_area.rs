@@ -423,12 +423,17 @@ impl ScrollArea {
     ) {
         use crate::core::event::ScrollAlign;
 
-        let viewport_height = self.state.viewport_extent.height;
+        // FIX A1: viewport_extent is container_size, but the VISIBLE viewport is
+        // container_size - 2*root_inset. Without this adjustment, reveal thinks
+        // the viewport is larger than it actually is, causing the last visible
+        // item to appear "in viewport" when it's actually clipped by root_inset.
+        let visible_viewport_height =
+            (self.state.viewport_extent.height - 2.0 * self.content_offset).max(0.0);
         let content_height = self.state.content_extent.height;
         let current_scroll = self.state.logical_offset.y;
 
         // Edge case: viewport can't show content
-        if viewport_height <= 0.0 || content_height <= 0.0 {
+        if visible_viewport_height <= 0.0 || content_height <= 0.0 {
             return;
         }
 
@@ -436,14 +441,14 @@ impl ScrollArea {
         let target_scroll = match align {
             ScrollAlign::Nearest => {
                 let view_top = current_scroll;
-                let view_bottom = current_scroll + viewport_height;
+                let view_bottom = current_scroll + visible_viewport_height;
 
                 if rect.y < view_top {
                     // Rect is above viewport: align top
                     rect.y
                 } else if rect.y + rect.height > view_bottom {
                     // Rect is below viewport: align bottom
-                    rect.y + rect.height - viewport_height
+                    rect.y + rect.height - visible_viewport_height
                 } else {
                     // Already visible: no change
                     return;
@@ -455,16 +460,20 @@ impl ScrollArea {
             }
             ScrollAlign::End => {
                 // Align rect.bottom to viewport.bottom
-                rect.y + rect.height - viewport_height
+                rect.y + rect.height - visible_viewport_height
             }
             ScrollAlign::Center => {
                 // Center rect in viewport
-                rect.y + (rect.height - viewport_height) / 2.0
+                rect.y + (rect.height - visible_viewport_height) / 2.0
             }
         };
 
         // Clamp to valid scroll range and apply
-        let max_scroll = (content_height - viewport_height).max(0.0);
+        // NOTE: max_scroll uses the scroll domain formula (content_extent - viewport_extent)
+        // which is different from visible_viewport_height. This is correct because
+        // max_scroll defines the scroll RANGE, while visible_viewport_height defines
+        // what's actually VISIBLE for reveal purposes.
+        let max_scroll = self.state.max_scroll().y;
         let clamped_scroll = target_scroll.clamp(0.0, max_scroll);
         self.state.set_offset_y(clamped_scroll);
         // Sync target for frame-driven convergence
@@ -1043,16 +1052,12 @@ impl Widget for ScrollArea {
             // INV-VIEWPORT-ORIGIN-ZERO: viewport_extent = container (no offset).
             // =======================================================================
             //
-            // viewport_extent = container_size (the clip area, not inset).
+            // viewport_extent = container_size (for scroll domain: max_scroll formula).
             // content_extent = child content + 2*root_inset (padding in scroll domain).
             //
-            // This ensures:
-            // - At scroll=0: child at (root_inset, root_inset) is visually inset
-            // - As scroll increases: inset scrolls away, content reaches container edge
-            // - At scroll=max: bottom inset visible (symmetric with top)
-            //
-            // max_scroll = (content + 2*inset) - container = content - (container - 2*inset)
-            // which equals the old formula, preserving scroll range.
+            // NOTE: viewport_extent is used for max_scroll = content_extent - viewport_extent.
+            // The reveal calculation in resolve_reveal_rect() must account for root_inset
+            // separately, since the VISIBLE viewport is container - 2*root_inset.
             // =======================================================================
             self.state.set_viewport_extent(container_size);
 
@@ -1088,23 +1093,28 @@ impl Widget for ScrollArea {
             // Sync target offset: state.logical_offset is authoritative (input target).
             let offset = self.state.logical_offset;
             self.smooth.set_target_offset((offset.x, offset.y));
-        }
 
-        // RFC-HAL-086 Stage 10: Cancel active drags when content size ACTUALLY changes.
-        // During drag, we capture track geometry at mouse-down. If content changes
-        // (items added/removed), the captured geometry becomes stale.
-        //
-        // NOTE: We intentionally ignore viewport changes because Flex calls layout
-        // twice per frame (measurement + final) with different viewport sizes.
-        // This oscillation (e.g., 500 → 358.1 → 500 → 358.1) would cancel drags
-        // every frame. Only content size changes represent real geometry changes
-        // that require drag cancellation.
-        let content_changed = (old_content.width - content_size.width).abs() > 0.5
-            || (old_content.height - content_size.height).abs() > 0.5;
+            // RFC-HAL-086 Stage 10: Cancel active drags when content size ACTUALLY changes.
+            // During drag, we capture track geometry at mouse-down. If content changes
+            // (items added/removed), the captured geometry becomes stale.
+            //
+            // NOTE: We intentionally ignore viewport changes because Flex calls layout
+            // twice per frame (measurement + final) with different viewport sizes.
+            // This oscillation (e.g., 500 → 358.1 → 500 → 358.1) would cancel drags
+            // every frame. Only content size changes represent real geometry changes
+            // that require drag cancellation.
+            //
+            // FIX A2: old_content is content_extent which includes 2*root_inset.
+            // We must compare it to expanded_content (also includes 2*root_inset),
+            // NOT content_size (which excludes root_inset). Comparing like-with-like
+            // prevents the delta from root_inset from triggering spurious drag cancellation.
+            let content_changed = (old_content.width - expanded_content.width).abs() > 0.5
+                || (old_content.height - expanded_content.height).abs() > 0.5;
 
-        if content_changed && (self.scrollbar_v.dragging || self.scrollbar_h.dragging) {
-            self.scrollbar_v.dragging = false;
-            self.scrollbar_h.dragging = false;
+            if content_changed && (self.scrollbar_v.dragging || self.scrollbar_h.dragging) {
+                self.scrollbar_v.dragging = false;
+                self.scrollbar_h.dragging = false;
+            }
         }
 
         // FIX #1: ScrollArea MUST return its parent-assigned width (rect.width)

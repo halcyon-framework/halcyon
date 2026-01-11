@@ -498,6 +498,17 @@ impl ListState {
             .collect()
     }
 
+    /// FIX B1: Get the minimum selected index as anchor fallback.
+    /// When SHIFT+Click has no anchor and no focus, use the first (minimum)
+    /// selected item as anchor instead of falling back to the clicked index.
+    /// This provides more intuitive range extension behavior.
+    pub fn first_selected_index(&self) -> Option<usize> {
+        self.selected_ids
+            .iter()
+            .map(|id| Self::id_to_index(*id))
+            .min()
+    }
+
     /// RFC-HAL-135: Get persistent anchor index for invariant testing.
     /// Returns the index representation of the anchor LogicalItemId.
     pub fn anchor_index(&self) -> Option<usize> {
@@ -1240,12 +1251,22 @@ pub fn reduce_list(
                 state.end_range_session();
                 // INV-TRX-ANCHOR-2: In transactional mode, don't use focus as anchor fallback.
                 // This prevents implicit extension from a previous drag's focus position.
+                //
+                // FIX B1: Anchor fallback chain for multi-select (immediate mode):
+                // 1. anchor_index() - persistent anchor from previous selection
+                // 2. focused_index() - current focus position
+                // 3. first_selected_index() - minimum selected item (if any selection exists)
+                // 4. index - clicked position (range becomes single item)
+                //
+                // This ensures SHIFT+Click with no anchor/focus but existing selection
+                // extends from the first selected item, not from 0 or clicked position.
                 let anchor = if state.is_transactional() && state.is_transaction_active() {
                     state.anchor_index().unwrap_or(index)
                 } else {
                     state
                         .anchor_index()
                         .or(state.focused_index())
+                        .or(state.first_selected_index())
                         .unwrap_or(index)
                 };
                 // RFC-HAL-135: In immediate mode, REPLACE selection with range.
@@ -1350,7 +1371,14 @@ pub fn reduce_list(
                 // R5: End any active range session
                 state.end_range_session();
                 state.focused_id = Some(ListState::index_to_id(index));
-                // Note: anchor NOT updated (FocusTo is not a selection-initiating action)
+                // FIX A1: In transactional mode, also set anchor so SHIFT+Click can extend from it.
+                // In immediate mode, plain click uses ListAction::Click which sets anchor.
+                // In transactional mode, plain click uses FocusTo to avoid mutating selection,
+                // but we still need to set anchor for subsequent SHIFT+Click to work.
+                // Keyboard navigation (FocusUp/FocusDown) has its own handlers that don't set anchor.
+                if state.is_transactional() {
+                    state.anchor_id = Some(ListState::index_to_id(index));
+                }
             }
             // result.selection_changed stays false - we didn't change selection
         }
@@ -1433,16 +1461,14 @@ fn apply_toggle_selection(state: &mut ListState, index: usize) -> bool {
             false
         }
         SelectionMode::Single => {
-            // Single mode: toggle means select if not selected, deselect if selected
-            // INV-A2: Anchor unchanged on toggle.
-            if state.selected_ids.contains(&id) {
-                state.selected_ids.remove(&id);
-                true
-            } else {
-                state.selected_ids.clear();
-                state.selected_ids.insert(id);
-                true
-            }
+            // FIX B2: In single-select mode, CTRL+Click behaves like plain click
+            // (just select, don't toggle/deselect). This prevents CTRL+Click from
+            // creating a no-selection state which is confusing in single-select UIs.
+            // INV-A2: Anchor unchanged on toggle operations.
+            let old_selection = state.selected_ids.clone();
+            state.selected_ids.clear();
+            state.selected_ids.insert(id);
+            state.selected_ids != old_selection
         }
         SelectionMode::Multi => {
             // Multi mode: toggle the index without affecting others

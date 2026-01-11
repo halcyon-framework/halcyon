@@ -315,9 +315,11 @@ impl ScrollbarV {
             .min(track_limit);
 
         // Thumb Y position based on scroll position
+        // FIX C2: Clamp scroll_ratio to [0, 1] to prevent thumb overdraw.
+        // Without clamping, transient scroll > max_scroll causes thumb to escape track.
         let available_track = track_limit - thumb_height;
         let scroll_ratio = if max_scroll > 0.0 {
-            scroll / max_scroll
+            (scroll / max_scroll).clamp(0.0, 1.0)
         } else {
             0.0
         };
@@ -521,9 +523,11 @@ impl ScrollbarH {
             .min(track_limit);
 
         // Thumb X position based on scroll position
+        // FIX C2: Clamp scroll_ratio to [0, 1] to prevent thumb overdraw.
+        // Without clamping, transient scroll > max_scroll causes thumb to escape track.
         let available_track = track_limit - thumb_width;
         let scroll_ratio = if max_scroll > 0.0 {
-            scroll / max_scroll
+            (scroll / max_scroll).clamp(0.0, 1.0)
         } else {
             0.0
         };

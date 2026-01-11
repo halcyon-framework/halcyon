@@ -494,10 +494,28 @@ pub type SlotFactory = Rc<dyn Fn(usize, f32) -> Box<dyn Widget>>;
 ///
 /// Production code MUST provide a slot_factory before calling `build()`.
 /// Demo/test code can use `build_demo()` to get VirtualizedSlot fallback.
+/// Sizing policy for List height calculation.
+///
+/// ADDENDUM: Allows List to calculate its preferred height based on item count,
+/// enabling "fit N items tightly" sizing without manual height specification.
+#[derive(Debug, Clone, Copy, Default)]
+pub enum ListHeightPolicy {
+    /// Fill available height from parent constraints (default behavior).
+    #[default]
+    FillParent,
+    /// Fit exactly N items with no extra space.
+    /// List height = N * item_height.
+    /// If fewer items exist, list shrinks to fit actual items.
+    FitItems(usize),
+    /// Fixed height in pixels (overrides constraints).
+    Fixed(f32),
+}
+
 pub struct ListBuilder {
     selection_mode: SelectionMode,
     slot_factory: Option<SlotFactory>,
     visual_options: ListVisualOptions,
+    height_policy: ListHeightPolicy,
 }
 
 impl ListBuilder {
@@ -519,6 +537,25 @@ impl ListBuilder {
         self
     }
 
+    /// ADDENDUM: Set height policy for the list.
+    ///
+    /// Controls how List calculates its preferred height:
+    /// - `FillParent`: Use available height from constraints (default)
+    /// - `FitItems(n)`: Size to fit exactly N items (or fewer if less exist)
+    /// - `Fixed(h)`: Use exact pixel height
+    ///
+    /// # Example
+    /// ```ignore
+    /// let list = List::builder(SelectionMode::Single)
+    ///     .slot_factory(factory)
+    ///     .height_policy(ListHeightPolicy::FitItems(10))
+    ///     .build();
+    /// ```
+    pub fn height_policy(mut self, policy: ListHeightPolicy) -> Self {
+        self.height_policy = policy;
+        self
+    }
+
     /// Build the List widget.
     ///
     /// # Panics
@@ -532,6 +569,7 @@ impl ListBuilder {
         let mut list = List::new_internal(self.selection_mode);
         list.slot_factory = Some(factory);
         list.visual_options = self.visual_options;
+        list.height_policy = self.height_policy;
         list
     }
 
@@ -552,6 +590,7 @@ impl ListBuilder {
             }))
         });
         list.visual_options = self.visual_options;
+        list.height_policy = self.height_policy;
         list
     }
 }
@@ -623,6 +662,11 @@ pub struct List {
     // INV-ZEBRA-DEFAULT-1: Zebra ON by default for backwards compatibility.
     // INV-ZEBRA-LIST-OWNED-1: Visual options are List-owned, not per-item.
     visual_options: ListVisualOptions,
+    // ADDENDUM: Height sizing policy for the list.
+    // INV-HEIGHT-POLICY-1: FillParent uses constraints.max_height (default).
+    // INV-HEIGHT-POLICY-2: FitItems(n) calculates height = min(n, item_count) * item_height.
+    // INV-HEIGHT-POLICY-3: Fixed(h) uses exact pixel height.
+    height_policy: ListHeightPolicy,
     // =========================================================================
     // Hover/Pressed Interaction State (RFC-HAL-131C Input Projection)
     // =========================================================================
@@ -673,6 +717,7 @@ impl List {
             selection_mode,
             slot_factory: None,
             visual_options: ListVisualOptions::default(),
+            height_policy: ListHeightPolicy::default(),
         }
     }
 
@@ -723,6 +768,7 @@ impl List {
             self_node_id: Deferred::new(),
             slot_factory: None,
             visual_options: ListVisualOptions::default(),
+            height_policy: ListHeightPolicy::default(),
             hovered_index: None,
             pressed_index: None,
             drag_active: false,
@@ -2738,7 +2784,11 @@ impl Widget for List {
                                 if is_ctrl_or_cmd {
                                     // D.2 Ctrl+Click: toggle, no drag, anchor unchanged
                                     // RFC-HAL-136: In transactional mode, still toggles working selection
+                                    // FIX A2: MUST consume event to prevent projected routing from
+                                    // dispatching CtrlClick again. toggle(toggle(x)) = x = "nothing happens".
                                     self.dispatch(ListAction::CtrlClick { index: idx });
+                                    self.sync_visual_snapshot();
+                                    return true; // Consume - prevent double dispatch
                                 } else if is_shift {
                                     // D.4 Shift+Down: Start drag, set drag_anchor
                                     // INV-LIST-SEL-DRAG-START-1: NO selection mutation yet
