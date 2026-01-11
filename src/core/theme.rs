@@ -464,6 +464,8 @@ pub struct ControlColors {
 pub struct ListColors {
     /// Default row background (alternates with row_background_alt for zebra)
     pub row_background: Color,
+    /// Alternate row background for zebra striping (odd rows)
+    pub row_background_alt: Color,
     /// Hovered row background (weaker than selection)
     pub row_hover: Color,
     /// Selected row background (value contrast, no hue)
@@ -563,6 +565,7 @@ impl ColorSpec {
         // Selection uses value contrast only — no accent hues
         let list = ListColors {
             row_background: Color::from_hex(0x1E2024), // Same as surfaces.content
+            row_background_alt: Color::from_hex(0x1A1C1F), // Zebra stripe (slightly darker)
             row_hover: Color::from_hex(0x282C32),      // Subtle lift on hover
             row_selected: Color::from_hex(0x3A3F47),   // Clear selection (neutral gray)
             row_selected_inactive: Color::from_hex(0x2A2D33), // Subdued when unfocused
@@ -643,6 +646,7 @@ impl ColorSpec {
         // Selection uses value contrast only — no accent hues
         let list = ListColors {
             row_background: Color::from_hex(0xF5F6F7), // Same as surfaces.content
+            row_background_alt: Color::from_hex(0xECEEF0), // Zebra stripe (slightly darker)
             row_hover: Color::from_hex(0xEBEDEF),      // Subtle darken on hover
             row_selected: Color::from_hex(0xD8DADD),   // Clear selection (neutral gray)
             row_selected_inactive: Color::from_hex(0xE8EAED), // Subdued when unfocused

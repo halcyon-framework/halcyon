@@ -190,7 +190,14 @@ impl Widget for VirtualizedSlot {
         } else if ui_state.hovered {
             list.row_hover
         } else {
-            list.row_background
+            // Zebra striping: alternate background color for odd-indexed items
+            // Use logical_index (base_index + slot_index), not just base_index
+            let item_index = self.base_index.get() + self.slot_index;
+            if self.zebra_enabled.get() && item_index % 2 == 1 {
+                list.row_background_alt
+            } else {
+                list.row_background
+            }
         };
 
         // Step 2: Apply pressed modifier (darken, multiplicative)

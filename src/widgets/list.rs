@@ -2477,6 +2477,7 @@ impl Widget for List {
                 {
                     // INV-VIRT-INDEX-SOURCE-1: base_index set during layout, NOT from geometry.
                     // INV-VIRT-BASE-INDEX-AUTHORITY-1: base_index MUST equal realized.start.
+                    // VirtualizedSlot computes: logical_index = base_index + slot_index
                     slot.set_base_index(realized.start);
 
                     // INV-ZEBRA-LIST-OWNED-1: Pass zebra config from List to slot.
