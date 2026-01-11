@@ -229,10 +229,12 @@ impl Widget for VirtualizedSlot {
             cx.scene.push_rect(rect, bg_color, 0);
         }
 
-        // Single-text-blob rendering
+        // Single-text-blob rendering - use theme tokens for native density
+        let font_size = cx.theme.typography.font_size;
+        let padding_x = cx.theme.list_geom.padding_x;
         let text = format!("Slot {:2} → Item {:6}", self.slot_index, logical_index);
-        let run = cx.text_engine.shape(&text, 14.0);
-        let text_x = rect.x + 16.0;
+        let run = cx.text_engine.shape(&text, font_size);
+        let text_x = rect.x + padding_x;
         let text_y = text_top_y_in_rect(&rect, &run);
         cx.text_engine.draw(
             &run,
@@ -243,7 +245,7 @@ impl Widget for VirtualizedSlot {
         );
 
         // Visual truth probe: draw debug overlay when HALCYON_TEXT_DEBUG=1
-        let metrics = cx.text_engine.font_metrics(14.0);
+        let metrics = cx.text_engine.font_metrics(font_size);
         let baseline_y = text_y + run.ascent;
         draw_text_debug_overlay(cx.scene, rect, text_y, baseline_y, &metrics, 100);
     }

@@ -836,18 +836,50 @@ impl Default for ScrollbarGeometrySpec {
 
 /// List item geometry values.
 ///
-/// Default values match existing literals exactly (visual output unchanged).
+/// Density-aware geometry for native desktop list density.
+/// Compact mode matches Win32/Qt/Cocoa native list spacing.
 #[derive(Debug, Clone, Copy)]
 pub struct ListGeometrySpec {
     /// Minimum row height for list items (fallback when no child content)
     pub row_height_min: f32,
+    /// Canonical row height for fixed-height lists
+    pub row_height: f32,
+    /// Horizontal content padding (text inset from row edge)
+    pub padding_x: f32,
+}
+
+impl ListGeometrySpec {
+    /// Create list geometry for a given density mode.
+    ///
+    /// Values are tuned for native desktop density:
+    /// - Compact: 24px rows, 6px padding (Win32/Qt-like)
+    /// - Regular: 28px rows, 8px padding
+    /// - Comfortable: 32px rows, 12px padding (touch-friendly)
+    pub fn for_density(d: DensityMode) -> Self {
+        match d {
+            DensityMode::Compact => Self {
+                row_height_min: 20.0,
+                row_height: 24.0,
+                padding_x: 6.0,
+            },
+            DensityMode::Regular => Self {
+                row_height_min: 24.0,
+                row_height: 28.0,
+                padding_x: 8.0,
+            },
+            DensityMode::Comfortable => Self {
+                row_height_min: 28.0,
+                row_height: 32.0,
+                padding_x: 12.0,
+            },
+        }
+    }
 }
 
 impl Default for ListGeometrySpec {
     fn default() -> Self {
-        Self {
-            row_height_min: 24.0, // Matches ListItem fallback .max(24.0)
-        }
+        // Default to Regular density for backwards compatibility
+        Self::for_density(DensityMode::Regular)
     }
 }
 
@@ -932,7 +964,7 @@ impl Theme {
             borders: BorderSpec::default(),
             radii: RadiusSpec::default(),
             scrollbar_geom: ScrollbarGeometrySpec::default(),
-            list_geom: ListGeometrySpec::default(),
+            list_geom: ListGeometrySpec::for_density(density),
             is_dark: true,
         }
     }
@@ -957,7 +989,7 @@ impl Theme {
             borders: BorderSpec::default(),
             radii: RadiusSpec::default(),
             scrollbar_geom: ScrollbarGeometrySpec::default(),
-            list_geom: ListGeometrySpec::default(),
+            list_geom: ListGeometrySpec::for_density(density),
             is_dark: false,
         }
     }
