@@ -8,7 +8,6 @@ use crate::core::layout_transition::{
     ConflictFlags, LayoutTransitionCandidate, LayoutTransitionStore,
 };
 use crate::core::math::{Point, RectF, Size};
-#[cfg(debug_assertions)]
 use crate::core::rect_authority::assert_rect_mutation_authorized;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetContentKey, WidgetDowncast};
 use crate::prelude::ScrollArea;
@@ -647,10 +646,11 @@ impl WidgetTree {
     /// Set rect for a node (called during layout).
     ///
     /// RFC-HAL-141: Rect mutations require layout authority.
-    /// This function will panic in debug builds if called outside the layout phase.
+    ///
+    /// # Panics
+    /// Panics in ALL BUILDS if called outside the layout phase (no LayoutAuthorityGuard active).
     pub fn set_rect(&mut self, node_id: NodeId, rect: RectF) {
-        // RFC-HAL-141 INV-RECT-AUTH-ENFORCED: Verify rect mutation is authorized
-        #[cfg(debug_assertions)]
+        // RFC-HAL-141 INV-RECT-AUTH-ENFORCED: Verify rect mutation is authorized (ALL BUILDS)
         assert_rect_mutation_authorized("WidgetTree::set_rect");
 
         if let Some(node) = self.node_mut(node_id) {
@@ -1210,15 +1210,16 @@ impl WidgetTree {
     /// Only the widget instance and rect are replaced. Node.id is NEVER modified.
     ///
     /// RFC-HAL-141: Rect mutations require layout authority.
-    /// This function will panic in debug builds if called outside the layout phase.
+    ///
+    /// # Panics
+    /// Panics in ALL BUILDS if called outside the layout phase (no LayoutAuthorityGuard active).
     ///
     /// # Identity Invariant
     /// Widget-internal IDs (WidgetInternalId) differ from tree-managed IDs (TreeWidgetId).
     /// This is expected and harmless - the tree-managed ID is the source of truth
     /// for event routing, hit-testing, and scene graph overlay nodes.
     pub fn restore_widget(&mut self, node_id: NodeId, widget: Box<dyn Widget>, rect: RectF) {
-        // RFC-HAL-141 INV-RECT-AUTH-ENFORCED: Verify rect mutation is authorized
-        #[cfg(debug_assertions)]
+        // RFC-HAL-141 INV-RECT-AUTH-ENFORCED: Verify rect mutation is authorized (ALL BUILDS)
         assert_rect_mutation_authorized("WidgetTree::restore_widget");
 
         // RFC-HAL-087 Stage 2: Capture node.id for verification after mutable borrow ends
@@ -2779,6 +2780,17 @@ mod tests {
             _x: f32,
             _y: f32,
             _color: crate::core::scene::Color,
+            _builder: &mut crate::core::scene::SceneBuilder,
+        ) {
+        }
+
+        fn draw_with_backgrounds(
+            &mut self,
+            _run: &GlyphRun,
+            _x: f32,
+            _y: f32,
+            _color: crate::core::scene::Color,
+            _backgrounds: Vec<crate::core::scene::TextBackgroundSpan>,
             _builder: &mut crate::core::scene::SceneBuilder,
         ) {
         }

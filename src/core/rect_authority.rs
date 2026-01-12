@@ -6,6 +6,9 @@
 // This module enforces the rect mutation governance model from RFC-HAL-141
 // and the temporal authority model from RFC-HAL-145.
 //
+// RELEASE-GRADE ENFORCEMENT: All checks run in both debug AND release builds.
+// Authority tracking exists unconditionally. Violations panic in all builds.
+//
 // Authority domains (per RFC-HAL-141 Section C + RFC-HAL-145):
 // 1. LayoutAuthority - default owner, assigned during layout resolution
 //    - ONLY authority that may call set_rect()
@@ -19,7 +22,7 @@
 //
 // Per RFC-HAL-141:
 // - INV-RECT-LAYOUT-ONLY: Only layout engine may assign rects during layout
-// - INV-RECT-AUTH-ENFORCED: Unauthorized mutation MUST panic in debug builds
+// - INV-RECT-AUTH-ENFORCED: Unauthorized mutation MUST panic (ALL BUILDS)
 // - INV-RECT-O(1): Authority checks must be constant-time
 //
 // Per RFC-HAL-145:
@@ -30,7 +33,6 @@
 //
 // ============================================================================
 
-#[cfg(debug_assertions)]
 use std::cell::Cell;
 
 /// Authority domain types per RFC-HAL-141 Section C + RFC-HAL-145.
@@ -62,13 +64,14 @@ impl Default for RectAuthority {
 }
 
 // ============================================================================
-// Thread-local authority tracking (debug builds only)
+// Thread-local authority tracking (ALL BUILDS - release-grade enforcement)
 // ============================================================================
 
-#[cfg(debug_assertions)]
 thread_local! {
     /// Current active rect mutation authority.
     /// None means no authority is active and rect mutations are forbidden.
+    ///
+    /// RFC-HAL-141/145: This state exists in ALL builds for release-grade enforcement.
     static CURRENT_AUTHORITY: Cell<RectAuthority> = const { Cell::new(RectAuthority::None) };
 }
 
@@ -77,13 +80,17 @@ thread_local! {
 ///
 /// RFC-HAL-141 INV-RECT-LAYOUT-EXCLUSIVE:
 /// While layout owns a rect, no other system may mutate it.
-#[cfg(debug_assertions)]
+///
+/// # Panics
+/// Panics if another authority is already active (INV-AUTH-MUTUAL-EXCLUSIVE).
+#[inline]
 pub fn enter_layout_authority() {
     CURRENT_AUTHORITY.with(|a| {
-        debug_assert!(
-            a.get() == RectAuthority::None,
-            "RFC-HAL-141: Cannot enter layout authority while another authority is active: {:?}",
-            a.get()
+        let current = a.get();
+        assert!(
+            current == RectAuthority::None,
+            "RFC-HAL-141 VIOLATION: Cannot enter layout authority while another authority is active: {:?}",
+            current
         );
         a.set(RectAuthority::Layout);
     });
@@ -91,20 +98,24 @@ pub fn enter_layout_authority() {
 
 /// Exit layout authority scope.
 /// Called at the end of layout phase.
-#[cfg(debug_assertions)]
+///
+/// # Panics
+/// Panics if not currently in layout authority.
+#[inline]
 pub fn exit_layout_authority() {
     CURRENT_AUTHORITY.with(|a| {
-        debug_assert!(
-            a.get() == RectAuthority::Layout,
-            "RFC-HAL-141: Cannot exit layout authority when not in layout: {:?}",
-            a.get()
+        let current = a.get();
+        assert!(
+            current == RectAuthority::Layout,
+            "RFC-HAL-141 VIOLATION: Cannot exit layout authority when not in layout: {:?}",
+            current
         );
         a.set(RectAuthority::None);
     });
 }
 
 /// Check if layout authority is currently active.
-#[cfg(debug_assertions)]
+#[inline]
 pub fn is_layout_authority_active() -> bool {
     CURRENT_AUTHORITY.with(|a| a.get() == RectAuthority::Layout)
 }
@@ -122,14 +133,18 @@ pub fn is_layout_authority_active() -> bool {
 /// RFC-HAL-145 INV-TRANSITION-INTERPOLATE-ONLY:
 /// Transition authority may only interpolate between layout snapshots.
 /// Calling set_rect under transition authority will panic.
-#[cfg(debug_assertions)]
+///
+/// # Panics
+/// Panics if another authority is already active.
+#[inline]
 pub fn enter_transition_authority() {
     CURRENT_AUTHORITY.with(|a| {
-        debug_assert!(
-            a.get() == RectAuthority::None,
-            "RFC-HAL-145: Cannot enter transition authority while another authority is active: {:?}.\n\
+        let current = a.get();
+        assert!(
+            current == RectAuthority::None,
+            "RFC-HAL-145 VIOLATION: Cannot enter transition authority while another authority is active: {:?}.\n\
              INV-AUTH-MUTUAL-EXCLUSIVE: Layout and Transition are mutually exclusive.",
-            a.get()
+            current
         );
         a.set(RectAuthority::Transition);
     });
@@ -137,26 +152,30 @@ pub fn enter_transition_authority() {
 
 /// Exit transition authority scope.
 /// Called at the end of transition interpolation phase.
-#[cfg(debug_assertions)]
+///
+/// # Panics
+/// Panics if not currently in transition authority.
+#[inline]
 pub fn exit_transition_authority() {
     CURRENT_AUTHORITY.with(|a| {
-        debug_assert!(
-            a.get() == RectAuthority::Transition,
-            "RFC-HAL-145: Cannot exit transition authority when not in transition: {:?}",
-            a.get()
+        let current = a.get();
+        assert!(
+            current == RectAuthority::Transition,
+            "RFC-HAL-145 VIOLATION: Cannot exit transition authority when not in transition: {:?}",
+            current
         );
         a.set(RectAuthority::None);
     });
 }
 
 /// Check if transition authority is currently active.
-#[cfg(debug_assertions)]
+#[inline]
 pub fn is_transition_authority_active() -> bool {
     CURRENT_AUTHORITY.with(|a| a.get() == RectAuthority::Transition)
 }
 
-/// Get current authority (debug only).
-#[cfg(debug_assertions)]
+/// Get current authority.
+#[inline]
 pub fn current_authority() -> RectAuthority {
     CURRENT_AUTHORITY.with(|a| a.get())
 }
@@ -164,18 +183,21 @@ pub fn current_authority() -> RectAuthority {
 /// Assert that rect mutation (set_rect) is currently authorized.
 ///
 /// RFC-HAL-141 INV-RECT-AUTH-ENFORCED:
-/// Unauthorized rect mutation MUST panic in debug builds.
+/// Unauthorized rect mutation MUST panic in ALL BUILDS.
 ///
 /// RFC-HAL-145 INV-TRANSITION-NO-RECT-ASSIGN:
 /// Transition authority CANNOT call set_rect. Only Layout authority may assign rects.
 ///
 /// This function is called by set_rect and restore_widget to enforce
 /// that all rect assignments occur within Layout authority scope.
-#[cfg(debug_assertions)]
+///
+/// # Panics
+/// Panics if current authority is not Layout.
+#[inline]
 pub fn assert_rect_mutation_authorized(context: &str) {
     CURRENT_AUTHORITY.with(|a| {
         let authority = a.get();
-        debug_assert!(
+        assert!(
             authority == RectAuthority::Layout,
             "RFC-HAL-141/145 VIOLATION: Unauthorized rect mutation attempted.\n\
              Context: {}\n\
@@ -202,11 +224,14 @@ pub fn assert_rect_mutation_authorized(context: &str) {
 ///
 /// This function is called by transition interpolation code to verify
 /// that interpolation occurs within Transition authority scope.
-#[cfg(debug_assertions)]
+///
+/// # Panics
+/// Panics if current authority is not Transition.
+#[inline]
 pub fn assert_rect_interpolation_authorized(context: &str) {
     CURRENT_AUTHORITY.with(|a| {
         let authority = a.get();
-        debug_assert!(
+        assert!(
             authority == RectAuthority::Transition,
             "RFC-HAL-145 VIOLATION: Unauthorized rect interpolation attempted.\n\
              Context: {}\n\
@@ -224,65 +249,6 @@ pub fn assert_rect_interpolation_authorized(context: &str) {
 }
 
 // ============================================================================
-// No-op implementations for release builds
-// ============================================================================
-
-#[cfg(not(debug_assertions))]
-#[inline(always)]
-pub fn enter_layout_authority() {}
-
-#[cfg(not(debug_assertions))]
-#[inline(always)]
-pub fn exit_layout_authority() {}
-
-#[cfg(not(debug_assertions))]
-#[inline(always)]
-pub fn is_layout_authority_active() -> bool {
-    true
-}
-
-#[cfg(not(debug_assertions))]
-#[inline(always)]
-pub fn enter_transition_authority() {}
-
-#[cfg(not(debug_assertions))]
-#[inline(always)]
-pub fn exit_transition_authority() {}
-
-#[cfg(not(debug_assertions))]
-#[inline(always)]
-pub fn is_transition_authority_active() -> bool {
-    false
-}
-
-#[cfg(not(debug_assertions))]
-#[inline(always)]
-pub fn assert_rect_mutation_authorized(_context: &str) {}
-
-#[cfg(not(debug_assertions))]
-#[inline(always)]
-pub fn assert_rect_interpolation_authorized(_context: &str) {}
-
-// ============================================================================
-// Test utilities
-// ============================================================================
-
-/// Enter layout authority for test code.
-/// This allows unit tests to call set_rect/restore_widget without panicking.
-///
-/// Usage in tests:
-/// ```ignore
-/// #[test]
-/// fn my_test() {
-///     let _guard = LayoutAuthorityGuard::enter();
-///     tree.set_rect(node_id, rect); // Now works
-/// }
-/// ```
-///
-/// The guard automatically exits layout authority when dropped.
-/// This is the same guard used by production code in app.rs.
-
-// ============================================================================
 // RAII guard for layout authority scope
 // ============================================================================
 
@@ -294,26 +260,32 @@ pub fn assert_rect_interpolation_authorized(_context: &str) {}
 /// // ... layout code that mutates rects ...
 /// // guard dropped, authority exits
 /// ```
+///
+/// # Panics
+/// - `enter()` panics if another authority is active
+/// - `drop()` panics if authority state is corrupted (not in Layout)
 pub struct LayoutAuthorityGuard {
-    #[cfg(debug_assertions)]
-    _private: (),
+    /// Marker to prevent Send/Sync (authority is thread-local)
+    _not_send_sync: std::marker::PhantomData<*const ()>,
 }
 
 impl LayoutAuthorityGuard {
     /// Enter layout authority scope.
+    ///
+    /// # Panics
+    /// Panics if another authority is already active.
+    #[inline]
     pub fn enter() -> Self {
-        #[cfg(debug_assertions)]
         enter_layout_authority();
         Self {
-            #[cfg(debug_assertions)]
-            _private: (),
+            _not_send_sync: std::marker::PhantomData,
         }
     }
 }
 
 impl Drop for LayoutAuthorityGuard {
+    #[inline]
     fn drop(&mut self) {
-        #[cfg(debug_assertions)]
         exit_layout_authority();
     }
 }
@@ -336,76 +308,97 @@ impl Drop for LayoutAuthorityGuard {
 /// let visual_rect = lerp_rect(from_rect, to_rect, progress);
 /// // guard dropped, authority exits
 /// ```
+///
+/// # Panics
+/// - `enter()` panics if another authority is active
+/// - `drop()` panics if authority state is corrupted (not in Transition)
 pub struct TransitionAuthorityGuard {
-    #[cfg(debug_assertions)]
-    _private: (),
+    /// Marker to prevent Send/Sync (authority is thread-local)
+    _not_send_sync: std::marker::PhantomData<*const ()>,
 }
 
 impl TransitionAuthorityGuard {
     /// Enter transition authority scope.
     ///
     /// RFC-HAL-145 INV-AUTH-MUTUAL-EXCLUSIVE:
-    /// Will panic in debug builds if layout authority is active.
+    /// Will panic if layout authority is active.
+    ///
+    /// # Panics
+    /// Panics if another authority is already active.
+    #[inline]
     pub fn enter() -> Self {
-        #[cfg(debug_assertions)]
         enter_transition_authority();
         Self {
-            #[cfg(debug_assertions)]
-            _private: (),
+            _not_send_sync: std::marker::PhantomData,
         }
     }
 }
 
 impl Drop for TransitionAuthorityGuard {
+    #[inline]
     fn drop(&mut self) {
-        #[cfg(debug_assertions)]
         exit_transition_authority();
     }
 }
 
-// Tests only run in debug mode since the authority system is debug-only
-#[cfg(all(test, debug_assertions))]
+// ============================================================================
+// Test utilities
+// ============================================================================
+
+/// Reset authority state to None. For test cleanup only.
+///
+/// # Safety
+/// This bypasses normal authority flow and should only be used in tests
+/// to ensure clean state between test runs.
+#[cfg(test)]
+pub fn reset_authority_state_for_test() {
+    CURRENT_AUTHORITY.with(|a| a.set(RectAuthority::None));
+}
+
+// ============================================================================
+// Tests - run in ALL builds (not just debug)
+// ============================================================================
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     /// Helper to reset thread-local state before each test.
     /// Tests run in parallel and may share threads, so we need to ensure clean state.
     fn reset_authority_state() {
-        CURRENT_AUTHORITY.with(|a| a.set(RectAuthority::None));
+        reset_authority_state_for_test();
     }
 
     #[test]
     fn test_layout_authority_lifecycle() {
-        // Reset state to ensure clean start
         reset_authority_state();
 
         // Initially no authority
         assert!(!is_layout_authority_active());
+        assert_eq!(current_authority(), RectAuthority::None);
 
         // Enter layout authority
         let _guard = LayoutAuthorityGuard::enter();
         assert!(is_layout_authority_active());
+        assert_eq!(current_authority(), RectAuthority::Layout);
 
         // Guard dropped, authority exits
         drop(_guard);
         assert!(!is_layout_authority_active());
+        assert_eq!(current_authority(), RectAuthority::None);
     }
 
     #[test]
     fn test_authorized_mutation_passes() {
-        // Reset state to ensure clean start
         reset_authority_state();
 
         let _guard = LayoutAuthorityGuard::enter();
         // Should not panic
         assert_rect_mutation_authorized("test context");
-        // Guard drops here, resetting state
     }
 
-    /// Test that authority state transitions work correctly.
     #[test]
     fn test_authority_state_transitions() {
-        // Reset state to ensure clean start (no authority active)
         reset_authority_state();
         assert_eq!(current_authority(), RectAuthority::None);
 
@@ -470,7 +463,7 @@ mod tests {
     /// This test verifies that entering one while the other is active
     /// results in expected behavior (assertions would fire in debug).
     #[test]
-    fn test_authorities_mutually_exclusive() {
+    fn test_authorities_mutually_exclusive_sequential() {
         reset_authority_state();
 
         // Verify layout then transition works when properly sequenced
@@ -498,9 +491,6 @@ mod tests {
         }
     }
 
-    /// RFC-HAL-145 INV-TRANSITION-NO-RECT-ASSIGN:
-    /// Rect mutation (set_rect) requires Layout authority only.
-    /// Transition authority should NOT allow set_rect.
     #[test]
     fn test_layout_authority_required_for_rect_mutation() {
         reset_authority_state();
@@ -509,12 +499,9 @@ mod tests {
         let _guard = LayoutAuthorityGuard::enter();
         assert_rect_mutation_authorized("test context");
         // Should not panic
-
-        // (We can't easily test that Transition authority DENIES rect mutation
-        // without triggering a panic, but the implementation enforces this)
     }
 
-    /// Test that Layout → Transition → Paint order is enforceable.
+    /// Test that Layout -> Transition -> Paint order is enforceable.
     /// This simulates the frame sequence from RFC-HAL-145.
     #[test]
     fn test_layout_transition_paint_order() {
@@ -537,5 +524,79 @@ mod tests {
         // Phase 3: Paint (read-only, no authority required for painting)
         assert_eq!(current_authority(), RectAuthority::None);
         // Paint just reads rects, doesn't mutate or interpolate them
+    }
+
+    // ========================================================================
+    // Release-grade enforcement tests (these verify panic behavior)
+    // ========================================================================
+
+    #[test]
+    #[should_panic(expected = "RFC-HAL-141/145 VIOLATION")]
+    fn test_unauthorized_rect_mutation_panics() {
+        reset_authority_state();
+        // No authority active - this should panic
+        assert_rect_mutation_authorized("unauthorized mutation test");
+    }
+
+    #[test]
+    #[should_panic(expected = "RFC-HAL-145 VIOLATION")]
+    fn test_unauthorized_interpolation_panics() {
+        reset_authority_state();
+        // No authority active - this should panic
+        assert_rect_interpolation_authorized("unauthorized interpolation test");
+    }
+
+    #[test]
+    #[should_panic(expected = "RFC-HAL-141/145 VIOLATION")]
+    fn test_rect_mutation_under_transition_panics() {
+        reset_authority_state();
+        let _guard = TransitionAuthorityGuard::enter();
+        // Transition authority does NOT allow rect mutation
+        assert_rect_mutation_authorized("mutation under transition test");
+    }
+
+    #[test]
+    #[should_panic(expected = "RFC-HAL-145 VIOLATION")]
+    fn test_interpolation_under_layout_panics() {
+        reset_authority_state();
+        let _guard = LayoutAuthorityGuard::enter();
+        // Layout authority does NOT allow interpolation
+        assert_rect_interpolation_authorized("interpolation under layout test");
+    }
+
+    #[test]
+    #[should_panic(expected = "RFC-HAL-141 VIOLATION")]
+    fn test_double_layout_entry_panics() {
+        reset_authority_state();
+        enter_layout_authority();
+        // Already in layout - this should panic
+        enter_layout_authority();
+    }
+
+    #[test]
+    #[should_panic(expected = "RFC-HAL-145 VIOLATION")]
+    fn test_double_transition_entry_panics() {
+        reset_authority_state();
+        enter_transition_authority();
+        // Already in transition - this should panic
+        enter_transition_authority();
+    }
+
+    #[test]
+    #[should_panic(expected = "RFC-HAL-145 VIOLATION")]
+    fn test_transition_during_layout_panics() {
+        reset_authority_state();
+        enter_layout_authority();
+        // Layout is active - entering transition should panic
+        enter_transition_authority();
+    }
+
+    #[test]
+    #[should_panic(expected = "RFC-HAL-141 VIOLATION")]
+    fn test_layout_during_transition_panics() {
+        reset_authority_state();
+        enter_transition_authority();
+        // Transition is active - entering layout should panic
+        enter_layout_authority();
     }
 }
