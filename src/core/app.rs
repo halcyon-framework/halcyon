@@ -435,6 +435,22 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
     // Phase 2: Execute resolutions using split-borrow helper
     // node_and_node_mut guarantees disjoint borrows via split_at_mut
     for (scroll_id, content_id) in work {
+        // RFC-HAL-131A Stage 15: INV-REALIZE-ORDER-1
+        // Content node with anchor resolver must be realized (laid out) before resolution.
+        // Realization occurs during layout_tree(), so content should have valid geometry.
+        // Note: Uses rect (set by layout traversal or restore_widget) rather than cached_size
+        // to support test harnesses that call layout() directly without layout_tree().
+        // RFC-HAL-141: Get content_rect before split borrow to avoid borrow conflict.
+        #[cfg(debug_assertions)]
+        {
+            let content_rect = tree.get_rect(content_id).unwrap_or(RectF::zero());
+            debug_assert!(
+                content_rect.width > 0.0 || content_rect.height > 0.0,
+                "INV-REALIZE-ORDER-1 VIOLATION: Content node {:?} with anchor resolver not realized",
+                content_id
+            );
+        }
+
         let Some((content_node, scroll_node)) = tree.node_and_node_mut(content_id, scroll_id)
         else {
             continue;
@@ -443,17 +459,6 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
         let Some(resolver) = content_node.widget.as_anchor_resolver() else {
             continue;
         };
-
-        // RFC-HAL-131A Stage 15: INV-REALIZE-ORDER-1
-        // Content node with anchor resolver must be realized (laid out) before resolution.
-        // Realization occurs during layout_tree(), so content should have valid geometry.
-        // Note: Uses rect (set by layout traversal or restore_widget) rather than cached_size
-        // to support test harnesses that call layout() directly without layout_tree().
-        debug_assert!(
-            content_node.rect.width > 0.0 || content_node.rect.height > 0.0,
-            "INV-REALIZE-ORDER-1 VIOLATION: Content node {:?} with anchor resolver not realized",
-            content_id
-        );
 
         let Some(scroll) = scroll_node.widget.as_any_mut().downcast_mut::<ScrollArea>() else {
             continue;
@@ -733,7 +738,11 @@ pub fn post_layout_populate_input_projections(tree: &mut WidgetTree) {
         }
 
         let mut projection = InputProjection::new();
-        projection.set_container(node.id, node.absolute_paint_rect);
+        // RFC-HAL-141: Access geometry through WidgetTree getter (private field).
+        let abs_rect = tree
+            .get_absolute_paint_rect(node_id)
+            .unwrap_or(RectF::zero());
+        projection.set_container(node.id, abs_rect);
         projection.set_content_extent(provider.content_width(), {
             // Get total content height from last item bounds
             if let Some(last_bounds) = provider.logical_item_bounds(item_count - 1) {
@@ -820,11 +829,9 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
     };
 
     // Get the focused widget's absolute rect (computed during layout)
-    let focus_rect = {
-        let Some(node) = tree.node(focus_node_id) else {
-            return;
-        };
-        node.absolute_paint_rect
+    // RFC-HAL-141: Access geometry through WidgetTree getter (private field).
+    let Some(focus_rect) = tree.get_absolute_paint_rect(focus_node_id) else {
+        return;
     };
 
     // Walk up the tree to find the nearest ancestor ScrollArea
@@ -849,7 +856,11 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
     };
 
     // Get ScrollArea info: absolute rect, whether it's in drag mode, has pending anchor
-    let (scroll_abs_rect, in_drag_mode, has_pending_anchor) = {
+    // RFC-HAL-141: Access geometry through WidgetTree getter (private field).
+    let Some(scroll_abs_rect) = tree.get_absolute_paint_rect(scroll_node_id) else {
+        return;
+    };
+    let (in_drag_mode, has_pending_anchor) = {
         let Some(scroll_node) = tree.node(scroll_node_id) else {
             return;
         };
@@ -864,7 +875,7 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
             .unwrap_or(false);
         let has_anchor = scroll.is_anchor_dirty();
 
-        (scroll_node.absolute_paint_rect, in_drag, has_anchor)
+        (in_drag, has_anchor)
     };
 
     // Input arbitration: Skip if active scroll gesture in progress
@@ -1142,12 +1153,13 @@ fn layout_node(
     text_engine: &mut dyn TextEngine,
 ) -> Size {
     // RFC-HAL-026: Check if we can skip layout (clean widget with same constraints)
+    // RFC-HAL-141: Access geometry through WidgetTree getter (private field).
     {
         let skip_result = tree.node(node_id).and_then(|node| {
             if !node.dirty_layout {
                 if let Some(last) = node.last_constraints {
                     if constraints == last {
-                        return Some(node.cached_size);
+                        return tree.get_cached_size(node_id);
                     }
                 }
             }
@@ -1162,10 +1174,8 @@ fn layout_node(
     }
 
     // RFC-HAL-026: Remember size before layout for change detection
-    let size_before = tree
-        .node(node_id)
-        .map(|n| n.cached_size)
-        .unwrap_or(Size::zero());
+    // RFC-HAL-141: Use getter for private geometry field
+    let size_before = tree.get_cached_size(node_id).unwrap_or(Size::zero());
     let parent_id = tree.node(node_id).and_then(|n| n.parent);
 
     // Take/restore pattern: temporarily extract widget from tree
@@ -1210,9 +1220,10 @@ fn layout_node(
     tree.restore_widget(node_id, widget, new_rect);
 
     // RFC-HAL-026: Update cached values and clear dirty flag
+    // RFC-HAL-141: Use guarded setter for geometry field
+    tree.set_cached_size(node_id, size);
     // RFC-HAL-086 Stage 5: Store scroll_offset from layout result for position computation
     if let Some(node) = tree.node_mut(node_id) {
-        node.cached_size = size;
         node.last_constraints = Some(constraints);
         node.dirty_layout = false;
         node.layout_scroll_offset = result.scroll_offset;
@@ -1247,18 +1258,16 @@ fn layout_node(
 pub fn compute_absolute_positions(tree: &mut WidgetTree, node_id: NodeId, parent_abs: Point) {
     // Get the node's relative rect and compute its absolute position
     let (abs_xy, children) = {
-        let node = match tree.node(node_id) {
-            Some(n) => n,
+        let rect = match tree.get_rect(node_id) {
+            Some(r) => r,
             None => return,
         };
-        let abs_xy = Point::new(parent_abs.x + node.rect.x, parent_abs.y + node.rect.y);
+        let abs_xy = Point::new(parent_abs.x + rect.x, parent_abs.y + rect.y);
         (abs_xy, tree.children(node_id))
     };
 
-    // Store the absolute position
-    if let Some(node) = tree.node_mut(node_id) {
-        node.absolute_xy = abs_xy;
-    }
+    // Store the absolute position (RFC-HAL-141: uses guarded setter)
+    tree.set_absolute_xy(node_id, abs_xy);
 
     // RFC-HAL-086 Stage 7: Children use parent's absolute position directly.
     // Scroll offset is NOT applied here - it's in the scene graph.
@@ -1287,8 +1296,8 @@ pub fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId, pare
             Some(n) => n,
             None => return,
         };
-
-        let rect = node.rect;
+        // RFC-HAL-141: Use getter for private geometry field
+        let rect = tree.get_rect(node_id).unwrap_or(RectF::zero());
         let widget_id = node.id;
         let children = tree.children(node_id);
 
@@ -1303,11 +1312,9 @@ pub fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId, pare
         rect.height,
     );
 
-    // Write absolute_paint_rect in a separate mutable borrow.
+    // Write absolute_paint_rect (RFC-HAL-141: uses guarded setter).
     // RFC-HAL-088 Stage 2: viewport is computed separately by compute_viewports().
-    if let Some(node) = tree.node_mut(node_id) {
-        node.absolute_paint_rect = abs_rect;
-    }
+    tree.set_absolute_paint_rect(node_id, abs_rect);
 
     // RFC-HAL-078 Stage 0: Record authoritative geometry for transition tracking.
     // LT-INV-5: Keyed strictly by TreeWidgetId.
@@ -1408,7 +1415,11 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // RFC-HAL-024 Stage 7: Use pre-computed absolute_paint_rect as canonical geometry
     // RFC-HAL-086 Stage 7: This rect is in absolute logical coordinates WITHOUT scroll applied.
     // Scroll transforms are now in the scene graph via ScrollNode, not baked into positions.
-    let abs_rect = node.absolute_paint_rect;
+    // RFC-HAL-141: Use getter for private geometry field
+    let abs_rect = cx
+        .tree
+        .get_absolute_paint_rect(node_id)
+        .unwrap_or(RectF::zero());
 
     // RFC-HAL-078 Stage 3: Store widget ID for paint-time interpolation lookup
     let widget_id = node.id;
@@ -1416,7 +1427,8 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // RFC-HAL-088 Stage 5: Check if node needs viewport-based clipping
     // Emit clip node if overflow == Clip OR node is a scroll container
     let rfc088_clip = node.overflow == OverflowMode::Clip || node.layout_scroll_offset.is_some();
-    let rfc088_viewport = node.viewport;
+    // RFC-HAL-141: Use getter for private geometry field
+    let rfc088_viewport = cx.tree.get_viewport(node_id).unwrap_or(RectF::zero());
 
     // Get children before calling widget.paint (to avoid borrow conflicts)
     let children = cx.tree.children(node_id);
@@ -1727,7 +1739,9 @@ pub fn run_ui_loop<F>(
 
         // 4.6 RFC-HAL-088 Stage 3: Recompute positions and viewports for hit-testing
         //     This ensures hit-test regions match what's currently displayed.
+        //     RFC-HAL-141: Must hold Layout authority for geometry mutations.
         {
+            let _layout_authority = LayoutAuthorityGuard::enter();
             let active_root = app_root.active_root_node();
             compute_absolute_positions(&mut widget_tree, active_root, Point::zero());
             compute_absolute_paint_rects(&mut widget_tree, active_root, Point::zero());
@@ -3639,18 +3653,22 @@ impl App {
                                 widget_tree.update_scroll_animations(dt_secs);
 
                                 // RFC-HAL-088 Stage 3: Recompute positions and viewports for hit-testing
-                                let active_root = app_root.active_root_node();
-                                compute_absolute_positions(
-                                    &mut widget_tree,
-                                    active_root,
-                                    Point::zero(),
-                                );
-                                compute_absolute_paint_rects(
-                                    &mut widget_tree,
-                                    active_root,
-                                    Point::zero(),
-                                );
-                                widget_tree.compute_viewports(active_root);
+                                // RFC-HAL-141: Must hold Layout authority for geometry mutations.
+                                {
+                                    let _layout_authority = LayoutAuthorityGuard::enter();
+                                    let active_root = app_root.active_root_node();
+                                    compute_absolute_positions(
+                                        &mut widget_tree,
+                                        active_root,
+                                        Point::zero(),
+                                    );
+                                    compute_absolute_paint_rects(
+                                        &mut widget_tree,
+                                        active_root,
+                                        Point::zero(),
+                                    );
+                                    widget_tree.compute_viewports(active_root);
+                                }
 
                                 // RFC-HAL-086 Stage 12: Signal animation when scroll needs continuous frames
                                 if widget_tree.any_scroll_needs_animation() {

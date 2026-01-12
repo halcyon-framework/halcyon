@@ -44,9 +44,9 @@ fn test_flex_row_spacing() {
     assert_eq!(tree.children(root).len(), 3);
 
     // Verify spacing: child2.x should equal child1.x + child1.width + spacing
-    let rect1 = tree.node(child1).unwrap().rect;
-    let rect2 = tree.node(child2).unwrap().rect;
-    let rect3 = tree.node(child3).unwrap().rect;
+    let rect1 = tree.get_rect(child1).unwrap();
+    let rect2 = tree.get_rect(child2).unwrap();
+    let rect3 = tree.get_rect(child3).unwrap();
 
     // First child starts at x=0
     assert_eq!(rect1.x, 0.0, "First child should start at x=0");
@@ -100,8 +100,8 @@ fn test_flex_column_alignment() {
     assert_eq!(tree.children(root).len(), 2);
 
     // Verify vertical stacking: child2 should be below child1
-    let rect1 = tree.node(child1).unwrap().rect;
-    let rect2 = tree.node(child2).unwrap().rect;
+    let rect1 = tree.get_rect(child1).unwrap();
+    let rect2 = tree.get_rect(child2).unwrap();
 
     assert!(
         rect2.y >= rect1.y + rect1.height,
@@ -133,7 +133,7 @@ fn test_fixed_spacer_size() {
     layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
 
     // Verify spacer height is exactly 100
-    let spacer_rect = tree.node(spacer).unwrap().rect;
+    let spacer_rect = tree.get_rect(spacer).unwrap();
     assert!(
         (spacer_rect.height - 100.0).abs() < 0.1,
         "FixedSpacer height={} should be 100.0",
@@ -141,7 +141,7 @@ fn test_fixed_spacer_size() {
     );
 
     // Verify label is positioned after spacer
-    let label_rect = tree.node(label).unwrap().rect;
+    let label_rect = tree.get_rect(label).unwrap();
     assert!(
         (label_rect.y - 100.0).abs() < 0.1,
         "Label y={} should be 100.0 (after spacer)",
@@ -173,9 +173,9 @@ fn test_flex_spacer_absorbs_space() {
     // Use layout_tree helper
     layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
 
-    let rect1 = tree.node(label1).unwrap().rect;
-    let spacer_rect = tree.node(spacer).unwrap().rect;
-    let rect2 = tree.node(label2).unwrap().rect;
+    let rect1 = tree.get_rect(label1).unwrap();
+    let spacer_rect = tree.get_rect(spacer).unwrap();
+    let rect2 = tree.get_rect(label2).unwrap();
 
     // FlexSpacer should absorb remaining space
     // Total width = label1.width + spacer.width + label2.width = 500
@@ -347,8 +347,8 @@ fn test_flex_row_vertical_alignment() {
     assert_eq!(tree.children(root).len(), 2);
 
     // With End alignment, children should be at bottom (y + height = 100)
-    let rect1 = tree.node(child1).unwrap().rect;
-    let rect2 = tree.node(child2).unwrap().rect;
+    let rect1 = tree.get_rect(child1).unwrap();
+    let rect2 = tree.get_rect(child2).unwrap();
 
     let bottom1 = rect1.y + rect1.height;
     let bottom2 = rect2.y + rect2.height;
@@ -388,7 +388,7 @@ fn test_fixed_spacer_horizontal() {
     layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
 
     // Verify spacer width is exactly 50
-    let spacer_rect = tree.node(spacer).unwrap().rect;
+    let spacer_rect = tree.get_rect(spacer).unwrap();
     assert!(
         (spacer_rect.width - 50.0).abs() < 0.1,
         "FixedSpacer width={} should be 50.0",
@@ -396,8 +396,8 @@ fn test_fixed_spacer_horizontal() {
     );
 
     // Verify label2 is positioned after spacer
-    let rect1 = tree.node(label1).unwrap().rect;
-    let rect2 = tree.node(label2).unwrap().rect;
+    let rect1 = tree.get_rect(label1).unwrap();
+    let rect2 = tree.get_rect(label2).unwrap();
     let expected_x2 = rect1.width + 50.0;
 
     assert!(
@@ -428,7 +428,7 @@ fn test_alignment_start_row() {
     let constraints = Constraints::tight(Size::new(200.0, 100.0));
     layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
 
-    let rect = tree.node(child).unwrap().rect;
+    let rect = tree.get_rect(child).unwrap();
     // Start alignment: y = 0
     assert!(
         rect.y.abs() < 0.1,
@@ -453,7 +453,7 @@ fn test_alignment_center_row() {
     let constraints = Constraints::tight(Size::new(200.0, 100.0));
     layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
 
-    let rect = tree.node(child).unwrap().rect;
+    let rect = tree.get_rect(child).unwrap();
     // Center alignment: y = (container - child) / 2
     let expected_y = (100.0 - rect.height) / 2.0;
     assert!(
@@ -480,7 +480,7 @@ fn test_alignment_end_row() {
     let constraints = Constraints::tight(Size::new(200.0, 100.0));
     layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
 
-    let rect = tree.node(child).unwrap().rect;
+    let rect = tree.get_rect(child).unwrap();
     // End alignment: y + height = container height
     let bottom = rect.y + rect.height;
     assert!(
@@ -506,7 +506,7 @@ fn test_alignment_stretch_row() {
     let constraints = Constraints::tight(Size::new(200.0, 100.0));
     layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
 
-    let rect = tree.node(child).unwrap().rect;
+    let rect = tree.get_rect(child).unwrap();
     // Stretch alignment positions child at y=0, but child keeps natural height
     // (the second-pass relayout uses loose height constraints so child computes its own height)
     assert!(
@@ -547,9 +547,9 @@ fn test_grow_proportional_distribution() {
     let constraints = Constraints::tight(Size::new(600.0, 50.0));
     layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
 
-    let rect1 = tree.node(child1).unwrap().rect;
-    let rect2 = tree.node(child2).unwrap().rect;
-    let rect3 = tree.node(child3).unwrap().rect;
+    let rect1 = tree.get_rect(child1).unwrap();
+    let rect2 = tree.get_rect(child2).unwrap();
+    let rect3 = tree.get_rect(child3).unwrap();
 
     // Total grow = 1+2+3 = 6, so widths should be 100, 200, 300
     assert!(
@@ -592,9 +592,9 @@ fn test_shrink_proportional_distribution() {
     let constraints = Constraints::tight(Size::new(200.0, 50.0));
     layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
 
-    let rect1 = tree.node(child1).unwrap().rect;
-    let rect2 = tree.node(child2).unwrap().rect;
-    let rect3 = tree.node(child3).unwrap().rect;
+    let rect1 = tree.get_rect(child1).unwrap();
+    let rect2 = tree.get_rect(child2).unwrap();
+    let rect3 = tree.get_rect(child3).unwrap();
 
     // Child1 (shrink=0) stays at basis=100
     assert!(
@@ -638,9 +638,9 @@ fn test_spacer_in_row_with_fixed_height() {
     let constraints = Constraints::tight(Size::new(500.0, 50.0));
     layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
 
-    let rect1 = tree.node(label1).unwrap().rect;
-    let spacer_rect = tree.node(spacer).unwrap().rect;
-    let rect2 = tree.node(label2).unwrap().rect;
+    let rect1 = tree.get_rect(label1).unwrap();
+    let spacer_rect = tree.get_rect(spacer).unwrap();
+    let rect2 = tree.get_rect(label2).unwrap();
 
     // Spacer should get the remaining space
     let expected_spacer_width = 500.0 - rect1.width - rect2.width;
@@ -677,7 +677,7 @@ fn test_fixed_spacer_does_not_collapse() {
     let constraints = Constraints::new(0.0, 200.0, 0.0, 200.0);
     layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
 
-    let spacer_rect = tree.node(spacer).unwrap().rect;
+    let spacer_rect = tree.get_rect(spacer).unwrap();
     assert!(
         (spacer_rect.height - 50.0).abs() < 0.1,
         "FixedSpacer height={} should remain 50.0",
@@ -706,8 +706,8 @@ fn test_nested_flex_no_cross_pollution() {
     layout_tree(&mut tree, outer, constraints, &theme, &mut text_engine);
 
     // Inner column's children should be vertically stacked
-    let rect1 = tree.node(label1).unwrap().rect;
-    let rect2 = tree.node(label2).unwrap().rect;
+    let rect1 = tree.get_rect(label1).unwrap();
+    let rect2 = tree.get_rect(label2).unwrap();
 
     // Row2 should be below Row1
     assert!(
@@ -748,8 +748,8 @@ fn test_nested_flex_preserves_natural_height() {
     let constraints = Constraints::tight(Size::new(400.0, 300.0));
     layout_tree(&mut tree, outer, constraints, &theme, &mut text_engine);
 
-    let label_rect = tree.node(label).unwrap().rect;
-    let inner_rect = tree.node(inner).unwrap().rect;
+    let label_rect = tree.get_rect(label).unwrap();
+    let inner_rect = tree.get_rect(inner).unwrap();
 
     // Label should have natural height (not stretched to 300)
     assert!(
@@ -795,10 +795,10 @@ fn test_wrap_basic_line_break() {
     let constraints = Constraints::tight(Size::new(250.0, 300.0));
     layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
 
-    let rect0 = tree.node(children[0]).unwrap().rect;
-    let rect1 = tree.node(children[1]).unwrap().rect;
-    let rect2 = tree.node(children[2]).unwrap().rect;
-    let rect3 = tree.node(children[3]).unwrap().rect;
+    let rect0 = tree.get_rect(children[0]).unwrap();
+    let rect1 = tree.get_rect(children[1]).unwrap();
+    let rect2 = tree.get_rect(children[2]).unwrap();
+    let rect3 = tree.get_rect(children[3]).unwrap();
 
     // Items 0 and 1 should be on same line (same y)
     assert!(
@@ -852,9 +852,9 @@ fn test_wrap_items_grow_to_fill_line() {
     let constraints = Constraints::tight(Size::new(250.0, 200.0));
     layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
 
-    let rect1 = tree.node(child1).unwrap().rect;
-    let rect2 = tree.node(child2).unwrap().rect;
-    let rect3 = tree.node(child3).unwrap().rect;
+    let rect1 = tree.get_rect(child1).unwrap();
+    let rect2 = tree.get_rect(child2).unwrap();
+    let rect3 = tree.get_rect(child3).unwrap();
 
     // Items 1 and 2 on line 1 should grow to fill 250px (minus spacing)
     let line1_total = rect1.width + rect2.width + 10.0; // +spacing

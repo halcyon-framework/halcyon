@@ -88,24 +88,24 @@ pub struct WidgetNode {
     pub parent: Option<NodeId>,
     pub first_child: Option<NodeId>,
     pub next_sibling: Option<NodeId>,
-    pub rect: RectF, // Relative to parent, in logical pixels
+    rect: RectF, // Relative to parent, in logical pixels (RFC-HAL-141: private)
     pub z_order: i16,
     /// Flex layout parameters for this node
     pub flex: FlexParams,
     // RFC-HAL-024 Stage 2: Absolute Logical position (top-left)
     // Computed during layout traversal: parent.absolute_xy + self.rect.(x,y)
     // Written during layout, not read by other systems yet (Stage 2 plumbing)
-    pub absolute_xy: Point,
+    absolute_xy: Point, // RFC-HAL-141: private
     /// RFC-HAL-024 Stage 3: Absolute Logical paint rect (top-left and size).
     /// Derived from `absolute_xy` and `rect.width/height` after layout.
-    pub absolute_paint_rect: RectF,
+    absolute_paint_rect: RectF, // RFC-HAL-141: private
     // RFC-HAL-026: Dirty flag fields for layout invalidation
     /// Whether this widget needs layout recomputation
     pub dirty_layout: bool,
     /// Constraints from last layout pass (for change detection)
     pub last_constraints: Option<Constraints>,
     /// Cached size from last layout pass
-    pub cached_size: Size,
+    cached_size: Size, // RFC-HAL-141: private
     // RFC-HAL-035: Widget diff optimizer fields
     /// Snapshot from previous frame for diffing. None if never diffed.
     pub last_snapshot: Option<NodeSnapshot>,
@@ -124,7 +124,7 @@ pub struct WidgetNode {
     /// After layout, this equals `absolute_rect`. Stage 2 will implement
     /// ancestor-intersection logic to compute the true visible region.
     /// Used by hit-testing (Stage 3) and scene clipping (Stage 4).
-    pub viewport: RectF,
+    viewport: RectF, // RFC-HAL-141: private
     /// DEBUG: Layout epoch for paint-without-layout detection.
     /// Stamped when layout() runs. Checked in paint_node() to ensure
     /// no node is painted without having been laid out in current frame.
@@ -697,6 +697,81 @@ impl WidgetTree {
         if let Some(node) = self.node_mut(node_id) {
             node.layout_scroll_offset = offset;
         }
+    }
+
+    // ========================================================================
+    // RFC-HAL-141: Guarded Geometry Setters
+    // ========================================================================
+    //
+    // These methods enforce rect mutation authority per RFC-HAL-141.
+    // All geometry writes MUST go through these methods (or the existing
+    // set_rect) to ensure proper authorization checks.
+    //
+    // INVARIANT: Unauthorized mutation panics in ALL builds.
+    // ========================================================================
+
+    /// RFC-HAL-141: Set absolute_xy for a node (called during layout).
+    ///
+    /// # Panics
+    /// Panics in ALL BUILDS if called outside the layout phase.
+    pub fn set_absolute_xy(&mut self, node_id: NodeId, pos: Point) {
+        assert_rect_mutation_authorized("WidgetTree::set_absolute_xy");
+        if let Some(node) = self.node_mut(node_id) {
+            node.absolute_xy = pos;
+        }
+    }
+
+    /// RFC-HAL-141: Get absolute_xy for a node.
+    pub fn get_absolute_xy(&self, node_id: NodeId) -> Option<Point> {
+        self.node(node_id).map(|n| n.absolute_xy)
+    }
+
+    /// RFC-HAL-141: Set absolute_paint_rect for a node (called during layout).
+    ///
+    /// # Panics
+    /// Panics in ALL BUILDS if called outside the layout phase.
+    pub fn set_absolute_paint_rect(&mut self, node_id: NodeId, rect: RectF) {
+        assert_rect_mutation_authorized("WidgetTree::set_absolute_paint_rect");
+        if let Some(node) = self.node_mut(node_id) {
+            node.absolute_paint_rect = rect;
+        }
+    }
+
+    /// RFC-HAL-141: Get absolute_paint_rect for a node.
+    pub fn get_absolute_paint_rect(&self, node_id: NodeId) -> Option<RectF> {
+        self.node(node_id).map(|n| n.absolute_paint_rect)
+    }
+
+    /// RFC-HAL-141: Set viewport for a node (called during layout).
+    ///
+    /// # Panics
+    /// Panics in ALL BUILDS if called outside the layout phase.
+    pub fn set_viewport(&mut self, node_id: NodeId, rect: RectF) {
+        assert_rect_mutation_authorized("WidgetTree::set_viewport");
+        if let Some(node) = self.node_mut(node_id) {
+            node.viewport = rect;
+        }
+    }
+
+    /// RFC-HAL-141: Get viewport for a node.
+    pub fn get_viewport(&self, node_id: NodeId) -> Option<RectF> {
+        self.node(node_id).map(|n| n.viewport)
+    }
+
+    /// RFC-HAL-141: Set cached_size for a node (called during layout).
+    ///
+    /// # Panics
+    /// Panics in ALL BUILDS if called outside the layout phase.
+    pub fn set_cached_size(&mut self, node_id: NodeId, size: Size) {
+        assert_rect_mutation_authorized("WidgetTree::set_cached_size");
+        if let Some(node) = self.node_mut(node_id) {
+            node.cached_size = size;
+        }
+    }
+
+    /// RFC-HAL-141: Get cached_size for a node.
+    pub fn get_cached_size(&self, node_id: NodeId) -> Option<Size> {
+        self.node(node_id).map(|n| n.cached_size)
     }
 
     /// Find NodeId by TreeWidgetId (for event routing)

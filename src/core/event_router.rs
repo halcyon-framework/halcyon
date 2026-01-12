@@ -181,11 +181,11 @@ impl EventRouter {
                     );
 
                     // Compute local_pos relative to captured widget
+                    // RFC-HAL-141: Use getter for private geometry field
                     let mut local_event = event.clone();
                     if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
                         let scroll_offset = tree.cumulative_scroll_offset(node_id);
-                        if let Some(node) = tree.node(node_id) {
-                            let abs_rect = node.absolute_paint_rect;
+                        if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                             local_event.local_pos = (
                                 event.global_pos.0 + scroll_offset.0 - abs_rect.x,
                                 event.global_pos.1 + scroll_offset.1 - abs_rect.y,
@@ -266,13 +266,13 @@ impl EventRouter {
 
                         // Compute local_pos relative to captured widget
                         // RFC-HAL-086 Stage 7: Account for scroll offset when computing local_pos
+                        // RFC-HAL-141: Use getter for private geometry field
                         let mut local_event = event.clone();
                         if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
                             // Get cumulative scroll offset from all ancestor scroll containers
                             let scroll_offset = tree.cumulative_scroll_offset(node_id);
 
-                            if let Some(node) = tree.node(node_id) {
-                                let abs_rect = node.absolute_paint_rect;
+                            if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                                 // Transform global_pos to content coordinates, then compute local
                                 // global_pos is screen coords, abs_rect is unscrolled content coords
                                 // content_pos = global_pos + scroll_offset
@@ -430,9 +430,9 @@ impl EventRouter {
                     if wants_scroll {
                         // RFC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
                         // INV-INPUT-PROJ-1: Apply cumulative scroll offset for correct coords
+                        // RFC-HAL-141: Use getter for private geometry field
                         let mut local_event = event.clone();
-                        if let Some(node) = tree.node(node_id) {
-                            let abs_rect = node.absolute_paint_rect;
+                        if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                             let scroll_offset = tree.cumulative_scroll_offset(node_id);
                             local_event.local_pos = (
                                 event.global_pos.0 + scroll_offset.0 - abs_rect.x,
@@ -470,10 +470,10 @@ impl EventRouter {
             let widget_id = event_path[i];
             // Stage 42I: Capture phase uses visual-local coords (NO scroll offset).
             // Scroll offset is only for target/bubble into scrolled content.
+            // RFC-HAL-141: Use getter for private geometry field
             let mut local_event = event.clone();
             if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
-                if let Some(node) = tree.node(node_id) {
-                    let abs_rect = node.absolute_paint_rect;
+                if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                     // INV-42I-CAPTURE-COORDS-1: NO scroll offset for capture phase
                     local_event.local_pos = (
                         event.global_pos.0 - abs_rect.x,
@@ -495,10 +495,10 @@ impl EventRouter {
         let target_id = event_path[target_idx];
         // RFC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
         // INV-INPUT-PROJ-1: Apply cumulative scroll offset for correct coords
+        // RFC-HAL-141: Use getter for private geometry field
         let mut local_event = event.clone();
         if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
-            if let Some(node) = tree.node(node_id) {
-                let abs_rect = node.absolute_paint_rect;
+            if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                 let scroll_offset = tree.cumulative_scroll_offset(node_id);
                 local_event.local_pos = (
                     event.global_pos.0 + scroll_offset.0 - abs_rect.x,
@@ -522,10 +522,10 @@ impl EventRouter {
                 let widget_id = event_path[i];
                 // RFC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
                 // INV-INPUT-PROJ-1: Apply cumulative scroll offset for correct coords
+                // RFC-HAL-141: Use getter for private geometry field
                 let mut local_event = event.clone();
                 if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
-                    if let Some(node) = tree.node(node_id) {
-                        let abs_rect = node.absolute_paint_rect;
+                    if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                         let scroll_offset = tree.cumulative_scroll_offset(node_id);
                         local_event.local_pos = (
                             event.global_pos.0 + scroll_offset.0 - abs_rect.x,
@@ -577,12 +577,12 @@ impl EventRouter {
 
         // Capture phase: root → parent of target
         // INV-42I-CAPTURE-COORDS-1: NO scroll offset for capture phase
+        // RFC-HAL-141: Use getter for private geometry field
         for i in 0..target_idx {
             let widget_id = event_path[i];
             let mut local_event = event.clone();
             if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
-                if let Some(node) = tree.node(node_id) {
-                    let abs_rect = node.absolute_paint_rect;
+                if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                     // Visual-local coords (no scroll offset) for capture phase
                     local_event.local_pos = (
                         event.global_pos.0 - abs_rect.x,
@@ -630,9 +630,9 @@ impl EventRouter {
                     };
 
                     if wants_scroll {
+                        // RFC-HAL-141: Use getter for private geometry field
                         let mut local_event = event.clone();
-                        if let Some(node) = tree.node(node_id) {
-                            let abs_rect = node.absolute_paint_rect;
+                        if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                             let scroll_offset = tree.cumulative_scroll_offset(node_id);
                             local_event.local_pos = (
                                 event.global_pos.0 + scroll_offset.0 - abs_rect.x,
@@ -655,11 +655,11 @@ impl EventRouter {
         let target_idx = event_path.len() - 1;
 
         // ===== TARGET PHASE =====
+        // RFC-HAL-141: Use getter for private geometry field
         let target_id = event_path[target_idx];
         let mut local_event = event.clone();
         if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
-            if let Some(node) = tree.node(node_id) {
-                let abs_rect = node.absolute_paint_rect;
+            if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                 let scroll_offset = tree.cumulative_scroll_offset(node_id);
                 local_event.local_pos = (
                     event.global_pos.0 + scroll_offset.0 - abs_rect.x,
@@ -677,13 +677,13 @@ impl EventRouter {
         }
 
         // ===== BUBBLE PHASE =====
+        // RFC-HAL-141: Use getter for private geometry field
         if target_idx > 0 {
             for i in (0..target_idx).rev() {
                 let widget_id = event_path[i];
                 let mut local_event = event.clone();
                 if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
-                    if let Some(node) = tree.node(node_id) {
-                        let abs_rect = node.absolute_paint_rect;
+                    if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                         let scroll_offset = tree.cumulative_scroll_offset(node_id);
                         local_event.local_pos = (
                             event.global_pos.0 + scroll_offset.0 - abs_rect.x,
@@ -1699,10 +1699,8 @@ impl EventRouter {
             //
             // INV-FOCUS-COORDSPACE: Use the ACTUAL ROOT's rect as viewport (window bounds),
             // not the effective_root (focus scope). The viewport must be in screen space.
-            let viewport = tree
-                .node(root)
-                .map(|n| n.absolute_paint_rect)
-                .unwrap_or_default();
+            // RFC-HAL-141: Use getter for private geometry field
+            let viewport = tree.get_absolute_paint_rect(root).unwrap_or_default();
 
             // Try viewport-aware selection first
             // Search within effective_root but compare against window viewport
@@ -1941,12 +1939,12 @@ impl EventRouter {
         };
 
         // Get focused widget's absolute rect
+        // RFC-HAL-141: Use getter for private geometry field
         let Some(focused_node_id) = tree.find_node_by_widget_id(focused_id) else {
             return false;
         };
         let focused_rect = tree
-            .node(focused_node_id)
-            .map(|n| n.absolute_paint_rect)
+            .get_absolute_paint_rect(focused_node_id)
             .unwrap_or_default();
 
         // Center of focused widget
@@ -1963,13 +1961,11 @@ impl EventRouter {
             }
 
             // Get candidate geometry
+            // RFC-HAL-141: Use getter for private geometry field
             let Some(node_id) = tree.find_node_by_widget_id(candidate_id) else {
                 continue;
             };
-            let rect = tree
-                .node(node_id)
-                .map(|n| n.absolute_paint_rect)
-                .unwrap_or_default();
+            let rect = tree.get_absolute_paint_rect(node_id).unwrap_or_default();
 
             let center_x = rect.x + rect.width / 2.0;
             let center_y = rect.y + rect.height / 2.0;
@@ -2471,11 +2467,11 @@ impl EventRouter {
                         captured_id.0
                     );
 
+                    // RFC-HAL-141: Use getter for private geometry field
                     let mut local_event = pointer_event.clone();
                     if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
                         let scroll_offset = tree.cumulative_scroll_offset(node_id);
-                        if let Some(node) = tree.node(node_id) {
-                            let abs_rect = node.absolute_paint_rect;
+                        if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                             local_event.local_pos = (
                                 pointer_event.global_pos.0 + scroll_offset.0 - abs_rect.x,
                                 pointer_event.global_pos.1 + scroll_offset.1 - abs_rect.y,

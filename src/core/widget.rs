@@ -66,11 +66,12 @@ impl<'a> LayoutContext<'a> {
         constraints: Constraints,
     ) -> Size {
         // RFC-HAL-026: Check if we can skip layout (clean widget with same constraints)
+        // RFC-HAL-141: Use getter for private geometry field
         let skip_result = self.tree.node(child_id).and_then(|node| {
             if !node.dirty_layout {
                 if let Some(last) = node.last_constraints {
                     if constraints == last {
-                        return Some(node.cached_size);
+                        return self.tree.get_cached_size(child_id);
                     }
                 }
             }
@@ -124,9 +125,10 @@ impl<'a> LayoutContext<'a> {
         self.tree.restore_widget(child_id, widget, new_rect);
 
         // RFC-HAL-026: Update cached values and clear dirty flag
+        // RFC-HAL-141: Use guarded setter for geometry field
+        self.tree.set_cached_size(child_id, size);
         // RFC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         if let Some(node) = self.tree.node_mut(child_id) {
-            node.cached_size = size;
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
             node.layout_scroll_offset = result.scroll_offset;
@@ -191,9 +193,10 @@ impl<'a> LayoutContext<'a> {
         self.tree.restore_widget(child_id, widget, new_rect);
 
         // RFC-HAL-026: Update cached values and clear dirty flag
+        // RFC-HAL-141: Use guarded setter for geometry field
+        self.tree.set_cached_size(child_id, result.size);
         // RFC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         if let Some(node) = self.tree.node_mut(child_id) {
-            node.cached_size = result.size;
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
             node.layout_scroll_offset = result.scroll_offset;
@@ -251,9 +254,10 @@ impl<'a> LayoutContext<'a> {
         self.tree.restore_widget(child_id, widget, new_rect);
 
         // RFC-HAL-026: Update cached values and clear dirty flag
+        // RFC-HAL-141: Use guarded setter for geometry field
+        self.tree.set_cached_size(child_id, size);
         // RFC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         if let Some(node) = self.tree.node_mut(child_id) {
-            node.cached_size = size;
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
             node.layout_scroll_offset = result.scroll_offset;
@@ -304,9 +308,10 @@ impl<'a> LayoutContext<'a> {
         self.tree.restore_widget(child_id, widget, new_rect);
 
         // RFC-HAL-026: Update cached values and clear dirty flag
+        // RFC-HAL-141: Use guarded setter for geometry field
+        self.tree.set_cached_size(child_id, size);
         // RFC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         if let Some(node) = self.tree.node_mut(child_id) {
-            node.cached_size = size;
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
             node.layout_scroll_offset = result.scroll_offset;
@@ -677,11 +682,11 @@ impl<'a> EventContext<'a> {
     /// Returns None if the widget node cannot be found.
     pub fn widget_global_rect(&self) -> Option<RectF> {
         // Safety: tree pointer is valid for duration of event dispatch
+        // RFC-HAL-141: Use getter for private geometry field
         unsafe {
             let tree = self.tree.as_ref()?;
             let node_id = tree.find_by_id(self.widget_id)?;
-            let node = tree.node(node_id)?;
-            Some(node.absolute_paint_rect)
+            tree.get_absolute_paint_rect(node_id)
         }
     }
 

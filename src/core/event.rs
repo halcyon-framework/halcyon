@@ -625,8 +625,10 @@ impl FocusManager {
         result: &mut Vec<(TreeWidgetId, RectF, NodeId)>,
     ) {
         if let Some(node) = tree.node(node_id) {
-            // Get content-space rect
-            let content_rect = node.absolute_paint_rect;
+            // Get content-space rect (RFC-HAL-141: use getter for private geometry field)
+            let content_rect = tree
+                .get_absolute_paint_rect(node_id)
+                .unwrap_or(RectF::zero());
 
             // Compute screen-space rect by subtracting cumulative scroll offset
             // Screen position = content position - scroll offset

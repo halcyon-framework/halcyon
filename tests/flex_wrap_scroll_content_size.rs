@@ -65,8 +65,8 @@ fn test_flex_wrap_reports_full_content_size() {
     layout_tree(&mut tree, flex_node, constraints, &theme, &mut text_engine);
 
     // Verify: children are positioned correctly
-    let first_child_rect = tree.node(children[0]).unwrap().rect;
-    let last_child_rect = tree.node(children[9]).unwrap().rect;
+    let first_child_rect = tree.get_rect(children[0]).unwrap();
+    let last_child_rect = tree.get_rect(children[9]).unwrap();
 
     // First child should be at y=0
     assert!(
@@ -130,7 +130,7 @@ fn test_flex_no_wrap_unchanged() {
 
     // Verify: all children on same row (y=0)
     for (i, &child) in children.iter().enumerate() {
-        let rect = tree.node(child).unwrap().rect;
+        let rect = tree.get_rect(child).unwrap();
         assert!(
             rect.y.abs() < 0.1,
             "Child {} should be at y=0 (no wrap), got y={}",
@@ -140,8 +140,8 @@ fn test_flex_no_wrap_unchanged() {
     }
 
     // Verify: children are horizontally positioned with spacing
-    let rect0 = tree.node(children[0]).unwrap().rect;
-    let rect1 = tree.node(children[1]).unwrap().rect;
+    let rect0 = tree.get_rect(children[0]).unwrap();
+    let rect1 = tree.get_rect(children[1]).unwrap();
     let expected_x1 = rect0.x + rect0.width + 10.0; // 50 + 10 = 60
     assert!(
         (rect1.x - expected_x1).abs() < 0.1,

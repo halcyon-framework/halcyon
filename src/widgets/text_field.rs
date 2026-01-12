@@ -106,7 +106,7 @@ pub struct TextFieldState {
     pub cursor: TextCursor,
     pub selection: Selection,
     pub layout_cache: TextLayoutCache,
-    pub scroll_x: Cell<f32>,
+    pub scroll_x: f32, // RFC-HAL-141: Layout-owned, no Cell (mutated only in layout/event phase)
     pub drag_mode: TextFieldDragMode,
     /// RFC-HAL-055: Undo/redo history
     pub undo_history: UndoHistory,
@@ -121,7 +121,7 @@ impl TextFieldState {
             cursor: TextCursor::new(),
             selection: Selection::new(),
             layout_cache: TextLayoutCache::default(),
-            scroll_x: Cell::new(0.0),
+            scroll_x: 0.0,
             drag_mode: TextFieldDragMode::None,
             undo_history: UndoHistory::new(),
             ime_pre_composition_snapshot: None,
@@ -425,14 +425,15 @@ impl TextField {
     /// Ensure focus target is visible within text viewport.
     /// RFC-HAL-107: Uses boundary lookup instead of prefix-shaping.
     /// RFC-HAL-109 Stage H.1: Uses unified focus target (INV-H.FOCUS1).
-    fn ensure_focus_visible(&self, text_viewport: RectF, caret_margin: f32) {
+    /// RFC-HAL-141: Takes &mut self - called from layout/event phase only, not paint.
+    fn ensure_focus_visible(&mut self, text_viewport: RectF, caret_margin: f32) {
         let viewport_width = text_viewport.width;
         let content_width = self.text_width_from_boundaries();
-        let scroll_x_before = self.state.scroll_x.get();
+        let scroll_x_before = self.state.scroll_x;
 
         // INV-H.VIS4: No scroll when content fits viewport
         if content_width <= viewport_width {
-            self.state.scroll_x.set(0.0);
+            self.state.scroll_x = 0.0;
             return;
         }
 
@@ -462,12 +463,12 @@ impl TextField {
         let max_scroll = (content_width - viewport_width + caret_margin * 2.0).max(0.0);
         let clamped_scroll_x = new_scroll_x.clamp(0.0, max_scroll);
 
-        self.state.scroll_x.set(clamped_scroll_x);
+        self.state.scroll_x = clamped_scroll_x;
 
         // Debug assertions for post-conditions
         #[cfg(debug_assertions)]
         {
-            let final_scroll = self.state.scroll_x.get();
+            let final_scroll = self.state.scroll_x;
             // INV-H.VIS4: No overscroll
             debug_assert!(
                 final_scroll >= 0.0 && final_scroll <= max_scroll + 0.001,
@@ -492,7 +493,7 @@ impl TextField {
     fn caret_x_scrolled(&self, caret_idx: usize, text_viewport: RectF) -> f32 {
         let text_start_x = text_viewport.x;
         let caret_x_raw = text_start_x + self.caret_x_from_boundaries(caret_idx);
-        caret_x_raw - self.state.scroll_x.get()
+        caret_x_raw - self.state.scroll_x
     }
 
     /// Compute text viewport rect from widget rect and padding
@@ -622,6 +623,13 @@ impl Widget for TextField {
 
         let height = padding_y * 2.0 + line_height;
         let width = constraints.max_width;
+
+        // RFC-HAL-141: Compute scroll visibility in layout phase (not paint).
+        // This ensures scroll_x is set before paint reads it.
+        let text_viewport = RectF::new(padding_x, padding_y, text_width, line_height);
+        let caret_margin = cx.theme.typography.caret_margin;
+        self.ensure_focus_visible(text_viewport, caret_margin);
+
         LayoutResult::fit(Size::new(width, height))
     }
 
@@ -673,11 +681,11 @@ impl Widget for TextField {
         // Get current caret position (for rendering)
         let caret_idx = self.state.cursor.pos;
 
-        // RFC-HAL-109 Stage H.1: Ensure focus target visible (uses INV-H.FOCUS1)
-        self.ensure_focus_visible(text_viewport, t.typography.caret_margin);
+        // RFC-HAL-141: ensure_focus_visible is now called from layout, not paint.
+        // Paint only reads scroll_x, never writes it.
 
         // Text X with scroll offset applied
-        let text_x = text_viewport.x - self.state.scroll_x.get();
+        let text_x = text_viewport.x - self.state.scroll_x;
 
         // Begin clip
         cx.scene.begin_clip(text_viewport, None);
@@ -686,7 +694,7 @@ impl Widget for TextField {
         let mut sel_color = t.colors.accents.muted;
         sel_color.a = 0.35;
 
-        let scroll_x = self.state.scroll_x.get();
+        let scroll_x = self.state.scroll_x;
         let caret_height = ascent + descent;
 
         // Draw text or placeholder with integrated selection/caret backgrounds
@@ -826,7 +834,7 @@ impl Widget for TextField {
 
                         // Immediate caret placement via hit-test
                         let boundaries = self.state.layout_cache.boundaries();
-                        let scroll_x = self.state.scroll_x.get();
+                        let scroll_x = self.state.scroll_x;
                         let x_logical = pe.local_pos.0 - padding_x + scroll_x;
                         let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
 
@@ -854,7 +862,7 @@ impl Widget for TextField {
                         // Drag selection while button is held
                         if let TextFieldDragMode::Character { anchor } = self.state.drag_mode {
                             let boundaries = self.state.layout_cache.boundaries();
-                            let scroll_x = self.state.scroll_x.get();
+                            let scroll_x = self.state.scroll_x;
                             let x_logical = pe.local_pos.0 - padding_x + scroll_x;
                             let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
 
@@ -885,7 +893,7 @@ impl Widget for TextField {
                         // Double-click: select word at click position
                         let boundaries = self.state.layout_cache.boundaries();
                         let text = self.state.document.text();
-                        let scroll_x = self.state.scroll_x.get();
+                        let scroll_x = self.state.scroll_x;
                         let x_logical = pe.local_pos.0 - padding_x + scroll_x;
                         let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
                         let word = find_word_at(boundaries, text, hit_pos);
@@ -1322,12 +1330,12 @@ impl TextField {
 
     /// Get current scroll_x for test assertions.
     pub fn scroll_x_for_test(&self) -> f32 {
-        self.state.scroll_x.get()
+        self.state.scroll_x
     }
 
     /// Set scroll_x directly for testing.
     pub fn set_scroll_x_for_test(&mut self, scroll_x: f32) {
-        self.state.scroll_x.set(scroll_x);
+        self.state.scroll_x = scroll_x;
     }
 
     /// Set cursor position for testing (also clears selection).
@@ -1344,7 +1352,8 @@ impl TextField {
     }
 
     /// Call ensure_focus_visible with test viewport.
-    pub fn ensure_visible_for_test(&self, viewport_width: f32) {
+    /// RFC-HAL-141: Now requires &mut self since ensure_focus_visible mutates scroll_x.
+    pub fn ensure_visible_for_test(&mut self, viewport_width: f32) {
         let viewport = self.text_viewport_for_test(viewport_width);
         // Use default caret_margin (4.0) for tests
         self.ensure_focus_visible(viewport, 4.0);

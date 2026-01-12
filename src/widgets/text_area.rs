@@ -216,8 +216,8 @@ pub struct TextArea {
     // Cached metrics for paint (computed in layout)
     ascent: f32,
     descent: f32,
-    // Widget rect (cached for event handling via Cell for interior mutability)
-    widget_rect: Cell<RectF>,
+    // RFC-HAL-141: Widget rect set in layout (no Cell - mutated only in layout phase)
+    layout_rect: RectF,
     // Vertical scrollbar state for rendering and drag
     scrollbar_v: ScrollbarV,
     // Horizontal scrollbar state for rendering
@@ -278,7 +278,7 @@ impl TextArea {
             content_origin_y: Cell::new(0.0),
             ascent: 0.0,
             descent: 0.0,
-            widget_rect: Cell::new(RectF::zero()),
+            layout_rect: RectF::zero(),
             scrollbar_v: ScrollbarV::new(),
             scrollbar_h: ScrollbarH::new(),
             scrollbar_v_dragging: false,
@@ -435,7 +435,7 @@ impl TextArea {
     /// This is the content area where text is rendered and clipped.
     /// Scrollbar gutters are reserved when scrollbars are visible.
     fn text_viewport(&self) -> RectF {
-        let rect = self.widget_rect.get();
+        let rect = self.layout_rect;
         let scroll = self.state.scroll.borrow();
         let content_w = scroll.content_size.width;
         let content_h = scroll.content_size.height;
@@ -857,7 +857,7 @@ impl TextArea {
         let max_y = scroll.max_scroll().1;
         drop(scroll);
 
-        let rect = self.widget_rect.get();
+        let rect = self.layout_rect;
         let (local_x, local_y) = pe.local_pos;
         let (_, global_y) = pe.global_pos;
 
@@ -982,7 +982,7 @@ impl TextArea {
         let max_x = scroll.max_scroll().0;
         drop(scroll);
 
-        let rect = self.widget_rect.get();
+        let rect = self.layout_rect;
         let (local_x, local_y) = pe.local_pos;
         let (global_x, _) = pe.global_pos;
 
@@ -1090,7 +1090,7 @@ impl TextArea {
         let max_x = scroll.max_scroll().0;
         drop(scroll);
 
-        let rect = self.widget_rect.get();
+        let rect = self.layout_rect;
         let (local_x, local_y) = pe.local_pos;
         let point = crate::core::math::Point::new(local_x, local_y);
 
@@ -1394,17 +1394,17 @@ impl Widget for TextArea {
         let cache_content_height = cache.content_height();
         let _cache_doc_len = cache.cached_doc_len();
 
-        // S2.FIX: Use stable viewport dimensions from widget_rect (set in paint).
+        // S2.FIX: Use stable viewport dimensions from layout_rect (set at end of layout).
         // The parent Flex positions us with bounded rects, but re-layouts with infinite constraints.
-        // Using the painted rect dimensions ensures viewport matches actual visible area.
-        // On first frame, widget_rect is zero, so fall back to layout-computed values.
+        // Using the layout rect dimensions ensures viewport matches actual visible area.
+        // On first layout, layout_rect may be zero, so fall back to layout-computed values.
         let text_vp = self.text_viewport();
         let stable_vp_width = if text_vp.width > 0.0 {
             text_vp.width
         } else {
             text_width
         };
-        // FRAME-1-FIX: On first frame, widget_rect is zero (set in paint()).
+        // FRAME-1-FIX: On first layout, layout_rect is zero.
         // Using content-derived height makes viewport == content → no scroll.
         // Instead, use constraints.max_height directly as the viewport bound.
         let stable_vp_height = if text_vp.height > 0.0 {
@@ -1435,22 +1435,17 @@ impl Widget for TextArea {
         // Clamp scroll target after ensure_focus_visible has had a chance to adjust it
         self.state.scroll.borrow_mut().clamp_target();
 
+        // RFC-HAL-141: Store layout rect for event handling and text_viewport().
+        // This replaces the previous paint-phase widget_rect.set() call.
+        self.layout_rect = RectF::new(0.0, 0.0, width, height);
+
         LayoutResult::fit(Size::new(width, height))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Store rect for event handling (Cell provides interior mutability)
-        self.widget_rect.set(rect);
-
-        // FRAME-1-FIX: Now that widget_rect is set, update scroll viewport with correct size.
-        // Layout runs before paint and may have used a fallback viewport estimate.
-        // This ensures scrollbar visibility is computed with the actual painted dimensions.
-        {
-            let text_vp = self.text_viewport();
-            let mut scroll = self.state.scroll.borrow_mut();
-            scroll.set_viewport_size(Size::new(text_vp.width, text_vp.height));
-            // Note: update_visual() is called in update() with real dt, not here
-        }
+        // RFC-HAL-141: layout_rect is now set in layout(), not here.
+        // Paint only reads layout_rect, never writes it.
+        // The paint `rect` parameter is the canonical rect for this paint call.
 
         self.update_caret_blink_from_frame_time(cx.frame_time_ms(), 530);
 
@@ -2825,9 +2820,10 @@ impl TextArea {
         self.caret_visible.set(visible);
     }
 
-    /// Set widget rect for geometry tests.
+    /// Set layout rect for geometry tests.
+    /// RFC-HAL-141: Renamed from widget_rect to layout_rect (no longer Cell).
     pub fn set_widget_rect_for_test(&mut self, rect: crate::core::math::RectF) {
-        self.widget_rect.set(rect);
+        self.layout_rect = rect;
     }
 
     // ========================================================================

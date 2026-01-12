@@ -2632,11 +2632,12 @@ impl Widget for List {
                 cx.tree.restore_widget(child, child_widget, child_rect);
 
                 // RFC-HAL-026: Update cached values and clear dirty flag
+                // RFC-HAL-141: Use guarded setter for geometry field
+                cx.tree.set_cached_size(child, result.size);
                 // INV-PAINT-REQUIRES-LAYOUT-EPOCH: Stamp layout epoch so paint_node assertion passes.
                 // This is required because List uses direct widget.layout() instead of cx.layout_child(),
                 // which would normally handle cache updates.
                 if let Some(node) = cx.tree.node_mut(child) {
-                    node.cached_size = result.size;
                     node.last_constraints = Some(child_constraints);
                     node.dirty_layout = false;
                     #[cfg(debug_assertions)]
