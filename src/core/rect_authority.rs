@@ -483,33 +483,41 @@ impl Drop for UpdateAuthorityGuard {
 // ============================================================================
 //
 // Paint phase runs AFTER layout and transition. Visual state mutations during
-// paint (animation interpolation reads, caret blink) are permitted but must be
-// explicitly authorized.
+// paint are DENY BY DEFAULT. Only explicitly whitelisted call sites may mutate
+// by opening an AllowPaintMutationGuard scope.
 
 thread_local! {
     /// RFC-HAL-146: Track whether Paint phase is active.
     /// Debug-only enforcement for paint-time visual state mutations.
     static PAINT_PHASE_ACTIVE: Cell<bool> = const { Cell::new(false) };
+
+    /// RFC-HAL-146: Paint mutation gate - DENY BY DEFAULT.
+    /// Only AllowPaintMutationGuard can temporarily open mutation.
+    static PAINT_MUTATION_ALLOWED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Enter Paint-phase authority scope.
 /// Called at the start of paint traversal.
 ///
-/// RFC-HAL-146: Paint phase permits visual state mutations (animation reads,
-/// caret blink) but NOT geometry mutations.
+/// RFC-HAL-146: Paint phase is DENY BY DEFAULT for mutations.
+/// Call sites must explicitly open AllowPaintMutationGuard to mutate.
 ///
 /// # Panics (debug only)
 /// Panics if Paint phase is already active (re-entrant call).
 #[inline]
 pub fn enter_paint_authority() {
     #[cfg(debug_assertions)]
-    PAINT_PHASE_ACTIVE.with(|a| {
-        assert!(
-            !a.get(),
-            "RFC-HAL-146 VIOLATION: Cannot enter Paint phase while already in Paint phase"
-        );
-        a.set(true);
-    });
+    {
+        PAINT_PHASE_ACTIVE.with(|a| {
+            assert!(
+                !a.get(),
+                "RFC-HAL-146 VIOLATION: Cannot enter Paint phase while already in Paint phase"
+            );
+            a.set(true);
+        });
+        // Default deny: mutation not allowed until explicitly opened
+        PAINT_MUTATION_ALLOWED.with(|a| a.set(false));
+    }
 }
 
 /// Exit Paint-phase authority scope.
@@ -520,13 +528,17 @@ pub fn enter_paint_authority() {
 #[inline]
 pub fn exit_paint_authority() {
     #[cfg(debug_assertions)]
-    PAINT_PHASE_ACTIVE.with(|a| {
-        assert!(
-            a.get(),
-            "RFC-HAL-146 VIOLATION: Cannot exit Paint phase when not in Paint phase"
-        );
-        a.set(false);
-    });
+    {
+        PAINT_PHASE_ACTIVE.with(|a| {
+            assert!(
+                a.get(),
+                "RFC-HAL-146 VIOLATION: Cannot exit Paint phase when not in Paint phase"
+            );
+            a.set(false);
+        });
+        // Ensure mutation gate is closed
+        PAINT_MUTATION_ALLOWED.with(|a| a.set(false));
+    }
 }
 
 /// Check if Paint-phase authority is currently active.
@@ -544,28 +556,37 @@ pub fn is_paint_authority_active() -> bool {
 
 /// Assert that Paint-phase mutation is currently authorized.
 ///
-/// RFC-HAL-146: Paint-time visual state mutations (animation reads, caret blink)
-/// are ONLY permitted during the Paint phase.
+/// RFC-HAL-146: Paint-time visual state mutations are DENY BY DEFAULT.
+/// This assert checks BOTH:
+/// 1. Paint phase is active
+/// 2. AllowPaintMutationGuard is currently open
 ///
 /// # Panics (debug only)
-/// Panics if current phase is not Paint.
+/// Panics if not in Paint phase OR if mutation is not explicitly allowed.
 #[inline]
 pub fn assert_paint_mutation_authorized(context: &str) {
     #[cfg(debug_assertions)]
-    PAINT_PHASE_ACTIVE.with(|a| {
+    {
+        let phase_active = PAINT_PHASE_ACTIVE.with(|a| a.get());
+        let mutation_allowed = PAINT_MUTATION_ALLOWED.with(|a| a.get());
         assert!(
-            a.get(),
+            phase_active && mutation_allowed,
             "RFC-HAL-146 VIOLATION: Unauthorized Paint-phase mutation attempted.\n\
              Context: {}\n\
-             Current phase: NOT Paint\n\
+             Paint phase active: {}\n\
+             Mutation allowed: {}\n\
              \n\
-             Paint-time visual state mutations are ONLY permitted during:\n\
-             - Paint phase (via PaintAuthorityGuard)\n\
+             Paint-time mutations are DENY BY DEFAULT.\n\
+             You must wrap mutations in AllowPaintMutationGuard::enter() scope.\n\
              \n\
-             Ensure this mutation is happening within the paint traversal.",
-            context
+             Example:\n\
+             let _allow = AllowPaintMutationGuard::enter();\n\
+             self.some_cell.set(value);",
+            context,
+            phase_active,
+            mutation_allowed
         );
-    });
+    }
     #[cfg(not(debug_assertions))]
     {
         let _ = context; // Suppress unused warning in release
@@ -610,6 +631,69 @@ impl Drop for PaintAuthorityGuard {
     #[inline]
     fn drop(&mut self) {
         exit_paint_authority();
+    }
+}
+
+// ============================================================================
+// RFC-HAL-146: Allow-paint-mutation guard (debug-only)
+// ============================================================================
+
+/// RAII guard that temporarily allows paint-phase mutations.
+///
+/// RFC-HAL-146: Paint mutations are DENY BY DEFAULT. This guard opens a
+/// local "allow window" for whitelisted call sites that must mutate during paint.
+///
+/// Usage:
+/// ```ignore
+/// // Inside paint(), before mutating:
+/// let _allow = AllowPaintMutationGuard::enter();
+/// self.some_cell.set(value);  // Now allowed
+/// // guard dropped, mutation disallowed again
+/// ```
+///
+/// # Panics (debug only)
+/// - `enter()` panics if not in Paint phase
+/// - `enter()` panics if already allowed (no nesting)
+pub struct AllowPaintMutationGuard {
+    /// Marker to prevent Send/Sync (authority is thread-local)
+    _not_send_sync: std::marker::PhantomData<*const ()>,
+}
+
+impl AllowPaintMutationGuard {
+    /// Open a paint-mutation allow window.
+    ///
+    /// # Panics (debug only)
+    /// - Panics if not currently in Paint phase
+    /// - Panics if mutation is already allowed (no nesting)
+    #[inline]
+    pub fn enter() -> Self {
+        #[cfg(debug_assertions)]
+        {
+            PAINT_PHASE_ACTIVE.with(|a| {
+                assert!(
+                    a.get(),
+                    "RFC-HAL-146 VIOLATION: AllowPaintMutationGuard requires Paint phase to be active"
+                );
+            });
+            PAINT_MUTATION_ALLOWED.with(|a| {
+                assert!(
+                    !a.get(),
+                    "RFC-HAL-146 VIOLATION: AllowPaintMutationGuard cannot nest (already allowed)"
+                );
+                a.set(true);
+            });
+        }
+        Self {
+            _not_send_sync: std::marker::PhantomData,
+        }
+    }
+}
+
+impl Drop for AllowPaintMutationGuard {
+    #[inline]
+    fn drop(&mut self) {
+        #[cfg(debug_assertions)]
+        PAINT_MUTATION_ALLOWED.with(|a| a.set(false));
     }
 }
 

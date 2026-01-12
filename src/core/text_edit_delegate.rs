@@ -109,7 +109,8 @@ pub fn update_caret_blink(
     }
     let last_ms = last_blink_ms.get();
     if now_ms.saturating_sub(last_ms) >= blink_interval_ms {
-        // RFC-HAL-146: Assert Paint-phase authority before visual state mutations
+        // RFC-HAL-146: Open paint-mutation allow window for caret blink updates
+        let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
         crate::core::rect_authority::assert_paint_mutation_authorized(
             "update_caret_blink: caret_visible/last_blink_ms",
         );

@@ -167,28 +167,31 @@ impl Widget for Button {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-146: Assert Paint-phase authority before visual state mutations
-        crate::core::rect_authority::assert_paint_mutation_authorized(
-            "Button::paint: hover_t/pressed_t",
-        );
+        // RFC-HAL-146: Open paint-mutation allow window for animation state updates
+        {
+            let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
+            crate::core::rect_authority::assert_paint_mutation_authorized(
+                "Button::paint: hover_t/pressed_t",
+            );
 
-        // RFC-HAL-021: Consume animation value and update cached hover_t
-        if let Some(handle) = self.hover_anim.get() {
-            if let Some(value) = cx.get_animation::<f32>(handle) {
-                // Animation in progress: update cached value
-                self.hover_t.set(value);
-            } else {
-                // Animation completed: clear handle, keep final hover_t
-                self.hover_anim.set(None);
+            // RFC-HAL-021: Consume animation value and update cached hover_t
+            if let Some(handle) = self.hover_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    // Animation in progress: update cached value
+                    self.hover_t.set(value);
+                } else {
+                    // Animation completed: clear handle, keep final hover_t
+                    self.hover_anim.set(None);
+                }
             }
-        }
 
-        // RFC-HAL-021-A: Consume pressed animation value
-        if let Some(handle) = self.pressed_anim.get() {
-            if let Some(value) = cx.get_animation::<f32>(handle) {
-                self.pressed_t.set(value);
-            } else {
-                self.pressed_anim.set(None);
+            // RFC-HAL-021-A: Consume pressed animation value
+            if let Some(handle) = self.pressed_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.pressed_t.set(value);
+                } else {
+                    self.pressed_anim.set(None);
+                }
             }
         }
 
