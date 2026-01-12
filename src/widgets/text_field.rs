@@ -698,7 +698,7 @@ impl Widget for TextField {
 
         // Selection color (semi-transparent like TextArea for consistency)
         let mut sel_color = t.colors.accents.muted;
-        sel_color.a = 0.35;
+        sel_color.a = t.typography.selection_alpha;
 
         let scroll_x = self.state.scroll_x;
         let caret_height = ascent + descent;

@@ -212,14 +212,24 @@ impl WidgetDowncast for ActionPalette {
 impl Widget for ActionPalette {
     fn layout(
         &mut self,
-        _cx: &mut LayoutContext,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // Fixed size for now: 600x400
+        // Palette size from theme geometry
         // Clamp to constraints if needed
-        let width = 600.0_f32.clamp(constraints.min_width, constraints.max_width);
-        let height = 400.0_f32.clamp(constraints.min_height, constraints.max_height);
+        let width = cx
+            .theme
+            .geometry
+            .palette
+            .width
+            .clamp(constraints.min_width, constraints.max_width);
+        let height = cx
+            .theme
+            .geometry
+            .palette
+            .height
+            .clamp(constraints.min_height, constraints.max_height);
         // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
         LayoutResult::fit(Size::new(width, height))
     }

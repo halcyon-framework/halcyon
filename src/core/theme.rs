@@ -102,6 +102,19 @@ pub struct IconGeometry {
     pub size_large: f32,
 }
 
+/// Palette (command palette, action palette) geometry values
+#[derive(Debug, Clone, Copy)]
+pub struct PaletteGeometry {
+    pub width: f32,
+    pub height: f32,
+}
+
+/// TextArea geometry values
+#[derive(Debug, Clone, Copy)]
+pub struct TextAreaGeometry {
+    pub min_height: f32,
+}
+
 /// Master geometry specification holding all widget geometries
 #[derive(Debug, Clone, Copy)]
 pub struct GeometrySpec {
@@ -109,6 +122,8 @@ pub struct GeometrySpec {
     pub button: ButtonGeometry,
     pub checkbox: CheckboxGeometry,
     pub icon: IconGeometry,
+    pub palette: PaletteGeometry,
+    pub text_area: TextAreaGeometry,
     // =========================================================================
     // INV-ROOT-INSET-CONTRACT: Root Content Inset Ownership Rules
     // =========================================================================
@@ -218,6 +233,11 @@ impl GeometrySpec {
                         size_regular: 14.0,
                         size_large: 18.0,
                     },
+                    palette: PaletteGeometry {
+                        width: 600.0,
+                        height: 400.0,
+                    },
+                    text_area: TextAreaGeometry { min_height: 100.0 },
                     // EnterpriseGrid: tight but non-zero inset for visual finish
                     root_inset: 6.0,
                 }
@@ -255,6 +275,11 @@ impl GeometrySpec {
                         size_regular: 16.0,
                         size_large: 20.0,
                     },
+                    palette: PaletteGeometry {
+                        width: 600.0,
+                        height: 400.0,
+                    },
+                    text_area: TextAreaGeometry { min_height: 100.0 },
                     // Regular: balanced desktop inset
                     root_inset: 8.0,
                 }
@@ -292,6 +317,11 @@ impl GeometrySpec {
                         size_regular: 18.0,
                         size_large: 24.0,
                     },
+                    palette: PaletteGeometry {
+                        width: 600.0,
+                        height: 400.0,
+                    },
+                    text_area: TextAreaGeometry { min_height: 100.0 },
                     // Comfortable: relaxed touch-friendly inset
                     root_inset: 12.0,
                 }
@@ -318,6 +348,8 @@ pub struct TypographySpec {
     pub selection_y_offset: f32,
     /// Width of selection indicator for empty lines (visual minimum)
     pub empty_line_selection_width: f32,
+    /// Selection highlight alpha (text field/area selection overlay)
+    pub selection_alpha: f32,
 }
 
 impl Default for TypographySpec {
@@ -343,6 +375,7 @@ impl Default for TypographySpec {
             caret_margin: 4.0,
             selection_y_offset: 1.5,
             empty_line_selection_width: 4.0,
+            selection_alpha: 0.35,
         }
     }
 }

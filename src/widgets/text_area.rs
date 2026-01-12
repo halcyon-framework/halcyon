@@ -1526,7 +1526,7 @@ impl Widget for TextArea {
 
         // Selection color (semi-transparent to show text through)
         let mut sel_color = t.colors.accents.muted;
-        sel_color.a = 0.35;
+        sel_color.a = t.typography.selection_alpha;
 
         // RFC-EXIT-A1: Text-native selection and caret rendering
         // Selection/caret are rendered as part of the text pass (backgrounds before glyphs)

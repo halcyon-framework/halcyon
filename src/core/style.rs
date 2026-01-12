@@ -323,6 +323,8 @@ pub struct StyleSpec {
     pub focus_checkbox: FocusCheckboxDefaults,
     /// Default hover overlay style (extracted from Button: 0.20 max alpha)
     pub hover: HoverStyleDefaults,
+    /// Default pressed overlay style (extracted from Button: 0.18 max alpha)
+    pub pressed: PressedStyleDefaults,
 }
 
 /// Focus style defaults for Button (StrokeRect pattern).
@@ -352,6 +354,13 @@ pub struct HoverStyleDefaults {
     pub max_alpha: f32,
 }
 
+/// Pressed style defaults
+#[derive(Debug, Clone, Copy)]
+pub struct PressedStyleDefaults {
+    /// Maximum pressed overlay alpha (Button: 0.18)
+    pub max_alpha: f32,
+}
+
 impl Default for StyleSpec {
     fn default() -> Self {
         Self {
@@ -365,6 +374,9 @@ impl Default for StyleSpec {
             },
             hover: HoverStyleDefaults {
                 max_alpha: 0.20, // From Button paint(): hover_t² × 0.20
+            },
+            pressed: PressedStyleDefaults {
+                max_alpha: 0.18, // From Button paint(): pressed_t² × 0.18
             },
         }
     }
