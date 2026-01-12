@@ -20,7 +20,10 @@ use crate::widgets::list_state::ListItemVisualState;
 pub struct ListItem {
     id: WidgetInternalId,
     index: usize,
-    bounds: Size,
+    /// RFC-HAL-141: Layout-computed bounds for hit-testing.
+    /// NOT authoritative geometry - WidgetNode owns that.
+    /// Written: layout phase only. Read: event handlers.
+    layout_bounds: Size,
     previous_height: f32,
     child: Option<NodeId>,
     on_click: Option<Box<dyn FnMut(usize, Modifiers)>>,
@@ -37,7 +40,7 @@ impl ListItem {
         Self {
             id: WidgetInternalId::new(),
             index,
-            bounds: Size::zero(),
+            layout_bounds: Size::zero(),
             previous_height: 0.0,
             child: None,
             on_click: None,
@@ -101,7 +104,7 @@ impl ListItem {
 
         // bounds is the layout cache from the old item.
         // Preserving it could cause incorrect hit testing or painting.
-        self.bounds = Size::zero();
+        self.layout_bounds = Size::zero();
 
         // Update tracking for next rebind detection.
         self.last_logical_index = Some(new_logical_index);
@@ -185,7 +188,7 @@ impl ListItem {
     ///
     /// RFC-HAL-134 Phase 8: Used to verify on_rebind() clears layout cache.
     pub(crate) fn test_bounds(&self) -> Size {
-        self.bounds
+        self.layout_bounds
     }
 
     /// Set the previous_height transient field (test-only).
@@ -199,7 +202,7 @@ impl ListItem {
     ///
     /// RFC-HAL-134 Phase 8: Used to simulate layout cache for testing.
     pub(crate) fn test_set_bounds(&mut self, bounds: Size) {
-        self.bounds = bounds;
+        self.layout_bounds = bounds;
     }
 }
 
@@ -237,16 +240,16 @@ impl Widget for ListItem {
                     node.layout_epoch = crate::core::app::current_layout_epoch();
                 }
 
-                self.bounds = result.size;
+                self.layout_bounds = result.size;
                 result.size.height
             } else {
                 let size = Size::new(constraints.min_width, constraints.min_height.max(min_row_h));
-                self.bounds = size;
+                self.layout_bounds = size;
                 size.height
             }
         } else {
             let size = Size::new(constraints.min_width, constraints.min_height.max(min_row_h));
-            self.bounds = size;
+            self.layout_bounds = size;
             size.height
         };
 
@@ -258,7 +261,7 @@ impl Widget for ListItem {
         }
         self.previous_height = new_height;
 
-        LayoutResult::fit(self.bounds)
+        LayoutResult::fit(self.layout_bounds)
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
@@ -293,9 +296,9 @@ impl Widget for ListItem {
                     }
                     let (local_x, local_y) = pe.local_pos;
                     let inside = local_x >= 0.0
-                        && local_x <= self.bounds.width
+                        && local_x <= self.layout_bounds.width
                         && local_y >= 0.0
-                        && local_y <= self.bounds.height;
+                        && local_y <= self.layout_bounds.height;
                     if inside {
                         if let Some(callback) = &mut self.on_click {
                             callback(self.index, pe.modifiers);

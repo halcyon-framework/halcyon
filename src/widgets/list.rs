@@ -647,7 +647,10 @@ pub struct List {
     visible_range: Range<usize>,
     on_selection_changed: Option<Box<dyn FnMut(&HashSet<usize>)>>,
     on_activate: Option<Box<dyn FnMut(usize)>>,
-    bounds: Size,
+    /// RFC-HAL-141: Layout-computed bounds for hit-testing.
+    /// NOT authoritative geometry - WidgetNode owns that.
+    /// Written: layout phase only. Read: event handlers.
+    layout_bounds: Size,
     children: Vec<NodeId>,
     focused: bool,
     visual_snapshot: Rc<RefCell<ListVisualSnapshot>>,
@@ -789,7 +792,7 @@ impl List {
             visible_range: 0..0, // Empty range until item_count is set
             on_selection_changed: None,
             on_activate: None,
-            bounds: Size::zero(),
+            layout_bounds: Size::zero(),
             children: Vec::new(),
             focused: false,
             visual_snapshot: Rc::new(RefCell::new(ListVisualSnapshot::new())),
@@ -1211,7 +1214,7 @@ impl List {
     /// - hit point is beyond all items
     fn hit_test_item(&self, local_y: f32) -> Option<usize> {
         // Bounds check: local_y must be within viewport
-        if local_y < 0.0 || local_y >= self.bounds.height || self.item_count == 0 {
+        if local_y < 0.0 || local_y >= self.layout_bounds.height || self.item_count == 0 {
             return None;
         }
 
@@ -1492,7 +1495,7 @@ impl List {
         };
 
         // Width uses cached viewport width or bounds width
-        let width = self.bounds.width.max(self.cached_viewport_height);
+        let width = self.layout_bounds.width.max(self.cached_viewport_height);
         Some(RectF::new(0.0, top, width, height))
     }
 
@@ -1763,7 +1766,7 @@ impl List {
 
     /// Test helper: Set bounds for hit-testing.
     pub fn test_set_bounds(&mut self, width: f32, height: f32) {
-        self.bounds = Size::new(width, height);
+        self.layout_bounds = Size::new(width, height);
     }
 
     /// Test helper: Hit-test at a given local Y coordinate.
@@ -2712,7 +2715,7 @@ impl Widget for List {
         // Bounds height = min(content_height, viewport_height).
         // Ensures List fills viewport when content exceeds it.
         let height = total_content_height.min(constraints.max_height);
-        self.bounds = Size::new(width, height);
+        self.layout_bounds = Size::new(width, height);
 
         let content_size = Size::new(width, total_content_height);
 
@@ -2735,7 +2738,7 @@ impl Widget for List {
         // This allows update_visible_range_from_scroll() to be called for the next frame.
         self.end_layout();
 
-        LayoutResult::new(self.bounds, content_size)
+        LayoutResult::new(self.layout_bounds, content_size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
@@ -2970,7 +2973,7 @@ impl Widget for List {
 
                         // Handle empty space click in Target phase (non-drag click)
                         if phase == EventPhase::Target {
-                            if list_local_y >= self.bounds.height || self.item_count == 0 {
+                            if list_local_y >= self.layout_bounds.height || self.item_count == 0 {
                                 self.handle_empty_space_click();
                                 return true;
                             }
@@ -3214,7 +3217,7 @@ impl InputProjectionProvider for List {
             self.item_display_height(index)
         };
 
-        Some(RectF::new(0.0, y, self.bounds.width, height))
+        Some(RectF::new(0.0, y, self.layout_bounds.width, height))
     }
 
     fn logical_item_id(&self, index: usize) -> Option<LogicalItemId> {
@@ -3261,6 +3264,6 @@ impl InputProjectionProvider for List {
     }
 
     fn content_width(&self) -> f32 {
-        self.bounds.width
+        self.layout_bounds.width
     }
 }

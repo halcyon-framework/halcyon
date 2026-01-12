@@ -35,8 +35,10 @@ pub struct RadioGroup {
     buttons: Vec<RadioButton>,
     /// Cached member height from layout (for hit testing)
     member_height: f32,
-    /// Cached bounds from layout (for hit-testing in handle_event)
-    bounds: Size,
+    /// RFC-HAL-141: Layout-computed bounds for hit-testing.
+    /// NOT authoritative geometry - WidgetNode owns that.
+    /// Written: layout phase only. Read: event handlers.
+    layout_bounds: Size,
     /// Stage 4: Callback invoked when selection changes.
     /// Called only when reducer returns Some(new_selected).
     on_selection_changed: Option<Box<dyn FnMut(RadioGroupId, Option<RadioId>)>>,
@@ -58,7 +60,7 @@ impl RadioGroup {
             members: members.to_vec(),
             buttons,
             member_height: 0.0,
-            bounds: Size::zero(),
+            layout_bounds: Size::zero(),
             on_selection_changed: None,
         }
     }
@@ -299,8 +301,8 @@ impl Widget for RadioGroup {
         let height = total_height.clamp(constraints.min_height, constraints.max_height);
         let width = constraints.max_width;
         // Cache bounds for hit-testing
-        self.bounds = Size::new(width, height);
-        LayoutResult::fit(self.bounds)
+        self.layout_bounds = Size::new(width, height);
+        LayoutResult::fit(self.layout_bounds)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
@@ -337,9 +339,9 @@ impl Widget for RadioGroup {
                 // Hit test using local coordinates and cached bounds/member_height
                 let (local_x, local_y) = pe.local_pos;
                 let inside = local_x >= 0.0
-                    && local_x <= self.bounds.width
+                    && local_x <= self.layout_bounds.width
                     && local_y >= 0.0
-                    && local_y <= self.bounds.height;
+                    && local_y <= self.layout_bounds.height;
 
                 if !inside {
                     return false;

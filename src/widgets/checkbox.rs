@@ -94,8 +94,10 @@ pub struct Checkbox {
     /// Callback invoked when checked state changes.
     /// Called only when reducer returns Some(new_checked).
     on_toggle_changed: Option<Box<dyn FnMut(bool)>>,
-    /// Cached bounds from layout (for hit-testing in handle_event).
-    bounds: Size,
+    /// RFC-HAL-141: Layout-computed bounds for hit-testing.
+    /// NOT authoritative geometry - WidgetNode owns that.
+    /// Written: layout phase only. Read: event handlers.
+    layout_bounds: Size,
 }
 
 impl Checkbox {
@@ -105,7 +107,7 @@ impl Checkbox {
             id: WidgetInternalId::new(),
             state: CheckboxState::default(),
             on_toggle_changed: None,
-            bounds: Size::zero(),
+            layout_bounds: Size::zero(),
         }
     }
 
@@ -118,7 +120,7 @@ impl Checkbox {
                 ..Default::default()
             },
             on_toggle_changed: None,
-            bounds: Size::zero(),
+            layout_bounds: Size::zero(),
         }
     }
 
@@ -289,8 +291,8 @@ impl Widget for Checkbox {
         let width = constraints.max_width;
         let height = size.clamp(constraints.min_height, constraints.max_height);
         // Cache bounds for hit-testing in handle_event
-        self.bounds = Size::new(width, height);
-        LayoutResult::fit(self.bounds)
+        self.layout_bounds = Size::new(width, height);
+        LayoutResult::fit(self.layout_bounds)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
@@ -393,9 +395,9 @@ impl Widget for Checkbox {
                 // Hit test using local coordinates and cached bounds
                 let (local_x, local_y) = pe.local_pos;
                 let inside = local_x >= 0.0
-                    && local_x <= self.bounds.width
+                    && local_x <= self.layout_bounds.width
                     && local_y >= 0.0
-                    && local_y <= self.bounds.height;
+                    && local_y <= self.layout_bounds.height;
 
                 match pe.kind {
                     PointerEventKind::Down

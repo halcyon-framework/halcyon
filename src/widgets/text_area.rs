@@ -212,7 +212,9 @@ pub struct TextArea {
     // K.INV1: Deferred focus visibility update (set after mutation, cleared after layout)
     needs_focus_visibility_update: Cell<bool>,
     // K3.INV1: Auto-height vertical origin (shifts when content grows above first visible line)
-    content_origin_y: Cell<f32>,
+    // RFC-HAL-141: Visual-only offset, NOT authoritative geometry.
+    // Written: layout/event phases. Read: paint.
+    visual_content_origin_y: Cell<f32>,
     // Cached metrics for paint (computed in layout)
     ascent: f32,
     descent: f32,
@@ -275,7 +277,7 @@ impl TextArea {
             layout_dirty: Cell::new(true),
             needs_focus_visibility_update: Cell::new(false),
             // K3.INV1: Initialize auto-height origin at 0
-            content_origin_y: Cell::new(0.0),
+            visual_content_origin_y: Cell::new(0.0),
             ascent: 0.0,
             descent: 0.0,
             layout_rect: RectF::zero(),
@@ -363,7 +365,7 @@ impl TextArea {
             self.state.cursor.pos = len;
         }
         // K3.INV1: Reset auto-height origin when text is replaced wholesale
-        self.content_origin_y.set(0.0);
+        self.visual_content_origin_y.set(0.0);
         // RFC-HAL-158B: Propagate dirty to tree
         tree.mark_layout_dirty(node_id);
     }
@@ -641,26 +643,26 @@ impl TextArea {
         // Vertical scroll handling
         // ================================================================
 
-        // K3.INV1: Auto-height mode - adjust content_origin_y instead of scroll_y
+        // K3.INV1: Auto-height mode - adjust visual_content_origin_y instead of scroll_y
         let mut final_scroll_y = scroll_y_before;
         if content_height <= viewport_height {
             let target_y = self.focus_target_content_y();
             let target_h = self.caret_height();
-            let current_origin = self.content_origin_y.get();
+            let current_origin = self.visual_content_origin_y.get();
 
             // Check if focus target is above current origin
             if target_y < current_origin {
-                self.content_origin_y.set(target_y);
+                self.visual_content_origin_y.set(target_y);
             }
             // Check if focus target is below visible area
             else if target_y + target_h > current_origin + viewport_height {
                 let new_origin = target_y + target_h - viewport_height;
-                self.content_origin_y.set(new_origin.max(0.0));
+                self.visual_content_origin_y.set(new_origin.max(0.0));
             }
         } else {
-            // K3.INV1: Reset content_origin_y when transitioning to scroll mode
-            if self.content_origin_y.get() != 0.0 {
-                self.content_origin_y.set(0.0);
+            // K3.INV1: Reset visual_content_origin_y when transitioning to scroll mode
+            if self.visual_content_origin_y.get() != 0.0 {
+                self.visual_content_origin_y.set(0.0);
             }
 
             // INV-G.FOCUS1: Single focus target (selection.head or caret)
@@ -1490,10 +1492,10 @@ impl Widget for TextArea {
         let (raw_scroll_x, raw_scroll_y) = self.state.scroll.borrow().visual_offset();
 
         // K3.INV1: Unified vertical offset
-        // Auto-height mode uses content_origin_y (shifts when content grows above first visible line)
+        // Auto-height mode uses visual_content_origin_y (shifts when content grows above first visible line)
         // Scroll mode uses scroll_y from ScrollContainer
         let scroll_y = if self.is_auto_height_mode() {
-            self.content_origin_y.get()
+            self.visual_content_origin_y.get()
         } else {
             raw_scroll_y
         };
@@ -2842,22 +2844,22 @@ impl TextArea {
     // Stage K.3 Test Harness: Auto-Height Origin
     // ========================================================================
 
-    /// K3.INV1: Get content_origin_y for test assertions.
-    pub fn content_origin_y_for_test(&self) -> f32 {
-        self.content_origin_y.get()
+    /// K3.INV1: Get visual_content_origin_y for test assertions.
+    pub fn visual_content_origin_y_for_test(&self) -> f32 {
+        self.visual_content_origin_y.get()
     }
 
-    /// K3.INV1: Set content_origin_y for test setup.
-    pub fn set_content_origin_y_for_test(&mut self, origin: f32) {
-        self.content_origin_y.set(origin);
+    /// K3.INV1: Set visual_content_origin_y for test setup.
+    pub fn set_visual_content_origin_y_for_test(&mut self, origin: f32) {
+        self.visual_content_origin_y.set(origin);
     }
 
     /// K3.INV1: Compute effective vertical offset (what paint uses).
-    /// In auto-height mode: content_origin_y
+    /// In auto-height mode: visual_content_origin_y
     /// In scroll mode: scroll_y (visual)
     pub fn effective_vertical_offset_for_test(&self) -> f32 {
         if self.is_auto_height_mode() {
-            self.content_origin_y.get()
+            self.visual_content_origin_y.get()
         } else {
             self.state.scroll.borrow().visual_offset().1
         }
@@ -2874,11 +2876,11 @@ impl TextArea {
 
     /// K5.INV1: Set document content without resetting cursor or origin.
     /// This allows tests to simulate mutations that would occur via handle_event.
-    /// Unlike set_text(), this preserves cursor position and content_origin_y.
+    /// Unlike set_text(), this preserves cursor position and visual_content_origin_y.
     #[cfg(feature = "test-harness")]
     pub fn set_document_content_for_test(&mut self, text: impl Into<String>) {
         self.state.document.set_text(text);
-        // Deliberately do NOT reset cursor or content_origin_y
+        // Deliberately do NOT reset cursor or visual_content_origin_y
         // Tests are responsible for managing these after mutation
     }
 

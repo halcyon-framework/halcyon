@@ -32,6 +32,36 @@
 // - INV-PAINT-NO-RECT-MUTATE: Paint phase may not mutate rects under any authority
 //
 // ============================================================================
+// WIDGET GEOMETRY INVARIANTS (RFC-HAL-141 Section D - Negative Constraints)
+// ============================================================================
+//
+// These invariants define what widgets MUST NOT do. Violations are structural
+// defects that cannot be "fixed later" — they indicate incorrect architecture.
+//
+// INV-WIDGET-NO-SHADOW-RECT:
+//   Widgets MUST NOT store RectF fields representing widget/paint/viewport geometry.
+//   WidgetNode is the sole owner of rect, absolute_xy, absolute_paint_rect, viewport.
+//   Widget fields named `layout_bounds` (Size) are permitted for hit-testing only.
+//
+// INV-WIDGET-NO-GEOMETRY-DUPLICATION:
+//   Widgets MUST NOT duplicate WidgetNode geometry in any form (Cell, RefCell, plain).
+//   If geometry is needed, query WidgetNode through the provided context.
+//
+// INV-WIDGET-LAYOUT-BOUNDS-WRITE-PHASE:
+//   Widget `layout_bounds` fields may ONLY be written during layout phase.
+//   Event handlers and paint may read but never write.
+//
+// INV-WIDGET-VISUAL-PREFIX:
+//   Any widget Cell<f32> or Cell<bool> storing visual/animation state that is
+//   mutated during paint MUST be prefixed with `visual_`, `anim_`, or `blink_`.
+//   These fields require AllowPaintMutationGuard to mutate.
+//
+// Enforcement:
+//   - cargo check: no Cell<RectF|Point|Size> in src/widgets
+//   - grep: no *_rect, *_viewport, *_origin fields without visual_ prefix
+//   - Code review: any new geometry field requires RFC approval
+//
+// ============================================================================
 
 use std::cell::Cell;
 

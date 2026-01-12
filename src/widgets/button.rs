@@ -35,8 +35,10 @@ pub struct Button {
     pub padding: Option<Padding>,
     pub state: ButtonState,
     pub on_click: Option<Box<dyn FnMut()>>,
-    /// Internal state for hit-testing. Exposed for testing.
-    pub bounds: Size,
+    /// RFC-HAL-141: Layout-computed bounds for hit-testing.
+    /// NOT authoritative geometry - WidgetNode owns that.
+    /// Written: layout phase only. Read: event handlers.
+    pub layout_bounds: Size,
     /// RFC-HAL-038: Whether this button currently has keyboard focus
     focused: bool,
     /// RFC-HAL-021: Cached hover animation value [0.0, 1.0]
@@ -64,7 +66,7 @@ impl Button {
             padding: None,
             state: ButtonState::Normal,
             on_click: None,
-            bounds: Size::zero(),
+            layout_bounds: Size::zero(),
             focused: false,
             hover_t: Cell::new(0.0),
             hover_anim: Cell::new(None),
@@ -161,7 +163,7 @@ impl Widget for Button {
 
         // RFC-HAL-010: Final size from box model
         let box_model = compute_box_model(child_size, Margins::zero(), Borders::none(), padding);
-        self.bounds = box_model.size;
+        self.layout_bounds = box_model.size;
         // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
         LayoutResult::fit(box_model.size)
     }
@@ -410,9 +412,9 @@ impl Widget for Button {
                     if self.state == ButtonState::Pressed {
                         let (local_x, local_y) = pe.local_pos;
                         let inside = local_x >= 0.0
-                            && local_x <= self.bounds.width
+                            && local_x <= self.layout_bounds.width
                             && local_y >= 0.0
-                            && local_y <= self.bounds.height;
+                            && local_y <= self.layout_bounds.height;
 
                         tracing::debug!(
                             "Button {:?}: Move during press, local=({:.1}, {:.1}), inside={}",
@@ -459,9 +461,9 @@ impl Widget for Button {
                     // Check if pointer is inside bounds at release time
                     let (local_x, local_y) = pe.local_pos;
                     let inside = local_x >= 0.0
-                        && local_x <= self.bounds.width
+                        && local_x <= self.layout_bounds.width
                         && local_y >= 0.0
-                        && local_y <= self.bounds.height;
+                        && local_y <= self.layout_bounds.height;
 
                     tracing::info!(
                         "Button {:?}: PointerUp at local=({:.1}, {:.1}), inside={}, was_pressed={}",
