@@ -145,16 +145,18 @@ impl Widget for Button {
             } else {
                 // RFC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
                 // Button requires a child; missing child is a layout error.
-                debug_assert!(
-                    false,
-                    "INV-ZERO-2 VIOLATION: Button failed to take child widget for NodeId {:?}",
+                // RELEASE-GRADE: This is a structural corruption - panic in ALL builds.
+                panic!(
+                    "\n\
+                    ╔══════════════════════════════════════════════════════════════════════╗\n\
+                    ║  RFC-HAL-158 INV-ZERO-2 VIOLATION: Button layout corruption         ║\n\
+                    ╠══════════════════════════════════════════════════════════════════════╣\n\
+                    ║  Button failed to take child widget for NodeId {:?}\n\
+                    ║  \n\
+                    ║  Button requires a child widget. Missing child means corrupted tree.║\n\
+                    ╚══════════════════════════════════════════════════════════════════════╝",
                     self.child
                 );
-                tracing::error!(
-                    "INV-ZERO-2: Button returning zero for missing child NodeId {:?}",
-                    self.child
-                );
-                Size::zero()
             };
 
         // RFC-HAL-010: Final size from box model

@@ -5,7 +5,7 @@ use crate::core::layout::{
     Borders, Constraints, CornerRadius, LayoutResult, Margins, Padding, compute_box_model,
     shrink_constraints,
 };
-use crate::core::math::{RectF, Size};
+use crate::core::math::RectF;
 use crate::core::scene::Color;
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
@@ -120,16 +120,18 @@ impl Widget for Panel {
             } else {
                 // RFC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
                 // Panel requires a child; missing child is a layout error.
-                debug_assert!(
-                    false,
-                    "INV-ZERO-2 VIOLATION: Panel failed to take child widget for NodeId {:?}",
+                // RELEASE-GRADE: This is a structural corruption - panic in ALL builds.
+                panic!(
+                    "\n\
+                    ╔══════════════════════════════════════════════════════════════════════╗\n\
+                    ║  RFC-HAL-158 INV-ZERO-2 VIOLATION: Panel layout corruption          ║\n\
+                    ╠══════════════════════════════════════════════════════════════════════╣\n\
+                    ║  Panel failed to take child widget for NodeId {:?}\n\
+                    ║  \n\
+                    ║  Panel requires a child widget. Missing child means corrupted tree. ║\n\
+                    ╚══════════════════════════════════════════════════════════════════════╝",
                     self.child
                 );
-                tracing::error!(
-                    "INV-ZERO-2: Panel returning zero for missing child NodeId {:?}",
-                    self.child
-                );
-                Size::zero()
             };
 
         // RFC-HAL-010: Final size from box model

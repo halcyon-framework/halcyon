@@ -119,16 +119,19 @@ impl Widget for Container {
         } else {
             // RFC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
             // Container requires a child; missing child is a layout error.
-            debug_assert!(
-                false,
-                "INV-ZERO-2 VIOLATION: Container failed to take child widget for NodeId {:?}",
+            // RELEASE-GRADE: This is a structural corruption - panic in ALL builds.
+            panic!(
+                "\n\
+                ╔══════════════════════════════════════════════════════════════════════╗\n\
+                ║  RFC-HAL-158 INV-ZERO-2 VIOLATION: Container layout corruption      ║\n\
+                ╠══════════════════════════════════════════════════════════════════════╣\n\
+                ║  Container failed to take child widget for NodeId {:?}\n\
+                ║  \n\
+                ║  Container requires a child widget. Missing child means corrupted   ║\n\
+                ║  tree.                                                              ║\n\
+                ╚══════════════════════════════════════════════════════════════════════╝",
                 self.child
             );
-            tracing::error!(
-                "INV-ZERO-2: Container returning zero for missing child NodeId {:?}",
-                self.child
-            );
-            Size::zero()
         };
 
         // RFC-HAL-010: Final size from box model, or fixed dimensions if specified
