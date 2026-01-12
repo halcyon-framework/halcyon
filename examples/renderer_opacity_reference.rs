@@ -144,36 +144,30 @@ impl OpacityReferenceWidget {
             }
             3 => {
                 // Row D: Text glyphs - fill entire cell with text
-                // Use large text to fill the cell area (debug-only per RFC-HAL-159)
-                #[cfg(debug_assertions)]
-                {
-                    let text = "ABC";
-                    let font_size = 32.0;
-                    let text_y = y + CELL_SIZE / 2.0 - font_size / 2.0;
-                    let text_x = x + 8.0;
-                    cx.scene.push_text_probe(
-                        Point::new(text_x, text_y),
-                        text.to_string(),
-                        font_size,
-                        fg_color,
-                        2,
-                    );
-                }
+                // Use large text to fill the cell area (probe API per RFC-HAL-159)
+                let text = "ABC";
+                let font_size = 32.0;
+                let text_y = y + CELL_SIZE / 2.0 - font_size / 2.0;
+                let text_x = x + 8.0;
+                cx.scene.push_text_probe(
+                    Point::new(text_x, text_y),
+                    text.to_string(),
+                    font_size,
+                    fg_color,
+                    2,
+                );
             }
             _ => {}
         }
 
-        // Draw alpha label inside each cell (debug-only per RFC-HAL-159)
-        #[cfg(debug_assertions)]
-        {
-            let label = format!("a={:.2}", alpha);
-            let label_y = y + CELL_SIZE - 14.0;
-            let label_x = x + 4.0;
-            // Label uses the same alpha as the cell content
-            let label_color = Color::from_srgb(1.0, 1.0, 1.0, alpha);
-            cx.scene
-                .push_text_probe(Point::new(label_x, label_y), label, 11.0, label_color, 3);
-        }
+        // Draw alpha label inside each cell (probe API per RFC-HAL-159)
+        let label = format!("a={:.2}", alpha);
+        let label_y = y + CELL_SIZE - 14.0;
+        let label_x = x + 4.0;
+        // Label uses the same alpha as the cell content
+        let label_color = Color::from_srgb(1.0, 1.0, 1.0, alpha);
+        cx.scene
+            .push_text_probe(Point::new(label_x, label_y), label, 11.0, label_color, 3);
     }
 }
 
@@ -202,29 +196,24 @@ impl Widget for OpacityReferenceWidget {
         let bg_color = Color::from_srgb(0.5, 0.5, 0.5, 1.0);
         cx.scene.push_rect(rect, bg_color, 0);
 
-        // Column headers and row labels (debug-only per RFC-HAL-159)
-        #[cfg(debug_assertions)]
-        {
-            // Column headers (alpha values)
-            for (col, &alpha) in ALPHA_LEVELS.iter().enumerate() {
-                let x = PADDING + ROW_LABEL_WIDTH + col as f32 * (CELL_SIZE + CELL_GAP);
-                let y = PADDING;
-                let header = format!("a={:.2}", alpha);
-                cx.scene
-                    .push_text_probe(Point::new(x, y), header, 12.0, Color::WHITE, 1);
-            }
+        // Column headers and row labels (probe API per RFC-HAL-159)
+        // Column headers (alpha values)
+        for (col, &alpha) in ALPHA_LEVELS.iter().enumerate() {
+            let x = PADDING + ROW_LABEL_WIDTH + col as f32 * (CELL_SIZE + CELL_GAP);
+            let y = PADDING;
+            let header = format!("a={:.2}", alpha);
+            cx.scene
+                .push_text_probe(Point::new(x, y), header, 12.0, Color::WHITE, 1);
+        }
 
-            // Row labels
-            for (row, &name) in ROW_NAMES.iter().enumerate() {
-                let x = PADDING;
-                let y = PADDING
-                    + COL_HEADER_HEIGHT
-                    + row as f32 * (CELL_SIZE + CELL_GAP)
-                    + CELL_SIZE / 2.0
+        // Row labels
+        for (row, &name) in ROW_NAMES.iter().enumerate() {
+            let x = PADDING;
+            let y =
+                PADDING + COL_HEADER_HEIGHT + row as f32 * (CELL_SIZE + CELL_GAP) + CELL_SIZE / 2.0
                     - 6.0;
-                cx.scene
-                    .push_text_probe(Point::new(x, y), name.to_string(), 12.0, Color::WHITE, 1);
-            }
+            cx.scene
+                .push_text_probe(Point::new(x, y), name.to_string(), 12.0, Color::WHITE, 1);
         }
 
         // Draw all cells
@@ -234,25 +223,22 @@ impl Widget for OpacityReferenceWidget {
             }
         }
 
-        // Footer with test description (debug-only per RFC-HAL-159)
-        #[cfg(debug_assertions)]
-        {
-            let footer_y = rect.height - 40.0;
-            cx.scene.push_text_probe(
-                Point::new(PADDING, footer_y),
-                "All rows should appear identical at each alpha level.".to_string(),
-                12.0,
-                Color::WHITE,
-                1,
-            );
-            cx.scene.push_text_probe(
-                Point::new(PADDING, footer_y + 16.0),
-                "Mismatch = alpha handling bug in that pipeline.".to_string(),
-                12.0,
-                Color::from_srgb(0.8, 0.8, 0.8, 1.0),
-                1,
-            );
-        }
+        // Footer with test description (probe API per RFC-HAL-159)
+        let footer_y = rect.height - 40.0;
+        cx.scene.push_text_probe(
+            Point::new(PADDING, footer_y),
+            "All rows should appear identical at each alpha level.".to_string(),
+            12.0,
+            Color::WHITE,
+            1,
+        );
+        cx.scene.push_text_probe(
+            Point::new(PADDING, footer_y + 16.0),
+            "Mismatch = alpha handling bug in that pipeline.".to_string(),
+            12.0,
+            Color::from_srgb(0.8, 0.8, 0.8, 1.0),
+            1,
+        );
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {

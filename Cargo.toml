@@ -46,3 +46,16 @@ required-features = ["widget-demo"]
 name = "list_transactional_demo"
 required-features = ["widget-demo"]
 
+# Renderer test demos use push_text_probe (requires widget-demo in release)
+[[example]]
+name = "renderer_opacity_reference"
+required-features = ["widget-demo"]
+
+[[example]]
+name = "renderer_alpha_probe"
+required-features = ["widget-demo"]
+
+[[example]]
+name = "renderer_path_rect_parity"
+required-features = ["widget-demo"]
+

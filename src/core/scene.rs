@@ -1157,8 +1157,8 @@ impl SceneBuilder {
     /// - Anything that should survive to release builds
     ///
     /// This function is intentionally ugly (`_probe`) to discourage casual use.
-    /// It only exists in debug builds — release builds must use proper widgets.
-    #[cfg(debug_assertions)]
+    /// Available in debug builds and with `widget-demo` feature for renderer test demos.
+    #[cfg(any(debug_assertions, feature = "widget-demo"))]
     #[track_caller]
     pub fn push_text_probe(
         &mut self,
@@ -1192,8 +1192,8 @@ impl SceneBuilder {
     ///
     /// See [`push_text_probe`] for usage guidelines.
     ///
-    /// This function only exists in debug builds — release builds must use proper widgets.
-    #[cfg(debug_assertions)]
+    /// Available in debug builds and with `widget-demo` feature for renderer test demos.
+    #[cfg(any(debug_assertions, feature = "widget-demo"))]
     #[track_caller]
     pub fn push_text_with_backgrounds_probe(
         &mut self,

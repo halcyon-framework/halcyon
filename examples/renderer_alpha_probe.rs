@@ -131,18 +131,15 @@ impl Widget for AlphaProbeWidget {
         let rect_br = RectF::new(PADDING + RECT_SIZE + GAP, row2_y, RECT_SIZE, RECT_SIZE);
         cx.scene.push_rounded_rect(rect_br, gray_50, radius, 1);
 
-        // Labels (debug-only per RFC-HAL-159)
-        #[cfg(debug_assertions)]
-        {
-            let label_y = row2_y + RECT_SIZE + 20.0;
-            cx.scene.push_text_probe(
-                halcyon::core::math::Point::new(PADDING, label_y),
-                "If bottom row is darker -> bug".to_string(),
-                14.0,
-                Color::WHITE,
-                2,
-            );
-        }
+        // Labels (probe API per RFC-HAL-159)
+        let label_y = row2_y + RECT_SIZE + 20.0;
+        cx.scene.push_text_probe(
+            halcyon::core::math::Point::new(PADDING, label_y),
+            "If bottom row is darker -> bug".to_string(),
+            14.0,
+            Color::WHITE,
+            2,
+        );
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
