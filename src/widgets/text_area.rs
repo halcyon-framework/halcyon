@@ -434,8 +434,17 @@ impl TextArea {
     ///
     /// This is the content area where text is rendered and clipped.
     /// Scrollbar gutters are reserved when scrollbars are visible.
+    ///
+    /// Uses `layout_rect` (local coordinates, 0,0 origin) for event handling.
     fn text_viewport(&self) -> RectF {
-        let rect = self.layout_rect;
+        self.text_viewport_from_rect(self.layout_rect)
+    }
+
+    /// Compute text viewport from an arbitrary rect.
+    ///
+    /// RFC-HAL-141: Paint uses this with the absolute paint rect parameter.
+    /// Event handlers use `text_viewport()` which passes layout_rect (local coords).
+    fn text_viewport_from_rect(&self, rect: RectF) -> RectF {
         let scroll = self.state.scroll.borrow();
         let content_w = scroll.content_size.width;
         let content_h = scroll.content_size.height;
@@ -1474,7 +1483,10 @@ impl Widget for TextArea {
             .push_rounded_rect(inset_rect, bg_color, (geom.radius - border_w).max(0.0), 1);
 
         let font_size = t.typography.font_size;
-        let text_viewport = self.text_viewport();
+        // RFC-HAL-141 FIX: Compute text viewport from paint rect (absolute coords),
+        // not from layout_rect (local coords). Event handlers use layout_rect (local),
+        // but paint must use the absolute rect parameter.
+        let text_viewport = self.text_viewport_from_rect(rect);
         let (raw_scroll_x, raw_scroll_y) = self.state.scroll.borrow().visual_offset();
 
         // K3.INV1: Unified vertical offset
