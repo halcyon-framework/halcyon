@@ -304,16 +304,26 @@ impl ScrollArea {
         self
     }
 
-    /// Set viewport size (mutable setter for testing).
+    /// Set viewport size (test-only).
     ///
     /// RFC-HAL-131A: Required for tests that configure ScrollArea after construction.
+    ///
+    /// RFC-HAL-158B INV-DIRTY-SCROLL-1: This is a test-only API.
+    /// Production code MUST NOT call this method.
+    /// This method does NOT propagate dirty to the widget tree.
+    #[cfg(any(test, feature = "widget-demo"))]
     pub fn set_viewport_size(&mut self, size: Size) {
         self.state.set_viewport_extent(size);
     }
 
-    /// Set content size (mutable setter for testing).
+    /// Set content size (test-only).
     ///
     /// RFC-HAL-131A: Required for tests that configure ScrollArea after construction.
+    ///
+    /// RFC-HAL-158B INV-DIRTY-SCROLL-1: This is a test-only API.
+    /// Production code MUST NOT call this method.
+    /// This method does NOT propagate dirty to the widget tree.
+    #[cfg(any(test, feature = "widget-demo"))]
     pub fn set_content_size(&mut self, size: Size) {
         self.state.set_content_extent(size);
     }

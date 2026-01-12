@@ -87,7 +87,7 @@ use crate::core::text_edit_policy::{
     PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy,
 };
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
+use crate::core::widget_tree::{NodeId, WidgetTree};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::scrollbar::{ScrollbarH, ScrollbarV};
 use crate::widgets::text_document::TextDocument;
@@ -352,7 +352,11 @@ impl TextArea {
         self.state.document.text()
     }
 
-    pub fn set_text(&mut self, text: impl Into<String>) {
+    /// Set the text content.
+    ///
+    /// RFC-HAL-158B INV-DIRTY-TEXT-1: This setter MUST propagate dirty to the widget tree.
+    /// Callers must provide tree context to ensure layout invalidation.
+    pub fn set_text(&mut self, text: impl Into<String>, tree: &mut WidgetTree, node_id: NodeId) {
         self.state.document.set_text(text);
         let len = self.state.document.len();
         if self.state.cursor.pos > len {
@@ -360,6 +364,8 @@ impl TextArea {
         }
         // K3.INV1: Reset auto-height origin when text is replaced wholesale
         self.content_origin_y.set(0.0);
+        // RFC-HAL-158B: Propagate dirty to tree
+        tree.mark_layout_dirty(node_id);
     }
 
     // =========================================================================

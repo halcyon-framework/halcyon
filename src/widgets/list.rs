@@ -41,7 +41,7 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
+use crate::core::widget_tree::{NodeId, WidgetTree};
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::list_state::{
     ListAction, ListItemVisualState, ListState, ListVisualState, SelectionInteractionModel,
@@ -804,7 +804,10 @@ impl List {
     ///
     /// By default, visible_range is set to 0..count (all items visible).
     /// Use `set_visible_range()` after this to virtualize.
-    pub fn set_item_count(&mut self, count: usize) {
+    ///
+    /// RFC-HAL-158B INV-DIRTY-LIST-1: This setter MUST propagate dirty to the widget tree.
+    /// Callers must provide tree context to ensure layout invalidation.
+    pub fn set_item_count(&mut self, count: usize, tree: &mut WidgetTree, node_id: NodeId) {
         self.item_count = count;
         // Default: all items visible
         self.visible_range = 0..count;
@@ -817,6 +820,8 @@ impl List {
         if count > 0 && self.item_height > 0.0 {
             self.rebuild_cumulative_y();
         }
+        // RFC-HAL-158B: Propagate dirty to tree
+        tree.mark_layout_dirty(node_id);
     }
 
     /// Get the number of logical items.
@@ -851,13 +856,18 @@ impl List {
     /// Set the uniform item height for scroll-driven virtualization.
     ///
     /// RFC-HAL-118A: List v1 uses uniform row height for all items.
-    pub fn set_item_height(&mut self, height: f32) {
+    ///
+    /// RFC-HAL-158B INV-DIRTY-LIST-1: This setter MUST propagate dirty to the widget tree.
+    /// Callers must provide tree context to ensure layout invalidation.
+    pub fn set_item_height(&mut self, height: f32, tree: &mut WidgetTree, node_id: NodeId) {
         self.item_height = height;
 
         // RFC-HAL-118A: Rebuild cumulative_y table if item_count is already set
         if self.item_count > 0 && height > 0.0 {
             self.rebuild_cumulative_y();
         }
+        // RFC-HAL-158B: Propagate dirty to tree
+        tree.mark_layout_dirty(node_id);
     }
 
     /// Get the configured item height.
