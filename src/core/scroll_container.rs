@@ -204,12 +204,12 @@ impl ScrollContainer {
     /// - Drag mode: DRAG_LERP (0.5) for snappier thumb tracking
     ///
     /// The `_dt` parameter is reserved for future frame-time-aware smoothing.
-    ///
-    /// RFC-HAL-146 LEGALITY: scroll_offset_visual is widget-internal visual state,
-    /// NOT WidgetTree geometry (not stored in WidgetNode). Per RFC-HAL-086 design,
-    /// scroll is applied as a scene-level transform, not via rect mutation.
-    /// Update-phase mutation of visual-only scroll state is explicitly LEGAL.
     pub fn update_visual(&mut self, _dt: f32) {
+        // RFC-HAL-146: Assert Update-phase authority before visual state mutation
+        crate::core::rect_authority::assert_update_mutation_authorized(
+            "ScrollContainer::update_visual: scroll_offset_visual",
+        );
+
         match self.input_mode {
             ScrollInputMode::Drag => {
                 // Drag mode: target is driven by thumb, but visual is still smoothed

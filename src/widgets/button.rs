@@ -167,6 +167,11 @@ impl Widget for Button {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // RFC-HAL-146: Assert Paint-phase authority before visual state mutations
+        crate::core::rect_authority::assert_paint_mutation_authorized(
+            "Button::paint: hover_t/pressed_t",
+        );
+
         // RFC-HAL-021: Consume animation value and update cached hover_t
         if let Some(handle) = self.hover_anim.get() {
             if let Some(value) = cx.get_animation::<f32>(handle) {

@@ -9,7 +9,9 @@ use crate::core::layout_transition::{
 };
 use crate::core::math::{Point, RectF, Size};
 use crate::core::overlay_root::{DismissPolicy, OverlayRoot};
-use crate::core::rect_authority::{LayoutAuthorityGuard, TransitionAuthorityGuard};
+use crate::core::rect_authority::{
+    LayoutAuthorityGuard, PaintAuthorityGuard, TransitionAuthorityGuard, UpdateAuthorityGuard,
+};
 use crate::core::scene::{SceneBuilder, SceneFrame, SceneGraph, SceneSwapchain};
 use crate::core::scheduler::HighFreqScheduler;
 use crate::core::scroll_link::ScrollLinkCoordinator;
@@ -985,7 +987,11 @@ pub fn build_scene(
     pre_layout_sync_scroll_to_lists(widget_tree);
 
     // 0c. Per-frame widget update (time-based state changes like auto-scroll)
-    pre_layout_update_widgets(widget_tree, root, frame_dt);
+    // RFC-HAL-146: Update phase is the only legal time for visual state mutations.
+    {
+        let _update_authority = UpdateAuthorityGuard::enter();
+        pre_layout_update_widgets(widget_tree, root, frame_dt);
+    }
 
     // RFC-HAL-021: Mark layout phase started (debug invariant ANIM-INV-4).
     // After this point, Timeline must not be mutated until paint completes.
@@ -1039,17 +1045,21 @@ pub fn build_scene(
     };
 
     // 6. Build scene
-    // RFC-HAL-145: Paint uses pre-computed interpolated rects, no authority active.
+    // RFC-HAL-145: Paint uses pre-computed interpolated rects, no rect authority active.
+    // RFC-HAL-146: Paint phase authority permits visual state mutations (animation reads, caret blink).
     // INV-PAINT-NO-RECT-MUTATE: Paint phase may not mutate rects under any authority.
-    let scene = paint_tree(
-        widget_tree,
-        root,
-        theme,
-        text_engine,
-        frame_time_ms,
-        timeline,
-        &interpolated_rects,
-    );
+    let scene = {
+        let _paint_authority = PaintAuthorityGuard::enter();
+        paint_tree(
+            widget_tree,
+            root,
+            theme,
+            text_engine,
+            frame_time_ms,
+            timeline,
+            &interpolated_rects,
+        )
+    };
 
     // RFC-HAL-021: Mark layout phase ended (debug invariant ANIM-INV-4).
     // Timeline can now be mutated again in the next frame.

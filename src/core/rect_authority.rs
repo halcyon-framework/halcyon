@@ -342,6 +342,278 @@ impl Drop for TransitionAuthorityGuard {
 }
 
 // ============================================================================
+// RFC-HAL-146: Update-phase authority (debug-only)
+// ============================================================================
+//
+// Update phase runs BEFORE layout and is the only legal time to mutate
+// widget-internal visual state like scroll_offset_visual.
+//
+// This is debug-only enforcement - it verifies temporal ownership without
+// affecting release performance.
+
+thread_local! {
+    /// RFC-HAL-146: Track whether Update phase is active.
+    /// Debug-only enforcement for visual state mutations.
+    static UPDATE_PHASE_ACTIVE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Enter Update-phase authority scope.
+/// Called at the start of widget update traversal.
+///
+/// RFC-HAL-146: Update phase is the only legal time to mutate
+/// widget-internal visual state (scroll_offset_visual, etc).
+///
+/// # Panics (debug only)
+/// Panics if Update phase is already active (re-entrant call).
+#[inline]
+pub fn enter_update_authority() {
+    #[cfg(debug_assertions)]
+    UPDATE_PHASE_ACTIVE.with(|a| {
+        assert!(
+            !a.get(),
+            "RFC-HAL-146 VIOLATION: Cannot enter Update phase while already in Update phase"
+        );
+        a.set(true);
+    });
+}
+
+/// Exit Update-phase authority scope.
+/// Called at the end of widget update traversal.
+///
+/// # Panics (debug only)
+/// Panics if not currently in Update phase.
+#[inline]
+pub fn exit_update_authority() {
+    #[cfg(debug_assertions)]
+    UPDATE_PHASE_ACTIVE.with(|a| {
+        assert!(
+            a.get(),
+            "RFC-HAL-146 VIOLATION: Cannot exit Update phase when not in Update phase"
+        );
+        a.set(false);
+    });
+}
+
+/// Check if Update-phase authority is currently active.
+#[inline]
+pub fn is_update_authority_active() -> bool {
+    #[cfg(debug_assertions)]
+    {
+        UPDATE_PHASE_ACTIVE.with(|a| a.get())
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        true // Always "authorized" in release (no tracking overhead)
+    }
+}
+
+/// Assert that Update-phase mutation is currently authorized.
+///
+/// RFC-HAL-146: Widget-internal visual state mutations (like scroll_offset_visual)
+/// are ONLY permitted during the Update phase, before layout.
+///
+/// # Panics (debug only)
+/// Panics if current phase is not Update.
+#[inline]
+pub fn assert_update_mutation_authorized(context: &str) {
+    #[cfg(debug_assertions)]
+    UPDATE_PHASE_ACTIVE.with(|a| {
+        assert!(
+            a.get(),
+            "RFC-HAL-146 VIOLATION: Unauthorized Update-phase mutation attempted.\n\
+             Context: {}\n\
+             Current phase: NOT Update\n\
+             \n\
+             Widget-internal visual state mutations are ONLY permitted during:\n\
+             - Update phase (via UpdateAuthorityGuard)\n\
+             \n\
+             Ensure this mutation is happening within the widget update traversal.",
+            context
+        );
+    });
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = context; // Suppress unused warning in release
+    }
+}
+
+/// RAII guard that enters Update-phase authority on creation and exits on drop.
+///
+/// RFC-HAL-146: Update phase is the only legal time to mutate
+/// widget-internal visual state like scroll_offset_visual.
+///
+/// Usage:
+/// ```ignore
+/// let _guard = UpdateAuthorityGuard::enter();
+/// // ... widget update code that mutates visual state ...
+/// // guard dropped, authority exits
+/// ```
+///
+/// # Panics (debug only)
+/// - `enter()` panics if already in Update phase
+/// - `drop()` panics if not in Update phase
+pub struct UpdateAuthorityGuard {
+    /// Marker to prevent Send/Sync (authority is thread-local)
+    _not_send_sync: std::marker::PhantomData<*const ()>,
+}
+
+impl UpdateAuthorityGuard {
+    /// Enter Update-phase authority scope.
+    ///
+    /// # Panics (debug only)
+    /// Panics if already in Update phase.
+    #[inline]
+    pub fn enter() -> Self {
+        enter_update_authority();
+        Self {
+            _not_send_sync: std::marker::PhantomData,
+        }
+    }
+}
+
+impl Drop for UpdateAuthorityGuard {
+    #[inline]
+    fn drop(&mut self) {
+        exit_update_authority();
+    }
+}
+
+// ============================================================================
+// RFC-HAL-146: Paint-phase authority (debug-only)
+// ============================================================================
+//
+// Paint phase runs AFTER layout and transition. Visual state mutations during
+// paint (animation interpolation reads, caret blink) are permitted but must be
+// explicitly authorized.
+
+thread_local! {
+    /// RFC-HAL-146: Track whether Paint phase is active.
+    /// Debug-only enforcement for paint-time visual state mutations.
+    static PAINT_PHASE_ACTIVE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Enter Paint-phase authority scope.
+/// Called at the start of paint traversal.
+///
+/// RFC-HAL-146: Paint phase permits visual state mutations (animation reads,
+/// caret blink) but NOT geometry mutations.
+///
+/// # Panics (debug only)
+/// Panics if Paint phase is already active (re-entrant call).
+#[inline]
+pub fn enter_paint_authority() {
+    #[cfg(debug_assertions)]
+    PAINT_PHASE_ACTIVE.with(|a| {
+        assert!(
+            !a.get(),
+            "RFC-HAL-146 VIOLATION: Cannot enter Paint phase while already in Paint phase"
+        );
+        a.set(true);
+    });
+}
+
+/// Exit Paint-phase authority scope.
+/// Called at the end of paint traversal.
+///
+/// # Panics (debug only)
+/// Panics if not currently in Paint phase.
+#[inline]
+pub fn exit_paint_authority() {
+    #[cfg(debug_assertions)]
+    PAINT_PHASE_ACTIVE.with(|a| {
+        assert!(
+            a.get(),
+            "RFC-HAL-146 VIOLATION: Cannot exit Paint phase when not in Paint phase"
+        );
+        a.set(false);
+    });
+}
+
+/// Check if Paint-phase authority is currently active.
+#[inline]
+pub fn is_paint_authority_active() -> bool {
+    #[cfg(debug_assertions)]
+    {
+        PAINT_PHASE_ACTIVE.with(|a| a.get())
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        true // Always "authorized" in release (no tracking overhead)
+    }
+}
+
+/// Assert that Paint-phase mutation is currently authorized.
+///
+/// RFC-HAL-146: Paint-time visual state mutations (animation reads, caret blink)
+/// are ONLY permitted during the Paint phase.
+///
+/// # Panics (debug only)
+/// Panics if current phase is not Paint.
+#[inline]
+pub fn assert_paint_mutation_authorized(context: &str) {
+    #[cfg(debug_assertions)]
+    PAINT_PHASE_ACTIVE.with(|a| {
+        assert!(
+            a.get(),
+            "RFC-HAL-146 VIOLATION: Unauthorized Paint-phase mutation attempted.\n\
+             Context: {}\n\
+             Current phase: NOT Paint\n\
+             \n\
+             Paint-time visual state mutations are ONLY permitted during:\n\
+             - Paint phase (via PaintAuthorityGuard)\n\
+             \n\
+             Ensure this mutation is happening within the paint traversal.",
+            context
+        );
+    });
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = context; // Suppress unused warning in release
+    }
+}
+
+/// RAII guard that enters Paint-phase authority on creation and exits on drop.
+///
+/// RFC-HAL-146: Paint phase permits visual state mutations (animation reads,
+/// caret blink) but NOT geometry mutations.
+///
+/// Usage:
+/// ```ignore
+/// let _guard = PaintAuthorityGuard::enter();
+/// // ... paint code that may read animations / update caret blink ...
+/// // guard dropped, authority exits
+/// ```
+///
+/// # Panics (debug only)
+/// - `enter()` panics if already in Paint phase
+/// - `drop()` panics if not in Paint phase
+pub struct PaintAuthorityGuard {
+    /// Marker to prevent Send/Sync (authority is thread-local)
+    _not_send_sync: std::marker::PhantomData<*const ()>,
+}
+
+impl PaintAuthorityGuard {
+    /// Enter Paint-phase authority scope.
+    ///
+    /// # Panics (debug only)
+    /// Panics if already in Paint phase.
+    #[inline]
+    pub fn enter() -> Self {
+        enter_paint_authority();
+        Self {
+            _not_send_sync: std::marker::PhantomData,
+        }
+    }
+}
+
+impl Drop for PaintAuthorityGuard {
+    #[inline]
+    fn drop(&mut self) {
+        exit_paint_authority();
+    }
+}
+
+// ============================================================================
 // Test utilities
 // ============================================================================
 
