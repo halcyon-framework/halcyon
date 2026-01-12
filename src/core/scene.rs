@@ -1037,13 +1037,19 @@ impl SceneBuilder {
         }));
     }
 
-    /// **LOW-LEVEL / INSTRUMENTATION API — RFC-HAL-159**
+    /// **LAYOUT-OWNED TEXT ENTRY POINT — RFC-HAL-159**
     ///
-    /// This is a scene-level text entry point reserved for:
-    /// - `TextEngine` implementations (the authorized path for widget text)
-    /// - Renderer probes and instrumentation demos
-    /// - Debug overlays and diagnostics
-    /// - Text engine internals
+    /// This is the scene-level text entry point for **layout-owned text only**.
+    ///
+    /// # Authorized Callsites (ALL BUILDS)
+    ///
+    /// - `src/platform/*text_engine*.rs` — TextEngine trait implementations
+    /// - `src/widgets/*.rs` — Widget internal implementation (e.g., caret rendering)
+    ///
+    /// # Unauthorized Callsites (use `push_text_probe` instead)
+    ///
+    /// - `examples/` — Renderer probes MUST use `push_text_probe` (debug-only)
+    /// - Debug overlays — MUST use `push_text_probe` (debug-only)
     ///
     /// # RFC-HAL-159: Text Ownership and Layout Authority
     ///
@@ -1056,12 +1062,7 @@ impl SceneBuilder {
     /// Direct scene-level text rendering for UI purposes violates architectural
     /// invariants and will cause layout, coordinate, and scroll bugs.
     ///
-    /// # Authorized Callsites
-    ///
-    /// - `src/platform/*text_engine*.rs` — TextEngine trait implementations
-    /// - `src/widgets/*.rs` — Widget internal implementation (e.g., caret rendering)
-    /// - `examples/renderer_*.rs` — Renderer probes and instrumentation demos
-    /// - Debug overlay code paths
+    /// **RELEASE-GRADE ENFORCEMENT**: Unauthorized calls PANIC in ALL builds.
     #[track_caller]
     pub fn push_text(
         &mut self,
@@ -1071,7 +1072,7 @@ impl SceneBuilder {
         color: Color,
         z_index: ZIndex,
     ) {
-        #[cfg(debug_assertions)]
+        // RFC-HAL-159 INV-TEXT-OWNERSHIP-3: Verify caller is authorized (ALL BUILDS)
         Self::check_scene_text_caller("push_text");
 
         self.nodes.push(SceneNode::Text(TextNode {
@@ -1084,33 +1085,32 @@ impl SceneBuilder {
         }));
     }
 
-    /// **LOW-LEVEL / INSTRUMENTATION API — RFC-HAL-159**
+    /// **LAYOUT-OWNED TEXT ENTRY POINT — RFC-HAL-159**
     ///
     /// RFC-EXIT-A1: Push text with background spans for selection/caret rendering.
     ///
     /// Background spans are rendered BEFORE glyphs in the text pass, guaranteeing
     /// correct layering without z-index or submission order dependencies.
     ///
+    /// # Authorized Callsites (ALL BUILDS)
+    ///
+    /// - `src/platform/*text_engine*.rs` — TextEngine trait implementations
+    /// - `src/widgets/*.rs` — Widget internal implementation (e.g., caret/selection)
+    ///
+    /// # Unauthorized Callsites (use `push_text_with_backgrounds_probe` instead)
+    ///
+    /// - `examples/` — Renderer probes MUST use probe API (debug-only)
+    /// - Debug overlays — MUST use probe API (debug-only)
+    ///
     /// # RFC-HAL-159: Text Ownership and Layout Authority
     ///
     /// **UI text MUST be layout-owned.** Do NOT use this API for UI semantics.
-    ///
-    /// This is a scene-level text entry point reserved for:
-    /// - `TextEngine` implementations (the authorized path for widget text)
-    /// - Widget internal implementation (e.g., caret/selection rendering)
-    /// - Renderer probes and instrumentation demos
-    /// - Debug overlays and diagnostics
     ///
     /// If you need to display text as part of the UI:
     /// - Use `Label`, `TextBlock`, or another text widget
     /// - Use `TextEngine::draw_with_backgrounds()` from within a widget
     ///
-    /// # Authorized Callsites
-    ///
-    /// - `src/platform/*text_engine*.rs` — TextEngine trait implementations
-    /// - `src/widgets/*.rs` — Widget internal implementation
-    /// - `examples/renderer_*.rs` — Renderer probes and instrumentation demos
-    /// - Debug overlay code paths
+    /// **RELEASE-GRADE ENFORCEMENT**: Unauthorized calls PANIC in ALL builds.
     #[track_caller]
     pub fn push_text_with_backgrounds(
         &mut self,
@@ -1121,7 +1121,7 @@ impl SceneBuilder {
         backgrounds: Vec<TextBackgroundSpan>,
         z_index: ZIndex,
     ) {
-        #[cfg(debug_assertions)]
+        // RFC-HAL-159 INV-TEXT-OWNERSHIP-3: Verify caller is authorized (ALL BUILDS)
         Self::check_scene_text_caller("push_text_with_backgrounds");
 
         self.nodes.push(SceneNode::Text(TextNode {
@@ -1424,23 +1424,25 @@ impl SceneBuilder {
     }
 
     // ========================================================================
-    // RFC-HAL-159: Debug-only scene text caller verification
+    // RFC-HAL-159: Release-grade scene text caller verification
     // ========================================================================
 
     /// RFC-HAL-159: Verify that scene-level text APIs are called from authorized locations.
     ///
-    /// This is a debug-only guardrail to catch accidental UI text rendered outside
-    /// of layout-owned widgets. Zero runtime cost in release builds.
+    /// This is a RELEASE-GRADE enforcer. Unauthorized calls PANIC in ALL builds.
+    /// Zero tolerance for UI text rendered outside of layout-owned widgets.
     ///
-    /// # Authorized Callers
+    /// # Authorized Callers (ALL BUILDS)
     ///
-    /// - TextEngine implementations (`*text_engine*` in path)
-    /// - Widget internal implementations (`widgets/` in path)
-    /// - Renderer probes and demos (`examples/` in path)
-    /// - Debug overlays (`debug` in path)
+    /// - TextEngine implementations (`*text_engine*` in path) — the conduit for widget text
+    /// - Widget internal implementations (`widgets/` in path) — for caret/selection rendering
     ///
-    /// Unauthorized calls emit a loud warning referencing RFC-HAL-159.
-    #[cfg(debug_assertions)]
+    /// # Debug-Only Callers (use `push_text_probe` instead)
+    ///
+    /// - Renderer probes and demos (`examples/`) — MUST use `push_text_probe` API
+    /// - Debug overlays — MUST use `push_text_probe` API
+    ///
+    /// Unauthorized calls PANIC immediately referencing RFC-HAL-159.
     #[track_caller]
     fn check_scene_text_caller(method_name: &str) {
         let location = std::panic::Location::caller();
@@ -1450,39 +1452,27 @@ impl SceneBuilder {
         // Normalize path separators for cross-platform matching
         let file_normalized = file.replace('\\', "/");
 
-        // Allowlist patterns for authorized callers
-        let is_authorized = file_normalized.contains("text_engine")   // TextEngine impls
-            || file_normalized.contains("/widgets/")                   // Widget internals
-            || file_normalized.contains("\\widgets\\")                 // Windows path
-            || file_normalized.contains("/examples/")                  // Renderer probes
-            || file_normalized.contains("\\examples\\")                // Windows path
-            || file_normalized.contains("examples/renderer_")          // Renderer demos
-            || file_normalized.contains("debug")                       // Debug overlays
-            || file_normalized.contains("_debug"); // Debug modules
+        // Release-grade allowlist: ONLY layout-owned text paths
+        // Examples and debug overlays MUST use push_text_probe (debug-only API)
+        let is_authorized = file_normalized.contains("text_engine") // TextEngine impls
+            || file_normalized.contains("/widgets/")                 // Widget internals
+            || file_normalized.contains("widgets/"); // Normalized path
 
         if !is_authorized {
-            // Emit loud diagnostic - this is likely a violation
-            tracing::warn!(
+            panic!(
                 "\n\
                 ╔══════════════════════════════════════════════════════════════════════╗\n\
-                ║  RFC-HAL-159 VIOLATION: Scene-level text called from unauthorized    ║\n\
-                ║  location. UI text MUST be layout-owned (use Label, TextBlock, etc.) ║\n\
+                ║  RFC-HAL-159 VIOLATION: Unauthorized scene-level text               ║\n\
                 ╠══════════════════════════════════════════════════════════════════════╣\n\
+                ║  UI text MUST be layout-owned (use Label, TextBlock, etc.)          ║\n\
+                ║                                                                      ║\n\
                 ║  Method: SceneBuilder::{}()\n\
                 ║  File:   {}:{}\n\
-                ║  \n\
-                ║  If this is intentional (debug overlay, renderer probe), add the     ║\n\
-                ║  file path to the allowlist in scene.rs check_scene_text_caller().   ║\n\
+                ║                                                                      ║\n\
+                ║  For debug overlays or renderer probes, use push_text_probe()       ║\n\
+                ║  instead (debug-only API, unavailable in release builds).           ║\n\
                 ╚══════════════════════════════════════════════════════════════════════╝",
-                method_name,
-                file,
-                line
-            );
-
-            // Also emit to stderr for visibility in test output
-            eprintln!(
-                "[RFC-HAL-159] WARNING: Unauthorized scene text call at {}:{} - {}",
-                file, line, method_name
+                method_name, file, line
             );
         }
     }
@@ -1518,5 +1508,95 @@ impl SceneBuilder {
 impl Default for SceneBuilder {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+// ============================================================================
+// RFC-HAL-159: Release-Grade Scene Text Ownership Tests
+// ============================================================================
+
+#[cfg(test)]
+mod scene_text_ownership_tests {
+    use super::*;
+
+    /// RFC-HAL-159: Verify that push_text panics when called from unauthorized location.
+    ///
+    /// This test runs in ALL builds (release and debug).
+    /// The test file path (scene.rs) is not in the allowlist, so it should panic.
+    #[test]
+    #[should_panic(expected = "RFC-HAL-159 VIOLATION")]
+    fn test_push_text_unauthorized_panics() {
+        let mut builder = SceneBuilder::new();
+        // This call is from scene.rs which is NOT in the authorized paths
+        // (not text_engine, not widgets/)
+        builder.push_text(
+            Point::new(0.0, 0.0),
+            "test".to_string(),
+            12.0,
+            Color::WHITE,
+            0,
+        );
+    }
+
+    /// RFC-HAL-159: Verify that push_text_with_backgrounds panics when called from unauthorized location.
+    ///
+    /// This test runs in ALL builds (release and debug).
+    #[test]
+    #[should_panic(expected = "RFC-HAL-159 VIOLATION")]
+    fn test_push_text_with_backgrounds_unauthorized_panics() {
+        let mut builder = SceneBuilder::new();
+        // This call is from scene.rs which is NOT in the authorized paths
+        builder.push_text_with_backgrounds(
+            Point::new(0.0, 0.0),
+            "test".to_string(),
+            12.0,
+            Color::WHITE,
+            vec![],
+            0,
+        );
+    }
+
+    /// RFC-HAL-159: Verify the allowlist logic correctly identifies authorized paths.
+    ///
+    /// This is a unit test for the path matching logic itself.
+    #[test]
+    fn test_authorization_path_matching() {
+        // Paths that SHOULD be authorized
+        let authorized_paths = [
+            "src/platform/text_engine_glyphon.rs",
+            "src/platform/backend_text_engine.rs",
+            "src/platform/font_manager_text_engine.rs",
+            "src/widgets/label.rs",
+            "src/widgets/text_field.rs",
+            "src/widgets/text_area.rs",
+            "D:/Code/halcyon/src/widgets/button.rs",
+            "D:\\Code\\halcyon\\src\\widgets\\list.rs",
+        ];
+
+        for path in authorized_paths {
+            let normalized = path.replace('\\', "/");
+            let is_auth = normalized.contains("text_engine")
+                || normalized.contains("/widgets/")
+                || normalized.contains("widgets/");
+            assert!(is_auth, "Path should be authorized but wasn't: {}", path);
+        }
+
+        // Paths that SHOULD NOT be authorized
+        let unauthorized_paths = [
+            "src/core/scene.rs",
+            "src/core/app.rs",
+            "examples/renderer_demo.rs",
+            "examples/renderer_path_rect_parity.rs",
+            "tests/integration_test.rs",
+            "src/main.rs",
+        ];
+
+        for path in unauthorized_paths {
+            let normalized = path.replace('\\', "/");
+            let is_auth = normalized.contains("text_engine")
+                || normalized.contains("/widgets/")
+                || normalized.contains("widgets/");
+            assert!(!is_auth, "Path should NOT be authorized but was: {}", path);
+        }
     }
 }

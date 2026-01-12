@@ -147,15 +147,18 @@ impl ParityWidget {
             cx.scene.push_rounded_rect(rect, color, 0.0, 1);
         }
 
-        // Label below
-        let label_y = y + RECT_SIZE + 5.0;
-        cx.scene.push_text(
-            Point::new(x, label_y),
-            label.to_string(),
-            12.0,
-            Color::WHITE,
-            2,
-        );
+        // Label below (debug-only per RFC-HAL-159)
+        #[cfg(debug_assertions)]
+        {
+            let label_y = y + RECT_SIZE + 5.0;
+            cx.scene.push_text_probe(
+                Point::new(x, label_y),
+                label.to_string(),
+                12.0,
+                Color::WHITE,
+                2,
+            );
+        }
     }
 }
 
@@ -256,19 +259,21 @@ impl Widget for ParityWidget {
             show_path,
         );
 
-        // Mode indicator
-        let mode_text = format!("Mode: {} | Frame: {}", mode.name(), frame);
-        cx.scene
-            .push_text(Point::new(PADDING, 560.0), mode_text, 14.0, Color::WHITE, 3);
+        // Mode indicator and instructions (debug-only per RFC-HAL-159)
+        #[cfg(debug_assertions)]
+        {
+            let mode_text = format!("Mode: {} | Frame: {}", mode.name(), frame);
+            cx.scene
+                .push_text_probe(Point::new(PADDING, 560.0), mode_text, 14.0, Color::WHITE, 3);
 
-        // Instructions
-        cx.scene.push_text(
-            Point::new(PADDING, 580.0),
-            "Space=cycle mode".to_string(),
-            12.0,
-            Color::from_srgb(0.6, 0.6, 0.6, 1.0),
-            3,
-        );
+            cx.scene.push_text_probe(
+                Point::new(PADDING, 580.0),
+                "Space=cycle mode".to_string(),
+                12.0,
+                Color::from_srgb(0.6, 0.6, 0.6, 1.0),
+                3,
+            );
+        }
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
