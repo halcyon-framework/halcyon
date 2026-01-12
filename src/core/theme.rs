@@ -314,6 +314,10 @@ pub struct TypographySpec {
     pub caret_thickness: f32,
     /// Margin around caret for scroll visibility (keeps caret from edge)
     pub caret_margin: f32,
+    /// Selection rectangle Y offset from text baseline (visual alignment tweak)
+    pub selection_y_offset: f32,
+    /// Width of selection indicator for empty lines (visual minimum)
+    pub empty_line_selection_width: f32,
 }
 
 impl Default for TypographySpec {
@@ -337,6 +341,8 @@ impl Default for TypographySpec {
             placeholder_opacity: 0.45,
             caret_thickness: 2.0,
             caret_margin: 4.0,
+            selection_y_offset: 1.5,
+            empty_line_selection_width: 4.0,
         }
     }
 }
@@ -997,7 +1003,7 @@ pub struct Theme {
 impl Theme {
     /// Create a dark theme with the given density
     pub fn dark() -> Self {
-        Self::dark_with_density(DensityMode::Regular)
+        Self::dark_with_density(DensityMode::Compact)
     }
 
     /// Create a dark theme with specific density
@@ -1015,14 +1021,14 @@ impl Theme {
             borders: BorderSpec::default(),
             radii: RadiusSpec::default(),
             scrollbar_geom: ScrollbarGeometrySpec::default(),
-            list_geom: ListGeometrySpec::default(),
+            list_geom: ListGeometrySpec::for_density(density),
             is_dark: true,
         }
     }
 
     /// Create a light theme with the given density
     pub fn light() -> Self {
-        Self::light_with_density(DensityMode::Regular)
+        Self::light_with_density(DensityMode::Compact)
     }
 
     /// Create a light theme with specific density
@@ -1040,7 +1046,7 @@ impl Theme {
             borders: BorderSpec::default(),
             radii: RadiusSpec::default(),
             scrollbar_geom: ScrollbarGeometrySpec::default(),
-            list_geom: ListGeometrySpec::default(),
+            list_geom: ListGeometrySpec::for_density(density),
             is_dark: false,
         }
     }

@@ -445,7 +445,7 @@ impl TextField {
 
         // INV-H.FOCUS1: Single focus target (selection.head or caret)
         let target_x = self.focus_target_content_x();
-        let target_w = 2.0; // Caret thickness for visibility check
+        let target_w = self.state.layout_cache.caret_thickness();
 
         // Visibility bounds with margin
         let visible_left = scroll_x_before + caret_margin;

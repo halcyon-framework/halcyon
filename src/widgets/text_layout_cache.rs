@@ -298,6 +298,11 @@ impl TextLayoutCache {
         self.caret_thickness = thickness;
     }
 
+    /// Get caret thickness (synced from theme during layout).
+    pub fn caret_thickness(&self) -> f32 {
+        self.caret_thickness
+    }
+
     /// Force cache invalidation.
     pub fn invalidate(&mut self) {
         self.cached_version = u64::MAX;

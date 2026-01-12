@@ -238,6 +238,8 @@ pub struct TextArea {
     caret_margin: f32,
     gutter_gap: f32,
     caret_thickness: f32,
+    selection_y_offset: f32,
+    empty_line_selection_width: f32,
     // Auto-scroll velocity during drag-selection (pixels per frame, 0 = inactive)
     // Positive = scroll down, negative = scroll up
     auto_scroll_velocity: Cell<f32>,
@@ -293,6 +295,8 @@ impl TextArea {
             caret_margin: 4.0,
             gutter_gap: 2.0,
             caret_thickness: 2.0,
+            selection_y_offset: 1.5,
+            empty_line_selection_width: 4.0,
             // Auto-scroll inactive by default
             auto_scroll_velocity: Cell::new(0.0),
             // Default dt estimate (~60fps) until first frame
@@ -1303,6 +1307,8 @@ impl Widget for TextArea {
         self.caret_margin = cx.theme.typography.caret_margin;
         self.gutter_gap = cx.theme.spacing.xxs;
         self.caret_thickness = cx.theme.typography.caret_thickness;
+        self.selection_y_offset = cx.theme.typography.selection_y_offset;
+        self.empty_line_selection_width = cx.theme.typography.empty_line_selection_width;
 
         let font_size = cx.theme.typography.font_size;
         let metrics = cx.text_engine.font_metrics(font_size);
@@ -1572,7 +1578,7 @@ impl Widget for TextArea {
                             // RFC-EXIT-A1: Selection as text background span
                             backgrounds.push(TextBackgroundSpan {
                                 x_offset: sel_x_start,
-                                y_offset: 1.5, // SELECTION_Y_OFFSET
+                                y_offset: self.selection_y_offset,
                                 width: sel_width,
                                 height: line.height,
                                 color: sel_color,
@@ -2781,33 +2787,33 @@ impl TextArea {
             // S1.INV2: Empty lines must have minimum selection width for visibility
             let line_width = self.line_end_x(line_idx);
             let is_empty_line = line_width < 0.01;
-            const EMPTY_LINE_SELECTION_WIDTH: f32 = 4.0;
+            let empty_sel_w = self.empty_line_selection_width;
 
             let (rect_left, rect_right) = if line_idx == start_line && line_idx == end_line {
                 let start_x = self.x_for_byte(sel_start);
                 let end_x = self.x_for_byte(sel_end);
                 if is_empty_line && (end_x - start_x).abs() < 0.01 {
-                    (start_x, start_x + EMPTY_LINE_SELECTION_WIDTH)
+                    (start_x, start_x + empty_sel_w)
                 } else {
                     (start_x, end_x)
                 }
             } else if line_idx == start_line {
                 let start_x = self.x_for_byte(sel_start);
                 if is_empty_line {
-                    (start_x, start_x + EMPTY_LINE_SELECTION_WIDTH)
+                    (start_x, start_x + empty_sel_w)
                 } else {
                     (start_x, line_width)
                 }
             } else if line_idx == end_line {
                 let end_x = self.x_for_byte(sel_end);
                 if is_empty_line && end_x < 0.01 {
-                    (0.0, EMPTY_LINE_SELECTION_WIDTH)
+                    (0.0, empty_sel_w)
                 } else {
                     (0.0, end_x)
                 }
             } else {
                 if is_empty_line {
-                    (0.0, EMPTY_LINE_SELECTION_WIDTH)
+                    (0.0, empty_sel_w)
                 } else {
                     (0.0, line_width)
                 }
