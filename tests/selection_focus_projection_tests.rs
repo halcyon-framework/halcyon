@@ -45,8 +45,8 @@ fn test_select_unrealized_item() {
 fn test_state_survives_visible_range_change() {
     // INV-STATE-SURVIVAL-1: Selection/focus survive realization cycles.
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(300.0);
 
     // Initially show items 0-7
@@ -84,8 +84,8 @@ fn test_state_survives_visible_range_change() {
 fn test_focus_survives_realization_churn() {
     // INV-STATE-SURVIVAL-1: Focus survives realization and unrealization cycles.
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(1000);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(1000);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(300.0);
 
     // Select and focus item 100
@@ -119,8 +119,8 @@ fn test_focus_survives_realization_churn() {
 fn test_multi_selection_survives_realization_churn() {
     // INV-STATE-SURVIVAL-1: Multiple selected items survive realization cycles.
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(500);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(500);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(300.0);
 
     // Select multiple items across different regions
@@ -179,8 +179,8 @@ fn test_state_changes_do_not_trigger_realization() {
     // INV-NO-IMPLICIT-REALIZE-1: Selection/focus changes must NOT trigger realization.
 
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(300.0);
 
     // Set visible range to 0-7
@@ -244,7 +244,7 @@ fn test_list_visual_state_queries() {
     // INV-REALIZATION-VIEW-1: Visual state is derived from authoritative state.
 
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(100);
+    list.set_item_count_for_test(100);
 
     // Select items 5 and 10
     list.handle_item_click(5, halcyon::core::event::Modifiers::default());

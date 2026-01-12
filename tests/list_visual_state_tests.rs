@@ -34,7 +34,7 @@ fn test_item_visual_state_not_selected_not_focused() {
 #[test]
 fn test_item_visual_state_selected_shows_selected() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     // Click item 2 to select it
     list.handle_item_click(2, Default::default());
@@ -51,7 +51,7 @@ fn test_item_visual_state_selected_shows_selected() {
 #[test]
 fn test_item_visual_state_multi_selection() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     // Click item 1, then Ctrl+Click item 3
     list.handle_item_click(1, Default::default());
@@ -74,7 +74,7 @@ fn test_item_visual_state_focused_shows_regardless_of_list_focus() {
     // The focused item outline is always visible for navigation context,
     // independent of whether the List widget has keyboard focus.
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     // Click item 2 (this sets focused_index)
     list.handle_item_click(2, Default::default());
@@ -94,7 +94,7 @@ fn test_item_visual_state_focused_shows_regardless_of_list_focus() {
 #[test]
 fn test_item_visual_state_focused_true_when_list_has_focus() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     // Click item 2
     list.handle_item_click(2, Default::default());
@@ -117,7 +117,7 @@ fn test_item_visual_state_focused_persists_through_blur() {
     // The focused item visual state persists through blur because it indicates
     // the navigation cursor position, not keyboard focus.
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     list.handle_item_click(2, Default::default());
 
@@ -141,7 +141,7 @@ fn test_item_visual_state_focused_persists_through_blur() {
 #[test]
 fn test_item_visual_state_disabled() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
     list.set_disabled(true);
 
     let vs0 = list.item_visual_state(0);
@@ -154,7 +154,7 @@ fn test_item_visual_state_disabled() {
 #[test]
 fn test_item_visual_state_disabled_list_items_all_disabled() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Select some items first
     list.handle_item_click(3, Default::default());
@@ -182,7 +182,7 @@ fn test_item_visual_state_disabled_list_items_all_disabled() {
 #[test]
 fn test_item_visual_state_none_mode_never_selected() {
     let mut list = List::new(SelectionMode::None);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     // Click doesn't select in None mode
     list.handle_item_click(2, Default::default());
@@ -199,7 +199,7 @@ fn test_item_visual_state_none_mode_never_selected() {
 #[test]
 fn test_item_visual_state_updates_immediately_after_action() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     // Initial state
     assert!(!list.item_visual_state(1).selected);
@@ -239,7 +239,7 @@ fn test_item_visual_state_updates_immediately_after_action() {
 #[test]
 fn test_item_visual_state_selected_and_focused_combo() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     use halcyon::core::widget::Widget;
     list.on_focus(&mut make_event_context());
@@ -274,7 +274,7 @@ fn test_item_visual_state_selected_and_focused_combo() {
 #[test]
 fn test_item_visual_state_not_focused_not_selected() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     use halcyon::core::widget::Widget;
     list.on_focus(&mut make_event_context());
@@ -395,7 +395,7 @@ fn test_integration_list_provides_visual_state_to_item() {
 
     // Create list
     let list = Rc::new(RefCell::new(List::new(SelectionMode::Single)));
-    list.borrow_mut().set_item_count(5);
+    list.borrow_mut().set_item_count_for_test(5);
     list.borrow_mut().handle_item_click(2, Default::default());
 
     // Give list focus
@@ -449,7 +449,7 @@ fn test_real_tree_list_wires_visual_state_to_listitems() {
         // Click item 1 to select it (we need to do this before layout to set state)
         if let Some(list) = list_widget.as_any_mut().downcast_mut::<List>() {
             // Set item count first - reducer ignores clicks when item_count == 0
-            list.set_item_count(3);
+            list.set_item_count_for_test(3);
             list.handle_item_click(1, Default::default());
 
             // Give the list focus

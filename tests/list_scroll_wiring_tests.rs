@@ -16,8 +16,8 @@ use halcyon::widgets::list_state::SelectionMode;
 
 fn create_list_with_viewport(item_count: usize, item_height: f32, viewport_height: f32) -> List {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(item_count);
-    list.set_item_height(item_height);
+    list.set_item_count_for_test(item_count);
+    list.set_item_height_for_test(item_height);
     list.set_viewport_height(viewport_height);
     list
 }
@@ -154,8 +154,8 @@ fn test_end_key_produces_scroll_intent_for_last_item() {
 #[test]
 fn test_item_bounds_fixed_height() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(10);
-    list.set_item_height(24.0);
+    list.set_item_count_for_test(10);
+    list.set_item_height_for_test(24.0);
 
     // Item 0
     let bounds = list.item_bounds(0);

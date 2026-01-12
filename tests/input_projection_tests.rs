@@ -154,8 +154,8 @@ fn test_list_provides_input_projection() {
     use halcyon::core::input_projection::InputProjectionProvider;
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(300.0);
     list.set_visible_range(10..18); // 8 items visible
 

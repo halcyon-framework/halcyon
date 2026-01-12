@@ -131,8 +131,15 @@ impl Screen for TransactionalDemo {
             .add_child(root, Box::new(FixedSpacer::vertical(4.0)), None, 3);
 
         // Create transactional List
+        // RFC-HAL-158B: Use builder pattern for construction-time configuration
+        let slot_factory: SlotFactory =
+            Rc::new(|slot_idx, height| Box::new(VirtualizedSlot::new(slot_idx, height)));
         let status_text = self.status_text.clone();
-        let mut list = List::new(SelectionMode::Multi)
+        let mut list = List::builder(SelectionMode::Multi)
+            .slot_factory(slot_factory)
+            .item_count(ITEM_COUNT)
+            .item_height(ITEM_HEIGHT)
+            .build_demo()
             .on_selection_changed(move |selection| {
                 let count = selection.len();
                 *status_text.borrow_mut() = format!("Working selection: {} items", count);
@@ -142,14 +149,7 @@ impl Screen for TransactionalDemo {
                 println!("[ACTIVATE] Item {} activated (no commit)", index);
             });
 
-        list.set_item_count(ITEM_COUNT);
-        list.set_item_height(ITEM_HEIGHT);
         list.set_interaction_model(SelectionInteractionModel::Transactional);
-
-        // Slot factory
-        let slot_factory: SlotFactory =
-            Rc::new(|slot_idx, height| Box::new(VirtualizedSlot::new(slot_idx, height)));
-        list.set_slot_factory(slot_factory);
 
         // ScrollArea + List
         // INV-SCROLL-VIEWPORT-1: ScrollArea must expand to fill remaining space after header/footer.

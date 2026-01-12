@@ -1,6 +1,6 @@
 # RFC-HAL-158B: Dirty Authority Contract Resolution
 
-**Status:** Draft
+**Status:** Binding
 **Depends on:** RFC-HAL-158 (Layout Invalidation Law)
 **Addresses:** Audit findings from Widget Dirty-Marking Audit (2025-01)
 

@@ -49,7 +49,7 @@ fn make_event_context() -> halcyon::core::widget::EventContext<'static> {
 #[test]
 fn test_visible_range_defaults_to_all_items() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
+    list.set_item_count_for_test(100);
 
     assert_eq!(list.visible_range(), 0..100);
     assert_eq!(list.visible_count(), 100);
@@ -58,7 +58,7 @@ fn test_visible_range_defaults_to_all_items() {
 #[test]
 fn test_visible_range_can_be_set() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(1000);
+    list.set_item_count_for_test(1000);
     list.set_visible_range(10..20);
 
     assert_eq!(list.visible_range(), 10..20);
@@ -68,7 +68,7 @@ fn test_visible_range_can_be_set() {
 #[test]
 fn test_visible_range_clamped_to_item_count() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(50);
+    list.set_item_count_for_test(50);
     list.set_visible_range(40..100); // End exceeds item_count
 
     assert_eq!(list.visible_range(), 40..50);
@@ -78,7 +78,7 @@ fn test_visible_range_clamped_to_item_count() {
 #[test]
 fn test_visible_range_clamped_start_and_end() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(20);
+    list.set_item_count_for_test(20);
     list.set_visible_range(100..200); // Both exceed item_count
 
     assert_eq!(list.visible_range(), 20..20);
@@ -88,11 +88,11 @@ fn test_visible_range_clamped_start_and_end() {
 #[test]
 fn test_set_item_count_resets_visible_range() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
+    list.set_item_count_for_test(100);
     list.set_visible_range(10..20);
 
     // Setting item_count again resets visible_range to 0..new_count
-    list.set_item_count(50);
+    list.set_item_count_for_test(50);
     assert_eq!(list.visible_range(), 0..50);
 }
 
@@ -103,7 +103,7 @@ fn test_set_item_count_resets_visible_range() {
 #[test]
 fn test_select_outside_visible_range_no_panic() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(1000);
+    list.set_item_count_for_test(1000);
     list.set_visible_range(10..20);
 
     // Select item 500 - outside visible range
@@ -117,7 +117,7 @@ fn test_select_outside_visible_range_no_panic() {
 #[test]
 fn test_focus_outside_visible_range() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(1000);
+    list.set_item_count_for_test(1000);
     list.set_visible_range(0..10);
 
     // Focus can point to any logical index
@@ -130,7 +130,7 @@ fn test_focus_outside_visible_range() {
 #[test]
 fn test_selection_persists_when_visible_range_moves() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(1000);
+    list.set_item_count_for_test(1000);
     list.set_visible_range(0..10);
 
     // Select item 5 (visible)
@@ -154,7 +154,7 @@ fn test_virtualized_layout_only_lays_out_visible_count_widgets() {
 
     // Create List with 1000 logical items
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(1000);
+    list.set_item_count_for_test(1000);
     list.set_visible_range(10..20); // Only 10 items visible
 
     let list_node = tree.create_root(Box::new(list), None, 0);
@@ -212,7 +212,7 @@ fn test_virtualized_visual_state_correct_for_visible_items() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(1000);
+    list.set_item_count_for_test(1000);
     list.set_visible_range(10..20);
     list.handle_item_click(15, Default::default()); // Select logical index 15
     list.on_focus(&mut make_event_context()); // Give list focus
@@ -293,7 +293,7 @@ fn test_visible_range_move_updates_visual_state() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(1000);
+    list.set_item_count_for_test(1000);
     list.set_visible_range(0..10);
     list.handle_item_click(500, Default::default()); // Select logical index 500 (outside visible range)
     list.on_focus(&mut make_event_context());
@@ -389,7 +389,7 @@ fn test_fewer_widgets_than_visible_range() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(1000);
+    list.set_item_count_for_test(1000);
     list.set_visible_range(0..100); // Want 100 visible
 
     let list_node = tree.create_root(Box::new(list), None, 0);
@@ -447,7 +447,7 @@ fn test_large_logical_list_small_widget_pool() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10000);
+    list.set_item_count_for_test(10000);
     list.set_visible_range(5000..5020);
 
     // Select items at various logical indices
@@ -541,8 +541,8 @@ fn test_prefetch_window_extends_realization() {
 
     // Create list with 100 items, visible_range 10..20
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(400.0);
     list.set_visible_range(10..20);
 
@@ -647,8 +647,8 @@ fn test_prefetch_clamped_at_start() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(200.0);
     list.set_visible_range(0..5); // At start of list
 
@@ -701,8 +701,8 @@ fn test_prefetch_clamped_at_end() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(200.0);
     list.set_visible_range(95..100); // At end of list
 
@@ -763,8 +763,8 @@ fn test_prefetch_deterministic_stability() {
 
     // Create list with fixed configuration
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(400.0);
     list.set_visible_range(20..30); // Fixed visible_range for both frames
 
@@ -952,8 +952,8 @@ fn test_realized_range_not_scroll_sensitive() {
     // item_height=40, viewport_height=400 → 10 items visible
     // visible_range 20..31 (11 items: ceil(400/40)+1)
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(400.0);
 
     // Set initial scroll offset that maps to visible_range starting at 20
@@ -1094,8 +1094,8 @@ fn test_virtualization_idempotent_full_cycle() {
 
     // Create list with fixed configuration
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(400.0);
 
     // Set scroll offset → derive visible_range
@@ -1223,7 +1223,7 @@ fn test_variable_height_measure_does_not_change_visible_range() {
 
     // Create variable-height list (item_height = 0)
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
+    list.set_item_count_for_test(100);
     list.set_fallback_height(40.0); // 40px fallback for unmeasured items
     list.set_viewport_height(400.0);
 
@@ -1326,7 +1326,7 @@ fn test_variable_height_measure_does_not_change_visible_range() {
 #[ignore = "RFC-HAL-118A: Variable-height forbidden in List v1"]
 fn test_variable_height_determinism() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
+    list.set_item_count_for_test(100);
     list.set_fallback_height(40.0);
     list.set_viewport_height(400.0);
 
@@ -1375,7 +1375,7 @@ fn test_variable_height_determinism() {
 #[test]
 fn test_variable_height_monotonicity() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(1000);
+    list.set_item_count_for_test(1000);
     list.set_fallback_height(40.0);
     list.set_viewport_height(400.0);
 
@@ -1428,7 +1428,7 @@ fn test_no_implicit_fallback() {
     use std::panic;
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
+    list.set_item_count_for_test(100);
     // Note: item_height defaults to 0, fallback_height defaults to 0
     // This is variable-height mode with no fallback set
     list.set_viewport_height(400.0);
@@ -1497,7 +1497,7 @@ fn test_measurement_irreversibility() {
 
     // Create variable-height list
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.set_fallback_height(40.0);
     list.set_viewport_height(400.0);
 
@@ -1664,8 +1664,8 @@ fn test_illegal_scroll_during_layout() {
     use std::panic;
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(200.0);
 
     // Initial state: ScrollCompute phase
@@ -1731,7 +1731,7 @@ fn test_illegal_measurement_during_scroll() {
     use std::panic;
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.set_fallback_height(50.0);
     list.set_viewport_height(200.0);
 

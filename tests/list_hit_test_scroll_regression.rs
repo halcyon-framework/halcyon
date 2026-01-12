@@ -44,8 +44,8 @@ fn test_scroll_hit_test_resolves_correct_logical_item() {
     let item_height = 20.0;
     let viewport_height = 100.0; // 5 items visible at a time
 
-    list.set_item_count(item_count);
-    list.set_item_height(item_height);
+    list.set_item_count_for_test(item_count);
+    list.set_item_height_for_test(item_height);
     list.set_viewport_height(viewport_height);
     // Set bounds for hit-testing (normally set by layout)
     list.test_set_bounds(400.0, viewport_height);
@@ -120,8 +120,8 @@ fn test_hit_test_same_item_at_different_scroll_offsets() {
     let item_height = 32.0;
     let viewport_height = 160.0; // 5 items visible
 
-    list.set_item_count(item_count);
-    list.set_item_height(item_height);
+    list.set_item_count_for_test(item_count);
+    list.set_item_height_for_test(item_height);
     list.set_viewport_height(viewport_height);
     list.test_set_bounds(400.0, viewport_height);
 
@@ -168,8 +168,8 @@ fn test_hit_test_same_item_at_different_scroll_offsets() {
 #[test]
 fn test_hit_test_outside_viewport_returns_none() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(24.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(24.0);
     list.set_viewport_height(240.0); // 10 items visible
     list.test_set_bounds(400.0, 240.0);
 
@@ -209,8 +209,8 @@ fn test_hit_test_outside_viewport_returns_none() {
 #[test]
 fn test_click_selection_after_scroll_sets_correct_index() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(25.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(25.0);
     list.set_viewport_height(125.0); // 5 items visible
     list.test_set_bounds(400.0, 125.0);
 

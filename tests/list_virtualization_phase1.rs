@@ -41,7 +41,7 @@ fn test_inv_virt_hgt_6_fallback_locks_after_layout() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.set_fallback_height(40.0);
     list.set_viewport_height(400.0);
 
@@ -130,7 +130,7 @@ fn test_inv_virt_hgt_1_measured_height_no_reversion() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.set_fallback_height(40.0);
     list.set_viewport_height(400.0);
 
@@ -288,7 +288,7 @@ fn test_inv_virt_hgt_7_8_cumulative_prefix_sum_monotonic() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
     list.set_fallback_height(30.0); // Fallback = 30px
     list.set_viewport_height(200.0);
 
@@ -425,7 +425,7 @@ fn test_inv_virt_hgt_3_measurement_phase_guard() {
     use std::panic;
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.set_fallback_height(40.0);
     list.set_viewport_height(200.0);
 
@@ -499,7 +499,7 @@ fn test_inv_virt_hgt_2_4_index_caching_and_fallback() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
     list.set_fallback_height(25.0);
     list.set_viewport_height(200.0);
 
@@ -624,8 +624,8 @@ fn test_inv_virt_hgt_5_consistent_fallback_usage() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(4);
-    list.set_item_height(35.0); // RFC-HAL-118A: All items use uniform row height
+    list.set_item_count_for_test(4);
+    list.set_item_height_for_test(35.0); // RFC-HAL-118A: All items use uniform row height
     list.set_viewport_height(200.0);
 
     let list_node = tree.create_root(Box::new(list), None, 0);
@@ -701,7 +701,7 @@ fn test_inv_virt_hgt_9_cumulative_stable_without_changes() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
     list.set_fallback_height(40.0);
     list.set_viewport_height(200.0);
 

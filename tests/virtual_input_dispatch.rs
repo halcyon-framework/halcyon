@@ -46,8 +46,8 @@ fn make_hit_result(
 fn test_click_unrealized_item_triggers_selection() {
     // INV-STATE-IDENTITY-1: Selection routes to container via logical identity
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(300.0);
 
     // Visible range is 0..8, item 50 is unrealized
@@ -68,8 +68,8 @@ fn test_click_unrealized_item_triggers_selection() {
 fn test_click_unrealized_item_with_modifiers() {
     // Test Shift+Click and Ctrl+Click on unrealized items
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(300.0);
     list.set_visible_range(0..8);
 
@@ -121,8 +121,8 @@ fn test_click_unrealized_item_with_modifiers() {
 fn test_logical_identity_stable_across_realization() {
     // INV-STATE-IDENTITY-1: Logical identity is stable across realization churn
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(300.0);
 
     // Initially visible: 0..8
@@ -165,8 +165,8 @@ fn test_logical_identity_stable_across_realization() {
 fn test_no_realization_change_during_dispatch() {
     // INV-NO-IMPLICIT-REALIZE-1: Dispatch must NOT trigger realization
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(300.0);
 
     // Set visible range to 0..8
@@ -204,8 +204,8 @@ fn test_no_realization_change_during_dispatch() {
 #[test]
 fn test_disabled_list_rejects_actions() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(300.0);
     list.set_visible_range(0..8);
     list.set_disabled(true);
@@ -303,8 +303,8 @@ fn test_activation_via_projected_path() {
     let activated_clone = activated_index.clone();
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(300.0);
     list.set_visible_range(0..8);
 
@@ -345,8 +345,8 @@ fn test_logical_item_id_equality() {
 #[test]
 fn test_selection_survives_multiple_scroll_cycles() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(1000);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(1000);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(300.0);
 
     // Select items across the list
@@ -412,8 +412,8 @@ fn test_focus_anchor_hint_api() {
     // INV-FOCUS-ANCHOR-3: Anchor consumed during layout pass, not input.
     // INV-FOCUS-ANCHOR-4: Does not mutate scroll position.
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(300.0);
     list.set_visible_range(0..8);
 
@@ -460,8 +460,8 @@ fn test_focus_anchor_hint_api() {
 fn test_home_focuses_first_index() {
     // RFC-HAL-131E: Home key focuses index 0
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(300.0);
     list.set_visible_range(0..8);
 
@@ -493,8 +493,8 @@ fn test_home_focuses_first_index() {
 fn test_end_focuses_last_index() {
     // RFC-HAL-131E: End key focuses item_count - 1
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(300.0);
     list.set_visible_range(0..8);
 
@@ -526,8 +526,8 @@ fn test_end_focuses_last_index() {
 fn test_pagedown_moves_focus_forward() {
     // RFC-HAL-131E: PageDown moves focus by page_size items
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(280.0); // 280 / 40 = 7 items per page
     list.set_visible_range(0..8);
 
@@ -563,8 +563,8 @@ fn test_pagedown_moves_focus_forward() {
 fn test_pageup_moves_focus_backward() {
     // RFC-HAL-131E: PageUp moves focus by page_size items backward
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(280.0); // 280 / 40 = 7 items per page
     list.set_visible_range(0..8);
 
@@ -600,8 +600,8 @@ fn test_pageup_moves_focus_backward() {
 fn test_pageup_clamps_at_beginning() {
     // RFC-HAL-131E: PageUp at low index should clamp to 0, not crash
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(280.0); // page_size = 7
     list.set_visible_range(0..8);
 
@@ -633,8 +633,8 @@ fn test_pageup_clamps_at_beginning() {
 fn test_pagedown_clamps_at_end() {
     // RFC-HAL-131E: PageDown near end should clamp to item_count - 1, not crash
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(280.0); // page_size = 7
     list.set_visible_range(0..8);
 
@@ -666,8 +666,8 @@ fn test_pagedown_clamps_at_end() {
 fn test_focus_out_of_bounds_rejected() {
     // RFC-HAL-131E: Attempting to focus beyond item_count should be rejected
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(300.0);
     list.set_visible_range(0..8);
 
@@ -717,8 +717,8 @@ fn create_scroll_list_tree(
 
     // Create List widget
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(item_count);
-    list.set_item_height(item_height);
+    list.set_item_count_for_test(item_count);
+    list.set_item_height_for_test(item_height);
     list.set_viewport_height(viewport_height);
 
     let visible_count = (viewport_height / item_height).ceil() as usize + 1;

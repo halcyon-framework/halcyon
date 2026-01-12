@@ -68,8 +68,8 @@ fn test_scroll_to_y_clears_anchor() {
 #[test]
 fn test_list_resolve_anchor_basic() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
 
     // Anchor to row 10, offset within row = 0
     let anchor = ScrollAnchor::new(
@@ -89,8 +89,8 @@ fn test_list_resolve_anchor_basic() {
 #[test]
 fn test_list_resolve_anchor_with_target_offset() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
 
     // Anchor to row 10, offset 20px into the row
     let anchor = ScrollAnchor::new(
@@ -110,8 +110,8 @@ fn test_list_resolve_anchor_with_target_offset() {
 #[test]
 fn test_list_resolve_anchor_invalid_row() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
 
     // Anchor to row 200 (doesn't exist)
     let anchor = ScrollAnchor::new(
@@ -127,8 +127,8 @@ fn test_list_resolve_anchor_invalid_row() {
 #[test]
 fn test_list_find_nearest_anchor_clamps() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
 
     // Anchor to row 200 (out of bounds)
     let anchor = ScrollAnchor::new(
@@ -170,8 +170,8 @@ fn create_test_tree_with_list(
 
     // Create List widget
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(item_count);
-    list.set_item_height(item_height);
+    list.set_item_count_for_test(item_count);
+    list.set_item_height_for_test(item_height);
     list.set_viewport_height(viewport_height);
 
     let visible_count = (viewport_height / item_height).ceil() as usize + 1;
@@ -323,7 +323,7 @@ fn test_anchor_preserves_visual_stability_on_insert_above() {
         // Update List item_count
         let (mut list_widget, _, _) = tree.take_widget(list_node).unwrap();
         if let Some(list) = list_widget.as_any_mut().downcast_mut::<List>() {
-            list.set_item_count(110);
+            list.set_item_count_for_test(110);
         }
         tree.restore_widget(list_node, list_widget, RectF::zero());
 
@@ -394,7 +394,7 @@ fn test_anchor_preserves_visual_stability_on_remove_above() {
     {
         let (mut list_widget, _, _) = tree.take_widget(list_node).unwrap();
         if let Some(list) = list_widget.as_any_mut().downcast_mut::<List>() {
-            list.set_item_count(95);
+            list.set_item_count_for_test(95);
         }
         tree.restore_widget(list_node, list_widget, RectF::zero());
 

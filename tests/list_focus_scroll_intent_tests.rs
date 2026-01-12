@@ -12,8 +12,8 @@ use halcyon::widgets::list_state::SelectionMode;
 
 fn create_list_with_viewport(item_count: usize, item_height: f32, viewport_height: f32) -> List {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(item_count);
-    list.set_item_height(item_height);
+    list.set_item_count_for_test(item_count);
+    list.set_item_height_for_test(item_height);
     list.set_viewport_height(viewport_height);
     list
 }
@@ -192,8 +192,8 @@ fn test_focus_at_exact_visible_end_is_outside() {
 #[test]
 fn test_zero_item_height_returns_none() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(0.0); // Invalid
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(0.0); // Invalid
     list.set_viewport_height(100.0);
     list.set_visible_range(10..15);
 
@@ -205,8 +205,8 @@ fn test_zero_item_height_returns_none() {
 #[test]
 fn test_zero_viewport_height_returns_none() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(24.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(24.0);
     list.set_viewport_height(0.0); // Invalid
     list.set_visible_range(10..15);
 
@@ -218,8 +218,8 @@ fn test_zero_viewport_height_returns_none() {
 #[test]
 fn test_negative_item_height_returns_none() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(-24.0); // Invalid
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(-24.0); // Invalid
     list.set_viewport_height(100.0);
     list.set_visible_range(10..15);
 
@@ -236,8 +236,8 @@ fn test_focused_index_exceeds_item_count_clamps_correctly() {
     // INV: focused_index is clamped to min(focused_index, item_count - 1).
     // This ensures out-of-bounds focus doesn't cause invalid scroll offsets.
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(10); // Items 0..9
-    list.set_item_height(24.0);
+    list.set_item_count_for_test(10); // Items 0..9
+    list.set_item_height_for_test(24.0);
     list.set_viewport_height(100.0);
     list.set_visible_range(0..5);
 
@@ -253,7 +253,7 @@ fn test_focused_index_exceeds_item_count_clamps_correctly() {
 
     // Now simulate a case where focused_index > item_count by reducing item_count
     // after focus was set (edge case in dynamic lists)
-    list.set_item_count(5); // Now items 0..4, but focus is still 9
+    list.set_item_count_for_test(5); // Now items 0..4, but focus is still 9
     list.set_visible_range(0..5);
 
     // Focus 9 should clamp to 4 (item_count - 1 = 5 - 1 = 4)

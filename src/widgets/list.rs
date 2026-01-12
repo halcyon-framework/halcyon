@@ -516,6 +516,8 @@ pub struct ListBuilder {
     slot_factory: Option<SlotFactory>,
     visual_options: ListVisualOptions,
     height_policy: ListHeightPolicy,
+    item_count: usize,
+    item_height: f32,
 }
 
 impl ListBuilder {
@@ -556,6 +558,22 @@ impl ListBuilder {
         self
     }
 
+    /// Set the number of logical items in the list.
+    ///
+    /// RFC-HAL-158B: Construction-time configuration does not require tree context.
+    pub fn item_count(mut self, count: usize) -> Self {
+        self.item_count = count;
+        self
+    }
+
+    /// Set the uniform item height for scroll-driven virtualization.
+    ///
+    /// RFC-HAL-158B: Construction-time configuration does not require tree context.
+    pub fn item_height(mut self, height: f32) -> Self {
+        self.item_height = height;
+        self
+    }
+
     /// Build the List widget.
     ///
     /// # Panics
@@ -570,6 +588,15 @@ impl ListBuilder {
         list.slot_factory = Some(factory);
         list.visual_options = self.visual_options;
         list.height_policy = self.height_policy;
+        // RFC-HAL-158B: Set item_count and item_height from builder
+        list.item_count = self.item_count;
+        list.visible_range = 0..self.item_count;
+        list.measured_heights.resize(self.item_count, 0.0);
+        list.cumulative_y.resize(self.item_count + 1, 0.0);
+        list.item_height = self.item_height;
+        if self.item_count > 0 && self.item_height > 0.0 {
+            list.rebuild_cumulative_y();
+        }
         list
     }
 
@@ -591,6 +618,15 @@ impl ListBuilder {
         });
         list.visual_options = self.visual_options;
         list.height_policy = self.height_policy;
+        // RFC-HAL-158B: Set item_count and item_height from builder
+        list.item_count = self.item_count;
+        list.visible_range = 0..self.item_count;
+        list.measured_heights.resize(self.item_count, 0.0);
+        list.cumulative_y.resize(self.item_count + 1, 0.0);
+        list.item_height = self.item_height;
+        if self.item_count > 0 && self.item_height > 0.0 {
+            list.rebuild_cumulative_y();
+        }
         list
     }
 }
@@ -722,6 +758,8 @@ impl List {
             slot_factory: None,
             visual_options: ListVisualOptions::default(),
             height_policy: ListHeightPolicy::default(),
+            item_count: 0,
+            item_height: 0.0,
         }
     }
 
@@ -873,6 +911,33 @@ impl List {
     /// Get the configured item height.
     pub fn item_height(&self) -> f32 {
         self.item_height
+    }
+
+    /// Test-only: Set item count without tree context.
+    ///
+    /// RFC-HAL-158B INV-DIRTY-SCROLL-1: This is a test-only API.
+    /// Production code MUST use set_item_count() with tree context.
+    #[cfg(any(test, feature = "widget-demo"))]
+    pub fn set_item_count_for_test(&mut self, count: usize) {
+        self.item_count = count;
+        self.visible_range = 0..count;
+        self.measured_heights.resize(count, 0.0);
+        self.cumulative_y.resize(count + 1, 0.0);
+        if count > 0 && self.item_height > 0.0 {
+            self.rebuild_cumulative_y();
+        }
+    }
+
+    /// Test-only: Set item height without tree context.
+    ///
+    /// RFC-HAL-158B INV-DIRTY-SCROLL-1: This is a test-only API.
+    /// Production code MUST use set_item_height() with tree context.
+    #[cfg(any(test, feature = "widget-demo"))]
+    pub fn set_item_height_for_test(&mut self, height: f32) {
+        self.item_height = height;
+        if self.item_count > 0 && height > 0.0 {
+            self.rebuild_cumulative_y();
+        }
     }
 
     /// Set the viewport height for visible_range computation.

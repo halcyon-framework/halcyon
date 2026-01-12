@@ -71,7 +71,7 @@ fn construction_with_none_mode() {
 fn keyboard_focus_down_from_none() {
     // RFC-HAL-135B K.10: Arrow from no-focus establishes focus, no selection mutation.
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     let ke = make_key_event(KeyCode::Down, false, false);
     list.handle_keyboard(&ke);
@@ -92,7 +92,7 @@ fn keyboard_focus_down_from_none() {
 fn keyboard_focus_up_from_none() {
     // RFC-HAL-135B K.10: Arrow from no-focus establishes focus, no selection mutation.
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     let ke = make_key_event(KeyCode::Up, false, false);
     list.handle_keyboard(&ke);
@@ -112,7 +112,7 @@ fn keyboard_focus_up_from_none() {
 #[test]
 fn keyboard_focus_down_increments() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     // Go to first
     list.handle_keyboard(&make_key_event(KeyCode::Down, false, false));
@@ -130,7 +130,7 @@ fn keyboard_focus_down_increments() {
 #[test]
 fn keyboard_focus_up_decrements() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     // Go to last
     list.handle_keyboard(&make_key_event(KeyCode::Up, false, false));
@@ -145,7 +145,7 @@ fn keyboard_focus_up_decrements() {
 fn keyboard_focus_home() {
     // RFC-HAL-135B K.2: Home moves focus only, no selection mutation.
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     // Go somewhere
     list.handle_keyboard(&make_key_event(KeyCode::Up, false, false));
@@ -166,7 +166,7 @@ fn keyboard_focus_home() {
 fn keyboard_focus_end() {
     // RFC-HAL-135B K.2: End moves focus only, no selection mutation.
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     // Go to first
     list.handle_keyboard(&make_key_event(KeyCode::Down, false, false));
@@ -189,7 +189,7 @@ fn keyboard_focus_end() {
 #[test]
 fn shift_down_extends_selection() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     // Click first
     list.handle_item_click(0, Modifiers::default());
@@ -209,7 +209,7 @@ fn shift_down_extends_selection() {
 #[test]
 fn shift_up_extends_selection() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     // Click item 3
     list.handle_item_click(3, Modifiers::default());
@@ -224,7 +224,7 @@ fn shift_up_extends_selection() {
 #[test]
 fn shift_home_extends_to_first() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     // Click item 3
     list.handle_item_click(3, Modifiers::default());
@@ -238,7 +238,7 @@ fn shift_home_extends_to_first() {
 #[test]
 fn shift_end_extends_to_last() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     // Click item 1
     list.handle_item_click(1, Modifiers::default());
@@ -256,7 +256,7 @@ fn shift_end_extends_to_last() {
 #[test]
 fn click_selects_item() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     list.handle_item_click(2, Modifiers::default());
 
@@ -267,7 +267,7 @@ fn click_selects_item() {
 #[test]
 fn click_clears_previous_selection() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     list.handle_item_click(1, Modifiers::default());
     assert_eq!(list.selection(), set_of(&[1]));
@@ -279,7 +279,7 @@ fn click_clears_previous_selection() {
 #[test]
 fn shift_click_extends_range() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Click item 2
     list.handle_item_click(2, Modifiers::default());
@@ -299,7 +299,7 @@ fn shift_click_extends_range() {
 #[test]
 fn ctrl_click_toggles_selection() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     // Click item 1
     list.handle_item_click(1, Modifiers::default());
@@ -329,7 +329,7 @@ fn ctrl_click_toggles_selection() {
 #[test]
 fn empty_space_click_clears_selection() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     list.handle_item_click(2, Modifiers::default());
     assert_eq!(list.selection(), set_of(&[2]));
@@ -345,7 +345,7 @@ fn empty_space_click_clears_selection() {
 #[test]
 fn space_toggles_focused_in_multi_mode() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     // Click to select and focus item 2
     list.handle_item_click(2, Modifiers::default());
@@ -370,7 +370,7 @@ fn enter_activates_without_changing_selection() {
     let activated_clone = activated.clone();
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
     list.set_on_activate(move |index| {
         *activated_clone.borrow_mut() = Some(index);
     });
@@ -394,7 +394,7 @@ fn enter_does_not_emit_selection_changed() {
     let count_clone = selection_changed_count.clone();
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
     list.set_on_selection_changed(move |_| {
         *count_clone.borrow_mut() += 1;
     });
@@ -419,7 +419,7 @@ fn enter_does_not_emit_selection_changed() {
 #[test]
 fn disabled_ignores_keyboard() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
     list.set_disabled(true);
 
     list.handle_keyboard(&make_key_event(KeyCode::Down, false, false));
@@ -435,7 +435,7 @@ fn disabled_ignores_keyboard() {
 #[test]
 fn disabled_ignores_click() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
     list.set_disabled(true);
 
     list.handle_item_click(2, Modifiers::default());
@@ -454,7 +454,7 @@ fn disabled_ignores_activate() {
     let activated_clone = activated.clone();
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
     list.set_on_activate(move |_| {
         *activated_clone.borrow_mut() = true;
     });
@@ -483,7 +483,7 @@ fn selection_changed_emits_once_per_change() {
     let emissions_clone = emissions.clone();
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
     list.set_on_selection_changed(move |selection| {
         emissions_clone.borrow_mut().push(selection.clone());
     });
@@ -513,7 +513,7 @@ fn selection_changed_emits_with_correct_value() {
     let emissions_clone = emissions.clone();
 
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.set_on_selection_changed(move |selection| {
         emissions_clone.borrow_mut().push(selection.clone());
     });
@@ -550,7 +550,7 @@ fn selection_changed_emits_with_correct_value() {
 #[test]
 fn is_selected_returns_correct_value() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     list.handle_item_click(1, Modifiers::default());
     list.handle_item_click(
@@ -571,7 +571,7 @@ fn is_selected_returns_correct_value() {
 #[test]
 fn is_focused_returns_correct_value() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     // No focus initially
     for i in 0..5 {
@@ -601,7 +601,7 @@ fn is_focused_returns_correct_value() {
 #[test]
 fn none_mode_allows_focus_but_not_selection() {
     let mut list = List::new(SelectionMode::None);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     list.handle_item_click(2, Modifiers::default());
 
@@ -619,7 +619,7 @@ fn none_mode_allows_focus_but_not_selection() {
 #[test]
 fn single_mode_allows_only_one_selected() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     list.handle_item_click(1, Modifiers::default());
     list.handle_item_click(
@@ -638,7 +638,7 @@ fn single_mode_allows_only_one_selected() {
 fn set_selection_mode_enables_multi_select() {
     // Single mode: Ctrl+Click collapses to one selected item
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     list.handle_item_click(0, Modifiers::default());
     list.handle_item_click(
@@ -680,7 +680,7 @@ fn set_selection_mode_enables_multi_select() {
 #[test]
 fn list_item_click_propagates_modifiers() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     // Plain click
     list.handle_item_click(0, Modifiers::default());
@@ -714,7 +714,7 @@ fn list_item_click_propagates_modifiers() {
 #[test]
 fn escape_clears_selection() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
 
     list.handle_item_click(1, Modifiers::default());
     list.handle_item_click(
@@ -738,7 +738,7 @@ fn escape_clears_selection() {
 fn variable_height_anchor_stability_under_height_mutation() {
     // Setup: Variable-height list (item_height == 0)
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.set_viewport_height(200.0);
     // item_height remains 0.0 (default) = variable-height mode
 
@@ -796,7 +796,7 @@ fn variable_height_anchor_stability_under_height_mutation() {
 #[test]
 fn variable_height_mode_provides_anchor_resolver() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
+    list.set_item_count_for_test(5);
     // item_height == 0 (default) = variable-height mode
 
     let resolver = list.as_anchor_resolver();
@@ -809,8 +809,8 @@ fn variable_height_mode_provides_anchor_resolver() {
 #[test]
 fn fixed_height_mode_provides_anchor_resolver() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(5);
-    list.set_item_height(24.0); // Fixed-height mode
+    list.set_item_count_for_test(5);
+    list.set_item_height_for_test(24.0); // Fixed-height mode
 
     let resolver = list.as_anchor_resolver();
     assert!(
@@ -845,8 +845,8 @@ fn fixed_height_jump_visible_range_is_direct() {
     let item_height = 24.0;
     let viewport_height = 600.0;
 
-    list.set_item_count(item_count);
-    list.set_item_height(item_height);
+    list.set_item_count_for_test(item_count);
+    list.set_item_height_for_test(item_height);
     list.set_viewport_height(viewport_height);
 
     // Sanity: initial scroll
@@ -946,8 +946,8 @@ fn uniform_height_jump_uses_final_offset_only_via_layout() {
     let mut text_engine = StubTextEngine;
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(item_count);
-    list.set_item_height(item_height); // RFC-HAL-118A: uniform height mode
+    list.set_item_count_for_test(item_count);
+    list.set_item_height_for_test(item_height); // RFC-HAL-118A: uniform height mode
     list.set_viewport_height(viewport_height);
 
     // First layout pass at scroll_y = 0 (builds cumulative_y from item_height)
@@ -1021,7 +1021,7 @@ fn uniform_height_jump_uses_final_offset_only_via_layout() {
 #[test]
 fn shift_release_then_plain_click_collapses_selection() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Step 1: Click item 2 to establish anchor
     list.handle_item_click(2, Modifiers::default());
@@ -1064,7 +1064,7 @@ fn shift_release_then_plain_click_collapses_selection() {
 #[test]
 fn ctrl_click_accumulates_in_multi_mode() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Ctrl+Click item 1
     list.handle_item_click(
@@ -1136,7 +1136,7 @@ fn ctrl_click_accumulates_in_multi_mode() {
 fn mouse_drag_selects_range_downwards() {
     // Drag from item 2 to item 5 should select {2,3,4,5}
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // PointerDown on item 2 (Click action)
     list.handle_item_click(2, Modifiers::default());
@@ -1179,7 +1179,7 @@ fn mouse_drag_selects_range_downwards() {
 fn mouse_drag_selects_range_upwards() {
     // Drag from item 5 to item 2 should select {2,3,4,5}
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // PointerDown on item 5
     list.handle_item_click(5, Modifiers::default());
@@ -1222,7 +1222,7 @@ fn mouse_drag_selects_range_upwards() {
 fn click_without_drag_does_not_extend() {
     // Plain click should just select single item, not extend from previous anchor
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // First click on item 2
     list.handle_item_click(2, Modifiers::default());
@@ -1245,7 +1245,7 @@ fn ctrl_drag_does_not_toggle() {
     // - Modifiers are NOT considered on Down for drag purposes
     // During PointerMove: dispatches ShiftClick (range) regardless of modifiers
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // PointerDown on item 2 (in real drag, this is Click, not CtrlClick)
     // The Ctrl modifier is ignored for drag start - anchor is set via Click
@@ -1276,7 +1276,7 @@ fn ctrl_drag_does_not_toggle() {
 fn drag_then_plain_click_collapses() {
     // After a drag selection, a plain click should collapse to single item
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // First drag from 2 to 5
     list.handle_item_click(2, Modifiers::default());
@@ -1320,7 +1320,7 @@ fn drag_then_plain_click_collapses() {
 #[test]
 fn rfc135_t1_plain_click_from_none() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Click on item 0 (A)
     list.handle_item_click(0, Modifiers::default());
@@ -1348,7 +1348,7 @@ fn rfc135_t1_plain_click_from_none() {
 #[test]
 fn rfc135_t2_plain_click_replaces_selection() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.handle_item_click(0, Modifiers::default()); // Select A
 
     // Click on item 1 (B)
@@ -1376,7 +1376,7 @@ fn rfc135_t2_plain_click_replaces_selection() {
 #[test]
 fn rfc135_t3_ctrl_click_toggles_without_anchor_change() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.handle_item_click(0, Modifiers::default()); // Select A, anchor=A
 
     // Ctrl+Click on item 1 (B)
@@ -1410,7 +1410,7 @@ fn rfc135_t3_ctrl_click_toggles_without_anchor_change() {
 #[test]
 fn rfc135_t4_ctrl_click_untoggle() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.handle_item_click(0, Modifiers::default()); // Select A
     list.handle_item_click(
         1,
@@ -1451,7 +1451,7 @@ fn rfc135_t4_ctrl_click_untoggle() {
 #[test]
 fn rfc135_t5_shift_click_extends_from_anchor() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.handle_item_click(0, Modifiers::default()); // Select A, anchor=A
 
     // Shift+Click on D (index 3)
@@ -1485,7 +1485,7 @@ fn rfc135_t5_shift_click_extends_from_anchor() {
 #[test]
 fn rfc135_t6_shift_click_extends_backwards() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.handle_item_click(2, Modifiers::default()); // Select C, anchor=C
 
     // Shift+Click on A (index 0)
@@ -1519,7 +1519,7 @@ fn rfc135_t6_shift_click_extends_backwards() {
 #[test]
 fn rfc135_t7_shift_down_sets_drag_anchor_no_selection_change() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.handle_item_click(0, Modifiers::default()); // Select A, anchor=A
 
     // Shift+PointerDown on C (index 2) - drag starts
@@ -1547,7 +1547,7 @@ fn rfc135_t7_shift_down_sets_drag_anchor_no_selection_change() {
 #[test]
 fn rfc135_t8_shift_drag_uses_drag_anchor() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.handle_item_click(0, Modifiers::default()); // Select A, anchor=A
 
     // Shift+Down on C, then Move to D
@@ -1576,7 +1576,7 @@ fn rfc135_t8_shift_drag_uses_drag_anchor() {
 #[test]
 fn rfc135_t9_shift_drag_backwards() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.handle_item_click(0, Modifiers::default()); // Select A, anchor=A
 
     // Shift+Down on C, then Move backwards to A
@@ -1605,7 +1605,7 @@ fn rfc135_t9_shift_drag_backwards() {
 #[test]
 fn rfc135_t10_shift_drag_complete() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.handle_item_click(0, Modifiers::default()); // Select A, anchor=A
 
     // Full drag gesture: Down C, Move D, Up
@@ -1635,7 +1635,7 @@ fn rfc135_t10_shift_drag_complete() {
 #[test]
 fn rfc135_t11_drag_without_shift_does_nothing() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.handle_item_click(0, Modifiers::default()); // Select A, anchor=A
 
     // Plain click on C (would need full pointer event simulation for real test)
@@ -1655,7 +1655,7 @@ fn rfc135_t11_drag_without_shift_does_nothing() {
 #[test]
 fn rfc135_t12_shift_click_no_drag() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.handle_item_click(0, Modifiers::default()); // Select A, anchor=A
 
     // Shift+Down C, then Up without Move = Shift+Click
@@ -1685,7 +1685,7 @@ fn rfc135_t12_shift_click_no_drag() {
 #[test]
 fn rfc135_t13_plain_click_after_drag() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.handle_item_click(0, Modifiers::default()); // Select A
 
     // Drag C→D
@@ -1718,7 +1718,7 @@ fn rfc135_t13_plain_click_after_drag() {
 #[test]
 fn rfc135_t14_ctrl_click_after_drag() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.handle_item_click(0, Modifiers::default()); // Select A
 
     // Drag C→D
@@ -1756,7 +1756,7 @@ fn rfc135_t14_ctrl_click_after_drag() {
 #[test]
 fn rfc135_t15_shift_click_after_drag() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.handle_item_click(0, Modifiers::default()); // Select A, anchor=A
 
     // Drag C→D
@@ -1793,7 +1793,7 @@ fn rfc135_t15_shift_click_after_drag() {
 #[test]
 fn rfc135_f1_drag_without_shift_forbidden() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.handle_item_click(0, Modifiers::default());
     let initial_selection = list.selection();
 
@@ -1815,7 +1815,7 @@ fn rfc135_f1_drag_without_shift_forbidden() {
 #[test]
 fn rfc135_f2_shift_drag_preserves_persistent_anchor() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.handle_item_click(0, Modifiers::default());
     let initial_anchor = list.persistent_anchor();
 
@@ -1835,7 +1835,7 @@ fn rfc135_f2_shift_drag_preserves_persistent_anchor() {
 #[test]
 fn rfc135_f5_ctrl_click_preserves_anchor() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.handle_item_click(0, Modifiers::default());
     let initial_anchor = list.persistent_anchor();
 
@@ -1881,7 +1881,7 @@ fn rfc135_f5_ctrl_click_preserves_anchor() {
 #[test]
 fn rfc135b_k1_arrow_down_moves_focus_only() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Establish initial state: select item 2 with anchor=2
     list.handle_item_click(2, Modifiers::default());
@@ -1914,7 +1914,7 @@ fn rfc135b_k1_arrow_down_moves_focus_only() {
 #[test]
 fn rfc135b_k2_arrow_up_moves_focus_only() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Establish initial state: select item 5 with anchor=5
     list.handle_item_click(5, Modifiers::default());
@@ -1949,7 +1949,7 @@ fn rfc135b_k2_arrow_up_moves_focus_only() {
 #[test]
 fn rfc135b_k3_ctrl_arrow_moves_focus_preserves_selection() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Establish multi-selection: select items 2,3,4 via click + shift
     list.handle_item_click(2, Modifiers::default());
@@ -1991,7 +1991,7 @@ fn rfc135b_k3_ctrl_arrow_moves_focus_preserves_selection() {
 #[test]
 fn rfc135b_k4_navigation_never_mutates_anchor() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Establish anchor at item 3
     list.handle_item_click(3, Modifiers::default());
@@ -2027,7 +2027,7 @@ fn rfc135b_k4_navigation_never_mutates_anchor() {
 #[test]
 fn rfc135b_s1_space_toggles_focused_item() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Establish: select item 2, focus is on 2
     list.handle_item_click(2, Modifiers::default());
@@ -2054,7 +2054,7 @@ fn rfc135b_s1_space_toggles_focused_item() {
 #[test]
 fn rfc135b_s2_space_preserves_anchor() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Establish anchor at item 3
     list.handle_item_click(3, Modifiers::default());
@@ -2084,7 +2084,7 @@ fn rfc135b_s3_enter_activates_focused_item() {
     let activated_clone = activated.clone();
 
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.set_on_activate(move |index| {
         *activated_clone.borrow_mut() = Some(index);
     });
@@ -2112,7 +2112,7 @@ fn rfc135b_s3_enter_activates_focused_item() {
 #[test]
 fn rfc135b_s4_enter_never_mutates_selection() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Establish multi-selection
     list.handle_item_click(2, Modifiers::default());
@@ -2157,7 +2157,7 @@ fn rfc135b_s4_enter_never_mutates_selection() {
 #[test]
 fn rfc135b_r1_shift_arrow_initializes_anchor_if_missing() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Navigate to focus without establishing anchor (using Ctrl+Down)
     list.handle_keyboard(&make_key_event(KeyCode::Down, false, true)); // focus=0
@@ -2202,7 +2202,7 @@ fn rfc135b_r1_shift_arrow_initializes_anchor_if_missing() {
 #[test]
 fn rfc135b_r2_shift_arrow_extends_from_anchor() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Establish anchor at item 2
     list.handle_item_click(2, Modifiers::default());
@@ -2248,7 +2248,7 @@ fn rfc135b_r2_shift_arrow_extends_from_anchor() {
 #[test]
 fn rfc135b_r3_shift_arrow_backwards_range() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Establish anchor at item 5
     list.handle_item_click(5, Modifiers::default());
@@ -2294,7 +2294,7 @@ fn rfc135b_r3_shift_arrow_backwards_range() {
 #[test]
 fn rfc135b_r4_shift_home_end_extends_range() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Establish anchor at item 5
     list.handle_item_click(5, Modifiers::default());
@@ -2344,7 +2344,7 @@ fn rfc135b_r5_shift_suppresses_activation() {
     let activated_clone = activated.clone();
 
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
     list.set_on_activate(move |_| {
         *activated_clone.borrow_mut() = true;
     });
@@ -2375,7 +2375,7 @@ fn rfc135b_r5_shift_suppresses_activation() {
 #[test]
 fn rfc135b_m1_single_mode_collapses_ranges() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Establish selection at item 3
     list.handle_item_click(3, Modifiers::default());
@@ -2406,7 +2406,7 @@ fn rfc135b_m1_single_mode_collapses_ranges() {
 #[test]
 fn rfc135b_m2_shift_single_mode_replaces() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Establish selection at item 2
     list.handle_item_click(2, Modifiers::default());
@@ -2449,7 +2449,7 @@ fn rfc135b_m2_shift_single_mode_replaces() {
 #[test]
 fn rfc135b_e1_no_focus_arrow_establishes_focus_only() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Initially no focus, no selection
     assert_eq!(list.focused_index(), None, "E1 setup: no initial focus");
@@ -2486,7 +2486,7 @@ fn rfc135b_e1_no_focus_arrow_establishes_focus_only() {
 #[test]
 fn rfc135b_e2_no_selection_shift_initializes_anchor() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(10);
+    list.set_item_count_for_test(10);
 
     // Navigate to item 3 without selecting (using Ctrl+navigation)
     list.handle_keyboard(&make_key_event(KeyCode::Down, false, true)); // focus=0

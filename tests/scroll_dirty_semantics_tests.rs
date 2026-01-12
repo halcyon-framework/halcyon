@@ -34,8 +34,8 @@ fn test_rapid_scroll_deltas_no_immediate_realization() {
 
     // Create List with 10000 items (virtualized)
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(10000);
-    list.set_item_height(20.0); // Fixed height for predictable virtualization
+    list.set_item_count_for_test(10000);
+    list.set_item_height_for_test(20.0); // Fixed height for predictable virtualization
     list.set_visible_range(0..25); // Initial visible range
 
     // Create ScrollArea first, then add List as child
@@ -162,8 +162,8 @@ fn test_anchor_operations_do_not_trigger_realization() {
 
     // Create List as child
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(1000);
-    list.set_item_height(20.0);
+    list.set_item_count_for_test(1000);
+    list.set_item_height_for_test(20.0);
     list.set_visible_range(0..25);
 
     let list_node = tree.add_child(scroll_node, Box::new(list), None, 0);

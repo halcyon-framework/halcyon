@@ -13,8 +13,8 @@ use halcyon::widgets::list_state::SelectionMode;
 #[test]
 fn test_list_uniform_height_enforcement() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(32.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(32.0);
 
     // RFC-HAL-118A: effective_height returns row_height for ALL indices.
     // Test helper exposes this for verification.
@@ -35,8 +35,8 @@ fn test_list_uniform_height_enforcement() {
 #[test]
 fn test_list_deterministic_geometry() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(1000);
-    list.set_item_height(24.0);
+    list.set_item_count_for_test(1000);
+    list.set_item_height_for_test(24.0);
 
     // RFC-HAL-118A §3.5: Deterministic Geometry
     // Scroll projection geometry = paint geometry. No heuristics.

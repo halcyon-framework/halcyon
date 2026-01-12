@@ -42,8 +42,8 @@ impl ListScrollAreaBinding {
 
         // Create List
         let mut list = List::new(SelectionMode::Single);
-        list.set_item_count(item_count);
-        list.set_item_height(item_height);
+        list.set_item_count_for_test(item_count);
+        list.set_item_height_for_test(item_height);
         list.set_viewport_height(viewport_height);
         list.set_visible_range(0..Self::items_visible(viewport_height, item_height));
 

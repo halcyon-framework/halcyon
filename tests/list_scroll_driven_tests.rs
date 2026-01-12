@@ -44,8 +44,8 @@ fn make_event_context() -> halcyon::core::widget::EventContext<'static> {
 #[test]
 fn test_update_visible_range_from_scroll_basic() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(24.0); // 24px per item
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(24.0); // 24px per item
     list.set_viewport_height(100.0); // ~4.17 items visible
 
     // Initial: scroll_y = 0
@@ -59,8 +59,8 @@ fn test_update_visible_range_from_scroll_basic() {
 #[test]
 fn test_scroll_by_exact_item_heights() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(24.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(24.0);
     list.set_viewport_height(96.0); // Exactly 4 items
 
     // Scroll to 0 - items 0..5
@@ -83,8 +83,8 @@ fn test_scroll_by_exact_item_heights() {
 #[test]
 fn test_scroll_fractional_offsets() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(24.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(24.0);
     list.set_viewport_height(96.0);
 
     // Scroll 12px (half an item) - still shows items 0..5
@@ -107,8 +107,8 @@ fn test_scroll_fractional_offsets() {
 #[test]
 fn test_scroll_to_end_of_list() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(24.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(24.0);
     list.set_viewport_height(96.0); // 4 items
 
     // Scroll near end
@@ -123,8 +123,8 @@ fn test_scroll_to_end_of_list() {
 #[test]
 fn test_scroll_returns_false_when_no_change() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(24.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(24.0);
     list.set_viewport_height(96.0);
 
     // First update changes range
@@ -151,7 +151,7 @@ fn test_scroll_with_zero_item_height_returns_false() {
     use std::panic;
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
+    list.set_item_count_for_test(100);
     // item_height is 0 by default (variable-height mode)
     // No fallback_height set - this is a misconfiguration
 
@@ -179,7 +179,7 @@ fn test_scroll_with_zero_item_height_returns_false() {
 #[test]
 fn test_scroll_with_zero_item_count_returns_false() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_height(24.0);
+    list.set_item_height_for_test(24.0);
     list.set_viewport_height(100.0);
     // item_count is 0 by default
 
@@ -194,8 +194,8 @@ fn test_scroll_with_zero_item_count_returns_false() {
 #[test]
 fn test_selection_outside_viewport_persists() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(1000);
-    list.set_item_height(24.0);
+    list.set_item_count_for_test(1000);
+    list.set_item_height_for_test(24.0);
     list.set_viewport_height(240.0); // 10 items visible
 
     // Select item 500 (way outside initial viewport)
@@ -222,8 +222,8 @@ fn test_selection_outside_viewport_persists() {
 #[test]
 fn test_multi_selection_persists_through_scroll() {
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(1000);
-    list.set_item_height(24.0);
+    list.set_item_count_for_test(1000);
+    list.set_item_height_for_test(24.0);
     list.set_viewport_height(240.0);
 
     // Select multiple items
@@ -259,8 +259,8 @@ fn test_multi_selection_persists_through_scroll() {
 #[test]
 fn test_focus_becomes_visible_when_scrolled_into_range() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(1000);
-    list.set_item_height(24.0);
+    list.set_item_count_for_test(1000);
+    list.set_item_height_for_test(24.0);
     list.set_viewport_height(240.0);
     list.on_focus(&mut make_event_context());
 
@@ -285,8 +285,8 @@ fn test_focus_becomes_visible_when_scrolled_into_range() {
 #[test]
 fn test_scroll_offset_for_index() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(24.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(24.0);
 
     assert_eq!(list.scroll_offset_for_index(0), Some(0.0));
     assert_eq!(list.scroll_offset_for_index(10), Some(240.0));
@@ -304,8 +304,8 @@ fn test_scroll_offset_for_index_with_zero_item_height() {
 #[test]
 fn test_is_in_visible_range() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(24.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(24.0);
     list.set_viewport_height(96.0);
 
     list.update_visible_range_from_scroll(48.0); // Items 2..7
@@ -331,8 +331,8 @@ fn test_scroll_area_list_integration() {
 
     // Create List first
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(24.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(24.0);
     list.set_viewport_height(240.0); // 10 items visible
 
     let list_node = tree.create_root(Box::new(list), None, 0);
@@ -429,8 +429,8 @@ fn test_scroll_area_list_selection_visible_after_scroll() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(24.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(24.0);
     list.set_viewport_height(240.0);
     list.handle_item_click(50, Default::default()); // Select item 50
     list.on_focus(&mut make_event_context());
@@ -505,8 +505,8 @@ fn test_scroll_area_list_selection_visible_after_scroll() {
 #[test]
 fn test_large_scroll_stress_test() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(10000);
-    list.set_item_height(24.0);
+    list.set_item_count_for_test(10000);
+    list.set_item_height_for_test(24.0);
     list.set_viewport_height(240.0);
 
     // Scroll through entire list in chunks
@@ -552,10 +552,10 @@ fn test_item_height_setter_and_getter() {
 
     assert_eq!(list.item_height(), 0.0);
 
-    list.set_item_height(32.0);
+    list.set_item_height_for_test(32.0);
     assert_eq!(list.item_height(), 32.0);
 
-    list.set_item_height(48.0);
+    list.set_item_height_for_test(48.0);
     assert_eq!(list.item_height(), 48.0);
 }
 
@@ -564,8 +564,8 @@ fn test_different_item_heights() {
     // Test with various item heights
     for item_height in [16.0, 24.0, 32.0, 48.0, 64.0] {
         let mut list = List::new(SelectionMode::Single);
-        list.set_item_count(100);
-        list.set_item_height(item_height);
+        list.set_item_count_for_test(100);
+        list.set_item_height_for_test(item_height);
         list.set_viewport_height(100.0);
 
         list.update_visible_range_from_scroll(0.0);
@@ -586,8 +586,8 @@ fn test_different_item_heights() {
 #[test]
 fn test_viewport_exactly_fits_items() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(24.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(24.0);
     list.set_viewport_height(96.0); // Exactly 4 items
 
     list.update_visible_range_from_scroll(0.0);
@@ -599,8 +599,8 @@ fn test_viewport_exactly_fits_items() {
 #[test]
 fn test_viewport_smaller_than_one_item() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(50.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(50.0);
     list.set_viewport_height(30.0); // Less than one item
 
     list.update_visible_range_from_scroll(0.0);
@@ -631,8 +631,8 @@ fn test_scroll_driven_fixed_offset_determinism() {
 
     // Create list with fixed configuration
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(400.0); // 10 items visible
 
     // Set scroll offset ONCE - fixed for both frames
@@ -717,8 +717,8 @@ fn test_scroll_driven_fixed_offset_determinism() {
 #[test]
 fn test_scroll_driven_monotonic_downward() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(400.0); // 10 items visible
 
     // Initial state
@@ -785,8 +785,8 @@ fn test_scroll_driven_monotonic_downward() {
 #[test]
 fn test_scroll_driven_monotonic_upward() {
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(400.0); // 10 items visible
 
     // Start from mid position (800px = 20 items)
@@ -861,8 +861,8 @@ fn test_scroll_driven_no_layout_side_effects_on_visible_range() {
 
     // Create list with fixed configuration
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(400.0); // 10 items visible
 
     // Set scroll offset ONCE - fixed for all passes

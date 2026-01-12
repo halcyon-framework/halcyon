@@ -40,8 +40,8 @@ fn test_nested_scroll_area_isolation() {
 
     // Step 3: Create outer List as child of outer_content
     let mut outer_list = List::new(SelectionMode::Single);
-    outer_list.set_item_count(100);
-    outer_list.set_item_height(24.0);
+    outer_list.set_item_count_for_test(100);
+    outer_list.set_item_height_for_test(24.0);
     outer_list.set_viewport_height(200.0);
     outer_list.set_visible_range(0..10); // Initial range
     let outer_list_id = tree.add_child(outer_content, Box::new(outer_list), None, 0);
@@ -51,8 +51,8 @@ fn test_nested_scroll_area_isolation() {
 
     // Step 5: Create inner List
     let mut inner_list = List::new(SelectionMode::Single);
-    inner_list.set_item_count(50);
-    inner_list.set_item_height(24.0);
+    inner_list.set_item_count_for_test(50);
+    inner_list.set_item_height_for_test(24.0);
     inner_list.set_viewport_height(100.0);
     inner_list.set_visible_range(0..5); // Initial range
     let inner_list_id = tree.add_child(inner_content, Box::new(inner_list), None, 0);
@@ -140,8 +140,8 @@ fn test_directly_nested_scroll_area_not_traversed() {
     let inner_content = tree.add_child(root, placeholder(), None, 0);
 
     let mut inner_list = List::new(SelectionMode::Single);
-    inner_list.set_item_count(50);
-    inner_list.set_item_height(24.0);
+    inner_list.set_item_count_for_test(50);
+    inner_list.set_item_height_for_test(24.0);
     inner_list.set_viewport_height(100.0);
     inner_list.set_visible_range(0..5);
     let inner_list_id = tree.add_child(inner_content, Box::new(inner_list), None, 0);
@@ -195,8 +195,8 @@ fn test_sibling_scroll_areas_independent() {
     // First ScrollArea with its List
     let content_a = tree.add_child(root, placeholder(), None, 0);
     let mut list_a = List::new(SelectionMode::Single);
-    list_a.set_item_count(100);
-    list_a.set_item_height(24.0);
+    list_a.set_item_count_for_test(100);
+    list_a.set_item_height_for_test(24.0);
     list_a.set_viewport_height(200.0);
     list_a.set_visible_range(0..10);
     let list_a_id = tree.add_child(content_a, Box::new(list_a), None, 0);
@@ -210,8 +210,8 @@ fn test_sibling_scroll_areas_independent() {
     // Second ScrollArea with its List
     let content_b = tree.add_child(root, placeholder(), None, 0);
     let mut list_b = List::new(SelectionMode::Single);
-    list_b.set_item_count(100);
-    list_b.set_item_height(24.0);
+    list_b.set_item_count_for_test(100);
+    list_b.set_item_height_for_test(24.0);
     list_b.set_viewport_height(200.0);
     list_b.set_visible_range(0..10);
     let list_b_id = tree.add_child(content_b, Box::new(list_b), None, 0);

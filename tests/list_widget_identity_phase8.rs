@@ -118,8 +118,8 @@ fn test_case_a_same_slot_same_logical_no_rebind() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(400.0);
     list.set_visible_range(10..20);
 
@@ -184,8 +184,8 @@ fn test_case_b_same_slot_different_logical_rebind_called() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(400.0);
     list.set_visible_range(10..20);
 
@@ -260,8 +260,8 @@ fn test_identity_is_logical_index() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(400.0);
     list.set_visible_range(10..20);
 
@@ -312,8 +312,8 @@ fn test_rebind_called_on_first_layout() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(10);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(10);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(400.0);
     list.set_visible_range(0..10);
 
@@ -350,8 +350,8 @@ fn test_rebind_called_on_index_change() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(40.0); // Just 1 item visible
     list.set_visible_range(0..1);
 
@@ -394,8 +394,8 @@ fn test_rebind_not_called_when_index_unchanged() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(10);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(10);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(400.0);
     list.set_visible_range(0..10);
 
@@ -436,8 +436,8 @@ fn test_identity_independent_of_slot_position() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(200.0);
     list.set_visible_range(0..5);
 
@@ -515,8 +515,8 @@ fn test_deterministic_rebinding() {
         let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
         let mut list = List::new(SelectionMode::Single);
-        list.set_item_count(100);
-        list.set_item_height(40.0);
+        list.set_item_count_for_test(100);
+        list.set_item_height_for_test(40.0);
         list.set_viewport_height(200.0);
         list.set_visible_range(visible_ranges[0].clone());
 
@@ -571,8 +571,8 @@ fn test_scroll_away_and_back_rebinds() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(200.0);
     list.set_visible_range(0..5);
 
@@ -634,8 +634,8 @@ fn test_partial_scroll_same_indices_no_rebind() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(200.0);
     list.set_visible_range(0..5);
 
@@ -692,8 +692,8 @@ fn test_rebind_to_index_zero() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(40.0); // 1 item visible
     list.set_visible_range(50..51); // Start at logical 50
 
@@ -734,8 +734,8 @@ fn test_repeated_layouts_stable() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(10);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(10);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(400.0);
     list.set_visible_range(0..10);
 

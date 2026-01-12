@@ -107,8 +107,8 @@ fn test_selection_survives_scroll_away_and_back() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(200.0); // ~5 items visible
     list.set_visible_range(0..5);
 
@@ -203,8 +203,8 @@ fn test_selection_survives_slot_reuse_for_different_item() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(40.0); // Only 1 item visible
     list.set_visible_range(0..1);
 
@@ -302,8 +302,8 @@ fn test_multi_selection_survives_widget_reuse() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Multi);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(200.0);
     list.set_visible_range(0..5);
 
@@ -401,8 +401,8 @@ fn test_listitem_no_internal_selection_state() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(40.0);
     list.set_visible_range(0..1);
 
@@ -468,8 +468,8 @@ fn test_focus_survives_widget_reuse() {
     let tree = Box::leak(Box::new(halcyon::core::widget_tree::WidgetTree::new()));
 
     let mut list = List::new(SelectionMode::Single);
-    list.set_item_count(100);
-    list.set_item_height(40.0);
+    list.set_item_count_for_test(100);
+    list.set_item_height_for_test(40.0);
     list.set_viewport_height(200.0);
     list.set_visible_range(0..5);
 
