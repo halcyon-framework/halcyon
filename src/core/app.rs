@@ -339,7 +339,7 @@ pub(crate) fn process_linked_scroll_intents(
 
         // Find all ScrollAreas in this group and set their anchor
         for &node_id in &all_nodes {
-            if let Some((mut widget, _children, rect)) = tree.take_widget(node_id) {
+            if let Some((mut widget, _children, _rect)) = tree.take_widget(node_id) {
                 if let Some(scroll_area) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
                     // Check if this ScrollArea is in the target group
                     if scroll_area.scroll_group() == Some(group_id) {
@@ -350,7 +350,9 @@ pub(crate) fn process_linked_scroll_intents(
                         scroll_area.set_linked_anchor(anchor, intent_axis);
                     }
                 }
-                tree.restore_widget(node_id, widget, rect);
+                // RFC-HAL-141: Use replace_widget_only since rect is unchanged.
+                // restore_widget requires LayoutAuthority, but this is scroll state mutation.
+                tree.replace_widget_only(node_id, widget);
             }
         }
     }
