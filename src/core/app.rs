@@ -3652,11 +3652,13 @@ impl App {
                                 let dt_secs = frame_time.dt.as_secs_f32();
                                 widget_tree.update_scroll_animations(dt_secs);
 
+                                // Get active root for this frame (used by geometry update, event routing, and scene building)
+                                let active_root = app_root.active_root_node();
+
                                 // RFC-HAL-088 Stage 3: Recompute positions and viewports for hit-testing
                                 // RFC-HAL-141: Must hold Layout authority for geometry mutations.
                                 {
                                     let _layout_authority = LayoutAuthorityGuard::enter();
-                                    let active_root = app_root.active_root_node();
                                     compute_absolute_positions(
                                         &mut widget_tree,
                                         active_root,
