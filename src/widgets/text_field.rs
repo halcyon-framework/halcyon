@@ -158,8 +158,10 @@ pub struct TextField {
     state: TextFieldState,
     focused: bool,
     hover: bool,
-    last_blink_ms: Cell<u64>,
-    caret_visible: Cell<bool>,
+    /// RFC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
+    blink_last_ms: Cell<u64>,
+    /// RFC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
+    blink_caret_visible: Cell<bool>,
     config: TextFieldConfig,
     // RFC-HAL-109 Stage F: Single-line vs multi-line editing policy
     editing_policy: TextEditingPolicy,
@@ -179,8 +181,8 @@ impl TextField {
             state: TextFieldState::new(),
             focused: false,
             hover: false,
-            last_blink_ms: Cell::new(0),
-            caret_visible: Cell::new(false),
+            blink_last_ms: Cell::new(0),
+            blink_caret_visible: Cell::new(false),
             config: TextFieldConfig::default(),
             editing_policy: TextEditingPolicy::single_line(),
             layout_dirty: Cell::new(true),
@@ -194,8 +196,8 @@ impl TextField {
     fn update_caret_blink(&self, cx: &EventContext, blink_interval_ms: u64) {
         delegate::update_caret_blink(
             self.focused,
-            &self.last_blink_ms,
-            &self.caret_visible,
+            &self.blink_last_ms,
+            &self.blink_caret_visible,
             cx.frame_time_ms(),
             blink_interval_ms,
         );
@@ -205,8 +207,8 @@ impl TextField {
     fn update_caret_blink_from_frame_time(&self, now_ms: u64, blink_interval_ms: u64) {
         delegate::update_caret_blink(
             self.focused,
-            &self.last_blink_ms,
-            &self.caret_visible,
+            &self.blink_last_ms,
+            &self.blink_caret_visible,
             now_ms,
             blink_interval_ms,
         );
@@ -247,7 +249,11 @@ impl TextField {
 
     /// Reset caret blink to visible
     fn reset_caret_blink(&self, cx: &EventContext) {
-        delegate::reset_caret_blink(&self.last_blink_ms, &self.caret_visible, cx.frame_time_ms());
+        delegate::reset_caret_blink(
+            &self.blink_last_ms,
+            &self.blink_caret_visible,
+            cx.frame_time_ms(),
+        );
     }
 
     // =========================================================================
@@ -723,7 +729,7 @@ impl Widget for TextField {
             }
 
             // Build caret background span if focused and visible
-            if self.focused && self.caret_visible.get() {
+            if self.focused && self.blink_caret_visible.get() {
                 let caret_x_logical = self.caret_x_from_boundaries(caret_idx);
                 backgrounds.push(TextBackgroundSpan {
                     x_offset: caret_x_logical,
@@ -754,7 +760,7 @@ impl Widget for TextField {
             }
 
             // Draw caret even when empty (for empty field with focus)
-            if self.focused && self.caret_visible.get() {
+            if self.focused && self.blink_caret_visible.get() {
                 let caret_background = vec![TextBackgroundSpan {
                     x_offset: 0.0,
                     y_offset: 0.0,
@@ -773,7 +779,7 @@ impl Widget for TextField {
             }
         } else {
             // No text and no placeholder - just draw caret if focused
-            if self.focused && self.caret_visible.get() {
+            if self.focused && self.blink_caret_visible.get() {
                 let caret_background = vec![TextBackgroundSpan {
                     x_offset: 0.0,
                     y_offset: 0.0,
@@ -989,6 +995,7 @@ impl Widget for TextField {
                         self.record_edit(before, edit_kind, timestamp);
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
+                        self.state.layout_cache.mark_stale();
                         cx.invalidate_layout();
                         cursor_moved = true;
                     }
@@ -1005,6 +1012,7 @@ impl Widget for TextField {
                         self.record_edit(before, edit_kind, timestamp);
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
+                        self.state.layout_cache.mark_stale();
                         cx.invalidate_layout();
                         cursor_moved = true;
                     }
@@ -1023,6 +1031,7 @@ impl Widget for TextField {
                         self.record_edit(before, edit_kind, timestamp);
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
+                        self.state.layout_cache.mark_stale();
                         cx.invalidate_layout();
                         return true;
                     }
@@ -1123,6 +1132,7 @@ impl Widget for TextField {
                         self.record_edit(before, EditKind::Cut, timestamp);
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
+                        self.state.layout_cache.mark_stale();
                         cx.invalidate_layout();
                         self.reset_caret_blink(cx);
                     }
@@ -1154,6 +1164,7 @@ impl Widget for TextField {
                             self.state.document.mark_modified();
                             self.reset_caret_blink(cx);
                             self.layout_dirty.set(true);
+                            self.state.layout_cache.mark_stale();
                             cx.invalidate_layout();
                         }
                     }
@@ -1180,6 +1191,7 @@ impl Widget for TextField {
                 self.state.document.mark_modified();
                 self.reset_caret_blink(cx);
                 self.layout_dirty.set(true);
+                self.state.layout_cache.mark_stale();
                 cx.invalidate_layout();
                 true
             }
@@ -1224,6 +1236,7 @@ impl Widget for TextField {
                         self.state.document.mark_modified();
                         self.reset_caret_blink(cx);
                         self.layout_dirty.set(true);
+                        self.state.layout_cache.mark_stale();
                         cx.invalidate_layout();
                         true
                     }
@@ -1256,14 +1269,14 @@ impl Widget for TextField {
     fn on_focus(&mut self, cx: &mut EventContext) {
         tracing::info!("TextField: on_focus");
         self.focused = true;
-        self.caret_visible.set(true);
-        self.last_blink_ms.set(cx.frame_time_ms());
+        self.blink_caret_visible.set(true);
+        self.blink_last_ms.set(cx.frame_time_ms());
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
         tracing::info!("TextField: on_blur");
         self.focused = false;
-        self.caret_visible.set(false);
+        self.blink_caret_visible.set(false);
         // Clear drag mode on blur
         self.state.drag_mode = TextFieldDragMode::None;
         // RFC-HAL-055 Stage 1.1: Clear IME composition on blur

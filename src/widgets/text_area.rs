@@ -203,8 +203,10 @@ pub struct TextArea {
     state: TextAreaState,
     focused: bool,
     hover: bool,
-    last_blink_ms: Cell<u64>,
-    caret_visible: Cell<bool>,
+    /// RFC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
+    blink_last_ms: Cell<u64>,
+    /// RFC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
+    blink_caret_visible: Cell<bool>,
     config: TextAreaConfig,
     // RFC-HAL-109 Stage F: Single-line vs multi-line editing policy
     editing_policy: TextEditingPolicy,
@@ -270,8 +272,8 @@ impl TextArea {
             state: TextAreaState::new(),
             focused: false,
             hover: false,
-            last_blink_ms: Cell::new(0),
-            caret_visible: Cell::new(false),
+            blink_last_ms: Cell::new(0),
+            blink_caret_visible: Cell::new(false),
             config: TextAreaConfig::default(),
             editing_policy: TextEditingPolicy::multi_line(),
             layout_dirty: Cell::new(true),
@@ -323,8 +325,8 @@ impl TextArea {
     fn update_caret_blink(&self, cx: &EventContext, blink_interval_ms: u64) {
         delegate::update_caret_blink(
             self.focused,
-            &self.last_blink_ms,
-            &self.caret_visible,
+            &self.blink_last_ms,
+            &self.blink_caret_visible,
             cx.frame_time_ms(),
             blink_interval_ms,
         );
@@ -333,8 +335,8 @@ impl TextArea {
     fn update_caret_blink_from_frame_time(&self, now_ms: u64, blink_interval_ms: u64) {
         delegate::update_caret_blink(
             self.focused,
-            &self.last_blink_ms,
-            &self.caret_visible,
+            &self.blink_last_ms,
+            &self.blink_caret_visible,
             now_ms,
             blink_interval_ms,
         );
@@ -375,7 +377,11 @@ impl TextArea {
     // =========================================================================
 
     fn reset_caret_blink(&self, cx: &EventContext) {
-        delegate::reset_caret_blink(&self.last_blink_ms, &self.caret_visible, cx.frame_time_ms());
+        delegate::reset_caret_blink(
+            &self.blink_last_ms,
+            &self.blink_caret_visible,
+            cx.frame_time_ms(),
+        );
     }
 
     fn capture_snapshot(&self) -> EditSnapshot {
@@ -1543,24 +1549,22 @@ impl Widget for TextArea {
                         let overlap_start = sel_start.max(run_start);
                         let overlap_end = sel_end.min(run_end);
 
-                        // Calculate X positions for selection span
+                        // RFC-HAL-141: Calculate X positions using layout cache boundaries,
+                        // not paint-phase text_engine.measure() calls.
+                        // Boundaries have absolute x_logical from line start;
+                        // subtract run_x to get positions relative to run.
                         let sel_x_start = if overlap_start == run_start {
                             0.0 // Relative to run start
                         } else {
-                            // Measure text before selection start
-                            let prefix = &run_text[..(overlap_start - run_start)];
-                            let (prefix_w, _) = cx.text_engine.measure(prefix, font_size);
-                            prefix_w
+                            // Use cached boundary x_logical instead of measure()
+                            self.state.layout_cache.caret_x_for_byte(overlap_start) - run_x
                         };
 
                         let sel_x_end = if overlap_end == run_end {
                             run.width
                         } else {
-                            // Measure text up to selection end
-                            let selected_prefix = &run_text[..(overlap_end - run_start)];
-                            let (sel_prefix_w, _) =
-                                cx.text_engine.measure(selected_prefix, font_size);
-                            sel_prefix_w
+                            // Use cached boundary x_logical instead of measure()
+                            self.state.layout_cache.caret_x_for_byte(overlap_end) - run_x
                         };
 
                         let sel_width = sel_x_end - sel_x_start;
@@ -1611,7 +1615,7 @@ impl Widget for TextArea {
 
         // RFC-EXIT-A1: Caret as text-native vertical bar
         // Rendered after all text nodes so it appears above glyphs
-        if self.focused && self.caret_visible.get() {
+        if self.focused && self.blink_caret_visible.get() {
             let (_, caret_x) = self.caret_position(self.state.cursor.pos);
             let caret_y = self.caret_content_y();
             let caret_top = caret_y - scroll_y;
@@ -2150,6 +2154,7 @@ impl Widget for TextArea {
                         self.record_edit(before, edit_kind, timestamp);
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
+                        self.state.layout_cache.mark_stale();
                         cx.invalidate_layout();
                         // Typing MUST trigger focus visibility (caret follow)
                         self.needs_focus_visibility_update.set(true);
@@ -2187,6 +2192,7 @@ impl Widget for TextArea {
                         self.record_edit(before, edit_kind, timestamp);
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
+                        self.state.layout_cache.mark_stale();
                         cx.invalidate_layout();
                         cursor_moved = true;
                     }
@@ -2203,6 +2209,7 @@ impl Widget for TextArea {
                         self.record_edit(before, edit_kind, timestamp);
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
+                        self.state.layout_cache.mark_stale();
                         cx.invalidate_layout();
                         cursor_moved = true;
                     }
@@ -2221,6 +2228,7 @@ impl Widget for TextArea {
                         self.record_edit(before, edit_kind, timestamp);
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
+                        self.state.layout_cache.mark_stale();
                         cx.invalidate_layout();
                         return true;
                     }
@@ -2322,6 +2330,7 @@ impl Widget for TextArea {
                         self.record_edit(before, EditKind::Cut, timestamp);
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
+                        self.state.layout_cache.mark_stale();
                         cx.invalidate_layout();
                         self.update_focus_visibility();
                         self.reset_caret_blink(cx);
@@ -2353,6 +2362,7 @@ impl Widget for TextArea {
                             self.record_edit(before, EditKind::Paste, timestamp);
                             self.state.document.mark_modified();
                             self.layout_dirty.set(true);
+                            self.state.layout_cache.mark_stale();
                             cx.invalidate_layout();
                             // Typing MUST trigger focus visibility (caret follow)
                             self.needs_focus_visibility_update.set(true);
@@ -2382,6 +2392,7 @@ impl Widget for TextArea {
                 self.record_edit(before, edit_kind, timestamp);
                 self.state.document.mark_modified();
                 self.layout_dirty.set(true);
+                self.state.layout_cache.mark_stale();
                 cx.invalidate_layout();
                 // Typing MUST trigger focus visibility (caret follow)
                 self.needs_focus_visibility_update.set(true);
@@ -2426,6 +2437,7 @@ impl Widget for TextArea {
                     self.record_edit(before, EditKind::ImeCommit, timestamp);
                     self.state.document.mark_modified();
                     self.layout_dirty.set(true);
+                    self.state.layout_cache.mark_stale();
                     cx.invalidate_layout();
                     // Typing MUST trigger focus visibility (caret follow)
                     self.needs_focus_visibility_update.set(true);
@@ -2463,13 +2475,13 @@ impl Widget for TextArea {
 
     fn on_focus(&mut self, cx: &mut EventContext) {
         self.focused = true;
-        self.caret_visible.set(true);
-        self.last_blink_ms.set(cx.frame_time_ms());
+        self.blink_caret_visible.set(true);
+        self.blink_last_ms.set(cx.frame_time_ms());
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
-        self.caret_visible.set(false);
+        self.blink_caret_visible.set(false);
         self.state.drag_mode = TextAreaDragMode::None;
         self.state.clear_composition();
         self.state.undo_history.resume();
@@ -2721,10 +2733,10 @@ impl TextArea {
     }
 
     /// Compute caret rect in S_layout coordinates for given visual scroll.
-    /// Returns None if caret_visible is false.
+    /// Returns None if blink_caret_visible is false.
     /// INV-D.CARET1-2: Caret geometry in S_content, transformed to S_layout.
     pub fn caret_rect_for_test(&self, scroll_y_visual: f32) -> Option<crate::core::math::RectF> {
-        if !self.caret_visible.get() {
+        if !self.blink_caret_visible.get() {
             return None;
         }
         let text_viewport = self.text_viewport();
@@ -2830,8 +2842,8 @@ impl TextArea {
     }
 
     /// Force caret visible for paint tests.
-    pub fn set_caret_visible_for_test(&mut self, visible: bool) {
-        self.caret_visible.set(visible);
+    pub fn set_blink_caret_visible_for_test(&mut self, visible: bool) {
+        self.blink_caret_visible.set(visible);
     }
 
     /// Set layout rect for geometry tests.

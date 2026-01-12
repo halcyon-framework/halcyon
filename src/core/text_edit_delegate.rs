@@ -18,6 +18,50 @@
 //
 // Violation of this contract = immediate revert.
 // ============================================================================
+//
+// ============================================================================
+// RFC-HAL-159: TEXT OWNERSHIP INVARIANTS (Negative Constraints)
+// ============================================================================
+//
+// These invariants define what text widgets MUST NOT do. Violations are
+// structural defects that cannot be "fixed later" — they indicate incorrect
+// architecture.
+//
+// INV-TEXT-NO-DOC-MUTATE-PAINT:
+//   Widgets MUST NOT mutate document (TextDocument) during paint.
+//   Document mutations occur ONLY during event handlers.
+//
+// INV-TEXT-NO-SEL-MUTATE-PAINT:
+//   Widgets MUST NOT mutate selection (Selection, TextCursor.pos) during paint.
+//   Selection mutations occur ONLY during event handlers.
+//
+// INV-TEXT-NO-DOC-MUTATE-LAYOUT:
+//   Layout phase MUST NOT mutate document content.
+//   Layout may only read document to compute layout cache.
+//
+// INV-TEXT-CACHE-LAYOUT-ONLY:
+//   Text layout cache (lines, boundaries, metrics) may ONLY be written during
+//   layout phase. Paint and event handlers read-only.
+//
+// INV-TEXT-BLINK-VISUAL-ONLY:
+//   Caret blink state (blink_last_ms, blink_caret_visible) is visual-only.
+//   Must use AllowPaintMutationGuard when mutated during paint.
+//   Field names MUST use `blink_` prefix per INV-WIDGET-VISUAL-PREFIX.
+//
+// INV-TEXT-SINGLE-OWNER:
+//   Each text concern has exactly one owner:
+//   - Document content: Input/edit reducers (event phase)
+//   - Selection/cursor position: Input/commands (event phase)
+//   - Layout cache: Layout phase
+//   - Blink state: Paint phase (with guard)
+//
+// Enforcement:
+//   - Grep: no document mutation in paint()
+//   - Grep: no selection mutation in paint()
+//   - Grep: blink fields use blink_* prefix
+//   - Code review: new text state requires explicit phase documentation
+//
+// ============================================================================
 
 use std::cell::Cell;
 

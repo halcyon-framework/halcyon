@@ -3,6 +3,40 @@
 //! Caches shaped lines and cluster boundaries for the TextEdit widget.
 //! Invalidates when document version or layout width changes.
 
+// ============================================================================
+// RFC-HAL-141 TEXT GEOMETRY CONSUMPTION INVARIANTS
+// ============================================================================
+//
+// These invariants enforce correct geometry derivation discipline for text widgets.
+// All text geometry (caret position, selection bounds, hit-testing) MUST be derived
+// from cached layout data, never recomputed during paint/event phases.
+//
+// INV-TEXT-GEOM-CACHE-ONLY:
+//     All text geometry derivation MUST read from TextLayoutCache.
+//     Paint and event handlers MUST NOT call text_engine.measure() or similar.
+//     Rationale: Geometry is computed once during layout, then read-only.
+//
+// INV-TEXT-NO-PAINT-MEASURE:
+//     The paint phase MUST NOT call text_engine.measure(), text_engine.shape()
+//     for geometry computation (shaping for rendering is allowed).
+//     Selection X positions, caret positions use cached boundaries only.
+//     Rationale: Measuring during paint recomputes what layout already cached.
+//
+// INV-TEXT-BOUNDARY-LOOKUP:
+//     Caret and selection X positions MUST use caret_x_for_byte() or boundaries().
+//     These read from pre-computed ClusterBoundary.x_logical values.
+//     Never use prefix measurement or substring shaping for position lookup.
+//
+// INV-TEXT-LINE-Y-LOOKUP:
+//     Line Y positions MUST use line_y() which reads from cached Line heights.
+//     Never compute line positions by re-summing or re-measuring.
+//
+// INV-TEXT-CACHE-FRESHNESS:
+//     (K.INV1) Cache MUST be rebuilt before any boundary lookup after mutation.
+//     is_fresh_for_doc_len() guards against stale cache access.
+//
+// ============================================================================
+
 use crate::core::editing::ClusterBoundary;
 use crate::core::paragraph::{LayoutParams, Line, Paragraph, ParagraphLayoutEngine};
 use crate::core::scene::Color;
@@ -42,6 +76,11 @@ pub struct TextLayoutCache {
     cached_doc_len: usize,
     /// Caret thickness for content width calculation (theme-backed)
     caret_thickness: f32,
+    /// RFC-HAL-141: Debug-only staleness flag.
+    /// Set true by mark_stale(), set false by rebuild().
+    /// Getters assert this is false in debug builds.
+    #[cfg(debug_assertions)]
+    is_stale: bool,
 }
 
 impl TextLayoutCache {
@@ -59,6 +98,8 @@ impl TextLayoutCache {
             line_height: font_size * 1.2, // Default line height
             cached_doc_len: 0,
             caret_thickness: 2.0, // Default matches theme.typography.caret_thickness
+            #[cfg(debug_assertions)]
+            is_stale: true, // Start stale, rebuild() clears
         }
     }
 
@@ -80,6 +121,46 @@ impl TextLayoutCache {
     pub fn cached_doc_len(&self) -> usize {
         self.cached_doc_len
     }
+
+    /// RFC-HAL-141: Mark cache as stale after document mutation.
+    ///
+    /// Must be called whenever the document is mutated. rebuild() clears staleness.
+    /// Geometry getters will panic in debug builds if cache is stale.
+    #[inline]
+    pub fn mark_stale(&mut self) {
+        #[cfg(debug_assertions)]
+        {
+            self.is_stale = true;
+        }
+    }
+
+    /// RFC-HAL-141: Hard freshness assertion for debug builds.
+    ///
+    /// Panics if cache is stale (mark_stale was called without subsequent rebuild).
+    /// This is the single enforcement point for cache freshness.
+    /// Called automatically by all geometry getters.
+    ///
+    /// # Arguments
+    /// * `context` - Call site identifier for diagnostic messages
+    ///
+    /// # Panics
+    /// Panics in debug builds if `is_stale == true`, indicating
+    /// a geometry read after mutation without layout rebuild.
+    #[cfg(debug_assertions)]
+    #[inline]
+    fn assert_fresh(&self, context: &str) {
+        assert!(
+            !self.is_stale,
+            "[{}] TextLayoutCache STALE: mark_stale() was called but rebuild() was not. \
+             Geometry read after mutation without layout rebuild is forbidden.",
+            context
+        );
+    }
+
+    /// RFC-HAL-141: No-op in release builds.
+    #[cfg(not(debug_assertions))]
+    #[inline]
+    fn assert_fresh(&self, _context: &str) {}
 
     /// Rebuild cache from document text.
     ///
@@ -150,30 +231,41 @@ impl TextLayoutCache {
         self.cached_version = document_version;
         self.cached_width = layout_width;
         self.cached_doc_len = text.len();
+
+        // RFC-HAL-141: Clear staleness after successful rebuild
+        #[cfg(debug_assertions)]
+        {
+            self.is_stale = false;
+        }
     }
 
     /// Get the shaped lines.
     pub fn lines(&self) -> &[Line] {
+        self.assert_fresh("lines");
         &self.lines
     }
 
     /// Get the cluster boundaries.
     pub fn boundaries(&self) -> &[ClusterBoundary] {
+        self.assert_fresh("boundaries");
         &self.boundaries
     }
 
     /// Get total content height.
     pub fn content_height(&self) -> f32 {
+        self.assert_fresh("content_height");
         self.content_height
     }
 
     /// S1.INV5: Get max line width for horizontal scroll.
     pub fn content_width(&self) -> f32 {
+        self.assert_fresh("content_width");
         self.content_width
     }
 
     /// Get line height for cursor calculations.
     pub fn line_height(&self) -> f32 {
+        self.assert_fresh("line_height");
         self.line_height
     }
 
@@ -209,15 +301,22 @@ impl TextLayoutCache {
     /// Force cache invalidation.
     pub fn invalidate(&mut self) {
         self.cached_version = u64::MAX;
+        // RFC-HAL-141: Also mark stale since cache is now invalid
+        #[cfg(debug_assertions)]
+        {
+            self.is_stale = true;
+        }
     }
 
     /// Get the Y position for a given line index.
     pub fn line_y(&self, line_index: usize) -> f32 {
+        self.assert_fresh("line_y");
         self.lines.iter().take(line_index).map(|l| l.height).sum()
     }
 
     /// Get line count.
     pub fn line_count(&self) -> usize {
+        self.assert_fresh("line_count");
         self.lines.len().max(1)
     }
 
@@ -228,6 +327,7 @@ impl TextLayoutCache {
     ///
     /// Returns 0.0 if byte_pos is not found in boundaries.
     pub fn caret_x_for_byte(&self, byte_pos: usize) -> f32 {
+        self.assert_fresh("caret_x_for_byte");
         for b in &self.boundaries {
             if b.byte_start == byte_pos {
                 return b.x_logical;
@@ -279,5 +379,14 @@ impl TextLayoutCache {
             .collect();
         self.line_height = line_height;
         self.content_height = line_count as f32 * line_height;
+    }
+
+    /// RFC-HAL-141: Clear staleness flag for testing.
+    /// Must be called after injecting test data to allow getter access.
+    pub fn clear_stale_for_test(&mut self) {
+        #[cfg(debug_assertions)]
+        {
+            self.is_stale = false;
+        }
     }
 }
