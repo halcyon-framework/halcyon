@@ -1955,6 +1955,8 @@ impl WidgetTree {
                     .intersection(&scrollport)
                     .unwrap_or(RectF::zero());
 
+                // RFC-HAL-146: Assert layout authority before viewport mutation
+                assert_rect_mutation_authorized("compute_viewports_dfs: scroll container viewport");
                 node.viewport = node_viewport;
 
                 // Children inherit scrollport as their clip AND are marked inside_scrollport
@@ -1964,6 +1966,10 @@ impl WidgetTree {
                 // Inside a scroll container: viewport = scrollport (incoming_clip)
                 // Do NOT intersect with own absolute_paint_rect - content may be outside
                 // window bounds in layout space but scrollable into view
+                // RFC-HAL-146: Assert layout authority before viewport mutation
+                assert_rect_mutation_authorized(
+                    "compute_viewports_dfs: inside scrollport viewport",
+                );
                 node.viewport = incoming_clip;
 
                 // Continue passing the scrollport to descendants
@@ -1974,6 +1980,8 @@ impl WidgetTree {
                     .intersection(&node.absolute_paint_rect)
                     .unwrap_or(RectF::zero());
 
+                // RFC-HAL-146: Assert layout authority before viewport mutation
+                assert_rect_mutation_authorized("compute_viewports_dfs: normal viewport");
                 node.viewport = node_viewport;
 
                 // Determine clip to pass to children based on overflow mode
