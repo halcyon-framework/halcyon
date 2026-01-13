@@ -1,4 +1,4 @@
-//! RFC-HAL-083 Phase-3/4/5/6/7/8: SceneGraph Diff Engine
+//! RFC-HAL-083 Phase-3/4/5/6/7/8/11: SceneGraph Diff Engine
 //!
 //! # Purpose
 //!
@@ -43,7 +43,13 @@
 //! - `DebugCountingConsumer`: Test-only consumer that counts and stores reactions
 //! - End-to-end execution pipeline for dummy/test consumers (NO GPU/NO CACHE)
 //!
-//! # Non-Goals (Phase-3/4/5/6/7/8)
+//! # Phase-11 Additions
+//!
+//! - `trace_identity_changes`: Debug-only identity consumer for dry-run validation
+//! - Gated behind `HALCYON_TRACE_SCENE_IDENTITY=1` environment variable
+//! - Logs INSERT/REMOVE/STABLE/UPDATE keys to stderr for debugging
+//!
+//! # Non-Goals (Phase-3/4/5/6/7/8/11)
 //!
 //! - No property diffs (updates field stays empty)
 //! - No ordering/reorder detection
@@ -875,6 +881,93 @@ impl SceneDiffConsumer for DebugCountingConsumer {
 
     fn tracked_key_count(&self) -> usize {
         self.total_count()
+    }
+}
+
+// ============================================================================
+// RFC-HAL-083 Phase-11: Identity Consumption Dry-Run (Debug-Only)
+//
+// # Purpose
+//
+// Prove that the identity pipeline is usable by downstream systems without
+// wiring any caching. This is a signal quality verification phase.
+//
+// # Contract
+//
+// - Debug-only, gated behind HALCYON_TRACE_SCENE_IDENTITY=1
+// - No GPU buffers, no caching, no state across frames
+// - No allocations beyond small Vecs
+// - Never touches renderer code
+// ============================================================================
+
+/// Trace identity changes for debugging.
+///
+/// When `HALCYON_TRACE_SCENE_IDENTITY=1` is set, logs:
+/// - Insert keys (new this frame)
+/// - Remove keys (gone this frame)
+/// - Stable keys (present in both frames)
+///
+/// # Arguments
+///
+/// - `delta`: The computed scene diff
+/// - `current_keys`: Keys present in the current (new) frame
+///
+/// This function is a dry-run consumer that verifies signal quality before
+/// any real caching is implemented.
+#[cfg(debug_assertions)]
+pub fn trace_identity_changes(delta: &SceneDelta, current_keys: &[SceneNodeKey]) {
+    use std::sync::OnceLock;
+
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    let enabled = *ENABLED.get_or_init(|| std::env::var("HALCYON_TRACE_SCENE_IDENTITY").is_ok());
+
+    if !enabled {
+        return;
+    }
+
+    // Compute stable keys: in current but not in inserts (they were already there)
+    // and not in removes (they're still there)
+    let mut stable_keys: Vec<SceneNodeKey> = Vec::new();
+
+    // A key is stable if it's in current_keys but NOT in inserts (new) and NOT in removes (gone)
+    // Since inserts are keys NEW to this frame, stable = current - inserts
+    // Removes are keys GONE from this frame, so they're not in current_keys anyway
+    for key in current_keys {
+        let is_insert = delta.inserts.iter().any(|k| k == key);
+        if !is_insert {
+            stable_keys.push(*key);
+        }
+    }
+
+    // Only log if there's something to report
+    if delta.is_empty() && stable_keys.is_empty() {
+        return;
+    }
+
+    eprintln!("[IDENTITY TRACE] Frame diff:");
+    if !delta.inserts.is_empty() {
+        eprintln!("  INSERT ({}):", delta.inserts.len());
+        for key in &delta.inserts {
+            eprintln!("    {:?}", key);
+        }
+    }
+    if !delta.removes.is_empty() {
+        eprintln!("  REMOVE ({}):", delta.removes.len());
+        for key in &delta.removes {
+            eprintln!("    {:?}", key);
+        }
+    }
+    if !stable_keys.is_empty() {
+        eprintln!("  STABLE ({}):", stable_keys.len());
+        for key in &stable_keys {
+            eprintln!("    {:?}", key);
+        }
+    }
+    if !delta.updates.is_empty() {
+        eprintln!("  UPDATE ({}):", delta.updates.len());
+        for key in &delta.updates {
+            eprintln!("    {:?}", key);
+        }
     }
 }
 
