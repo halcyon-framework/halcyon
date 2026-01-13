@@ -1,4 +1,4 @@
-//! RFC-HAL-083 Phase-3/4/5: SceneGraph Diff Engine
+//! RFC-HAL-083 Phase-3/4/5/6: SceneGraph Diff Engine
 //!
 //! # Purpose
 //!
@@ -25,12 +25,18 @@
 //! - `DeltaReactionIter`: Iterator adapter for consuming deltas through the contract
 //! - `SceneDelta::into_reactions()`: The ONLY sanctioned consumption path
 //!
-//! # Non-Goals (Phase-3/4/5)
+//! # Phase-6 Additions
+//!
+//! - `SceneDiffConsumer`: Sealed trait for consuming reactions (passive in Phase-6)
+//! - `SceneDiffConsumers`: Registration container with deterministic dispatch order
+//! - Consumer registration is explicit, ordered, non-magical
+//!
+//! # Non-Goals (Phase-3/4/5/6)
 //!
 //! - No property diffs (updates field stays empty)
 //! - No ordering/reorder detection
 //! - No GPU cache or buffer reuse
-//! - No execution of reactions (Phase-5 is descriptive only)
+//! - No execution of reactions (requires Phase-7)
 
 use crate::core::scene::{SceneGraph, SceneNode};
 use crate::core::scene_identity::SceneNodeKey;
@@ -398,6 +404,189 @@ impl Iterator for DeltaReactionIter {
 impl ExactSizeIterator for DeltaReactionIter {}
 
 // ============================================================================
+// RFC-HAL-083 Phase-6: Diff Consumer Registration (NON-OPERATIONAL)
+// ============================================================================
+//
+// # Purpose
+//
+// Define a formal registration mechanism for SceneDiff consumers.
+// This phase establishes WHO may subscribe to reactions and HOW subscriptions
+// are expressed, while keeping all behavior inert.
+//
+// # Binding Constraints
+//
+// 1. Consumption remains IDENTITY-ONLY:
+//    - Consumers receive `DeltaReaction`, never raw keys
+//    - No SceneGraph access during consumption
+//    - No access to SceneDelta internals
+//
+// 2. Registration is:
+//    - Explicit: consumers must opt-in via registration
+//    - Ordered: dispatch order is deterministic (registration order)
+//    - Non-magical: no global singletons, no implicit registration
+//
+// 3. Registered consumers MUST NOT:
+//    - Execute reactions (forbidden in Phase-6)
+//    - Allocate or free resources
+//    - Touch renderer, GPU, or scheduler
+//    - Have observable side effects
+//
+// # Phase-6 Status
+//
+// - Consumers are PASSIVE
+// - Execution is FORBIDDEN
+// - All methods are NOPs or return descriptive data only
+//
+// # Phase-7 Activation (future)
+//
+// Phase-7 is required to:
+// - Enable `process_delta` to execute reactions
+// - Wire consumers into the render loop
+// - Allow resource allocation/deallocation
+//
+// These extensions require explicit RFC-HAL-083 Phase-7 approval.
+// ============================================================================
+
+/// Trait for consuming SceneDelta reactions.
+///
+/// This is a SEALED trait - implementations declare intent but do NOT
+/// execute reactions in Phase-6. All methods must be side-effect-free.
+///
+/// # Contract
+///
+/// - Consumers receive `DeltaReaction` via `process_delta`
+/// - No SceneGraph access, no raw key access
+/// - Registration order determines dispatch order
+/// - Phase-6: `process_delta` MUST be a NOP
+///
+/// # Phase-7 Activation
+///
+/// When Phase-7 lands, `process_delta` may:
+/// - Track keys for resource management
+/// - Queue operations for later execution
+/// - Update internal state
+///
+/// Until then, implementations MUST NOT have side effects.
+pub trait SceneDiffConsumer: std::fmt::Debug {
+    /// Human-readable name for debugging and registration diagnostics.
+    fn name(&self) -> &'static str;
+
+    /// Process a delta's reactions.
+    ///
+    /// # Phase-6 Contract
+    ///
+    /// This method MUST be a NOP in Phase-6. Implementations may iterate
+    /// the reactions for validation/testing but MUST NOT:
+    /// - Allocate resources
+    /// - Free resources
+    /// - Modify external state
+    /// - Interact with renderer/GPU/scheduler
+    ///
+    /// # Phase-7+ Contract
+    ///
+    /// When activated, this method may process reactions to:
+    /// - Track inserted keys for resource allocation
+    /// - Track removed keys for resource cleanup
+    /// - Track updated keys for cache invalidation
+    fn process_delta(&mut self, reactions: DeltaReactionIter);
+
+    /// Returns the number of keys this consumer is currently tracking.
+    ///
+    /// Phase-6: MUST return 0 (no tracking yet).
+    /// Phase-7+: May return actual tracked count.
+    fn tracked_key_count(&self) -> usize {
+        0
+    }
+}
+
+/// Registration container for SceneDiff consumers.
+///
+/// Holds consumers in deterministic order (registration order).
+/// Exposes iteration but not mutation during dispatch.
+///
+/// # Contract
+///
+/// - Consumers are stored in registration order
+/// - Dispatch iterates in registration order
+/// - No mutation allowed during dispatch
+/// - Phase-6: `dispatch` is a NOP
+///
+/// # Usage (Phase-7+)
+///
+/// ```ignore
+/// let mut consumers = SceneDiffConsumers::new();
+/// consumers.register(Box::new(MyConsumer::new()));
+///
+/// // After computing delta:
+/// consumers.dispatch(delta);
+/// ```
+#[derive(Debug, Default)]
+pub struct SceneDiffConsumers {
+    /// Registered consumers in registration order.
+    consumers: Vec<Box<dyn SceneDiffConsumer>>,
+}
+
+impl SceneDiffConsumers {
+    /// Create an empty consumer registry.
+    pub fn new() -> Self {
+        Self {
+            consumers: Vec::new(),
+        }
+    }
+
+    /// Register a consumer.
+    ///
+    /// Consumers are dispatched in registration order.
+    /// Duplicate registrations are allowed (same consumer called multiple times).
+    pub fn register(&mut self, consumer: Box<dyn SceneDiffConsumer>) {
+        self.consumers.push(consumer);
+    }
+
+    /// Returns the number of registered consumers.
+    pub fn consumer_count(&self) -> usize {
+        self.consumers.len()
+    }
+
+    /// Returns an iterator over consumer names (for diagnostics).
+    pub fn consumer_names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.consumers.iter().map(|c| c.name())
+    }
+
+    /// Dispatch a delta to all registered consumers.
+    ///
+    /// # Phase-6 Contract
+    ///
+    /// This method is a NOP in Phase-6. It does NOT call `into_reactions()`
+    /// or invoke any consumer methods. The delta is consumed but ignored.
+    ///
+    /// # Phase-7+ Contract
+    ///
+    /// When activated, this method will:
+    /// 1. Convert delta to reactions via `into_reactions()`
+    /// 2. For each consumer (in registration order):
+    ///    - Clone the reaction iterator (or collect to Vec)
+    ///    - Call `consumer.process_delta(reactions)`
+    ///
+    /// # Why consume the delta?
+    ///
+    /// Even though Phase-6 is a NOP, we consume the delta to:
+    /// - Establish the API contract
+    /// - Ensure callers don't accidentally reuse deltas
+    /// - Make the Phase-7 transition seamless
+    #[allow(unused_variables)]
+    pub fn dispatch(&mut self, delta: SceneDelta) {
+        // Phase-6: NOP - delta is consumed but not processed
+        // Phase-7: Will iterate consumers and call process_delta
+        let _ = delta; // Explicitly consume
+    }
+
+    /// Check if any consumers are registered.
+    pub fn is_empty(&self) -> bool {
+        self.consumers.is_empty()
+    }
+}
+
+// ============================================================================
 // RFC-HAL-083 Phase-3: Diff Tests
 // ============================================================================
 
@@ -638,5 +827,90 @@ mod tests {
 
         iter.next();
         assert_eq!(iter.len(), 0);
+    }
+
+    // ========================================================================
+    // RFC-HAL-083 Phase-6: Consumer Registration Tests
+    // ========================================================================
+
+    /// A test consumer that does nothing (Phase-6 compliant).
+    #[derive(Debug)]
+    struct TestConsumer {
+        name: &'static str,
+    }
+
+    impl TestConsumer {
+        fn new(name: &'static str) -> Self {
+            Self { name }
+        }
+    }
+
+    impl SceneDiffConsumer for TestConsumer {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+
+        fn process_delta(&mut self, _reactions: DeltaReactionIter) {
+            // Phase-6: NOP - must not have side effects
+        }
+    }
+
+    /// Test: Empty registry
+    #[test]
+    fn test_consumer_registry_empty() {
+        let consumers = SceneDiffConsumers::new();
+        assert!(consumers.is_empty());
+        assert_eq!(consumers.consumer_count(), 0);
+    }
+
+    /// Test: Consumer registration
+    #[test]
+    fn test_consumer_registration() {
+        let mut consumers = SceneDiffConsumers::new();
+
+        consumers.register(Box::new(TestConsumer::new("consumer_a")));
+        consumers.register(Box::new(TestConsumer::new("consumer_b")));
+
+        assert!(!consumers.is_empty());
+        assert_eq!(consumers.consumer_count(), 2);
+    }
+
+    /// Test: Consumer names in registration order
+    #[test]
+    fn test_consumer_names_order() {
+        let mut consumers = SceneDiffConsumers::new();
+
+        consumers.register(Box::new(TestConsumer::new("first")));
+        consumers.register(Box::new(TestConsumer::new("second")));
+        consumers.register(Box::new(TestConsumer::new("third")));
+
+        let names: Vec<_> = consumers.consumer_names().collect();
+        assert_eq!(names, vec!["first", "second", "third"]);
+    }
+
+    /// Test: Dispatch consumes delta (Phase-6 NOP)
+    #[test]
+    fn test_dispatch_consumes_delta() {
+        let mut consumers = SceneDiffConsumers::new();
+        consumers.register(Box::new(TestConsumer::new("test")));
+
+        let delta = SceneDelta {
+            inserts: vec![SceneNodeKey::new(1)],
+            removes: vec![SceneNodeKey::new(2)],
+            updates: vec![],
+        };
+
+        // Phase-6: dispatch is a NOP but consumes the delta
+        consumers.dispatch(delta);
+
+        // If we got here without panic, the test passes
+        // (delta was consumed, not used after dispatch)
+    }
+
+    /// Test: Default tracked_key_count is 0 (Phase-6)
+    #[test]
+    fn test_default_tracked_key_count() {
+        let consumer = TestConsumer::new("test");
+        assert_eq!(consumer.tracked_key_count(), 0);
     }
 }
