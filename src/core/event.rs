@@ -118,7 +118,7 @@ pub enum PointerEventKind {
 
 /// Pointer event with both global and local positions
 ///
-/// RFC-HAL-079 Phase-1: Every PointerEvent MUST carry a PointerId.
+/// RFC-HAL-079: Every PointerEvent MUST carry a PointerId.
 /// RFC-HAL-128 Stage 7 INV-S7-P1: Every PointerEvent MUST carry an explicit pointer_type.
 #[derive(Debug, Clone)]
 pub struct PointerEvent {
@@ -256,7 +256,7 @@ pub enum EventPhase {
 }
 
 // ============================================================================
-// RFC-HAL-079 Phase-1: Input Pipeline Phases
+// RFC-HAL-079: Input Pipeline Phases
 // ============================================================================
 
 /// RFC-HAL-079: Four-phase input pipeline.
@@ -282,12 +282,12 @@ pub enum InputPipelinePhase {
     /// Widget event handlers run in this phase.
     Routing,
     /// Gesture resolution, cleanup.
-    /// PostProcess is a placeholder today; gesture arena logic excluded from Phase-1.
+    /// PostProcess is a placeholder today; gesture arena is Phase-3 (not yet started).
     PostProcess,
 }
 
 // ============================================================================
-// RFC-HAL-079 Phase-1: Capture Modes
+// RFC-HAL-079: Capture Modes
 // ============================================================================
 
 /// RFC-HAL-079: Capture mode for pointer events.
@@ -816,7 +816,7 @@ pub enum CaptureError {
 ///   If a widget captures a pointer, it MUST receive pointer-up,
 ///   even if pointer leaves window bounds.
 ///
-/// RFC-HAL-079 Phase-1: Added CaptureMode support (Soft vs Hard).
+/// RFC-HAL-079: CaptureMode support (Soft vs Hard).
 /// INV-PC-MODE-EXPLICIT: Capture mode is set explicitly, never implicitly.
 /// INV-PC-MODE-HARD-PRIORITY: Hard capture always takes priority over Soft.
 ///

@@ -1,6 +1,20 @@
 // RFC-HAL-009: Event Routing Implementation
 // RFC-HAL-024 Stage 6: Uses absolute_paint_rect for all coordinate conversions
 // RFC-HAL-033: Input Fusion integration
+//
+// ============================================================================
+// RFC-HAL-079 Phase-2 COMPLETE — Interaction Substrate Frozen
+// ============================================================================
+//
+// The core input pipeline (PointerId, four phases, soft/hard capture, lifecycle
+// teardown) is complete and stable. Do not extend without entering Phase-3
+// (gesture arena). All capture mutations are phase-guarded and tested.
+//
+// Phase-3 scope (NOT YET STARTED):
+//   - GestureArbiter commit resolution
+//   - Multi-gesture conflict handling
+//   - PostProcess phase activation
+// ============================================================================
 
 use crate::core::event::{
     CancellationReason, Event, EventPhase, FocusManager, FusedInputEvent, GestureArbiter,
@@ -62,7 +76,7 @@ pub struct EventRouter {
     /// Set by dispatch_to_widget when EventContext::continuous_frames_requested() is true.
     /// Checked by app after event dispatch to schedule continuous redraws.
     continuous_frames_requested: bool,
-    /// RFC-HAL-079 Phase-1: Current input pipeline phase.
+    /// RFC-HAL-079: Current input pipeline phase.
     ///
     /// Tracks which phase the router is currently in for phase guards.
     /// None when not processing an event.
@@ -90,7 +104,7 @@ impl EventRouter {
             scroll_capture_owner: None,
             // Stage 42G: No continuous frames requested initially
             continuous_frames_requested: false,
-            // RFC-HAL-079 Phase-1: No phase active initially
+            // RFC-HAL-079: No phase active initially
             current_phase: Cell::new(None),
         }
     }
@@ -280,7 +294,21 @@ impl EventRouter {
             .unwrap_or(std::ptr::null_mut())
     }
 
-    /// Route a pointer event through the widget tree
+    // =========================================================================
+    // DEPRECATED PATH — Lifecycle-correct, do not extend
+    // =========================================================================
+    //
+    // route_pointer_event is the legacy entry point before InputFusion.
+    // It still has correct capture lifecycle (teardown on PointerUp), but:
+    //   - Does NOT use four-phase pipeline
+    //   - Does NOT have phase guards
+    //   - Should NOT be extended with new features
+    //
+    // All new work uses route_input_event with FusedInputEvent.
+    // =========================================================================
+
+    /// Route a pointer event through the widget tree (DEPRECATED)
+    ///
     /// RFC-HAL-009 Section 6.1: Pointer Event Routing
     /// RFC-HAL-024 Stage 6: Uses absolute_paint_rect for local_pos conversion
     ///
