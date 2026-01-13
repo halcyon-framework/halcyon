@@ -1,4 +1,4 @@
-//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20/21/22: SceneGraph Diff Engine
+//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20/21/22/23: SceneGraph Diff Engine
 //!
 //! # Purpose
 //!
@@ -139,9 +139,16 @@
 //! - All mutations (`insert*`, `remove`, `mark_dirty`, `clear_all_dirty`) only allowed in `Build` phase
 //! - `dispatch_cache_operations` now manages full lifecycle: Build → Dispatch → Frozen
 //! - Debug-only assertion panics on mutation outside Build phase
-//! - Explicit lifecycle phases prepare for GPU dispatch in future phases
+//! - `Dispatch` phase: NO mutations, read/consume only
 //!
-//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20/21/22)
+//! # Phase-23 Additions
+//!
+//! - `assert_read_only()`: Debug-only marker for read-only accessors
+//! - Read-only methods (`get`, `get_by_handle`, `contains`, `iter`, `dirty_count`, `entry_count`) allowed in ALL phases
+//! - Mutable accessors (`get_mut`, `get_by_handle_mut`) restricted to Build phase only
+//! - Completes temporal authority: Build=mutate+read, Dispatch=read-only, Frozen=read-only
+//!
+//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20/21/22/23)
 //!
 //! - No property diffs (updates field stays empty)
 //! - No ordering/reorder detection
@@ -1480,7 +1487,7 @@ impl SceneCacheHandle {
 /// # Variants
 ///
 /// - `Build`: Active frame construction. Mutations allowed.
-/// - `Dispatch`: Consumer dispatch in progress. Mutations allowed.
+/// - `Dispatch`: Consumer dispatch complete. NO mutations. Read/consume only.
 /// - `Frozen`: Frame complete. NO mutations allowed.
 ///
 /// # Lifecycle Flow
@@ -1503,7 +1510,7 @@ pub enum CacheLifecyclePhase {
     /// Active frame construction. Mutations allowed.
     #[default]
     Build,
-    /// Consumer dispatch in progress. Mutations allowed.
+    /// Consumer dispatch complete. NO mutations. Read/consume only.
     Dispatch,
     /// Frame complete. NO mutations allowed.
     Frozen,
@@ -1568,19 +1575,19 @@ pub enum CacheLifecyclePhase {
 /// ## Lifecycle States
 ///
 /// - `Build`: Frame construction. Mutations allowed.
-/// - `Dispatch`: Consumer dispatch. Mutations allowed (consumers may mutate).
+/// - `Dispatch`: Post-mutation. NO mutations. Read/consume only.
 /// - `Frozen`: Frame complete. NO mutations allowed.
 ///
 /// ## Lifecycle Flow
 ///
 /// ```text
-/// begin_frame() → Build → [mutations] → dispatch() → Dispatch → end_frame() → Frozen
+/// begin_frame() → Build → [mutations] → enter_dispatch() → Dispatch → end_frame() → Frozen
 /// ```
 ///
 /// ## Enforcement (debug only)
 ///
-/// - Mutations assert phase is `Build` or `Dispatch`
-/// - Mutation in `Frozen` phase panics
+/// - Mutations assert phase is `Build`
+/// - Mutation outside `Build` phase panics
 ///
 /// # Future
 ///
@@ -1663,8 +1670,8 @@ impl SceneCache {
     ///
     /// # Phase-22 Contract
     ///
-    /// Called by `dispatch_cache_operations` before consumer dispatch.
-    /// Mutations remain allowed during dispatch (consumers may mutate).
+    /// Called by `dispatch_cache_operations` after all mutations complete.
+    /// NO mutations allowed in Dispatch phase. Read/consume only.
     pub fn enter_dispatch(&mut self) {
         #[cfg(debug_assertions)]
         {
@@ -1700,8 +1707,36 @@ impl SceneCache {
         }
     }
 
+    /// Assert read-only access is allowed (debug only).
+    ///
+    /// # Phase-23 Contract
+    ///
+    /// Read-only access is allowed in ALL phases (Build, Dispatch, Frozen).
+    /// This assertion exists to document and enforce that certain methods
+    /// are read-only and do NOT require Build phase.
+    ///
+    /// Currently a no-op but may gain restrictions in future phases.
+    #[cfg(debug_assertions)]
+    fn assert_read_only(&self) {
+        // Read-only access is allowed in all phases.
+        // This method exists to:
+        // 1. Document that the calling method is read-only
+        // 2. Prove mechanically that Dispatch allows reads
+        // 3. Provide a hook for future phase-based read restrictions
+        let _ = self.phase; // Acknowledge phase exists
+    }
+
     /// Returns the number of cached entries.
+    ///
+    /// # Phase Requirements
+    ///
+    /// - Build: allowed (read-only)
+    /// - Dispatch: allowed (read-only)
+    /// - Frozen: allowed (read-only)
     pub fn entry_count(&self) -> usize {
+        #[cfg(debug_assertions)]
+        self.assert_read_only();
+
         self.entries.len()
     }
 
@@ -1791,13 +1826,31 @@ impl SceneCache {
         }
     }
 
-    /// Get an entry by key.
+    /// Get an entry by key (read-only).
+    ///
+    /// # Phase Requirements
+    ///
+    /// - Build: allowed (read-only)
+    /// - Dispatch: allowed (read-only)
+    /// - Frozen: allowed (read-only)
     pub fn get(&self, key: SceneNodeKey) -> Option<&CacheEntry> {
+        #[cfg(debug_assertions)]
+        self.assert_read_only();
+
         self.entries.get(&key)
     }
 
     /// Get a mutable entry by key.
+    ///
+    /// # Phase Requirements
+    ///
+    /// - Build: allowed (mutation path)
+    /// - Dispatch: forbidden (debug panic)
+    /// - Frozen: forbidden (debug panic)
     pub fn get_mut(&mut self, key: SceneNodeKey) -> Option<&mut CacheEntry> {
+        #[cfg(debug_assertions)]
+        self.assert_mutation_allowed();
+
         self.entries.get_mut(&key)
     }
 
@@ -1853,6 +1906,12 @@ impl SceneCache {
     /// - Returns `Some(&CacheEntry)` if handle is valid
     /// - Returns `None` if entry was removed (release builds)
     ///
+    /// # Phase Requirements
+    ///
+    /// - Build: allowed (read-only)
+    /// - Dispatch: allowed (read-only)
+    /// - Frozen: allowed (read-only)
+    ///
     /// # Panics (debug only)
     ///
     /// - If handle refers to removed entry (stale handle)
@@ -1860,6 +1919,7 @@ impl SceneCache {
     pub fn get_by_handle(&self, handle: SceneCacheHandle) -> Option<&CacheEntry> {
         #[cfg(debug_assertions)]
         {
+            self.assert_read_only();
             self.assert_handle_valid(handle);
         }
         self.entries.get(&handle.key)
@@ -1872,13 +1932,21 @@ impl SceneCache {
     /// - Returns `Some(&mut CacheEntry)` if handle is valid
     /// - Returns `None` if entry was removed (release builds)
     ///
+    /// # Phase Requirements
+    ///
+    /// - Build: allowed (mutation path)
+    /// - Dispatch: forbidden (debug panic)
+    /// - Frozen: forbidden (debug panic)
+    ///
     /// # Panics (debug only)
     ///
     /// - If handle refers to removed entry (stale handle)
     /// - If handle kind doesn't match entry kind (programming error)
+    /// - If cache is not in Build phase (Phase-23)
     pub fn get_by_handle_mut(&mut self, handle: SceneCacheHandle) -> Option<&mut CacheEntry> {
         #[cfg(debug_assertions)]
         {
+            self.assert_mutation_allowed();
             self.assert_handle_valid(handle);
         }
         self.entries.get_mut(&handle.key)
@@ -1922,17 +1990,44 @@ impl SceneCache {
     }
 
     /// Check if a key exists in the cache.
+    ///
+    /// # Phase Requirements
+    ///
+    /// - Build: allowed (read-only)
+    /// - Dispatch: allowed (read-only)
+    /// - Frozen: allowed (read-only)
     pub fn contains(&self, key: SceneNodeKey) -> bool {
+        #[cfg(debug_assertions)]
+        self.assert_read_only();
+
         self.entries.contains_key(&key)
     }
 
     /// Returns an iterator over all entries.
+    ///
+    /// # Phase Requirements
+    ///
+    /// - Build: allowed (read-only)
+    /// - Dispatch: allowed (read-only)
+    /// - Frozen: allowed (read-only)
     pub fn iter(&self) -> impl Iterator<Item = (&SceneNodeKey, &CacheEntry)> {
+        #[cfg(debug_assertions)]
+        self.assert_read_only();
+
         self.entries.iter()
     }
 
     /// Returns the number of dirty entries.
+    ///
+    /// # Phase Requirements
+    ///
+    /// - Build: allowed (read-only)
+    /// - Dispatch: allowed (read-only)
+    /// - Frozen: allowed (read-only)
     pub fn dirty_count(&self) -> usize {
+        #[cfg(debug_assertions)]
+        self.assert_read_only();
+
         self.entries.values().filter(|e| e.is_dirty()).count()
     }
 
@@ -4485,5 +4580,106 @@ mod tests {
         assert_eq!(cache.phase(), CacheLifecyclePhase::Frozen);
         assert!(!cache.contains(key1));
         assert!(cache.contains(key2));
+    }
+
+    // ========================================================================
+    // RFC-HAL-083 Phase-23: Read-Only Dispatch Guard Tests
+    // ========================================================================
+
+    /// Test: Read-only accessor works in Dispatch phase
+    #[test]
+    fn test_phase23_read_only_in_dispatch() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(1);
+
+        // Insert in Build phase
+        cache.insert(key, SceneNodeKind::Rect);
+
+        // Transition to Dispatch
+        cache.enter_dispatch();
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Dispatch);
+
+        // All read-only accessors should work in Dispatch
+        assert!(cache.contains(key));
+        assert!(cache.get(key).is_some());
+        assert_eq!(cache.entry_count(), 1);
+        assert_eq!(cache.dirty_count(), 0);
+
+        // Iterator should work
+        let count = cache.iter().count();
+        assert_eq!(count, 1);
+    }
+
+    /// Test: get_by_handle works in Dispatch phase
+    #[test]
+    fn test_phase23_handle_read_in_dispatch() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(1);
+
+        // Insert with handle in Build phase
+        let handle = cache.insert_with_handle(key, SceneNodeKind::Rect);
+
+        // Transition to Dispatch
+        cache.enter_dispatch();
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Dispatch);
+
+        // Read via handle should work
+        let entry = cache.get_by_handle(handle);
+        assert!(entry.is_some());
+        assert_eq!(entry.unwrap().key(), key);
+    }
+
+    /// Test: Read-only access works in Frozen phase (for inspection)
+    #[test]
+    fn test_phase23_read_allowed_in_frozen() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(1);
+
+        cache.insert(key, SceneNodeKind::Rect);
+        cache.end_frame();
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Frozen);
+
+        // Read access is allowed in Frozen for inspection
+        assert!(cache.contains(key));
+        assert!(cache.get(key).is_some());
+        assert_eq!(cache.entry_count(), 1);
+    }
+
+    /// Test: get_mut panics in Dispatch phase
+    #[test]
+    #[should_panic(expected = "RFC-HAL-083 Phase-22")]
+    fn test_phase23_get_mut_panics_dispatch() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(1);
+
+        cache.insert(key, SceneNodeKind::Rect);
+        cache.enter_dispatch();
+
+        // Should panic - get_mut is mutation path, forbidden in Dispatch
+        let _ = cache.get_mut(key);
+    }
+
+    /// Test: get_by_handle_mut panics in Dispatch phase
+    #[test]
+    #[should_panic(expected = "RFC-HAL-083 Phase-22")]
+    fn test_phase23_get_by_handle_mut_panics_dispatch() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(1);
+
+        let handle = cache.insert_with_handle(key, SceneNodeKind::Rect);
+        cache.enter_dispatch();
+
+        // Should panic - get_by_handle_mut is mutation path, forbidden in Dispatch
+        let _ = cache.get_by_handle_mut(handle);
     }
 }
