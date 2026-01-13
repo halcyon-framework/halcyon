@@ -1,4 +1,4 @@
-//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15: SceneGraph Diff Engine
+//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15/16: SceneGraph Diff Engine
 //!
 //! # Purpose
 //!
@@ -78,9 +78,17 @@
 //! - `SceneCacheExecutionMode`: Separate gate for cache operations (disabled by default)
 //! - `dispatch_cache_operations`: Entry point for cache pipeline (proves lifetimes/ownership)
 //! - Proves: lifetimes, ownership, call order, mutability boundaries
-//! - NO reuse, NO retention, NO GPU objects, NO renderer access
 //!
-//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15)
+//! # Phase-16 Additions
+//!
+//! - `CacheEntry`: Minimal cache entry (key, kind, dirty flag) - CPU-only
+//! - `SceneCache`: Real storage via `HashMap<SceneNodeKey, CacheEntry>`
+//! - `SceneCache::insert()`, `remove()`, `mark_dirty()`, `get()`, `contains()`
+//! - `BasicCacheConsumer`: Real consumer that inserts/removes/marks dirty
+//! - Frame-loop wiring in app.rs (after diff, before render)
+//! - NO reuse, NO eviction, NO GPU objects, NO renderer access
+//!
+//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15/16)
 //!
 //! - No property diffs (updates field stays empty)
 //! - No ordering/reorder detection
@@ -1177,75 +1185,210 @@ impl SceneDiffConsumer for CacheReadinessConsumer {
 // 4. Mutability: &mut SceneCache can be passed to consumers
 // ============================================================================
 
-/// Empty cache shell - shape only, no storage.
+/// Minimal cache entry - CPU-only, no GPU resources.
 ///
-/// This struct exists to prove the cache interface works without
-/// actually caching anything. It will gain storage in Phase-16+.
+/// # Phase-16 Contract
 ///
-/// # Phase-15 Contract
+/// - Stores key, kind, and dirty flag only
+/// - NO GPU objects
+/// - NO renderer handles
+/// - NO geometry data (that's in SceneGraph)
+/// - Plain Rust struct only
 ///
-/// - NO storage fields (empty struct)
-/// - NO retention across frames
+/// # Future (Phase-17+)
+///
+/// May gain:
+/// - GPU buffer handles
+/// - Cached geometry data
+/// - Upload timestamps
+///
+/// None of that is permitted in Phase-16.
+#[derive(Debug, Clone)]
+pub struct CacheEntry {
+    /// The key this entry represents.
+    pub key: SceneNodeKey,
+    /// The node kind at insertion time.
+    pub kind: SceneNodeKind,
+    /// Whether this entry needs re-processing (content changed).
+    pub dirty: bool,
+}
+
+impl CacheEntry {
+    /// Create a new cache entry.
+    pub fn new(key: SceneNodeKey, kind: SceneNodeKind) -> Self {
+        Self {
+            key,
+            kind,
+            dirty: false,
+        }
+    }
+
+    /// Mark this entry as dirty (content changed).
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
+    /// Clear the dirty flag.
+    pub fn clear_dirty(&mut self) {
+        self.dirty = false;
+    }
+}
+
+/// Scene cache with real storage.
+///
+/// # Phase-16 Contract
+///
+/// - Real storage via `HashMap<SceneNodeKey, CacheEntry>`
+/// - One entry per key
+/// - NO reuse across frames beyond key stability
+/// - NO eviction logic
 /// - NO GPU objects
 /// - NO renderer access
-/// - Exists only to prove lifetimes and mutability
+/// - CPU-only, plain Rust structs
 ///
-/// # Future (Phase-16+)
+/// # Operations
 ///
-/// This struct will gain:
-/// - Key-to-entry mappings
+/// - `insert()`: Add entry for new key
+/// - `remove()`: Remove entry for removed key
+/// - `mark_dirty()`: Mark entry dirty for updated key
+/// - `get()`: Retrieve entry by key
+/// - `contains()`: Check if key exists
+///
+/// # Future (Phase-17+)
+///
+/// May gain:
 /// - GPU resource handles
 /// - LRU/eviction state
+/// - Memory pooling
 ///
-/// None of that is permitted in Phase-15.
+/// None of that is permitted in Phase-16.
 #[derive(Debug, Default)]
 pub struct SceneCache {
-    /// Marker to prevent zero-sized struct optimization issues.
-    /// Will be replaced with real storage in Phase-16+.
-    _marker: std::marker::PhantomData<()>,
+    /// Key-to-entry mapping.
+    entries: std::collections::HashMap<SceneNodeKey, CacheEntry>,
 }
 
 impl SceneCache {
     /// Create a new empty cache.
     pub fn new() -> Self {
         Self {
-            _marker: std::marker::PhantomData,
+            entries: std::collections::HashMap::new(),
         }
     }
 
-    /// Phase-15: Clear does nothing (no storage).
-    ///
-    /// In Phase-16+, this will evict all entries.
+    /// Clear all entries.
     pub fn clear(&mut self) {
-        // NOP - no storage to clear
+        self.entries.clear();
     }
 
-    /// Phase-15: Returns 0 (no storage).
-    ///
-    /// In Phase-16+, this will return the number of cached entries.
+    /// Returns the number of cached entries.
     pub fn entry_count(&self) -> usize {
-        0
+        self.entries.len()
+    }
+
+    /// Insert a new cache entry.
+    ///
+    /// # Panics (debug only)
+    ///
+    /// Panics if an entry for this key already exists.
+    pub fn insert(&mut self, key: SceneNodeKey, kind: SceneNodeKind) {
+        #[cfg(debug_assertions)]
+        {
+            if self.entries.contains_key(&key) {
+                panic!(
+                    "RFC-HAL-083 Phase-16: Duplicate insert for key {:?}. \
+                     Insert should only be called for new keys.",
+                    key
+                );
+            }
+        }
+        self.entries.insert(key, CacheEntry::new(key, kind));
+    }
+
+    /// Remove a cache entry.
+    ///
+    /// Returns the removed entry, or `None` if not found.
+    ///
+    /// # Panics (debug only)
+    ///
+    /// Panics if no entry exists for this key.
+    pub fn remove(&mut self, key: SceneNodeKey) -> Option<CacheEntry> {
+        #[cfg(debug_assertions)]
+        {
+            if !self.entries.contains_key(&key) {
+                panic!(
+                    "RFC-HAL-083 Phase-16: Remove for non-existent key {:?}. \
+                     Remove should only be called for existing keys.",
+                    key
+                );
+            }
+        }
+        self.entries.remove(&key)
+    }
+
+    /// Mark an entry as dirty.
+    ///
+    /// # Panics (debug only)
+    ///
+    /// Panics if no entry exists for this key.
+    pub fn mark_dirty(&mut self, key: SceneNodeKey) {
+        #[cfg(debug_assertions)]
+        {
+            if !self.entries.contains_key(&key) {
+                panic!(
+                    "RFC-HAL-083 Phase-16: Mark dirty for non-existent key {:?}. \
+                     Mark dirty should only be called for existing keys.",
+                    key
+                );
+            }
+        }
+        if let Some(entry) = self.entries.get_mut(&key) {
+            entry.mark_dirty();
+        }
+    }
+
+    /// Get an entry by key.
+    pub fn get(&self, key: SceneNodeKey) -> Option<&CacheEntry> {
+        self.entries.get(&key)
+    }
+
+    /// Get a mutable entry by key.
+    pub fn get_mut(&mut self, key: SceneNodeKey) -> Option<&mut CacheEntry> {
+        self.entries.get_mut(&key)
+    }
+
+    /// Check if a key exists in the cache.
+    pub fn contains(&self, key: SceneNodeKey) -> bool {
+        self.entries.contains_key(&key)
+    }
+
+    /// Returns an iterator over all entries.
+    pub fn iter(&self) -> impl Iterator<Item = (&SceneNodeKey, &CacheEntry)> {
+        self.entries.iter()
+    }
+
+    /// Returns the number of dirty entries.
+    pub fn dirty_count(&self) -> usize {
+        self.entries.values().filter(|e| e.dirty).count()
     }
 }
 
 /// Trait for cache-aware consumers.
 ///
 /// This trait extends the consumer model to receive mutable cache access.
-/// Phase-15 consumers MUST NOT actually store anything in the cache.
 ///
-/// # Phase-15 Contract
+/// # Phase-16 Contract
 ///
-/// - Consumers receive `&mut SceneCache` but MUST NOT modify it
-/// - Consumers receive `&SceneDelta` and `&SceneGraph` for inspection
-/// - No GPU interaction
-/// - No persistent side effects
+/// Consumers MAY now:
+/// - Insert entries for `delta.inserts`
+/// - Remove entries for `delta.removes`
+/// - Mark entries dirty for `delta.updates`
 ///
-/// # Phase-16+ Contract
-///
-/// When caching is enabled:
-/// - Consumers may insert/remove cache entries
-/// - Consumers may mark entries dirty
-/// - GPU resource allocation may occur
+/// Consumers MUST NOT:
+/// - Touch GPU resources
+/// - Access renderer
+/// - Perform reuse heuristics
+/// - Implement eviction logic
 pub trait CacheConsumer: std::fmt::Debug {
     /// Human-readable name for debugging.
     fn name(&self) -> &'static str;
@@ -1258,17 +1401,18 @@ pub trait CacheConsumer: std::fmt::Debug {
     /// - `scene`: The current frame's scene graph
     /// - `cache`: Mutable reference to the scene cache
     ///
-    /// # Phase-15 Contract
-    ///
-    /// Implementations MUST NOT:
-    /// - Actually cache anything
-    /// - Modify the cache in any way
-    /// - Have persistent side effects
+    /// # Phase-16 Contract
     ///
     /// Implementations MAY:
+    /// - Call `cache.insert()` for insert keys
+    /// - Call `cache.remove()` for remove keys
+    /// - Call `cache.mark_dirty()` for update keys
     /// - Log diagnostics
-    /// - Validate delta/scene contents
-    /// - Prove the signature works
+    ///
+    /// Implementations MUST NOT:
+    /// - Allocate GPU resources
+    /// - Modify renderer state
+    /// - Implement reuse or eviction
     fn process(&mut self, delta: &SceneDelta, scene: &SceneGraph, cache: &mut SceneCache);
 }
 
@@ -1314,26 +1458,24 @@ impl CacheConsumers {
 ///
 /// Separate from `SceneDiffExecutionMode` to allow independent control.
 ///
-/// # Phase-15 Contract
+/// # Phase-16 Contract
 ///
 /// - `Disabled`: Default. Cache operations are skipped entirely.
-/// - `Enabled`: Calls consumers but NO actual caching occurs.
+/// - `Enabled`: Consumers are called and MAY modify the cache.
 ///
-/// # Future (Phase-16+)
-///
-/// When caching is enabled, `Enabled` mode will:
+/// When enabled:
 /// - Insert new entries for inserted keys
-/// - Mark entries for removal on removed keys
-/// - Update dirty flags on update keys
+/// - Remove entries for removed keys
+/// - Mark entries dirty for updated keys
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SceneCacheExecutionMode {
     /// Default mode. Cache operations are completely skipped.
     #[default]
     Disabled,
 
-    /// Enabled mode. Consumers are called but MUST NOT actually cache.
+    /// Enabled mode. Consumers are called and may modify the cache.
     ///
-    /// Phase-15: Proves lifetimes and call order only.
+    /// Phase-16: Real caching occurs (insert/remove/mark_dirty).
     Enabled,
 }
 
@@ -1350,17 +1492,19 @@ pub enum SceneCacheExecutionMode {
 /// * `scene` - The current frame's scene graph
 /// * `cache` - Mutable reference to the scene cache
 ///
-/// # Phase-15 Contract
+/// # Phase-16 Contract
 ///
 /// - `Disabled`: NOP - nothing happens
 /// - `Enabled`: Calls consumers in registration order
+///   - Consumers may insert/remove/mark_dirty cache entries
+///   - No GPU interaction permitted
 ///
-/// # What This Function Proves (Phase-15)
+/// # Call Site (RFC-HAL-083A)
 ///
-/// 1. `&mut SceneCache` can be passed through the dispatch boundary
-/// 2. Multiple consumers can receive the same mutable cache reference
-/// 3. Lifetimes are correct (`delta` and `scene` live long enough)
-/// 4. Call order is deterministic (registration order)
+/// Must be called:
+/// - After SceneGraph diff computation
+/// - Before render preparation
+/// - Exactly once per frame
 pub fn dispatch_cache_operations(
     mode: SceneCacheExecutionMode,
     consumers: &mut CacheConsumers,
@@ -1373,7 +1517,7 @@ pub fn dispatch_cache_operations(
             // NOP - cache operations disabled
         }
         SceneCacheExecutionMode::Enabled => {
-            // Phase-15: Call consumers but NO actual caching
+            // Phase-16: Consumers may now insert/remove/mark_dirty
             for consumer in consumers.consumers.iter_mut() {
                 consumer.process(delta, scene, cache);
             }
@@ -1416,9 +1560,8 @@ impl CacheConsumer for DebugCacheConsumer {
         "DebugCacheConsumer"
     }
 
-    fn process(&mut self, delta: &SceneDelta, _scene: &SceneGraph, _cache: &mut SceneCache) {
-        // Phase-15: Prove we can receive all parameters
-        // Log counts but DO NOT cache anything
+    fn process(&mut self, delta: &SceneDelta, _scene: &SceneGraph, cache: &mut SceneCache) {
+        // Debug consumer: log counts but do not modify cache
         self.call_count += 1;
 
         if !delta.is_empty() {
@@ -1428,8 +1571,106 @@ impl CacheConsumer for DebugCacheConsumer {
                 delta.inserts.len(),
                 delta.removes.len(),
                 delta.updates.len(),
-                _cache.entry_count()
+                cache.entry_count()
             );
+        }
+    }
+}
+
+// ============================================================================
+// RFC-HAL-083 Phase-16: Basic Cache Consumer (Real Insert/Remove/Update)
+// ============================================================================
+//
+// # Purpose
+//
+// Demonstrate real cache operations: insert, remove, mark_dirty.
+// This is the first consumer that actually modifies the cache.
+//
+// # Contract
+//
+// - Insert entries for delta.inserts
+// - Remove entries for delta.removes
+// - Mark entries dirty for delta.updates
+// - NO GPU interaction
+// - NO renderer access
+// - NO reuse heuristics
+// ============================================================================
+
+/// A basic cache consumer that performs real insert/remove/update operations.
+///
+/// # Phase-16 Contract
+///
+/// - Inserts cache entries for `delta.inserts`
+/// - Removes cache entries for `delta.removes`
+/// - Marks entries dirty for `delta.updates`
+/// - NO GPU interaction
+/// - NO renderer access
+/// - NO reuse or eviction logic
+#[derive(Debug, Default)]
+pub struct BasicCacheConsumer {
+    /// Number of inserts performed.
+    insert_count: usize,
+    /// Number of removes performed.
+    remove_count: usize,
+    /// Number of dirty marks performed.
+    dirty_count: usize,
+}
+
+impl BasicCacheConsumer {
+    /// Create a new basic cache consumer.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the total number of inserts performed.
+    pub fn insert_count(&self) -> usize {
+        self.insert_count
+    }
+
+    /// Returns the total number of removes performed.
+    pub fn remove_count(&self) -> usize {
+        self.remove_count
+    }
+
+    /// Returns the total number of dirty marks performed.
+    pub fn dirty_count(&self) -> usize {
+        self.dirty_count
+    }
+
+    /// Reset all counters.
+    pub fn reset_counters(&mut self) {
+        self.insert_count = 0;
+        self.remove_count = 0;
+        self.dirty_count = 0;
+    }
+}
+
+impl CacheConsumer for BasicCacheConsumer {
+    fn name(&self) -> &'static str {
+        "BasicCacheConsumer"
+    }
+
+    fn process(&mut self, delta: &SceneDelta, scene: &SceneGraph, cache: &mut SceneCache) {
+        // Phase-16: Real cache operations
+
+        // Insert entries for new keys
+        for key in &delta.inserts {
+            if let Some(node) = scene.find_node_by_key(*key) {
+                cache.insert(*key, node.kind());
+                self.insert_count += 1;
+            }
+        }
+
+        // Remove entries for removed keys
+        for key in &delta.removes {
+            cache.remove(*key);
+            self.remove_count += 1;
+        }
+
+        // Mark entries dirty for updated keys
+        for key in &delta.updates {
+            cache.mark_dirty(*key);
+            self.dirty_count += 1;
         }
     }
 }
@@ -1610,8 +1851,7 @@ pub fn assert_identity_stability(
 mod tests {
     use super::*;
     use crate::core::math::RectF;
-    use crate::core::scene::{RectNode, SceneBuilder};
-    use crate::core::style::Color;
+    use crate::core::scene::{Color, RectNode};
 
     fn make_rect_node(key: Option<SceneNodeKey>) -> SceneNode {
         SceneNode::Rect(RectNode {
@@ -2212,5 +2452,186 @@ mod tests {
         assert_eq!(collected[0], DeltaReaction::Insert(key1));
         assert_eq!(collected[1], DeltaReaction::Remove(key2));
         assert_eq!(collected[2], DeltaReaction::Update(key3));
+    }
+
+    // ========================================================================
+    // RFC-HAL-083 Phase-16: Cache Storage Tests
+    // ========================================================================
+
+    /// Test: Insert creates entry in cache
+    #[test]
+    fn test_phase16_cache_insert() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(100);
+
+        assert_eq!(cache.entry_count(), 0);
+        assert!(!cache.contains(key));
+
+        cache.insert(key, SceneNodeKind::Rect);
+
+        assert_eq!(cache.entry_count(), 1);
+        assert!(cache.contains(key));
+
+        let entry = cache.get(key).unwrap();
+        assert_eq!(entry.key, key);
+        assert_eq!(entry.kind, SceneNodeKind::Rect);
+        assert!(!entry.dirty);
+    }
+
+    /// Test: Remove removes entry from cache
+    #[test]
+    fn test_phase16_cache_remove() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(100);
+
+        cache.insert(key, SceneNodeKind::Rect);
+        assert_eq!(cache.entry_count(), 1);
+
+        let removed = cache.remove(key);
+        assert!(removed.is_some());
+        assert_eq!(cache.entry_count(), 0);
+        assert!(!cache.contains(key));
+    }
+
+    /// Test: Mark dirty sets dirty flag
+    #[test]
+    fn test_phase16_cache_mark_dirty() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(100);
+
+        cache.insert(key, SceneNodeKind::Rect);
+        assert!(!cache.get(key).unwrap().dirty);
+        assert_eq!(cache.dirty_count(), 0);
+
+        cache.mark_dirty(key);
+        assert!(cache.get(key).unwrap().dirty);
+        assert_eq!(cache.dirty_count(), 1);
+    }
+
+    /// Test: No dispatch → cache remains unchanged
+    #[test]
+    fn test_phase16_disabled_mode_no_change() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let mut consumers = CacheConsumers::new();
+        consumers.register(Box::new(BasicCacheConsumer::new()));
+
+        let key = SceneNodeKey::new(100);
+        cache.insert(key, SceneNodeKind::Rect);
+        assert_eq!(cache.entry_count(), 1);
+
+        let delta = SceneDelta {
+            inserts: vec![SceneNodeKey::new(200)],
+            removes: vec![],
+            updates: vec![],
+        };
+        let scene = SceneGraph::new();
+
+        // Disabled mode should not modify cache
+        dispatch_cache_operations(
+            SceneCacheExecutionMode::Disabled,
+            &mut consumers,
+            &delta,
+            &scene,
+            &mut cache,
+        );
+
+        // Cache unchanged
+        assert_eq!(cache.entry_count(), 1);
+        assert!(cache.contains(key));
+        assert!(!cache.contains(SceneNodeKey::new(200)));
+    }
+
+    /// Test: BasicCacheConsumer insert/remove/update
+    #[test]
+    fn test_phase16_basic_cache_consumer() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let mut consumer = BasicCacheConsumer::new();
+
+        let key1 = SceneNodeKey::new(1);
+        let key2 = SceneNodeKey::new(2);
+        let key3 = SceneNodeKey::new(3);
+
+        // Build a scene with key1 and key3
+        let scene =
+            build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_rect_node(Some(key3))]);
+
+        // Pre-insert key2 for removal test
+        cache.insert(key2, SceneNodeKind::Rect);
+
+        // Pre-insert key3 for update test
+        cache.insert(key3, SceneNodeKind::Rect);
+
+        let delta = SceneDelta {
+            inserts: vec![key1], // key1 should be inserted
+            removes: vec![key2], // key2 should be removed
+            updates: vec![key3], // key3 should be marked dirty
+        };
+
+        consumer.process(&delta, &scene, &mut cache);
+
+        // Verify results
+        assert!(cache.contains(key1)); // Inserted
+        assert!(!cache.contains(key2)); // Removed
+        assert!(cache.contains(key3)); // Still exists
+        assert!(cache.get(key3).unwrap().dirty); // Marked dirty
+
+        assert_eq!(consumer.insert_count(), 1);
+        assert_eq!(consumer.remove_count(), 1);
+        assert_eq!(consumer.dirty_count(), 1);
+    }
+
+    /// Test: CacheEntry dirty flag clear
+    #[test]
+    fn test_phase16_cache_entry_clear_dirty() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut entry = CacheEntry::new(SceneNodeKey::new(1), SceneNodeKind::Rect);
+        assert!(!entry.dirty);
+
+        entry.mark_dirty();
+        assert!(entry.dirty);
+
+        entry.clear_dirty();
+        assert!(!entry.dirty);
+    }
+
+    /// Test: SceneCache clear all entries
+    #[test]
+    fn test_phase16_cache_clear() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+
+        cache.insert(SceneNodeKey::new(1), SceneNodeKind::Rect);
+        cache.insert(SceneNodeKey::new(2), SceneNodeKind::Text);
+        cache.insert(SceneNodeKey::new(3), SceneNodeKind::Circle);
+        assert_eq!(cache.entry_count(), 3);
+
+        cache.clear();
+        assert_eq!(cache.entry_count(), 0);
+    }
+
+    /// Test: SceneCache iteration
+    #[test]
+    fn test_phase16_cache_iter() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+
+        cache.insert(SceneNodeKey::new(1), SceneNodeKind::Rect);
+        cache.insert(SceneNodeKey::new(2), SceneNodeKind::Text);
+
+        let entries: Vec<_> = cache.iter().collect();
+        assert_eq!(entries.len(), 2);
     }
 }

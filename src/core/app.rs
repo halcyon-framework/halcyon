@@ -14,7 +14,9 @@ use crate::core::rect_authority::{
 use crate::core::scene::{SceneBuilder, SceneFrame, SceneGraph, SceneSwapchain};
 #[cfg(debug_assertions)]
 use crate::core::scene_diff::{
-    assert_identity_stability, compute_diff_from_keys, extract_scene_keys, trace_identity_changes,
+    BasicCacheConsumer, CacheConsumers, SceneCache, SceneCacheExecutionMode,
+    assert_identity_stability, compute_diff_from_keys, dispatch_cache_operations,
+    extract_scene_keys, trace_identity_changes,
 };
 #[cfg(debug_assertions)]
 use crate::core::scene_identity::SceneNodeKey;
@@ -3612,6 +3614,17 @@ impl App {
         #[cfg(debug_assertions)]
         let mut prev_scene_keys: Option<Vec<SceneNodeKey>> = None;
 
+        // RFC-HAL-083 Phase-16: Scene cache and consumers
+        // Cache stores entries keyed by SceneNodeKey. Consumers process diff events.
+        #[cfg(debug_assertions)]
+        let mut scene_cache = SceneCache::new();
+        #[cfg(debug_assertions)]
+        let mut cache_consumers = {
+            let mut consumers = CacheConsumers::new();
+            consumers.register(Box::new(BasicCacheConsumer::new()));
+            consumers
+        };
+
         event_loop
             .run(move |event, elwt| {
                 elwt.set_control_flow(ControlFlow::Wait);
@@ -3877,6 +3890,16 @@ impl App {
                                     // RFC-HAL-083 Phase-12: Identity stability assertions
                                     // Verifies stable keys maintain widget affinity across frames
                                     assert_identity_stability(&delta, scene.key_widget_map());
+
+                                    // RFC-HAL-083 Phase-16: Dispatch cache operations
+                                    // After diff, before render. Mode is Disabled by default.
+                                    dispatch_cache_operations(
+                                        SceneCacheExecutionMode::Disabled,
+                                        &mut cache_consumers,
+                                        &delta,
+                                        &scene,
+                                        &mut scene_cache,
+                                    );
 
                                     prev_scene_keys = Some(current_keys);
                                 }
