@@ -12,6 +12,10 @@ use crate::core::rect_authority::{
     LayoutAuthorityGuard, PaintAuthorityGuard, TransitionAuthorityGuard, UpdateAuthorityGuard,
 };
 use crate::core::scene::{SceneBuilder, SceneFrame, SceneGraph, SceneSwapchain};
+#[cfg(debug_assertions)]
+use crate::core::scene_diff::{compute_diff_from_keys, extract_scene_keys};
+#[cfg(debug_assertions)]
+use crate::core::scene_identity::SceneNodeKey;
 use crate::core::scheduler::HighFreqScheduler;
 use crate::core::scroll_link::ScrollLinkCoordinator;
 use crate::core::text_engine::TextEngine;
@@ -3592,6 +3596,10 @@ impl App {
         // RFC-HAL-078 Stage 3: Engine-owned storage for active layout transitions
         // RFC-HAL-078 FIX: Now mutable since binding happens inside build_scene
         let mut active_layout_transitions = ActiveLayoutTransitions::new();
+        // RFC-HAL-083 Phase-4: Identity-only snapshot for scene diff (no heavy data)
+        // Only used in debug builds for diff logging.
+        #[cfg(debug_assertions)]
+        let mut prev_scene_keys: Option<Vec<SceneNodeKey>> = None;
 
         event_loop
             .run(move |event, elwt| {
@@ -3827,6 +3835,32 @@ impl App {
                                     &mut active_layout_transitions,
                                     pending_focus_reveal,
                                 );
+
+                                // ============================================================
+                                // RFC-HAL-083 Phase-4: Scene Diff at UI→Render Handoff
+                                //
+                                // Compute identity-based diff. NO behavior change.
+                                // Logging only when HALCYON_TRACE_SCENE_DIFF=1 (debug builds).
+                                // ============================================================
+                                #[cfg(debug_assertions)]
+                                {
+                                    let current_keys = extract_scene_keys(&scene);
+                                    let delta =
+                                        compute_diff_from_keys(prev_scene_keys.as_ref(), &current_keys);
+
+                                    // Log if env flag set (check every frame is fine for debug)
+                                    if std::env::var("HALCYON_TRACE_SCENE_DIFF").is_ok() && !delta.is_empty()
+                                    {
+                                        tracing::debug!(
+                                            "RFC-HAL-083 SceneDiff: +{} -{} ~{}",
+                                            delta.inserts.len(),
+                                            delta.removes.len(),
+                                            delta.updates.len()
+                                        );
+                                    }
+
+                                    prev_scene_keys = Some(current_keys);
+                                }
 
                                 if let Err(e) = renderer.render(&scene) {
                                     tracing::error!("Render error: {:?}", e);

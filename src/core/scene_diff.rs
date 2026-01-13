@@ -1,4 +1,4 @@
-//! RFC-HAL-083 Phase-3: SceneGraph Diff Skeleton (Structural Only)
+//! RFC-HAL-083 Phase-3/4: SceneGraph Diff Engine
 //!
 //! # Purpose
 //!
@@ -12,14 +12,18 @@
 //! - No geometry comparison
 //! - No hashing of node contents
 //! - Deterministic output (order-stable)
-//! - Zero renderer changes
 //! - Zero visual / behavioral change
 //!
-//! # Non-Goals (Phase-3)
+//! # Phase-4 Additions
+//!
+//! - `extract_scene_keys`: Extract identity-only snapshot (no heavy data cloning)
+//! - `compute_diff_from_keys`: Diff from pre-extracted key snapshots
+//!
+//! # Non-Goals (Phase-3/4)
 //!
 //! - No property diffs (updates field stays empty)
 //! - No ordering/reorder detection
-//! - No renderer hooks
+//! - No GPU cache or buffer reuse
 
 use crate::core::scene::{SceneGraph, SceneNode};
 use crate::core::scene_identity::SceneNodeKey;
@@ -91,6 +95,57 @@ pub fn compute_scene_diff(prev: Option<&SceneGraph>, next: &SceneGraph) -> Scene
     }
 
     // updates stays empty in Phase-3 (no content comparison)
+
+    delta
+}
+
+// ============================================================================
+// RFC-HAL-083 Phase-4: Lightweight Key Extraction
+// ============================================================================
+
+/// Extract all keyed node identities from a SceneGraph.
+///
+/// This is the identity-only snapshot API for Phase-4. It extracts just the
+/// `SceneNodeKey` values without cloning any heavy scene data (geometry, text, etc.).
+///
+/// # Returns
+///
+/// A `Vec<SceneNodeKey>` containing all keys in traversal order.
+/// Ephemeral nodes (`key == None`) are excluded.
+pub fn extract_scene_keys(scene: &SceneGraph) -> Vec<SceneNodeKey> {
+    collect_keyed_nodes(scene)
+}
+
+/// Compute diff from pre-extracted key snapshots.
+///
+/// This is the Phase-4 API for diffing without holding full SceneGraph references.
+/// Use `extract_scene_keys` to create snapshots, then diff between frames.
+///
+/// # Arguments
+///
+/// * `prev_keys` - Keys from previous frame (None for first frame)
+/// * `next_keys` - Keys from current frame
+pub fn compute_diff_from_keys(
+    prev_keys: Option<&Vec<SceneNodeKey>>,
+    next_keys: &Vec<SceneNodeKey>,
+) -> SceneDelta {
+    let prev = prev_keys.map(|v| v.as_slice()).unwrap_or(&[]);
+
+    let mut delta = SceneDelta::default();
+
+    // Find inserts: key in next but not in prev
+    for key in next_keys {
+        if !prev.contains(key) {
+            delta.inserts.push(*key);
+        }
+    }
+
+    // Find removes: key in prev but not in next
+    for key in prev {
+        if !next_keys.contains(key) {
+            delta.removes.push(*key);
+        }
+    }
 
     delta
 }
