@@ -1,4 +1,4 @@
-//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20/21: SceneGraph Diff Engine
+//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20/21/22: SceneGraph Diff Engine
 //!
 //! # Purpose
 //!
@@ -131,7 +131,17 @@
 //! - `SceneCache` mutation methods document permitted paths
 //! - Closes last structural escape hatch before GPU phases
 //!
-//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20/21)
+//! # Phase-22 Additions
+//!
+//! - `CacheLifecyclePhase` enum: `Build`, `Dispatch`, `Frozen`
+//! - `SceneCache.phase` field tracks lifecycle state (debug-only)
+//! - `begin_frame()`, `enter_dispatch()`, `end_frame()` lifecycle methods
+//! - All mutations (`insert*`, `remove`, `mark_dirty`, `clear_all_dirty`) only allowed in `Build` phase
+//! - `dispatch_cache_operations` now manages full lifecycle: Build → Dispatch → Frozen
+//! - Debug-only assertion panics on mutation outside Build phase
+//! - Explicit lifecycle phases prepare for GPU dispatch in future phases
+//!
+//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20/21/22)
 //!
 //! - No property diffs (updates field stays empty)
 //! - No ordering/reorder detection
@@ -1460,6 +1470,45 @@ impl SceneCacheHandle {
     }
 }
 
+/// Cache lifecycle phase for timing-based mutation control.
+///
+/// # Phase-22 Contract
+///
+/// This enum controls *when* mutations are allowed, complementing
+/// Phase-21's control over *what* mutations are allowed.
+///
+/// # Variants
+///
+/// - `Build`: Active frame construction. Mutations allowed.
+/// - `Dispatch`: Consumer dispatch in progress. Mutations allowed.
+/// - `Frozen`: Frame complete. NO mutations allowed.
+///
+/// # Lifecycle Flow
+///
+/// ```text
+/// begin_frame() → Build
+///                   ↓
+/// dispatch()    → Dispatch
+///                   ↓
+/// end_frame()   → Frozen
+/// ```
+///
+/// # Enforcement (debug only)
+///
+/// - All mutation methods (`insert`, `remove`, `mark_dirty`, etc.) assert `Build` phase
+/// - `dispatch_cache_operations` manages transitions
+/// - Mutation outside `Build` panics in debug builds
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum CacheLifecyclePhase {
+    /// Active frame construction. Mutations allowed.
+    #[default]
+    Build,
+    /// Consumer dispatch in progress. Mutations allowed.
+    Dispatch,
+    /// Frame complete. NO mutations allowed.
+    Frozen,
+}
+
 /// Scene cache with real storage.
 ///
 /// # Phase-16 Contract
@@ -1512,6 +1561,27 @@ impl SceneCacheHandle {
 /// - Mutation of `GpuBound` entries
 /// - Any mutation path not listed above
 ///
+/// # Phase-22: Explicit Lifecycle Phases
+///
+/// Controls *when* mutations are allowed via `CacheLifecyclePhase`.
+///
+/// ## Lifecycle States
+///
+/// - `Build`: Frame construction. Mutations allowed.
+/// - `Dispatch`: Consumer dispatch. Mutations allowed (consumers may mutate).
+/// - `Frozen`: Frame complete. NO mutations allowed.
+///
+/// ## Lifecycle Flow
+///
+/// ```text
+/// begin_frame() → Build → [mutations] → dispatch() → Dispatch → end_frame() → Frozen
+/// ```
+///
+/// ## Enforcement (debug only)
+///
+/// - Mutations assert phase is `Build` or `Dispatch`
+/// - Mutation in `Frozen` phase panics
+///
 /// # Future
 ///
 /// May gain:
@@ -1526,6 +1596,9 @@ pub struct SceneCache {
     /// Incremented on remove to invalidate handles.
     #[cfg(debug_assertions)]
     generations: std::collections::HashMap<SceneNodeKey, u64>,
+    /// Current lifecycle phase (debug only).
+    #[cfg(debug_assertions)]
+    phase: CacheLifecyclePhase,
 }
 
 impl Default for SceneCache {
@@ -1536,21 +1609,95 @@ impl Default for SceneCache {
 
 impl SceneCache {
     /// Create a new empty cache.
+    ///
+    /// Cache starts in `Build` phase.
     pub fn new() -> Self {
         Self {
             entries: std::collections::HashMap::new(),
             #[cfg(debug_assertions)]
             generations: std::collections::HashMap::new(),
+            #[cfg(debug_assertions)]
+            phase: CacheLifecyclePhase::Build,
         }
     }
 
     /// Clear all entries.
     ///
     /// Note: This invalidates all handles (generations are reset).
+    /// Phase is reset to `Build`.
     pub fn clear(&mut self) {
         self.entries.clear();
         #[cfg(debug_assertions)]
-        self.generations.clear();
+        {
+            self.generations.clear();
+            self.phase = CacheLifecyclePhase::Build;
+        }
+    }
+
+    /// Returns the current lifecycle phase.
+    #[cfg(debug_assertions)]
+    pub fn phase(&self) -> CacheLifecyclePhase {
+        self.phase
+    }
+
+    /// Returns the current lifecycle phase (always Build in release).
+    #[cfg(not(debug_assertions))]
+    pub fn phase(&self) -> CacheLifecyclePhase {
+        CacheLifecyclePhase::Build
+    }
+
+    /// Begin a new frame. Sets phase to `Build`.
+    ///
+    /// # Phase-22 Contract
+    ///
+    /// Call this at the start of each frame to enable mutations.
+    /// This is the ONLY way to exit `Frozen` phase.
+    pub fn begin_frame(&mut self) {
+        #[cfg(debug_assertions)]
+        {
+            self.phase = CacheLifecyclePhase::Build;
+        }
+    }
+
+    /// Transition to dispatch phase. Sets phase to `Dispatch`.
+    ///
+    /// # Phase-22 Contract
+    ///
+    /// Called by `dispatch_cache_operations` before consumer dispatch.
+    /// Mutations remain allowed during dispatch (consumers may mutate).
+    pub fn enter_dispatch(&mut self) {
+        #[cfg(debug_assertions)]
+        {
+            self.phase = CacheLifecyclePhase::Dispatch;
+        }
+    }
+
+    /// End the current frame. Sets phase to `Frozen`.
+    ///
+    /// # Phase-22 Contract
+    ///
+    /// Call this after dispatch completes. NO mutations allowed until
+    /// `begin_frame()` is called.
+    pub fn end_frame(&mut self) {
+        #[cfg(debug_assertions)]
+        {
+            self.phase = CacheLifecyclePhase::Frozen;
+        }
+    }
+
+    /// Assert mutations are allowed (debug only).
+    ///
+    /// Mutations only allowed in `Build` phase.
+    #[cfg(debug_assertions)]
+    fn assert_mutation_allowed(&self) {
+        if self.phase != CacheLifecyclePhase::Build {
+            panic!(
+                "RFC-HAL-083 Phase-22: Cache mutation attempted in {:?} phase. \
+                 Mutations only allowed in Build phase. \
+                 Call begin_frame() to start a new frame.",
+                self.phase
+            );
+        }
     }
 
     /// Returns the number of cached entries.
@@ -1562,10 +1709,12 @@ impl SceneCache {
     ///
     /// # Panics (debug only)
     ///
-    /// Panics if an entry for this key already exists.
+    /// - If an entry for this key already exists
+    /// - If cache is not in `Build` phase (Phase-22)
     pub fn insert(&mut self, key: SceneNodeKey, kind: SceneNodeKind) {
         #[cfg(debug_assertions)]
         {
+            self.assert_mutation_allowed();
             if self.entries.contains_key(&key) {
                 panic!(
                     "RFC-HAL-083 Phase-16: Duplicate insert for key {:?}. \
@@ -1589,10 +1738,12 @@ impl SceneCache {
     ///
     /// # Panics (debug only)
     ///
-    /// Panics if no entry exists for this key.
+    /// - If no entry exists for this key
+    /// - If cache is not in `Build` phase (Phase-22)
     pub fn remove(&mut self, key: SceneNodeKey) -> Option<CacheEntry> {
         #[cfg(debug_assertions)]
         {
+            self.assert_mutation_allowed();
             if !self.entries.contains_key(&key) {
                 panic!(
                     "RFC-HAL-083 Phase-16: Remove for non-existent key {:?}. \
@@ -1614,14 +1765,17 @@ impl SceneCache {
     /// This is a permitted mutation path. Assertions enforced:
     /// - Entry must exist (Phase-16)
     /// - Entry must be `CpuOnly` (Phase-20, delegated to entry)
+    /// - Cache must be in `Build` phase (Phase-22)
     ///
     /// # Panics (debug only)
     ///
     /// - If no entry exists for this key
     /// - If entry is not `CpuOnly`
+    /// - If cache is not in `Build` phase (Phase-22)
     pub fn mark_dirty(&mut self, key: SceneNodeKey) {
         #[cfg(debug_assertions)]
         {
+            self.assert_mutation_allowed();
             if !self.entries.contains_key(&key) {
                 panic!(
                     "RFC-HAL-083 Phase-16: Mark dirty for non-existent key {:?}. \
@@ -1657,7 +1811,8 @@ impl SceneCache {
     ///
     /// # Panics (debug only)
     ///
-    /// Panics if an entry for this key already exists.
+    /// - If an entry for this key already exists
+    /// - If cache is not in `Build` phase (Phase-22)
     pub fn insert_with_handle(
         &mut self,
         key: SceneNodeKey,
@@ -1665,6 +1820,7 @@ impl SceneCache {
     ) -> SceneCacheHandle {
         #[cfg(debug_assertions)]
         {
+            self.assert_mutation_allowed();
             if self.entries.contains_key(&key) {
                 panic!(
                     "RFC-HAL-083 Phase-19: Duplicate insert for key {:?}. \
@@ -1792,6 +1948,10 @@ impl SceneCache {
     /// This is a permitted mutation path. Assertions enforced:
     /// - Each entry must be `CpuOnly` (Phase-20, delegated to entry)
     ///
+    /// # Phase-22 Contract
+    ///
+    /// - Cache must be in `Build` phase
+    ///
     /// # Lifecycle
     ///
     /// - Dirty entries transition: Dirty → Clean
@@ -1803,7 +1963,14 @@ impl SceneCache {
     /// - Consumers MUST NOT clear dirty themselves
     /// - Ensures frame boundary assertions can verify all dirty was resolved
     /// - Prevents "forgotten dirty" bugs
+    ///
+    /// # Panics (debug only)
+    ///
+    /// - If cache is not in `Build` phase (Phase-22)
     pub fn clear_all_dirty(&mut self) {
+        #[cfg(debug_assertions)]
+        self.assert_mutation_allowed();
+
         for entry in self.entries.values_mut() {
             entry.clear_dirty(); // Asserts CpuOnly
         }
@@ -2052,6 +2219,16 @@ pub enum SceneCacheExecutionMode {
 ///   2. Call `cache.clear_all_dirty()` (centralized dirty resolution)
 ///   3. Assert `dirty_count() == 0` (debug panic if violated)
 ///
+/// # Phase-22 Lifecycle Contract
+///
+/// When enabled, manages cache lifecycle phases:
+/// 1. `begin_frame()` → Build phase (mutations allowed)
+/// 2. Consumers run → Build phase
+/// 3. `clear_all_dirty()` → Build phase
+/// 4. Assertions (debug only) → Build phase
+/// 5. `enter_dispatch()` → Dispatch phase (for future GPU work)
+/// 6. `end_frame()` → Frozen phase (no more mutations)
+///
 /// # Lifecycle Enforcement
 ///
 /// After consumers run:
@@ -2077,10 +2254,17 @@ pub fn dispatch_cache_operations(
             // NOP - cache operations disabled, no assertions
         }
         SceneCacheExecutionMode::Enabled => {
+            // Phase-22 Step 1: Enter Build phase (allows mutations)
+            cache.begin_frame();
+
             // Phase-17 Step 1: Call all consumers (may insert/remove/mark_dirty)
+            // All mutations happen in Build phase
             for consumer in consumers.consumers.iter_mut() {
                 consumer.process(delta, scene, cache);
             }
+
+            // Phase-17 Step 3: Centralized dirty resolution (still in Build phase)
+            cache.clear_all_dirty();
 
             // Phase-18 Step 2: Cache↔Scene consistency enforcement (debug only)
             // Verifies: inserts are in cache, removes are not, key↔kind stability
@@ -2089,9 +2273,6 @@ pub fn dispatch_cache_operations(
                 cache.assert_delta_applied(delta);
                 cache.assert_consistent_with_scene(scene);
             }
-
-            // Phase-17 Step 3: Centralized dirty resolution
-            cache.clear_all_dirty();
 
             // Phase-17 Step 3: Frame boundary assertion (debug only)
             #[cfg(debug_assertions)]
@@ -2107,6 +2288,12 @@ pub fn dispatch_cache_operations(
                     );
                 }
             }
+
+            // Phase-22 Step 5: Enter Dispatch phase (for future GPU work)
+            cache.enter_dispatch();
+
+            // Phase-22 Step 6: End frame (Frozen phase - no more mutations)
+            cache.end_frame();
         }
     }
 }
@@ -3959,5 +4146,344 @@ mod tests {
     fn test_phase20_ownership_default() {
         let ownership = CacheEntryOwnership::default();
         assert_eq!(ownership, CacheEntryOwnership::CpuOnly);
+    }
+
+    // ========================================================================
+    // RFC-HAL-083 Phase-22: Explicit Cache Lifecycle Phases Tests
+    // ========================================================================
+
+    /// Test: CacheLifecyclePhase enum exists with correct variants
+    #[test]
+    fn test_phase22_lifecycle_phases_exist() {
+        let build = CacheLifecyclePhase::Build;
+        let dispatch = CacheLifecyclePhase::Dispatch;
+        let frozen = CacheLifecyclePhase::Frozen;
+
+        assert_ne!(build, dispatch);
+        assert_ne!(dispatch, frozen);
+        assert_ne!(build, frozen);
+    }
+
+    /// Test: CacheLifecyclePhase default is Build
+    #[test]
+    fn test_phase22_lifecycle_default_is_build() {
+        let phase = CacheLifecyclePhase::default();
+        assert_eq!(phase, CacheLifecyclePhase::Build);
+    }
+
+    /// Test: begin_frame sets Build phase
+    #[test]
+    fn test_phase22_begin_frame_sets_build() {
+        let mut cache = SceneCache::new();
+
+        // Start in Build (default)
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Build);
+
+        // Transition to Frozen
+        cache.end_frame();
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Frozen);
+
+        // begin_frame resets to Build
+        cache.begin_frame();
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Build);
+    }
+
+    /// Test: enter_dispatch sets Dispatch phase
+    #[test]
+    fn test_phase22_enter_dispatch_sets_dispatch() {
+        let mut cache = SceneCache::new();
+
+        // Start in Build
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Build);
+
+        // Transition to Dispatch
+        cache.enter_dispatch();
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Dispatch);
+    }
+
+    /// Test: end_frame sets Frozen phase
+    #[test]
+    fn test_phase22_end_frame_sets_frozen() {
+        let mut cache = SceneCache::new();
+
+        // Start in Build
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Build);
+
+        // Transition to Frozen
+        cache.end_frame();
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Frozen);
+    }
+
+    /// Test: Mutations work in Build phase
+    #[test]
+    fn test_phase22_mutations_allowed_in_build() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key1 = SceneNodeKey::new(1);
+        let key2 = SceneNodeKey::new(2);
+
+        // In Build phase - all mutations should work
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Build);
+
+        // insert
+        cache.insert(key1, SceneNodeKind::Rect);
+        assert!(cache.contains(key1));
+
+        // insert_with_handle
+        let _handle = cache.insert_with_handle(key2, SceneNodeKind::Text);
+        assert!(cache.contains(key2));
+
+        // mark_dirty
+        cache.mark_dirty(key1);
+        assert!(cache.get(key1).unwrap().is_dirty());
+
+        // clear_all_dirty
+        cache.clear_all_dirty();
+        assert!(!cache.get(key1).unwrap().is_dirty());
+
+        // remove
+        let removed = cache.remove(key1);
+        assert!(removed.is_some());
+    }
+
+    /// Test: insert panics in Frozen phase
+    #[test]
+    #[should_panic(expected = "RFC-HAL-083 Phase-22")]
+    fn test_phase22_insert_panics_frozen() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        cache.end_frame();
+
+        // Should panic - cannot insert in Frozen phase
+        cache.insert(SceneNodeKey::new(1), SceneNodeKind::Rect);
+    }
+
+    /// Test: insert panics in Dispatch phase
+    #[test]
+    #[should_panic(expected = "RFC-HAL-083 Phase-22")]
+    fn test_phase22_insert_panics_dispatch() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        cache.enter_dispatch();
+
+        // Should panic - cannot insert in Dispatch phase
+        cache.insert(SceneNodeKey::new(1), SceneNodeKind::Rect);
+    }
+
+    /// Test: remove panics in Frozen phase
+    #[test]
+    #[should_panic(expected = "RFC-HAL-083 Phase-22")]
+    fn test_phase22_remove_panics_frozen() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(1);
+        cache.insert(key, SceneNodeKind::Rect);
+        cache.end_frame();
+
+        // Should panic - cannot remove in Frozen phase
+        cache.remove(key);
+    }
+
+    /// Test: mark_dirty panics in Frozen phase
+    #[test]
+    #[should_panic(expected = "RFC-HAL-083 Phase-22")]
+    fn test_phase22_mark_dirty_panics_frozen() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(1);
+        cache.insert(key, SceneNodeKind::Rect);
+        cache.end_frame();
+
+        // Should panic - cannot mark_dirty in Frozen phase
+        cache.mark_dirty(key);
+    }
+
+    /// Test: clear_all_dirty panics in Frozen phase
+    #[test]
+    #[should_panic(expected = "RFC-HAL-083 Phase-22")]
+    fn test_phase22_clear_all_dirty_panics_frozen() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(1);
+        cache.insert(key, SceneNodeKind::Rect);
+        cache.mark_dirty(key);
+        cache.end_frame();
+
+        // Should panic - cannot clear_all_dirty in Frozen phase
+        cache.clear_all_dirty();
+    }
+
+    /// Test: insert_with_handle panics in Frozen phase
+    #[test]
+    #[should_panic(expected = "RFC-HAL-083 Phase-22")]
+    fn test_phase22_insert_with_handle_panics_frozen() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        cache.end_frame();
+
+        // Should panic - cannot insert_with_handle in Frozen phase
+        cache.insert_with_handle(SceneNodeKey::new(1), SceneNodeKind::Rect);
+    }
+
+    /// Test: Full lifecycle transition chain
+    #[test]
+    fn test_phase22_lifecycle_chain() {
+        let mut cache = SceneCache::new();
+
+        // Frame 1: Build → Dispatch → Frozen
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Build);
+        cache.enter_dispatch();
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Dispatch);
+        cache.end_frame();
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Frozen);
+
+        // Frame 2: Frozen → Build (via begin_frame)
+        cache.begin_frame();
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Build);
+    }
+
+    /// Test: dispatch_cache_operations manages lifecycle
+    #[test]
+    fn test_phase22_dispatch_manages_lifecycle() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let mut consumers = CacheConsumers::new();
+
+        // Create a scene with keyed nodes
+        let mut scene = SceneGraph::new();
+        let key = SceneNodeKey::new(1);
+        scene.push_rect(
+            RectF::new(0.0, 0.0, 100.0, 100.0),
+            crate::core::Color::WHITE,
+            0,
+            Some(key),
+        );
+
+        let delta = SceneDelta {
+            inserts: vec![key],
+            removes: vec![],
+            updates: vec![],
+        };
+
+        // Add BasicCacheConsumer
+        consumers.register(Box::new(BasicCacheConsumer::default()));
+
+        // Before dispatch: default is Build
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Build);
+
+        // Dispatch manages lifecycle: Build → mutations → Dispatch → Frozen
+        dispatch_cache_operations(
+            SceneCacheExecutionMode::Enabled,
+            &mut consumers,
+            &delta,
+            &scene,
+            &mut cache,
+        );
+
+        // After dispatch: should be Frozen
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Frozen);
+
+        // Entry was inserted
+        assert!(cache.contains(key));
+    }
+
+    /// Test: Multiple frames with lifecycle
+    #[test]
+    fn test_phase22_multiple_frames() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let mut consumers = CacheConsumers::new();
+        consumers.register(Box::new(BasicCacheConsumer::default()));
+
+        // Frame 1: insert key1
+        let key1 = SceneNodeKey::new(1);
+        let mut scene1 = SceneGraph::new();
+        scene1.push_rect(
+            RectF::new(0.0, 0.0, 100.0, 100.0),
+            crate::core::Color::WHITE,
+            0,
+            Some(key1),
+        );
+        let delta1 = SceneDelta {
+            inserts: vec![key1],
+            removes: vec![],
+            updates: vec![],
+        };
+
+        dispatch_cache_operations(
+            SceneCacheExecutionMode::Enabled,
+            &mut consumers,
+            &delta1,
+            &scene1,
+            &mut cache,
+        );
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Frozen);
+        assert!(cache.contains(key1));
+
+        // Frame 2: insert key2, keep key1
+        let key2 = SceneNodeKey::new(2);
+        let mut scene2 = SceneGraph::new();
+        scene2.push_rect(
+            RectF::new(0.0, 0.0, 100.0, 100.0),
+            crate::core::Color::WHITE,
+            0,
+            Some(key1),
+        );
+        scene2.push_rect(
+            RectF::new(0.0, 0.0, 50.0, 50.0),
+            crate::core::Color::WHITE,
+            0,
+            Some(key2),
+        );
+        let delta2 = SceneDelta {
+            inserts: vec![key2],
+            removes: vec![],
+            updates: vec![key1],
+        };
+
+        dispatch_cache_operations(
+            SceneCacheExecutionMode::Enabled,
+            &mut consumers,
+            &delta2,
+            &scene2,
+            &mut cache,
+        );
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Frozen);
+        assert!(cache.contains(key1));
+        assert!(cache.contains(key2));
+
+        // Frame 3: remove key1
+        let mut scene3 = SceneGraph::new();
+        scene3.push_rect(
+            RectF::new(0.0, 0.0, 50.0, 50.0),
+            crate::core::Color::WHITE,
+            0,
+            Some(key2),
+        );
+        let delta3 = SceneDelta {
+            inserts: vec![],
+            removes: vec![key1],
+            updates: vec![],
+        };
+
+        dispatch_cache_operations(
+            SceneCacheExecutionMode::Enabled,
+            &mut consumers,
+            &delta3,
+            &scene3,
+            &mut cache,
+        );
+        assert_eq!(cache.phase(), CacheLifecyclePhase::Frozen);
+        assert!(!cache.contains(key1));
+        assert!(cache.contains(key2));
     }
 }
