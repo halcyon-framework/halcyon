@@ -1,4 +1,4 @@
-//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14: SceneGraph Diff Engine
+//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15: SceneGraph Diff Engine
 //!
 //! # Purpose
 //!
@@ -71,7 +71,16 @@
 //! - Validates: key existence, node type stability, geometry data availability
 //! - Proves all lookup paths work without implementing actual caching
 //!
-//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14)
+//! # Phase-15 Additions
+//!
+//! - `SceneCache`: Empty shell struct - shape only, no storage
+//! - `CacheConsumer`: Trait for cache-aware consumers (receives `&mut SceneCache`)
+//! - `SceneCacheExecutionMode`: Separate gate for cache operations (disabled by default)
+//! - `dispatch_cache_operations`: Entry point for cache pipeline (proves lifetimes/ownership)
+//! - Proves: lifetimes, ownership, call order, mutability boundaries
+//! - NO reuse, NO retention, NO GPU objects, NO renderer access
+//!
+//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15)
 //!
 //! - No property diffs (updates field stays empty)
 //! - No ordering/reorder detection
@@ -1138,6 +1147,290 @@ impl SceneDiffConsumer for CacheReadinessConsumer {
 
     fn tracked_key_count(&self) -> usize {
         0 // No tracking, pure validation
+    }
+}
+
+// ============================================================================
+// RFC-HAL-083 Phase-15: Minimal Cache Skeleton (No Reuse)
+// ============================================================================
+//
+// # Purpose
+//
+// Introduce the SHAPE of the cache without allowing any actual caching.
+// This phase proves lifetimes, ownership, call order, and mutability boundaries.
+//
+// # Contract
+//
+// - NO reuse
+// - NO retention across frames
+// - NO GPU objects
+// - NO renderer access
+// - NO performance claims
+//
+// If anything actually gets cached in Phase-15, that's a failure.
+//
+// # What This Phase Proves
+//
+// 1. Lifetimes: SceneCache can be borrowed mutably during dispatch
+// 2. Ownership: SceneCache ownership model is sound
+// 3. Call order: dispatch_cache_operations has correct call order
+// 4. Mutability: &mut SceneCache can be passed to consumers
+// ============================================================================
+
+/// Empty cache shell - shape only, no storage.
+///
+/// This struct exists to prove the cache interface works without
+/// actually caching anything. It will gain storage in Phase-16+.
+///
+/// # Phase-15 Contract
+///
+/// - NO storage fields (empty struct)
+/// - NO retention across frames
+/// - NO GPU objects
+/// - NO renderer access
+/// - Exists only to prove lifetimes and mutability
+///
+/// # Future (Phase-16+)
+///
+/// This struct will gain:
+/// - Key-to-entry mappings
+/// - GPU resource handles
+/// - LRU/eviction state
+///
+/// None of that is permitted in Phase-15.
+#[derive(Debug, Default)]
+pub struct SceneCache {
+    /// Marker to prevent zero-sized struct optimization issues.
+    /// Will be replaced with real storage in Phase-16+.
+    _marker: std::marker::PhantomData<()>,
+}
+
+impl SceneCache {
+    /// Create a new empty cache.
+    pub fn new() -> Self {
+        Self {
+            _marker: std::marker::PhantomData,
+        }
+    }
+
+    /// Phase-15: Clear does nothing (no storage).
+    ///
+    /// In Phase-16+, this will evict all entries.
+    pub fn clear(&mut self) {
+        // NOP - no storage to clear
+    }
+
+    /// Phase-15: Returns 0 (no storage).
+    ///
+    /// In Phase-16+, this will return the number of cached entries.
+    pub fn entry_count(&self) -> usize {
+        0
+    }
+}
+
+/// Trait for cache-aware consumers.
+///
+/// This trait extends the consumer model to receive mutable cache access.
+/// Phase-15 consumers MUST NOT actually store anything in the cache.
+///
+/// # Phase-15 Contract
+///
+/// - Consumers receive `&mut SceneCache` but MUST NOT modify it
+/// - Consumers receive `&SceneDelta` and `&SceneGraph` for inspection
+/// - No GPU interaction
+/// - No persistent side effects
+///
+/// # Phase-16+ Contract
+///
+/// When caching is enabled:
+/// - Consumers may insert/remove cache entries
+/// - Consumers may mark entries dirty
+/// - GPU resource allocation may occur
+pub trait CacheConsumer: std::fmt::Debug {
+    /// Human-readable name for debugging.
+    fn name(&self) -> &'static str;
+
+    /// Process a scene diff with cache access.
+    ///
+    /// # Arguments
+    ///
+    /// - `delta`: The structural diff (inserts/removes/updates)
+    /// - `scene`: The current frame's scene graph
+    /// - `cache`: Mutable reference to the scene cache
+    ///
+    /// # Phase-15 Contract
+    ///
+    /// Implementations MUST NOT:
+    /// - Actually cache anything
+    /// - Modify the cache in any way
+    /// - Have persistent side effects
+    ///
+    /// Implementations MAY:
+    /// - Log diagnostics
+    /// - Validate delta/scene contents
+    /// - Prove the signature works
+    fn process(&mut self, delta: &SceneDelta, scene: &SceneGraph, cache: &mut SceneCache);
+}
+
+/// Container for cache-aware consumers.
+///
+/// Similar to `SceneDiffConsumers` but for cache operations.
+#[derive(Debug, Default)]
+pub struct CacheConsumers {
+    /// Registered consumers in registration order.
+    consumers: Vec<Box<dyn CacheConsumer>>,
+}
+
+impl CacheConsumers {
+    /// Create an empty consumer registry.
+    pub fn new() -> Self {
+        Self {
+            consumers: Vec::new(),
+        }
+    }
+
+    /// Register a cache consumer.
+    pub fn register(&mut self, consumer: Box<dyn CacheConsumer>) {
+        self.consumers.push(consumer);
+    }
+
+    /// Returns the number of registered consumers.
+    pub fn consumer_count(&self) -> usize {
+        self.consumers.len()
+    }
+
+    /// Returns an iterator over consumer names.
+    pub fn consumer_names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.consumers.iter().map(|c| c.name())
+    }
+
+    /// Check if any consumers are registered.
+    pub fn is_empty(&self) -> bool {
+        self.consumers.is_empty()
+    }
+}
+
+/// Execution mode for cache operations.
+///
+/// Separate from `SceneDiffExecutionMode` to allow independent control.
+///
+/// # Phase-15 Contract
+///
+/// - `Disabled`: Default. Cache operations are skipped entirely.
+/// - `Enabled`: Calls consumers but NO actual caching occurs.
+///
+/// # Future (Phase-16+)
+///
+/// When caching is enabled, `Enabled` mode will:
+/// - Insert new entries for inserted keys
+/// - Mark entries for removal on removed keys
+/// - Update dirty flags on update keys
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SceneCacheExecutionMode {
+    /// Default mode. Cache operations are completely skipped.
+    #[default]
+    Disabled,
+
+    /// Enabled mode. Consumers are called but MUST NOT actually cache.
+    ///
+    /// Phase-15: Proves lifetimes and call order only.
+    Enabled,
+}
+
+/// Dispatch cache operations through the execution gate.
+///
+/// This is the entry point for cache-aware consumption.
+/// Separate from `dispatch_scene_diff` to allow independent evolution.
+///
+/// # Arguments
+///
+/// * `mode` - Execution mode (Disabled by default)
+/// * `consumers` - Registered cache consumers
+/// * `delta` - The scene diff
+/// * `scene` - The current frame's scene graph
+/// * `cache` - Mutable reference to the scene cache
+///
+/// # Phase-15 Contract
+///
+/// - `Disabled`: NOP - nothing happens
+/// - `Enabled`: Calls consumers in registration order
+///
+/// # What This Function Proves (Phase-15)
+///
+/// 1. `&mut SceneCache` can be passed through the dispatch boundary
+/// 2. Multiple consumers can receive the same mutable cache reference
+/// 3. Lifetimes are correct (`delta` and `scene` live long enough)
+/// 4. Call order is deterministic (registration order)
+pub fn dispatch_cache_operations(
+    mode: SceneCacheExecutionMode,
+    consumers: &mut CacheConsumers,
+    delta: &SceneDelta,
+    scene: &SceneGraph,
+    cache: &mut SceneCache,
+) {
+    match mode {
+        SceneCacheExecutionMode::Disabled => {
+            // NOP - cache operations disabled
+        }
+        SceneCacheExecutionMode::Enabled => {
+            // Phase-15: Call consumers but NO actual caching
+            for consumer in consumers.consumers.iter_mut() {
+                consumer.process(delta, scene, cache);
+            }
+        }
+    }
+}
+
+/// A debug consumer that proves the cache pipeline works.
+///
+/// This consumer does NOTHING except prove:
+/// - It receives `&mut SceneCache`
+/// - It receives `&SceneDelta` and `&SceneGraph`
+/// - The dispatch mechanism works
+///
+/// # Phase-15 Contract
+///
+/// - NO caching
+/// - NO storage
+/// - NO side effects
+#[derive(Debug, Default)]
+pub struct DebugCacheConsumer {
+    /// Number of times process was called (for testing).
+    call_count: usize,
+}
+
+impl DebugCacheConsumer {
+    /// Create a new debug cache consumer.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the number of times process was called.
+    pub fn call_count(&self) -> usize {
+        self.call_count
+    }
+}
+
+impl CacheConsumer for DebugCacheConsumer {
+    fn name(&self) -> &'static str {
+        "DebugCacheConsumer"
+    }
+
+    fn process(&mut self, delta: &SceneDelta, _scene: &SceneGraph, _cache: &mut SceneCache) {
+        // Phase-15: Prove we can receive all parameters
+        // Log counts but DO NOT cache anything
+        self.call_count += 1;
+
+        if !delta.is_empty() {
+            tracing::debug!(
+                "[DebugCacheConsumer] call #{}: +{} -{} ~{} (cache entry_count={})",
+                self.call_count,
+                delta.inserts.len(),
+                delta.removes.len(),
+                delta.updates.len(),
+                _cache.entry_count()
+            );
+        }
     }
 }
 
