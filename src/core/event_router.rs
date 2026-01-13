@@ -2820,6 +2820,13 @@ impl EventRouter {
                 self.pointer_capture.release();
                 self.gesture_registry.clear_candidates(PointerId::MOUSE);
 
+                // INV-PC-3: No capture exists after PostProcess completes
+                #[cfg(debug_assertions)]
+                debug_assert!(
+                    !self.pointer_capture_manager.is_captured(PointerId::MOUSE),
+                    "INV-PC-3 VIOLATION: Capture persists after PointerUp PostProcess"
+                );
+
                 self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
@@ -2994,6 +3001,13 @@ impl EventRouter {
                     .cancel_capture(PointerId::MOUSE);
                 self.pointer_capture.release();
                 self.gesture_registry.clear_candidates(PointerId::MOUSE);
+
+                // INV-PC-3: No capture exists after PostProcess completes
+                #[cfg(debug_assertions)]
+                debug_assert!(
+                    !self.pointer_capture_manager.is_captured(PointerId::MOUSE),
+                    "INV-PC-3 VIOLATION: Capture persists after DragEnd PostProcess"
+                );
 
                 self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
