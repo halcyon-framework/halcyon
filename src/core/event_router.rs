@@ -96,14 +96,15 @@ impl EventRouter {
     }
 
     // =========================================================================
-    // RFC-HAL-079 Phase-1: Phase Tracking
+    // RFC-HAL-079 Phase-2: Pipeline Enforcement & Observable Routing
     // =========================================================================
 
-    /// Enter a pipeline phase.
+    /// Enter a pipeline phase with observability.
     ///
-    /// INV-079-PHASE-ORDER: Phases must execute in order.
+    /// INV-079-PHASE-ORDER: Phases MUST execute in order: PreHitTest → HitTest → Routing → PostProcess.
+    /// INV-079-SINGLE-OWNER: Only EventRouter may change phases.
     #[inline]
-    fn enter_phase(&self, phase: InputPipelinePhase) {
+    fn enter_phase(&self, phase: InputPipelinePhase, pointer_id: PointerId, event_kind: &str) {
         #[cfg(debug_assertions)]
         {
             let current = self.current_phase.get();
@@ -113,15 +114,22 @@ impl EventRouter {
                 phase,
                 current
             );
+            tracing::trace!(
+                target: "input.phase",
+                pointer_id = ?pointer_id,
+                event_kind = event_kind,
+                "enter = {:?}",
+                phase
+            );
         }
         self.current_phase.set(Some(phase));
     }
 
-    /// Exit the current pipeline phase.
+    /// Exit the current pipeline phase with observability.
     ///
     /// INV-079-PHASE-ORDER: Must exit the expected phase.
     #[inline]
-    fn exit_phase(&self, expected: InputPipelinePhase) {
+    fn exit_phase(&self, expected: InputPipelinePhase, pointer_id: PointerId, event_kind: &str) {
         #[cfg(debug_assertions)]
         {
             let current = self.current_phase.get();
@@ -131,13 +139,21 @@ impl EventRouter {
                 expected,
                 current
             );
+            tracing::trace!(
+                target: "input.phase",
+                pointer_id = ?pointer_id,
+                event_kind = event_kind,
+                "exit = {:?}",
+                expected
+            );
         }
         self.current_phase.set(None);
     }
 
     /// Assert we're in the expected phase (debug-only).
+    ///
+    /// INV-079-PHASE-GUARD: Operations must occur in correct phase.
     #[inline]
-    #[allow(dead_code)]
     fn assert_phase(&self, expected: InputPipelinePhase) {
         #[cfg(debug_assertions)]
         {
@@ -151,17 +167,76 @@ impl EventRouter {
         }
     }
 
-    /// Assert we're NOT in a forbidden phase (debug-only).
+    /// Assert we're in Routing phase (for widget dispatch and capture mutations).
+    ///
+    /// INV-079-NO-DISPATCH-OUTSIDE-ROUTING: Widget dispatch forbidden outside Routing.
+    /// INV-079-NO-CAPTURE-OUTSIDE-ROUTING: Capture mutations forbidden outside Routing.
     #[inline]
-    fn assert_not_phase(&self, forbidden: InputPipelinePhase) {
+    fn assert_routing_phase(&self) {
         #[cfg(debug_assertions)]
         {
             let current = self.current_phase.get();
             debug_assert!(
-                current != Some(forbidden),
-                "RFC-079 VIOLATION: Operation forbidden during {:?} phase",
-                forbidden
+                current == Some(InputPipelinePhase::Routing),
+                "RFC-079 VIOLATION: Operation requires Routing phase but current is {:?}",
+                current
             );
+        }
+    }
+
+    /// Assert we're in HitTest phase (for hit-test operations).
+    ///
+    /// INV-079-NO-HITTEST-OUTSIDE-HITTEST: Hit-test forbidden outside HitTest phase.
+    #[inline]
+    fn assert_hittest_phase(&self) {
+        #[cfg(debug_assertions)]
+        {
+            let current = self.current_phase.get();
+            debug_assert!(
+                current == Some(InputPipelinePhase::HitTest),
+                "RFC-079 VIOLATION: Hit-test requires HitTest phase but current is {:?}",
+                current
+            );
+        }
+    }
+
+    /// Complete remaining phases on early return.
+    ///
+    /// INV-079-NO-SKIP-PHASES: No early returns that skip exit_phase.
+    /// When returning early, we must still complete all 4 phases.
+    #[inline]
+    fn complete_remaining_phases(
+        &self,
+        current: InputPipelinePhase,
+        pointer_id: PointerId,
+        event_kind: &str,
+    ) {
+        // Exit current phase
+        self.exit_phase(current, pointer_id, event_kind);
+
+        // Complete any remaining phases
+        match current {
+            InputPipelinePhase::PreHitTest => {
+                self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+                self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+                self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+            }
+            InputPipelinePhase::HitTest => {
+                self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+                self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+            }
+            InputPipelinePhase::Routing => {
+                self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+            }
+            InputPipelinePhase::PostProcess => {
+                // Already at last phase, nothing more to complete
+            }
         }
     }
 
@@ -787,6 +862,8 @@ impl EventRouter {
 
     /// Dispatch event to a single widget
     /// Returns true if event was handled (stops propagation)
+    ///
+    /// INV-079-NO-DISPATCH-OUTSIDE-ROUTING: Widget dispatch forbidden outside Routing phase.
     fn dispatch_to_widget(
         &mut self,
         tree: &mut WidgetTree,
@@ -795,6 +872,9 @@ impl EventRouter {
         phase: EventPhase,
     ) -> bool {
         use crate::core::widget::EventContext;
+
+        // RFC-HAL-079 Phase-2: Assert we're in Routing phase for widget dispatch
+        self.assert_routing_phase();
 
         // RFC-HAL-026: Get tree pointer before mutable borrow of node
         let tree_ptr = tree as *mut WidgetTree;
@@ -2340,13 +2420,40 @@ impl EventRouter {
     ) {
         match event {
             // RFC-HAL-021 Stage 4: PointerMove with animation injection for hover
+            // RFC-HAL-079 Phase-2: Full pipeline enforcement
             FusedInputEvent::PointerMove { pos, .. } => {
+                let pointer_id = PointerId::MOUSE;
+                let event_kind = "PointerMove";
+
                 // RFC-HAL-038: Do NOT release scroll_capture_owner on PointerMove.
                 // Wheel scrolling happens while pointer moves (trackpad especially).
                 // Only PointerDown/PointerUp release scroll capture.
 
-                // RFC-HAL-079: Check soft capture exit BEFORE routing.
+                // ===== PHASE 1: PreHitTest =====
+                // Placeholder today - input fusion already ran externally
+                self.enter_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+
+                // ===== PHASE 2: HitTest =====
+                self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+                // Check capture state (not a hit-test, just a lookup)
+                let captured_id = self
+                    .pointer_capture_manager
+                    .current_capture(PointerId::MOUSE);
+                // Hit-test only if not captured
+                let hit_result = if captured_id.is_none() {
+                    tree.hit_test(pos.x, pos.y)
+                } else {
+                    None
+                };
+                self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+
+                // ===== PHASE 3: Routing =====
+                self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+
+                // RFC-HAL-079: Check soft capture exit during Routing phase.
                 // CRITICAL: Queries CURRENT layout rect from tree (not cached).
+                // INV-079-NO-CAPTURE-OUTSIDE-ROUTING: Capture mutations in Routing only.
                 if self.pointer_capture_manager.check_soft_capture_exit(
                     PointerId::MOUSE,
                     (pos.x, pos.y),
@@ -2355,15 +2462,16 @@ impl EventRouter {
                     tracing::debug!("RFC-HAL-079: Soft capture auto-released on pointer exit");
                 }
 
-                // RFC-HAL-128: Check if pointer is captured
-                if let Some(captured_id) = self
+                // Re-check capture after potential soft capture release
+                let captured_id = self
                     .pointer_capture_manager
-                    .current_capture(PointerId::MOUSE)
-                {
+                    .current_capture(PointerId::MOUSE);
+
+                if let Some(captured_id) = captured_id {
                     // Captured: route move to captured widget, no hover tracking
                     // RFC-HAL-021 Stage 4: No animation for captured move (no hover transition)
-                    if tree.find_node_by_widget_id(captured_id).is_some() {
-                        let pointer_event = PointerEvent {
+                    if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
+                        let mut pointer_event = PointerEvent {
                             id: PointerId::MOUSE,
                             global_pos: (pos.x, pos.y),
                             local_pos: (pos.x, pos.y),
@@ -2372,43 +2480,60 @@ impl EventRouter {
                             modifiers: self.current_modifiers,
                             pointer_type: PointerType::Mouse,
                         };
-                        self.route_pointer_event(tree, pointer_event);
+                        // Compute local coords relative to captured widget
+                        let scroll_offset = tree.cumulative_scroll_offset(node_id);
+                        if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
+                            pointer_event.local_pos = (
+                                pos.x + scroll_offset.0 - abs_rect.x,
+                                pos.y + scroll_offset.1 - abs_rect.y,
+                            );
+                        }
+                        self.route_to_widget(tree, captured_id, &Event::Pointer(pointer_event));
                     }
-                } else {
+                } else if let Some(hit_result) = hit_result {
                     // Not captured: hover tracking with animation injection
                     // RFC-HAL-021 Stage 4: Inject animation for hover enter/leave
-                    if let Some(hit_result) = tree.hit_test(pos.x, pos.y) {
-                        let target_id = hit_result.widget_id;
+                    let target_id = hit_result.widget_id;
 
-                        // Update hover with animation capability
-                        self.update_hover(tree, Some(target_id), animation);
+                    // Update hover with animation capability
+                    self.update_hover(tree, Some(target_id), animation);
 
-                        // Dispatch pointer move event (no animation for move itself)
-                        let pointer_event = PointerEvent {
-                            id: PointerId::MOUSE,
-                            global_pos: (pos.x, pos.y),
-                            local_pos: (pos.x, pos.y),
-                            kind: PointerEventKind::Move,
-                            button: None,
-                            modifiers: self.current_modifiers,
-                            pointer_type: PointerType::Mouse,
-                        };
-                        let event_path = self.build_event_path(tree, target_id);
-                        self.dispatch_pointer_event(tree, &event_path, pointer_event);
-                    } else {
-                        // Pointer moved outside all widgets, clear hover
-                        // RFC-HAL-021 Stage 4: Inject animation for hover leave
-                        self.update_hover(tree, None, animation);
-                    }
+                    // Dispatch pointer move event (no animation for move itself)
+                    let pointer_event = PointerEvent {
+                        id: PointerId::MOUSE,
+                        global_pos: (pos.x, pos.y),
+                        local_pos: (pos.x, pos.y),
+                        kind: PointerEventKind::Move,
+                        button: None,
+                        modifiers: self.current_modifiers,
+                        pointer_type: PointerType::Mouse,
+                    };
+                    let event_path = self.build_event_path(tree, target_id);
+                    self.dispatch_pointer_event(tree, &event_path, pointer_event);
+                } else {
+                    // Pointer moved outside all widgets, clear hover
+                    // RFC-HAL-021 Stage 4: Inject animation for hover leave
+                    self.update_hover(tree, None, animation);
                 }
+
+                self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+
+                // ===== PHASE 4: PostProcess =====
+                // Placeholder today - no gesture resolution for Move
+                self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
+            // RFC-HAL-079 Phase-2: Full pipeline enforcement for PointerDown
             FusedInputEvent::PointerDown {
                 pos,
                 button,
                 click_count,
                 ..
             } => {
+                let pointer_id = PointerId::MOUSE;
+                let event_kind = "PointerDown";
+
                 // Step 1 — Instrumentation: Log click_count on every PointerDown.
                 #[cfg(debug_assertions)]
                 tracing::debug!(
@@ -2426,48 +2551,61 @@ impl EventRouter {
                     self.scroll_capture_owner = None;
                 }
 
-                // RFC-HAL-038 Stage 7: Only assign focus on Primary (left) button
-                // Secondary (right), Auxiliary (middle), and other buttons must NOT assign focus
-                //
-                // RFC-HAL-038 Stage 8: Guard focus assignment during pointer capture
-                // If capture is active, do NOT allow any pointer-driven focus changes.
-                // This prevents focus-steal while dragging or holding a button pressed.
-                // RFC-HAL-128: Use PointerCaptureManager for capture state
-                // INV-FOCUS-ON-CLICK-ANCESTOR-1: Assign focus on primary click.
-                // If hit target is not focusable, walk ancestors to find focusable one.
-                if button == PointerButton::Primary
-                    && !self.pointer_capture_manager.is_captured(PointerId::MOUSE)
-                {
-                    if let Some(hit_result) = tree.hit_test(pos.x, pos.y) {
-                        let target_id = hit_result.widget_id;
-                        // First try the target, then walk ancestors
-                        let focus_target = if self.is_widget_focusable(tree, target_id) {
-                            Some(target_id)
-                        } else {
-                            self.find_focusable_ancestor(tree, target_id)
-                        };
-                        if let Some(widget_id) = focus_target {
-                            self.request_focus_for_widget(tree, widget_id);
-                        }
+                // ===== PHASE 1: PreHitTest =====
+                self.enter_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+                // Placeholder - input fusion already ran externally
+                self.exit_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+
+                // ===== PHASE 2: HitTest =====
+                self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+
+                // Check capture state (not a mutation, just lookup)
+                let is_captured = self.pointer_capture_manager.is_captured(PointerId::MOUSE);
+
+                // Hit-test for focus assignment (primary button, not captured)
+                let focus_hit = if button == PointerButton::Primary && !is_captured {
+                    tree.hit_test(pos.x, pos.y)
+                } else {
+                    None
+                };
+
+                // Hit-test for routing
+                let hit_result = tree.hit_test(pos.x, pos.y);
+
+                // Hit-test for projected routing (virtualized items)
+                let projected_hit = if button == PointerButton::Primary {
+                    tree.hit_test_projected(pos.x, pos.y)
+                } else {
+                    None
+                };
+
+                self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+
+                // ===== PHASE 3: Routing =====
+                self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+
+                // Focus assignment from HitTest results
+                // RFC-HAL-038 Stage 7: Only assign focus on Primary button, not during capture
+                // INV-FOCUS-ON-CLICK-ANCESTOR-1: Walk ancestors if target not focusable
+                if let Some(ref hr) = focus_hit {
+                    let target_id = hr.widget_id;
+                    let focus_target = if self.is_widget_focusable(tree, target_id) {
+                        Some(target_id)
+                    } else {
+                        self.find_focusable_ancestor(tree, target_id)
+                    };
+                    if let Some(widget_id) = focus_target {
+                        self.request_focus_for_widget(tree, widget_id);
                     }
                 }
 
                 // ================================================================
                 // RFC-HAL-157: Capture-First Routing Authority
-                //
-                // INV-157-1: Capture phase executes before projected routing.
-                // INV-157-2: If capture consumes, projected routing MUST NOT run.
-                // INV-157-3: Capture is not re-run later in the same event.
-                //
-                // Run capture phase BEFORE projected routing so ancestors can
-                // claim interaction authority before virtualized item routing.
                 // ================================================================
-                let hit_result = tree.hit_test(pos.x, pos.y);
                 let capture_consumed = if let Some(ref hr) = hit_result {
                     let target_id = hr.widget_id;
                     let event_path = self.build_event_path(tree, target_id);
 
-                    // Create capture-phase pointer event
                     let capture_event = PointerEvent {
                         id: PointerId::MOUSE,
                         global_pos: (pos.x, pos.y),
@@ -2484,28 +2622,20 @@ impl EventRouter {
                     false
                 };
 
-                if capture_consumed {
-                    // RFC-HAL-157 (INV-157-2): Capture consumed the Down event.
-                    // Skip projected routing.
-                    //
-                    // INV-MULTICLICK-CAPTURED: For multi-click (click_count >= 2), we MUST
-                    // still synthesize and route DoubleClick/TripleClick to the captured widget.
-                    // The capture-phase widget needs to receive the multi-click semantic event
-                    // even though it already handled the raw Down.
-                    if click_count < 2 {
-                        return; // Single click fully handled by capture phase
-                    }
-                    // Fall through: synthesize and route DoubleClick/TripleClick to captured widget
+                if capture_consumed && click_count < 2 {
+                    // RFC-HAL-157 (INV-157-2): Single click fully handled by capture phase
+                    // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
+                    self.complete_remaining_phases(
+                        InputPipelinePhase::Routing,
+                        pointer_id,
+                        event_kind,
+                    );
+                    return;
                 }
 
-                // RFC-HAL-131E: Try projected routing for virtualized items
-                // Single click → Select, double/triple click → Activate
-                // If handled, skip normal pointer routing (INV-NO-IMPLICIT-REALIZE-1)
-                //
-                // INV-MULTICLICK-CAPTURED: Skip projected routing if capture already handled Down.
-                // We're only here to route DoubleClick/TripleClick to the captured widget.
-                if !capture_consumed && button == PointerButton::Primary {
-                    if let Some(hit) = tree.hit_test_projected(pos.x, pos.y) {
+                // RFC-HAL-131E: Try projected routing (skip if capture handled Down)
+                if !capture_consumed {
+                    if let Some(hit) = projected_hit {
                         let action = if click_count >= 2 {
                             crate::core::input_projection::ProjectedAction::Activate
                         } else {
@@ -2513,16 +2643,20 @@ impl EventRouter {
                                 self.current_modifiers,
                             )
                         };
-                        // Store hit for keyboard routing continuity
                         self.last_projected_hit = Some(hit.clone());
                         if self.dispatch_projected_input(tree, &hit, action) {
-                            return; // Projected routing handled the event
+                            // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
+                            self.complete_remaining_phases(
+                                InputPipelinePhase::Routing,
+                                pointer_id,
+                                event_kind,
+                            );
+                            return;
                         }
                     }
                 }
 
-                // RFC-HAL-157 (INV-157-3): Skip capture phase since it already ran.
-                // Run target+bubble phases plus supporting operations.
+                // Synthesize event kind from click_count
                 let kind = if click_count >= 3 {
                     PointerEventKind::TripleClick
                 } else if click_count == 2 {
@@ -2531,7 +2665,6 @@ impl EventRouter {
                     PointerEventKind::Down
                 };
 
-                // Step 1 — Instrumentation: Log synthesized kind.
                 #[cfg(debug_assertions)]
                 tracing::debug!(
                     "[CORE] Synthesized kind={:?} from click_count={}",
@@ -2555,7 +2688,7 @@ impl EventRouter {
                         .begin_session(PointerId::MOUSE, pointer_event.pointer_type);
                 }
 
-                // Check for existing pointer capture
+                // Re-check capture after capture phase dispatch
                 if let Some(captured_id) = self
                     .pointer_capture_manager
                     .current_capture(PointerId::MOUSE)
@@ -2566,7 +2699,6 @@ impl EventRouter {
                         captured_id.0
                     );
 
-                    // RFC-HAL-141: Use getter for private geometry field
                     let mut local_event = pointer_event.clone();
                     if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
                         let scroll_offset = tree.cumulative_scroll_offset(node_id);
@@ -2579,13 +2711,12 @@ impl EventRouter {
                     }
                     self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
                 } else if let Some(ref hr) = hit_result {
-                    // RFC-HAL-157: No capture active, run target+bubble (capture already ran)
+                    // RFC-HAL-157: No capture, run target+bubble (capture already ran)
                     let target_id = hr.widget_id;
 
                     // RFC-HAL-038 Stage 7: PointerDown implicitly sets hover
                     self.update_hover(tree, Some(target_id), None);
 
-                    // Build event path
                     let event_path = self.build_event_path(tree, target_id);
 
                     // RFC-HAL-128 Stage 8: Register gesture candidates
@@ -2597,18 +2728,47 @@ impl EventRouter {
                         );
                     }
 
-                    // RFC-HAL-157 (INV-157-3): Run target+bubble only (capture already ran)
+                    // RFC-HAL-157 (INV-157-3): Run target+bubble only
                     self.dispatch_target_and_bubble(tree, &event_path, pointer_event.clone());
                 }
+
+                self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+
+                // ===== PHASE 4: PostProcess =====
+                self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+                // Gesture resolution would happen here (placeholder today)
+                self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
+            // RFC-HAL-079 Phase-2: Full pipeline enforcement for PointerUp
             FusedInputEvent::PointerUp { pos, button, .. } => {
+                let pointer_id = PointerId::MOUSE;
+                let event_kind = "PointerUp";
+
                 // RFC-HAL-038: Release scroll_capture_owner on PointerUp.
-                // Button release ends wheel scroll authority.
                 if self.scroll_capture_owner.is_some() {
                     tracing::debug!("RFC-HAL-038: Scroll capture released on PointerUp");
                     self.scroll_capture_owner = None;
                 }
+
+                // ===== PHASE 1: PreHitTest =====
+                self.enter_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+
+                // ===== PHASE 2: HitTest =====
+                self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+                let captured_id = self
+                    .pointer_capture_manager
+                    .current_capture(PointerId::MOUSE);
+                let hit_result = if captured_id.is_none() {
+                    tree.hit_test(pos.x, pos.y)
+                } else {
+                    None
+                };
+                self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+
+                // ===== PHASE 3: Routing =====
+                self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
                 let pointer_event = PointerEvent {
                     id: PointerId::MOUSE,
@@ -2617,14 +2777,56 @@ impl EventRouter {
                     kind: PointerEventKind::Up,
                     button: Some(button),
                     modifiers: self.current_modifiers,
-                    pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
+                    pointer_type: PointerType::Mouse,
                 };
-                self.route_pointer_event(tree, pointer_event);
+
+                if let Some(captured_id) = captured_id {
+                    // Route Up to captured widget
+                    let mut local_event = pointer_event.clone();
+                    if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
+                        let scroll_offset = tree.cumulative_scroll_offset(node_id);
+                        if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
+                            local_event.local_pos = (
+                                pos.x + scroll_offset.0 - abs_rect.x,
+                                pos.y + scroll_offset.1 - abs_rect.y,
+                            );
+                        }
+                    }
+                    self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
+                } else if let Some(hit_result) = hit_result {
+                    // No capture: route through event path
+                    let event_path = self.build_event_path(tree, hit_result.widget_id);
+                    self.dispatch_pointer_event(tree, &event_path, pointer_event);
+                }
+
+                self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+
+                // ===== PHASE 4: PostProcess =====
+                self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+                // Session teardown would happen here
+                self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
+            // RFC-HAL-079 Phase-2: Full pipeline enforcement for DragStart
             FusedInputEvent::DragStart { origin, button, .. } => {
+                let pointer_id = PointerId::MOUSE;
+                let event_kind = "DragStart";
+
+                // ===== PHASE 1: PreHitTest =====
+                self.enter_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+
+                // ===== PHASE 2: HitTest =====
+                self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+                let captured_id = self
+                    .pointer_capture_manager
+                    .current_capture(PointerId::MOUSE);
+                self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+
+                // ===== PHASE 3: Routing =====
+                self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+
                 // RFC-HAL-128: Route DragStart to captured widget for explicit activation.
-                // INV-LV-RESIZE-ACTIVATION: Resize activation MUST happen via DragStart.
                 let pointer_event = PointerEvent {
                     id: PointerId::MOUSE,
                     global_pos: (origin.x, origin.y),
@@ -2632,16 +2834,51 @@ impl EventRouter {
                     kind: PointerEventKind::DragStart,
                     button: Some(button),
                     modifiers: self.current_modifiers,
-                    pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
+                    pointer_type: PointerType::Mouse,
                 };
-                self.route_pointer_event(tree, pointer_event);
+
+                if let Some(captured_id) = captured_id {
+                    let mut local_event = pointer_event.clone();
+                    if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
+                        let scroll_offset = tree.cumulative_scroll_offset(node_id);
+                        if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
+                            local_event.local_pos = (
+                                origin.x + scroll_offset.0 - abs_rect.x,
+                                origin.y + scroll_offset.1 - abs_rect.y,
+                            );
+                        }
+                    }
+                    self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
+                }
+
+                self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+
+                // ===== PHASE 4: PostProcess =====
+                self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
+            // RFC-HAL-079 Phase-2: Full pipeline enforcement for DragUpdate
             FusedInputEvent::DragUpdate { current, .. } => {
-                // RFC-HAL-038: Do NOT release scroll_capture_owner on DragUpdate.
-                // DragUpdate is a move during pointer capture; scroll capture is separate.
+                let pointer_id = PointerId::MOUSE;
+                let event_kind = "DragUpdate";
 
-                // Route as a move event - widget with capture will receive it
+                // RFC-HAL-038: Do NOT release scroll_capture_owner on DragUpdate.
+
+                // ===== PHASE 1: PreHitTest =====
+                self.enter_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+
+                // ===== PHASE 2: HitTest =====
+                self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+                let captured_id = self
+                    .pointer_capture_manager
+                    .current_capture(PointerId::MOUSE);
+                self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+
+                // ===== PHASE 3: Routing =====
+                self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+
                 let pointer_event = PointerEvent {
                     id: PointerId::MOUSE,
                     global_pos: (current.x, current.y),
@@ -2649,22 +2886,56 @@ impl EventRouter {
                     kind: PointerEventKind::Move,
                     button: None,
                     modifiers: self.current_modifiers,
-                    pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
+                    pointer_type: PointerType::Mouse,
                 };
-                self.route_pointer_event(tree, pointer_event);
+
+                if let Some(captured_id) = captured_id {
+                    let mut local_event = pointer_event.clone();
+                    if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
+                        let scroll_offset = tree.cumulative_scroll_offset(node_id);
+                        if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
+                            local_event.local_pos = (
+                                current.x + scroll_offset.0 - abs_rect.x,
+                                current.y + scroll_offset.1 - abs_rect.y,
+                            );
+                        }
+                    }
+                    self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
+                }
+
+                self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+
+                // ===== PHASE 4: PostProcess =====
+                self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
+            // RFC-HAL-079 Phase-2: Full pipeline enforcement for DragEnd
             FusedInputEvent::DragEnd {
                 current,
                 button,
                 cancelled,
                 ..
             } => {
-                // RFC-HAL-038: Do NOT release scroll_capture_owner on DragEnd.
-                // DragEnd relates to pointer capture, not scroll capture.
+                let pointer_id = PointerId::MOUSE;
+                let event_kind = "DragEnd";
 
-                // If cancelled, we may want to notify the captured widget
-                // For now, just route as pointer up
+                // RFC-HAL-038: Do NOT release scroll_capture_owner on DragEnd.
+
+                // ===== PHASE 1: PreHitTest =====
+                self.enter_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+
+                // ===== PHASE 2: HitTest =====
+                self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+                let captured_id = self
+                    .pointer_capture_manager
+                    .current_capture(PointerId::MOUSE);
+                self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+
+                // ===== PHASE 3: Routing =====
+                self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+
                 if !cancelled {
                     let pointer_event = PointerEvent {
                         id: PointerId::MOUSE,
@@ -2673,41 +2944,62 @@ impl EventRouter {
                         kind: PointerEventKind::Up,
                         button: Some(button),
                         modifiers: self.current_modifiers,
-                        pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
+                        pointer_type: PointerType::Mouse,
                     };
-                    self.route_pointer_event(tree, pointer_event);
+
+                    if let Some(captured_id) = captured_id {
+                        let mut local_event = pointer_event.clone();
+                        if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
+                            let scroll_offset = tree.cumulative_scroll_offset(node_id);
+                            if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
+                                local_event.local_pos = (
+                                    current.x + scroll_offset.0 - abs_rect.x,
+                                    current.y + scroll_offset.1 - abs_rect.y,
+                                );
+                            }
+                        }
+                        self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
+                    }
                 } else {
                     // On cancelled drag, release capture without generating up event
                     // INV-PC3: Capture ends on explicit cancel
                     self.pointer_capture_manager
                         .cancel_capture(PointerId::MOUSE);
                     self.pointer_capture.release();
-                    // RFC-HAL-128 Stage 2: Clear gesture candidates on cancel
                     self.gesture_registry.clear_candidates(PointerId::MOUSE);
                 }
+
+                self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+
+                // ===== PHASE 4: PostProcess =====
+                self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
+            // RFC-HAL-079 Phase-2: Full pipeline enforcement for Scroll
             FusedInputEvent::Scroll { pos, delta, .. } => {
-                // RFC-HAL-038 / INV-INTERACTION-STATE-5: Wheel scroll gesture capture.
-                //
-                // This uses scroll_capture_owner, NOT pointer capture.
-                // Scroll authority is a separate mechanism from pointer capture.
-                //
-                // Phase 1 - Gesture Start (no scroll_capture_owner):
-                //   - Hit-test to find scroll target
-                //   - Find first scrollable widget in path (wants_scroll())
-                //   - Set scroll_capture_owner = Some(widget_id)
-                //   - DO NOT scroll on this event (capture establishment only)
-                //
-                // Phase 2 - Gesture Continuation (scroll_capture_owner is Some):
-                //   - Route scroll directly to scroll_capture_owner
-                //   - has_pointer_capture() returns true for this widget during scroll dispatch
-                //
-                // Capture release: handled ONLY by PointerDown/PointerUp (NOT PointerMove).
+                let pointer_id = PointerId::MOUSE;
+                let event_kind = "Scroll";
 
-                if let Some(owner_id) = self.scroll_capture_owner {
-                    // Phase 2: Scroll capture held - route scroll directly to owner.
-                    // dispatch_to_widget will set has_capture=true for this scroll event.
+                // ===== PHASE 1: PreHitTest =====
+                self.enter_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+
+                // ===== PHASE 2: HitTest =====
+                self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+                let owner_id = self.scroll_capture_owner;
+                let hit_result = if owner_id.is_none() {
+                    tree.hit_test(pos.x, pos.y)
+                } else {
+                    None
+                };
+                self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+
+                // ===== PHASE 3: Routing =====
+                self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+
+                if let Some(owner_id) = owner_id {
+                    // Phase 2: Scroll capture held - route directly to owner
                     if tree.find_node_by_widget_id(owner_id).is_some() {
                         let pointer_event = PointerEvent {
                             id: PointerId::MOUSE,
@@ -2721,41 +3013,46 @@ impl EventRouter {
                             modifiers: self.current_modifiers,
                             pointer_type: PointerType::Mouse,
                         };
-                        // Build event path from owner and dispatch
                         let event_path = self.build_event_path(tree, owner_id);
                         self.dispatch_pointer_event(tree, &event_path, pointer_event);
                     }
-                } else {
-                    // Phase 1: No scroll capture - establish scroll_capture_owner.
-                    // Hit-test and find first scrollable widget.
-                    if let Some(hit_result) = tree.hit_test(pos.x, pos.y) {
-                        let target_id = hit_result.widget_id;
-                        let event_path = self.build_event_path(tree, target_id);
+                } else if let Some(hit_result) = hit_result {
+                    // Phase 1: Establish scroll_capture_owner
+                    let target_id = hit_result.widget_id;
+                    let event_path = self.build_event_path(tree, target_id);
 
-                        // Search from target (end) to root (start) for first scrollable widget.
-                        for i in (0..event_path.len()).rev() {
-                            let widget_id = event_path[i];
-                            if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
-                                let wants_scroll = tree
-                                    .node(node_id)
-                                    .map(|node| node.widget.wants_scroll())
-                                    .unwrap_or(false);
+                    for i in (0..event_path.len()).rev() {
+                        let widget_id = event_path[i];
+                        if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
+                            let wants_scroll = tree
+                                .node(node_id)
+                                .map(|node| node.widget.wants_scroll())
+                                .unwrap_or(false);
 
-                                if wants_scroll {
-                                    // Set scroll_capture_owner (NOT pointer capture).
-                                    self.scroll_capture_owner = Some(widget_id);
-                                    tracing::debug!(
-                                        "RFC-HAL-038: Scroll capture established for {:?}",
-                                        widget_id.0
-                                    );
-                                    // DO NOT scroll on this event - capture establishment only.
-                                    return;
-                                }
+                            if wants_scroll {
+                                self.scroll_capture_owner = Some(widget_id);
+                                tracing::debug!(
+                                    "RFC-HAL-038: Scroll capture established for {:?}",
+                                    widget_id.0
+                                );
+                                // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
+                                self.complete_remaining_phases(
+                                    InputPipelinePhase::Routing,
+                                    pointer_id,
+                                    event_kind,
+                                );
+                                return;
                             }
                         }
-                        // No scrollable widget found - drop event.
                     }
+                    // No scrollable widget found - drop event
                 }
+
+                self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+
+                // ===== PHASE 4: PostProcess =====
+                self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
             FusedInputEvent::KeyDown {
@@ -3236,5 +3533,111 @@ mod tests {
         // Hit-test at (150, 50) should hit right_child
         let hit = tree.hit_test(150.0, 50.0).expect("should hit");
         assert_eq!(hit.widget_id, TreeWidgetId(3));
+    }
+
+    // ============================================================================
+    // RFC-HAL-079 Phase-2: Phase Violation Tests
+    // ============================================================================
+
+    /// Test that dispatch_to_widget panics when not in Routing phase (debug only)
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "RFC-079 VIOLATION")]
+    fn test_phase_violation_dispatch_outside_routing() {
+        let _guard = LayoutAuthorityGuard::enter();
+        let mut tree = WidgetTree::new();
+        let events = Rc::new(RefCell::new(Vec::new()));
+
+        let root = tree.create_root(Box::new(RecordingWidget::new(1, events.clone())), None, 0);
+        tree.set_rect(root, RectF::new(0.0, 0.0, 200.0, 100.0));
+
+        // Compute absolute positions
+        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+        crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+
+        let mut router = EventRouter::new();
+        let widget_id = TreeWidgetId(1);
+
+        // Enter HitTest phase (NOT Routing)
+        router.enter_phase(InputPipelinePhase::HitTest, PointerId::MOUSE, "test");
+
+        // This should panic: dispatch_to_widget requires Routing phase
+        let _ = router.dispatch_to_widget(
+            &mut tree,
+            widget_id,
+            &Event::Pointer(PointerEvent {
+                id: PointerId::MOUSE,
+                global_pos: (50.0, 50.0),
+                local_pos: (50.0, 50.0),
+                kind: PointerEventKind::Move,
+                button: None,
+                modifiers: Modifiers::default(),
+                pointer_type: PointerType::Mouse,
+            }),
+            EventPhase::Target,
+        );
+    }
+
+    /// Test that entering a phase while already in a phase panics (debug only)
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "RFC-079 VIOLATION")]
+    fn test_phase_violation_double_enter() {
+        let router = EventRouter::new();
+
+        // Enter PreHitTest
+        router.enter_phase(InputPipelinePhase::PreHitTest, PointerId::MOUSE, "test");
+
+        // This should panic: already in a phase
+        router.enter_phase(InputPipelinePhase::HitTest, PointerId::MOUSE, "test");
+    }
+
+    /// Test that exiting wrong phase panics (debug only)
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "RFC-079 VIOLATION")]
+    fn test_phase_violation_wrong_exit() {
+        let router = EventRouter::new();
+
+        // Enter PreHitTest
+        router.enter_phase(InputPipelinePhase::PreHitTest, PointerId::MOUSE, "test");
+
+        // This should panic: trying to exit HitTest but we're in PreHitTest
+        router.exit_phase(InputPipelinePhase::HitTest, PointerId::MOUSE, "test");
+    }
+
+    /// Test that phase transitions work correctly
+    #[test]
+    fn test_phase_transitions_success() {
+        let router = EventRouter::new();
+
+        // Full pipeline should work
+        router.enter_phase(InputPipelinePhase::PreHitTest, PointerId::MOUSE, "test");
+        router.exit_phase(InputPipelinePhase::PreHitTest, PointerId::MOUSE, "test");
+
+        router.enter_phase(InputPipelinePhase::HitTest, PointerId::MOUSE, "test");
+        router.exit_phase(InputPipelinePhase::HitTest, PointerId::MOUSE, "test");
+
+        router.enter_phase(InputPipelinePhase::Routing, PointerId::MOUSE, "test");
+        router.exit_phase(InputPipelinePhase::Routing, PointerId::MOUSE, "test");
+
+        router.enter_phase(InputPipelinePhase::PostProcess, PointerId::MOUSE, "test");
+        router.exit_phase(InputPipelinePhase::PostProcess, PointerId::MOUSE, "test");
+    }
+
+    /// Test that complete_remaining_phases works correctly
+    #[test]
+    fn test_complete_remaining_phases() {
+        let router = EventRouter::new();
+
+        // Enter Routing phase
+        router.enter_phase(InputPipelinePhase::Routing, PointerId::MOUSE, "test");
+
+        // Complete remaining phases (should exit Routing, then do PostProcess)
+        router.complete_remaining_phases(InputPipelinePhase::Routing, PointerId::MOUSE, "test");
+
+        // Should be able to start a new pipeline
+        router.enter_phase(InputPipelinePhase::PreHitTest, PointerId::MOUSE, "test2");
+        router.exit_phase(InputPipelinePhase::PreHitTest, PointerId::MOUSE, "test2");
     }
 }
