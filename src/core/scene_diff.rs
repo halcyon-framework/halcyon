@@ -1,4 +1,4 @@
-//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18: SceneGraph Diff Engine
+//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19: SceneGraph Diff Engine
 //!
 //! # Purpose
 //!
@@ -104,7 +104,17 @@
 //! - Centralized enforcement in dispatch_cache_operations (after consumers, before clear_all_dirty)
 //! - Closed loop: SceneGraph → Diff → Cache → Enforcement → Frame boundary
 //!
-//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18)
+//! # Phase-19 Additions
+//!
+//! - `SceneCacheHandle`: Opaque, copyable handle to cache entry (not a pointer)
+//! - `SceneCache::insert_with_handle()`: Insert and return stable handle
+//! - `SceneCache::get_by_handle()`, `get_by_handle_mut()`: Access via handle
+//! - Handle validity: remains valid across frames unless entry is removed
+//! - Debug-only generation tracking for stale handle detection
+//! - Consumer contract: MAY store handles, MUST NOT store references
+//! - Zero overhead in release builds beyond handle storage
+//!
+//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19)
 //!
 //! - No property diffs (updates field stays empty)
 //! - No ordering/reorder detection
@@ -1250,6 +1260,53 @@ impl CacheEntry {
     }
 }
 
+/// Opaque handle to a cache entry.
+///
+/// # Phase-19 Contract
+///
+/// - Copyable, hashable, non-dereferenceable
+/// - NOT a pointer - does not expose memory address
+/// - Remains valid across frames unless entry is removed
+/// - Becomes invalid ONLY when `remove(key)` is called
+/// - Kind is baked in at creation time for debug validation
+///
+/// # Debug Validation
+///
+/// In debug builds, the handle stores:
+/// - The key it refers to
+/// - The expected kind
+/// - A generation counter
+///
+/// These are validated on access to catch:
+/// - Stale handles (entry was removed)
+/// - Kind mismatches (programming error)
+///
+/// # Release Behavior
+///
+/// Minimal overhead: just key + kind storage, no generation tracking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SceneCacheHandle {
+    /// The key this handle refers to.
+    key: SceneNodeKey,
+    /// The expected node kind (for debug validation).
+    kind: SceneNodeKind,
+    /// Generation at handle creation time (debug only).
+    #[cfg(debug_assertions)]
+    generation: u64,
+}
+
+impl SceneCacheHandle {
+    /// Returns the key this handle refers to.
+    pub fn key(&self) -> SceneNodeKey {
+        self.key
+    }
+
+    /// Returns the expected kind for this handle.
+    pub fn kind(&self) -> SceneNodeKind {
+        self.kind
+    }
+}
+
 /// Scene cache with real storage.
 ///
 /// # Phase-16 Contract
@@ -1270,18 +1327,34 @@ impl CacheEntry {
 /// - `get()`: Retrieve entry by key
 /// - `contains()`: Check if key exists
 ///
-/// # Future (Phase-17+)
+/// # Phase-19 Additions
+///
+/// - `insert_with_handle()`: Insert and return stable handle
+/// - `get_by_handle()`: Access entry via handle
+/// - `get_by_handle_mut()`: Mutable access via handle
+/// - Handles remain valid across frames unless entry is removed
+/// - Generation tracking (debug only) for stale handle detection
+///
+/// # Future
 ///
 /// May gain:
 /// - GPU resource handles
 /// - LRU/eviction state
 /// - Memory pooling
-///
-/// None of that is permitted in Phase-16.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SceneCache {
     /// Key-to-entry mapping.
     entries: std::collections::HashMap<SceneNodeKey, CacheEntry>,
+    /// Generation counter per key (debug only).
+    /// Incremented on remove to invalidate handles.
+    #[cfg(debug_assertions)]
+    generations: std::collections::HashMap<SceneNodeKey, u64>,
+}
+
+impl Default for SceneCache {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl SceneCache {
@@ -1289,12 +1362,18 @@ impl SceneCache {
     pub fn new() -> Self {
         Self {
             entries: std::collections::HashMap::new(),
+            #[cfg(debug_assertions)]
+            generations: std::collections::HashMap::new(),
         }
     }
 
     /// Clear all entries.
+    ///
+    /// Note: This invalidates all handles (generations are reset).
     pub fn clear(&mut self) {
         self.entries.clear();
+        #[cfg(debug_assertions)]
+        self.generations.clear();
     }
 
     /// Returns the number of cached entries.
@@ -1325,6 +1404,12 @@ impl SceneCache {
     ///
     /// Returns the removed entry, or `None` if not found.
     ///
+    /// # Handle Invalidation (Phase-19)
+    ///
+    /// This method invalidates any handles pointing to this key.
+    /// In debug builds, the generation counter for this key is incremented,
+    /// causing future `get_by_handle` calls with stale handles to panic.
+    ///
     /// # Panics (debug only)
     ///
     /// Panics if no entry exists for this key.
@@ -1338,6 +1423,9 @@ impl SceneCache {
                     key
                 );
             }
+            // Increment generation to invalidate handles
+            let generation = self.generations.entry(key).or_insert(0);
+            *generation += 1;
         }
         self.entries.remove(&key)
     }
@@ -1371,6 +1459,122 @@ impl SceneCache {
     /// Get a mutable entry by key.
     pub fn get_mut(&mut self, key: SceneNodeKey) -> Option<&mut CacheEntry> {
         self.entries.get_mut(&key)
+    }
+
+    /// Insert a new cache entry and return a stable handle.
+    ///
+    /// # Phase-19 Contract
+    ///
+    /// - Returns an opaque handle that remains valid across frames
+    /// - Handle is invalidated ONLY when `remove(key)` is called
+    /// - Handle stores key + kind for debug validation
+    ///
+    /// # Panics (debug only)
+    ///
+    /// Panics if an entry for this key already exists.
+    pub fn insert_with_handle(
+        &mut self,
+        key: SceneNodeKey,
+        kind: SceneNodeKind,
+    ) -> SceneCacheHandle {
+        #[cfg(debug_assertions)]
+        {
+            if self.entries.contains_key(&key) {
+                panic!(
+                    "RFC-HAL-083 Phase-19: Duplicate insert for key {:?}. \
+                     insert_with_handle should only be called for new keys.",
+                    key
+                );
+            }
+        }
+        self.entries.insert(key, CacheEntry::new(key, kind));
+
+        #[cfg(debug_assertions)]
+        {
+            let generation = *self.generations.get(&key).unwrap_or(&0);
+            SceneCacheHandle {
+                key,
+                kind,
+                generation,
+            }
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            SceneCacheHandle { key, kind }
+        }
+    }
+
+    /// Get an entry by handle.
+    ///
+    /// # Phase-19 Contract
+    ///
+    /// - Returns `Some(&CacheEntry)` if handle is valid
+    /// - Returns `None` if entry was removed (release builds)
+    ///
+    /// # Panics (debug only)
+    ///
+    /// - If handle refers to removed entry (stale handle)
+    /// - If handle kind doesn't match entry kind (programming error)
+    pub fn get_by_handle(&self, handle: SceneCacheHandle) -> Option<&CacheEntry> {
+        #[cfg(debug_assertions)]
+        {
+            self.assert_handle_valid(handle);
+        }
+        self.entries.get(&handle.key)
+    }
+
+    /// Get a mutable entry by handle.
+    ///
+    /// # Phase-19 Contract
+    ///
+    /// - Returns `Some(&mut CacheEntry)` if handle is valid
+    /// - Returns `None` if entry was removed (release builds)
+    ///
+    /// # Panics (debug only)
+    ///
+    /// - If handle refers to removed entry (stale handle)
+    /// - If handle kind doesn't match entry kind (programming error)
+    pub fn get_by_handle_mut(&mut self, handle: SceneCacheHandle) -> Option<&mut CacheEntry> {
+        #[cfg(debug_assertions)]
+        {
+            self.assert_handle_valid(handle);
+        }
+        self.entries.get_mut(&handle.key)
+    }
+
+    /// Assert handle is valid (debug only).
+    ///
+    /// Validates:
+    /// - Handle's generation matches current generation (not stale)
+    /// - Handle's kind matches entry's kind (no type confusion)
+    #[cfg(debug_assertions)]
+    fn assert_handle_valid(&self, handle: SceneCacheHandle) {
+        let current_gen = *self.generations.get(&handle.key).unwrap_or(&0);
+        if handle.generation != current_gen {
+            panic!(
+                "RFC-HAL-083 Phase-19: Stale handle for key {:?}. \
+                 Handle generation {} != current generation {}. \
+                 Entry was removed and handle is no longer valid.",
+                handle.key, handle.generation, current_gen
+            );
+        }
+
+        if let Some(entry) = self.entries.get(&handle.key) {
+            if entry.kind != handle.kind {
+                panic!(
+                    "RFC-HAL-083 Phase-19: Kind mismatch for handle {:?}. \
+                     Handle kind {:?} != entry kind {:?}. \
+                     This indicates a programming error.",
+                    handle.key, handle.kind, entry.kind
+                );
+            }
+        } else {
+            panic!(
+                "RFC-HAL-083 Phase-19: Handle {:?} refers to non-existent entry. \
+                 Entry was removed but generation was not incremented correctly.",
+                handle.key
+            );
+        }
     }
 
     /// Check if a key exists in the cache.
@@ -1523,6 +1727,18 @@ impl SceneCache {
 /// - Access renderer
 /// - Perform reuse heuristics
 /// - Implement eviction logic
+///
+/// # Phase-19 Handle Contract
+///
+/// Consumers MAY:
+/// - Store `SceneCacheHandle` values (opaque, copyable)
+/// - Use `cache.insert_with_handle()` to obtain handles
+/// - Use `cache.get_by_handle()` for access via stored handles
+///
+/// Consumers MUST NOT:
+/// - Store `&CacheEntry` or `&mut CacheEntry` references
+/// - Assume handles remain valid after `remove()` is called
+/// - Use handles across different `SceneCache` instances
 ///
 /// # Dirty Resolution
 ///
@@ -3195,5 +3411,208 @@ mod tests {
         assert!(cache.contains(key1));
         assert!(cache.contains(key2));
         assert_eq!(cache.dirty_count(), 0);
+    }
+
+    // ========================================================================
+    // RFC-HAL-083 Phase-19: Handle Address Stability Tests
+    // ========================================================================
+
+    /// Test: insert_with_handle returns a valid handle
+    #[test]
+    fn test_phase19_insert_with_handle_basic() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(1);
+
+        let handle = cache.insert_with_handle(key, SceneNodeKind::Rect);
+
+        // Handle should have correct key and kind
+        assert_eq!(handle.key(), key);
+        assert_eq!(handle.kind(), SceneNodeKind::Rect);
+
+        // Entry should be accessible via handle
+        let entry = cache.get_by_handle(handle);
+        assert!(entry.is_some());
+        assert_eq!(entry.unwrap().key, key);
+        assert_eq!(entry.unwrap().kind, SceneNodeKind::Rect);
+    }
+
+    /// Test: handle remains valid across simulated frames
+    #[test]
+    fn test_phase19_handle_valid_across_frames() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(1);
+
+        // Frame 1: insert
+        let handle = cache.insert_with_handle(key, SceneNodeKind::Rect);
+
+        // Simulate frame boundary (just mark dirty and clear)
+        cache.mark_dirty(key);
+        cache.clear_all_dirty();
+
+        // Frame 2: handle still valid
+        let entry = cache.get_by_handle(handle);
+        assert!(entry.is_some());
+        assert_eq!(entry.unwrap().key, key);
+
+        // Frame 3: another frame boundary
+        cache.mark_dirty(key);
+        cache.clear_all_dirty();
+
+        // Frame 3: handle still valid
+        let entry = cache.get_by_handle(handle);
+        assert!(entry.is_some());
+    }
+
+    /// Test: handle invalidated on remove (debug: panics, release: returns None)
+    #[test]
+    #[should_panic(expected = "RFC-HAL-083 Phase-19: Stale handle")]
+    fn test_phase19_handle_invalidated_on_remove() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(1);
+
+        let handle = cache.insert_with_handle(key, SceneNodeKind::Rect);
+
+        // Entry is accessible
+        assert!(cache.get_by_handle(handle).is_some());
+
+        // Remove the entry
+        cache.remove(key);
+
+        // Handle is now stale - should panic in debug
+        let _ = cache.get_by_handle(handle);
+    }
+
+    /// Test: get_by_handle_mut works
+    #[test]
+    fn test_phase19_get_by_handle_mut() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(1);
+
+        let handle = cache.insert_with_handle(key, SceneNodeKind::Rect);
+
+        // Mutate via handle
+        {
+            let entry = cache.get_by_handle_mut(handle).unwrap();
+            entry.mark_dirty();
+        }
+
+        // Verify mutation
+        assert!(cache.get_by_handle(handle).unwrap().dirty);
+    }
+
+    /// Test: handle with wrong kind panics (programming error)
+    #[test]
+    #[should_panic(expected = "Kind mismatch")]
+    fn test_phase19_handle_kind_mismatch_panics() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(1);
+
+        // Insert as Rect
+        cache.insert(key, SceneNodeKind::Rect);
+
+        // Manually construct a handle with wrong kind (simulates programming error)
+        #[cfg(debug_assertions)]
+        let bad_handle = SceneCacheHandle {
+            key,
+            kind: SceneNodeKind::Text, // Wrong kind!
+            generation: 0,
+        };
+        #[cfg(not(debug_assertions))]
+        let bad_handle = SceneCacheHandle {
+            key,
+            kind: SceneNodeKind::Text,
+        };
+
+        // Should panic due to kind mismatch
+        let _ = cache.get_by_handle(bad_handle);
+    }
+
+    /// Test: multiple handles to same key
+    #[test]
+    fn test_phase19_multiple_handles_same_key() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(1);
+
+        let handle1 = cache.insert_with_handle(key, SceneNodeKind::Rect);
+
+        // Can't insert twice, but we can use the same handle
+        let entry1 = cache.get_by_handle(handle1);
+        let entry2 = cache.get_by_handle(handle1);
+
+        assert!(entry1.is_some());
+        assert!(entry2.is_some());
+        assert_eq!(entry1.unwrap().key, entry2.unwrap().key);
+    }
+
+    /// Test: handle copyable (Copy trait)
+    #[test]
+    fn test_phase19_handle_is_copyable() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(1);
+
+        let handle = cache.insert_with_handle(key, SceneNodeKind::Rect);
+
+        // Copy the handle
+        let handle_copy = handle;
+
+        // Both should work
+        assert!(cache.get_by_handle(handle).is_some());
+        assert!(cache.get_by_handle(handle_copy).is_some());
+    }
+
+    /// Test: re-insert after remove creates new generation
+    #[test]
+    #[should_panic(expected = "RFC-HAL-083 Phase-19: Stale handle")]
+    fn test_phase19_reinsert_after_remove_invalidates_old_handle() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(1);
+
+        // Insert, get handle
+        let old_handle = cache.insert_with_handle(key, SceneNodeKind::Rect);
+
+        // Remove
+        cache.remove(key);
+
+        // Re-insert (same key)
+        let _new_handle = cache.insert_with_handle(key, SceneNodeKind::Rect);
+
+        // Old handle should be stale (different generation)
+        let _ = cache.get_by_handle(old_handle);
+    }
+
+    /// Test: handle hashable (can be used in HashSet/HashMap)
+    #[test]
+    fn test_phase19_handle_is_hashable() {
+        use crate::core::scene_identity::SceneNodeKind;
+        use std::collections::HashSet;
+
+        let mut cache = SceneCache::new();
+
+        let handle1 = cache.insert_with_handle(SceneNodeKey::new(1), SceneNodeKind::Rect);
+        let handle2 = cache.insert_with_handle(SceneNodeKey::new(2), SceneNodeKind::Text);
+
+        let mut set = HashSet::new();
+        set.insert(handle1);
+        set.insert(handle2);
+
+        assert_eq!(set.len(), 2);
+        assert!(set.contains(&handle1));
+        assert!(set.contains(&handle2));
     }
 }
