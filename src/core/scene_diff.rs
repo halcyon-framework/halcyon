@@ -1,4 +1,4 @@
-//! RFC-HAL-083 Phase-3/4/5/6: SceneGraph Diff Engine
+//! RFC-HAL-083 Phase-3/4/5/6/7: SceneGraph Diff Engine
 //!
 //! # Purpose
 //!
@@ -31,12 +31,18 @@
 //! - `SceneDiffConsumers`: Registration container with deterministic dispatch order
 //! - Consumer registration is explicit, ordered, non-magical
 //!
-//! # Non-Goals (Phase-3/4/5/6)
+//! # Phase-7 Additions
+//!
+//! - `SceneDiffExecutionMode`: Enum controlling execution (Disabled/Enabled)
+//! - `dispatch_scene_diff`: The ONLY legal execution entry point
+//! - Enabled mode PANICS until Phase-8 (execution not permitted)
+//!
+//! # Non-Goals (Phase-3/4/5/6/7)
 //!
 //! - No property diffs (updates field stays empty)
 //! - No ordering/reorder detection
 //! - No GPU cache or buffer reuse
-//! - No execution of reactions (requires Phase-7)
+//! - No actual execution of reactions (requires Phase-8)
 
 use crate::core::scene::{SceneGraph, SceneNode};
 use crate::core::scene_identity::SceneNodeKey;
@@ -587,6 +593,118 @@ impl SceneDiffConsumers {
 }
 
 // ============================================================================
+// RFC-HAL-083 Phase-7: Controlled Activation Boundary (EXECUTION GATE)
+// ============================================================================
+//
+// # Purpose
+//
+// Define WHERE and HOW execution would be allowed, without turning it on.
+// This freezes the activation surface and prevents accidental activation.
+//
+// # Execution Gate Contract
+//
+// 1. `dispatch_scene_diff` is the ONLY legal execution entry point.
+// 2. All diff consumption MUST go through this function.
+// 3. Direct calls to `SceneDiffConsumers::dispatch` are FORBIDDEN outside tests.
+//
+// # Phase-7 Status
+//
+// - Execution mode: HARD-DISABLED
+// - `SceneDiffExecutionMode::Disabled`: consumes delta, does nothing
+// - `SceneDiffExecutionMode::Enabled`: PANICS (not permitted until Phase-8)
+//
+// # Phase-8 Activation (future)
+//
+// Phase-8 is required to:
+// - Remove the panic from `Enabled` mode
+// - Actually call `consumer.process_delta` for each consumer
+// - Wire this function into the render loop
+//
+// Until Phase-8 lands, execution is FORBIDDEN.
+// ============================================================================
+
+/// Execution mode for SceneDiff consumption.
+///
+/// This enum controls whether diff reactions are actually processed.
+///
+/// # Phase-7 Contract
+///
+/// - `Disabled`: Default. Delta is consumed but no reactions are processed.
+/// - `Enabled`: **PANICS** in Phase-7. Execution is not yet permitted.
+///
+/// # Phase-8+ Contract
+///
+/// When Phase-8 lands, `Enabled` will:
+/// - Iterate reactions via `into_reactions()`
+/// - Call `consumer.process_delta()` for each registered consumer
+/// - Actually execute the consumption pipeline
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SceneDiffExecutionMode {
+    /// Default mode. Delta is consumed but reactions are NOT processed.
+    /// This is the only safe mode in Phase-7.
+    #[default]
+    Disabled,
+
+    /// Execution mode. **PANICS in Phase-7.**
+    ///
+    /// This mode exists to define the activation boundary.
+    /// It will be enabled in Phase-8 when execution is permitted.
+    Enabled,
+}
+
+/// Dispatch a SceneDelta through the execution gate.
+///
+/// This is the ONLY legal entry point for SceneDiff execution.
+/// All diff consumption in production code MUST go through this function.
+///
+/// # Arguments
+///
+/// * `mode` - Execution mode (must be `Disabled` in Phase-7)
+/// * `consumers` - Registered consumers (unused in Phase-7)
+/// * `delta` - The delta to dispatch
+///
+/// # Phase-7 Behavior
+///
+/// - `Disabled`: Delta is consumed, nothing happens. This is safe.
+/// - `Enabled`: **PANICS** with message:
+///   "RFC-HAL-083 Phase-7: execution not yet permitted"
+///
+/// # Phase-8+ Behavior
+///
+/// When Phase-8 lands:
+/// - `Disabled`: Same as Phase-7 (NOP)
+/// - `Enabled`: Iterates consumers and calls `process_delta`
+///
+/// # Why this gate exists
+///
+/// - Freezes the activation surface
+/// - Prevents accidental execution before Phase-8
+/// - Makes the execution boundary explicit and auditable
+/// - Ensures future activation cannot bypass this gate
+#[allow(unused_variables)]
+pub fn dispatch_scene_diff(
+    mode: SceneDiffExecutionMode,
+    consumers: &mut SceneDiffConsumers,
+    delta: SceneDelta,
+) {
+    match mode {
+        SceneDiffExecutionMode::Disabled => {
+            // Phase-7: Consume delta, do nothing
+            // This is the only safe path in Phase-7
+            let _ = delta;
+        }
+        SceneDiffExecutionMode::Enabled => {
+            // Phase-7: Execution is NOT permitted
+            // Phase-8 will remove this panic and enable actual execution
+            panic!(
+                "RFC-HAL-083 Phase-7: execution not yet permitted. \
+                 Phase-8 is required to enable SceneDiff execution."
+            );
+        }
+    }
+}
+
+// ============================================================================
 // RFC-HAL-083 Phase-3: Diff Tests
 // ============================================================================
 
@@ -912,5 +1030,76 @@ mod tests {
     fn test_default_tracked_key_count() {
         let consumer = TestConsumer::new("test");
         assert_eq!(consumer.tracked_key_count(), 0);
+    }
+
+    // ========================================================================
+    // RFC-HAL-083 Phase-7: Execution Gate Tests
+    // ========================================================================
+
+    /// Test: Disabled mode consumes delta safely (NOP)
+    #[test]
+    fn test_execution_gate_disabled_mode() {
+        let mut consumers = SceneDiffConsumers::new();
+        consumers.register(Box::new(TestConsumer::new("test")));
+
+        let delta = SceneDelta {
+            inserts: vec![SceneNodeKey::new(1)],
+            removes: vec![SceneNodeKey::new(2)],
+            updates: vec![],
+        };
+
+        // Disabled mode should consume delta without panic
+        dispatch_scene_diff(SceneDiffExecutionMode::Disabled, &mut consumers, delta);
+
+        // If we got here, the test passes
+    }
+
+    /// Test: Enabled mode panics deterministically (Phase-7)
+    #[test]
+    #[should_panic(expected = "RFC-HAL-083 Phase-7: execution not yet permitted")]
+    fn test_execution_gate_enabled_mode_panics() {
+        let mut consumers = SceneDiffConsumers::new();
+        consumers.register(Box::new(TestConsumer::new("test")));
+
+        let delta = SceneDelta {
+            inserts: vec![SceneNodeKey::new(1)],
+            removes: vec![],
+            updates: vec![],
+        };
+
+        // Enabled mode MUST panic in Phase-7
+        dispatch_scene_diff(SceneDiffExecutionMode::Enabled, &mut consumers, delta);
+    }
+
+    /// Test: Default execution mode is Disabled
+    #[test]
+    fn test_execution_mode_default() {
+        let mode = SceneDiffExecutionMode::default();
+        assert_eq!(mode, SceneDiffExecutionMode::Disabled);
+    }
+
+    /// Test: Disabled mode works with empty consumers
+    #[test]
+    fn test_execution_gate_disabled_empty_consumers() {
+        let mut consumers = SceneDiffConsumers::new();
+        assert!(consumers.is_empty());
+
+        let delta = SceneDelta::default();
+
+        // Should work even with no consumers registered
+        dispatch_scene_diff(SceneDiffExecutionMode::Disabled, &mut consumers, delta);
+    }
+
+    /// Test: Disabled mode works with empty delta
+    #[test]
+    fn test_execution_gate_disabled_empty_delta() {
+        let mut consumers = SceneDiffConsumers::new();
+        consumers.register(Box::new(TestConsumer::new("test")));
+
+        let delta = SceneDelta::default();
+        assert!(delta.is_empty());
+
+        // Should work with empty delta
+        dispatch_scene_diff(SceneDiffExecutionMode::Disabled, &mut consumers, delta);
     }
 }
