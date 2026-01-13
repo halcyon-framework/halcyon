@@ -1,4 +1,4 @@
-//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15/16/17: SceneGraph Diff Engine
+//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18: SceneGraph Diff Engine
 //!
 //! # Purpose
 //!
@@ -96,7 +96,15 @@
 //! - Consumer contract: may insert/remove/mark_dirty, may NOT clear dirty or inspect prev-frame state
 //! - Dirty resolution is centralized in dispatch_cache_operations, not in consumers
 //!
-//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15/16/17)
+//! # Phase-18 Additions
+//!
+//! - `SceneCache::assert_consistent_with_scene()`: Verifies key↔kind stability (debug-only)
+//! - `SceneCache::assert_delta_applied()`: Verifies no phantom nodes (debug-only)
+//! - Enforces: every cache key exists in scene, every kind matches, inserts present, removes gone
+//! - Centralized enforcement in dispatch_cache_operations (after consumers, before clear_all_dirty)
+//! - Closed loop: SceneGraph → Diff → Cache → Enforcement → Frame boundary
+//!
+//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18)
 //!
 //! - No property diffs (updates field stays empty)
 //! - No ordering/reorder detection
@@ -1403,6 +1411,96 @@ impl SceneCache {
             entry.clear_dirty();
         }
     }
+
+    /// Assert cache is consistent with the scene graph (debug-only).
+    ///
+    /// # Phase-18 Contract
+    ///
+    /// For every cache entry:
+    /// - The key MUST exist in the current SceneGraph
+    /// - The SceneNode kind MUST equal the cached kind
+    ///
+    /// # Panics (debug only)
+    ///
+    /// - If a cached key is missing from the scene
+    /// - If the node kind doesn't match the cached kind
+    ///
+    /// # Release Behavior
+    ///
+    /// No-op in release builds.
+    #[cfg(debug_assertions)]
+    pub fn assert_consistent_with_scene(&self, scene: &SceneGraph) {
+        for (key, entry) in &self.entries {
+            // Check key exists in scene
+            let node = scene.find_node_by_key(*key);
+            if node.is_none() {
+                panic!(
+                    "RFC-HAL-083 Phase-18: Cache entry {:?} has no corresponding scene node. \
+                     Cache and scene are inconsistent.",
+                    key
+                );
+            }
+
+            // Check kind matches
+            let node = node.unwrap();
+            let scene_kind = node.kind();
+            if scene_kind != entry.kind {
+                panic!(
+                    "RFC-HAL-083 Phase-18: Cache entry {:?} has kind {:?}, \
+                     but scene node has kind {:?}. Kind mismatch.",
+                    key, entry.kind, scene_kind
+                );
+            }
+        }
+    }
+
+    /// No-op in release builds.
+    #[cfg(not(debug_assertions))]
+    pub fn assert_consistent_with_scene(&self, _scene: &SceneGraph) {}
+
+    /// Assert delta was correctly applied to cache (debug-only).
+    ///
+    /// # Phase-18 Contract
+    ///
+    /// - For every `delta.inserts`: cache MUST contain that key
+    /// - For every `delta.removes`: cache MUST NOT contain that key
+    ///
+    /// # Panics (debug only)
+    ///
+    /// - If an inserted key is missing from cache
+    /// - If a removed key is still present in cache
+    ///
+    /// # Release Behavior
+    ///
+    /// No-op in release builds.
+    #[cfg(debug_assertions)]
+    pub fn assert_delta_applied(&self, delta: &SceneDelta) {
+        // Every insert must be in cache
+        for key in &delta.inserts {
+            if !self.entries.contains_key(key) {
+                panic!(
+                    "RFC-HAL-083 Phase-18: Insert key {:?} is not in cache after dispatch. \
+                     Consumers failed to insert this key.",
+                    key
+                );
+            }
+        }
+
+        // Every remove must NOT be in cache
+        for key in &delta.removes {
+            if self.entries.contains_key(key) {
+                panic!(
+                    "RFC-HAL-083 Phase-18: Remove key {:?} is still in cache after dispatch. \
+                     Consumers failed to remove this key.",
+                    key
+                );
+            }
+        }
+    }
+
+    /// No-op in release builds.
+    #[cfg(not(debug_assertions))]
+    pub fn assert_delta_applied(&self, _delta: &SceneDelta) {}
 }
 
 /// Trait for cache-aware consumers.
@@ -1573,7 +1671,15 @@ pub fn dispatch_cache_operations(
                 consumer.process(delta, scene, cache);
             }
 
-            // Phase-17 Step 2: Centralized dirty resolution
+            // Phase-18 Step 2: Cache↔Scene consistency enforcement (debug only)
+            // Verifies: inserts are in cache, removes are not, key↔kind stability
+            #[cfg(debug_assertions)]
+            {
+                cache.assert_delta_applied(delta);
+                cache.assert_consistent_with_scene(scene);
+            }
+
+            // Phase-17 Step 3: Centralized dirty resolution
             cache.clear_all_dirty();
 
             // Phase-17 Step 3: Frame boundary assertion (debug only)
@@ -1919,14 +2025,26 @@ pub fn assert_identity_stability(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::math::RectF;
-    use crate::core::scene::{Color, RectNode};
+    use crate::core::math::{Point, RectF};
+    use crate::core::scene::{Color, RectNode, TextNode};
 
     fn make_rect_node(key: Option<SceneNodeKey>) -> SceneNode {
         SceneNode::Rect(RectNode {
             rect: RectF::new(0.0, 0.0, 10.0, 10.0),
             color: Color::WHITE,
             z_index: 0,
+            key,
+        })
+    }
+
+    fn make_text_node(key: Option<SceneNodeKey>) -> SceneNode {
+        SceneNode::Text(TextNode {
+            position: Point::new(0.0, 0.0),
+            text: "test".to_string(),
+            font_size: 12.0,
+            color: Color::WHITE,
+            z_index: 0,
+            backgrounds: vec![],
             key,
         })
     }
@@ -2897,5 +3015,185 @@ mod tests {
         assert_eq!(cache.dirty_count(), 0);
         assert!(!cache.get(SceneNodeKey::new(1)).unwrap().dirty);
         assert!(!cache.get(SceneNodeKey::new(2)).unwrap().dirty);
+    }
+
+    // ========================================================================
+    // RFC-HAL-083 Phase-18: Cache↔Scene Consistency Enforcement Tests
+    // ========================================================================
+
+    /// Test: assert_delta_applied passes when inserts are in cache and removes are not
+    #[test]
+    fn test_phase18_assert_delta_applied_happy_path() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key1 = SceneNodeKey::new(1);
+        let key2 = SceneNodeKey::new(2);
+
+        // Insert key1 into cache (simulating what consumer would do)
+        cache.insert(key1, SceneNodeKind::Rect);
+
+        // Delta says: insert key1, remove key2
+        let delta = SceneDelta {
+            inserts: vec![key1],
+            removes: vec![key2], // key2 not in cache = correct
+            updates: vec![],
+        };
+
+        // Should not panic - cache state matches delta expectations
+        cache.assert_delta_applied(&delta);
+    }
+
+    /// Test: assert_delta_applied panics when insert is missing from cache
+    #[test]
+    #[should_panic(expected = "RFC-HAL-083 Phase-18: Insert key")]
+    fn test_phase18_assert_delta_applied_missing_insert() {
+        let cache = SceneCache::new();
+        let key1 = SceneNodeKey::new(1);
+
+        // Delta says insert key1, but key1 is NOT in cache
+        let delta = SceneDelta {
+            inserts: vec![key1],
+            removes: vec![],
+            updates: vec![],
+        };
+
+        // Should panic - insert key missing from cache
+        cache.assert_delta_applied(&delta);
+    }
+
+    /// Test: assert_delta_applied panics when removed key is still in cache
+    #[test]
+    #[should_panic(expected = "RFC-HAL-083 Phase-18: Remove key")]
+    fn test_phase18_assert_delta_applied_retained_remove() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key1 = SceneNodeKey::new(1);
+
+        // Insert key1 into cache
+        cache.insert(key1, SceneNodeKind::Rect);
+
+        // Delta says remove key1, but key1 is STILL in cache
+        let delta = SceneDelta {
+            inserts: vec![],
+            removes: vec![key1],
+            updates: vec![],
+        };
+
+        // Should panic - remove key still in cache
+        cache.assert_delta_applied(&delta);
+    }
+
+    /// Test: assert_consistent_with_scene passes for consistent state
+    #[test]
+    fn test_phase18_assert_consistent_happy_path() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key1 = SceneNodeKey::new(1);
+        let key2 = SceneNodeKey::new(2);
+
+        // Cache has two entries
+        cache.insert(key1, SceneNodeKind::Rect);
+        cache.insert(key2, SceneNodeKind::Text);
+
+        // Scene has same two nodes with matching keys and kinds
+        let scene =
+            build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_text_node(Some(key2))]);
+
+        // Should not panic - cache and scene are consistent
+        cache.assert_consistent_with_scene(&scene);
+    }
+
+    /// Test: assert_consistent_with_scene passes for empty cache
+    #[test]
+    fn test_phase18_assert_consistent_empty_cache() {
+        let cache = SceneCache::new();
+        let scene = SceneGraph::new();
+
+        // Should not panic - empty cache is always consistent
+        cache.assert_consistent_with_scene(&scene);
+    }
+
+    /// Test: assert_consistent_with_scene panics for phantom cache entry
+    #[test]
+    #[should_panic(expected = "RFC-HAL-083 Phase-18: Cache entry")]
+    fn test_phase18_assert_consistent_phantom_entry() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key1 = SceneNodeKey::new(1);
+
+        // Cache has entry for key1
+        cache.insert(key1, SceneNodeKind::Rect);
+
+        // Scene is empty - no node with key1
+        let scene = SceneGraph::new();
+
+        // Should panic - cache entry has no corresponding scene node
+        cache.assert_consistent_with_scene(&scene);
+    }
+
+    /// Test: assert_consistent_with_scene panics for kind mismatch
+    #[test]
+    #[should_panic(expected = "Kind mismatch")]
+    fn test_phase18_assert_consistent_kind_mismatch() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key1 = SceneNodeKey::new(1);
+
+        // Cache says key1 is Text
+        cache.insert(key1, SceneNodeKind::Text);
+
+        // Scene says key1 is Rect
+        let scene = build_scene_with_nodes(vec![make_rect_node(Some(key1))]);
+
+        // Should panic - kind mismatch
+        cache.assert_consistent_with_scene(&scene);
+    }
+
+    /// Test: Full dispatch with Phase-18 assertions enabled
+    #[test]
+    fn test_phase18_full_dispatch_consistent() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let mut consumers = CacheConsumers::new();
+        consumers.register(Box::new(BasicCacheConsumer::new()));
+
+        let key1 = SceneNodeKey::new(1);
+        let key2 = SceneNodeKey::new(2);
+
+        // Build scene with two nodes
+        let scene =
+            build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_rect_node(Some(key2))]);
+
+        // Delta: insert both keys
+        let delta = SceneDelta {
+            inserts: vec![key1, key2],
+            removes: vec![],
+            updates: vec![],
+        };
+
+        // Dispatch should:
+        // 1. Consumer inserts both keys
+        // 2. assert_delta_applied verifies inserts present
+        // 3. assert_consistent_with_scene verifies key↔kind stability
+        // 4. clear_all_dirty
+        // 5. assert dirty_count() == 0
+        dispatch_cache_operations(
+            SceneCacheExecutionMode::Enabled,
+            &mut consumers,
+            &delta,
+            &scene,
+            &mut cache,
+        );
+
+        // Verify final state
+        assert!(cache.contains(key1));
+        assert!(cache.contains(key2));
+        assert_eq!(cache.dirty_count(), 0);
     }
 }
