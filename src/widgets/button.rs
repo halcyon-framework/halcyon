@@ -264,6 +264,8 @@ impl Widget for Button {
             {
                 // Draw background with border radius from theme
                 // rect is already absolute coordinates from paint_node()
+                // RFC-HAL-083: Only the primary primitive gets the scene key.
+                // Sub-primitives (border, overlays) use None to avoid duplicate keys.
                 let radius = cx.theme.geometry.button.radius;
                 cx.scene
                     .push_rounded_rect(rect, bg_color, radius, 2, cx.scene_key);
@@ -280,8 +282,8 @@ impl Widget for Button {
                     border_color,
                     1.0, // 1 logical pixel (maps to 1-2 physical depending on DPI)
                     radius,
-                    2, // Same z as background
-                    cx.scene_key,
+                    2,    // Same z as background
+                    None, // RFC-HAL-083: sub-primitive, no key
                 );
 
                 // RFC-HAL-038: Draw focus ring AFTER background
@@ -297,7 +299,7 @@ impl Widget for Button {
                         1.5,
                         cx.theme.geometry.button.radius,
                         LAYER_FOCUS,
-                        cx.scene_key,
+                        None, // RFC-HAL-083: sub-primitive, no key
                     );
                 }
 
@@ -315,7 +317,7 @@ impl Widget for Button {
                         overlay_color,
                         cx.theme.geometry.button.radius,
                         3,
-                        cx.scene_key,
+                        None, // RFC-HAL-083: sub-primitive, no key
                     );
                 }
 
@@ -335,7 +337,7 @@ impl Widget for Button {
                         overlay_color,
                         cx.theme.geometry.button.radius,
                         3,
-                        cx.scene_key,
+                        None, // RFC-HAL-083: sub-primitive, no key
                     );
                 }
             }

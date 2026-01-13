@@ -3165,8 +3165,23 @@ impl EventRouter {
                 repeat,
                 ..
             } => {
+                // RFC-HAL-079 Phase-2: Full pipeline enforcement for KeyDown
+                let pointer_id = PointerId::MOUSE; // Keyboard events use MOUSE as synthetic ID
+                let event_kind = "KeyDown";
+
                 // Update current modifiers state for pointer events
                 self.current_modifiers = modifiers;
+
+                // ===== PHASE 1: PreHitTest =====
+                self.enter_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+
+                // ===== PHASE 2: HitTest (no-op for keyboard) =====
+                self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+
+                // ===== PHASE 3: Routing =====
+                self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
                 // RFC-HAL-107: Build KeyEvent first, dispatch to focused widget before fallbacks
                 let key_event = KeyEvent {
@@ -3187,6 +3202,12 @@ impl EventRouter {
                         EventPhase::Target,
                     );
                     if handled {
+                        // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
+                        self.complete_remaining_phases(
+                            InputPipelinePhase::Routing,
+                            pointer_id,
+                            event_kind,
+                        );
                         return;
                     }
                 }
@@ -3196,6 +3217,12 @@ impl EventRouter {
                 // RFC-HAL-038 Stage 5: Intercept ESC for focus reset (before Tab/Arrow)
                 if key_code == KeyCode::Escape {
                     if self.handle_escape(tree) {
+                        // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
+                        self.complete_remaining_phases(
+                            InputPipelinePhase::Routing,
+                            pointer_id,
+                            event_kind,
+                        );
                         return;
                     }
                     // ESC unhandled, fall through to normal routing
@@ -3211,6 +3238,12 @@ impl EventRouter {
                         if self.focus_manager.focused() == Some(hit.container_id) {
                             let action = crate::core::input_projection::ProjectedAction::Activate;
                             if self.dispatch_projected_input(tree, &hit, action) {
+                                // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
+                                self.complete_remaining_phases(
+                                    InputPipelinePhase::Routing,
+                                    pointer_id,
+                                    event_kind,
+                                );
                                 return; // Projected routing handled the activation
                             } else {
                                 // Dispatch failed (container rejected or item invalid) - clear stale context
@@ -3223,6 +3256,12 @@ impl EventRouter {
                     }
 
                     if self.activate_focused_widget(tree) {
+                        // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
+                        self.complete_remaining_phases(
+                            InputPipelinePhase::Routing,
+                            pointer_id,
+                            event_kind,
+                        );
                         return;
                     }
                     // No focused widget or widget doesn't accept activation, fall through
@@ -3233,6 +3272,12 @@ impl EventRouter {
                     if let Some(root_id) = root {
                         let reverse = modifiers.shift;
                         self.handle_tab_navigation(tree, root_id, reverse);
+                        // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
+                        self.complete_remaining_phases(
+                            InputPipelinePhase::Routing,
+                            pointer_id,
+                            event_kind,
+                        );
                         // Tab handled, skip normal routing
                         return;
                     }
@@ -3258,6 +3303,12 @@ impl EventRouter {
                                     self.dispatch_projected_focus_to_index(tree, &hit, next_index)
                                 {
                                     self.last_projected_hit = Some(new_hit);
+                                    // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
+                                    self.complete_remaining_phases(
+                                        InputPipelinePhase::Routing,
+                                        pointer_id,
+                                        event_kind,
+                                    );
                                     return; // Projected routing handled navigation
                                 } else {
                                     self.last_projected_hit = None;
@@ -3342,6 +3393,12 @@ impl EventRouter {
                                         .dispatch_projected_focus_to_index(tree, &hit, next_index)
                                     {
                                         self.last_projected_hit = Some(new_hit);
+                                        // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
+                                        self.complete_remaining_phases(
+                                            InputPipelinePhase::Routing,
+                                            pointer_id,
+                                            event_kind,
+                                        );
                                         return; // Projected routing handled navigation
                                     } else {
                                         self.last_projected_hit = None;
@@ -3366,6 +3423,12 @@ impl EventRouter {
                 if let Some(dir) = arrow_direction {
                     if let Some(root_id) = root {
                         if self.navigate_directional(tree, root_id, dir) {
+                            // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
+                            self.complete_remaining_phases(
+                                InputPipelinePhase::Routing,
+                                pointer_id,
+                                event_kind,
+                            );
                             return;
                         }
                     }
@@ -3374,6 +3437,13 @@ impl EventRouter {
 
                 // No fallback handled it, route normally (will be a no-op if already dispatched)
                 self.route_key_event(tree, key_event);
+
+                // ===== End of PHASE 3: Routing =====
+                self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+
+                // ===== PHASE 4: PostProcess =====
+                self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
             FusedInputEvent::KeyUp {
@@ -3381,8 +3451,23 @@ impl EventRouter {
                 modifiers,
                 ..
             } => {
+                // RFC-HAL-079 Phase-2: Full pipeline enforcement for KeyUp
+                let pointer_id = PointerId::MOUSE; // Keyboard events use MOUSE as synthetic ID
+                let event_kind = "KeyUp";
+
                 // Update current modifiers state for pointer events
                 self.current_modifiers = modifiers;
+
+                // ===== PHASE 1: PreHitTest =====
+                self.enter_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+
+                // ===== PHASE 2: HitTest (no-op for keyboard) =====
+                self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+
+                // ===== PHASE 3: Routing =====
+                self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
                 let key_event = KeyEvent {
                     key_code,
@@ -3392,16 +3477,43 @@ impl EventRouter {
                     text: None,
                 };
                 self.route_key_event(tree, key_event);
+
+                self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+
+                // ===== PHASE 4: PostProcess =====
+                self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
             FusedInputEvent::TextInput {
                 text, modifiers, ..
             } => {
+                // RFC-HAL-079 Phase-2: Full pipeline enforcement for TextInput
+                let pointer_id = PointerId::MOUSE; // Text input uses MOUSE as synthetic ID
+                let event_kind = "TextInput";
+
+                // ===== PHASE 1: PreHitTest =====
+                self.enter_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+
+                // ===== PHASE 2: HitTest (no-op for text input) =====
+                self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+
+                // ===== PHASE 3: Routing =====
+                self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+
                 // RFC-HAL-033 Phase 2: Route text input directly without synthetic KeyEvent
                 if let Some(focused_id) = self.focus_manager.focused() {
                     let text_event = crate::core::event::TextInputEvent { text, modifiers };
                     self.route_to_widget(tree, focused_id, &Event::Text(text_event));
                 }
+
+                self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+
+                // ===== PHASE 4: PostProcess =====
+                self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
             FusedInputEvent::Shortcut { .. } => {
