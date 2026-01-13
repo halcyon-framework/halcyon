@@ -17,6 +17,7 @@ pub mod overlay_root;
 pub mod paragraph;
 pub mod rect_authority;
 pub mod scene;
+pub mod scene_diff;
 pub mod scene_identity;
 pub mod scheduler;
 pub mod scroll_container;
