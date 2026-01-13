@@ -1,4 +1,4 @@
-//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15/16: SceneGraph Diff Engine
+//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15/16/17: SceneGraph Diff Engine
 //!
 //! # Purpose
 //!
@@ -88,7 +88,15 @@
 //! - Frame-loop wiring in app.rs (after diff, before render)
 //! - NO reuse, NO eviction, NO GPU objects, NO renderer access
 //!
-//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15/16)
+//! # Phase-17 Additions
+//!
+//! - `SceneCache::clear_all_dirty()`: Centralized dirty resolution (must be called once per frame)
+//! - Frame boundary assertion: `dirty_count() == 0` at end of dispatch (debug panic if violated)
+//! - Lifecycle enforcement: Created→Clean, Updated→Dirty, Dirty→Cleared, Removed→Gone
+//! - Consumer contract: may insert/remove/mark_dirty, may NOT clear dirty or inspect prev-frame state
+//! - Dirty resolution is centralized in dispatch_cache_operations, not in consumers
+//!
+//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15/16/17)
 //!
 //! - No property diffs (updates field stays empty)
 //! - No ordering/reorder detection
@@ -1371,24 +1379,58 @@ impl SceneCache {
     pub fn dirty_count(&self) -> usize {
         self.entries.values().filter(|e| e.dirty).count()
     }
+
+    /// Clear all dirty flags (centralized dirty resolution).
+    ///
+    /// # Phase-17 Contract
+    ///
+    /// This method MUST be called exactly once per frame when cache execution
+    /// is enabled. It is called by `dispatch_cache_operations`, NOT by consumers.
+    ///
+    /// # Lifecycle
+    ///
+    /// - Dirty entries transition: Dirty → Clean
+    /// - Clean entries remain: Clean
+    /// - This is the ONLY way to clear dirty flags
+    ///
+    /// # Why Centralized?
+    ///
+    /// - Consumers MUST NOT clear dirty themselves
+    /// - Ensures frame boundary assertions can verify all dirty was resolved
+    /// - Prevents "forgotten dirty" bugs
+    pub fn clear_all_dirty(&mut self) {
+        for entry in self.entries.values_mut() {
+            entry.clear_dirty();
+        }
+    }
 }
 
 /// Trait for cache-aware consumers.
 ///
 /// This trait extends the consumer model to receive mutable cache access.
 ///
-/// # Phase-16 Contract
+/// # Phase-17 Contract
 ///
-/// Consumers MAY now:
-/// - Insert entries for `delta.inserts`
-/// - Remove entries for `delta.removes`
-/// - Mark entries dirty for `delta.updates`
+/// Consumers MAY:
+/// - Call `cache.insert()` for insert keys
+/// - Call `cache.remove()` for remove keys
+/// - Call `cache.mark_dirty()` for update keys
+/// - Log diagnostics
 ///
 /// Consumers MUST NOT:
+/// - Call `cache.clear_all_dirty()` (centralized in dispatch)
+/// - Call `entry.clear_dirty()` directly
+/// - Inspect previous-frame state
 /// - Touch GPU resources
 /// - Access renderer
 /// - Perform reuse heuristics
 /// - Implement eviction logic
+///
+/// # Dirty Resolution
+///
+/// Dirty resolution is CENTRALIZED in `dispatch_cache_operations`.
+/// After all consumers run, the dispatcher calls `cache.clear_all_dirty()`.
+/// Consumers MUST NOT clear dirty themselves.
 pub trait CacheConsumer: std::fmt::Debug {
     /// Human-readable name for debugging.
     fn name(&self) -> &'static str;
@@ -1401,7 +1443,7 @@ pub trait CacheConsumer: std::fmt::Debug {
     /// - `scene`: The current frame's scene graph
     /// - `cache`: Mutable reference to the scene cache
     ///
-    /// # Phase-16 Contract
+    /// # Phase-17 Contract
     ///
     /// Implementations MAY:
     /// - Call `cache.insert()` for insert keys
@@ -1410,9 +1452,10 @@ pub trait CacheConsumer: std::fmt::Debug {
     /// - Log diagnostics
     ///
     /// Implementations MUST NOT:
+    /// - Call `cache.clear_all_dirty()` or `entry.clear_dirty()`
+    /// - Inspect previous-frame dirty state
     /// - Allocate GPU resources
     /// - Modify renderer state
-    /// - Implement reuse or eviction
     fn process(&mut self, delta: &SceneDelta, scene: &SceneGraph, cache: &mut SceneCache);
 }
 
@@ -1492,12 +1535,20 @@ pub enum SceneCacheExecutionMode {
 /// * `scene` - The current frame's scene graph
 /// * `cache` - Mutable reference to the scene cache
 ///
-/// # Phase-16 Contract
+/// # Phase-17 Contract
 ///
-/// - `Disabled`: NOP - nothing happens
-/// - `Enabled`: Calls consumers in registration order
-///   - Consumers may insert/remove/mark_dirty cache entries
-///   - No GPU interaction permitted
+/// - `Disabled`: NOP - nothing happens, no assertions
+/// - `Enabled`: Executes the following sequence:
+///   1. Call all consumers in registration order
+///   2. Call `cache.clear_all_dirty()` (centralized dirty resolution)
+///   3. Assert `dirty_count() == 0` (debug panic if violated)
+///
+/// # Lifecycle Enforcement
+///
+/// After consumers run:
+/// - All dirty entries are cleared by this function
+/// - Consumers MUST NOT clear dirty themselves
+/// - Frame boundary assertion catches "forgotten dirty" bugs
 ///
 /// # Call Site (RFC-HAL-083A)
 ///
@@ -1514,12 +1565,30 @@ pub fn dispatch_cache_operations(
 ) {
     match mode {
         SceneCacheExecutionMode::Disabled => {
-            // NOP - cache operations disabled
+            // NOP - cache operations disabled, no assertions
         }
         SceneCacheExecutionMode::Enabled => {
-            // Phase-16: Consumers may now insert/remove/mark_dirty
+            // Phase-17 Step 1: Call all consumers (may insert/remove/mark_dirty)
             for consumer in consumers.consumers.iter_mut() {
                 consumer.process(delta, scene, cache);
+            }
+
+            // Phase-17 Step 2: Centralized dirty resolution
+            cache.clear_all_dirty();
+
+            // Phase-17 Step 3: Frame boundary assertion (debug only)
+            #[cfg(debug_assertions)]
+            {
+                let dirty = cache.dirty_count();
+                if dirty > 0 {
+                    panic!(
+                        "RFC-HAL-083 Phase-17: Frame boundary assertion failed. \
+                         {} dirty entries remain after clear_all_dirty(). \
+                         This indicates a bug in clear_all_dirty() or a consumer \
+                         modified the cache after dirty resolution.",
+                        dirty
+                    );
+                }
             }
         }
     }
@@ -2633,5 +2702,200 @@ mod tests {
 
         let entries: Vec<_> = cache.iter().collect();
         assert_eq!(entries.len(), 2);
+    }
+
+    // ========================================================================
+    // RFC-HAL-083 Phase-17: Lifecycle Enforcement Tests
+    // ========================================================================
+
+    /// Test: clear_all_dirty clears all dirty flags
+    #[test]
+    fn test_phase17_clear_all_dirty() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+
+        // Insert entries and mark some dirty
+        cache.insert(SceneNodeKey::new(1), SceneNodeKind::Rect);
+        cache.insert(SceneNodeKey::new(2), SceneNodeKind::Text);
+        cache.insert(SceneNodeKey::new(3), SceneNodeKind::Circle);
+
+        cache.mark_dirty(SceneNodeKey::new(1));
+        cache.mark_dirty(SceneNodeKey::new(3));
+
+        assert_eq!(cache.dirty_count(), 2);
+
+        // Clear all dirty
+        cache.clear_all_dirty();
+
+        assert_eq!(cache.dirty_count(), 0);
+        assert!(!cache.get(SceneNodeKey::new(1)).unwrap().dirty);
+        assert!(!cache.get(SceneNodeKey::new(2)).unwrap().dirty);
+        assert!(!cache.get(SceneNodeKey::new(3)).unwrap().dirty);
+    }
+
+    /// Test: Dirty + clear → pass (dispatch clears dirty automatically)
+    #[test]
+    fn test_phase17_dispatch_clears_dirty() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let mut consumers = CacheConsumers::new();
+        consumers.register(Box::new(BasicCacheConsumer::new()));
+
+        let key1 = SceneNodeKey::new(1);
+        let key2 = SceneNodeKey::new(2);
+
+        // Build a scene with both keys
+        let scene =
+            build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_rect_node(Some(key2))]);
+
+        // Pre-insert entries
+        cache.insert(key1, SceneNodeKind::Rect);
+        cache.insert(key2, SceneNodeKind::Rect);
+
+        // Delta with updates (will mark dirty)
+        let delta = SceneDelta {
+            inserts: vec![],
+            removes: vec![],
+            updates: vec![key1, key2],
+        };
+
+        // Dispatch should: mark dirty via consumer, then clear_all_dirty
+        dispatch_cache_operations(
+            SceneCacheExecutionMode::Enabled,
+            &mut consumers,
+            &delta,
+            &scene,
+            &mut cache,
+        );
+
+        // After dispatch, all dirty should be cleared
+        assert_eq!(cache.dirty_count(), 0);
+    }
+
+    /// Test: Multiple dirty entries → all must be cleared
+    #[test]
+    fn test_phase17_multiple_dirty_cleared() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+
+        // Insert many entries
+        for i in 1..=10 {
+            cache.insert(SceneNodeKey::new(i), SceneNodeKind::Rect);
+        }
+
+        // Mark all dirty
+        for i in 1..=10 {
+            cache.mark_dirty(SceneNodeKey::new(i));
+        }
+
+        assert_eq!(cache.dirty_count(), 10);
+
+        // Clear all
+        cache.clear_all_dirty();
+
+        assert_eq!(cache.dirty_count(), 0);
+
+        // Verify each entry
+        for i in 1..=10 {
+            assert!(!cache.get(SceneNodeKey::new(i)).unwrap().dirty);
+        }
+    }
+
+    /// Test: Disabled execution mode → no assertions triggered
+    #[test]
+    fn test_phase17_disabled_mode_no_assertions() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let mut consumers = CacheConsumers::new();
+
+        // Insert entry and mark dirty
+        cache.insert(SceneNodeKey::new(1), SceneNodeKind::Rect);
+        cache.mark_dirty(SceneNodeKey::new(1));
+
+        let delta = SceneDelta::default();
+        let scene = SceneGraph::new();
+
+        // Dispatch in disabled mode - should NOT panic, should NOT clear dirty
+        dispatch_cache_operations(
+            SceneCacheExecutionMode::Disabled,
+            &mut consumers,
+            &delta,
+            &scene,
+            &mut cache,
+        );
+
+        // Dirty should still be 1 (disabled mode doesn't touch cache)
+        assert_eq!(cache.dirty_count(), 1);
+    }
+
+    /// Test: Lifecycle state transitions
+    #[test]
+    fn test_phase17_lifecycle_transitions() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(1);
+
+        // Created → Clean
+        cache.insert(key, SceneNodeKind::Rect);
+        assert!(!cache.get(key).unwrap().dirty);
+
+        // Updated → Dirty
+        cache.mark_dirty(key);
+        assert!(cache.get(key).unwrap().dirty);
+
+        // Dirty → Cleared (explicit)
+        cache.clear_all_dirty();
+        assert!(!cache.get(key).unwrap().dirty);
+
+        // Removed → Gone
+        cache.remove(key);
+        assert!(!cache.contains(key));
+    }
+
+    /// Test: Empty cache clear_all_dirty is no-op
+    #[test]
+    fn test_phase17_clear_empty_cache() {
+        let mut cache = SceneCache::new();
+
+        assert_eq!(cache.entry_count(), 0);
+        assert_eq!(cache.dirty_count(), 0);
+
+        // Should not panic
+        cache.clear_all_dirty();
+
+        assert_eq!(cache.entry_count(), 0);
+        assert_eq!(cache.dirty_count(), 0);
+    }
+
+    /// Test: Clean entries remain clean after clear_all_dirty
+    #[test]
+    fn test_phase17_clean_remains_clean() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+
+        // Insert entries (all clean)
+        cache.insert(SceneNodeKey::new(1), SceneNodeKind::Rect);
+        cache.insert(SceneNodeKey::new(2), SceneNodeKind::Text);
+
+        // Mark only one dirty
+        cache.mark_dirty(SceneNodeKey::new(1));
+
+        assert_eq!(cache.dirty_count(), 1);
+        assert!(cache.get(SceneNodeKey::new(1)).unwrap().dirty);
+        assert!(!cache.get(SceneNodeKey::new(2)).unwrap().dirty);
+
+        // Clear all dirty
+        cache.clear_all_dirty();
+
+        // Both should be clean now
+        assert_eq!(cache.dirty_count(), 0);
+        assert!(!cache.get(SceneNodeKey::new(1)).unwrap().dirty);
+        assert!(!cache.get(SceneNodeKey::new(2)).unwrap().dirty);
     }
 }
