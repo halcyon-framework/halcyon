@@ -1,5 +1,5 @@
 use crate::core::math::{Point, RectF};
-use crate::core::scene_identity::SceneNodeKey;
+use crate::core::scene_identity::{SceneNodeKey, SceneNodeKind};
 use crate::utils::id::TreeWidgetId;
 use std::cell::UnsafeCell;
 use std::sync::Arc;
@@ -417,6 +417,59 @@ pub enum SceneNode {
     ScrollbarV(ScrollbarVNode),
     /// Horizontal scrollbar track (overlay, does not scroll with content)
     ScrollbarH(ScrollbarHNode),
+}
+
+// ============================================================================
+// RFC-HAL-083 Phase-14: SceneNode Accessor Methods
+// ============================================================================
+
+impl SceneNode {
+    /// Get the key of this node, if any.
+    ///
+    /// Returns `None` for ephemeral nodes (no identity).
+    pub fn key(&self) -> Option<SceneNodeKey> {
+        match self {
+            SceneNode::Rect(n) => n.key,
+            SceneNode::BorderRect(n) => n.key,
+            SceneNode::RoundedRect(n) => n.key,
+            SceneNode::Text(n) => n.key,
+            SceneNode::Image(n) => n.key,
+            SceneNode::Clip(n) => n.key,
+            SceneNode::Layer(n) => n.key,
+            SceneNode::Scroll(n) => n.key,
+            SceneNode::Circle(n) => n.key,
+            SceneNode::Ellipse(n) => n.key,
+            SceneNode::Line(n) => n.key,
+            SceneNode::Polyline(n) => n.key,
+            SceneNode::Path(n) => n.key,
+            SceneNode::ScrollbarV(n) => n.key,
+            SceneNode::ScrollbarH(n) => n.key,
+        }
+    }
+
+    /// Get the kind (type tag) of this node.
+    ///
+    /// Used for cache-readiness validation to ensure node types
+    /// remain stable across frames for stable keys.
+    pub fn kind(&self) -> SceneNodeKind {
+        match self {
+            SceneNode::Rect(_) => SceneNodeKind::Rect,
+            SceneNode::BorderRect(_) => SceneNodeKind::BorderRect,
+            SceneNode::RoundedRect(_) => SceneNodeKind::RoundedRect,
+            SceneNode::Text(_) => SceneNodeKind::Text,
+            SceneNode::Image(_) => SceneNodeKind::Image,
+            SceneNode::Clip(_) => SceneNodeKind::Clip,
+            SceneNode::Layer(_) => SceneNodeKind::Layer,
+            SceneNode::Scroll(_) => SceneNodeKind::Scroll,
+            SceneNode::Circle(_) => SceneNodeKind::Circle,
+            SceneNode::Ellipse(_) => SceneNodeKind::Ellipse,
+            SceneNode::Line(_) => SceneNodeKind::Line,
+            SceneNode::Polyline(_) => SceneNodeKind::Polyline,
+            SceneNode::Path(_) => SceneNodeKind::Path,
+            SceneNode::ScrollbarV(_) => SceneNodeKind::ScrollbarV,
+            SceneNode::ScrollbarH(_) => SceneNodeKind::ScrollbarH,
+        }
+    }
 }
 
 /// Solid filled rectangle.
@@ -844,6 +897,16 @@ impl SceneGraph {
 
     pub fn clear(&mut self) {
         self.root.clear();
+    }
+
+    /// RFC-HAL-083 Phase-14: Find a node by its key.
+    ///
+    /// Returns `Some(&SceneNode)` if a node with the given key exists in this scene.
+    /// Returns `None` if no node has this key.
+    ///
+    /// This is O(n) but acceptable for debug validation.
+    pub fn find_node_by_key(&self, key: SceneNodeKey) -> Option<&SceneNode> {
+        self.root.iter().find(|node| node.key() == Some(key))
     }
 }
 

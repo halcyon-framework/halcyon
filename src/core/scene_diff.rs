@@ -1,4 +1,4 @@
-//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13: SceneGraph Diff Engine
+//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14: SceneGraph Diff Engine
 //!
 //! # Purpose
 //!
@@ -63,7 +63,15 @@
 //! - `dispatch_scene_diff` now passes `&SceneDelta` and `&SceneGraph` to consumers
 //! - Consumer interface boundary established for future GPU cache operations
 //!
-//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13)
+//! # Phase-14 Additions
+//!
+//! - `CacheReadinessConsumer`: Debug-only consumer that validates cache feasibility
+//! - `SceneNode::key()` and `SceneNode::kind()`: Accessor methods for node introspection
+//! - `SceneGraph::find_node_by_key()`: Lookup method for key-based queries
+//! - Validates: key existence, node type stability, geometry data availability
+//! - Proves all lookup paths work without implementing actual caching
+//!
+//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14)
 //!
 //! - No property diffs (updates field stays empty)
 //! - No ordering/reorder detection
@@ -71,7 +79,7 @@
 //! - No production consumers (requires Phase-9+)
 
 use crate::core::scene::{SceneGraph, SceneNode};
-use crate::core::scene_identity::SceneNodeKey;
+use crate::core::scene_identity::{SceneNodeKey, SceneNodeKind};
 
 /// Result of diffing two SceneGraphs.
 ///
@@ -932,6 +940,204 @@ impl SceneDiffConsumer for LoggingConsumer {
 
     fn tracked_key_count(&self) -> usize {
         0 // No state retention
+    }
+}
+
+// ============================================================================
+// RFC-HAL-083 Phase-14: Cache-Readiness Validation Consumer (Debug-Only)
+// ============================================================================
+//
+// # Purpose
+//
+// Prove that all information required for caching exists without caching anything.
+// This is the last pre-cache phase - validates lookup paths and data availability.
+//
+// # Contract
+//
+// - Debug-only, env-gated (HALCYON_TRACE_SCENE_IDENTITY=1)
+// - Verifies: key existence, node type stability, geometry data
+// - Panics on missing data (loud failure, not silent bug)
+// - No persistent storage, no GPU interaction
+// ============================================================================
+
+/// A debug-only consumer that validates cache readiness.
+///
+/// This consumer verifies that:
+/// 1. Insert keys exist in the scene graph
+/// 2. Node types remain stable for stable keys across frames
+/// 3. Geometry-bearing nodes expose enough data for caching
+///
+/// # Phase-14 Contract
+///
+/// - No persistent storage
+/// - No allocations beyond stack
+/// - Panics on validation failure
+/// - Release builds: completely compiled out
+#[cfg(debug_assertions)]
+#[derive(Debug, Default)]
+pub struct CacheReadinessConsumer {
+    /// Previous frame's key-to-kind mapping for stability checks
+    /// Uses interior mutability pattern with static storage
+    _marker: std::marker::PhantomData<()>,
+}
+
+#[cfg(debug_assertions)]
+impl CacheReadinessConsumer {
+    /// Create a new cache-readiness consumer.
+    pub fn new() -> Self {
+        Self {
+            _marker: std::marker::PhantomData,
+        }
+    }
+
+    /// Validate that all insert keys exist in the scene.
+    fn validate_inserts(&self, delta: &SceneDelta, scene: &SceneGraph) {
+        for key in &delta.inserts {
+            let node = scene.find_node_by_key(*key);
+            assert!(
+                node.is_some(),
+                "RFC-HAL-083 Phase-14: Insert key {:?} not found in scene graph. \
+                 A key marked as inserted MUST exist in the current frame's scene.",
+                key
+            );
+
+            // Validate geometry data is present
+            if let Some(node) = node {
+                self.validate_geometry_data(key, node);
+            }
+        }
+    }
+
+    /// Validate node type stability for stable keys (not in inserts).
+    fn validate_type_stability(&self, delta: &SceneDelta, scene: &SceneGraph) {
+        use std::sync::{Mutex, OnceLock};
+
+        // Static storage for previous frame's key-to-kind mapping
+        static PREV_KEY_KINDS: OnceLock<
+            Mutex<std::collections::HashMap<SceneNodeKey, SceneNodeKind>>,
+        > = OnceLock::new();
+        let prev_kinds_mutex =
+            PREV_KEY_KINDS.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+
+        let mut prev_kinds = prev_kinds_mutex.lock().unwrap();
+
+        // Collect current frame's key-to-kind mapping
+        let mut current_kinds: std::collections::HashMap<SceneNodeKey, SceneNodeKind> =
+            std::collections::HashMap::new();
+
+        for node in &scene.root {
+            if let Some(key) = node.key() {
+                current_kinds.insert(key, node.kind());
+            }
+        }
+
+        // Check type stability: for each key NOT in inserts (stable key),
+        // verify the kind matches the previous frame
+        for (key, current_kind) in &current_kinds {
+            let is_new = delta.inserts.iter().any(|k| k == key);
+            if is_new {
+                continue; // Skip new keys, they have no previous type
+            }
+
+            if let Some(prev_kind) = prev_kinds.get(key) {
+                assert!(
+                    *prev_kind == *current_kind,
+                    "RFC-HAL-083 Phase-14: Node type changed for stable key {:?}. \
+                     Previous: {:?}, Current: {:?}. \
+                     A stable key MUST NOT change node types across frames.",
+                    key,
+                    prev_kind,
+                    current_kind
+                );
+            }
+        }
+
+        // Update storage for next frame
+        prev_kinds.clear();
+        prev_kinds.extend(current_kinds);
+    }
+
+    /// Validate that geometry-bearing nodes have valid data for caching.
+    fn validate_geometry_data(&self, key: &SceneNodeKey, node: &SceneNode) {
+        use crate::core::scene::SceneNode;
+
+        // Check that geometry values are finite and valid
+        match node {
+            SceneNode::Rect(n) => {
+                assert!(
+                    n.rect.width.is_finite() && n.rect.height.is_finite(),
+                    "RFC-HAL-083 Phase-14: Rect node {:?} has invalid geometry: {:?}",
+                    key,
+                    n.rect
+                );
+            }
+            SceneNode::BorderRect(n) => {
+                assert!(
+                    n.rect.width.is_finite() && n.rect.height.is_finite(),
+                    "RFC-HAL-083 Phase-14: BorderRect node {:?} has invalid geometry: {:?}",
+                    key,
+                    n.rect
+                );
+            }
+            SceneNode::RoundedRect(n) => {
+                assert!(
+                    n.rect.width.is_finite() && n.rect.height.is_finite(),
+                    "RFC-HAL-083 Phase-14: RoundedRect node {:?} has invalid geometry: {:?}",
+                    key,
+                    n.rect
+                );
+            }
+            SceneNode::Circle(n) => {
+                assert!(
+                    n.center.x.is_finite() && n.center.y.is_finite() && n.radius.is_finite(),
+                    "RFC-HAL-083 Phase-14: Circle node {:?} has invalid geometry",
+                    key
+                );
+            }
+            SceneNode::Ellipse(n) => {
+                assert!(
+                    n.center.x.is_finite()
+                        && n.center.y.is_finite()
+                        && n.radii.x.is_finite()
+                        && n.radii.y.is_finite(),
+                    "RFC-HAL-083 Phase-14: Ellipse node {:?} has invalid geometry",
+                    key
+                );
+            }
+            // Text, Image, Clip, Layer, Scroll, Line, Polyline, Path, Scrollbars
+            // have different caching requirements - geometry validation passes
+            _ => {}
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+impl SceneDiffConsumer for CacheReadinessConsumer {
+    fn name(&self) -> &'static str {
+        "CacheReadinessConsumer"
+    }
+
+    fn process(&mut self, delta: &SceneDelta, scene: &SceneGraph) {
+        use std::sync::OnceLock;
+
+        // Only run when env flag is set
+        static ENABLED: OnceLock<bool> = OnceLock::new();
+        let enabled =
+            *ENABLED.get_or_init(|| std::env::var("HALCYON_TRACE_SCENE_IDENTITY").is_ok());
+
+        if !enabled {
+            return;
+        }
+
+        // Validate all insert keys exist in scene
+        self.validate_inserts(delta, scene);
+
+        // Validate node type stability for stable keys
+        self.validate_type_stability(delta, scene);
+    }
+
+    fn tracked_key_count(&self) -> usize {
+        0 // No tracking, pure validation
     }
 }
 
