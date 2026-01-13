@@ -921,6 +921,12 @@ impl EventRouter {
                 // RFC-HAL-128: Use new PointerCaptureManager alongside legacy PointerCapture
                 // RFC-HAL-079: Support CaptureMode (Soft vs Hard)
                 if let Some(button) = cx.is_capture_requested() {
+                    // INV-079-NO-CAPTURE-OUTSIDE-ROUTING: Capture request MUST be in Routing phase
+                    #[cfg(debug_assertions)]
+                    debug_assert!(
+                        self.current_phase.get() == Some(InputPipelinePhase::Routing),
+                        "INV-079-NO-CAPTURE-OUTSIDE-ROUTING: capture request outside Routing phase"
+                    );
                     // INV-PC1: Explicit capture request from widget
                     // Use PointerId::MOUSE for now (single pointer)
                     let mode = cx.capture_mode_requested();
@@ -940,6 +946,12 @@ impl EventRouter {
                     }
                 }
                 if cx.is_release_requested() {
+                    // INV-079-WIDGET-RELEASE-IN-ROUTING: Widget-explicit release in Routing phase
+                    #[cfg(debug_assertions)]
+                    debug_assert!(
+                        self.current_phase.get() == Some(InputPipelinePhase::Routing),
+                        "INV-079-WIDGET-RELEASE-IN-ROUTING: widget release outside Routing phase"
+                    );
                     // INV-PC3: Explicit release from widget
                     self.pointer_capture_manager
                         .release_capture(PointerId::MOUSE, widget_id);
@@ -1198,6 +1210,11 @@ impl EventRouter {
     /// RFC-HAL-128 Stage 4: Cancel all pointer session state for a pointer.
     /// RFC-HAL-128 Stage 8: Calls on_gesture_cancel for all candidates.
     ///
+    /// INV-079-FORCE-TEARDOWN: This is a FORCE teardown function.
+    /// Allowed in ANY phase (PreHitTest, HitTest, Routing, PostProcess, or None).
+    /// Force teardown is used for: ESC cancel, overlay takeover, widget destruction,
+    /// window focus loss, or any situation requiring immediate session termination.
+    ///
     /// This is the single centralized cancellation path. All cancellation flows
     /// (Escape, overlay takeover, widget destruction, system cancel) MUST use this.
     ///
@@ -1279,6 +1296,9 @@ impl EventRouter {
 
     /// RFC-HAL-128 Stage 4: Cancel session without tree access (no callbacks).
     ///
+    /// INV-079-FORCE-TEARDOWN: This is a FORCE teardown function.
+    /// Allowed in ANY phase. Used when tree is unavailable.
+    ///
     /// Use this only when tree is not available (e.g., widget destruction cleanup).
     /// For normal cancellation, prefer `cancel_pointer_session_with_tree`.
     pub fn cancel_pointer_session(&mut self, pointer_id: PointerId, reason: CancellationReason) {
@@ -1297,6 +1317,9 @@ impl EventRouter {
     /// RFC-HAL-128 Stage 4 INV-PC7: Cancel all pointer sessions (overlay supremacy).
     /// RFC-HAL-128 Stage 6: Now iterates ALL active pointers, not just MOUSE.
     /// RFC-HAL-128 Stage 8: Calls on_gesture_cancel callbacks for all candidates.
+    ///
+    /// INV-079-FORCE-TEARDOWN: This is a FORCE teardown function.
+    /// Allowed in ANY phase. Used for overlay takeover or ESC.
     ///
     /// Called when an overlay takes over input or Escape is pressed.
     /// Cancels ALL active pointer sessions and calls on_gesture_cancel for each candidate.
@@ -1324,6 +1347,9 @@ impl EventRouter {
 
     /// RFC-HAL-128 Stage 4 INV-PC7: Cancel all sessions without tree (no callbacks).
     ///
+    /// INV-079-FORCE-TEARDOWN: This is a FORCE teardown function.
+    /// Allowed in ANY phase. Used when tree is unavailable.
+    ///
     /// Use this only when tree is not available. For normal cancellation with
     /// callbacks, prefer `cancel_all_pointer_sessions_with_tree`.
     pub fn cancel_all_pointer_sessions(&mut self, reason: CancellationReason) {
@@ -1347,6 +1373,9 @@ impl EventRouter {
 
     /// RFC-HAL-128 Stage 5 INV-WL1/INV-WL2: Handle widget destruction.
     /// RFC-HAL-128 Stage 6: Now handles ALL pointers, not just MOUSE.
+    ///
+    /// INV-079-FORCE-TEARDOWN: This is a FORCE teardown function.
+    /// Allowed in ANY phase. Called during tree mutation when widgets are removed.
     ///
     /// Called when widgets are removed from the tree. For each destroyed widget:
     /// - Releases any pointer capture held by the widget (for ALL pointers)
@@ -1568,6 +1597,12 @@ impl EventRouter {
                     if let ProjectedAction::Select { shift, ctrl_or_cmd } = action {
                         // Drag only starts with Shift and NOT Ctrl
                         if shift && !ctrl_or_cmd {
+                            // INV-079-NO-CAPTURE-OUTSIDE-ROUTING: Capture request MUST be in Routing phase
+                            #[cfg(debug_assertions)]
+                            debug_assert!(
+                                self.current_phase.get() == Some(InputPipelinePhase::Routing),
+                                "INV-079-NO-CAPTURE-OUTSIDE-ROUTING: projected capture outside Routing"
+                            );
                             if let Err(e) = self
                                 .pointer_capture_manager
                                 .request_capture(PointerId::MOUSE, container_id)
@@ -2812,8 +2847,11 @@ impl EventRouter {
                 //   4. Clear gesture session - done below
                 // INV-PC3: Capture ends on pointer up
                 // INV-PC-UP: PointerUp was delivered BEFORE we reach this point
-                tracing::debug!(
-                    "RFC-HAL-128: Session teardown after PointerUp (INV-LIFE-ORDER steps 3-4)"
+                // INV-079-SESSION-TEARDOWN-IN-POSTPROCESS: Session teardown MUST be in PostProcess
+                #[cfg(debug_assertions)]
+                debug_assert!(
+                    self.current_phase.get() == Some(InputPipelinePhase::PostProcess),
+                    "INV-079-SESSION-TEARDOWN-IN-POSTPROCESS: PointerUp teardown outside PostProcess"
                 );
                 self.pointer_capture_manager
                     .cancel_capture(PointerId::MOUSE);
@@ -2993,9 +3031,11 @@ impl EventRouter {
 
                 // RFC-HAL-128: Session teardown on DragEnd (both cancelled and non-cancelled)
                 // INV-PC3: Capture ends when drag interaction completes
-                tracing::debug!(
-                    "RFC-HAL-128: Session teardown after DragEnd (cancelled={})",
-                    cancelled
+                // INV-079-SESSION-TEARDOWN-IN-POSTPROCESS: Session teardown MUST be in PostProcess
+                #[cfg(debug_assertions)]
+                debug_assert!(
+                    self.current_phase.get() == Some(InputPipelinePhase::PostProcess),
+                    "INV-079-SESSION-TEARDOWN-IN-POSTPROCESS: DragEnd teardown outside PostProcess"
                 );
                 self.pointer_capture_manager
                     .cancel_capture(PointerId::MOUSE);
@@ -3360,8 +3400,14 @@ impl EventRouter {
                     // then returns — we must not think SHIFT is still held.
                     self.current_modifiers = Modifiers::default();
 
+                    // RFC-079 INV-079-FOCUS-LOSS-TEARDOWN: Cancel all pointer sessions on focus loss.
+                    // This is a hard cancel - no widget callbacks (on_gesture_cancel not called).
+                    // User may be mid-drag when switching windows; capture must not persist.
+                    // Uses cancel_pointer_session (no tree) to avoid callbacks.
+                    self.cancel_all_pointer_sessions(CancellationReason::SystemCancel);
+
                     tracing::debug!(
-                        "RFC-HAL-038 Stage 9: Window lost focus, blurred widget, reset modifiers"
+                        "RFC-HAL-038 Stage 9: Window lost focus, blurred widget, reset modifiers, cancelled captures"
                     );
                 } else {
                     // RFC-HAL-038 Stage 10: Window activation - try to restore focus
