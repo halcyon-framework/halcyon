@@ -11,6 +11,7 @@ use crate::core::layout::{
 use crate::core::math::{RectF, Size};
 #[cfg(not(feature = "style-stack-experimental"))]
 use crate::core::scene::{Color, LAYER_FOCUS};
+use crate::core::scene_identity::SceneNodeKey;
 #[cfg(feature = "style-stack-experimental")]
 use crate::core::style::{DecorationStack, DecorationState, FocusStyle, HoverStyle};
 use crate::core::text_engine::{compute_control_text_baseline_y, draw_text_debug_overlay};
@@ -169,208 +170,214 @@ impl Widget for Button {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-146: Open paint-mutation allow window for animation state updates
-        {
-            let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
-            crate::core::rect_authority::assert_paint_mutation_authorized(
-                "Button::paint: hover_t/pressed_t",
-            );
+        // RFC-HAL-083 Phase-1: Derive stable scene key from widget ID.
+        // Button opts in to identity plumbing for demonstration.
+        let key = SceneNodeKey::from(self.id.0);
+        cx.with_scene_key(key, |cx| {
+            // RFC-HAL-146: Open paint-mutation allow window for animation state updates
+            {
+                let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
+                crate::core::rect_authority::assert_paint_mutation_authorized(
+                    "Button::paint: hover_t/pressed_t",
+                );
 
-            // RFC-HAL-021: Consume animation value and update cached hover_t
-            if let Some(handle) = self.hover_anim.get() {
-                if let Some(value) = cx.get_animation::<f32>(handle) {
-                    // Animation in progress: update cached value
-                    self.hover_t.set(value);
-                } else {
-                    // Animation completed: clear handle, keep final hover_t
-                    self.hover_anim.set(None);
+                // RFC-HAL-021: Consume animation value and update cached hover_t
+                if let Some(handle) = self.hover_anim.get() {
+                    if let Some(value) = cx.get_animation::<f32>(handle) {
+                        // Animation in progress: update cached value
+                        self.hover_t.set(value);
+                    } else {
+                        // Animation completed: clear handle, keep final hover_t
+                        self.hover_anim.set(None);
+                    }
+                }
+
+                // RFC-HAL-021-A: Consume pressed animation value
+                if let Some(handle) = self.pressed_anim.get() {
+                    if let Some(value) = cx.get_animation::<f32>(handle) {
+                        self.pressed_t.set(value);
+                    } else {
+                        self.pressed_anim.set(None);
+                    }
                 }
             }
 
-            // RFC-HAL-021-A: Consume pressed animation value
-            if let Some(handle) = self.pressed_anim.get() {
-                if let Some(value) = cx.get_animation::<f32>(handle) {
-                    self.pressed_t.set(value);
-                } else {
-                    self.pressed_anim.set(None);
-                }
-            }
-        }
-
-        // RFC-HAL-011 Section 3.6: Draw background based on state
-        // Use dedicated control tokens for proper contrast (no accent colors)
-        let bg_color = match self.state {
-            ButtonState::Pressed => cx.theme.colors.controls.background_pressed,
-            ButtonState::Hovered => cx.theme.colors.controls.background_hover,
-            ButtonState::Normal => cx.theme.colors.controls.background,
-        };
-
-        // ========================================================================
-        // RFC-HAL-096A: Experimental DecorationStack path
-        // Feature-gated to verify visual equivalence before full migration.
-        //
-        // INVARIANT CONTRACT (non-negotiable):
-        //   - background z = 2
-        //   - hover z = 3
-        //   - focus z = LAYER_FOCUS (5)
-        //   - radius source = theme.geometry.button.radius
-        //   - hover alpha formula = hover_t² × max_alpha
-        //
-        // DecorationStack::paint() enforces this exact ordering:
-        //   1. Background (base_z)
-        //   2. Border (base_z, if present)
-        //   3. Hover (base_z + 1)
-        //   4. Focus (LAYER_FOCUS)
-        //
-        // Any reordering or z-index change breaks visual equivalence.
-        // ========================================================================
-        #[cfg(feature = "style-stack-experimental")]
-        {
-            let radius = cx.theme.geometry.button.radius;
-
-            // Build decoration stack from theme values
-            let stack = DecorationStack::background(bg_color, radius)
-                .with_focus(FocusStyle::stroke_rect(
-                    cx.theme.styles.focus_button.thickness, // 1.5
-                    cx.theme.colors.borders.focus,
-                    radius,
-                ))
-                .with_hover(HoverStyle::new(
-                    cx.theme.styles.hover.max_alpha, // 0.20
-                    radius,
-                ));
-
-            // Build runtime state
-            let state = DecorationState {
-                focused: self.focused,
-                hover_t: self.hover_t.get(),
-                draw_hover: self.state != ButtonState::Pressed,
+            // RFC-HAL-011 Section 3.6: Draw background based on state
+            // Use dedicated control tokens for proper contrast (no accent colors)
+            let bg_color = match self.state {
+                ButtonState::Pressed => cx.theme.colors.controls.background_pressed,
+                ButtonState::Hovered => cx.theme.colors.controls.background_hover,
+                ButtonState::Normal => cx.theme.colors.controls.background,
             };
 
-            // Paint all decorations in correct order
-            // base_z=2 matches existing: background at 2, hover at 3, focus at LAYER_FOCUS
-            stack.paint(cx.scene, rect, state, 2);
-        }
-
-        // ========================================================================
-        // Original path (default, no feature flag)
-        // ========================================================================
-        #[cfg(not(feature = "style-stack-experimental"))]
-        {
-            // Draw background with border radius from theme
-            // rect is already absolute coordinates from paint_node()
-            let radius = cx.theme.geometry.button.radius;
-            cx.scene.push_rounded_rect(rect, bg_color, radius, 2, None);
-
-            // Draw 1px border for edge definition (structural affordance)
-            // Border color varies by state for subtle feedback
-            let border_color = match self.state {
-                ButtonState::Hovered => cx.theme.colors.controls.border_hover,
-                _ => cx.theme.colors.controls.border,
-            };
-            cx.scene.push_border_rect(
-                rect,
-                Color::TRANSPARENT, // No fill, border only
-                border_color,
-                1.0, // 1 logical pixel (maps to 1-2 physical depending on DPI)
-                radius,
-                2, // Same z as background
-                None,
-            );
-
-            // RFC-HAL-038: Draw focus ring AFTER background
-            // Clean white outline - visible against dark button, doesn't interfere with states
+            // ========================================================================
+            // RFC-HAL-096A: Experimental DecorationStack path
+            // Feature-gated to verify visual equivalence before full migration.
             //
-            // INV-PAINT-LAYERS-FOCUS: Focus ring uses LAYER_FOCUS to ensure it renders
-            // above widget content but below scrollbars and system overlays.
-            if self.focused {
+            // INVARIANT CONTRACT (non-negotiable):
+            //   - background z = 2
+            //   - hover z = 3
+            //   - focus z = LAYER_FOCUS (5)
+            //   - radius source = theme.geometry.button.radius
+            //   - hover alpha formula = hover_t² × max_alpha
+            //
+            // DecorationStack::paint() enforces this exact ordering:
+            //   1. Background (base_z)
+            //   2. Border (base_z, if present)
+            //   3. Hover (base_z + 1)
+            //   4. Focus (LAYER_FOCUS)
+            //
+            // Any reordering or z-index change breaks visual equivalence.
+            // ========================================================================
+            #[cfg(feature = "style-stack-experimental")]
+            {
+                let radius = cx.theme.geometry.button.radius;
+
+                // Build decoration stack from theme values
+                let stack = DecorationStack::background(bg_color, radius)
+                    .with_focus(FocusStyle::stroke_rect(
+                        cx.theme.styles.focus_button.thickness, // 1.5
+                        cx.theme.colors.borders.focus,
+                        radius,
+                    ))
+                    .with_hover(HoverStyle::new(
+                        cx.theme.styles.hover.max_alpha, // 0.20
+                        radius,
+                    ));
+
+                // Build runtime state
+                let state = DecorationState {
+                    focused: self.focused,
+                    hover_t: self.hover_t.get(),
+                    draw_hover: self.state != ButtonState::Pressed,
+                };
+
+                // Paint all decorations in correct order
+                // base_z=2 matches existing: background at 2, hover at 3, focus at LAYER_FOCUS
+                stack.paint(cx.scene, rect, state, 2);
+            }
+
+            // ========================================================================
+            // Original path (default, no feature flag)
+            // ========================================================================
+            #[cfg(not(feature = "style-stack-experimental"))]
+            {
+                // Draw background with border radius from theme
+                // rect is already absolute coordinates from paint_node()
+                let radius = cx.theme.geometry.button.radius;
+                cx.scene
+                    .push_rounded_rect(rect, bg_color, radius, 2, cx.scene_key);
+
+                // Draw 1px border for edge definition (structural affordance)
+                // Border color varies by state for subtle feedback
+                let border_color = match self.state {
+                    ButtonState::Hovered => cx.theme.colors.controls.border_hover,
+                    _ => cx.theme.colors.controls.border,
+                };
                 cx.scene.push_border_rect(
                     rect,
-                    Color::TRANSPARENT,
-                    cx.theme.colors.borders.focus,
-                    1.5,
-                    cx.theme.geometry.button.radius,
-                    LAYER_FOCUS,
-                    None,
+                    Color::TRANSPARENT, // No fill, border only
+                    border_color,
+                    1.0, // 1 logical pixel (maps to 1-2 physical depending on DPI)
+                    radius,
+                    2, // Same z as background
+                    cx.scene_key,
                 );
-            }
 
-            // RFC-HAL-021-A: Draw animated pressed overlay using pressed_t as alpha
-            // Pressed overlay is a darkening effect (black overlay)
-            let pressed_alpha = self.pressed_t.get();
-            if pressed_alpha > 0.001 {
-                // Quadratic ramp for smooth visual response
-                // Alpha contract: pass STRAIGHT alpha to GPU, shader premultiplies
-                let alpha = pressed_alpha * pressed_alpha * cx.theme.styles.pressed.max_alpha;
-                let overlay_color = Color::from_srgb(0.0, 0.0, 0.0, alpha); // Black overlay (straight)
-
-                cx.scene.push_rounded_rect(
-                    rect,
-                    overlay_color,
-                    cx.theme.geometry.button.radius,
-                    3,
-                    None,
-                );
-            }
-
-            // RFC-HAL-021: Draw animated hover overlay using hover_t as alpha
-            // Only draw hover overlay when NOT in Pressed state (pressed takes visual priority)
-            // This prevents double-overlay that washes out button appearance
-            let hover_alpha = self.hover_t.get();
-            if hover_alpha > 0.001 && self.state != ButtonState::Pressed {
-                // Light overlay for hover brightening effect
-                // Quadratic ramp gives faster visual response without harsh snap
-                // Alpha contract: pass STRAIGHT alpha to GPU, shader premultiplies
-                let alpha = hover_alpha * hover_alpha * cx.theme.styles.hover.max_alpha;
-                let overlay_color = Color::from_srgb(1.0, 1.0, 1.0, alpha); // White overlay (straight)
-
-                cx.scene.push_rounded_rect(
-                    rect,
-                    overlay_color,
-                    cx.theme.geometry.button.radius,
-                    3,
-                    None,
-                );
-            }
-        }
-
-        // RFC-HAL-021-A: Pressed overlay now handled above
-
-        // Paint text with proper vertical centering
-        // Get text info from child Label if available
-        if let Some(node) = cx.tree.node(self.child) {
-            if let Some((text, font_size, _label_color)) = node.widget.text_info() {
-                // Shape text first to get accurate dimensions
-                let run = cx.text_engine.shape(text, font_size);
-
-                // Horizontal centering
-                let horizontal_offset = (rect.width - run.width) * 0.5;
-                let label_x = rect.x + horizontal_offset;
-
-                // RFC-HAL-092 Section 8A: Use baseline-anchored text placement
-                // INV-TYPO-CTRL-1: Control text uses actual font metrics, not line_height
-                // INV-TYPO-CTRL-2: Glyphs must be fully contained within control bounds
-                let metrics = cx.text_engine.font_metrics(font_size);
-                let baseline_y = rect.y
-                    + compute_control_text_baseline_y(
-                        rect.height,
-                        metrics.ascent,
-                        metrics.descent,
-                        cx.theme.typography.baseline_offset,
+                // RFC-HAL-038: Draw focus ring AFTER background
+                // Clean white outline - visible against dark button, doesn't interfere with states
+                //
+                // INV-PAINT-LAYERS-FOCUS: Focus ring uses LAYER_FOCUS to ensure it renders
+                // above widget content but below scrollbars and system overlays.
+                if self.focused {
+                    cx.scene.push_border_rect(
+                        rect,
+                        Color::TRANSPARENT,
+                        cx.theme.colors.borders.focus,
+                        1.5,
+                        cx.theme.geometry.button.radius,
+                        LAYER_FOCUS,
+                        cx.scene_key,
                     );
-                // draw() takes top-of-text-box, so subtract ascent from baseline
-                let label_y = baseline_y - metrics.ascent;
+                }
 
-                // Use controls.text for proper contrast (ignores label's color)
-                let text_color = cx.theme.colors.controls.text;
-                cx.text_engine
-                    .draw(&run, label_x, label_y, text_color, cx.scene);
+                // RFC-HAL-021-A: Draw animated pressed overlay using pressed_t as alpha
+                // Pressed overlay is a darkening effect (black overlay)
+                let pressed_alpha = self.pressed_t.get();
+                if pressed_alpha > 0.001 {
+                    // Quadratic ramp for smooth visual response
+                    // Alpha contract: pass STRAIGHT alpha to GPU, shader premultiplies
+                    let alpha = pressed_alpha * pressed_alpha * cx.theme.styles.pressed.max_alpha;
+                    let overlay_color = Color::from_srgb(0.0, 0.0, 0.0, alpha); // Black overlay (straight)
 
-                // Visual truth probe: draw debug overlay when HALCYON_TEXT_DEBUG=1
-                draw_text_debug_overlay(cx.scene, rect, label_y, baseline_y, &metrics, 100);
+                    cx.scene.push_rounded_rect(
+                        rect,
+                        overlay_color,
+                        cx.theme.geometry.button.radius,
+                        3,
+                        cx.scene_key,
+                    );
+                }
+
+                // RFC-HAL-021: Draw animated hover overlay using hover_t as alpha
+                // Only draw hover overlay when NOT in Pressed state (pressed takes visual priority)
+                // This prevents double-overlay that washes out button appearance
+                let hover_alpha = self.hover_t.get();
+                if hover_alpha > 0.001 && self.state != ButtonState::Pressed {
+                    // Light overlay for hover brightening effect
+                    // Quadratic ramp gives faster visual response without harsh snap
+                    // Alpha contract: pass STRAIGHT alpha to GPU, shader premultiplies
+                    let alpha = hover_alpha * hover_alpha * cx.theme.styles.hover.max_alpha;
+                    let overlay_color = Color::from_srgb(1.0, 1.0, 1.0, alpha); // White overlay (straight)
+
+                    cx.scene.push_rounded_rect(
+                        rect,
+                        overlay_color,
+                        cx.theme.geometry.button.radius,
+                        3,
+                        cx.scene_key,
+                    );
+                }
             }
-        }
-        // Note: Child Label traversal paint will be skipped since we painted it here
+
+            // RFC-HAL-021-A: Pressed overlay now handled above
+
+            // Paint text with proper vertical centering
+            // Get text info from child Label if available
+            if let Some(node) = cx.tree.node(self.child) {
+                if let Some((text, font_size, _label_color)) = node.widget.text_info() {
+                    // Shape text first to get accurate dimensions
+                    let run = cx.text_engine.shape(text, font_size);
+
+                    // Horizontal centering
+                    let horizontal_offset = (rect.width - run.width) * 0.5;
+                    let label_x = rect.x + horizontal_offset;
+
+                    // RFC-HAL-092 Section 8A: Use baseline-anchored text placement
+                    // INV-TYPO-CTRL-1: Control text uses actual font metrics, not line_height
+                    // INV-TYPO-CTRL-2: Glyphs must be fully contained within control bounds
+                    let metrics = cx.text_engine.font_metrics(font_size);
+                    let baseline_y = rect.y
+                        + compute_control_text_baseline_y(
+                            rect.height,
+                            metrics.ascent,
+                            metrics.descent,
+                            cx.theme.typography.baseline_offset,
+                        );
+                    // draw() takes top-of-text-box, so subtract ascent from baseline
+                    let label_y = baseline_y - metrics.ascent;
+
+                    // Use controls.text for proper contrast (ignores label's color)
+                    let text_color = cx.theme.colors.controls.text;
+                    cx.text_engine
+                        .draw(&run, label_x, label_y, text_color, cx.scene);
+
+                    // Visual truth probe: draw debug overlay when HALCYON_TEXT_DEBUG=1
+                    draw_text_debug_overlay(cx.scene, rect, label_y, baseline_y, &metrics, 100);
+                }
+            }
+            // Note: Child Label traversal paint will be skipped since we painted it here
+        });
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {

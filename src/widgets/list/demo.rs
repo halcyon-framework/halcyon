@@ -213,7 +213,7 @@ impl Widget for VirtualizedSlot {
         };
 
         // Step 3: Draw background fill (selection/hover/zebra state shows through)
-        cx.scene.push_rect(rect, bg_color, 0, None);
+        cx.scene.push_rect(rect, bg_color, 0, cx.scene_key);
 
         // Step 4: Draw thin focus outline
         if ui_state.focused {
@@ -224,7 +224,7 @@ impl Widget for VirtualizedSlot {
                 1.0,
                 0.0,
                 1,
-                None,
+                cx.scene_key,
             );
         }
 

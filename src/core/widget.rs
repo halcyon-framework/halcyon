@@ -2,6 +2,7 @@ use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::scene::SceneBuilder;
+use crate::core::scene_identity::SceneNodeKey;
 use crate::core::scroll_container::ScrollContainer;
 use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
@@ -344,6 +345,9 @@ pub struct PaintContext<'a> {
     /// Computed under TransitionAuthority BEFORE paint begins.
     /// LT-INV-31: Interpolation is paint-only (read-only access here).
     interpolated_rects: &'a crate::core::layout_transition::InterpolatedVisualRects,
+    /// RFC-HAL-083 Phase-1: Current scene node key for identity plumbing.
+    /// Set by widgets via `with_scene_key`, default is `None`.
+    pub scene_key: Option<SceneNodeKey>,
 }
 
 impl<'a> PaintContext<'a> {
@@ -364,7 +368,21 @@ impl<'a> PaintContext<'a> {
             frame_time_ms,
             timeline,
             interpolated_rects,
+            scene_key: None,
         }
+    }
+
+    /// RFC-HAL-083 Phase-1: Temporarily set a scene node key for all push_* calls within `f`.
+    /// Restores the previous key after `f` completes.
+    pub fn with_scene_key<F, R>(&mut self, key: SceneNodeKey, f: F) -> R
+    where
+        F: FnOnce(&mut PaintContext) -> R,
+    {
+        let prev_key = self.scene_key;
+        self.scene_key = Some(key);
+        let result = f(self);
+        self.scene_key = prev_key;
+        result
     }
 
     /// RFC-HAL-101 Stage-4C: Get frame time in milliseconds for animations.

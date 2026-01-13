@@ -1211,7 +1211,7 @@ impl TextArea {
                 thumb_color,
                 corner_radius,
                 LAYER_SCROLLBAR,
-                None,
+                cx.scene_key,
             );
         }
 
@@ -1239,7 +1239,7 @@ impl TextArea {
                 thumb_color,
                 corner_radius,
                 LAYER_SCROLLBAR,
-                None,
+                cx.scene_key,
             );
         }
 
@@ -1508,7 +1508,7 @@ impl Widget for TextArea {
             bg_color,
             (geom.radius - border_w).max(0.0),
             1,
-            None,
+            cx.scene_key,
         );
 
         let font_size = t.typography.font_size;
@@ -1663,7 +1663,7 @@ impl Widget for TextArea {
                 t.colors.accents.primary, // Color doesn't matter for empty text
                 caret_background,
                 0,
-                None,
+                cx.scene_key,
             );
         }
 

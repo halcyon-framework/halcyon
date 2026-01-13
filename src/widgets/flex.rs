@@ -878,7 +878,7 @@ impl Widget for Flex {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Paint background if set
         if let Some(color) = self.background {
-            cx.scene.push_rect(rect, color, 0, None);
+            cx.scene.push_rect(rect, color, 0, cx.scene_key);
         }
         // Children are painted by traversal
     }

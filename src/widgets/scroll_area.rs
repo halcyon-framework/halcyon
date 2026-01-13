@@ -1574,7 +1574,7 @@ impl ScrollArea {
                 layout.hit_rect.height,
             );
             cx.scene
-                .push_scrollbar_v(abs_hit, rect, tree_widget_id, None);
+                .push_scrollbar_v(abs_hit, rect, tree_widget_id, cx.scene_key);
 
             // Convert thumb to absolute coords for rendering - offset by inset
             let abs_thumb = RectF::new(
@@ -1590,7 +1590,7 @@ impl ScrollArea {
                 thumb_color,
                 corner_radius,
                 LAYER_SCROLLBAR,
-                None,
+                cx.scene_key,
             );
         }
 
@@ -1620,7 +1620,7 @@ impl ScrollArea {
                 layout.hit_rect.height,
             );
             cx.scene
-                .push_scrollbar_h(abs_hit, rect, tree_widget_id, None);
+                .push_scrollbar_h(abs_hit, rect, tree_widget_id, cx.scene_key);
 
             // Convert thumb to absolute coords for rendering - offset by inset
             let abs_thumb = RectF::new(
@@ -1636,7 +1636,7 @@ impl ScrollArea {
                 thumb_color,
                 corner_radius,
                 LAYER_SCROLLBAR,
-                None,
+                cx.scene_key,
             );
         }
     }

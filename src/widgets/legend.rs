@@ -196,7 +196,7 @@ impl Widget for Legend {
                 RectF::new(rect.x, border_y, rect.width, border_rect_height),
                 bg_color,
                 1,
-                None,
+                cx.scene_key,
             );
         }
 
@@ -223,7 +223,7 @@ impl Widget for Legend {
                 RectF::new(rect.x, border_y, gap_start - rect.x, bt),
                 border_color,
                 2,
-                None,
+                cx.scene_key,
             );
         }
 
@@ -233,7 +233,7 @@ impl Widget for Legend {
                 RectF::new(gap_end, border_y, rect.x + rect.width - gap_end, bt),
                 border_color,
                 2,
-                None,
+                cx.scene_key,
             );
         }
 
@@ -242,7 +242,7 @@ impl Widget for Legend {
             RectF::new(rect.x, rect.y + rect.height - bt, rect.width, bt),
             border_color,
             2,
-            None,
+            cx.scene_key,
         );
 
         // Left border
@@ -250,7 +250,7 @@ impl Widget for Legend {
             RectF::new(rect.x, border_y, bt, border_rect_height),
             border_color,
             2,
-            None,
+            cx.scene_key,
         );
 
         // Right border
@@ -258,7 +258,7 @@ impl Widget for Legend {
             RectF::new(rect.x + rect.width - bt, border_y, bt, border_rect_height),
             border_color,
             2,
-            None,
+            cx.scene_key,
         );
 
         // 6. Draw label text (on top of border, not clipped)

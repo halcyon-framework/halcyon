@@ -358,7 +358,7 @@ impl Widget for Checkbox {
                 thickness,
                 check_height * leg_ratio,
             );
-            cx.scene.push_rect(v_rect, check_color, 4, None);
+            cx.scene.push_rect(v_rect, check_color, 4, cx.scene_key);
 
             // Horizontal part (longer, bottom)
             let h_rect = RectF::new(
@@ -367,7 +367,7 @@ impl Widget for Checkbox {
                 check_width,
                 thickness,
             );
-            cx.scene.push_rect(h_rect, check_color, 4, None);
+            cx.scene.push_rect(h_rect, check_color, 4, cx.scene_key);
         }
     }
 

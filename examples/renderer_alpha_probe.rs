@@ -100,7 +100,7 @@ impl Widget for AlphaProbeWidget {
         // Dark background
         let bg_rect = RectF::new(0.0, 0.0, 500.0, 500.0);
         let bg_color = Color::from_srgb(0.1, 0.1, 0.1, 1.0);
-        cx.scene.push_rect(bg_rect, bg_color, 0, None);
+        cx.scene.push_rect(bg_rect, bg_color, 0, cx.scene_key);
 
         // Test colors - STRAIGHT alpha (shader premultiplies)
         // White @ alpha 0.20
@@ -113,11 +113,11 @@ impl Widget for AlphaProbeWidget {
 
         // Top-left: white @ 0.20 alpha
         let rect_tl = RectF::new(PADDING, row1_y, RECT_SIZE, RECT_SIZE);
-        cx.scene.push_rect(rect_tl, white_20, 1, None);
+        cx.scene.push_rect(rect_tl, white_20, 1, cx.scene_key);
 
         // Top-right: gray @ 0.50 alpha
         let rect_tr = RectF::new(PADDING + RECT_SIZE + GAP, row1_y, RECT_SIZE, RECT_SIZE);
-        cx.scene.push_rect(rect_tr, gray_50, 1, None);
+        cx.scene.push_rect(rect_tr, gray_50, 1, cx.scene_key);
 
         // Row 2: Path rounded rects (path.wgsl) - BOTTOM
         let row2_y = PADDING + RECT_SIZE + GAP;
@@ -126,12 +126,12 @@ impl Widget for AlphaProbeWidget {
         // Bottom-left: white @ 0.20 alpha (should match top-left)
         let rect_bl = RectF::new(PADDING, row2_y, RECT_SIZE, RECT_SIZE);
         cx.scene
-            .push_rounded_rect(rect_bl, white_20, radius, 1, None);
+            .push_rounded_rect(rect_bl, white_20, radius, 1, cx.scene_key);
 
         // Bottom-right: gray @ 0.50 alpha (should match top-right)
         let rect_br = RectF::new(PADDING + RECT_SIZE + GAP, row2_y, RECT_SIZE, RECT_SIZE);
         cx.scene
-            .push_rounded_rect(rect_br, gray_50, radius, 1, None);
+            .push_rounded_rect(rect_br, gray_50, radius, 1, cx.scene_key);
 
         // Labels (probe API per RFC-HAL-159)
         let label_y = row2_y + RECT_SIZE + 20.0;
@@ -141,7 +141,7 @@ impl Widget for AlphaProbeWidget {
             14.0,
             Color::WHITE,
             2,
-            None,
+            cx.scene_key,
         );
     }
 

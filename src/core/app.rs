@@ -1603,7 +1603,7 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
                 2.0,
                 0.0,
                 100,
-                None,
+                cx.scene_key,
             );
         }
 
