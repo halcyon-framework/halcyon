@@ -118,9 +118,13 @@ pub enum PointerEventKind {
 
 /// Pointer event with both global and local positions
 ///
+/// RFC-HAL-079 Phase-1: Every PointerEvent MUST carry a PointerId.
 /// RFC-HAL-128 Stage 7 INV-S7-P1: Every PointerEvent MUST carry an explicit pointer_type.
 #[derive(Debug, Clone)]
 pub struct PointerEvent {
+    /// RFC-HAL-079: Stable pointer identity, persistent from down to up.
+    /// For mouse input, always PointerId::MOUSE.
+    pub id: PointerId,
     pub global_pos: (f32, f32), // root/window space
     pub local_pos: (f32, f32),  // widget-local space
     pub kind: PointerEventKind,
@@ -249,6 +253,65 @@ pub enum EventPhase {
     Capture, // Root to target
     Target,  // At target widget
     Bubble,  // Target to root
+}
+
+// ============================================================================
+// RFC-HAL-079 Phase-1: Input Pipeline Phases
+// ============================================================================
+
+/// RFC-HAL-079: Four-phase input pipeline.
+///
+/// Events flow through these phases in strict order:
+/// 1. PreHitTest - Global filters, coalescing, prediction (before hit-test)
+/// 2. HitTest - Tree walk to find target widget
+/// 3. Routing - Capture/Target/Bubble dispatch to widgets
+/// 4. PostProcess - Gesture resolution, cleanup (placeholder today)
+///
+/// INV-079-PHASE-ORDER: Phases MUST execute in order; no skipping.
+/// INV-079-NO-DISPATCH-PREHITTEST: Widget dispatch forbidden during PreHitTest/HitTest.
+/// INV-079-NO-HITTEST-ROUTING: Hit-test forbidden during Routing/PostProcess.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputPipelinePhase {
+    /// Global filters, coalescing, prediction (before hit-test).
+    /// No widget dispatch allowed in this phase.
+    PreHitTest,
+    /// Tree walk to find target widget.
+    /// No widget dispatch allowed in this phase.
+    HitTest,
+    /// Capture/Target/Bubble dispatch to widgets.
+    /// Widget event handlers run in this phase.
+    Routing,
+    /// Gesture resolution, cleanup.
+    /// PostProcess is a placeholder today; gesture arena logic excluded from Phase-1.
+    PostProcess,
+}
+
+// ============================================================================
+// RFC-HAL-079 Phase-1: Capture Modes
+// ============================================================================
+
+/// RFC-HAL-079: Capture mode for pointer events.
+///
+/// Determines how capture behaves when the pointer moves.
+///
+/// INV-PC-MODE-EXPLICIT: Capture mode is set explicitly, never implicitly.
+/// INV-PC-MODE-HARD-PRIORITY: Hard capture always takes priority over Soft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CaptureMode {
+    /// Widget receives all pointer events regardless of position.
+    /// Released only on: pointer-up, explicit cancel, widget destruction.
+    /// This is the default and existing behavior.
+    Hard,
+    /// Widget receives events first IF pointer still intersects bounds.
+    /// Auto-released when pointer exits widget bounds (uses current layout rect).
+    /// Entry is explicit (on PointerDown or activation), never on hover.
+    Soft,
+}
+
+impl Default for CaptureMode {
+    fn default() -> Self {
+        CaptureMode::Hard
+    }
 }
 
 // ============================================================================
@@ -747,14 +810,26 @@ pub enum CaptureError {
 ///     - pointer up
 ///     - explicit cancel
 ///     - widget destruction
+///     - RFC-HAL-079: soft capture auto-releases when pointer exits bounds
 ///
 /// INV-PC6 — Guaranteed Pointer-Up Delivery
 ///   If a widget captures a pointer, it MUST receive pointer-up,
 ///   even if pointer leaves window bounds.
 ///
+/// RFC-HAL-079 Phase-1: Added CaptureMode support (Soft vs Hard).
+/// INV-PC-MODE-EXPLICIT: Capture mode is set explicitly, never implicitly.
+/// INV-PC-MODE-HARD-PRIORITY: Hard capture always takes priority over Soft.
+///
 pub struct PointerCaptureManager {
-    /// Per-pointer capture state: PointerId -> capturing widget
-    captures: std::collections::HashMap<PointerId, TreeWidgetId>,
+    /// Per-pointer capture state: PointerId -> (capturing widget, mode)
+    captures: std::collections::HashMap<PointerId, CaptureEntry>,
+}
+
+/// RFC-HAL-079: Internal capture entry storing widget and mode.
+#[derive(Debug, Clone, Copy)]
+struct CaptureEntry {
+    widget_id: TreeWidgetId,
+    mode: CaptureMode,
 }
 
 impl PointerCaptureManager {
@@ -768,6 +843,7 @@ impl PointerCaptureManager {
     ///
     /// INV-PC1: Capture is explicit only - this is the sole entry point.
     /// INV-PC2: Returns error if another widget already has capture.
+    /// RFC-HAL-079: Mode defaults to Hard for backward compatibility.
     ///
     /// Returns `Ok(())` on success, `Err(CaptureError::AlreadyCaptured)` if
     /// another widget holds capture for this pointer.
@@ -776,21 +852,42 @@ impl PointerCaptureManager {
         pointer_id: PointerId,
         widget_id: TreeWidgetId,
     ) -> Result<(), CaptureError> {
+        self.request_capture_with_mode(pointer_id, widget_id, CaptureMode::Hard)
+    }
+
+    /// RFC-HAL-079: Request capture with explicit mode.
+    ///
+    /// INV-PC1: Capture is explicit only - this is the sole entry point.
+    /// INV-PC2: Returns error if another widget already has capture.
+    /// INV-PC-MODE-EXPLICIT: Mode is explicitly specified.
+    ///
+    /// Returns `Ok(())` on success, `Err(CaptureError::AlreadyCaptured)` if
+    /// another widget holds capture for this pointer.
+    pub fn request_capture_with_mode(
+        &mut self,
+        pointer_id: PointerId,
+        widget_id: TreeWidgetId,
+        mode: CaptureMode,
+    ) -> Result<(), CaptureError> {
         // INV-PC2: Check if already captured by another widget
-        if let Some(&existing) = self.captures.get(&pointer_id) {
-            if existing != widget_id {
-                return Err(CaptureError::AlreadyCaptured { by: existing });
+        if let Some(existing) = self.captures.get(&pointer_id) {
+            if existing.widget_id != widget_id {
+                return Err(CaptureError::AlreadyCaptured {
+                    by: existing.widget_id,
+                });
             }
             // Already captured by same widget - no-op success
             return Ok(());
         }
 
         // INV-PC1: Explicit capture granted
-        self.captures.insert(pointer_id, widget_id);
+        self.captures
+            .insert(pointer_id, CaptureEntry { widget_id, mode });
         tracing::debug!(
-            "RFC-HAL-128: Widget {:?} captured pointer {:?}",
+            "RFC-HAL-128: Widget {:?} captured pointer {:?} (mode={:?})",
             widget_id.0,
-            pointer_id.0
+            pointer_id.0,
+            mode
         );
         Ok(())
     }
@@ -802,8 +899,8 @@ impl PointerCaptureManager {
     /// Only succeeds if the widget currently holds the capture.
     /// If another widget holds capture, or no capture exists, this is a no-op.
     pub fn release_capture(&mut self, pointer_id: PointerId, widget_id: TreeWidgetId) {
-        if let Some(&existing) = self.captures.get(&pointer_id) {
-            if existing == widget_id {
+        if let Some(existing) = self.captures.get(&pointer_id) {
+            if existing.widget_id == widget_id {
                 self.captures.remove(&pointer_id);
                 tracing::debug!(
                     "RFC-HAL-128: Widget {:?} released pointer {:?}",
@@ -823,11 +920,11 @@ impl PointerCaptureManager {
     /// - ESC cancellation
     /// - Widget destruction
     pub fn cancel_capture(&mut self, pointer_id: PointerId) {
-        if let Some(widget_id) = self.captures.remove(&pointer_id) {
+        if let Some(entry) = self.captures.remove(&pointer_id) {
             tracing::debug!(
                 "RFC-HAL-128: Cancelled capture for pointer {:?} (was {:?})",
                 pointer_id.0,
-                widget_id.0
+                entry.widget_id.0
             );
         }
     }
@@ -836,7 +933,19 @@ impl PointerCaptureManager {
     ///
     /// Returns `None` if the pointer is not captured.
     pub fn current_capture(&self, pointer_id: PointerId) -> Option<TreeWidgetId> {
-        self.captures.get(&pointer_id).copied()
+        self.captures.get(&pointer_id).map(|e| e.widget_id)
+    }
+
+    /// RFC-HAL-079: Query capture with mode info.
+    ///
+    /// Returns `None` if the pointer is not captured.
+    pub fn current_capture_with_mode(
+        &self,
+        pointer_id: PointerId,
+    ) -> Option<(TreeWidgetId, CaptureMode)> {
+        self.captures
+            .get(&pointer_id)
+            .map(|e| (e.widget_id, e.mode))
     }
 
     /// Check if a pointer is currently captured.
@@ -846,7 +955,10 @@ impl PointerCaptureManager {
 
     /// Check if a specific widget holds capture for a pointer.
     pub fn is_captured_by(&self, pointer_id: PointerId, widget_id: TreeWidgetId) -> bool {
-        self.captures.get(&pointer_id) == Some(&widget_id)
+        self.captures
+            .get(&pointer_id)
+            .map(|e| e.widget_id == widget_id)
+            .unwrap_or(false)
     }
 
     /// Release all captures held by a specific widget.
@@ -855,8 +967,8 @@ impl PointerCaptureManager {
     ///
     /// Called when a widget is removed from the tree.
     pub fn release_all_for_widget(&mut self, widget_id: TreeWidgetId) {
-        self.captures.retain(|pointer_id, &mut wid| {
-            if wid == widget_id {
+        self.captures.retain(|pointer_id, entry| {
+            if entry.widget_id == widget_id {
                 tracing::debug!(
                     "RFC-HAL-128: Widget {:?} destruction released pointer {:?}",
                     widget_id.0,
@@ -875,6 +987,64 @@ impl PointerCaptureManager {
     /// to iterate over all active pointers without hardcoding PointerId::MOUSE.
     pub fn active_pointers(&self) -> Vec<PointerId> {
         self.captures.keys().copied().collect()
+    }
+
+    /// RFC-HAL-079: Check and auto-release soft captures that pointer has exited.
+    ///
+    /// Called during PointerMove processing.
+    ///
+    /// CRITICAL: Queries CURRENT layout rect from tree, never uses cached bounds.
+    /// This ensures correctness after layout rebuilds.
+    ///
+    /// Returns true if a soft capture was released.
+    pub fn check_soft_capture_exit(
+        &mut self,
+        pointer_id: PointerId,
+        pointer_pos: (f32, f32),
+        tree: &crate::core::widget_tree::WidgetTree,
+    ) -> bool {
+        // Check if there's a soft capture for this pointer
+        let should_release = if let Some(entry) = self.captures.get(&pointer_id) {
+            if entry.mode == CaptureMode::Soft {
+                // Query CURRENT layout rect from tree (not cached)
+                if let Some(node_id) = tree.find_node_by_widget_id(entry.widget_id) {
+                    if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
+                        // Check if pointer is outside widget bounds
+                        let (px, py) = pointer_pos;
+                        let inside = px >= abs_rect.x
+                            && px < abs_rect.x + abs_rect.width
+                            && py >= abs_rect.y
+                            && py < abs_rect.y + abs_rect.height;
+                        !inside
+                    } else {
+                        // Widget has no bounds - release
+                        true
+                    }
+                } else {
+                    // Widget not in tree anymore - release
+                    true
+                }
+            } else {
+                // Hard capture - don't auto-release
+                false
+            }
+        } else {
+            // No capture
+            false
+        };
+
+        if should_release {
+            if let Some(entry) = self.captures.remove(&pointer_id) {
+                tracing::debug!(
+                    "RFC-HAL-079: Soft capture auto-released for widget {:?} (pointer {:?} exited bounds)",
+                    entry.widget_id.0,
+                    pointer_id.0
+                );
+            }
+            true
+        } else {
+            false
+        }
     }
 }
 

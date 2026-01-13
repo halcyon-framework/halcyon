@@ -4,11 +4,12 @@
 
 use crate::core::event::{
     CancellationReason, Event, EventPhase, FocusManager, FusedInputEvent, GestureArbiter,
-    GestureRegistry, KeyCode, KeyEvent, Modifiers, PointerButton, PointerCapture,
-    PointerCaptureManager, PointerEvent, PointerEventKind, PointerId, PointerType,
+    GestureRegistry, InputPipelinePhase, KeyCode, KeyEvent, Modifiers, PointerButton,
+    PointerCapture, PointerCaptureManager, PointerEvent, PointerEventKind, PointerId, PointerType,
 };
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
+use std::cell::Cell;
 
 // ============================================================================
 // RFC-HAL-038 Stage 5: Directional Navigation
@@ -61,6 +62,15 @@ pub struct EventRouter {
     /// Set by dispatch_to_widget when EventContext::continuous_frames_requested() is true.
     /// Checked by app after event dispatch to schedule continuous redraws.
     continuous_frames_requested: bool,
+    /// RFC-HAL-079 Phase-1: Current input pipeline phase.
+    ///
+    /// Tracks which phase the router is currently in for phase guards.
+    /// None when not processing an event.
+    ///
+    /// INV-079-PHASE-ORDER: Phases MUST execute in order.
+    /// INV-079-NO-DISPATCH-PREHITTEST: Widget dispatch forbidden during PreHitTest/HitTest.
+    /// INV-079-NO-HITTEST-ROUTING: Hit-test forbidden during Routing/PostProcess.
+    current_phase: Cell<Option<InputPipelinePhase>>,
 }
 
 impl EventRouter {
@@ -80,6 +90,78 @@ impl EventRouter {
             scroll_capture_owner: None,
             // Stage 42G: No continuous frames requested initially
             continuous_frames_requested: false,
+            // RFC-HAL-079 Phase-1: No phase active initially
+            current_phase: Cell::new(None),
+        }
+    }
+
+    // =========================================================================
+    // RFC-HAL-079 Phase-1: Phase Tracking
+    // =========================================================================
+
+    /// Enter a pipeline phase.
+    ///
+    /// INV-079-PHASE-ORDER: Phases must execute in order.
+    #[inline]
+    fn enter_phase(&self, phase: InputPipelinePhase) {
+        #[cfg(debug_assertions)]
+        {
+            let current = self.current_phase.get();
+            debug_assert!(
+                current.is_none(),
+                "RFC-079 VIOLATION: Entering {:?} while already in {:?}",
+                phase,
+                current
+            );
+        }
+        self.current_phase.set(Some(phase));
+    }
+
+    /// Exit the current pipeline phase.
+    ///
+    /// INV-079-PHASE-ORDER: Must exit the expected phase.
+    #[inline]
+    fn exit_phase(&self, expected: InputPipelinePhase) {
+        #[cfg(debug_assertions)]
+        {
+            let current = self.current_phase.get();
+            debug_assert!(
+                current == Some(expected),
+                "RFC-079 VIOLATION: Exiting {:?} but current phase is {:?}",
+                expected,
+                current
+            );
+        }
+        self.current_phase.set(None);
+    }
+
+    /// Assert we're in the expected phase (debug-only).
+    #[inline]
+    #[allow(dead_code)]
+    fn assert_phase(&self, expected: InputPipelinePhase) {
+        #[cfg(debug_assertions)]
+        {
+            let current = self.current_phase.get();
+            debug_assert!(
+                current == Some(expected),
+                "RFC-079 VIOLATION: Expected phase {:?} but current is {:?}",
+                expected,
+                current
+            );
+        }
+    }
+
+    /// Assert we're NOT in a forbidden phase (debug-only).
+    #[inline]
+    fn assert_not_phase(&self, forbidden: InputPipelinePhase) {
+        #[cfg(debug_assertions)]
+        {
+            let current = self.current_phase.get();
+            debug_assert!(
+                current != Some(forbidden),
+                "RFC-079 VIOLATION: Operation forbidden during {:?} phase",
+                forbidden
+            );
         }
     }
 
@@ -757,13 +839,16 @@ impl EventRouter {
 
                 // Process capture/focus requests from widget
                 // RFC-HAL-128: Use new PointerCaptureManager alongside legacy PointerCapture
+                // RFC-HAL-079: Support CaptureMode (Soft vs Hard)
                 if let Some(button) = cx.is_capture_requested() {
                     // INV-PC1: Explicit capture request from widget
                     // Use PointerId::MOUSE for now (single pointer)
-                    if let Err(e) = self
-                        .pointer_capture_manager
-                        .request_capture(PointerId::MOUSE, widget_id)
-                    {
+                    let mode = cx.capture_mode_requested();
+                    if let Err(e) = self.pointer_capture_manager.request_capture_with_mode(
+                        PointerId::MOUSE,
+                        widget_id,
+                        mode,
+                    ) {
                         tracing::warn!(
                             "RFC-HAL-128: Capture request denied for {:?}: {:?}",
                             widget_id.0,
@@ -2260,6 +2345,16 @@ impl EventRouter {
                 // Wheel scrolling happens while pointer moves (trackpad especially).
                 // Only PointerDown/PointerUp release scroll capture.
 
+                // RFC-HAL-079: Check soft capture exit BEFORE routing.
+                // CRITICAL: Queries CURRENT layout rect from tree (not cached).
+                if self.pointer_capture_manager.check_soft_capture_exit(
+                    PointerId::MOUSE,
+                    (pos.x, pos.y),
+                    tree,
+                ) {
+                    tracing::debug!("RFC-HAL-079: Soft capture auto-released on pointer exit");
+                }
+
                 // RFC-HAL-128: Check if pointer is captured
                 if let Some(captured_id) = self
                     .pointer_capture_manager
@@ -2269,6 +2364,7 @@ impl EventRouter {
                     // RFC-HAL-021 Stage 4: No animation for captured move (no hover transition)
                     if tree.find_node_by_widget_id(captured_id).is_some() {
                         let pointer_event = PointerEvent {
+                            id: PointerId::MOUSE,
                             global_pos: (pos.x, pos.y),
                             local_pos: (pos.x, pos.y),
                             kind: PointerEventKind::Move,
@@ -2289,6 +2385,7 @@ impl EventRouter {
 
                         // Dispatch pointer move event (no animation for move itself)
                         let pointer_event = PointerEvent {
+                            id: PointerId::MOUSE,
                             global_pos: (pos.x, pos.y),
                             local_pos: (pos.x, pos.y),
                             kind: PointerEventKind::Move,
@@ -2372,6 +2469,7 @@ impl EventRouter {
 
                     // Create capture-phase pointer event
                     let capture_event = PointerEvent {
+                        id: PointerId::MOUSE,
                         global_pos: (pos.x, pos.y),
                         local_pos: (pos.x, pos.y),
                         kind: PointerEventKind::Down,
@@ -2442,6 +2540,7 @@ impl EventRouter {
                 );
 
                 let pointer_event = PointerEvent {
+                    id: PointerId::MOUSE,
                     global_pos: (pos.x, pos.y),
                     local_pos: (pos.x, pos.y),
                     kind,
@@ -2512,6 +2611,7 @@ impl EventRouter {
                 }
 
                 let pointer_event = PointerEvent {
+                    id: PointerId::MOUSE,
                     global_pos: (pos.x, pos.y),
                     local_pos: (pos.x, pos.y),
                     kind: PointerEventKind::Up,
@@ -2526,6 +2626,7 @@ impl EventRouter {
                 // RFC-HAL-128: Route DragStart to captured widget for explicit activation.
                 // INV-LV-RESIZE-ACTIVATION: Resize activation MUST happen via DragStart.
                 let pointer_event = PointerEvent {
+                    id: PointerId::MOUSE,
                     global_pos: (origin.x, origin.y),
                     local_pos: (origin.x, origin.y),
                     kind: PointerEventKind::DragStart,
@@ -2542,6 +2643,7 @@ impl EventRouter {
 
                 // Route as a move event - widget with capture will receive it
                 let pointer_event = PointerEvent {
+                    id: PointerId::MOUSE,
                     global_pos: (current.x, current.y),
                     local_pos: (current.x, current.y),
                     kind: PointerEventKind::Move,
@@ -2565,6 +2667,7 @@ impl EventRouter {
                 // For now, just route as pointer up
                 if !cancelled {
                     let pointer_event = PointerEvent {
+                        id: PointerId::MOUSE,
                         global_pos: (current.x, current.y),
                         local_pos: (current.x, current.y),
                         kind: PointerEventKind::Up,
@@ -2607,6 +2710,7 @@ impl EventRouter {
                     // dispatch_to_widget will set has_capture=true for this scroll event.
                     if tree.find_node_by_widget_id(owner_id).is_some() {
                         let pointer_event = PointerEvent {
+                            id: PointerId::MOUSE,
                             global_pos: (pos.x, pos.y),
                             local_pos: (pos.x, pos.y),
                             kind: PointerEventKind::Scroll {
@@ -3059,7 +3163,7 @@ mod tests {
         // Child: (0+10, 0+20) = (10, 20)
         // Grandchild: (10+5, 20+5) = (15, 25)
         assert_eq!(
-            tree.node(grandchild).unwrap().absolute_paint_rect,
+            tree.get_absolute_paint_rect(grandchild).unwrap(),
             RectF::new(15.0, 25.0, 30.0, 20.0)
         );
 
@@ -3069,6 +3173,7 @@ mod tests {
         #[allow(deprecated)]
         {
             let pointer_event = PointerEvent {
+                id: PointerId::MOUSE,
                 global_pos: (20.0, 30.0),
                 local_pos: (20.0, 30.0), // Will be overwritten
                 kind: PointerEventKind::Move,

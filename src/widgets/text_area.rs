@@ -3027,6 +3027,7 @@ impl TextArea {
     /// Returns true if the scrollbar consumed the event.
     pub fn test_scrollbar_v_hit(&mut self, local_x: f32, local_y: f32) -> bool {
         let pe = crate::core::event::PointerEvent {
+            id: crate::core::event::PointerId::MOUSE,
             kind: crate::core::event::PointerEventKind::Down,
             button: Some(crate::core::event::PointerButton::Primary),
             global_pos: (local_x, local_y),
@@ -3048,6 +3049,7 @@ impl TextArea {
     /// Test helper to simulate pointer down on horizontal scrollbar and return whether it hit.
     pub fn test_scrollbar_h_hit(&mut self, local_x: f32, local_y: f32) -> bool {
         let pe = crate::core::event::PointerEvent {
+            id: crate::core::event::PointerId::MOUSE,
             kind: crate::core::event::PointerEventKind::Down,
             button: Some(crate::core::event::PointerButton::Primary),
             global_pos: (local_x, local_y),
@@ -3069,6 +3071,7 @@ impl TextArea {
     /// Test helper to simulate pointer move for hover testing.
     pub fn test_scrollbar_hover_update(&mut self, local_x: f32, local_y: f32) {
         let pe = crate::core::event::PointerEvent {
+            id: crate::core::event::PointerId::MOUSE,
             kind: crate::core::event::PointerEventKind::Move,
             button: None,
             global_pos: (local_x, local_y),

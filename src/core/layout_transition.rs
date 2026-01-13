@@ -4786,11 +4786,16 @@ mod tests {
         // Create authorization context
         let auth_ctx = AuthorizationContext::minimal(tree.layout_transition_store());
 
+        // Create conflict flags - empty since this test focuses on authorization
+        let conflict_flags = std::collections::HashMap::new();
+
         // Call unified resolver (frame_epoch required in debug builds only)
         #[cfg(debug_assertions)]
-        let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, 0);
+        let resolved =
+            resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags, 0);
         #[cfg(not(debug_assertions))]
-        let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree);
+        let resolved =
+            resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags);
 
         // Should have exactly 2 survivors: scroll and sibling (child denied by Stage 1)
         assert_eq!(
@@ -4834,10 +4839,13 @@ mod tests {
         drop(_guard);
 
         let auth_ctx = AuthorizationContext::minimal(tree.layout_transition_store());
+        let conflict_flags = std::collections::HashMap::new();
         #[cfg(debug_assertions)]
-        let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, 0);
+        let resolved =
+            resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags, 0);
         #[cfg(not(debug_assertions))]
-        let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree);
+        let resolved =
+            resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags);
 
         // Should be denied by authorization (identity not in previous)
         assert_eq!(
@@ -4886,10 +4894,13 @@ mod tests {
         drop(_guard);
 
         let auth_ctx = AuthorizationContext::minimal(tree.layout_transition_store());
+        let conflict_flags = std::collections::HashMap::new();
         #[cfg(debug_assertions)]
-        let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, 0);
+        let resolved =
+            resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags, 0);
         #[cfg(not(debug_assertions))]
-        let resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree);
+        let resolved =
+            resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags);
 
         // Candidates are returned as immutable slice
         let slice = resolved.candidates();
@@ -4946,7 +4957,9 @@ mod tests {
         drop(_guard);
 
         let auth_ctx = AuthorizationContext::minimal(tree.layout_transition_store());
-        let _resolved = resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, 42);
+        let conflict_flags = std::collections::HashMap::new();
+        let _resolved =
+            resolve_layout_transition_candidates(candidates, &auth_ctx, &tree, &conflict_flags, 42);
 
         // Verify hook was invoked with correct frame epoch
         assert_eq!(

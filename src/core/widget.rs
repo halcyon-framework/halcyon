@@ -411,6 +411,9 @@ impl<'a> PaintContext<'a> {
 pub struct EventContext<'a> {
     pub widget_id: TreeWidgetId,
     capture_requested: Option<crate::core::event::PointerButton>,
+    /// RFC-HAL-079: Capture mode for requested capture.
+    /// Defaults to Hard if not specified.
+    capture_mode_requested: crate::core::event::CaptureMode,
     focus_requested: bool,
     release_capture: bool,
     /// RFC-HAL-026: Raw pointer to tree for layout invalidation from event handlers
@@ -472,6 +475,7 @@ impl<'a> EventContext<'a> {
         Self {
             widget_id,
             capture_requested: None,
+            capture_mode_requested: crate::core::event::CaptureMode::Hard,
             focus_requested: false,
             release_capture: false,
             tree,
@@ -515,6 +519,7 @@ impl<'a> EventContext<'a> {
         Self {
             widget_id,
             capture_requested: None,
+            capture_mode_requested: crate::core::event::CaptureMode::Hard,
             focus_requested: false,
             release_capture: false,
             tree,
@@ -538,9 +543,27 @@ impl<'a> EventContext<'a> {
         }
     }
 
-    /// Request pointer capture for drag operations
+    /// Request pointer capture for drag operations (hard capture by default)
     pub fn capture_pointer(&mut self, button: crate::core::event::PointerButton) {
         self.capture_requested = Some(button);
+        self.capture_mode_requested = crate::core::event::CaptureMode::Hard;
+    }
+
+    /// RFC-HAL-079: Request pointer capture with explicit mode.
+    ///
+    /// INV-PC-MODE-EXPLICIT: Capture mode is explicitly specified.
+    pub fn capture_pointer_with_mode(
+        &mut self,
+        button: crate::core::event::PointerButton,
+        mode: crate::core::event::CaptureMode,
+    ) {
+        self.capture_requested = Some(button);
+        self.capture_mode_requested = mode;
+    }
+
+    /// RFC-HAL-079: Get the requested capture mode.
+    pub fn capture_mode_requested(&self) -> crate::core::event::CaptureMode {
+        self.capture_mode_requested
     }
 
     /// Release pointer capture
