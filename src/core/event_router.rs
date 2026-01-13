@@ -2803,7 +2803,23 @@ impl EventRouter {
 
                 // ===== PHASE 4: PostProcess =====
                 self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
-                // Session teardown would happen here
+
+                // RFC-HAL-128 Stage 3.H: Session teardown on PointerUp
+                // INV-LIFE-ORDER: Teardown order is:
+                //   1. Deliver PointerUp (if captured) - done above in dispatch
+                //   2. Resolve commit (if applicable) - gesture resolution placeholder
+                //   3. Release capture - done below
+                //   4. Clear gesture session - done below
+                // INV-PC3: Capture ends on pointer up
+                // INV-PC-UP: PointerUp was delivered BEFORE we reach this point
+                tracing::debug!(
+                    "RFC-HAL-128: Session teardown after PointerUp (INV-LIFE-ORDER steps 3-4)"
+                );
+                self.pointer_capture_manager
+                    .cancel_capture(PointerId::MOUSE);
+                self.pointer_capture.release();
+                self.gesture_registry.clear_candidates(PointerId::MOUSE);
+
                 self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
@@ -2960,19 +2976,25 @@ impl EventRouter {
                         }
                         self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
                     }
-                } else {
-                    // On cancelled drag, release capture without generating up event
-                    // INV-PC3: Capture ends on explicit cancel
-                    self.pointer_capture_manager
-                        .cancel_capture(PointerId::MOUSE);
-                    self.pointer_capture.release();
-                    self.gesture_registry.clear_candidates(PointerId::MOUSE);
                 }
+                // Note: For cancelled drags, we skip the Up event but still release capture below
 
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
                 // ===== PHASE 4: PostProcess =====
                 self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+
+                // RFC-HAL-128: Session teardown on DragEnd (both cancelled and non-cancelled)
+                // INV-PC3: Capture ends when drag interaction completes
+                tracing::debug!(
+                    "RFC-HAL-128: Session teardown after DragEnd (cancelled={})",
+                    cancelled
+                );
+                self.pointer_capture_manager
+                    .cancel_capture(PointerId::MOUSE);
+                self.pointer_capture.release();
+                self.gesture_registry.clear_candidates(PointerId::MOUSE);
+
                 self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 

@@ -1294,14 +1294,36 @@ impl Widget for ScrollArea {
 
         match event {
             Event::Pointer(pe) => {
+                // DEBUG: Trace scrollbar interaction
+                #[cfg(debug_assertions)]
+                {
+                    let v_drag = self.scrollbar_v.dragging;
+                    let h_drag = self.scrollbar_h.dragging;
+                    if v_drag || h_drag || matches!(pe.kind, PointerEventKind::Down) {
+                        tracing::debug!(
+                            "[SCROLLAREA] handle_event: phase={:?} kind={:?} v_drag={} h_drag={} local_pos=({:.1}, {:.1})",
+                            phase,
+                            pe.kind,
+                            v_drag,
+                            h_drag,
+                            pe.local_pos.0,
+                            pe.local_pos.1
+                        );
+                    }
+                }
+
                 // Handle drag continuation regardless of phase (we have pointer capture)
                 if self.scrollbar_v.dragging || self.scrollbar_h.dragging {
                     match pe.kind {
                         PointerEventKind::Move => {
+                            #[cfg(debug_assertions)]
+                            tracing::debug!("[SCROLLAREA] Drag continuation: handling Move");
                             return self.handle_scrollbar_drag(pe);
                         }
                         PointerEventKind::Up => {
                             // RFC-HAL-131A: End drag mode
+                            #[cfg(debug_assertions)]
+                            tracing::debug!("[SCROLLAREA] Drag continuation: handling Up");
                             if self.scrollbar_v.dragging {
                                 self.scrollbar_v.end_drag();
                                 self.smooth.end_drag(); // Switch smooth back to normal lerp
@@ -1321,7 +1343,16 @@ impl Widget for ScrollArea {
                 // (SceneNode::ScrollbarV/H makes ScrollArea the hit target when clicking scrollbars)
                 if phase == EventPhase::Target {
                     if let PointerEventKind::Down = pe.kind {
+                        #[cfg(debug_assertions)]
+                        tracing::debug!(
+                            "[SCROLLAREA] Target phase Down: calling handle_scrollbar_down"
+                        );
                         if self.handle_scrollbar_down(cx, pe) {
+                            #[cfg(debug_assertions)]
+                            tracing::debug!(
+                                "[SCROLLAREA] handle_scrollbar_down returned true, v_drag={}",
+                                self.scrollbar_v.dragging
+                            );
                             return true;
                         }
                     }
@@ -1608,6 +1639,10 @@ impl ScrollArea {
         pe: &crate::core::event::PointerEvent,
     ) -> bool {
         if !self.show_scrollbars {
+            #[cfg(debug_assertions)]
+            tracing::debug!(
+                "[SCROLLAREA] handle_scrollbar_down: show_scrollbars=false, returning false"
+            );
             return false;
         }
 
@@ -1651,6 +1686,21 @@ impl ScrollArea {
         // Adjust point to inset-relative coordinates for hit-testing
         let point = Point::new(container_x, container_y - inset);
 
+        #[cfg(debug_assertions)]
+        tracing::debug!(
+            "[SCROLLAREA] handle_scrollbar_down: local=({:.1},{:.1}) container=({:.1}x{:.1}) viewport=({:.1}x{:.1}) content=({:.1}x{:.1}) v_visible={} h_visible={}",
+            local_x,
+            local_y,
+            container.width,
+            container.height,
+            viewport.width,
+            viewport.height,
+            content.width,
+            content.height,
+            v_visible,
+            h_visible
+        );
+
         // Check vertical scrollbar
         if v_visible {
             let h_thickness = self.scrollbar_h.config.thickness;
@@ -1670,6 +1720,17 @@ impl ScrollArea {
             let thumb_hit = layout.thumb.contains(point);
             let hit_area_contains = layout.hit_rect.contains(point);
 
+            #[cfg(debug_assertions)]
+            tracing::debug!(
+                "[SCROLLAREA] V scrollbar hit check: point=({:.1},{:.1}) thumb={:?} hit_rect={:?} thumb_hit={} hit_area={}",
+                point.x,
+                point.y,
+                layout.thumb,
+                layout.hit_rect,
+                thumb_hit,
+                hit_area_contains
+            );
+
             // RFC-HAL-086 Stage 10: Capture track geometry in global coords
             // Add inset offset to match paint position
             let track_top = global_rect.y + inset + layout.track.y;
@@ -1677,6 +1738,8 @@ impl ScrollArea {
             let thumb_len = layout.thumb.height;
 
             if thumb_hit {
+                #[cfg(debug_assertions)]
+                tracing::debug!("[SCROLLAREA] V thumb HIT! Calling begin_drag and capture_pointer");
                 self.scrollbar_v.begin_drag(
                     global_y,
                     scroll_y,
@@ -1688,6 +1751,12 @@ impl ScrollArea {
                 self.smooth.begin_drag(); // Snappier lerp for thumb tracking
                 if let Some(button) = pe.button {
                     cx.capture_pointer(button);
+                    #[cfg(debug_assertions)]
+                    tracing::debug!(
+                        "[SCROLLAREA] capture_pointer called with button={:?}, v_dragging={}",
+                        button,
+                        self.scrollbar_v.dragging
+                    );
                 }
                 return true;
             } else if hit_area_contains {
