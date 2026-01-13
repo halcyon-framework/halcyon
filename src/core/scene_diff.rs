@@ -1,4 +1,4 @@
-//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19: SceneGraph Diff Engine
+//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20: SceneGraph Diff Engine
 //!
 //! # Purpose
 //!
@@ -114,7 +114,16 @@
 //! - Consumer contract: MAY store handles, MUST NOT store references
 //! - Zero overhead in release builds beyond handle storage
 //!
-//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19)
+//! # Phase-20 Additions
+//!
+//! - `CacheEntryOwnership` enum: `CpuOnly` (current) vs `GpuBound` (placeholder)
+//! - `CacheEntry.ownership` field tracks CPU/GPU ownership state
+//! - `entry.ownership()` getter for ownership state
+//! - `entry.assert_cpu_only()` debug-only assertion
+//! - All entry mutations (`mark_dirty`, `clear_dirty`) assert `CpuOnly`
+//! - Ownership boundary locked before GPU caching lands
+//!
+//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20)
 //!
 //! - No property diffs (updates field stays empty)
 //! - No ordering/reorder detection
@@ -1211,6 +1220,38 @@ impl SceneDiffConsumer for CacheReadinessConsumer {
 // 4. Mutability: &mut SceneCache can be passed to consumers
 // ============================================================================
 
+/// Ownership state for cache entries.
+///
+/// # Phase-20 Contract
+///
+/// This enum explicitly defines the CPU/GPU ownership boundary.
+/// All mutations to cache entries MUST assert `CpuOnly` ownership.
+///
+/// # Variants
+///
+/// - `CpuOnly`: Entry is owned by CPU code. All mutations allowed.
+/// - `GpuBound`: Entry has been handed off to GPU layer. Mutations forbidden.
+///
+/// # Current State (Phase-20)
+///
+/// Only `CpuOnly` is used in production paths.
+/// `GpuBound` exists as a placeholder to lock the ownership model.
+///
+/// # Future (GPU Phases)
+///
+/// When GPU caching lands:
+/// - Entries will transition to `GpuBound` after GPU upload
+/// - `GpuBound` entries cannot be mutated without explicit release
+/// - This prevents accidental modification of GPU-owned data
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum CacheEntryOwnership {
+    /// Entry is CPU-owned. All mutations allowed.
+    #[default]
+    CpuOnly,
+    /// Entry is GPU-bound. Mutations forbidden (placeholder, unused in Phase-20).
+    GpuBound,
+}
+
 /// Minimal cache entry - CPU-only, no GPU resources.
 ///
 /// # Phase-16 Contract
@@ -1221,14 +1262,18 @@ impl SceneDiffConsumer for CacheReadinessConsumer {
 /// - NO geometry data (that's in SceneGraph)
 /// - Plain Rust struct only
 ///
-/// # Future (Phase-17+)
+/// # Phase-20 Additions
+///
+/// - `ownership` field tracks CPU/GPU ownership state
+/// - All mutations assert `CpuOnly` ownership (debug-only)
+/// - `GpuBound` state is placeholder for future GPU caching
+///
+/// # Future (GPU Phases)
 ///
 /// May gain:
 /// - GPU buffer handles
 /// - Cached geometry data
 /// - Upload timestamps
-///
-/// None of that is permitted in Phase-16.
 #[derive(Debug, Clone)]
 pub struct CacheEntry {
     /// The key this entry represents.
@@ -1237,26 +1282,79 @@ pub struct CacheEntry {
     pub kind: SceneNodeKind,
     /// Whether this entry needs re-processing (content changed).
     pub dirty: bool,
+    /// Ownership state (CPU vs GPU).
+    ownership: CacheEntryOwnership,
 }
 
 impl CacheEntry {
     /// Create a new cache entry.
+    ///
+    /// New entries default to `CpuOnly` ownership.
     pub fn new(key: SceneNodeKey, kind: SceneNodeKind) -> Self {
         Self {
             key,
             kind,
             dirty: false,
+            ownership: CacheEntryOwnership::CpuOnly,
         }
     }
 
+    /// Returns the ownership state of this entry.
+    pub fn ownership(&self) -> CacheEntryOwnership {
+        self.ownership
+    }
+
+    /// Assert this entry is CPU-owned (debug-only).
+    ///
+    /// # Panics (debug only)
+    ///
+    /// Panics if ownership is not `CpuOnly`.
+    #[cfg(debug_assertions)]
+    pub fn assert_cpu_only(&self) {
+        if self.ownership != CacheEntryOwnership::CpuOnly {
+            panic!(
+                "RFC-HAL-083 Phase-20: Entry {:?} is {:?}, expected CpuOnly. \
+                 Cannot mutate GPU-bound entries.",
+                self.key, self.ownership
+            );
+        }
+    }
+
+    /// No-op in release builds.
+    #[cfg(not(debug_assertions))]
+    pub fn assert_cpu_only(&self) {}
+
     /// Mark this entry as dirty (content changed).
+    ///
+    /// # Panics (debug only)
+    ///
+    /// Panics if ownership is not `CpuOnly`.
     pub fn mark_dirty(&mut self) {
+        #[cfg(debug_assertions)]
+        self.assert_cpu_only();
         self.dirty = true;
     }
 
     /// Clear the dirty flag.
+    ///
+    /// # Panics (debug only)
+    ///
+    /// Panics if ownership is not `CpuOnly`.
     pub fn clear_dirty(&mut self) {
+        #[cfg(debug_assertions)]
+        self.assert_cpu_only();
         self.dirty = false;
+    }
+
+    /// Set ownership state (test-only).
+    ///
+    /// # Warning
+    ///
+    /// This method is for testing only. Production code should never
+    /// directly set ownership - it will be managed by the cache layer.
+    #[cfg(test)]
+    pub(crate) fn set_ownership_for_test(&mut self, ownership: CacheEntryOwnership) {
+        self.ownership = ownership;
     }
 }
 
@@ -3614,5 +3712,155 @@ mod tests {
         assert_eq!(set.len(), 2);
         assert!(set.contains(&handle1));
         assert!(set.contains(&handle2));
+    }
+
+    // ========================================================================
+    // RFC-HAL-083 Phase-20: Cache Entry Ownership Split Tests
+    // ========================================================================
+
+    /// Test: new entry defaults to CpuOnly ownership
+    #[test]
+    fn test_phase20_new_entry_defaults_cpu_only() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let entry = CacheEntry::new(SceneNodeKey::new(1), SceneNodeKind::Rect);
+
+        assert_eq!(entry.ownership(), CacheEntryOwnership::CpuOnly);
+    }
+
+    /// Test: ownership getter returns correct value
+    #[test]
+    fn test_phase20_ownership_getter() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut entry = CacheEntry::new(SceneNodeKey::new(1), SceneNodeKind::Rect);
+
+        // Default is CpuOnly
+        assert_eq!(entry.ownership(), CacheEntryOwnership::CpuOnly);
+
+        // Transition to GpuBound (test-only)
+        entry.set_ownership_for_test(CacheEntryOwnership::GpuBound);
+        assert_eq!(entry.ownership(), CacheEntryOwnership::GpuBound);
+    }
+
+    /// Test: assert_cpu_only passes for CpuOnly entries
+    #[test]
+    fn test_phase20_assert_cpu_only_passes() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let entry = CacheEntry::new(SceneNodeKey::new(1), SceneNodeKind::Rect);
+
+        // Should not panic
+        entry.assert_cpu_only();
+    }
+
+    /// Test: assert_cpu_only panics for GpuBound entries
+    #[test]
+    #[should_panic(expected = "RFC-HAL-083 Phase-20")]
+    fn test_phase20_assert_cpu_only_panics_gpu_bound() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut entry = CacheEntry::new(SceneNodeKey::new(1), SceneNodeKind::Rect);
+        entry.set_ownership_for_test(CacheEntryOwnership::GpuBound);
+
+        // Should panic - entry is GpuBound
+        entry.assert_cpu_only();
+    }
+
+    /// Test: mark_dirty passes for CpuOnly entries
+    #[test]
+    fn test_phase20_mark_dirty_cpu_only_passes() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut entry = CacheEntry::new(SceneNodeKey::new(1), SceneNodeKind::Rect);
+
+        // Should not panic
+        entry.mark_dirty();
+        assert!(entry.dirty);
+    }
+
+    /// Test: mark_dirty panics for GpuBound entries
+    #[test]
+    #[should_panic(expected = "RFC-HAL-083 Phase-20")]
+    fn test_phase20_mark_dirty_panics_gpu_bound() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut entry = CacheEntry::new(SceneNodeKey::new(1), SceneNodeKind::Rect);
+        entry.set_ownership_for_test(CacheEntryOwnership::GpuBound);
+
+        // Should panic - cannot mutate GpuBound entry
+        entry.mark_dirty();
+    }
+
+    /// Test: clear_dirty passes for CpuOnly entries
+    #[test]
+    fn test_phase20_clear_dirty_cpu_only_passes() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut entry = CacheEntry::new(SceneNodeKey::new(1), SceneNodeKind::Rect);
+        entry.dirty = true; // Set dirty directly for test setup
+
+        // Should not panic
+        entry.clear_dirty();
+        assert!(!entry.dirty);
+    }
+
+    /// Test: clear_dirty panics for GpuBound entries
+    #[test]
+    #[should_panic(expected = "RFC-HAL-083 Phase-20")]
+    fn test_phase20_clear_dirty_panics_gpu_bound() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut entry = CacheEntry::new(SceneNodeKey::new(1), SceneNodeKind::Rect);
+        entry.dirty = true; // Set dirty directly for test setup
+        entry.set_ownership_for_test(CacheEntryOwnership::GpuBound);
+
+        // Should panic - cannot mutate GpuBound entry
+        entry.clear_dirty();
+    }
+
+    /// Test: cache operations work with CpuOnly entries
+    #[test]
+    fn test_phase20_cache_operations_cpu_only() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(1);
+
+        // Insert
+        cache.insert(key, SceneNodeKind::Rect);
+        assert_eq!(
+            cache.get(key).unwrap().ownership(),
+            CacheEntryOwnership::CpuOnly
+        );
+
+        // Mark dirty
+        cache.mark_dirty(key);
+        assert!(cache.get(key).unwrap().dirty);
+
+        // Clear all dirty
+        cache.clear_all_dirty();
+        assert!(!cache.get(key).unwrap().dirty);
+
+        // Remove
+        let removed = cache.remove(key);
+        assert!(removed.is_some());
+    }
+
+    /// Test: CacheEntryOwnership enum is Copy
+    #[test]
+    fn test_phase20_ownership_is_copy() {
+        let ownership = CacheEntryOwnership::CpuOnly;
+        let copy = ownership;
+
+        assert_eq!(ownership, copy);
+        assert_eq!(ownership, CacheEntryOwnership::CpuOnly);
+    }
+
+    /// Test: CacheEntryOwnership default is CpuOnly
+    #[test]
+    fn test_phase20_ownership_default() {
+        let ownership = CacheEntryOwnership::default();
+        assert_eq!(ownership, CacheEntryOwnership::CpuOnly);
     }
 }
