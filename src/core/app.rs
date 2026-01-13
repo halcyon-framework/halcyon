@@ -13,7 +13,9 @@ use crate::core::rect_authority::{
 };
 use crate::core::scene::{SceneBuilder, SceneFrame, SceneGraph, SceneSwapchain};
 #[cfg(debug_assertions)]
-use crate::core::scene_diff::{compute_diff_from_keys, extract_scene_keys, trace_identity_changes};
+use crate::core::scene_diff::{
+    assert_identity_stability, compute_diff_from_keys, extract_scene_keys, trace_identity_changes,
+};
 #[cfg(debug_assertions)]
 use crate::core::scene_identity::SceneNodeKey;
 use crate::core::scheduler::HighFreqScheduler;
@@ -3871,6 +3873,10 @@ impl App {
                                     // RFC-HAL-083 Phase-11: Identity consumption dry-run
                                     // Logs detailed identity changes when HALCYON_TRACE_SCENE_IDENTITY=1
                                     trace_identity_changes(&delta, &current_keys);
+
+                                    // RFC-HAL-083 Phase-12: Identity stability assertions
+                                    // Verifies stable keys maintain widget affinity across frames
+                                    assert_identity_stability(&delta, scene.key_widget_map());
 
                                     prev_scene_keys = Some(current_keys);
                                 }

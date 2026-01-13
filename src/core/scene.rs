@@ -821,6 +821,9 @@ pub struct SceneGraph {
     pub root: Vec<SceneNode>,
     /// Background clear color for the frame (set from theme.colors.surfaces.base0)
     pub clear_color: Color,
+    /// RFC-HAL-083 Phase-12: Key-to-widget mapping for stability assertions
+    #[cfg(debug_assertions)]
+    key_widget_map: std::collections::HashMap<SceneNodeKey, u64>,
 }
 
 impl SceneGraph {
@@ -828,7 +831,15 @@ impl SceneGraph {
         Self {
             root: Vec::new(),
             clear_color: Color::BLACK,
+            #[cfg(debug_assertions)]
+            key_widget_map: std::collections::HashMap::new(),
         }
+    }
+
+    /// RFC-HAL-083 Phase-12: Get the key-to-widget mapping for stability assertions.
+    #[cfg(debug_assertions)]
+    pub fn key_widget_map(&self) -> &std::collections::HashMap<SceneNodeKey, u64> {
+        &self.key_widget_map
     }
 
     pub fn clear(&mut self) {
@@ -892,6 +903,9 @@ pub struct SceneBuilder {
     /// RFC-HAL-083 Phase-9: Count of keyed primitives emitted per widget this frame
     #[cfg(debug_assertions)]
     widget_keyed_emissions: std::collections::HashMap<u64, usize>,
+    /// RFC-HAL-083 Phase-12: Map each emitted key to its emitting widget
+    #[cfg(debug_assertions)]
+    key_to_widget: std::collections::HashMap<SceneNodeKey, u64>,
 }
 
 impl SceneBuilder {
@@ -913,6 +927,8 @@ impl SceneBuilder {
             current_painting_widget_id: None,
             #[cfg(debug_assertions)]
             widget_keyed_emissions: std::collections::HashMap::new(),
+            #[cfg(debug_assertions)]
+            key_to_widget: std::collections::HashMap::new(),
         }
     }
 
@@ -942,6 +958,15 @@ impl SceneBuilder {
     #[cfg(debug_assertions)]
     pub fn clear_current_painting_widget(&mut self) {
         self.current_painting_widget_id = None;
+    }
+
+    /// RFC-HAL-083 Phase-12: Get the key-to-widget mapping for stability assertions.
+    ///
+    /// Returns a map from each emitted SceneNodeKey to the widget_id that emitted it.
+    /// Used by stability assertions to verify that stable keys maintain their widget affinity.
+    #[cfg(debug_assertions)]
+    pub fn key_widget_map(&self) -> &std::collections::HashMap<SceneNodeKey, u64> {
+        &self.key_to_widget
     }
 
     /// RFC-HAL-083: Assert that a scene node key is unique within this frame.
@@ -976,6 +1001,9 @@ impl SceneBuilder {
                     widget_id,
                     *count
                 );
+
+                // Phase-12: Record key-to-widget mapping for stability assertions
+                self.key_to_widget.insert(*k, widget_id);
             }
         }
     }
@@ -1789,6 +1817,8 @@ impl SceneBuilder {
         SceneGraph {
             root: self.nodes,
             clear_color: self.clear_color,
+            #[cfg(debug_assertions)]
+            key_widget_map: self.key_to_widget,
         }
     }
 }

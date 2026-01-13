@@ -1,4 +1,4 @@
-//! RFC-HAL-083 Phase-3/4/5/6/7/8/11: SceneGraph Diff Engine
+//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12: SceneGraph Diff Engine
 //!
 //! # Purpose
 //!
@@ -49,7 +49,14 @@
 //! - Gated behind `HALCYON_TRACE_SCENE_IDENTITY=1` environment variable
 //! - Logs INSERT/REMOVE/STABLE/UPDATE keys to stderr for debugging
 //!
-//! # Non-Goals (Phase-3/4/5/6/7/8/11)
+//! # Phase-12 Additions
+//!
+//! - `assert_identity_stability`: Debug-only stability assertions
+//! - Verifies stable keys maintain widget affinity across frames
+//! - Panics on violation (key moved from one widget to another)
+//! - Last guard phase before any caching is allowed
+//!
+//! # Non-Goals (Phase-3/4/5/6/7/8/11/12)
 //!
 //! - No property diffs (updates field stays empty)
 //! - No ordering/reorder detection
@@ -969,6 +976,86 @@ pub fn trace_identity_changes(delta: &SceneDelta, current_keys: &[SceneNodeKey])
             eprintln!("    {:?}", key);
         }
     }
+}
+
+// ============================================================================
+// RFC-HAL-083 Phase-12: Identity Stability Assertions (Debug-Only)
+//
+// # Purpose
+//
+// Prove that stable identities actually behave stably across frames.
+// This is the last guard phase before any caching is allowed.
+//
+// # Contract
+//
+// - Debug-only, gated behind HALCYON_TRACE_SCENE_IDENTITY=1
+// - Stable keys must not move between widgets
+// - Stable keys must appear exactly once per frame
+// - Violations panic with explicit message
+// ============================================================================
+
+/// Assert identity stability across frames.
+///
+/// When `HALCYON_TRACE_SCENE_IDENTITY=1` is set, verifies:
+/// 1. Stable keys do not move between widgets (same key, same widget_id)
+/// 2. Keys appear exactly once per frame (already enforced by Phase-2)
+///
+/// # Arguments
+///
+/// - `delta`: The computed scene diff (to identify stable vs new keys)
+/// - `current_key_widget_map`: Map from key to widget_id for current frame
+///
+/// Panics on violation with an explicit error message.
+#[cfg(debug_assertions)]
+pub fn assert_identity_stability(
+    delta: &SceneDelta,
+    current_key_widget_map: &std::collections::HashMap<SceneNodeKey, u64>,
+) {
+    use std::sync::{Mutex, OnceLock};
+
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    let enabled = *ENABLED.get_or_init(|| std::env::var("HALCYON_TRACE_SCENE_IDENTITY").is_ok());
+
+    if !enabled {
+        return;
+    }
+
+    // Previous frame's key-to-widget mapping
+    static PREV_KEY_WIDGET_MAP: OnceLock<Mutex<std::collections::HashMap<SceneNodeKey, u64>>> =
+        OnceLock::new();
+    let prev_map_mutex =
+        PREV_KEY_WIDGET_MAP.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+
+    let mut prev_map = prev_map_mutex.lock().unwrap();
+
+    // Check stability: for each key in current that was NOT inserted (i.e., was stable),
+    // verify it has the same widget_id as before
+    for (key, current_widget_id) in current_key_widget_map {
+        // Skip keys that are new (inserts) - they have no previous mapping to compare
+        let is_new = delta.inserts.iter().any(|k| k == key);
+        if is_new {
+            continue;
+        }
+
+        // This is a stable key - check widget affinity
+        if let Some(prev_widget_id) = prev_map.get(key) {
+            assert!(
+                *prev_widget_id == *current_widget_id,
+                "RFC-HAL-083 Phase-12: Identity stability violation! \
+                 SceneNodeKey {:?} moved from widget {} to widget {}. \
+                 Stable keys must maintain widget affinity across frames.",
+                key,
+                prev_widget_id,
+                current_widget_id
+            );
+        }
+        // If not in prev_map but also not in inserts, this is the first frame
+        // or the key was previously emitted without widget tracking. Allow it.
+    }
+
+    // Update prev_map with current frame's data for next comparison
+    prev_map.clear();
+    prev_map.extend(current_key_widget_map.iter().map(|(k, v)| (*k, *v)));
 }
 
 // ============================================================================
