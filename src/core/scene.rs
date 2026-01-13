@@ -419,7 +419,9 @@ pub enum SceneNode {
     ScrollbarH(ScrollbarHNode),
 }
 
-/// Solid filled rectangle
+/// Solid filled rectangle.
+///
+/// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct RectNode {
     pub rect: RectF,
@@ -433,6 +435,8 @@ pub struct RectNode {
 /// **INV-BORDER-GEOMETRY-01:** Border visuals must conform exactly to the
 /// geometry of the shape they decorate. When `radius > 0`, the border is
 /// rendered as a rounded ring (outer rounded rect - inner rounded rect).
+///
+/// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct BorderRectNode {
     pub rect: RectF,
@@ -458,6 +462,8 @@ pub struct BorderRectNode {
 ///
 /// **Implementation:**
 /// Routed through the path pipeline (RFC-R-004) for tessellated rendering.
+///
+/// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct RoundedRectNode {
     pub rect: RectF,
@@ -487,7 +493,9 @@ pub struct TextBackgroundSpan {
     pub color: Color,
 }
 
-/// Text run with layouted glyphs
+/// Text run with layouted glyphs.
+///
+/// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct TextNode {
     pub position: Point,
@@ -542,7 +550,9 @@ pub struct TextQuadBatch {
     pub quads: Vec<TextQuad>,
 }
 
-/// Textured image quad
+/// Textured image quad.
+///
+/// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct ImageNode {
     pub rect: RectF,
@@ -551,11 +561,13 @@ pub struct ImageNode {
     pub key: Option<SceneNodeKey>,
 }
 
-/// Clip region - children are clipped to this rect
+/// Clip region - children are clipped to this rect.
 ///
 /// RFC-R-020 Stage 3: Added optional rounded corners for mask-based clipping.
 /// - If rounded is None: use fast scissor-only path
 /// - If rounded is Some: use GPU mask shader (with scissor as coarse clip)
+///
+/// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct ClipNode {
     pub rect: RectF,
@@ -565,7 +577,9 @@ pub struct ClipNode {
     pub key: Option<SceneNodeKey>,
 }
 
-/// Offscreen layer for effects (shadows, blur, etc.)
+/// Offscreen layer for effects (shadows, blur, etc.).
+///
+/// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct LayerNode {
     pub rect: RectF,
@@ -575,11 +589,13 @@ pub struct LayerNode {
     pub key: Option<SceneNodeKey>,
 }
 
-/// RFC-HAL-086 Stage 7: Scroll transform node
+/// RFC-HAL-086 Stage 7: Scroll transform node.
 ///
 /// Wraps children of a scroll container and applies a translation offset.
 /// Children are translated by (-offset.0, -offset.1) during rendering.
 /// This is the canonical location for scroll transforms in the scene graph.
+///
+/// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct ScrollNode {
     /// Scroll offset (content is shifted by -offset)
@@ -604,11 +620,13 @@ impl ScrollNode {
 // RFC-HAL-086 Stage 8: Scrollbar Overlay Nodes
 // ============================================================================
 
-/// Vertical scrollbar overlay node for hit-testing
+/// Vertical scrollbar overlay node for hit-testing.
 ///
 /// This node represents the scrollbar track region in the scene graph.
 /// It does NOT scroll with content - it's rendered in viewport space.
 /// Used by hit-test to make ScrollArea the target when clicking scrollbars.
+///
+/// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct ScrollbarVNode {
     /// Absolute rect of the scrollbar track (hit-test region)
@@ -620,11 +638,13 @@ pub struct ScrollbarVNode {
     pub key: Option<SceneNodeKey>,
 }
 
-/// Horizontal scrollbar overlay node for hit-testing
+/// Horizontal scrollbar overlay node for hit-testing.
 ///
 /// This node represents the scrollbar track region in the scene graph.
 /// It does NOT scroll with content - it's rendered in viewport space.
 /// Used by hit-test to make ScrollArea the target when clicking scrollbars.
+///
+/// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct ScrollbarHNode {
     /// Absolute rect of the scrollbar track (hit-test region)
@@ -640,7 +660,9 @@ pub struct ScrollbarHNode {
 // RFC-R-003: GPU Path Rendering Primitives (Stage 1 - Non-rendering scaffold)
 // ============================================================================
 
-/// Circle shape primitive
+/// Circle shape primitive.
+///
+/// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct CircleNode {
     pub center: Point,
@@ -669,7 +691,9 @@ impl CircleNode {
     }
 }
 
-/// Ellipse shape primitive
+/// Ellipse shape primitive.
+///
+/// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct EllipseNode {
     pub center: Point,
@@ -698,7 +722,9 @@ impl EllipseNode {
     }
 }
 
-/// Line segment primitive
+/// Line segment primitive.
+///
+/// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct LineNode {
     pub a: Point,
@@ -729,7 +755,9 @@ impl LineNode {
     }
 }
 
-/// Polyline (connected line segments) primitive
+/// Polyline (connected line segments) primitive.
+///
+/// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct PolylineNode {
     pub points: Vec<Point>,
@@ -770,6 +798,8 @@ impl PolylineNode {
 ///
 /// Note: `is_stroke` is a routing hint only. Actual stroke rendering
 /// (width, joins, caps, etc.) is handled by RFC-R-006/R-016.
+///
+/// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct PathNode {
     pub path: crate::renderer::path::Path,
@@ -827,6 +857,15 @@ const MAX_SCENE_BUILDER_CLIP_DEPTH: usize = 64;
 /// without children are structurally prevented by the build() validation.
 ///
 /// RFC-HAL-086 Stage 7: Also supports begin_scroll/end_scroll for scroll transforms.
+///
+/// # Identity Contract (FROZEN - RFC-HAL-083 Phase-2)
+///
+/// **This identity API is structurally frozen. Any extension requires explicit RFC-HAL-083 Phase-3.**
+///
+/// - SceneBuilder NEVER invents identity. All `key` values come from widgets.
+/// - `push_*` methods pass through the key parameter unchanged.
+/// - Duplicate keys within a frame panic in debug builds.
+/// - `key == None` means the node is ephemeral (recreated every frame).
 pub struct SceneBuilder {
     nodes: Vec<SceneNode>,
     /// RFC-R-020 Stage 5: Stack stores (rect, rounded, start_index) for clip regions
@@ -867,14 +906,31 @@ impl SceneBuilder {
         }
     }
 
+    // ========================================================================
+    // RFC-HAL-083 Phase-2: Identity Enforcement (debug-only)
+    //
+    // INVARIANT: SceneBuilder NEVER invents identity.
+    // All `key` values come from push_* method parameters (widget-provided).
+    // This is enforced by API design: push_* takes `key: Option<SceneNodeKey>`.
+    //
+    // The only enforcement needed is uniqueness checking (below).
+    // ========================================================================
+
     /// RFC-HAL-083: Assert that a scene node key is unique within this frame.
+    ///
     /// Panics in debug builds if the same key is emitted twice.
+    /// This enforces the identity contract: each keyed node must be unique.
+    ///
+    /// Note: `key == None` is always allowed (ephemeral nodes).
     #[cfg(debug_assertions)]
     fn assert_key_unique(&mut self, key: Option<&SceneNodeKey>) {
+        // INV: SceneBuilder never invents keys. All keys come from parameters.
+        // The push_* API signature guarantees this - we only pass through.
         if let Some(k) = key {
             assert!(
                 self.emitted_keys.insert(*k),
-                "RFC-HAL-083: Duplicate SceneNodeKey in same frame: {:?}",
+                "RFC-HAL-083: Duplicate SceneNodeKey in same frame: {:?}. \
+                 Each keyed node must have a unique key within a frame.",
                 k
             );
         }
@@ -1786,5 +1842,85 @@ mod scene_text_ownership_tests {
                 || normalized.contains("widgets/");
             assert!(!is_auth, "Path should NOT be authorized but was: {}", path);
         }
+    }
+}
+
+// ============================================================================
+// RFC-HAL-083 Phase-2: Identity Enforcement Tests (debug-only)
+// ============================================================================
+
+#[cfg(test)]
+mod scene_identity_tests {
+    use super::*;
+    use crate::core::scene_identity::SceneNodeKey;
+
+    /// RFC-HAL-083 Phase-2: Negative example - duplicate keys must panic.
+    ///
+    /// This test verifies the identity contract enforcement:
+    /// emitting two nodes with the same SceneNodeKey in one frame must panic.
+    ///
+    /// This test only runs in debug builds (where the assertion is active).
+    #[test]
+    #[should_panic(expected = "RFC-HAL-083: Duplicate SceneNodeKey")]
+    #[cfg(debug_assertions)]
+    fn test_duplicate_scene_key_panics() {
+        let mut builder = SceneBuilder::new();
+        let key = SceneNodeKey::new(12345);
+
+        // First node with this key - OK
+        builder.push_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0, Some(key));
+
+        // Second node with SAME key - must panic
+        builder.push_rect(
+            RectF::new(20.0, 20.0, 10.0, 10.0),
+            Color::WHITE,
+            0,
+            Some(key),
+        );
+    }
+
+    /// RFC-HAL-083: Ephemeral nodes (key == None) are always allowed.
+    ///
+    /// Multiple nodes with None keys should not panic - they're ephemeral.
+    #[test]
+    fn test_ephemeral_nodes_allowed() {
+        let mut builder = SceneBuilder::new();
+
+        // Multiple ephemeral nodes (None keys) - all OK
+        builder.push_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0, None);
+        builder.push_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0, None);
+        builder.push_rect(RectF::new(20.0, 0.0, 10.0, 10.0), Color::WHITE, 0, None);
+
+        // Should complete without panic
+    }
+
+    /// RFC-HAL-083: Different keys are allowed.
+    ///
+    /// Each node can have a unique key without conflict.
+    #[test]
+    fn test_unique_keys_allowed() {
+        let mut builder = SceneBuilder::new();
+
+        // Different keys - all OK
+        builder.push_rect(
+            RectF::new(0.0, 0.0, 10.0, 10.0),
+            Color::WHITE,
+            0,
+            Some(SceneNodeKey::new(1)),
+        );
+        builder.push_rect(
+            RectF::new(10.0, 0.0, 10.0, 10.0),
+            Color::WHITE,
+            0,
+            Some(SceneNodeKey::new(2)),
+        );
+        builder.push_rect(
+            RectF::new(20.0, 0.0, 10.0, 10.0),
+            Color::WHITE,
+            0,
+            Some(SceneNodeKey::new(3)),
+        );
+
+        // Should complete without panic
     }
 }

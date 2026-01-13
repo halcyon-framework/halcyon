@@ -1,7 +1,17 @@
-//! RFC-HAL-083 Phase-0: Scene Node Identity Types
+//! RFC-HAL-083: Scene Node Identity Types
 //!
-//! Identity is WIDGET-OWNED ONLY. SceneBuilder does not generate identity.
-//! Uniqueness enforced per frame in debug builds.
+//! # Identity Contract (FROZEN - RFC-HAL-083 Phase-2)
+//!
+//! **This API is structurally frozen. Any extension requires explicit RFC-HAL-083 Phase-3.**
+//!
+//! ## Invariants
+//!
+//! 1. **Identity is WIDGET-OWNED ONLY.** Widgets derive keys from their stable IDs.
+//! 2. **SceneBuilder NEVER invents identity.** It only passes through what widgets provide.
+//! 3. **`key == None` means ephemeral.** The node is recreated every frame without tracking.
+//! 4. **Uniqueness is enforced per frame.** Duplicate keys panic in debug builds.
+//!
+//! These rules are load-bearing for future diff logic. Do not weaken them.
 
 /// Widget-owned stable token for scene node identity.
 /// Uniqueness is enforced per frame in debug builds.

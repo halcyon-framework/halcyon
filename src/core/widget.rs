@@ -345,7 +345,17 @@ pub struct PaintContext<'a> {
     /// Computed under TransitionAuthority BEFORE paint begins.
     /// LT-INV-31: Interpolation is paint-only (read-only access here).
     interpolated_rects: &'a crate::core::layout_transition::InterpolatedVisualRects,
-    /// RFC-HAL-083 Phase-1: Current scene node key for identity plumbing.
+    // ========================================================================
+    // RFC-HAL-083 Phase-2: Identity Plumbing (FROZEN)
+    //
+    // This identity API is structurally frozen. Any extension requires
+    // explicit RFC-HAL-083 Phase-3.
+    //
+    // - Identity is WIDGET-OWNED ONLY. PaintContext just passes it through.
+    // - SceneBuilder NEVER invents identity.
+    // - `scene_key == None` means ephemeral nodes (recreated every frame).
+    // ========================================================================
+    /// RFC-HAL-083: Current scene node key for identity plumbing.
     /// Set by widgets via `with_scene_key`, default is `None`.
     pub scene_key: Option<SceneNodeKey>,
 }
@@ -372,8 +382,10 @@ impl<'a> PaintContext<'a> {
         }
     }
 
-    /// RFC-HAL-083 Phase-1: Temporarily set a scene node key for all push_* calls within `f`.
+    /// RFC-HAL-083: Temporarily set a scene node key for all push_* calls within `f`.
     /// Restores the previous key after `f` completes.
+    ///
+    /// This is the ONLY way to set identity. PaintContext never invents keys.
     pub fn with_scene_key<F, R>(&mut self, key: SceneNodeKey, f: F) -> R
     where
         F: FnOnce(&mut PaintContext) -> R,
