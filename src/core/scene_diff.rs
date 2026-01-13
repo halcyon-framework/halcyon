@@ -1,4 +1,4 @@
-//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20: SceneGraph Diff Engine
+//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20/21: SceneGraph Diff Engine
 //!
 //! # Purpose
 //!
@@ -123,7 +123,15 @@
 //! - All entry mutations (`mark_dirty`, `clear_dirty`) assert `CpuOnly`
 //! - Ownership boundary locked before GPU caching lands
 //!
-//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20)
+//! # Phase-21 Additions
+//!
+//! - All `CacheEntry` fields now **private** (mutation surface locked)
+//! - New getters: `key()`, `kind()`, `is_dirty()`
+//! - All mutations flow through named methods with invariant assertions
+//! - `SceneCache` mutation methods document permitted paths
+//! - Closes last structural escape hatch before GPU phases
+//!
+//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20/21)
 //!
 //! - No property diffs (updates field stays empty)
 //! - No ordering/reorder detection
@@ -1268,6 +1276,28 @@ pub enum CacheEntryOwnership {
 /// - All mutations assert `CpuOnly` ownership (debug-only)
 /// - `GpuBound` state is placeholder for future GPU caching
 ///
+/// # Phase-21: Mutation Surface Lockdown
+///
+/// All fields are **private**. All mutations flow through named methods.
+///
+/// ## Permitted Mutation Paths
+///
+/// - `CacheEntry::new()` - construction only
+/// - `CacheEntry::mark_dirty()` - sets dirty flag (asserts CpuOnly)
+/// - `CacheEntry::clear_dirty()` - clears dirty flag (asserts CpuOnly)
+///
+/// ## Read-Only Accessors
+///
+/// - `key()` - returns the key
+/// - `kind()` - returns the node kind
+/// - `is_dirty()` - returns dirty state
+/// - `ownership()` - returns ownership state
+///
+/// ## Forbidden
+///
+/// - Direct field access (all fields private)
+/// - Any mutation path not listed above
+///
 /// # Future (GPU Phases)
 ///
 /// May gain:
@@ -1277,11 +1307,11 @@ pub enum CacheEntryOwnership {
 #[derive(Debug, Clone)]
 pub struct CacheEntry {
     /// The key this entry represents.
-    pub key: SceneNodeKey,
+    key: SceneNodeKey,
     /// The node kind at insertion time.
-    pub kind: SceneNodeKind,
+    kind: SceneNodeKind,
     /// Whether this entry needs re-processing (content changed).
-    pub dirty: bool,
+    dirty: bool,
     /// Ownership state (CPU vs GPU).
     ownership: CacheEntryOwnership,
 }
@@ -1297,6 +1327,21 @@ impl CacheEntry {
             dirty: false,
             ownership: CacheEntryOwnership::CpuOnly,
         }
+    }
+
+    /// Returns the key this entry represents.
+    pub fn key(&self) -> SceneNodeKey {
+        self.key
+    }
+
+    /// Returns the node kind at insertion time.
+    pub fn kind(&self) -> SceneNodeKind {
+        self.kind
+    }
+
+    /// Returns whether this entry is dirty.
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
     }
 
     /// Returns the ownership state of this entry.
@@ -1344,6 +1389,16 @@ impl CacheEntry {
         #[cfg(debug_assertions)]
         self.assert_cpu_only();
         self.dirty = false;
+    }
+
+    /// Set dirty flag directly (test-only, bypasses ownership check).
+    ///
+    /// # Warning
+    ///
+    /// This method is for testing only. Production code should use `mark_dirty()`.
+    #[cfg(test)]
+    pub(crate) fn set_dirty_for_test(&mut self, dirty: bool) {
+        self.dirty = dirty;
     }
 
     /// Set ownership state (test-only).
@@ -1432,6 +1487,30 @@ impl SceneCacheHandle {
 /// - `get_by_handle_mut()`: Mutable access via handle
 /// - Handles remain valid across frames unless entry is removed
 /// - Generation tracking (debug only) for stale handle detection
+///
+/// # Phase-21: Mutation Surface Lockdown
+///
+/// All cache mutations flow through a single, auditable surface.
+/// Entry fields are private; mutations use named methods with invariant assertions.
+///
+/// ## Permitted Mutation Paths (SceneCache)
+///
+/// - `insert()` / `insert_with_handle()` - creates new entry (asserts key not present)
+/// - `remove()` - removes entry (asserts key present, invalidates handles)
+/// - `mark_dirty()` - marks entry dirty (asserts entry exists, entry is CpuOnly)
+/// - `clear_all_dirty()` - clears all dirty flags (asserts entries are CpuOnly)
+///
+/// ## Invariants Enforced (debug only)
+///
+/// - Entry must exist before mutation (except insert)
+/// - Entry must be `CpuOnly` before mutation
+/// - No direct field access on `CacheEntry`
+///
+/// ## Forbidden
+///
+/// - Direct `CacheEntry` field mutation
+/// - Mutation of `GpuBound` entries
+/// - Any mutation path not listed above
 ///
 /// # Future
 ///
@@ -1530,9 +1609,16 @@ impl SceneCache {
 
     /// Mark an entry as dirty.
     ///
+    /// # Phase-21 Contract
+    ///
+    /// This is a permitted mutation path. Assertions enforced:
+    /// - Entry must exist (Phase-16)
+    /// - Entry must be `CpuOnly` (Phase-20, delegated to entry)
+    ///
     /// # Panics (debug only)
     ///
-    /// Panics if no entry exists for this key.
+    /// - If no entry exists for this key
+    /// - If entry is not `CpuOnly`
     pub fn mark_dirty(&mut self, key: SceneNodeKey) {
         #[cfg(debug_assertions)]
         {
@@ -1543,9 +1629,11 @@ impl SceneCache {
                     key
                 );
             }
+            // Phase-21: Assert entry exists before mutation
+            // CpuOnly assertion delegated to entry.mark_dirty()
         }
         if let Some(entry) = self.entries.get_mut(&key) {
-            entry.mark_dirty();
+            entry.mark_dirty(); // Asserts CpuOnly
         }
     }
 
@@ -1658,12 +1746,14 @@ impl SceneCache {
         }
 
         if let Some(entry) = self.entries.get(&handle.key) {
-            if entry.kind != handle.kind {
+            if entry.kind() != handle.kind {
                 panic!(
                     "RFC-HAL-083 Phase-19: Kind mismatch for handle {:?}. \
                      Handle kind {:?} != entry kind {:?}. \
                      This indicates a programming error.",
-                    handle.key, handle.kind, entry.kind
+                    handle.key,
+                    handle.kind,
+                    entry.kind()
                 );
             }
         } else {
@@ -1687,7 +1777,7 @@ impl SceneCache {
 
     /// Returns the number of dirty entries.
     pub fn dirty_count(&self) -> usize {
-        self.entries.values().filter(|e| e.dirty).count()
+        self.entries.values().filter(|e| e.is_dirty()).count()
     }
 
     /// Clear all dirty flags (centralized dirty resolution).
@@ -1696,6 +1786,11 @@ impl SceneCache {
     ///
     /// This method MUST be called exactly once per frame when cache execution
     /// is enabled. It is called by `dispatch_cache_operations`, NOT by consumers.
+    ///
+    /// # Phase-21 Contract
+    ///
+    /// This is a permitted mutation path. Assertions enforced:
+    /// - Each entry must be `CpuOnly` (Phase-20, delegated to entry)
     ///
     /// # Lifecycle
     ///
@@ -1710,7 +1805,7 @@ impl SceneCache {
     /// - Prevents "forgotten dirty" bugs
     pub fn clear_all_dirty(&mut self) {
         for entry in self.entries.values_mut() {
-            entry.clear_dirty();
+            entry.clear_dirty(); // Asserts CpuOnly
         }
     }
 
@@ -1746,11 +1841,13 @@ impl SceneCache {
             // Check kind matches
             let node = node.unwrap();
             let scene_kind = node.kind();
-            if scene_kind != entry.kind {
+            if scene_kind != entry.kind() {
                 panic!(
                     "RFC-HAL-083 Phase-18: Cache entry {:?} has kind {:?}, \
                      but scene node has kind {:?}. Kind mismatch.",
-                    key, entry.kind, scene_kind
+                    key,
+                    entry.kind(),
+                    scene_kind
                 );
             }
         }
