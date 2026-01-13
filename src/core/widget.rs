@@ -401,10 +401,8 @@ impl<'a> PaintContext<'a> {
     ) -> RectF {
         // RFC-HAL-145: Look up pre-computed interpolated rect from transition phase.
         // If not found, use the authoritative rect (no active transition).
-        self.interpolated_rects
-            .get(&widget_id)
-            .copied()
-            .unwrap_or(authoritative_rect)
+        let interpolated = self.interpolated_rects.get(&widget_id).copied();
+        interpolated.unwrap_or(authoritative_rect)
     }
 }
 

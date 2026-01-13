@@ -784,6 +784,34 @@ pub enum ConflictDenialReason {
         /// The widget that won the conflict and will continue transitioning.
         winner: TreeWidgetId,
     },
+    /// CONFLICT-1: Widget is inside a scroll container.
+    /// RFC-HAL-078B: Scroll transform takes precedence over layout transition.
+    InsideScrollContainer,
+    /// CONFLICT-2: Widget is realized through virtualization projection.
+    /// RFC-HAL-078B: Identity continuity is not real for virtualized nodes.
+    VirtualizedNode,
+    /// CONFLICT-3: Widget participates in overlay rendering.
+    /// RFC-HAL-078B: Overlay lifetimes are semantic, not spatial.
+    OverlayParticipant,
+    /// CONFLICT-4: Widget is affected by scroll anchor compensation.
+    /// RFC-HAL-078B: Anchor preservation has higher priority than animation.
+    ViewportAnchoring,
+}
+
+impl ConflictDenialReason {
+    /// Convert from ConflictRuleId to ConflictDenialReason.
+    pub fn from_rule(rule: ConflictRuleId) -> Self {
+        match rule {
+            ConflictRuleId::ScrollTransform => ConflictDenialReason::InsideScrollContainer,
+            ConflictRuleId::VirtualizationProjection => ConflictDenialReason::VirtualizedNode,
+            ConflictRuleId::OverlayParticipation => ConflictDenialReason::OverlayParticipant,
+            ConflictRuleId::ViewportAnchoring => ConflictDenialReason::ViewportAnchoring,
+            ConflictRuleId::RenderTimeRectMutation => ConflictDenialReason::InsideScrollContainer,
+            ConflictRuleId::NestedTransitionScrollContext => {
+                ConflictDenialReason::ScrollContainerTransitioning
+            }
+        }
+    }
 }
 
 /// RFC-HAL-078B Stage 1: Debug information for a conflict-denied transition.
@@ -1493,6 +1521,7 @@ pub fn resolve_layout_transition_candidates(
     mut candidates: Vec<LayoutTransitionCandidate>,
     auth_ctx: &AuthorizationContext,
     tree: &WidgetTree,
+    conflict_flags: &std::collections::HashMap<TreeWidgetId, ConflictFlags>,
     frame_epoch: u64,
 ) -> ResolvedTransitionCandidates {
     let mut denial_records = Vec::new();
@@ -1509,6 +1538,29 @@ pub fn resolve_layout_transition_candidates(
             widget_id: record.widget_id,
             reason: record.reason,
         });
+    }
+
+    // ========================================================================
+    // Stage 1.6: RFC-HAL-078B CONFLICT-1 Check (Scroll Container Denial)
+    // ========================================================================
+    // FIX 2: Enforce CONFLICT-1 - widgets inside scroll containers are denied
+    // unconditionally, regardless of whether the scroll container is transitioning.
+    {
+        let mut denied_ids = Vec::new();
+        for candidate in candidates.iter() {
+            if let Some(flags) = conflict_flags.get(&candidate.id) {
+                let result = check_candidate_conflicts(candidate, Some(flags));
+                if let TransitionConflictResult::Denied { rule } = result {
+                    denied_ids.push(candidate.id);
+                    denial_records.push(UnifiedDenialRecord::Conflict {
+                        widget_id: candidate.id,
+                        reason: ConflictDenialReason::from_rule(rule),
+                    });
+                }
+            }
+            // Note: If no flags found, we let Stage 1.75 handle it (conservative denial)
+        }
+        candidates.retain(|c| !denied_ids.contains(&c.id));
     }
 
     // ========================================================================
@@ -1564,9 +1616,26 @@ pub fn resolve_layout_transition_candidates(
     mut candidates: Vec<LayoutTransitionCandidate>,
     auth_ctx: &AuthorizationContext,
     tree: &WidgetTree,
+    conflict_flags: &std::collections::HashMap<TreeWidgetId, ConflictFlags>,
 ) -> ResolvedTransitionCandidates {
     // Stage 1.5: Authorization
     authorize_candidates_internal(&mut candidates, auth_ctx);
+
+    // Stage 1.6: CONFLICT-1 Check (Scroll Container Denial)
+    // FIX 2: Enforce CONFLICT-1 - widgets inside scroll containers are denied
+    {
+        let mut denied_ids = Vec::new();
+        for candidate in candidates.iter() {
+            if let Some(flags) = conflict_flags.get(&candidate.id) {
+                if let TransitionConflictResult::Denied { .. } =
+                    check_candidate_conflicts(candidate, Some(flags))
+                {
+                    denied_ids.push(candidate.id);
+                }
+            }
+        }
+        candidates.retain(|c| !denied_ids.contains(&c.id));
+    }
 
     // Stage 1.75: Conflict resolution
     resolve_transition_conflicts_stage1_internal(&mut candidates, tree);
@@ -2290,6 +2359,7 @@ impl ActiveLayoutTransitions {
                 from: candidate.from,
                 to: candidate.to,
             };
+
             self.active.insert(candidate.id, state);
         }
     }

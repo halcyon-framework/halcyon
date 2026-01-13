@@ -4,8 +4,7 @@ use crate::core::input_fusion::InputFusion;
 use crate::core::layout::Constraints;
 use crate::core::layout_transition::{
     ActiveLayoutTransitions, AuthorizationContext, InterpolatedVisualRects,
-    LayoutTransitionCandidate, compute_interpolated_visual_rects,
-    resolve_layout_transition_candidates,
+    compute_interpolated_visual_rects, resolve_layout_transition_candidates,
 };
 use crate::core::math::{Point, RectF, Size};
 use crate::core::overlay_root::{DismissPolicy, OverlayRoot};
@@ -930,6 +929,7 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
 /// RFC-HAL-021: Added timeline for animation value consumption during paint.
 /// RFC-HAL-078 Stage 3: Added active_layout_transitions for paint-time interpolation.
 /// RFC-HAL-145: Pre-computes interpolated rects under TransitionAuthority before paint.
+/// RFC-HAL-078 FIX: Candidate collection/binding now happens AFTER layout (inside this function).
 pub fn build_scene(
     widget_tree: &mut WidgetTree,
     root: NodeId,
@@ -938,8 +938,8 @@ pub fn build_scene(
     text_engine: &mut dyn TextEngine,
     frame_time_ms: u64,
     frame_dt: f32,
-    timeline: &crate::core::animation::Timeline,
-    active_layout_transitions: &ActiveLayoutTransitions,
+    transition_layer: &mut TransitionLayer,
+    active_layout_transitions: &mut ActiveLayoutTransitions,
     pending_focus_reveal: Option<TreeWidgetId>,
 ) -> SceneGraph {
     // =========================================================================
@@ -1024,6 +1024,66 @@ pub fn build_scene(
     drop(_layout_authority);
 
     // =========================================================================
+    // RFC-HAL-078 FIX: Candidate Collection/Binding (AFTER layout)
+    // =========================================================================
+    // Candidates are now collected AFTER layout so `to_rect` equals authoritative
+    // post-layout geometry. This fixes the stale `to_rect` bug.
+    //
+    // Frame order: Layout → Collect → Bind → Interpolate → Paint
+    // =========================================================================
+    {
+        // FIX 2: Compute conflict flags for CONFLICT-1 enforcement
+        // This determines which widgets are inside scroll containers, virtualized, etc.
+        let mut conflict_flags = std::collections::HashMap::new();
+        widget_tree.compute_conflict_flags(&mut conflict_flags);
+
+        // Collect candidates (compares current frame vs previous frame geometry)
+        let mut layout_transition_candidates = Vec::new();
+        widget_tree.collect_layout_transition_candidates(&mut layout_transition_candidates);
+
+        // Build authorization context
+        let auth_ctx = AuthorizationContext::minimal(widget_tree.layout_transition_store());
+
+        // Unified resolver: authorization → CONFLICT-1 → Stage 1 (hierarchy) → Stage 2 (spatial)
+        #[cfg(debug_assertions)]
+        let resolved_candidates = resolve_layout_transition_candidates(
+            layout_transition_candidates,
+            &auth_ctx,
+            widget_tree,
+            &conflict_flags,
+            current_layout_epoch(),
+        );
+        #[cfg(not(debug_assertions))]
+        let resolved_candidates = resolve_layout_transition_candidates(
+            layout_transition_candidates,
+            &auth_ctx,
+            widget_tree,
+            &conflict_flags,
+        );
+
+        // FIX 3: Reflow safety gate - filter out candidates whose widgets have dirty_layout
+        // RFC-HAL-145/146: If a widget participated in reflow, don't bind transition.
+        // dirty_layout == true after layout means widget was skipped or has stale geometry.
+        let safe_candidates: Vec<_> = resolved_candidates
+            .candidates()
+            .iter()
+            .filter(|c| {
+                if let Some(node_id) = widget_tree.find_by_id(c.id) {
+                    if let Some(node) = widget_tree.node(node_id) {
+                        // Only bind if dirty_layout is false (widget was properly laid out)
+                        return !node.dirty_layout;
+                    }
+                }
+                false // Unknown widget - don't bind
+            })
+            .copied()
+            .collect();
+
+        // Bind candidates to TransitionLayer (creates real animations)
+        active_layout_transitions.bind_candidates(&safe_candidates, transition_layer);
+    }
+
+    // =========================================================================
     // RFC-HAL-145: Transition Interpolation Phase
     // =========================================================================
     // Pre-compute interpolated visual rects for all active layout transitions.
@@ -1040,7 +1100,7 @@ pub fn build_scene(
     // =========================================================================
     let interpolated_rects = {
         let _transition_authority = TransitionAuthorityGuard::enter();
-        compute_interpolated_visual_rects(active_layout_transitions, timeline)
+        compute_interpolated_visual_rects(active_layout_transitions, transition_layer.timeline())
         // TransitionAuthorityGuard drops here - before paint begins
     };
 
@@ -1056,7 +1116,7 @@ pub fn build_scene(
             theme,
             text_engine,
             frame_time_ms,
-            timeline,
+            transition_layer.timeline(),
             &interpolated_rects,
         )
     };
@@ -1098,8 +1158,8 @@ pub fn run_single_frame(
     // Note: frame_time_ms = 0 since this is a single-frame render without ticker
     // RFC-HAL-021 Stage 3: Empty TransitionLayer for single-frame render (no animations)
     // RFC-HAL-078 Stage 3: Empty ActiveLayoutTransitions for single-frame render
-    let transition_layer = crate::core::transition::TransitionLayer::new();
-    let active_layout_transitions = ActiveLayoutTransitions::new();
+    let mut transition_layer = crate::core::transition::TransitionLayer::new();
+    let mut active_layout_transitions = ActiveLayoutTransitions::new();
     let scene = {
         let text_engine = renderer.text_engine_mut();
         build_scene(
@@ -1110,8 +1170,8 @@ pub fn run_single_frame(
             text_engine,
             0,
             0.016, // Default dt for single-frame render
-            transition_layer.timeline(),
-            &active_layout_transitions,
+            &mut transition_layer,
+            &mut active_layout_transitions,
             None, // No focus reveal in single-frame render
         )
     };
@@ -1686,9 +1746,8 @@ pub fn run_ui_loop<F>(
     let mut transition_layer = TransitionLayer::new();
     let mut frame_id: u64 = 0;
     let mut fused_events = Vec::new();
-    // RFC-HAL-078 Stage 1: Frame-local scratch buffer for transition candidates (reused)
-    let mut layout_transition_candidates: Vec<LayoutTransitionCandidate> = Vec::new();
     // RFC-HAL-078 Stage 2: Engine-owned storage for active layout transitions
+    // RFC-HAL-078 FIX: Candidate collection buffer now local to build_scene
     let mut active_layout_transitions = ActiveLayoutTransitions::new();
 
     loop {
@@ -1734,8 +1793,12 @@ pub fn run_ui_loop<F>(
         // 4.5 RFC-HAL-088 Stage 3: Update scroll animations BEFORE event routing
         //     so that hit-testing uses viewports matching the displayed content.
         //     This advances visual offsets toward targets set in PREVIOUS frame.
+        //     RFC-HAL-146: Visual state mutations require UpdateAuthorityGuard.
         let dt_secs = frame_time.dt.as_secs_f32();
-        widget_tree.update_scroll_animations(dt_secs);
+        {
+            let _update_authority = UpdateAuthorityGuard::enter();
+            widget_tree.update_scroll_animations(dt_secs);
+        }
 
         // 4.55 RFC-HAL-021 Stage 3: Advance TransitionLayer BEFORE layout.
         //      INV-TL-3: Timeline does not request frames; caller decides when to call.
@@ -1758,41 +1821,8 @@ pub fn run_ui_loop<F>(
             widget_tree.compute_viewports(active_root);
         }
 
-        // RFC-HAL-078 Stage 1: Collect transition candidates (frame-local, inert)
-        // Geometry is fully recorded; collect widgets whose rect changed.
-        widget_tree.collect_layout_transition_candidates(&mut layout_transition_candidates);
-
-        // RFC-HAL-078A+078B: Unified transition resolution — SINGLE CHOKE POINT
-        // Authorization (078A) + Conflict Resolution (078B Stage 1 + Stage 2) chained.
-        // No transition may reach binding without passing this function.
-        let resolved_candidates = {
-            // Build authorization context
-            let auth_ctx = AuthorizationContext::minimal(widget_tree.layout_transition_store());
-
-            // Unified resolver: authorization → Stage 1 (hierarchy) → Stage 2 (spatial)
-            // Takes ownership of candidates, returns immutable resolved set.
-            // Debug builds: pass frame_epoch for telemetry hook
-            #[cfg(debug_assertions)]
-            let result = resolve_layout_transition_candidates(
-                std::mem::take(&mut layout_transition_candidates),
-                &auth_ctx,
-                &widget_tree,
-                current_layout_epoch(),
-            );
-            #[cfg(not(debug_assertions))]
-            let result = resolve_layout_transition_candidates(
-                std::mem::take(&mut layout_transition_candidates),
-                &auth_ctx,
-                &widget_tree,
-            );
-            result
-        };
-
-        // RFC-HAL-078 Stage 2: Bind candidates to TransitionLayer (creates real animations)
-        // LT-INV-21: Called outside layout/paint phases.
-        // LT-INV-23: No visual output change (paint doesn't read this yet).
-        active_layout_transitions
-            .bind_candidates(resolved_candidates.candidates(), &mut transition_layer);
+        // RFC-HAL-078 FIX: Candidate collection/binding moved to build_scene (AFTER layout)
+        // This ensures to_rect equals post-layout authoritative geometry.
 
         // RFC-HAL-086 Stage 12: Signal animation needed if any scroll is active
         // This ensures drag mode gets continuous frames (not just input-driven).
@@ -1886,6 +1916,7 @@ pub fn run_ui_loop<F>(
         // RFC-HAL-101 Stage-4C: Pass frame_time_ms for caret blinking
         // RFC-HAL-021 Stage 3: Pass timeline from TransitionLayer for animation value consumption
         // RFC-HAL-078 Stage 3: Pass active_layout_transitions for paint-time interpolation
+        // RFC-HAL-078 FIX: transition_layer and active_layout_transitions now mutable for binding
         // INV-TL-1: Widgets query values via handles, not references
         let frame_time_ms = ticker.frame_time_ms(frame_time.now);
         let frame_dt = frame_time.dt.as_secs_f32();
@@ -1899,8 +1930,8 @@ pub fn run_ui_loop<F>(
             text_engine.as_mut(),
             frame_time_ms,
             frame_dt,
-            transition_layer.timeline(),
-            &active_layout_transitions,
+            &mut transition_layer,
+            &mut active_layout_transitions,
             pending_focus_reveal,
         );
 
@@ -3558,7 +3589,8 @@ impl App {
         // INV-TL-4: TransitionLayer is the sole animation policy owner
         let mut transition_layer = crate::core::transition::TransitionLayer::new();
         // RFC-HAL-078 Stage 3: Engine-owned storage for active layout transitions
-        let active_layout_transitions = ActiveLayoutTransitions::new();
+        // RFC-HAL-078 FIX: Now mutable since binding happens inside build_scene
+        let mut active_layout_transitions = ActiveLayoutTransitions::new();
 
         event_loop
             .run(move |event, elwt| {
@@ -3659,8 +3691,12 @@ impl App {
                                 let frame_time = ticker.begin_frame();
 
                                 // RFC-HAL-088 Stage 3: Update scroll animations BEFORE event routing
+                                // RFC-HAL-146: Must hold Update authority for visual state mutations.
                                 let dt_secs = frame_time.dt.as_secs_f32();
-                                widget_tree.update_scroll_animations(dt_secs);
+                                {
+                                    let _update_authority = UpdateAuthorityGuard::enter();
+                                    widget_tree.update_scroll_animations(dt_secs);
+                                }
 
                                 // Get active root for this frame (used by geometry update, event routing, and scene building)
                                 let active_root = app_root.active_root_node();
@@ -3770,6 +3806,7 @@ impl App {
                                 // Build and render scene
                                 // RFC-HAL-021 Stage 3: Advance TransitionLayer and pass timeline to build_scene
                                 // RFC-HAL-078 Stage 3: Pass active_layout_transitions for paint-time interpolation
+                                // RFC-HAL-078 FIX: transition_layer and active_layout_transitions now mutable
                                 // INV-TL-3: Timeline does not request frames; caller decides when to call
                                 let now_secs = ticker.frame_time_ms(frame_time.now) as f64 / 1000.0;
                                 transition_layer.advance(now_secs);
@@ -3785,8 +3822,8 @@ impl App {
                                     renderer.text_engine_mut(),
                                     frame_time_ms,
                                     frame_dt,
-                                    transition_layer.timeline(),
-                                    &active_layout_transitions,
+                                    &mut transition_layer,
+                                    &mut active_layout_transitions,
                                     pending_focus_reveal,
                                 );
 
