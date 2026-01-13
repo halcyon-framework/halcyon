@@ -1535,7 +1535,16 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     if let Some(node) = cx.tree.node(node_id) {
         // RFC-HAL-154: Centralized paint guard (debug-only).
         crate::core::deferred_wiring::assert_sealed_for_phase(node.widget.as_ref(), "paint");
+
+        // RFC-HAL-083 Phase-9: Set current painting widget for key emission tracking
+        #[cfg(debug_assertions)]
+        cx.scene.set_current_painting_widget(widget_id.0);
+
         node.widget.paint(cx, visual_rect, &children);
+
+        // RFC-HAL-083 Phase-9: Clear current painting widget after paint
+        #[cfg(debug_assertions)]
+        cx.scene.clear_current_painting_widget();
     }
 
     // RFC-HAL-088 Stage 5: Emit viewport clip for overflow=Clip or scroll containers

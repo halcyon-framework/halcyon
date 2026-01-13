@@ -346,7 +346,7 @@ pub struct PaintContext<'a> {
     /// LT-INV-31: Interpolation is paint-only (read-only access here).
     interpolated_rects: &'a crate::core::layout_transition::InterpolatedVisualRects,
     // ========================================================================
-    // RFC-HAL-083 Phase-2: Identity Plumbing (FROZEN)
+    // RFC-HAL-083 Phase-2/10: Identity Plumbing (FROZEN)
     //
     // This identity API is structurally frozen. Any extension requires
     // explicit RFC-HAL-083 Phase-3.
@@ -354,10 +354,14 @@ pub struct PaintContext<'a> {
     // - Identity is WIDGET-OWNED ONLY. PaintContext just passes it through.
     // - SceneBuilder NEVER invents identity.
     // - `scene_key == None` means ephemeral nodes (recreated every frame).
+    // - Phase-10: Identity scopes must not be nested or cross-widget.
     // ========================================================================
     /// RFC-HAL-083: Current scene node key for identity plumbing.
     /// Set by widgets via `with_scene_key`, default is `None`.
     pub scene_key: Option<SceneNodeKey>,
+    /// RFC-HAL-083 Phase-10: Guard against nested `with_scene_key` calls (debug-only).
+    #[cfg(debug_assertions)]
+    scene_key_active: bool,
 }
 
 impl<'a> PaintContext<'a> {
@@ -379,6 +383,8 @@ impl<'a> PaintContext<'a> {
             timeline,
             interpolated_rects,
             scene_key: None,
+            #[cfg(debug_assertions)]
+            scene_key_active: false,
         }
     }
 
@@ -386,14 +392,51 @@ impl<'a> PaintContext<'a> {
     /// Restores the previous key after `f` completes.
     ///
     /// This is the ONLY way to set identity. PaintContext never invents keys.
+    ///
+    /// ## RFC-HAL-083 Phase-9 Invariant
+    ///
+    /// **A widget may emit many primitives, but at most one may carry a `SceneNodeKey` per frame.**
+    ///
+    /// Inside the closure, `cx.scene_key` is set to `Some(key)`. If you call multiple push_*
+    /// methods, only ONE should use `cx.scene_key`. All sub-primitives (borders, overlays,
+    /// focus rings, shadows, etc.) must use `None` to avoid duplicate key emissions.
+    ///
+    /// Debug builds panic if a widget emits more than one keyed primitive per frame.
+    ///
+    /// ## RFC-HAL-083 Phase-10 Invariant
+    ///
+    /// **A `SceneNodeKey` identifies the widget's visual root for the frame.
+    /// It must not be nested, stacked, or reused for subtrees.**
+    ///
+    /// - `with_scene_key` may only be called once per widget paint.
+    /// - Nested calls panic in debug builds.
+    /// - Cross-widget key scopes are structurally prevented.
     pub fn with_scene_key<F, R>(&mut self, key: SceneNodeKey, f: F) -> R
     where
         F: FnOnce(&mut PaintContext) -> R,
     {
+        // RFC-HAL-083 Phase-10: Prevent nested identity scopes
+        #[cfg(debug_assertions)]
+        {
+            assert!(
+                !self.scene_key_active,
+                "RFC-HAL-083 Phase-10: Nested or cross-widget SceneNodeKey emission detected. \
+                 with_scene_key may only be called once per widget paint, not nested."
+            );
+            self.scene_key_active = true;
+        }
+
         let prev_key = self.scene_key;
         self.scene_key = Some(key);
         let result = f(self);
         self.scene_key = prev_key;
+
+        // RFC-HAL-083 Phase-10: Restore guard state
+        #[cfg(debug_assertions)]
+        {
+            self.scene_key_active = false;
+        }
+
         result
     }
 

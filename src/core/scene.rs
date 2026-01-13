@@ -886,6 +886,12 @@ pub struct SceneBuilder {
     /// RFC-HAL-083: Track emitted keys for uniqueness assertion (debug only)
     #[cfg(debug_assertions)]
     emitted_keys: std::collections::HashSet<SceneNodeKey>,
+    /// RFC-HAL-083 Phase-9: Current widget being painted (for multi-key detection)
+    #[cfg(debug_assertions)]
+    current_painting_widget_id: Option<u64>,
+    /// RFC-HAL-083 Phase-9: Count of keyed primitives emitted per widget this frame
+    #[cfg(debug_assertions)]
+    widget_keyed_emissions: std::collections::HashMap<u64, usize>,
 }
 
 impl SceneBuilder {
@@ -903,23 +909,46 @@ impl SceneBuilder {
             debug_rounded_rect_callsites: Vec::new(),
             #[cfg(debug_assertions)]
             emitted_keys: std::collections::HashSet::new(),
+            #[cfg(debug_assertions)]
+            current_painting_widget_id: None,
+            #[cfg(debug_assertions)]
+            widget_keyed_emissions: std::collections::HashMap::new(),
         }
     }
 
     // ========================================================================
-    // RFC-HAL-083 Phase-2: Identity Enforcement (debug-only)
+    // RFC-HAL-083 Phase-2/9: Identity Enforcement (debug-only)
     //
     // INVARIANT: SceneBuilder NEVER invents identity.
     // All `key` values come from push_* method parameters (widget-provided).
     // This is enforced by API design: push_* takes `key: Option<SceneNodeKey>`.
     //
-    // The only enforcement needed is uniqueness checking (below).
+    // Phase-2: Uniqueness checking (duplicate keys panic).
+    // Phase-9: Per-widget emission counting (multiple keys per widget panic).
     // ========================================================================
+
+    /// RFC-HAL-083 Phase-9: Set the current widget being painted.
+    ///
+    /// Call this before painting each widget to enable per-widget key emission tracking.
+    /// Debug builds will panic if a widget emits more than one keyed primitive.
+    #[cfg(debug_assertions)]
+    pub fn set_current_painting_widget(&mut self, widget_id: u64) {
+        self.current_painting_widget_id = Some(widget_id);
+    }
+
+    /// RFC-HAL-083 Phase-9: Clear the current painting widget.
+    ///
+    /// Call this after painting a widget to reset the tracking state.
+    #[cfg(debug_assertions)]
+    pub fn clear_current_painting_widget(&mut self) {
+        self.current_painting_widget_id = None;
+    }
 
     /// RFC-HAL-083: Assert that a scene node key is unique within this frame.
     ///
-    /// Panics in debug builds if the same key is emitted twice.
-    /// This enforces the identity contract: each keyed node must be unique.
+    /// Panics in debug builds if:
+    /// - The same key is emitted twice (Phase-2 uniqueness)
+    /// - A widget emits more than one keyed primitive (Phase-9 per-widget limit)
     ///
     /// Note: `key == None` is always allowed (ephemeral nodes).
     #[cfg(debug_assertions)]
@@ -927,12 +956,27 @@ impl SceneBuilder {
         // INV: SceneBuilder never invents keys. All keys come from parameters.
         // The push_* API signature guarantees this - we only pass through.
         if let Some(k) = key {
+            // Phase-2: Check global uniqueness
             assert!(
                 self.emitted_keys.insert(*k),
                 "RFC-HAL-083: Duplicate SceneNodeKey in same frame: {:?}. \
                  Each keyed node must have a unique key within a frame.",
                 k
             );
+
+            // Phase-9: Check per-widget emission count
+            if let Some(widget_id) = self.current_painting_widget_id {
+                let count = self.widget_keyed_emissions.entry(widget_id).or_insert(0);
+                *count += 1;
+                assert!(
+                    *count <= 1,
+                    "RFC-HAL-083 Phase-9: Widget emitted multiple SceneNodeKeys in a single frame \
+                     (widget_id={}, emission_count={}). \
+                     A widget may emit many primitives, but at most one may carry a SceneNodeKey.",
+                    widget_id,
+                    *count
+                );
+            }
         }
     }
 
