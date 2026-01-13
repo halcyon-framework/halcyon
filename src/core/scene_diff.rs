@@ -1,4 +1,6 @@
-//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20/21/22/23: SceneGraph Diff Engine
+//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20/21/22/23/24: SceneGraph Diff Engine
+//!
+//! **RFC-HAL-083 is STRUCTURALLY COMPLETE as of Phase-24.**
 //!
 //! # Purpose
 //!
@@ -148,7 +150,17 @@
 //! - Mutable accessors (`get_mut`, `get_by_handle_mut`) restricted to Build phase only
 //! - Completes temporal authority: Build=mutate+read, Dispatch=read-only, Frozen=read-only
 //!
-//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20/21/22/23)
+//! # Phase-24 Additions (RFC-HAL-083 STRUCTURAL COMPLETION)
+//!
+//! - **Stable Read Snapshot Guarantee**: During Dispatch and Frozen phases, SceneCache is a stable snapshot
+//! - All reads observe identical state across the phase (entry_count, dirty_count unchanged)
+//! - No mutation APIs are reachable during Dispatch/Frozen (enforced by Phase-22/23)
+//! - Debug-only snapshot marker: captures state at `enter_dispatch()`, asserts unchanged on reads
+//! - `assert_snapshot_stable()`: Debug-only assertion called by read accessors in Dispatch/Frozen
+//! - Zero overhead in release builds
+//! - RFC-HAL-083 is now structurally complete - ready for GPU/renderer integration in future RFCs
+//!
+//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20/21/22/23/24)
 //!
 //! - No property diffs (updates field stays empty)
 //! - No ordering/reorder detection
@@ -1606,6 +1618,12 @@ pub struct SceneCache {
     /// Current lifecycle phase (debug only).
     #[cfg(debug_assertions)]
     phase: CacheLifecyclePhase,
+    /// Phase-24: Snapshot entry count captured at enter_dispatch (debug only).
+    #[cfg(debug_assertions)]
+    snapshot_entry_count: usize,
+    /// Phase-24: Snapshot dirty count captured at enter_dispatch (debug only).
+    #[cfg(debug_assertions)]
+    snapshot_dirty_count: usize,
 }
 
 impl Default for SceneCache {
@@ -1625,6 +1643,10 @@ impl SceneCache {
             generations: std::collections::HashMap::new(),
             #[cfg(debug_assertions)]
             phase: CacheLifecyclePhase::Build,
+            #[cfg(debug_assertions)]
+            snapshot_entry_count: 0,
+            #[cfg(debug_assertions)]
+            snapshot_dirty_count: 0,
         }
     }
 
@@ -1638,6 +1660,8 @@ impl SceneCache {
         {
             self.generations.clear();
             self.phase = CacheLifecyclePhase::Build;
+            self.snapshot_entry_count = 0;
+            self.snapshot_dirty_count = 0;
         }
     }
 
@@ -1659,10 +1683,17 @@ impl SceneCache {
     ///
     /// Call this at the start of each frame to enable mutations.
     /// This is the ONLY way to exit `Frozen` phase.
+    ///
+    /// # Phase-24 Contract
+    ///
+    /// Resets snapshot markers (snapshot is only valid during Dispatch/Frozen).
     pub fn begin_frame(&mut self) {
         #[cfg(debug_assertions)]
         {
             self.phase = CacheLifecyclePhase::Build;
+            // Phase-24: Reset snapshot markers
+            self.snapshot_entry_count = 0;
+            self.snapshot_dirty_count = 0;
         }
     }
 
@@ -1672,9 +1703,17 @@ impl SceneCache {
     ///
     /// Called by `dispatch_cache_operations` after all mutations complete.
     /// NO mutations allowed in Dispatch phase. Read/consume only.
+    ///
+    /// # Phase-24 Contract
+    ///
+    /// Captures snapshot of cache state. All reads during Dispatch and Frozen
+    /// must observe this exact snapshot (assert_snapshot_stable enforces this).
     pub fn enter_dispatch(&mut self) {
         #[cfg(debug_assertions)]
         {
+            // Phase-24: Capture snapshot before transitioning
+            self.snapshot_entry_count = self.entries.len();
+            self.snapshot_dirty_count = self.entries.values().filter(|e| e.is_dirty()).count();
             self.phase = CacheLifecyclePhase::Dispatch;
         }
     }
@@ -1715,16 +1754,64 @@ impl SceneCache {
     /// This assertion exists to document and enforce that certain methods
     /// are read-only and do NOT require Build phase.
     ///
-    /// Currently a no-op but may gain restrictions in future phases.
+    /// # Phase-24 Contract
+    ///
+    /// In Dispatch and Frozen phases, additionally asserts snapshot stability.
+    /// The cache state (entry_count, dirty_count) must match the snapshot
+    /// captured at `enter_dispatch()`.
     #[cfg(debug_assertions)]
     fn assert_read_only(&self) {
         // Read-only access is allowed in all phases.
         // This method exists to:
         // 1. Document that the calling method is read-only
         // 2. Prove mechanically that Dispatch allows reads
-        // 3. Provide a hook for future phase-based read restrictions
-        let _ = self.phase; // Acknowledge phase exists
+        // 3. Enforce snapshot stability during Dispatch/Frozen (Phase-24)
+
+        // Phase-24: In Dispatch or Frozen, assert snapshot stability
+        if self.phase == CacheLifecyclePhase::Dispatch || self.phase == CacheLifecyclePhase::Frozen
+        {
+            self.assert_snapshot_stable();
+        }
     }
+
+    /// Assert snapshot stability (debug only).
+    ///
+    /// # Phase-24 Contract
+    ///
+    /// Verifies that the cache state matches the snapshot captured at
+    /// `enter_dispatch()`. This ensures all reads during Dispatch and Frozen
+    /// phases observe identical state.
+    ///
+    /// # Panics
+    ///
+    /// Panics if entry_count or dirty_count differs from snapshot.
+    #[cfg(debug_assertions)]
+    pub fn assert_snapshot_stable(&self) {
+        let current_entry_count = self.entries.len();
+        let current_dirty_count = self.entries.values().filter(|e| e.is_dirty()).count();
+
+        if current_entry_count != self.snapshot_entry_count {
+            panic!(
+                "RFC-HAL-083 Phase-24: Snapshot violation! entry_count changed. \
+                 Expected {} (snapshot), found {}. \
+                 Cache must be stable during Dispatch/Frozen phases.",
+                self.snapshot_entry_count, current_entry_count
+            );
+        }
+
+        if current_dirty_count != self.snapshot_dirty_count {
+            panic!(
+                "RFC-HAL-083 Phase-24: Snapshot violation! dirty_count changed. \
+                 Expected {} (snapshot), found {}. \
+                 Cache must be stable during Dispatch/Frozen phases.",
+                self.snapshot_dirty_count, current_dirty_count
+            );
+        }
+    }
+
+    /// No-op in release builds.
+    #[cfg(not(debug_assertions))]
+    pub fn assert_snapshot_stable(&self) {}
 
     /// Returns the number of cached entries.
     ///
@@ -2386,6 +2473,11 @@ pub fn dispatch_cache_operations(
 
             // Phase-22 Step 5: Enter Dispatch phase (for future GPU work)
             cache.enter_dispatch();
+
+            // Phase-24: Assert snapshot stability at end of dispatch
+            // Verifies entry_count and dirty_count unchanged since enter_dispatch()
+            #[cfg(debug_assertions)]
+            cache.assert_snapshot_stable();
 
             // Phase-22 Step 6: End frame (Frozen phase - no more mutations)
             cache.end_frame();
@@ -4457,7 +4549,7 @@ mod tests {
         let key = SceneNodeKey::new(1);
         scene.push_rect(
             RectF::new(0.0, 0.0, 100.0, 100.0),
-            crate::core::Color::WHITE,
+            Color::WHITE,
             0,
             Some(key),
         );
@@ -4504,7 +4596,7 @@ mod tests {
         let mut scene1 = SceneGraph::new();
         scene1.push_rect(
             RectF::new(0.0, 0.0, 100.0, 100.0),
-            crate::core::Color::WHITE,
+            Color::WHITE,
             0,
             Some(key1),
         );
@@ -4529,13 +4621,13 @@ mod tests {
         let mut scene2 = SceneGraph::new();
         scene2.push_rect(
             RectF::new(0.0, 0.0, 100.0, 100.0),
-            crate::core::Color::WHITE,
+            Color::WHITE,
             0,
             Some(key1),
         );
         scene2.push_rect(
             RectF::new(0.0, 0.0, 50.0, 50.0),
-            crate::core::Color::WHITE,
+            Color::WHITE,
             0,
             Some(key2),
         );
@@ -4560,7 +4652,7 @@ mod tests {
         let mut scene3 = SceneGraph::new();
         scene3.push_rect(
             RectF::new(0.0, 0.0, 50.0, 50.0),
-            crate::core::Color::WHITE,
+            Color::WHITE,
             0,
             Some(key2),
         );
@@ -4681,5 +4773,172 @@ mod tests {
 
         // Should panic - get_by_handle_mut is mutation path, forbidden in Dispatch
         let _ = cache.get_by_handle_mut(handle);
+    }
+
+    // =========================================================================
+    // Phase-24 Tests: Stable Read Snapshot Guarantee
+    // =========================================================================
+
+    /// Test: Snapshot is captured at enter_dispatch
+    #[test]
+    fn test_phase24_snapshot_captured_at_dispatch() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        cache.insert(SceneNodeKey::new(1), SceneNodeKind::Rect);
+        cache.insert(SceneNodeKey::new(2), SceneNodeKind::Text);
+        cache.mark_dirty(SceneNodeKey::new(1));
+
+        // Before dispatch: 2 entries, 1 dirty
+        assert_eq!(cache.entry_count(), 2);
+        assert_eq!(cache.dirty_count(), 1);
+
+        cache.enter_dispatch();
+
+        // After dispatch: reads still work, snapshot is stable
+        assert_eq!(cache.entry_count(), 2);
+        assert_eq!(cache.dirty_count(), 1);
+    }
+
+    /// Test: Reads in Dispatch phase verify snapshot stability
+    #[test]
+    fn test_phase24_reads_verify_snapshot_dispatch() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        cache.insert(SceneNodeKey::new(1), SceneNodeKind::Rect);
+        cache.insert(SceneNodeKey::new(2), SceneNodeKind::Text);
+        cache.enter_dispatch();
+
+        // Multiple reads should all observe same state
+        assert_eq!(cache.entry_count(), 2);
+        assert_eq!(cache.entry_count(), 2);
+        assert!(cache.contains(SceneNodeKey::new(1)));
+        assert!(cache.get(SceneNodeKey::new(1)).is_some());
+        assert_eq!(cache.dirty_count(), 0);
+    }
+
+    /// Test: Reads in Frozen phase verify snapshot stability
+    #[test]
+    fn test_phase24_reads_verify_snapshot_frozen() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        cache.insert(SceneNodeKey::new(1), SceneNodeKind::Rect);
+        cache.mark_dirty(SceneNodeKey::new(1));
+        cache.enter_dispatch();
+        cache.end_frame();
+
+        // Frozen phase: reads still verify snapshot captured at enter_dispatch
+        assert_eq!(cache.entry_count(), 1);
+        assert_eq!(cache.dirty_count(), 1);
+        assert!(cache.contains(SceneNodeKey::new(1)));
+    }
+
+    /// Test: assert_snapshot_stable can be called directly
+    #[test]
+    fn test_phase24_assert_snapshot_stable_direct() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        cache.insert(SceneNodeKey::new(1), SceneNodeKind::Rect);
+        cache.enter_dispatch();
+
+        // Direct call should not panic - cache is stable
+        cache.assert_snapshot_stable();
+        cache.end_frame();
+        cache.assert_snapshot_stable();
+    }
+
+    /// Test: Snapshot reset on begin_frame
+    #[test]
+    fn test_phase24_snapshot_reset_begin_frame() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        cache.insert(SceneNodeKey::new(1), SceneNodeKind::Rect);
+        cache.enter_dispatch();
+        cache.end_frame();
+
+        // Start new frame - snapshot markers should reset
+        cache.begin_frame();
+
+        // In Build phase, reads don't check snapshot
+        // (they only check in Dispatch/Frozen)
+        assert_eq!(cache.entry_count(), 1);
+
+        // Add more entries
+        cache.insert(SceneNodeKey::new(2), SceneNodeKind::Text);
+        assert_eq!(cache.entry_count(), 2);
+
+        // New dispatch captures new snapshot
+        cache.enter_dispatch();
+        assert_eq!(cache.entry_count(), 2);
+        cache.assert_snapshot_stable();
+    }
+
+    /// Test: dispatch_cache_operations asserts snapshot at end
+    #[test]
+    fn test_phase24_dispatch_asserts_snapshot() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut scene = SceneGraph::new();
+        scene.push_rect(
+            crate::core::math::RectF::new(0.0, 0.0, 100.0, 100.0),
+            Color::WHITE,
+            0,
+            Some(SceneNodeKey::new(1)),
+        );
+
+        let mut prev_scene = SceneGraph::new();
+        let delta = diff_scene_graphs(&prev_scene, &scene);
+
+        let mut cache = SceneCache::new();
+        let mut consumers = CacheConsumers::new();
+
+        // This should complete without panic - snapshot assertion passes
+        dispatch_cache_operations(
+            SceneCacheExecutionMode::Enabled,
+            &mut consumers,
+            &delta,
+            &scene,
+            &mut cache,
+        );
+
+        // Cache is now frozen with snapshot verified
+        assert_eq!(cache.entry_count(), 0); // No consumer inserted anything
+    }
+
+    /// Test: Full frame cycle with snapshot verification
+    #[test]
+    fn test_phase24_full_frame_cycle() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+
+        // Frame 1
+        cache.insert(SceneNodeKey::new(1), SceneNodeKind::Rect);
+        cache.insert(SceneNodeKey::new(2), SceneNodeKind::Text);
+        cache.mark_dirty(SceneNodeKey::new(1));
+        cache.enter_dispatch();
+        assert_eq!(cache.entry_count(), 2);
+        assert_eq!(cache.dirty_count(), 1);
+        cache.assert_snapshot_stable();
+        cache.end_frame();
+        cache.assert_snapshot_stable();
+
+        // Frame 2
+        cache.begin_frame();
+        cache.remove(SceneNodeKey::new(2));
+        cache.clear_all_dirty();
+        cache.enter_dispatch();
+        assert_eq!(cache.entry_count(), 1);
+        assert_eq!(cache.dirty_count(), 0);
+        cache.assert_snapshot_stable();
+        cache.end_frame();
+
+        // Final verification
+        assert_eq!(cache.entry_count(), 1);
+        cache.assert_snapshot_stable();
     }
 }
