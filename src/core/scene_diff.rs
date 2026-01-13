@@ -1,9 +1,9 @@
-//! RFC-HAL-083 Phase-3/4: SceneGraph Diff Engine
+//! RFC-HAL-083 Phase-3/4/5: SceneGraph Diff Engine
 //!
 //! # Purpose
 //!
 //! Compute a pure structural diff between two built SceneGraphs.
-//! This phase is key-based only - no geometry or content comparison.
+//! This module is key-based only - no geometry or content comparison.
 //!
 //! # Constraints
 //!
@@ -19,11 +19,18 @@
 //! - `extract_scene_keys`: Extract identity-only snapshot (no heavy data cloning)
 //! - `compute_diff_from_keys`: Diff from pre-extracted key snapshots
 //!
-//! # Non-Goals (Phase-3/4)
+//! # Phase-5 Additions
+//!
+//! - `DeltaReaction`: Sealed enum describing allowed reactions to diff entries
+//! - `DeltaReactionIter`: Iterator adapter for consuming deltas through the contract
+//! - `SceneDelta::into_reactions()`: The ONLY sanctioned consumption path
+//!
+//! # Non-Goals (Phase-3/4/5)
 //!
 //! - No property diffs (updates field stays empty)
 //! - No ordering/reorder detection
 //! - No GPU cache or buffer reuse
+//! - No execution of reactions (Phase-5 is descriptive only)
 
 use crate::core::scene::{SceneGraph, SceneNode};
 use crate::core::scene_identity::SceneNodeKey;
@@ -205,6 +212,192 @@ fn extract_key(node: &SceneNode) -> Option<SceneNodeKey> {
 }
 
 // ============================================================================
+// RFC-HAL-083 Phase-5: SceneDelta Consumption Contract (SEALED)
+// ============================================================================
+//
+// # Purpose
+//
+// Define the consumption boundary for SceneDelta. This is a DESCRIPTIVE
+// interface only - it declares what reactions are ALLOWED, not what happens.
+//
+// # Binding Constraints
+//
+// 1. SceneDelta is IDENTITY-ONLY:
+//    - No geometry access at consumption time
+//    - No node borrowing or SceneGraph traversal
+//    - Consumers receive keys, not nodes
+//
+// 2. Consumers MUST NOT:
+//    - Inspect node contents (forbidden by design - keys only)
+//    - Infer semantics from key values
+//    - Perform renderer-side heuristics based on diff patterns
+//    - Access the SceneGraph during consumption
+//
+// 3. Consumption is:
+//    - Explicit: consumers must opt-in
+//    - Sealed: no ad-hoc reactions outside this contract
+//    - Descriptive: reactions are declared, not executed
+//
+// # Forbidden (Phase-5)
+//
+// - Renderer hooks or GPU cache integration
+// - Actual execution of reactions
+// - Node diffing or geometry comparison
+// - Implicit behavior triggered by diffs
+// - Coupling to app.rs, scheduler, or renderer
+//
+// # Future Extensions (Phase-6+)
+//
+// - DeltaReaction may gain execution capability
+// - DeltaConsumer trait may be implemented by renderer subsystems
+// - GPU resource pools may subscribe to insert/remove events
+//
+// These extensions require explicit RFC-HAL-083 Phase-6+ approval.
+// ============================================================================
+
+/// Describes a single allowed reaction to a SceneDelta entry.
+///
+/// This is a DESCRIPTIVE type - it declares what reaction is permitted,
+/// but does NOT execute it. Execution is deferred to future phases.
+///
+/// # Contract
+///
+/// - Reactions are identity-only (key-based)
+/// - No geometry, no node content, no SceneGraph access
+/// - Consumers declare intent, not behavior
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeltaReaction {
+    /// A new keyed node appeared in the scene.
+    ///
+    /// Permitted future reactions (Phase-6+):
+    /// - Allocate GPU resources for this key
+    /// - Initialize cache entry
+    ///
+    /// Forbidden:
+    /// - Inspecting node geometry or content
+    /// - Inferring node type from key value
+    Insert(SceneNodeKey),
+
+    /// A keyed node was removed from the scene.
+    ///
+    /// Permitted future reactions (Phase-6+):
+    /// - Release GPU resources for this key
+    /// - Invalidate cache entry
+    ///
+    /// Forbidden:
+    /// - Accessing the removed node's data
+    /// - Deferred cleanup based on node content
+    Remove(SceneNodeKey),
+
+    /// A keyed node's content may have changed.
+    ///
+    /// **Currently unused** - Phase-3/4 does not detect updates.
+    ///
+    /// Permitted future reactions (Phase-6+):
+    /// - Mark GPU resources dirty for this key
+    /// - Schedule re-upload of cached data
+    ///
+    /// Forbidden:
+    /// - Diffing node properties here
+    /// - Geometry comparison at consumption time
+    Update(SceneNodeKey),
+}
+
+/// Iterator adapter that converts a SceneDelta into DeltaReactions.
+///
+/// This is the SEALED consumption interface. All diff consumption MUST
+/// go through this iterator to ensure the contract is enforced.
+///
+/// # Usage (Phase-6+)
+///
+/// ```ignore
+/// for reaction in delta.into_reactions() {
+///     match reaction {
+///         DeltaReaction::Insert(key) => { /* declare intent */ }
+///         DeltaReaction::Remove(key) => { /* declare intent */ }
+///         DeltaReaction::Update(key) => { /* declare intent */ }
+///     }
+/// }
+/// ```
+///
+/// # Contract Enforcement
+///
+/// - Consumers receive `DeltaReaction`, not raw key vectors
+/// - Order: inserts first, then removes, then updates
+/// - No direct access to SceneDelta fields during iteration
+pub struct DeltaReactionIter {
+    inserts: std::vec::IntoIter<SceneNodeKey>,
+    removes: std::vec::IntoIter<SceneNodeKey>,
+    updates: std::vec::IntoIter<SceneNodeKey>,
+    phase: DeltaIterPhase,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeltaIterPhase {
+    Inserts,
+    Removes,
+    Updates,
+    Done,
+}
+
+impl SceneDelta {
+    /// Convert this delta into a sealed reaction iterator.
+    ///
+    /// This is the ONLY sanctioned way to consume a SceneDelta.
+    /// Direct field access is permitted for logging/debugging only.
+    pub fn into_reactions(self) -> DeltaReactionIter {
+        DeltaReactionIter {
+            inserts: self.inserts.into_iter(),
+            removes: self.removes.into_iter(),
+            updates: self.updates.into_iter(),
+            phase: DeltaIterPhase::Inserts,
+        }
+    }
+
+    /// Returns the total number of reactions in this delta.
+    pub fn reaction_count(&self) -> usize {
+        self.inserts.len() + self.removes.len() + self.updates.len()
+    }
+}
+
+impl Iterator for DeltaReactionIter {
+    type Item = DeltaReaction;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            match self.phase {
+                DeltaIterPhase::Inserts => {
+                    if let Some(key) = self.inserts.next() {
+                        return Some(DeltaReaction::Insert(key));
+                    }
+                    self.phase = DeltaIterPhase::Removes;
+                }
+                DeltaIterPhase::Removes => {
+                    if let Some(key) = self.removes.next() {
+                        return Some(DeltaReaction::Remove(key));
+                    }
+                    self.phase = DeltaIterPhase::Updates;
+                }
+                DeltaIterPhase::Updates => {
+                    if let Some(key) = self.updates.next() {
+                        return Some(DeltaReaction::Update(key));
+                    }
+                    self.phase = DeltaIterPhase::Done;
+                }
+                DeltaIterPhase::Done => return None,
+            }
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.inserts.len() + self.removes.len() + self.updates.len();
+        (remaining, Some(remaining))
+    }
+}
+
+impl ExactSizeIterator for DeltaReactionIter {}
+
+// ============================================================================
 // RFC-HAL-083 Phase-3: Diff Tests
 // ============================================================================
 
@@ -357,5 +550,93 @@ mod tests {
 
         // Inserts should be in traversal order
         assert_eq!(delta.inserts, keys);
+    }
+
+    // ========================================================================
+    // RFC-HAL-083 Phase-5: Consumption Contract Tests
+    // ========================================================================
+
+    /// Test: into_reactions yields correct DeltaReaction variants
+    #[test]
+    fn test_into_reactions_basic() {
+        let key1 = SceneNodeKey::new(1);
+        let key2 = SceneNodeKey::new(2);
+        let key3 = SceneNodeKey::new(3);
+
+        let delta = SceneDelta {
+            inserts: vec![key1],
+            removes: vec![key2],
+            updates: vec![key3],
+        };
+
+        let reactions: Vec<_> = delta.into_reactions().collect();
+
+        assert_eq!(reactions.len(), 3);
+        assert_eq!(reactions[0], DeltaReaction::Insert(key1));
+        assert_eq!(reactions[1], DeltaReaction::Remove(key2));
+        assert_eq!(reactions[2], DeltaReaction::Update(key3));
+    }
+
+    /// Test: into_reactions order is inserts → removes → updates
+    #[test]
+    fn test_into_reactions_order() {
+        let delta = SceneDelta {
+            inserts: vec![SceneNodeKey::new(1), SceneNodeKey::new(2)],
+            removes: vec![SceneNodeKey::new(3)],
+            updates: vec![SceneNodeKey::new(4), SceneNodeKey::new(5)],
+        };
+
+        let reactions: Vec<_> = delta.into_reactions().collect();
+
+        // All inserts first
+        assert!(matches!(reactions[0], DeltaReaction::Insert(_)));
+        assert!(matches!(reactions[1], DeltaReaction::Insert(_)));
+        // Then removes
+        assert!(matches!(reactions[2], DeltaReaction::Remove(_)));
+        // Then updates
+        assert!(matches!(reactions[3], DeltaReaction::Update(_)));
+        assert!(matches!(reactions[4], DeltaReaction::Update(_)));
+    }
+
+    /// Test: empty delta yields empty iterator
+    #[test]
+    fn test_into_reactions_empty() {
+        let delta = SceneDelta::default();
+        let reactions: Vec<_> = delta.into_reactions().collect();
+        assert!(reactions.is_empty());
+    }
+
+    /// Test: reaction_count matches actual count
+    #[test]
+    fn test_reaction_count() {
+        let delta = SceneDelta {
+            inserts: vec![SceneNodeKey::new(1), SceneNodeKey::new(2)],
+            removes: vec![SceneNodeKey::new(3)],
+            updates: vec![],
+        };
+
+        assert_eq!(delta.reaction_count(), 3);
+    }
+
+    /// Test: ExactSizeIterator implementation
+    #[test]
+    fn test_exact_size_iterator() {
+        let delta = SceneDelta {
+            inserts: vec![SceneNodeKey::new(1)],
+            removes: vec![SceneNodeKey::new(2), SceneNodeKey::new(3)],
+            updates: vec![],
+        };
+
+        let mut iter = delta.into_reactions();
+        assert_eq!(iter.len(), 3);
+
+        iter.next();
+        assert_eq!(iter.len(), 2);
+
+        iter.next();
+        assert_eq!(iter.len(), 1);
+
+        iter.next();
+        assert_eq!(iter.len(), 0);
     }
 }
