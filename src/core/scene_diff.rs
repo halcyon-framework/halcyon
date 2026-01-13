@@ -1,4 +1,4 @@
-//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12: SceneGraph Diff Engine
+//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13: SceneGraph Diff Engine
 //!
 //! # Purpose
 //!
@@ -56,7 +56,14 @@
 //! - Panics on violation (key moved from one widget to another)
 //! - Last guard phase before any caching is allowed
 //!
-//! # Non-Goals (Phase-3/4/5/6/7/8/11/12)
+//! # Phase-13 Additions
+//!
+//! - `SceneDiffConsumer::process(&SceneDelta, &SceneGraph)`: New interface receiving delta and scene
+//! - `LoggingConsumer`: Minimal consumer that logs counts only (no state retention)
+//! - `dispatch_scene_diff` now passes `&SceneDelta` and `&SceneGraph` to consumers
+//! - Consumer interface boundary established for future GPU cache operations
+//!
+//! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13)
 //!
 //! - No property diffs (updates field stays empty)
 //! - No ordering/reorder detection
@@ -522,41 +529,43 @@ impl ExactSizeIterator for DeltaReactionIter {}
 ///
 /// # Contract
 ///
-/// - Consumers receive `DeltaReaction` via `process_delta`
-/// - No SceneGraph access, no raw key access
+/// - Consumers receive `&SceneDelta` and `&SceneGraph`
 /// - Registration order determines dispatch order
-/// - Phase-6: `process_delta` MUST be a NOP
+/// - Ordered, explicit, non-magical
 ///
-/// # Phase-7 Activation
+/// # Phase-13 Interface
 ///
-/// When Phase-7 lands, `process_delta` may:
-/// - Track keys for resource management
-/// - Queue operations for later execution
-/// - Update internal state
+/// Consumers now receive:
+/// - `&SceneDelta` - the structural diff (inserts, removes, updates)
+/// - `&SceneGraph` - the current frame's scene graph for node lookup
 ///
-/// Until then, implementations MUST NOT have side effects.
+/// This allows consumers to:
+/// - Inspect delta counts without iteration
+/// - Look up node data by key from the scene graph
+/// - Prepare for future GPU cache operations (Phase-14+)
 pub trait SceneDiffConsumer: std::fmt::Debug {
     /// Human-readable name for debugging and registration diagnostics.
     fn name(&self) -> &'static str;
 
-    /// Process a delta's reactions.
+    /// Process a scene diff.
     ///
-    /// # Phase-6 Contract
+    /// # Arguments
     ///
-    /// This method MUST be a NOP in Phase-6. Implementations may iterate
-    /// the reactions for validation/testing but MUST NOT:
-    /// - Allocate resources
-    /// - Free resources
-    /// - Modify external state
-    /// - Interact with renderer/GPU/scheduler
+    /// - `delta`: The structural diff containing insert/remove/update keys
+    /// - `scene`: The current frame's scene graph (for node lookup by key)
     ///
-    /// # Phase-7+ Contract
+    /// # Phase-13 Contract
     ///
-    /// When activated, this method may process reactions to:
-    /// - Track inserted keys for resource allocation
-    /// - Track removed keys for resource cleanup
-    /// - Track updated keys for cache invalidation
-    fn process_delta(&mut self, reactions: DeltaReactionIter);
+    /// Implementations may:
+    /// - Log counts and diagnostics
+    /// - Validate delta contents
+    /// - Iterate reactions via `delta.into_reactions()`
+    ///
+    /// Implementations MUST NOT:
+    /// - Allocate GPU resources
+    /// - Modify renderer state
+    /// - Have persistent side effects across frames
+    fn process(&mut self, delta: &SceneDelta, scene: &SceneGraph);
 
     /// Returns the number of keys this consumer is currently tracking.
     ///
@@ -622,30 +631,16 @@ impl SceneDiffConsumers {
 
     /// Dispatch a delta to all registered consumers.
     ///
-    /// # Phase-6 Contract
+    /// # Phase-13 Contract
     ///
-    /// This method is a NOP in Phase-6. It does NOT call `into_reactions()`
-    /// or invoke any consumer methods. The delta is consumed but ignored.
+    /// Iterates consumers in registration order and calls `process(delta, scene)`.
     ///
-    /// # Phase-7+ Contract
-    ///
-    /// When activated, this method will:
-    /// 1. Convert delta to reactions via `into_reactions()`
-    /// 2. For each consumer (in registration order):
-    ///    - Clone the reaction iterator (or collect to Vec)
-    ///    - Call `consumer.process_delta(reactions)`
-    ///
-    /// # Why consume the delta?
-    ///
-    /// Even though Phase-6 is a NOP, we consume the delta to:
-    /// - Establish the API contract
-    /// - Ensure callers don't accidentally reuse deltas
-    /// - Make the Phase-7 transition seamless
-    #[allow(unused_variables)]
-    pub fn dispatch(&mut self, delta: SceneDelta) {
-        // Phase-6: NOP - delta is consumed but not processed
-        // Phase-7: Will iterate consumers and call process_delta
-        let _ = delta; // Explicitly consume
+    /// NOTE: The main entry point is `dispatch_scene_diff()` which handles
+    /// the execution gate. This method is for internal/test use only.
+    pub fn dispatch(&mut self, delta: &SceneDelta, scene: &SceneGraph) {
+        for consumer in self.consumers.iter_mut() {
+            consumer.process(delta, scene);
+        }
     }
 
     /// Check if any consumers are registered.
@@ -722,8 +717,9 @@ pub enum SceneDiffExecutionMode {
 /// # Arguments
 ///
 /// * `mode` - Execution mode (must be `Disabled` in Phase-7)
-/// * `consumers` - Registered consumers (unused in Phase-7)
+/// * `consumers` - Registered consumers
 /// * `delta` - The delta to dispatch
+/// * `scene` - The current frame's scene graph
 ///
 /// # Phase-7 Behavior
 ///
@@ -731,52 +727,45 @@ pub enum SceneDiffExecutionMode {
 /// - `Enabled`: **PANICS** with message:
 ///   "RFC-HAL-083 Phase-7: execution not yet permitted"
 ///
-/// # Phase-8+ Behavior
+/// # Phase-13 Behavior
 ///
-/// When Phase-8 lands:
 /// - `Disabled`: Same as Phase-7 (NOP)
-/// - `Enabled`: Iterates consumers and calls `process_delta`
+/// - `Enabled`: Iterates consumers and calls `process(&delta, &scene)`
 ///
 /// # Why this gate exists
 ///
 /// - Freezes the activation surface
-/// - Prevents accidental execution before Phase-8
+/// - Prevents accidental execution before enabled
 /// - Makes the execution boundary explicit and auditable
 /// - Ensures future activation cannot bypass this gate
 ///
-/// # Phase-8 Update
+/// # Phase-13 Update
 ///
-/// Enabled mode now dispatches reactions to all registered consumers.
-/// This is safe ONLY for dummy/test consumers (no GPU, no renderer).
+/// Consumers now receive `&SceneDelta` and `&SceneGraph` directly.
+/// This allows inspection without collecting reactions.
 pub fn dispatch_scene_diff(
     mode: SceneDiffExecutionMode,
     consumers: &mut SceneDiffConsumers,
-    delta: SceneDelta,
+    delta: &SceneDelta,
+    scene: &SceneGraph,
 ) {
     match mode {
         SceneDiffExecutionMode::Disabled => {
-            // Consume delta, do nothing
-            let _ = delta;
+            // NOP - delta and scene are borrowed, nothing to consume
         }
         SceneDiffExecutionMode::Enabled => {
-            // Phase-8: Execute reactions through registered consumers
+            // Phase-13: Execute through registered consumers
             //
             // SAFETY CONTRACT:
             // - Consumers MUST NOT touch renderer, GPU, or caches
             // - Consumers MUST NOT have external side effects
             // - This is for test/dummy consumers only
             //
-            // Phase-9+ will allow production consumers.
-
-            // Collect reactions into a Vec so we can iterate multiple times
-            // (once per consumer). This is acceptable overhead for Phase-8.
-            let reactions: Vec<DeltaReaction> = delta.into_reactions().collect();
+            // Phase-14+ will allow production consumers.
 
             // Dispatch to each consumer in registration order
             for consumer in consumers.consumers.iter_mut() {
-                // Create a new iterator from the collected reactions
-                // We wrap in a DeltaReactionIter-compatible way
-                consumer.process_delta(DeltaReactionIter::from_vec(reactions.clone()));
+                consumer.process(delta, scene);
             }
         }
     }
@@ -876,14 +865,11 @@ impl SceneDiffConsumer for DebugCountingConsumer {
         "DebugCountingConsumer"
     }
 
-    fn process_delta(&mut self, reactions: DeltaReactionIter) {
-        for reaction in reactions {
-            match reaction {
-                DeltaReaction::Insert(key) => self.inserted_keys.push(key),
-                DeltaReaction::Remove(key) => self.removed_keys.push(key),
-                DeltaReaction::Update(key) => self.updated_keys.push(key),
-            }
-        }
+    fn process(&mut self, delta: &SceneDelta, _scene: &SceneGraph) {
+        // Collect keys from the delta directly
+        self.inserted_keys.extend(delta.inserts.iter().copied());
+        self.removed_keys.extend(delta.removes.iter().copied());
+        self.updated_keys.extend(delta.updates.iter().copied());
     }
 
     fn tracked_key_count(&self) -> usize {
@@ -892,7 +878,66 @@ impl SceneDiffConsumer for DebugCountingConsumer {
 }
 
 // ============================================================================
+// RFC-HAL-083 Phase-13: Logging Consumer (No State Retention)
+// ============================================================================
+//
+// # Purpose
+//
+// Prove the consumer pipeline is correctly wired by logging counts.
+// No allocations, no state retention - just logs and returns.
+// ============================================================================
+
+/// A minimal consumer that logs delta counts.
+///
+/// This consumer:
+/// - Logs INSERT/REMOVE/UPDATE counts to tracing
+/// - Has no state retention across frames
+/// - Proves ordering and call path
+///
+/// # Phase-13 Contract
+///
+/// - No allocations beyond stack
+/// - No persistent state
+/// - No renderer/GPU interaction
+#[derive(Debug, Default)]
+pub struct LoggingConsumer {
+    /// Consumer name for diagnostics
+    name: &'static str,
+}
+
+impl LoggingConsumer {
+    /// Create a new logging consumer with the given name.
+    pub fn new(name: &'static str) -> Self {
+        Self { name }
+    }
+}
+
+impl SceneDiffConsumer for LoggingConsumer {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn process(&mut self, delta: &SceneDelta, _scene: &SceneGraph) {
+        // Log counts only - no allocations, no state retention
+        if !delta.is_empty() {
+            tracing::debug!(
+                "[{}] SceneDiff: +{} -{} ~{}",
+                self.name,
+                delta.inserts.len(),
+                delta.removes.len(),
+                delta.updates.len()
+            );
+        }
+    }
+
+    fn tracked_key_count(&self) -> usize {
+        0 // No state retention
+    }
+}
+
+// ============================================================================
 // RFC-HAL-083 Phase-11: Identity Consumption Dry-Run (Debug-Only)
+// ============================================================================
 //
 // # Purpose
 //
@@ -1082,6 +1127,8 @@ mod tests {
         SceneGraph {
             root: nodes,
             clear_color: Color::BLACK,
+            #[cfg(debug_assertions)]
+            key_widget_map: std::collections::HashMap::new(),
         }
     }
 
@@ -1322,8 +1369,8 @@ mod tests {
             self.name
         }
 
-        fn process_delta(&mut self, _reactions: DeltaReactionIter) {
-            // Phase-6: NOP - must not have side effects
+        fn process(&mut self, _delta: &SceneDelta, _scene: &SceneGraph) {
+            // Phase-13: NOP test consumer - must not have side effects
         }
     }
 
@@ -1360,9 +1407,9 @@ mod tests {
         assert_eq!(names, vec!["first", "second", "third"]);
     }
 
-    /// Test: Dispatch consumes delta (Phase-6 NOP)
+    /// Test: Dispatch calls consumers with delta and scene
     #[test]
-    fn test_dispatch_consumes_delta() {
+    fn test_dispatch_calls_consumers() {
         let mut consumers = SceneDiffConsumers::new();
         consumers.register(Box::new(TestConsumer::new("test")));
 
@@ -1372,11 +1419,12 @@ mod tests {
             updates: vec![],
         };
 
-        // Phase-6: dispatch is a NOP but consumes the delta
-        consumers.dispatch(delta);
+        let scene = SceneGraph::new();
+
+        // Phase-13: dispatch calls process(&delta, &scene) on each consumer
+        consumers.dispatch(&delta, &scene);
 
         // If we got here without panic, the test passes
-        // (delta was consumed, not used after dispatch)
     }
 
     /// Test: Default tracked_key_count is 0 (Phase-6)
@@ -1390,7 +1438,7 @@ mod tests {
     // RFC-HAL-083 Phase-7: Execution Gate Tests
     // ========================================================================
 
-    /// Test: Disabled mode consumes delta safely (NOP)
+    /// Test: Disabled mode is a NOP
     #[test]
     fn test_execution_gate_disabled_mode() {
         let mut consumers = SceneDiffConsumers::new();
@@ -1401,9 +1449,15 @@ mod tests {
             removes: vec![SceneNodeKey::new(2)],
             updates: vec![],
         };
+        let scene = SceneGraph::new();
 
-        // Disabled mode should consume delta without panic
-        dispatch_scene_diff(SceneDiffExecutionMode::Disabled, &mut consumers, delta);
+        // Disabled mode should be a NOP - no consumer calls
+        dispatch_scene_diff(
+            SceneDiffExecutionMode::Disabled,
+            &mut consumers,
+            &delta,
+            &scene,
+        );
 
         // If we got here, the test passes
     }
@@ -1422,9 +1476,15 @@ mod tests {
         assert!(consumers.is_empty());
 
         let delta = SceneDelta::default();
+        let scene = SceneGraph::new();
 
         // Should work even with no consumers registered
-        dispatch_scene_diff(SceneDiffExecutionMode::Disabled, &mut consumers, delta);
+        dispatch_scene_diff(
+            SceneDiffExecutionMode::Disabled,
+            &mut consumers,
+            &delta,
+            &scene,
+        );
     }
 
     /// Test: Disabled mode works with empty delta
@@ -1434,10 +1494,16 @@ mod tests {
         consumers.register(Box::new(TestConsumer::new("test")));
 
         let delta = SceneDelta::default();
+        let scene = SceneGraph::new();
         assert!(delta.is_empty());
 
         // Should work with empty delta
-        dispatch_scene_diff(SceneDiffExecutionMode::Disabled, &mut consumers, delta);
+        dispatch_scene_diff(
+            SceneDiffExecutionMode::Disabled,
+            &mut consumers,
+            &delta,
+            &scene,
+        );
     }
 
     // ========================================================================
@@ -1460,8 +1526,14 @@ mod tests {
             removes: vec![key2],
             updates: vec![key3],
         };
+        let scene = SceneGraph::new();
 
-        dispatch_scene_diff(SceneDiffExecutionMode::Enabled, &mut consumers, delta);
+        dispatch_scene_diff(
+            SceneDiffExecutionMode::Enabled,
+            &mut consumers,
+            &delta,
+            &scene,
+        );
 
         // Verify consumer received reactions (consumer is inside Box, check tracked_key_count)
         // We can't directly access the consumer inside the Box, but we can verify
@@ -1484,8 +1556,9 @@ mod tests {
             removes: vec![key3],
             updates: vec![key4, key5],
         };
+        let scene = SceneGraph::new();
 
-        consumer.process_delta(delta.into_reactions());
+        consumer.process(&delta, &scene);
 
         assert_eq!(consumer.insert_count(), 2);
         assert_eq!(consumer.remove_count(), 1);
@@ -1516,9 +1589,15 @@ mod tests {
             removes: vec![SceneNodeKey::new(3)],
             updates: vec![],
         };
+        let scene = SceneGraph::new();
 
         // All three consumers should receive the same reactions
-        dispatch_scene_diff(SceneDiffExecutionMode::Enabled, &mut consumers, delta);
+        dispatch_scene_diff(
+            SceneDiffExecutionMode::Enabled,
+            &mut consumers,
+            &delta,
+            &scene,
+        );
 
         // Verify all consumers have the same tracked count
         for name in consumers.consumer_names() {
@@ -1537,9 +1616,15 @@ mod tests {
             removes: vec![SceneNodeKey::new(3)],
             updates: vec![SceneNodeKey::new(4)],
         };
+        let scene = SceneGraph::new();
 
-        // Disabled mode should NOT call process_delta
-        dispatch_scene_diff(SceneDiffExecutionMode::Disabled, &mut consumers, delta);
+        // Disabled mode should NOT call process
+        dispatch_scene_diff(
+            SceneDiffExecutionMode::Disabled,
+            &mut consumers,
+            &delta,
+            &scene,
+        );
 
         // If we could access the consumer, its counts would all be 0
         // Since we can't, we just verify the dispatch completes without panic
@@ -1556,9 +1641,15 @@ mod tests {
             removes: vec![],
             updates: vec![],
         };
+        let scene = SceneGraph::new();
 
         // Should work even with no consumers
-        dispatch_scene_diff(SceneDiffExecutionMode::Enabled, &mut consumers, delta);
+        dispatch_scene_diff(
+            SceneDiffExecutionMode::Enabled,
+            &mut consumers,
+            &delta,
+            &scene,
+        );
     }
 
     /// Test: Enabled mode with empty delta
@@ -1568,10 +1659,16 @@ mod tests {
         consumers.register(Box::new(DebugCountingConsumer::new()));
 
         let delta = SceneDelta::default();
+        let scene = SceneGraph::new();
         assert!(delta.is_empty());
 
         // Should work with empty delta
-        dispatch_scene_diff(SceneDiffExecutionMode::Enabled, &mut consumers, delta);
+        dispatch_scene_diff(
+            SceneDiffExecutionMode::Enabled,
+            &mut consumers,
+            &delta,
+            &scene,
+        );
     }
 
     /// Test: DebugCountingConsumer clear functionality
@@ -1584,8 +1681,9 @@ mod tests {
             removes: vec![SceneNodeKey::new(2)],
             updates: vec![SceneNodeKey::new(3)],
         };
+        let scene = SceneGraph::new();
 
-        consumer.process_delta(delta.into_reactions());
+        consumer.process(&delta, &scene);
         assert_eq!(consumer.total_count(), 3);
 
         consumer.clear();
