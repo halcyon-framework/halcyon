@@ -130,17 +130,18 @@ impl OpacityReferenceWidget {
         match row {
             0 => {
                 // Row A: Rect (primitive pipeline)
-                cx.scene.push_rect(cell_rect, fg_color, 2);
+                cx.scene.push_rect(cell_rect, fg_color, 2, None);
             }
             1 => {
                 // Row B: RoundedRect (path pipeline with radius)
                 let radius = 8.0;
-                cx.scene.push_rounded_rect(cell_rect, fg_color, radius, 2);
+                cx.scene
+                    .push_rounded_rect(cell_rect, fg_color, radius, 2, None);
             }
             2 => {
                 // Row C: Path (explicit filled path)
                 let path = Path::rounded_rect(x, y, CELL_SIZE, CELL_SIZE, 0.0);
-                cx.scene.push_path(path, fg_color, 2);
+                cx.scene.push_path(path, fg_color, 2, None);
             }
             3 => {
                 // Row D: Text glyphs - fill entire cell with text
@@ -155,6 +156,7 @@ impl OpacityReferenceWidget {
                     font_size,
                     fg_color,
                     2,
+                    None,
                 );
             }
             _ => {}
@@ -166,8 +168,14 @@ impl OpacityReferenceWidget {
         let label_x = x + 4.0;
         // Label uses the same alpha as the cell content
         let label_color = Color::from_srgb(1.0, 1.0, 1.0, alpha);
-        cx.scene
-            .push_text_probe(Point::new(label_x, label_y), label, 11.0, label_color, 3);
+        cx.scene.push_text_probe(
+            Point::new(label_x, label_y),
+            label,
+            11.0,
+            label_color,
+            3,
+            None,
+        );
     }
 }
 
@@ -194,7 +202,7 @@ impl Widget for OpacityReferenceWidget {
         // Background: mid-gray in sRGB space (0.5, 0.5, 0.5)
         // This is the reference background that opacity blends against
         let bg_color = Color::from_srgb(0.5, 0.5, 0.5, 1.0);
-        cx.scene.push_rect(rect, bg_color, 0);
+        cx.scene.push_rect(rect, bg_color, 0, None);
 
         // Column headers and row labels (probe API per RFC-HAL-159)
         // Column headers (alpha values)
@@ -203,7 +211,7 @@ impl Widget for OpacityReferenceWidget {
             let y = PADDING;
             let header = format!("a={:.2}", alpha);
             cx.scene
-                .push_text_probe(Point::new(x, y), header, 12.0, Color::WHITE, 1);
+                .push_text_probe(Point::new(x, y), header, 12.0, Color::WHITE, 1, None);
         }
 
         // Row labels
@@ -212,8 +220,14 @@ impl Widget for OpacityReferenceWidget {
             let y =
                 PADDING + COL_HEADER_HEIGHT + row as f32 * (CELL_SIZE + CELL_GAP) + CELL_SIZE / 2.0
                     - 6.0;
-            cx.scene
-                .push_text_probe(Point::new(x, y), name.to_string(), 12.0, Color::WHITE, 1);
+            cx.scene.push_text_probe(
+                Point::new(x, y),
+                name.to_string(),
+                12.0,
+                Color::WHITE,
+                1,
+                None,
+            );
         }
 
         // Draw all cells
@@ -231,6 +245,7 @@ impl Widget for OpacityReferenceWidget {
             12.0,
             Color::WHITE,
             1,
+            None,
         );
         cx.scene.push_text_probe(
             Point::new(PADDING, footer_y + 16.0),
@@ -238,6 +253,7 @@ impl Widget for OpacityReferenceWidget {
             12.0,
             Color::from_srgb(0.8, 0.8, 0.8, 1.0),
             1,
+            None,
         );
     }
 

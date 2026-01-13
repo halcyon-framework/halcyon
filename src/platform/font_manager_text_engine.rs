@@ -549,7 +549,14 @@ impl TextEngine for FontManagerTextEngine {
     }
 
     fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, builder: &mut SceneBuilder) {
-        builder.push_text(Point::new(x, y), run.text.clone(), run.font_size, color, 0);
+        builder.push_text(
+            Point::new(x, y),
+            run.text.clone(),
+            run.font_size,
+            color,
+            0,
+            None,
+        );
     }
 
     fn draw_with_backgrounds(
@@ -569,6 +576,7 @@ impl TextEngine for FontManagerTextEngine {
             color,
             backgrounds,
             0,
+            None,
         );
     }
 

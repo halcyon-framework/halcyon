@@ -28,7 +28,7 @@ fn main() {
     // ========================================
     let circle_center = Point::new(100.0, 100.0);
     let circle_radius = 50.0;
-    builder.push_circle(circle_center, circle_radius, red, 1);
+    builder.push_circle(circle_center, circle_radius, red, 1, None);
     println!(
         "Created circle: center=({}, {}), radius={}",
         circle_center.x, circle_center.y, circle_radius
@@ -46,7 +46,7 @@ fn main() {
     // ========================================
     let ellipse_center = Point::new(350.0, 100.0);
     let ellipse_radii = Point::new(60.0, 30.0); // horizontal, vertical
-    builder.push_ellipse(ellipse_center, ellipse_radii, blue, 1);
+    builder.push_ellipse(ellipse_center, ellipse_radii, blue, 1, None);
     println!(
         "Created ellipse: center=({}, {}), radii=({}, {})",
         ellipse_center.x, ellipse_center.y, ellipse_radii.x, ellipse_radii.y
@@ -66,7 +66,7 @@ fn main() {
     let line_a = Point::new(50.0, 200.0);
     let line_b = Point::new(250.0, 250.0);
     let line_width = 3.0;
-    builder.push_line(line_a, line_b, line_width, green, 1);
+    builder.push_line(line_a, line_b, line_width, green, 1, None);
     println!(
         "Created line: ({}, {}) -> ({}, {}), width={}",
         line_a.x, line_a.y, line_b.x, line_b.y, line_width
@@ -91,7 +91,7 @@ fn main() {
         Point::new(250.0, 400.0),
     ];
     let polyline_width = 2.0;
-    builder.push_polyline(polyline_points.clone(), polyline_width, blue, 1);
+    builder.push_polyline(polyline_points.clone(), polyline_width, blue, 1, None);
     println!(
         "Created polyline: {} points, width={}",
         polyline_points.len(),

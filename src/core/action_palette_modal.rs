@@ -56,7 +56,7 @@ impl Widget for DimLayerWidget {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Paint semi-transparent black overlay
         cx.scene
-            .push_rect(rect, Color::from_srgb(0.0, 0.0, 0.0, 0.67), 0);
+            .push_rect(rect, Color::from_srgb(0.0, 0.0, 0.0, 0.67), 0, None);
     }
 
     fn handle_event(

@@ -322,13 +322,22 @@ pub fn draw_text_debug_overlay(
     let magenta = Color::from_srgb(1.0, 0.0, 1.0, 0.6);
 
     // Control rect bounds (cyan border)
-    scene.push_border_rect(control_rect, Color::TRANSPARENT, cyan, 1.0, 0.0, layer);
+    scene.push_border_rect(
+        control_rect,
+        Color::TRANSPARENT,
+        cyan,
+        1.0,
+        0.0,
+        layer,
+        None,
+    );
 
     // Baseline (green line)
     scene.push_rect(
         RectF::new(control_rect.x, baseline_y, control_rect.width, 1.0),
         green,
         layer + 1,
+        None,
     );
 
     // Glyph box top (magenta line) - derived from text_top_y
@@ -336,6 +345,7 @@ pub fn draw_text_debug_overlay(
         RectF::new(control_rect.x, text_top_y, control_rect.width, 1.0),
         magenta,
         layer,
+        None,
     );
 
     // Glyph box bottom (magenta line) - baseline + descent
@@ -344,5 +354,6 @@ pub fn draw_text_debug_overlay(
         RectF::new(control_rect.x, glyph_bottom_y, control_rect.width, 1.0),
         magenta,
         layer,
+        None,
     );
 }

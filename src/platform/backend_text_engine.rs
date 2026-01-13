@@ -249,7 +249,14 @@ impl<B: NativeFontBackend> TextEngine for BackendTextEngine<B> {
 
     fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, builder: &mut SceneBuilder) {
         // Push text node to scene builder (same as current implementation)
-        builder.push_text(Point::new(x, y), run.text.clone(), run.font_size, color, 0);
+        builder.push_text(
+            Point::new(x, y),
+            run.text.clone(),
+            run.font_size,
+            color,
+            0,
+            None,
+        );
     }
 
     fn draw_with_backgrounds(
@@ -269,6 +276,7 @@ impl<B: NativeFontBackend> TextEngine for BackendTextEngine<B> {
             color,
             backgrounds,
             0,
+            None,
         );
     }
 

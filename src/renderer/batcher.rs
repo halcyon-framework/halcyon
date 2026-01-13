@@ -3149,7 +3149,7 @@ mod tests {
         path.line_to(50.0, 100.0);
         path.close();
 
-        builder.push_path(path, Color::from_srgb(0.3, 0.6, 0.9, 1.0), 0);
+        builder.push_path(path, Color::from_srgb(0.3, 0.6, 0.9, 1.0), 0, None);
 
         let scene = builder.build();
 
@@ -3234,7 +3234,7 @@ mod tests {
         path.line_to(50.0, 100.0);
         path.close();
 
-        builder.push_path(path, Color::from_srgb(0.3, 0.6, 0.9, 1.0), 0);
+        builder.push_path(path, Color::from_srgb(0.3, 0.6, 0.9, 1.0), 0, None);
 
         let scene = builder.build();
 

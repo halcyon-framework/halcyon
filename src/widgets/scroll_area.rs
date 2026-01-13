@@ -1573,7 +1573,8 @@ impl ScrollArea {
                 layout.hit_rect.width,
                 layout.hit_rect.height,
             );
-            cx.scene.push_scrollbar_v(abs_hit, rect, tree_widget_id);
+            cx.scene
+                .push_scrollbar_v(abs_hit, rect, tree_widget_id, None);
 
             // Convert thumb to absolute coords for rendering - offset by inset
             let abs_thumb = RectF::new(
@@ -1584,8 +1585,13 @@ impl ScrollArea {
             );
             let thumb_color = self.scrollbar_v.thumb_color(&cx.theme.colors);
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
-            cx.scene
-                .push_rounded_rect(abs_thumb, thumb_color, corner_radius, LAYER_SCROLLBAR);
+            cx.scene.push_rounded_rect(
+                abs_thumb,
+                thumb_color,
+                corner_radius,
+                LAYER_SCROLLBAR,
+                None,
+            );
         }
 
         // Horizontal scrollbar
@@ -1613,7 +1619,8 @@ impl ScrollArea {
                 layout.hit_rect.width,
                 layout.hit_rect.height,
             );
-            cx.scene.push_scrollbar_h(abs_hit, rect, tree_widget_id);
+            cx.scene
+                .push_scrollbar_h(abs_hit, rect, tree_widget_id, None);
 
             // Convert thumb to absolute coords for rendering - offset by inset
             let abs_thumb = RectF::new(
@@ -1624,8 +1631,13 @@ impl ScrollArea {
             );
             let thumb_color = self.scrollbar_h.thumb_color(&cx.theme.colors);
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
-            cx.scene
-                .push_rounded_rect(abs_thumb, thumb_color, corner_radius, LAYER_SCROLLBAR);
+            cx.scene.push_rounded_rect(
+                abs_thumb,
+                thumb_color,
+                corner_radius,
+                LAYER_SCROLLBAR,
+                None,
+            );
         }
     }
 

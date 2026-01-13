@@ -1206,8 +1206,13 @@ impl TextArea {
             );
             let thumb_color = self.scrollbar_v.thumb_color(&cx.theme.colors);
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
-            cx.scene
-                .push_rounded_rect(abs_thumb, thumb_color, corner_radius, LAYER_SCROLLBAR);
+            cx.scene.push_rounded_rect(
+                abs_thumb,
+                thumb_color,
+                corner_radius,
+                LAYER_SCROLLBAR,
+                None,
+            );
         }
 
         // Horizontal scrollbar
@@ -1229,8 +1234,13 @@ impl TextArea {
             );
             let thumb_color = self.scrollbar_h.thumb_color(&cx.theme.colors);
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
-            cx.scene
-                .push_rounded_rect(abs_thumb, thumb_color, corner_radius, LAYER_SCROLLBAR);
+            cx.scene.push_rounded_rect(
+                abs_thumb,
+                thumb_color,
+                corner_radius,
+                LAYER_SCROLLBAR,
+                None,
+            );
         }
 
         // End the widget-rect clip scope
@@ -1482,7 +1492,7 @@ impl Widget for TextArea {
             t.colors.borders.default
         };
         cx.scene
-            .push_rounded_rect(rect, border_color, geom.radius, 0);
+            .push_rounded_rect(rect, border_color, geom.radius, 0, None);
 
         // Background (inset by border width to avoid overlap)
         let bg_color = t.colors.surfaces.content;
@@ -1493,8 +1503,13 @@ impl Widget for TextArea {
             rect.width - border_w * 2.0,
             rect.height - border_w * 2.0,
         );
-        cx.scene
-            .push_rounded_rect(inset_rect, bg_color, (geom.radius - border_w).max(0.0), 1);
+        cx.scene.push_rounded_rect(
+            inset_rect,
+            bg_color,
+            (geom.radius - border_w).max(0.0),
+            1,
+            None,
+        );
 
         let font_size = t.typography.font_size;
         // RFC-HAL-141 FIX: Compute text viewport from paint rect (absolute coords),
@@ -1648,6 +1663,7 @@ impl Widget for TextArea {
                 t.colors.accents.primary, // Color doesn't matter for empty text
                 caret_background,
                 0,
+                None,
             );
         }
 

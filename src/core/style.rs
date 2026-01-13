@@ -45,7 +45,7 @@ impl BorderStyle {
     /// Draws outer rect with `border_color`, inner rect with `fill_color`.
     pub fn paint(&self, scene: &mut SceneBuilder, rect: RectF, fill_color: Color, z_index: u32) {
         // Outer rect (border)
-        scene.push_rounded_rect(rect, self.color, self.radius, z_index);
+        scene.push_rounded_rect(rect, self.color, self.radius, z_index, None);
 
         // Inner rect (fill) - inset by thickness
         let inner_rect = RectF::new(
@@ -55,7 +55,7 @@ impl BorderStyle {
             (rect.height - 2.0 * self.thickness).max(0.0),
         );
         let inner_radius = (self.radius - self.inset_radius_delta).max(0.0);
-        scene.push_rounded_rect(inner_rect, fill_color, inner_radius, z_index + 1);
+        scene.push_rounded_rect(inner_rect, fill_color, inner_radius, z_index + 1, None);
     }
 }
 
@@ -128,6 +128,7 @@ impl FocusStyle {
                     *thickness,
                     *radius,
                     *layer,
+                    None,
                 );
             }
             Self::FillExpandedRect {
@@ -142,7 +143,7 @@ impl FocusStyle {
                     rect.width + expansion + expansion,
                     rect.height + expansion + expansion,
                 );
-                scene.push_rounded_rect(expanded, *color, *radius, *z);
+                scene.push_rounded_rect(expanded, *color, *radius, *z, None);
             }
         }
     }
@@ -183,7 +184,7 @@ impl HoverStyle {
         let alpha = hover_t * hover_t * self.max_alpha;
         let overlay_color = Color::from_srgb(1.0, 1.0, 1.0, alpha); // White overlay (straight)
 
-        scene.push_rounded_rect(rect, overlay_color, self.radius, z_index);
+        scene.push_rounded_rect(rect, overlay_color, self.radius, z_index, None);
     }
 }
 
@@ -278,7 +279,7 @@ impl DecorationStack {
             border.paint(scene, rect, self.background, base_z);
         } else {
             // Simple background rect
-            scene.push_rounded_rect(rect, self.background, self.radius, base_z);
+            scene.push_rounded_rect(rect, self.background, self.radius, base_z, None);
         }
 
         // 2. Hover overlay (above background, below focus)

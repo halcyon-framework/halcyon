@@ -1,4 +1,5 @@
 use crate::core::math::{Point, RectF};
+use crate::core::scene_identity::SceneNodeKey;
 use crate::utils::id::TreeWidgetId;
 use std::cell::UnsafeCell;
 use std::sync::Arc;
@@ -424,6 +425,7 @@ pub struct RectNode {
     pub rect: RectF,
     pub color: Color,
     pub z_index: ZIndex,
+    pub key: Option<SceneNodeKey>,
 }
 
 /// Rectangle with border stroke and optional rounded corners.
@@ -441,6 +443,7 @@ pub struct BorderRectNode {
     /// radius = 0 produces sharp corners (rectangular border).
     pub radius: f32,
     pub z_index: ZIndex,
+    pub key: Option<SceneNodeKey>,
 }
 
 /// Rectangle with rounded corners.
@@ -462,6 +465,7 @@ pub struct RoundedRectNode {
     /// Corner radius defining the silhouette. Used by path tessellation.
     pub radius: f32,
     pub z_index: ZIndex,
+    pub key: Option<SceneNodeKey>,
 }
 
 /// Background span for text-native selection/caret rendering.
@@ -494,6 +498,7 @@ pub struct TextNode {
     /// RFC-EXIT-A1: Background spans rendered before glyphs in text pass.
     /// Used for selection highlighting and caret rendering.
     pub backgrounds: Vec<TextBackgroundSpan>,
+    pub key: Option<SceneNodeKey>,
 }
 
 // ============================================================================
@@ -543,6 +548,7 @@ pub struct ImageNode {
     pub rect: RectF,
     pub texture_id: u64,
     pub z_index: ZIndex,
+    pub key: Option<SceneNodeKey>,
 }
 
 /// Clip region - children are clipped to this rect
@@ -556,6 +562,7 @@ pub struct ClipNode {
     pub rounded: Option<RoundedCorners>,
     pub children: Vec<SceneNode>,
     pub z_index: ZIndex,
+    pub key: Option<SceneNodeKey>,
 }
 
 /// Offscreen layer for effects (shadows, blur, etc.)
@@ -565,6 +572,7 @@ pub struct LayerNode {
     pub children: Vec<SceneNode>,
     pub opacity: f32,
     pub z_index: ZIndex,
+    pub key: Option<SceneNodeKey>,
 }
 
 /// RFC-HAL-086 Stage 7: Scroll transform node
@@ -578,6 +586,7 @@ pub struct ScrollNode {
     pub offset: (f32, f32),
     /// Children to be rendered with scroll offset applied
     pub children: Vec<SceneNode>,
+    pub key: Option<SceneNodeKey>,
 }
 
 impl ScrollNode {
@@ -586,6 +595,7 @@ impl ScrollNode {
         Self {
             offset,
             children: Vec::new(),
+            key: None,
         }
     }
 }
@@ -607,6 +617,7 @@ pub struct ScrollbarVNode {
     pub owner_abs_rect: RectF,
     /// Widget ID of the owning ScrollArea
     pub widget_id: TreeWidgetId,
+    pub key: Option<SceneNodeKey>,
 }
 
 /// Horizontal scrollbar overlay node for hit-testing
@@ -622,6 +633,7 @@ pub struct ScrollbarHNode {
     pub owner_abs_rect: RectF,
     /// Widget ID of the owning ScrollArea
     pub widget_id: TreeWidgetId,
+    pub key: Option<SceneNodeKey>,
 }
 
 // ============================================================================
@@ -635,6 +647,7 @@ pub struct CircleNode {
     pub radius: f32,
     pub color: Color,
     pub z_index: ZIndex,
+    pub key: Option<SceneNodeKey>,
 }
 
 impl CircleNode {
@@ -645,6 +658,7 @@ impl CircleNode {
             radius,
             color,
             z_index: 0,
+            key: None,
         }
     }
 
@@ -662,6 +676,7 @@ pub struct EllipseNode {
     pub radii: Point, // x = horizontal radius, y = vertical radius
     pub color: Color,
     pub z_index: ZIndex,
+    pub key: Option<SceneNodeKey>,
 }
 
 impl EllipseNode {
@@ -672,6 +687,7 @@ impl EllipseNode {
             radii,
             color,
             z_index: 0,
+            key: None,
         }
     }
 
@@ -690,6 +706,7 @@ pub struct LineNode {
     pub width: f32,
     pub color: Color,
     pub z_index: ZIndex,
+    pub key: Option<SceneNodeKey>,
 }
 
 impl LineNode {
@@ -701,6 +718,7 @@ impl LineNode {
             width,
             color,
             z_index: 0,
+            key: None,
         }
     }
 
@@ -718,6 +736,7 @@ pub struct PolylineNode {
     pub width: f32,
     pub color: Color,
     pub z_index: ZIndex,
+    pub key: Option<SceneNodeKey>,
 }
 
 impl PolylineNode {
@@ -728,6 +747,7 @@ impl PolylineNode {
             width,
             color,
             z_index: 0,
+            key: None,
         }
     }
 
@@ -762,6 +782,7 @@ pub struct PathNode {
     pub debug: Option<crate::renderer::path::PathDebugMode>,
     /// Stage 18: Z-index for deterministic draw ordering.
     pub z_index: ZIndex,
+    pub key: Option<SceneNodeKey>,
 }
 
 /// Scene graph - tree of drawable primitives
@@ -823,6 +844,9 @@ pub struct SceneBuilder {
     /// DEBUG: Callsite info for rounded rects (file:line, rect, radius)
     #[cfg(debug_assertions)]
     pub debug_rounded_rect_callsites: Vec<(&'static str, u32, RectF, f32)>,
+    /// RFC-HAL-083: Track emitted keys for uniqueness assertion (debug only)
+    #[cfg(debug_assertions)]
+    emitted_keys: std::collections::HashSet<SceneNodeKey>,
 }
 
 impl SceneBuilder {
@@ -838,6 +862,21 @@ impl SceneBuilder {
             debug_rounded_rect_count: 0,
             #[cfg(debug_assertions)]
             debug_rounded_rect_callsites: Vec::new(),
+            #[cfg(debug_assertions)]
+            emitted_keys: std::collections::HashSet::new(),
+        }
+    }
+
+    /// RFC-HAL-083: Assert that a scene node key is unique within this frame.
+    /// Panics in debug builds if the same key is emitted twice.
+    #[cfg(debug_assertions)]
+    fn assert_key_unique(&mut self, key: Option<&SceneNodeKey>) {
+        if let Some(k) = key {
+            assert!(
+                self.emitted_keys.insert(*k),
+                "RFC-HAL-083: Duplicate SceneNodeKey in same frame: {:?}",
+                k
+            );
         }
     }
 
@@ -902,6 +941,7 @@ impl SceneBuilder {
                 rounded, // RFC-R-020 Stage 5: Use rounded from begin_clip()
                 children: clipped_nodes,
                 z_index: 1,
+                key: None,
             }));
         }
     }
@@ -979,20 +1019,29 @@ impl SceneBuilder {
             self.nodes.push(SceneNode::Scroll(ScrollNode {
                 offset,
                 children: scrolled_nodes,
+                key: None,
             }));
         }
     }
 
     #[track_caller]
-    pub fn push_rect(&mut self, rect: RectF, color: Color, z_index: ZIndex) {
+    pub fn push_rect(
+        &mut self,
+        rect: RectF,
+        color: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
         #[cfg(debug_assertions)]
         {
             self.debug_rect_count += 1;
+            self.assert_key_unique(key.as_ref());
         }
         self.nodes.push(SceneNode::Rect(RectNode {
             rect,
             color,
             z_index,
+            key,
         }));
     }
 
@@ -1009,7 +1058,11 @@ impl SceneBuilder {
         border_width: f32,
         radius: f32,
         z_index: ZIndex,
+        key: Option<SceneNodeKey>,
     ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+
         self.nodes.push(SceneNode::BorderRect(BorderRectNode {
             rect,
             fill_color,
@@ -1017,23 +1070,33 @@ impl SceneBuilder {
             border_width,
             radius,
             z_index,
+            key,
         }));
     }
 
     #[track_caller]
-    pub fn push_rounded_rect(&mut self, rect: RectF, color: Color, radius: f32, z_index: ZIndex) {
+    pub fn push_rounded_rect(
+        &mut self,
+        rect: RectF,
+        color: Color,
+        radius: f32,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
         #[cfg(debug_assertions)]
         {
             self.debug_rounded_rect_count += 1;
             let loc = std::panic::Location::caller();
             self.debug_rounded_rect_callsites
                 .push((loc.file(), loc.line(), rect, radius));
+            self.assert_key_unique(key.as_ref());
         }
         self.nodes.push(SceneNode::RoundedRect(RoundedRectNode {
             rect,
             color,
             radius,
             z_index,
+            key,
         }));
     }
 
@@ -1071,9 +1134,13 @@ impl SceneBuilder {
         font_size: f32,
         color: Color,
         z_index: ZIndex,
+        key: Option<SceneNodeKey>,
     ) {
         // RFC-HAL-159 INV-TEXT-OWNERSHIP-3: Verify caller is authorized (ALL BUILDS)
         Self::check_scene_text_caller("push_text");
+
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
 
         self.nodes.push(SceneNode::Text(TextNode {
             position,
@@ -1082,6 +1149,7 @@ impl SceneBuilder {
             color,
             z_index,
             backgrounds: Vec::new(),
+            key,
         }));
     }
 
@@ -1120,9 +1188,13 @@ impl SceneBuilder {
         color: Color,
         backgrounds: Vec<TextBackgroundSpan>,
         z_index: ZIndex,
+        key: Option<SceneNodeKey>,
     ) {
         // RFC-HAL-159 INV-TEXT-OWNERSHIP-3: Verify caller is authorized (ALL BUILDS)
         Self::check_scene_text_caller("push_text_with_backgrounds");
+
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
 
         self.nodes.push(SceneNode::Text(TextNode {
             position,
@@ -1131,6 +1203,7 @@ impl SceneBuilder {
             color,
             z_index,
             backgrounds,
+            key,
         }));
     }
 
@@ -1167,6 +1240,7 @@ impl SceneBuilder {
         font_size: f32,
         color: Color,
         z_index: ZIndex,
+        key: Option<SceneNodeKey>,
     ) {
         let location = std::panic::Location::caller();
         tracing::debug!(
@@ -1175,6 +1249,9 @@ impl SceneBuilder {
             location.line()
         );
 
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+
         self.nodes.push(SceneNode::Text(TextNode {
             position,
             text,
@@ -1182,6 +1259,7 @@ impl SceneBuilder {
             color,
             z_index,
             backgrounds: Vec::new(),
+            key,
         }));
     }
 
@@ -1203,6 +1281,7 @@ impl SceneBuilder {
         color: Color,
         backgrounds: Vec<TextBackgroundSpan>,
         z_index: ZIndex,
+        key: Option<SceneNodeKey>,
     ) {
         let location = std::panic::Location::caller();
         tracing::debug!(
@@ -1211,6 +1290,9 @@ impl SceneBuilder {
             location.line()
         );
 
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+
         self.nodes.push(SceneNode::Text(TextNode {
             position,
             text,
@@ -1218,23 +1300,44 @@ impl SceneBuilder {
             color,
             z_index,
             backgrounds,
+            key,
         }));
     }
 
-    pub fn push_image(&mut self, rect: RectF, texture_id: u64, z_index: ZIndex) {
+    pub fn push_image(
+        &mut self,
+        rect: RectF,
+        texture_id: u64,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+
         self.nodes.push(SceneNode::Image(ImageNode {
             rect,
             texture_id,
             z_index,
+            key,
         }));
     }
 
-    pub fn push_clip(&mut self, rect: RectF, children: Vec<SceneNode>, z_index: ZIndex) {
+    pub fn push_clip(
+        &mut self,
+        rect: RectF,
+        children: Vec<SceneNode>,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+
         self.nodes.push(SceneNode::Clip(ClipNode {
             rect,
             rounded: None, // RFC-R-020 Stage 3: No rounding by default
             children,
             z_index,
+            key,
         }));
     }
 
@@ -1244,61 +1347,120 @@ impl SceneBuilder {
         children: Vec<SceneNode>,
         opacity: f32,
         z_index: ZIndex,
+        key: Option<SceneNodeKey>,
     ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+
         self.nodes.push(SceneNode::Layer(LayerNode {
             rect,
             children,
             opacity,
             z_index,
+            key,
         }));
     }
 
     // RFC-R-003: Shape primitive push methods (Stage 1 scaffold)
 
     /// Push a circle shape node
-    pub fn push_circle(&mut self, center: Point, radius: f32, color: Color, z_index: ZIndex) {
+    pub fn push_circle(
+        &mut self,
+        center: Point,
+        radius: f32,
+        color: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+
         self.nodes.push(SceneNode::Circle(CircleNode {
             center,
             radius,
             color,
             z_index,
+            key,
         }));
     }
 
     /// Push an ellipse shape node
-    pub fn push_ellipse(&mut self, center: Point, radii: Point, color: Color, z_index: ZIndex) {
+    pub fn push_ellipse(
+        &mut self,
+        center: Point,
+        radii: Point,
+        color: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+
         self.nodes.push(SceneNode::Ellipse(EllipseNode {
             center,
             radii,
             color,
             z_index,
+            key,
         }));
     }
 
     /// Push a line segment node
-    pub fn push_line(&mut self, a: Point, b: Point, width: f32, color: Color, z_index: ZIndex) {
+    pub fn push_line(
+        &mut self,
+        a: Point,
+        b: Point,
+        width: f32,
+        color: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+
         self.nodes.push(SceneNode::Line(LineNode {
             a,
             b,
             width,
             color,
             z_index,
+            key,
         }));
     }
 
     /// Push a polyline node
-    pub fn push_polyline(&mut self, points: Vec<Point>, width: f32, color: Color, z_index: ZIndex) {
+    pub fn push_polyline(
+        &mut self,
+        points: Vec<Point>,
+        width: f32,
+        color: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+
         self.nodes.push(SceneNode::Polyline(PolylineNode {
             points,
             width,
             color,
             z_index,
+            key,
         }));
     }
 
     /// RFC-R-004 Stage 15/16/18: Push a path node with fill color and z-index.
     /// Sets `is_stroke = false` (fill mode), `debug = None`.
-    pub fn push_path(&mut self, path: crate::renderer::path::Path, color: Color, z_index: ZIndex) {
+    pub fn push_path(
+        &mut self,
+        path: crate::renderer::path::Path,
+        color: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+
         self.nodes.push(SceneNode::Path(PathNode {
             path,
             mesh: None,
@@ -1306,6 +1468,7 @@ impl SceneBuilder {
             is_stroke: false,
             debug: None,
             z_index,
+            key,
         }));
     }
 
@@ -1317,7 +1480,11 @@ impl SceneBuilder {
         mesh: crate::renderer::path::PathMesh,
         color: Color,
         z_index: ZIndex,
+        key: Option<SceneNodeKey>,
     ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+
         self.nodes.push(SceneNode::Path(PathNode {
             path,
             mesh: Some(mesh),
@@ -1325,6 +1492,7 @@ impl SceneBuilder {
             is_stroke: false,
             debug: None,
             z_index,
+            key,
         }));
     }
 
@@ -1335,7 +1503,11 @@ impl SceneBuilder {
         color: Color,
         mode: crate::renderer::path::PathDebugMode,
         z_index: ZIndex,
+        key: Option<SceneNodeKey>,
     ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+
         self.nodes.push(SceneNode::Path(PathNode {
             path,
             mesh: None,
@@ -1343,6 +1515,7 @@ impl SceneBuilder {
             is_stroke: false,
             debug: Some(mode),
             z_index,
+            key,
         }));
     }
 
@@ -1354,7 +1527,11 @@ impl SceneBuilder {
         color: Color,
         mode: crate::renderer::path::PathDebugMode,
         z_index: ZIndex,
+        key: Option<SceneNodeKey>,
     ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+
         self.nodes.push(SceneNode::Path(PathNode {
             path,
             mesh: Some(mesh),
@@ -1362,6 +1539,7 @@ impl SceneBuilder {
             is_stroke: false,
             debug: Some(mode),
             z_index,
+            key,
         }));
     }
 
@@ -1374,11 +1552,16 @@ impl SceneBuilder {
         track_abs: RectF,
         owner_abs: RectF,
         widget_id: TreeWidgetId,
+        key: Option<SceneNodeKey>,
     ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+
         self.nodes.push(SceneNode::ScrollbarV(ScrollbarVNode {
             track_abs_rect: track_abs,
             owner_abs_rect: owner_abs,
             widget_id,
+            key,
         }));
     }
 
@@ -1391,11 +1574,16 @@ impl SceneBuilder {
         track_abs: RectF,
         owner_abs: RectF,
         widget_id: TreeWidgetId,
+        key: Option<SceneNodeKey>,
     ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+
         self.nodes.push(SceneNode::ScrollbarH(ScrollbarHNode {
             track_abs_rect: track_abs,
             owner_abs_rect: owner_abs,
             widget_id,
+            key,
         }));
     }
 

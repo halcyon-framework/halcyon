@@ -279,7 +279,7 @@ impl Widget for ToggleButton {
         } else {
             Color::from_srgb(0.3, 0.6, 0.9, 1.0)
         };
-        cx.scene.push_rounded_rect(rect, color, 4.0, 2);
+        cx.scene.push_rounded_rect(rect, color, 4.0, 2, None);
 
         // Draw border
         cx.scene.push_border_rect(
@@ -289,6 +289,7 @@ impl Widget for ToggleButton {
             2.0,
             4.0,
             3,
+            None,
         );
     }
 
@@ -420,7 +421,7 @@ impl Widget for CollapsiblePanel {
         } else {
             Color::from_srgb(0.3, 0.3, 0.3, 1.0)
         };
-        cx.scene.push_rounded_rect(rect, bg_color, 4.0, 2);
+        cx.scene.push_rounded_rect(rect, bg_color, 4.0, 2, None);
 
         // Draw border
         cx.scene.push_border_rect(
@@ -430,6 +431,7 @@ impl Widget for CollapsiblePanel {
             2.0,
             4.0,
             3,
+            None,
         );
     }
 }

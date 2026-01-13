@@ -243,7 +243,7 @@ impl Widget for ActionPalette {
 
         // Background
         cx.scene
-            .push_rect(rect, cx.theme.colors.surfaces.content, 0);
+            .push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
 
         // Search input area (top section)
         // UNMAPPED: input_height = 30.0 is component-specific (needs RFC-HAL-094 spec)
@@ -255,7 +255,7 @@ impl Widget for ActionPalette {
             input_height,
         );
         cx.scene
-            .push_rect(input_rect, cx.theme.colors.surfaces.base0, 1);
+            .push_rect(input_rect, cx.theme.colors.surfaces.base0, 1, None);
 
         // Render query text
         // NOTE: Hardcoded 16.0 - not using theme.typography.font_size to avoid
@@ -291,7 +291,7 @@ impl Widget for ActionPalette {
             // Highlight selected row
             if idx == self.selected {
                 cx.scene
-                    .push_rect(row_rect, cx.theme.colors.surfaces.level2, 2);
+                    .push_rect(row_rect, cx.theme.colors.surfaces.level2, 2, None);
             }
 
             // Result text (action name + shortcut if present)

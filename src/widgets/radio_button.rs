@@ -143,7 +143,7 @@ impl RadioButton {
             );
             let dot_radius = dot_size * geom.checkmark_leg_ratio;
             cx.scene
-                .push_rounded_rect(dot_rect, dot_color, dot_radius, 4);
+                .push_rounded_rect(dot_rect, dot_color, dot_radius, 4, None);
         }
     }
 }

@@ -380,7 +380,14 @@ impl TextEngine for GlyphonTextEngine {
     fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, builder: &mut SceneBuilder) {
         // Push a text node to the scene builder
         // Uses top-left origin as documented
-        builder.push_text(Point::new(x, y), run.text.clone(), run.font_size, color, 0);
+        builder.push_text(
+            Point::new(x, y),
+            run.text.clone(),
+            run.font_size,
+            color,
+            0,
+            None,
+        );
     }
 
     fn draw_with_backgrounds(
@@ -400,6 +407,7 @@ impl TextEngine for GlyphonTextEngine {
             color,
             backgrounds,
             0,
+            None,
         );
     }
 }

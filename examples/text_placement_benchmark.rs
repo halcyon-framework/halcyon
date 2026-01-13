@@ -142,8 +142,12 @@ impl Widget for DebugOverlay {
         let grid_step = 4.0;
         let mut y = rect.y;
         while y < rect.y + rect.height {
-            cx.scene
-                .push_rect(RectF::new(rect.x, y, rect.width, 1.0), grid_color, 100);
+            cx.scene.push_rect(
+                RectF::new(rect.x, y, rect.width, 1.0),
+                grid_color,
+                100,
+                None,
+            );
             y += grid_step;
         }
     }
@@ -292,6 +296,7 @@ impl Widget for InspectorRow {
                     t.colors.accents.primary,
                     t.geometry.button.radius,
                     2,
+                    None,
                 );
 
                 // Draw button text (horizontally centered)
@@ -312,6 +317,7 @@ impl Widget for InspectorRow {
                     t.colors.surfaces.content,
                     t.geometry.text_field.radius,
                     2,
+                    None,
                 );
                 cx.scene.push_border_rect(
                     control_rect,
@@ -320,6 +326,7 @@ impl Widget for InspectorRow {
                     1.0,
                     t.geometry.text_field.radius,
                     3,
+                    None,
                 );
 
                 // Draw text (left-aligned with padding)
@@ -346,6 +353,7 @@ impl Widget for InspectorRow {
                     t.colors.accents.primary,
                     control_height / 2.0,
                     2,
+                    None,
                 );
 
                 // Draw tag text
@@ -362,7 +370,8 @@ impl Widget for InspectorRow {
                     icon_size,
                     icon_size,
                 );
-                cx.scene.push_rect(icon_rect, t.colors.accents.primary, 2);
+                cx.scene
+                    .push_rect(icon_rect, t.colors.accents.primary, 2, None);
 
                 // Draw text next to icon
                 let text_x = control_rect.x + icon_size + 6.0;
@@ -387,11 +396,11 @@ impl Widget for InspectorRow {
 
             // Draw label bounds
             cx.scene
-                .push_border_rect(label_rect, Color::TRANSPARENT, cyan, 1.0, 0.0, 50);
+                .push_border_rect(label_rect, Color::TRANSPARENT, cyan, 1.0, 0.0, 50, None);
 
             // Draw control bounds
             cx.scene
-                .push_border_rect(control_rect, Color::TRANSPARENT, cyan, 1.0, 0.0, 50);
+                .push_border_rect(control_rect, Color::TRANSPARENT, cyan, 1.0, 0.0, 50, None);
 
             // Draw text baseline for label (green line)
             // label_baseline_y is now computed directly from compute_control_text_baseline_y
@@ -399,6 +408,7 @@ impl Widget for InspectorRow {
                 RectF::new(label_rect.x, label_baseline_y, label_rect.width, 1.0),
                 green,
                 51,
+                None,
             );
 
             // Draw text baseline for control (green line)
@@ -407,6 +417,7 @@ impl Widget for InspectorRow {
                 RectF::new(control_rect.x, control_baseline_y, control_rect.width, 1.0),
                 green,
                 51,
+                None,
             );
 
             // Draw glyph bounds (top = text_top_y, bottom = text_top_y + glyph_height)
@@ -416,6 +427,7 @@ impl Widget for InspectorRow {
                 RectF::new(label_rect.x, label_text_top_y, label_rect.width, 1.0),
                 magenta,
                 50,
+                None,
             );
             // Label glyph bottom
             cx.scene.push_rect(
@@ -427,6 +439,7 @@ impl Widget for InspectorRow {
                 ),
                 magenta,
                 50,
+                None,
             );
 
             // Control glyph top
@@ -434,6 +447,7 @@ impl Widget for InspectorRow {
                 RectF::new(control_rect.x, control_text_top_y, control_rect.width, 1.0),
                 magenta,
                 50,
+                None,
             );
             // Control glyph bottom
             cx.scene.push_rect(
@@ -445,6 +459,7 @@ impl Widget for InspectorRow {
                 ),
                 magenta,
                 50,
+                None,
             );
         }
     }

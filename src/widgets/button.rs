@@ -260,7 +260,7 @@ impl Widget for Button {
             // Draw background with border radius from theme
             // rect is already absolute coordinates from paint_node()
             let radius = cx.theme.geometry.button.radius;
-            cx.scene.push_rounded_rect(rect, bg_color, radius, 2);
+            cx.scene.push_rounded_rect(rect, bg_color, radius, 2, None);
 
             // Draw 1px border for edge definition (structural affordance)
             // Border color varies by state for subtle feedback
@@ -275,6 +275,7 @@ impl Widget for Button {
                 1.0, // 1 logical pixel (maps to 1-2 physical depending on DPI)
                 radius,
                 2, // Same z as background
+                None,
             );
 
             // RFC-HAL-038: Draw focus ring AFTER background
@@ -290,6 +291,7 @@ impl Widget for Button {
                     1.5,
                     cx.theme.geometry.button.radius,
                     LAYER_FOCUS,
+                    None,
                 );
             }
 
@@ -302,8 +304,13 @@ impl Widget for Button {
                 let alpha = pressed_alpha * pressed_alpha * cx.theme.styles.pressed.max_alpha;
                 let overlay_color = Color::from_srgb(0.0, 0.0, 0.0, alpha); // Black overlay (straight)
 
-                cx.scene
-                    .push_rounded_rect(rect, overlay_color, cx.theme.geometry.button.radius, 3);
+                cx.scene.push_rounded_rect(
+                    rect,
+                    overlay_color,
+                    cx.theme.geometry.button.radius,
+                    3,
+                    None,
+                );
             }
 
             // RFC-HAL-021: Draw animated hover overlay using hover_t as alpha
@@ -317,8 +324,13 @@ impl Widget for Button {
                 let alpha = hover_alpha * hover_alpha * cx.theme.styles.hover.max_alpha;
                 let overlay_color = Color::from_srgb(1.0, 1.0, 1.0, alpha); // White overlay (straight)
 
-                cx.scene
-                    .push_rounded_rect(rect, overlay_color, cx.theme.geometry.button.radius, 3);
+                cx.scene.push_rounded_rect(
+                    rect,
+                    overlay_color,
+                    cx.theme.geometry.button.radius,
+                    3,
+                    None,
+                );
             }
         }
 

@@ -2753,7 +2753,7 @@ impl Widget for List {
         // covers the FULL content height, any unrealized gaps show this background
         // instead of black. Realized items paint on top via tree traversal.
         cx.scene
-            .push_rect(rect, cx.theme.colors.surfaces.content, 0);
+            .push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
     }
 
     fn id(&self) -> WidgetInternalId {

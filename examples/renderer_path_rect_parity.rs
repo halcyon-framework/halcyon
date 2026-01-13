@@ -133,7 +133,7 @@ impl ParityWidget {
         // Column 1: Primitive rect (or empty)
         if show_primitive {
             let rect = RectF::new(x, y, RECT_SIZE, RECT_SIZE);
-            cx.scene.push_rect(rect, color, 1);
+            cx.scene.push_rect(rect, color, 1, None);
         }
 
         // Column 2: Path rect as square (radius=0 for parity test)
@@ -144,7 +144,7 @@ impl ParityWidget {
                 x
             };
             let rect = RectF::new(path_x, y, RECT_SIZE, RECT_SIZE);
-            cx.scene.push_rounded_rect(rect, color, 0.0, 1);
+            cx.scene.push_rounded_rect(rect, color, 0.0, 1, None);
         }
 
         // Label below (probe API per RFC-HAL-159)
@@ -155,6 +155,7 @@ impl ParityWidget {
             12.0,
             Color::WHITE,
             2,
+            None,
         );
     }
 }
@@ -203,7 +204,7 @@ impl Widget for ParityWidget {
         // Dark background
         let bg_rect = RectF::new(0.0, 0.0, 800.0, 600.0);
         cx.scene
-            .push_rect(bg_rect, Color::from_srgb(0.1, 0.1, 0.1, 1.0), 0);
+            .push_rect(bg_rect, Color::from_srgb(0.1, 0.1, 0.1, 1.0), 0, None);
 
         // Test colors - STRAIGHT alpha (shader premultiplies)
         let white_20 = Color::from_srgb(1.0, 1.0, 1.0, 0.20);
@@ -259,7 +260,7 @@ impl Widget for ParityWidget {
         // Mode indicator and instructions (probe API per RFC-HAL-159)
         let mode_text = format!("Mode: {} | Frame: {}", mode.name(), frame);
         cx.scene
-            .push_text_probe(Point::new(PADDING, 560.0), mode_text, 14.0, Color::WHITE, 3);
+            .push_text_probe(Point::new(PADDING, 560.0), mode_text, 14.0, Color::WHITE, 3, None);
 
         cx.scene.push_text_probe(
             Point::new(PADDING, 580.0),
@@ -267,6 +268,7 @@ impl Widget for ParityWidget {
             12.0,
             Color::from_srgb(0.6, 0.6, 0.6, 1.0),
             3,
+            None,
         );
     }
 

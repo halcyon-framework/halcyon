@@ -213,7 +213,7 @@ impl Widget for VirtualizedSlot {
         };
 
         // Step 3: Draw background fill (selection/hover/zebra state shows through)
-        cx.scene.push_rect(rect, bg_color, 0);
+        cx.scene.push_rect(rect, bg_color, 0, None);
 
         // Step 4: Draw thin focus outline
         if ui_state.focused {
@@ -224,6 +224,7 @@ impl Widget for VirtualizedSlot {
                 1.0,
                 0.0,
                 1,
+                None,
             );
         }
 
@@ -231,7 +232,8 @@ impl Widget for VirtualizedSlot {
         // Left-edge inset stripe, 2px wide, full row height
         if ui_state.is_active_selection() {
             let stripe_rect = RectF::new(rect.x, rect.y, SELECTION_INDICATOR_WIDTH, rect.height);
-            cx.scene.push_rect(stripe_rect, list.selection_indicator, 1);
+            cx.scene
+                .push_rect(stripe_rect, list.selection_indicator, 1, None);
         }
 
         // Single-text-blob rendering - use theme tokens for native density

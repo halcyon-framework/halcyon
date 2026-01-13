@@ -775,6 +775,7 @@ impl Widget for TextField {
                     t.colors.accents.primary,
                     caret_background,
                     0,
+                    None,
                 );
             }
         } else {
@@ -794,6 +795,7 @@ impl Widget for TextField {
                     t.colors.accents.primary,
                     caret_background,
                     0,
+                    None,
                 );
             }
         }

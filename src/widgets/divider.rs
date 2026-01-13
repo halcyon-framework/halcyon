@@ -90,7 +90,7 @@ impl Widget for Divider {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // RFC-HAL-011 Section 3.8: Draw single rect
         let color = self.color.unwrap_or(cx.theme.colors.borders.default);
-        cx.scene.push_rect(rect, color, 1);
+        cx.scene.push_rect(rect, color, 1, None);
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
