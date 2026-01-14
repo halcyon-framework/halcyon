@@ -1,3 +1,5 @@
+mod scene_frame_guard;
+
 pub mod action_palette_modal;
 pub mod animation;
 pub mod app;
