@@ -106,7 +106,7 @@ Multi-window implementation is FORBIDDEN until all preconditions are met.
 
 ## 6. Phase Gates and Stop Conditions
 
-### 6.1 Compositor Phase 1 Complete
+### 6.1 Compositor Phase 1 — Core Surfaces
 
 Phase 1 is complete when ALL of the following are true:
 
@@ -114,10 +114,16 @@ Phase 1 is complete when ALL of the following are true:
 * [ ] INV-COMP-N01 through INV-COMP-N12 verified (no violations)
 * [ ] INV-COMP-P01 through INV-COMP-P07 implemented
 * [ ] Base surface renders correctly via RenderGraph
+
+### 6.2 Compositor Phase 2 — Overlays
+
+Phase 2 may begin only after Phase 1 is complete. Phase 2 is complete when ALL of the following are true:
+
+* [ ] Upstream routing/capture enforcement exists per RFC-127/137/137B
 * [ ] At least one overlay type (tooltip or dropdown) functional
 * [ ] INV-OVERLAY-01 through INV-OVERLAY-05 verified
 
-### 6.2 Stop Conditions
+### 6.3 Stop Conditions
 
 Implementation MUST HALT immediately if any of the following occur:
 
@@ -131,6 +137,7 @@ Implementation MUST HALT immediately if any of the following occur:
 | STOP-06 | Multi-window work begins before PRE-MW-* satisfied |
 | STOP-07 | Cross-window input routing attempted |
 | STOP-08 | Any compositor code traverses widget tree or calls hit-test APIs (surface or widget) |
+| STOP-09 | Overlay work begins before Phase 1 is complete |
 
 Upon STOP condition: cease implementation, file deviation report, await RFC amendment.
 
