@@ -229,6 +229,8 @@ This produces a premultiplied result where:
 
 **Invariant (INV-IMG-ALPHA-1):** The image pipeline fragment output MUST satisfy the above formula. Any implementation that produces different alpha behavior (e.g., `tint.a * tex.a²`) is non-conformant.
 
+**Deferral:** Image pipeline is not currently wired/compiled in renderer; INV-IMG-ALPHA-1 is binding for future wiring and must be implemented at wiring time.
+
 ---
 
 ### 6.5 Clip Pipeline (`clip.wgsl`)
