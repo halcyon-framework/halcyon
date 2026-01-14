@@ -1429,119 +1429,143 @@ impl WgpuRenderer {
             // Never merge across z_layer boundaries.
             // ================================================================
 
-            // RFC-HAL-027 + RFC-HAL-039: Render batches using persistent buffers
-            if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer) {
-                render_pass.set_pipeline(&self.rect_pipeline);
-                render_pass.set_vertex_buffer(0, vb.slice(..));
-                render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                render_pass.set_bind_group(0, &self.rect_globals_bind_group, &[]);
+            // ================================================================
+            // Interleaved Z-Ordered Rendering (Rect + Path pipelines)
+            //
+            // Both rect batches and path draws are sorted by z_index. We merge
+            // them using a two-pointer approach to render in correct z-order,
+            // switching pipelines as needed.
+            // ================================================================
+            {
+                // Filter rect batches (only PipelineId::Rect)
+                let rect_batches: Vec<_> = frame_batches
+                    .batches
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, b)| b.key.pipeline == PipelineId::Rect)
+                    .collect();
 
-                for (batch_idx, batch) in frame_batches.batches.iter().enumerate() {
-                    // RFC-R-002 Stage 3: Verify batch ordering invariant
-                    #[cfg(debug_assertions)]
-                    if batch_idx > 0 {
-                        let prev_batch = &frame_batches.batches[batch_idx - 1];
-                        debug_assert!(
-                            prev_batch.key <= batch.key,
-                            "RFC-R-002: Renderer batch order violated - batch[{}].key > batch[{}].key",
-                            batch_idx - 1,
-                            batch_idx
-                        );
-                    }
-                    // Only render rect pipeline batches (text handled separately)
-                    if batch.key.pipeline != PipelineId::Rect {
-                        continue;
-                    }
+                // Get path draw commands (1:1 with frame_batches.paths)
+                let path_batch = self.path_renderer.batch();
+                let path_cmds = &path_batch.draw_commands;
 
-                    // RFC-R-001 Stage 3: Debug assertion - ClipState/hash must match
-                    #[cfg(debug_assertions)]
-                    debug_assert_eq!(
-                        batch.clip_state.hash, batch.key.clip_hash,
-                        "RFC-R-001: batch ClipState hash ({}) != key.clip_hash ({})",
-                        batch.clip_state.hash, batch.key.clip_hash
-                    );
+                let mut rect_idx = 0usize;
+                let mut path_idx = 0usize;
 
-                    // RFC-R-020 Stage 14: Use dynamic offset to bind per-batch clip
-                    let clip_offset = rounded_clip_offsets
-                        .get(&batch.clip_state.hash)
-                        .copied()
-                        .unwrap_or(0); // Fallback to "no clip" entry at offset 0
+                // Track current pipeline to minimize switches
+                #[derive(PartialEq, Eq, Clone, Copy)]
+                enum CurrentPipeline {
+                    None,
+                    Rect,
+                    Path,
+                }
+                let mut current_pipeline = CurrentPipeline::None;
 
-                    // DEBUG ASSERT: clip_offset must match rounded_clip_offsets for this hash
-                    #[cfg(debug_assertions)]
-                    {
-                        let expected_offset =
-                            rounded_clip_offsets.get(&batch.clip_state.hash).copied();
-                        debug_assert!(
-                            expected_offset.is_some(),
-                            "DEBUG: clip_state.hash ({}) not in rounded_clip_offsets! Batch {} pipeline {:?}",
-                            batch.clip_state.hash,
-                            batch_idx,
-                            batch.key.pipeline
-                        );
-                    }
-
-                    render_pass.set_bind_group(1, &self.rounded_clip_bind_group, &[clip_offset]);
-
-                    // RFC-R-001 Stage 3: Canonical scissor path for batched primitives
-                    let clip_ref = if batch.clip_state.is_none() {
-                        None
-                    } else {
-                        Some(&batch.clip_state.rect)
+                // Helper: set up rect pipeline if not already active
+                let setup_rect_pipeline =
+                    |pass: &mut wgpu::RenderPass<'_>, current: &mut CurrentPipeline| {
+                        if *current != CurrentPipeline::Rect {
+                            if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer)
+                            {
+                                pass.set_pipeline(&self.rect_pipeline);
+                                pass.set_vertex_buffer(0, vb.slice(..));
+                                pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                                pass.set_bind_group(0, &self.rect_globals_bind_group, &[]);
+                                *current = CurrentPipeline::Rect;
+                            }
+                        }
                     };
-                    let (sx, sy, sw, sh) = self.clip_rect_to_scissor(clip_ref);
-                    // RFC-HAL-086 Stage 6: Debug logging for scissor application (debug builds only)
-                    #[cfg(debug_assertions)]
-                    if clip_ref.is_some() {
-                        use std::sync::atomic::{AtomicU64, Ordering};
-                        static SCISSOR_LOG: AtomicU64 = AtomicU64::new(0);
-                        let count = SCISSOR_LOG.fetch_add(1, Ordering::Relaxed) + 1;
-                        if count <= 5 {
-                            let r = clip_ref.unwrap();
-                            eprintln!(
-                                "[HAL086-Stage6] Scissor applied: logical=({:.1},{:.1},{:.1},{:.1}) -> physical=({},{},{},{})",
-                                r.x, r.y, r.width, r.height, sx, sy, sw, sh
-                            );
-                        }
-                    }
-                    render_pass.set_scissor_rect(sx, sy, sw, sh);
 
-                    // DEBUG: Log draw calls for scrollbar batches (z=7)
-                    #[cfg(debug_assertions)]
-                    if batch.key.z_layer == 7 {
-                        use std::sync::atomic::{AtomicU64, Ordering};
-                        static SCROLLBAR_DRAW_LOG: AtomicU64 = AtomicU64::new(0);
-                        let count = SCROLLBAR_DRAW_LOG.fetch_add(1, Ordering::Relaxed) + 1;
-                        if count <= 5 {
-                            eprintln!(
-                                "[SCROLLBAR-DRAW] batch_idx={} z={} clip_hash={} indices={}..{} scissor=({},{},{},{})",
-                                batch_idx,
-                                batch.key.z_layer,
-                                batch.key.clip_hash,
-                                batch.index_range.start,
-                                batch.index_range.end(),
-                                sx,
-                                sy,
-                                sw,
-                                sh
-                            );
+                // Helper: set up path pipeline if not already active
+                let setup_path_pipeline =
+                    |pass: &mut wgpu::RenderPass<'_>, current: &mut CurrentPipeline| {
+                        if *current != CurrentPipeline::Path {
+                            if let (Some(vb), Some(ib), Some(inst)) = (
+                                self.path_renderer.pipeline().vertex_buffer(),
+                                self.path_renderer.pipeline().index_buffer(),
+                                self.path_renderer.pipeline().instance_buffer(),
+                            ) {
+                                pass.set_pipeline(self.path_renderer.pipeline().render_pipeline());
+                                pass.set_bind_group(0, &self.path_globals_bind_group, &[]);
+                                pass.set_bind_group(1, &self.path_clips_bind_group, &[]);
+                                pass.set_vertex_buffer(0, vb.slice(..));
+                                pass.set_vertex_buffer(1, inst.slice(..));
+                                pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                                *current = CurrentPipeline::Path;
+                            }
                         }
-                    }
+                    };
 
-                    let start = batch.index_range.start;
-                    let end = batch.index_range.end();
-                    render_pass.draw_indexed(start..end, 0, 0..1);
+                // Two-pointer merge
+                while rect_idx < rect_batches.len() || path_idx < path_cmds.len() {
+                    // Get z_index for next rect batch and next path draw
+                    let rect_z = rect_batches
+                        .get(rect_idx)
+                        .map(|(_, b)| b.key.z_layer as u32);
+                    let path_z = frame_batches.paths.get(path_idx).map(|p| p.z_index);
+
+                    // Decide which to render next (lower z first, rect wins ties)
+                    let render_rect = match (rect_z, path_z) {
+                        (Some(rz), Some(pz)) => rz <= pz,
+                        (Some(_), None) => true,
+                        (None, Some(_)) => false,
+                        (None, None) => break,
+                    };
+
+                    if render_rect {
+                        let (batch_idx, batch) = rect_batches[rect_idx];
+                        rect_idx += 1;
+
+                        setup_rect_pipeline(&mut render_pass, &mut current_pipeline);
+
+                        // Set clip uniform
+                        let clip_offset = rounded_clip_offsets
+                            .get(&batch.clip_state.hash)
+                            .copied()
+                            .unwrap_or(0);
+                        render_pass.set_bind_group(
+                            1,
+                            &self.rounded_clip_bind_group,
+                            &[clip_offset],
+                        );
+
+                        // Set scissor
+                        let clip_ref = if batch.clip_state.is_none() {
+                            None
+                        } else {
+                            Some(&batch.clip_state.rect)
+                        };
+                        let (sx, sy, sw, sh) = self.clip_rect_to_scissor(clip_ref);
+                        render_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                        // Draw
+                        let start = batch.index_range.start;
+                        let end = batch.index_range.end();
+                        render_pass.draw_indexed(start..end, 0, 0..1);
+                    } else {
+                        // Render path
+                        let cmd = &path_cmds[path_idx];
+                        path_idx += 1;
+
+                        setup_path_pipeline(&mut render_pass, &mut current_pipeline);
+
+                        // Reset scissor to full viewport for path rendering
+                        render_pass.set_scissor_rect(
+                            0,
+                            0,
+                            self.physical_width,
+                            self.physical_height,
+                        );
+
+                        // Draw single path
+                        render_pass.draw_indexed(
+                            cmd.start_index..(cmd.start_index + cmd.index_count),
+                            0,
+                            cmd.instance_id..(cmd.instance_id + 1),
+                        );
+                    }
                 }
             }
-
-            // RFC-R-004: Encode path draws (batch is empty for now - no geometry will be drawn)
-            // Reset scissor to full viewport for path rendering
-            render_pass.set_scissor_rect(0, 0, self.physical_width, self.physical_height);
-            self.path_renderer.encode_draws(
-                &mut render_pass,
-                &self.path_globals_bind_group,
-                &self.path_clips_bind_group,
-            );
 
             // RFC-HAL-064 Phase 5 + RFC-HAL-029 + RFC-R-020: Render text with LCD-AA
             // Text shader samples background texture for per-channel compositing

@@ -858,24 +858,6 @@ impl Batcher {
         // Route through rect pipeline (same batching as Rect)
         let clip_state = self.clip_state();
 
-        // DEBUG: Log scrollbar primitives (z=7) to diagnose transparency issue
-        #[cfg(debug_assertions)]
-        if z_index == 7 {
-            eprintln!(
-                "[SCROLLBAR-DEBUG] RoundedRect z={} clip_hash={} rect=({:.1},{:.1},{:.1},{:.1}) color=({:.3},{:.3},{:.3},{:.3})",
-                z_index,
-                clip_state.hash,
-                scrolled_rect.x,
-                scrolled_rect.y,
-                scrolled_rect.width,
-                scrolled_rect.height,
-                color.r,
-                color.g,
-                color.b,
-                color.a
-            );
-        }
-
         let key = DrawBatchKey::rect(clip_state.hash, z_index);
         let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
