@@ -20,6 +20,7 @@ use crate::renderer::FrameEpoch;
 use crate::renderer::batcher::{
     FrameBatches, PipelineId, PrimitiveData, primitive_vertex_index_count,
 };
+use crate::renderer::compiled_draw_plan::CompiledDrawPlan;
 use crate::renderer::draw_plan::RectVertex;
 use crate::renderer::glyph_atlas::GlyphAtlas;
 use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId};
@@ -1012,7 +1013,14 @@ impl WgpuRenderer {
         self.window_focused
     }
 
-    /// RFC-HAL-084: Render a frame and return the command buffer for platform submission.
+    /// RFC-HAL-084: Compile phase — transform DrawPlan into GPU-ready CompiledDrawPlan.
+    ///
+    /// This method performs all GPU-dependent preparation:
+    /// - Surface texture acquisition
+    /// - Pipeline validation
+    /// - Text quad building (requires glyph atlas)
+    /// - Vertex/index buffer generation and upload
+    /// - Clip state preparation
     ///
     /// # Arguments
     ///
@@ -1020,27 +1028,22 @@ impl WgpuRenderer {
     ///
     /// # Returns
     ///
-    /// - `Ok(Some(RenderOutput))` - Frame rendered, ready for submission
+    /// - `Ok(Some(CompiledDrawPlan))` - Compilation successful, ready for execute
     /// - `Ok(None)` - Frame skipped (unfocused, timeout, surface error handled)
     /// - `Err(SurfaceError)` - Fatal error (OutOfMemory)
     ///
-    /// # INV-RG-002 Compliance
+    /// # INV-COMPILE-001
     ///
-    /// This method does NOT access SceneGraph or SceneCache.
-    /// All scene data is consumed upstream via `DrawPlanBuilder`.
+    /// All GPU buffer uploads happen here. The execute phase does NO buffer writes.
     ///
-    /// # INV-RG-013 Compliance
+    /// # INV-COMPILE-002
     ///
-    /// This method does NOT call queue.submit() or surface.present().
-    /// The caller must use the returned RenderOutput to:
-    /// 1. Call queue.submit() with the command buffer
-    /// 2. Call surface_output.present()
-    /// 3. Call renderer.advance_frame() to update epoch
-    pub fn render(
+    /// This is the only place where DrawPlan is consumed by GPU operations.
+    pub fn compile(
         &mut self,
         draw_plan: &crate::renderer::DrawPlan,
-    ) -> Result<Option<RenderOutput>, wgpu::SurfaceError> {
-        // Skip rendering when unfocused to avoid macOS 1-second throttle
+    ) -> Result<Option<CompiledDrawPlan>, wgpu::SurfaceError> {
+        // Skip when unfocused to avoid macOS 1-second throttle
         if !self.window_focused {
             return Ok(None);
         }
@@ -1049,9 +1052,6 @@ impl WgpuRenderer {
         self.rasterization_count.set(0);
 
         // RFC-HAL-040 Stage 6: Consistent SurfaceError handling
-        // - Lost/Outdated: reconfigure surface and skip frame (no panic)
-        // - Timeout: skip frame without reconfigure
-        // - OutOfMemory: propagate as hard error
         let surface_output = match self.surface.get_current_texture() {
             Ok(output) => output,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
@@ -1064,18 +1064,16 @@ impl WgpuRenderer {
             Err(e @ wgpu::SurfaceError::OutOfMemory) => {
                 return Err(e);
             }
-            // Handle any future SurfaceError variants by propagating
             #[allow(unreachable_patterns)]
             Err(e) => {
                 return Err(e);
             }
         };
 
-        // RFC-HAL-040 Stage 7: Validate pipelines before encoding passes.
-        // This rebuilds pipelines/bind groups if surface format or atlas changed.
+        // RFC-HAL-040 Stage 7: Validate pipelines before buffer operations
         self.validate_pipelines();
 
-        // RFC-R-020 Stage 4+10+12: Upload rect globals uniform
+        // Upload rect globals uniform
         let rect_globals = RectGlobalsUniform {
             viewport_size: [self.physical_width as f32, self.physical_height as f32],
             scale_factor: self.scale_factor,
@@ -1093,85 +1091,10 @@ impl WgpuRenderer {
             bytemuck::bytes_of(&rect_globals),
         );
 
-        let view = surface_output
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        // Build vertex/index buffers from flattened primitives
+        let (vertices, indices) = self.build_buffers_from_primitives(draw_plan);
 
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Render Encoder"),
-            });
-
-        // RFC-HAL-084: DrawPlan already contains batches and primitives from build_draw_plan()
-        // No scene traversal happens here - all scene consumption is upstream.
-
-        // DEBUG: Log batch order stability - must be identical frame-to-frame
-        #[cfg(debug_assertions)]
-        {
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static BATCH_LOG: AtomicU64 = AtomicU64::new(0);
-            let log_count = BATCH_LOG.fetch_add(1, Ordering::Relaxed) + 1;
-            if log_count <= 5 {
-                eprintln!(
-                    "[BATCH-ORDER] Frame {} epoch {}: {} batches",
-                    log_count,
-                    self.frame_epoch.0,
-                    draw_plan.batches.len()
-                );
-                for (i, b) in draw_plan.batches.iter().enumerate() {
-                    eprintln!(
-                        "  [{}] pipeline={:?} z={} clip_hash={} idx={}..{}",
-                        i,
-                        b.key.pipeline,
-                        b.key.z_layer,
-                        b.clip_state.hash,
-                        b.index_range.start,
-                        b.index_range.start + b.index_range.count
-                    );
-                }
-            }
-        }
-
-        // Build vertex/index buffers from flattened primitives in DrawPlan
-        let (mut vertices, indices) = self.build_buffers_from_primitives(draw_plan);
-
-        // DEBUG: Apply per-batch tint to vertex colors for state mismatch detection
-        // Tint encodes: batch_idx parity (R), pipeline (G), clip_hash bits (B)
-        #[cfg(debug_assertions)]
-        {
-            let vertex_count = vertices.len();
-            for (batch_idx, batch) in draw_plan.batches.iter().enumerate() {
-                if batch.key.pipeline != PipelineId::Rect {
-                    continue; // Only tint rect batches
-                }
-                let vertex_start = batch.vertex_range.start as usize;
-                let vertex_end = ((batch.vertex_range.start + batch.vertex_range.count) as usize)
-                    .min(vertex_count);
-
-                // Encode debug info into tint:
-                // - R: batch_idx parity (even=1.0, odd=0.85)
-                // - G: always 0.9 for rect pipeline
-                // - B: clip_hash low 2 bits (0=1.0, 1=0.95, 2=0.90, 3=0.85)
-                let r_tint = if batch_idx % 2 == 0 { 1.0f32 } else { 0.85f32 };
-                let g_tint = 0.9f32; // rect pipeline marker
-                let b_tint = match batch.clip_state.hash & 0x3 {
-                    0 => 1.0f32,
-                    1 => 0.95f32,
-                    2 => 0.90f32,
-                    _ => 0.85f32,
-                };
-
-                for v in vertices[vertex_start..vertex_end].iter_mut() {
-                    v.color[0] *= r_tint;
-                    v.color[1] *= g_tint;
-                    v.color[2] *= b_tint;
-                    // Preserve alpha
-                }
-            }
-        }
-
-        // RFC-HAL-084: Create a temporary FrameBatches for compatibility with existing update logic
+        // Create FrameBatches for compatibility with existing update logic
         let frame_batches = FrameBatches {
             batches: draw_plan.batches.clone(),
             total_vertices: draw_plan.total_vertices,
@@ -1180,7 +1103,7 @@ impl WgpuRenderer {
             path_clips: draw_plan.path_clips.clone(),
         };
 
-        // RFC-HAL-039: update GPU buffers using last frame layout.
+        // RFC-HAL-039: Update GPU buffers
         let update = self.build_gpu_update(
             self.last_batches.as_ref(),
             &frame_batches,
@@ -1189,32 +1112,29 @@ impl WgpuRenderer {
         );
         self.apply_gpu_update(update);
 
-        // RFC-HAL-084: Build text quads from primitives (Compile phase)
-        // Text quad building requires glyph atlas (GPU), so it happens here not in DrawPlanBuilder.
+        // RFC-HAL-084: Build text quads from primitives (requires glyph atlas)
         let text_quads = self.build_text_quads_from_primitives(draw_plan);
 
-        // Build text vertex/index buffers
+        // Build and upload text vertex/index buffers
         let (text_vertices, text_indices) = self.build_text_buffers(&text_quads);
         self.update_text_gpu_buffers(&text_vertices, &text_indices);
 
-        // RFC-HAL-040 Stage 5: Touch atlas texture if text is being drawn this frame.
-        // This updates epoch_last_used for lifetime tracking.
+        // RFC-HAL-040 Stage 5: Touch atlas texture if text is being drawn
         if !text_quads.is_empty() {
             let atlas_texture_id = self.glyph_atlas.texture_id;
             self.gpu_arena.touch(atlas_texture_id, self.frame_epoch);
         }
 
-        // RFC-R-004: Upload path uniforms and build GPU batch from frame
+        // RFC-R-004: Upload path uniforms and prepare path batch
         self.upload_path_globals();
         self.upload_path_clips(&frame_batches);
         self.build_path_batch_from_frame(&frame_batches);
         self.path_renderer.prepare_frame(&self.device, &self.queue);
 
-        // RFC-R-020 Stage 14: Prepare rounded clips ring buffer for dynamic binding
+        // RFC-R-020 Stage 14: Prepare rounded clips
         let rounded_clip_offsets = self.prepare_rounded_clips(&frame_batches);
 
-        // DEBUG: Per-draw buffer test - create fresh buffer+bind_group per rect batch
-        // This tests whether shared GPU state is causing flicker
+        // Create per-batch globals buffers and bind groups
         let rect_globals_data = RectGlobalsUniform {
             viewport_size: [self.physical_width as f32, self.physical_height as f32],
             scale_factor: self.scale_factor,
@@ -1252,14 +1172,7 @@ impl WgpuRenderer {
             })
             .collect();
 
-        // ====================================================================
-        // RFC-HAL-064 Phase 5: Background Prepass
-        //
-        // Render ALL non-text batches to the background texture.
-        // This texture is sampled by the text shader for LCD-AA compositing.
-        // ====================================================================
-
-        // RFC-HAL-084: Clear color comes from DrawPlan
+        // Convert clear color to wgpu format
         let clear_color = wgpu::Color {
             r: draw_plan.clear_color.r as f64,
             g: draw_plan.clear_color.g as f64,
@@ -1267,24 +1180,71 @@ impl WgpuRenderer {
             a: draw_plan.clear_color.a as f64,
         };
 
-        // DEBUG: Log surface format and clear color for alpha probe
-        #[cfg(debug_assertions)]
-        {
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static FRAME_LOG: AtomicU64 = AtomicU64::new(0);
-            let count = FRAME_LOG.fetch_add(1, Ordering::Relaxed) + 1;
-            if count == 1 {
-                tracing::info!(
-                    "[ALPHA-PROBE] surface_format={:?} clear_color=({:.4},{:.4},{:.4},{:.4})",
-                    self.surface_config.format,
-                    draw_plan.clear_color.r,
-                    draw_plan.clear_color.g,
-                    draw_plan.clear_color.b,
-                    draw_plan.clear_color.a
-                );
-            }
-        }
+        // Remember batch layout for next frame diff
+        self.last_batches = Some(frame_batches.clone());
 
+        Ok(Some(CompiledDrawPlan {
+            surface_output,
+            frame_batches,
+            text_quads,
+            rounded_clip_offsets,
+            per_batch_globals,
+            clear_color,
+        }))
+    }
+
+    /// RFC-HAL-084: Execute phase — encode draw commands from CompiledDrawPlan.
+    ///
+    /// This method performs ONLY command encoding. All GPU buffer uploads
+    /// have already been done in the compile() phase.
+    ///
+    /// # Arguments
+    ///
+    /// * `compiled` - The CompiledDrawPlan produced by `compile()`.
+    ///
+    /// # Returns
+    ///
+    /// - `RenderOutput` - Command buffer and surface for platform-layer submission
+    ///
+    /// # INV-COMPILE-003 Compliance
+    ///
+    /// This method does NO buffer writes. All uploads happen in compile().
+    ///
+    /// # INV-RG-013 Compliance
+    ///
+    /// This method does NOT call queue.submit() or surface.present().
+    /// The caller must use the returned RenderOutput to:
+    /// 1. Call queue.submit() with the command buffer
+    /// 2. Call surface_output.present()
+    /// 3. Call renderer.advance_frame() to update epoch
+    pub fn render(&mut self, compiled: CompiledDrawPlan) -> RenderOutput {
+        let view = compiled
+            .surface_output
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Render Encoder"),
+            });
+
+        // RFC-HAL-084: Execute phase — all data comes from CompiledDrawPlan
+        // No buffer uploads happen here (INV-COMPILE-003)
+
+        // Extract references from compiled for readability
+        let frame_batches = &compiled.frame_batches;
+        let text_quads = &compiled.text_quads;
+        let rounded_clip_offsets = &compiled.rounded_clip_offsets;
+        let per_batch_globals = &compiled.per_batch_globals;
+        let clear_color = compiled.clear_color;
+
+        // ====================================================================
+        // RFC-HAL-064 Phase 5: Background Prepass
+        //
+        // Render ALL non-text batches to the background texture.
+        // This texture is sampled by the text shader for LCD-AA compositing.
+        // ====================================================================
         {
             let mut bg_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Background Prepass"),
@@ -1292,7 +1252,6 @@ impl WgpuRenderer {
                     view: &self.text_bg_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        // Use theme-driven clear color (formerly hardcoded BLACK)
                         load: wgpu::LoadOp::Clear(clear_color),
                         store: wgpu::StoreOp::Store,
                     },
@@ -1303,13 +1262,11 @@ impl WgpuRenderer {
             });
 
             // Render ALL non-text pipelines to background texture
-            // This includes: Rect, Line, Image, Shape, Path
             if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer) {
                 bg_pass.set_pipeline(&self.rect_pipeline);
                 bg_pass.set_vertex_buffer(0, vb.slice(..));
                 bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
 
-                // DEBUG: Per-draw buffer test - track rect batch index for per-batch bind group
                 let mut rect_batch_idx = 0usize;
 
                 for batch in frame_batches.batches.iter() {
@@ -1625,15 +1582,13 @@ impl WgpuRenderer {
             }
         }
 
-        // RFC-HAL-039: remember this frame's batch layout for next diff.
-        self.last_batches = Some(frame_batches);
-
         // RFC-HAL-084: Return command buffer and surface for platform-layer submission
         // INV-RG-013: RenderGraph does not call queue.submit() or surface.present()
-        Ok(Some(RenderOutput {
+        // Note: last_batches is updated in compile(), not here
+        RenderOutput {
             command_buffer: encoder.finish(),
-            surface_output,
-        }))
+            surface_output: compiled.surface_output,
+        }
     }
 
     /// RFC-HAL-084: Advance frame epoch after successful GPU submission.

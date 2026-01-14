@@ -1,4 +1,5 @@
 pub mod batcher;
+pub mod compiled_draw_plan;
 pub mod draw_plan;
 pub mod draw_plan_builder;
 pub mod glyph_atlas;
@@ -11,6 +12,7 @@ pub mod staging_pool;
 pub mod text_vertex;
 pub mod wgpu_renderer;
 
+pub use compiled_draw_plan::CompiledDrawPlan;
 pub use draw_plan::{DrawPlan, RectVertex};
 pub use draw_plan_builder::DrawPlanBuilder;
 

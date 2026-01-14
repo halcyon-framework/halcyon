@@ -1188,9 +1188,12 @@ pub fn run_single_frame(
 
     // RFC-HAL-084: Build phase — consume scene to produce DrawPlan
     let draw_plan = draw_plan_builder.build(&scene);
-    // Render - RFC-HAL-084: Platform-layer submission (INV-RG-013)
-    match renderer.render(&draw_plan) {
-        Ok(Some(output)) => {
+    // RFC-HAL-084: Compile phase — GPU buffer uploads
+    match renderer.compile(&draw_plan) {
+        Ok(Some(compiled)) => {
+            // RFC-HAL-084: Execute phase — command encoding only
+            let output = renderer.render(compiled);
+            // Platform-layer submission (INV-RG-013)
             renderer
                 .queue()
                 .submit(std::iter::once(output.command_buffer));
@@ -1201,7 +1204,7 @@ pub fn run_single_frame(
             // Frame skipped
         }
         Err(e) => {
-            tracing::error!("Render error: {:?}", e);
+            tracing::error!("Compile error: {:?}", e);
         }
     }
 }
@@ -3926,9 +3929,12 @@ impl App {
 
                                 // RFC-HAL-084: Build phase — consume scene to produce DrawPlan
                                 let draw_plan = draw_plan_builder.build(&scene);
-                                // RFC-HAL-084: Platform-layer submission (INV-RG-013)
-                                match renderer.render(&draw_plan) {
-                                    Ok(Some(output)) => {
+                                // RFC-HAL-084: Compile phase — GPU buffer uploads
+                                match renderer.compile(&draw_plan) {
+                                    Ok(Some(compiled)) => {
+                                        // RFC-HAL-084: Execute phase — command encoding only
+                                        let output = renderer.render(compiled);
+                                        // Platform-layer submission (INV-RG-013)
                                         renderer.queue().submit(std::iter::once(output.command_buffer));
                                         output.surface_output.present();
                                         renderer.advance_frame();
@@ -3937,7 +3943,7 @@ impl App {
                                         // Frame skipped
                                     }
                                     Err(e) => {
-                                        tracing::error!("Render error: {:?}", e);
+                                        tracing::error!("Compile error: {:?}", e);
                                     }
                                 }
 

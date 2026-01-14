@@ -461,7 +461,7 @@ pub enum PrimitiveData {
 }
 
 /// Collection of batches for a single frame
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct FrameBatches {
     /// Ordered list of batches (render in order)
     pub batches: Vec<DrawBatch>,

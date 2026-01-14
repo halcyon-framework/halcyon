@@ -191,10 +191,12 @@ fn main() {
                             if let Some(frame) = scene_swapchain.latest() {
                                 // RFC-HAL-084: Build phase — consume scene to produce DrawPlan
                                 let draw_plan = draw_plan_builder.build(&frame.scene);
-                                // RFC-HAL-084: Platform-layer submission (INV-RG-013)
-                                match renderer.render(&draw_plan) {
-                                    Ok(Some(output)) => {
-                                        // Submit command buffer and present surface
+                                // RFC-HAL-084: Compile phase — GPU buffer uploads
+                                match renderer.compile(&draw_plan) {
+                                    Ok(Some(compiled)) => {
+                                        // RFC-HAL-084: Execute phase — command encoding only
+                                        let output = renderer.render(compiled);
+                                        // Platform-layer submission (INV-RG-013)
                                         renderer
                                             .queue()
                                             .submit(std::iter::once(output.command_buffer));
@@ -205,7 +207,7 @@ fn main() {
                                         // Frame skipped (unfocused, timeout, etc.)
                                     }
                                     Err(e) => {
-                                        tracing::error!("Render error: {:?}", e);
+                                        tracing::error!("Compile error: {:?}", e);
                                     }
                                 }
                             }

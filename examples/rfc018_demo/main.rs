@@ -15,6 +15,7 @@ use halcyon::core::scene::SceneSwapchain;
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::platform::window::{HalcyonEvent, convert_modifiers, convert_window_event};
 use halcyon::prelude::*;
+use halcyon::renderer::DrawPlanBuilder;
 use halcyon::widgets::screen_host::ScreenHost;
 use screens::MainScreen;
 use std::sync::Arc;
@@ -42,6 +43,9 @@ fn main() {
         physical_size.width,
         physical_size.height,
     ));
+
+    // RFC-HAL-084: DrawPlanBuilder owns Build phase
+    let mut draw_plan_builder = DrawPlanBuilder::new();
 
     // Channel and swapchain setup
     let (input_tx, input_rx) = mpsc::channel::<RawInputEvent>();
@@ -163,8 +167,25 @@ fn main() {
                         }
                         WinitWindowEvent::RedrawRequested => {
                             if let Some(frame) = scene_swapchain.latest() {
-                                if let Err(e) = renderer.render(&frame.scene) {
-                                    tracing::error!("Render error: {:?}", e);
+                                // RFC-HAL-084: Build phase
+                                let draw_plan = draw_plan_builder.build(&frame.scene);
+                                // RFC-HAL-084: Compile phase
+                                match renderer.compile(&draw_plan) {
+                                    Ok(Some(compiled)) => {
+                                        // RFC-HAL-084: Execute phase
+                                        let output = renderer.render(compiled);
+                                        renderer
+                                            .queue()
+                                            .submit(std::iter::once(output.command_buffer));
+                                        output.surface_output.present();
+                                        renderer.advance_frame();
+                                    }
+                                    Ok(None) => {
+                                        // Frame skipped
+                                    }
+                                    Err(e) => {
+                                        tracing::error!("Compile error: {:?}", e);
+                                    }
                                 }
                             }
                         }
