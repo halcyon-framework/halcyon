@@ -1506,6 +1506,28 @@ impl WgpuRenderer {
                     }
                     render_pass.set_scissor_rect(sx, sy, sw, sh);
 
+                    // DEBUG: Log draw calls for scrollbar batches (z=7)
+                    #[cfg(debug_assertions)]
+                    if batch.key.z_layer == 7 {
+                        use std::sync::atomic::{AtomicU64, Ordering};
+                        static SCROLLBAR_DRAW_LOG: AtomicU64 = AtomicU64::new(0);
+                        let count = SCROLLBAR_DRAW_LOG.fetch_add(1, Ordering::Relaxed) + 1;
+                        if count <= 5 {
+                            eprintln!(
+                                "[SCROLLBAR-DRAW] batch_idx={} z={} clip_hash={} indices={}..{} scissor=({},{},{},{})",
+                                batch_idx,
+                                batch.key.z_layer,
+                                batch.key.clip_hash,
+                                batch.index_range.start,
+                                batch.index_range.end(),
+                                sx,
+                                sy,
+                                sw,
+                                sh
+                            );
+                        }
+                    }
+
                     let start = batch.index_range.start;
                     let end = batch.index_range.end();
                     render_pass.draw_indexed(start..end, 0, 0..1);

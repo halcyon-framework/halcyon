@@ -65,25 +65,8 @@ fn get_scale_factor() -> f32 {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    // DEBUG: Force magenta output for all rects to diagnose z-order issues
-    // If scrollbar still appears "transparent", it's occlusion (drawn behind content)
-    return vec4<f32>(1.0, 0.0, 1.0, 1.0);
-
     // All outputs use premultiplied alpha: (r*a, g*a, b*a, a)
     let c = input.color;
-
-    // DEBUG: Uncomment to bypass ALL clip logic and force full opacity
-    // If thumb becomes opaque with this line, the clip path is the issue
-    // return vec4<f32>(c.rgb * c.a, c.a);
-
-    // DEBUG: Check if input alpha is correct
-    // If thumb appears transparent, the issue is in vertex color, not shader
-    // Uncomment to force full alpha: let c = vec4<f32>(input.color.rgb, 1.0);
-
-    // DEBUG: Visualize input alpha - green=1.0, red=0.0, yellow=0.5
-    // If scrollbar shows green, input alpha is correct (issue is in shader logic)
-    // If scrollbar shows red/yellow, input alpha is wrong (issue is upstream)
-    // return vec4<f32>(1.0 - c.a, c.a, 0.0, 1.0);
 
     // RFC-R-020: Global toggle - when disabled, skip all clipping
     if (!is_rounded_clip_enabled()) {

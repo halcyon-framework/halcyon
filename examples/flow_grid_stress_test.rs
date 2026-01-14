@@ -48,7 +48,7 @@ fn main() {
     println!("===================================================");
 
     let app =
-        App::new(AppConfig::new("FlowGrid Stress Test - 100 Buttons").with_size(800.0, 600.0));
+        App::new(AppConfig::new("FlowGrid Stress Test - 100 Buttons").with_size(400.0, 400.0));
     app.run(FlowGridStressScreen::new());
 }
 

@@ -855,31 +855,27 @@ impl Batcher {
         // RFC-HAL-086 Stage 7: Apply scroll offset (content shifts by -offset)
         let scrolled_rect = self.apply_scroll_to_rect(rect);
 
-        // DEBUG: Log color values sent to rect pipeline
-        #[cfg(debug_assertions)]
-        {
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static ROUNDED_RECT_COLOR_LOG: AtomicU64 = AtomicU64::new(0);
-            let count = ROUNDED_RECT_COLOR_LOG.fetch_add(1, Ordering::Relaxed) + 1;
-            if count <= 10 {
-                tracing::info!(
-                    "[ALPHA-PROBE] add_rounded_rect: color=({:.4},{:.4},{:.4},{:.4}) rect=({:.1},{:.1},{:.1},{:.1}) r={:.1} z={}",
-                    color.r,
-                    color.g,
-                    color.b,
-                    color.a,
-                    scrolled_rect.x,
-                    scrolled_rect.y,
-                    scrolled_rect.width,
-                    scrolled_rect.height,
-                    radius,
-                    z_index
-                );
-            }
-        }
-
         // Route through rect pipeline (same batching as Rect)
         let clip_state = self.clip_state();
+
+        // DEBUG: Log scrollbar primitives (z=7) to diagnose transparency issue
+        #[cfg(debug_assertions)]
+        if z_index == 7 {
+            eprintln!(
+                "[SCROLLBAR-DEBUG] RoundedRect z={} clip_hash={} rect=({:.1},{:.1},{:.1},{:.1}) color=({:.3},{:.3},{:.3},{:.3})",
+                z_index,
+                clip_state.hash,
+                scrolled_rect.x,
+                scrolled_rect.y,
+                scrolled_rect.width,
+                scrolled_rect.height,
+                color.r,
+                color.g,
+                color.b,
+                color.a
+            );
+        }
+
         let key = DrawBatchKey::rect(clip_state.hash, z_index);
         let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
