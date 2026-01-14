@@ -1,0 +1,288 @@
+//! Surface stack management for the compositor.
+//!
+//! RFC-HAL-081A Phase 1: Ordered surface stack.
+
+use super::surface::{SurfaceDescriptor, SurfaceId, SurfaceState, SurfaceVisibility};
+use crate::core::math::RectF;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Global surface ID counter.
+static NEXT_SURFACE_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Generate a unique surface ID.
+fn next_surface_id() -> SurfaceId {
+    SurfaceId::new(NEXT_SURFACE_ID.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Ordered stack of compositor surfaces.
+///
+/// Maintains surfaces in z-order (lowest first) for composition.
+/// Provides mutation APIs for surface management and immutable
+/// snapshots for downstream consumers.
+///
+/// # Ordering Invariant
+///
+/// Surfaces are always ordered by z_index (ascending).
+/// After any mutation that affects z_index, the stack is re-sorted.
+#[derive(Debug, Default)]
+pub struct SurfaceStack {
+    /// Surfaces ordered by z_index (lowest first).
+    surfaces: Vec<SurfaceState>,
+    /// Flag indicating if the stack needs re-sorting.
+    needs_sort: bool,
+}
+
+impl SurfaceStack {
+    /// Create a new empty surface stack.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Create a new surface and add it to the stack.
+    ///
+    /// The stack will be re-sorted to maintain z-order.
+    pub fn create_surface(&mut self, z_index: i32, bounds: RectF) -> SurfaceId {
+        let id = next_surface_id();
+        let state = SurfaceState::new(id, z_index, bounds);
+        self.surfaces.push(state);
+        self.needs_sort = true;
+        self.ensure_sorted();
+        id
+    }
+
+    /// Remove a surface from the stack.
+    ///
+    /// Returns `true` if the surface was found and removed.
+    pub fn destroy_surface(&mut self, id: SurfaceId) -> bool {
+        if let Some(idx) = self.find_index(id) {
+            self.surfaces.remove(idx);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Update a surface's z-index.
+    ///
+    /// The stack will be re-sorted.
+    pub fn set_z_index(&mut self, id: SurfaceId, z_index: i32) {
+        if let Some(idx) = self.find_index(id) {
+            self.surfaces[idx].z_index = z_index;
+            self.needs_sort = true;
+            self.ensure_sorted();
+        }
+    }
+
+    /// Update a surface's bounds.
+    pub fn set_bounds(&mut self, id: SurfaceId, bounds: RectF) {
+        if let Some(idx) = self.find_index(id) {
+            self.surfaces[idx].bounds = bounds;
+        }
+    }
+
+    /// Update a surface's clip rectangle.
+    pub fn set_clip(&mut self, id: SurfaceId, clip: Option<RectF>) {
+        if let Some(idx) = self.find_index(id) {
+            self.surfaces[idx].clip = clip;
+        }
+    }
+
+    /// Update a surface's visibility.
+    pub fn set_visibility(&mut self, id: SurfaceId, visibility: SurfaceVisibility) {
+        if let Some(idx) = self.find_index(id) {
+            self.surfaces[idx].visibility = visibility;
+        }
+    }
+
+    /// Update a surface's opacity.
+    pub fn set_opacity(&mut self, id: SurfaceId, opacity: f32) {
+        if let Some(idx) = self.find_index(id) {
+            self.surfaces[idx].opacity = opacity;
+        }
+    }
+
+    /// Set the scene key for a surface.
+    pub fn set_scene_key(&mut self, id: SurfaceId, scene_key: u64) {
+        if let Some(idx) = self.find_index(id) {
+            self.surfaces[idx].scene_key = scene_key;
+        }
+    }
+
+    /// Get a snapshot of the surface stack for rendering.
+    ///
+    /// The snapshot is an immutable, ordered list of surface descriptors.
+    pub fn snapshot(&self) -> SurfaceStackSnapshot {
+        SurfaceStackSnapshot {
+            surfaces: self.surfaces.iter().map(|s| s.to_descriptor()).collect(),
+        }
+    }
+
+    /// Get the number of surfaces.
+    pub fn len(&self) -> usize {
+        self.surfaces.len()
+    }
+
+    /// Check if the stack is empty.
+    pub fn is_empty(&self) -> bool {
+        self.surfaces.is_empty()
+    }
+
+    /// Check if a surface exists in the stack.
+    pub fn contains(&self, id: SurfaceId) -> bool {
+        self.find_index(id).is_some()
+    }
+
+    /// Get a surface state by ID (internal use).
+    ///
+    /// For external consumers, use `snapshot()` to get immutable descriptors.
+    pub(super) fn get_state(&self, id: SurfaceId) -> Option<&SurfaceState> {
+        self.find_index(id).map(|idx| &self.surfaces[idx])
+    }
+
+    /// Find the index of a surface by ID.
+    fn find_index(&self, id: SurfaceId) -> Option<usize> {
+        self.surfaces.iter().position(|s| s.id == id)
+    }
+
+    /// Ensure the stack is sorted by z_index.
+    fn ensure_sorted(&mut self) {
+        if self.needs_sort {
+            self.surfaces.sort_by_key(|s| s.z_index);
+            self.needs_sort = false;
+        }
+    }
+}
+
+/// Immutable snapshot of the surface stack.
+///
+/// This is the primary interface for downstream consumers
+/// (DrawPlanBuilder, EventFlow router).
+///
+/// # INV-COMP-P03 Compliance
+///
+/// The snapshot provides "ordered, inspectable SurfaceStack descriptors"
+/// that upstream systems consume without compositor involvement in
+/// the actual routing or rendering execution.
+#[derive(Debug, Clone)]
+pub struct SurfaceStackSnapshot {
+    surfaces: Vec<SurfaceDescriptor>,
+}
+
+impl SurfaceStackSnapshot {
+    /// Iterate over surfaces in z-order (lowest first).
+    pub fn iter(&self) -> impl Iterator<Item = &SurfaceDescriptor> {
+        self.surfaces.iter()
+    }
+
+    /// Iterate over surfaces in reverse z-order (highest first).
+    ///
+    /// Useful for hit-testing (by upstream systems, not compositor).
+    pub fn iter_top_down(&self) -> impl Iterator<Item = &SurfaceDescriptor> {
+        self.surfaces.iter().rev()
+    }
+
+    /// Get the number of surfaces.
+    pub fn len(&self) -> usize {
+        self.surfaces.len()
+    }
+
+    /// Check if the snapshot is empty.
+    pub fn is_empty(&self) -> bool {
+        self.surfaces.is_empty()
+    }
+
+    /// Get visible surfaces only.
+    pub fn visible(&self) -> impl Iterator<Item = &SurfaceDescriptor> {
+        self.surfaces.iter().filter(|s| s.is_visible())
+    }
+
+    /// Get a surface by ID.
+    pub fn get(&self, id: SurfaceId) -> Option<&SurfaceDescriptor> {
+        self.surfaces.iter().find(|s| s.id == id)
+    }
+
+    /// Get a slice of all surfaces.
+    pub fn as_slice(&self) -> &[SurfaceDescriptor] {
+        &self.surfaces
+    }
+}
+
+impl<'a> IntoIterator for &'a SurfaceStackSnapshot {
+    type Item = &'a SurfaceDescriptor;
+    type IntoIter = std::slice::Iter<'a, SurfaceDescriptor>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.surfaces.iter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_surface_stack_ordering() {
+        let mut stack = SurfaceStack::new();
+
+        let id1 = stack.create_surface(10, RectF::new(0.0, 0.0, 100.0, 100.0));
+        let id2 = stack.create_surface(5, RectF::new(0.0, 0.0, 100.0, 100.0));
+        let id3 = stack.create_surface(15, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+        let snapshot = stack.snapshot();
+        let surfaces: Vec<_> = snapshot.iter().collect();
+
+        // Should be in z-order: 5, 10, 15
+        assert_eq!(surfaces[0].z_index, 5);
+        assert_eq!(surfaces[0].id, id2);
+        assert_eq!(surfaces[1].z_index, 10);
+        assert_eq!(surfaces[1].id, id1);
+        assert_eq!(surfaces[2].z_index, 15);
+        assert_eq!(surfaces[2].id, id3);
+    }
+
+    #[test]
+    fn test_surface_visibility_filter() {
+        let mut stack = SurfaceStack::new();
+
+        let id1 = stack.create_surface(1, RectF::new(0.0, 0.0, 100.0, 100.0));
+        let id2 = stack.create_surface(2, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+        stack.set_visibility(id1, SurfaceVisibility::Hidden);
+
+        let snapshot = stack.snapshot();
+        let visible: Vec<_> = snapshot.visible().collect();
+
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].id, id2);
+    }
+
+    #[test]
+    fn test_surface_opacity() {
+        let mut stack = SurfaceStack::new();
+        let id = stack.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+        stack.set_opacity(id, 0.5);
+
+        let snapshot = stack.snapshot();
+        let surface = snapshot.get(id).unwrap();
+        assert_eq!(surface.opacity, 0.5);
+    }
+
+    #[test]
+    fn test_surface_occlusion() {
+        let mut stack = SurfaceStack::new();
+        let id = stack.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+        let snapshot = stack.snapshot();
+        let surface = snapshot.get(id).unwrap();
+
+        // Fully opaque, no clip = fully occluding
+        assert!(surface.is_fully_occluding());
+
+        // Make it semi-transparent
+        stack.set_opacity(id, 0.5);
+        let snapshot = stack.snapshot();
+        let surface = snapshot.get(id).unwrap();
+        assert!(!surface.is_fully_occluding());
+    }
+}

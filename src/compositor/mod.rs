@@ -1,0 +1,267 @@
+//! RFC-HAL-081 Phase 1: Compositor Core Surfaces
+//!
+//! This module implements the compositor subsystem under RFC-HAL-081A enforcement.
+//!
+//! # Authority Boundaries (RFC-HAL-081A, RFC-HAL-150)
+//!
+//! The compositor MUST NOT:
+//! - Perform hit-testing at any level (INV-COMP-N11)
+//! - Decide capture, dismissal, focus, or modality (INV-COMP-N12)
+//! - Mutate widget geometry (INV-COMP-N01)
+//! - Participate in layout computation (INV-COMP-N02)
+//! - Resolve styles, themes, or visual properties (INV-COMP-N03)
+//! - Own widgets (INV-COMP-N04)
+//! - Own SceneGraph nodes (INV-COMP-N05)
+//! - Generate visuals not backed by surfaces/layers (INV-COMP-N06)
+//!
+//! The compositor MAY ONLY:
+//! - Order surfaces by z-index (INV-COMP-P01)
+//! - Composite layers into final output (INV-COMP-P02)
+//! - Expose ordered SurfaceStack descriptors (INV-COMP-P03)
+//! - Hand off to RenderGraph/swapchain (INV-COMP-P04)
+//! - Track surface lifetime (INV-COMP-P05)
+//! - Apply surface-level occlusion (INV-COMP-P06)
+//! - Expose bounds/clips/transforms (INV-COMP-P07)
+//!
+//! # Phase 1 Scope
+//!
+//! - Single window only
+//! - Core surfaces and surface stack
+//! - No overlays, modal, capture, or focus
+
+mod stack;
+mod surface;
+
+pub use stack::{SurfaceStack, SurfaceStackSnapshot};
+pub use surface::{SurfaceDescriptor, SurfaceId, SurfaceVisibility};
+
+use crate::core::math::RectF;
+
+/// Compositor state for a single window.
+///
+/// RFC-HAL-081A Phase 1: Core surfaces only.
+/// Manages an ordered stack of surfaces for composition.
+///
+/// # Invariants
+///
+/// - Does NOT own widgets or SceneGraph nodes (INV-COMP-N04, INV-COMP-N05)
+/// - Does NOT perform hit-testing (INV-COMP-N11, STOP-08)
+/// - Does NOT route input or decide focus (INV-COMP-N12)
+/// - Surfaces are identified by opaque SurfaceId handles
+#[derive(Debug)]
+pub struct Compositor {
+    /// Ordered surface stack (lowest z-index first)
+    stack: SurfaceStack,
+    /// Viewport bounds for the compositor's window
+    viewport: RectF,
+}
+
+impl Compositor {
+    /// Create a new compositor for a single window.
+    ///
+    /// # Arguments
+    ///
+    /// * `viewport` - The window's viewport bounds in logical coordinates
+    pub fn new(viewport: RectF) -> Self {
+        Self {
+            stack: SurfaceStack::new(),
+            viewport,
+        }
+    }
+
+    /// Update the viewport bounds.
+    ///
+    /// Called when the window is resized.
+    pub fn set_viewport(&mut self, viewport: RectF) {
+        self.viewport = viewport;
+    }
+
+    /// Get the current viewport bounds.
+    pub fn viewport(&self) -> RectF {
+        self.viewport
+    }
+
+    /// Create a new surface and add it to the stack.
+    ///
+    /// Returns the SurfaceId for the new surface.
+    ///
+    /// # Arguments
+    ///
+    /// * `z_index` - Z-order for the surface (higher = on top)
+    /// * `bounds` - Surface bounds in logical coordinates
+    pub fn create_surface(&mut self, z_index: i32, bounds: RectF) -> SurfaceId {
+        self.stack.create_surface(z_index, bounds)
+    }
+
+    /// Remove a surface from the stack.
+    ///
+    /// # Returns
+    ///
+    /// `true` if the surface was found and removed, `false` otherwise.
+    pub fn destroy_surface(&mut self, id: SurfaceId) -> bool {
+        self.stack.destroy_surface(id)
+    }
+
+    /// Update a surface's z-index.
+    ///
+    /// The stack will be re-sorted to maintain z-order.
+    pub fn set_surface_z_index(&mut self, id: SurfaceId, z_index: i32) {
+        self.stack.set_z_index(id, z_index);
+    }
+
+    /// Update a surface's bounds.
+    pub fn set_surface_bounds(&mut self, id: SurfaceId, bounds: RectF) {
+        self.stack.set_bounds(id, bounds);
+    }
+
+    /// Update a surface's clip rectangle.
+    pub fn set_surface_clip(&mut self, id: SurfaceId, clip: Option<RectF>) {
+        self.stack.set_clip(id, clip);
+    }
+
+    /// Update a surface's visibility.
+    pub fn set_surface_visibility(&mut self, id: SurfaceId, visibility: SurfaceVisibility) {
+        self.stack.set_visibility(id, visibility);
+    }
+
+    /// Update a surface's opacity.
+    ///
+    /// # Arguments
+    ///
+    /// * `opacity` - Opacity value in range [0.0, 1.0]
+    pub fn set_surface_opacity(&mut self, id: SurfaceId, opacity: f32) {
+        self.stack.set_opacity(id, opacity.clamp(0.0, 1.0));
+    }
+
+    /// Associate a scene key with a surface.
+    ///
+    /// This key is used by the renderer to identify which scene content
+    /// belongs to which surface. The compositor does NOT own the scene;
+    /// it only tracks the association via an opaque key.
+    ///
+    /// # INV-COMP-N05 Compliance
+    ///
+    /// The scene_key is an opaque u64 identifier, not a reference to
+    /// SceneGraph nodes. Ownership remains with the scene producer.
+    pub fn set_surface_scene_key(&mut self, id: SurfaceId, scene_key: u64) {
+        self.stack.set_scene_key(id, scene_key);
+    }
+
+    /// Get a snapshot of the surface stack for rendering.
+    ///
+    /// Returns an immutable, ordered list of surface descriptors
+    /// suitable for consumption by DrawPlanBuilder.
+    ///
+    /// # INV-COMP-P03 Compliance
+    ///
+    /// This is the primary interface for downstream consumers
+    /// (EventFlow, RenderGraph). The compositor exposes descriptors
+    /// but does not execute routing or rendering.
+    pub fn snapshot(&self) -> SurfaceStackSnapshot {
+        self.stack.snapshot()
+    }
+
+    /// Get the number of surfaces in the stack.
+    pub fn surface_count(&self) -> usize {
+        self.stack.len()
+    }
+
+    /// Check if a surface exists.
+    pub fn has_surface(&self, id: SurfaceId) -> bool {
+        self.stack.contains(id)
+    }
+
+    /// Get a surface descriptor by ID.
+    ///
+    /// Returns `None` if the surface does not exist.
+    /// Note: This creates a temporary descriptor. For batch access, use `snapshot()`.
+    pub fn get_surface(&self, id: SurfaceId) -> Option<SurfaceDescriptor> {
+        self.stack.get_state(id).map(|s| s.to_descriptor())
+    }
+}
+
+// ============================================================================
+// Authority Firewall (STOP-08 enforcement)
+// ============================================================================
+
+/// Compile-time enforcement: compositor module MUST NOT import these modules.
+///
+/// This is a documentation marker. Actual enforcement is via code review
+/// and the module structure itself (no `use` statements for forbidden modules).
+///
+/// Forbidden imports (RFC-HAL-081A STOP-08):
+/// - crate::core::widget (widget ownership)
+/// - crate::core::event_router (input routing)
+/// - crate::core::layout (layout participation)
+/// - crate::core::style (style resolution)
+///
+/// The compositor module has NO imports from these modules.
+/// Any future import would be a STOP-08 violation.
+#[doc(hidden)]
+mod _authority_firewall {
+    // This module exists solely to document the authority boundary.
+    // It contains no code.
+    //
+    // If you need to add an import to the compositor module, check
+    // RFC-HAL-081A first. Imports from widget/event_router/layout/style
+    // are FORBIDDEN and require RFC amendment.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_compositor_create_surface() {
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        let id = compositor.create_surface(0, RectF::new(0.0, 0.0, 400.0, 300.0));
+        assert!(compositor.has_surface(id));
+        assert_eq!(compositor.surface_count(), 1);
+    }
+
+    #[test]
+    fn test_compositor_destroy_surface() {
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        let id = compositor.create_surface(0, RectF::new(0.0, 0.0, 400.0, 300.0));
+        assert!(compositor.destroy_surface(id));
+        assert!(!compositor.has_surface(id));
+        assert_eq!(compositor.surface_count(), 0);
+    }
+
+    #[test]
+    fn test_compositor_snapshot_ordering() {
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+
+        // Create surfaces with different z-indices
+        let id1 = compositor.create_surface(10, RectF::new(0.0, 0.0, 100.0, 100.0));
+        let id2 = compositor.create_surface(5, RectF::new(0.0, 0.0, 100.0, 100.0));
+        let id3 = compositor.create_surface(15, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+        let snapshot = compositor.snapshot();
+        let surfaces: Vec<_> = snapshot.iter().collect();
+
+        // Should be ordered by z-index: id2 (5), id1 (10), id3 (15)
+        assert_eq!(surfaces.len(), 3);
+        assert_eq!(surfaces[0].id, id2);
+        assert_eq!(surfaces[1].id, id1);
+        assert_eq!(surfaces[2].id, id3);
+    }
+
+    #[test]
+    fn test_compositor_z_index_update() {
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+
+        let id1 = compositor.create_surface(10, RectF::new(0.0, 0.0, 100.0, 100.0));
+        let id2 = compositor.create_surface(5, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+        // Change id2's z-index to be higher than id1
+        compositor.set_surface_z_index(id2, 20);
+
+        let snapshot = compositor.snapshot();
+        let surfaces: Vec<_> = snapshot.iter().collect();
+
+        // Now id1 (10) should come before id2 (20)
+        assert_eq!(surfaces[0].id, id1);
+        assert_eq!(surfaces[1].id, id2);
+    }
+}
