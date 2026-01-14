@@ -1,0 +1,115 @@
+//! RFC-HAL-081A Phase 1 ABI Guard
+//!
+//! This module provides compile-time enforcement that Phase 1 compositor
+//! structs remain frozen. Any structural change to SurfaceDescriptor or
+//! SurfaceState will cause compilation or test failures.
+//!
+//! # Enforcement Mechanism
+//!
+//! 1. Exhaustive pattern matching on struct fields (compile-time)
+//! 2. Size assertions to detect hidden fields (test-time)
+//! 3. Field count validation via destructuring (compile-time)
+//!
+//! # How to Trigger Failure
+//!
+//! Adding a field to SurfaceDescriptor or SurfaceState will cause:
+//! - `error[E0027]: pattern does not mention field `new_field``
+//!
+//! This is mechanical enforcement, not review-based.
+
+#[cfg(test)]
+mod tests {
+    // Module-relative imports - no visibility widening required
+    use super::super::Compositor;
+    use super::super::surface::{SurfaceDescriptor, SurfaceState, SurfaceVisibility};
+    use crate::core::math::RectF;
+
+    /// PHASE-1 ABI GUARD: SurfaceDescriptor field set is frozen.
+    ///
+    /// This test uses exhaustive destructuring. If ANY field is added to
+    /// SurfaceDescriptor, this test will FAIL TO COMPILE with:
+    /// `error[E0027]: pattern does not mention field `<new_field>``
+    ///
+    /// Allowed fields (RFC-HAL-081A):
+    /// - id, z_index, bounds, clip, visibility, opacity, scene_key
+    #[test]
+    fn phase1_surface_descriptor_abi_frozen() {
+        // Obtain SurfaceId through Compositor (no visibility widening)
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
+        let descriptor = compositor.get_surface(surface_id).unwrap();
+
+        // Exhaustive destructuring - compile fails if fields added/removed
+        let SurfaceDescriptor {
+            id: _,
+            z_index: _,
+            bounds: _,
+            clip: _,
+            visibility: _,
+            opacity: _,
+            scene_key: _,
+        } = descriptor;
+
+        // Size assertion as secondary guard
+        let size = std::mem::size_of::<SurfaceDescriptor>();
+        assert!(
+            size <= 128,
+            "SurfaceDescriptor size changed unexpectedly: {} bytes. Phase 1 ABI violation?",
+            size
+        );
+    }
+
+    /// PHASE-1 ABI GUARD: SurfaceState field set is frozen.
+    ///
+    /// Same mechanism as SurfaceDescriptor guard.
+    /// Uses module-relative access to SurfaceState (pub(super) visibility).
+    #[test]
+    fn phase1_surface_state_abi_frozen() {
+        // Obtain SurfaceId through Compositor
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+        // Create SurfaceState via module-relative access (pub(super) is accessible)
+        let state = SurfaceState::new(surface_id, 0, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+        // Exhaustive destructuring - compile fails if fields added/removed
+        let SurfaceState {
+            id: _,
+            z_index: _,
+            bounds: _,
+            clip: _,
+            visibility: _,
+            opacity: _,
+            scene_key: _,
+        } = state;
+
+        // Size assertion as secondary guard
+        let size = std::mem::size_of::<SurfaceState>();
+        assert!(
+            size <= 128,
+            "SurfaceState size changed unexpectedly: {} bytes. Phase 1 ABI violation?",
+            size
+        );
+    }
+
+    /// Verify SurfaceDescriptor and SurfaceState have identical field sets.
+    ///
+    /// Phase 1 invariant: SurfaceState.to_descriptor() must be a 1:1 mapping.
+    #[test]
+    fn phase1_descriptor_state_field_parity() {
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        let surface_id = compositor.create_surface(10, RectF::new(1.0, 2.0, 3.0, 4.0));
+
+        let state = SurfaceState::new(surface_id, 10, RectF::new(1.0, 2.0, 3.0, 4.0));
+        let descriptor = state.to_descriptor();
+
+        // If fields diverge, this comparison will fail or not compile
+        assert_eq!(state.id, descriptor.id);
+        assert_eq!(state.z_index, descriptor.z_index);
+        assert_eq!(state.bounds, descriptor.bounds);
+        assert_eq!(state.clip, descriptor.clip);
+        assert_eq!(state.visibility, descriptor.visibility);
+        assert_eq!(state.opacity, descriptor.opacity);
+        assert_eq!(state.scene_key, descriptor.scene_key);
+    }
+}

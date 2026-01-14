@@ -35,6 +35,7 @@
 //! - `surface_role.rs`: Phase 2 additive contract (SurfaceRole, provenance, markers)
 //! - `stack.rs`: Surface stack management
 
+mod phase1_guard;
 mod stack;
 mod surface;
 mod surface_role;
