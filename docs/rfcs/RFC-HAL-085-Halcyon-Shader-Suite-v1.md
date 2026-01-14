@@ -1,3 +1,5 @@
+**Status: Historical. Superseded by RFC-HAL-085A. Not binding.**
+
 # RFC-HAL-085 — Halcyon Shader Suite v1
 
 **Status:** Draft

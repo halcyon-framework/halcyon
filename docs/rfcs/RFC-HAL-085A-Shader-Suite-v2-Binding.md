@@ -48,6 +48,14 @@ Those are defined elsewhere (e.g. RFC-R-020, RFC-R-021, layout RFCs).
 
 ---
 
+## 2.1 Enforcement Scope
+
+* RFC-HAL-085A is the sole binding shader contract.
+* Enforcement applies to shader modules/pipelines that are wired/compiled and used by the renderer.
+* Pipelines not yet wired/compiled (e.g., Image) are deferred; when wired, they MUST conform to 085A invariants (including existing INV-IMG-ALPHA-1 + deferral note).
+
+---
+
 ## 3. Canonical Shader Modules
 
 The following WGSL modules are canonical and mandatory:
