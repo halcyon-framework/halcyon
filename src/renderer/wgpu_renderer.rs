@@ -1043,6 +1043,18 @@ impl WgpuRenderer {
         &mut self,
         draw_plan: &crate::renderer::DrawPlan,
     ) -> Result<Option<CompiledDrawPlan>, wgpu::SurfaceError> {
+        // ====================================================================
+        // RFC-HAL-084: COMPILE PHASE — ALL GPU WRITES HAPPEN HERE
+        //
+        // INV-COMPILE-002: This is the ONLY function that performs:
+        // - queue.write_buffer() calls
+        // - Buffer allocations via GPU arena
+        // - Texture uploads (glyph atlas)
+        // - Uniform buffer updates
+        //
+        // If you need to write to GPU buffers, do it HERE, not in render().
+        // ====================================================================
+
         // Skip when unfocused to avoid macOS 1-second throttle
         if !self.window_focused {
             return Ok(None);
@@ -1179,6 +1191,23 @@ impl WgpuRenderer {
     /// 2. Call surface_output.present()
     /// 3. Call renderer.advance_frame() to update epoch
     pub fn render(&mut self, compiled: CompiledDrawPlan) -> RenderOutput {
+        // ====================================================================
+        // RFC-HAL-084: EXECUTE PHASE — COMMAND ENCODING ONLY
+        //
+        // INV-COMPILE-003: This function performs ZERO buffer writes.
+        // - No queue.write_buffer() calls
+        // - No buffer allocations
+        // - No texture uploads
+        //
+        // All GPU data was prepared in compile(). This function only:
+        // - Creates command encoder
+        // - Sets pipelines and bind groups
+        // - Issues draw calls
+        // - Returns command buffer for submission
+        //
+        // If you need GPU writes, add them to compile(), not here.
+        // ====================================================================
+
         let view = compiled
             .surface_output
             .texture
@@ -1189,9 +1218,6 @@ impl WgpuRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Render Encoder"),
             });
-
-        // RFC-HAL-084: Execute phase — all data comes from CompiledDrawPlan
-        // No buffer uploads happen here (INV-COMPILE-003)
 
         // Extract references from compiled for readability
         let frame_batches = &compiled.frame_batches;

@@ -22,7 +22,7 @@
 //! - DrawPlan can be constructed without GPU initialization
 //! - Batcher is owned here, not by renderer
 
-use crate::core::scene::{SceneGraph, SceneNode};
+use crate::core::scene::SceneGraph;
 use crate::renderer::batcher::Batcher;
 use crate::renderer::draw_plan::DrawPlan;
 

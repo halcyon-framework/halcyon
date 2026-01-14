@@ -25,7 +25,7 @@
 
 use crate::core::math::RectF;
 use crate::core::scene::Color;
-use crate::renderer::batcher::{ClipState, DrawBatch, DrawBatchKey, FlatPrimitive, PipelineId};
+use crate::renderer::batcher::{DrawBatch, FlatPrimitive, PipelineId};
 use crate::renderer::path::PathDraw;
 use bytemuck::{Pod, Zeroable};
 
@@ -107,63 +107,37 @@ pub struct DrawPlan {
     /// Flattened primitives from scene traversal.
     /// Includes PrimitiveData::Text for text rendering.
     /// Used by renderer to build rect vertices and text quads.
-    pub primitives: Vec<FlatPrimitive>,
+    pub(crate) primitives: Vec<FlatPrimitive>,
 
     // ========================================================================
     // Path Pipeline Data
     // ========================================================================
     /// Path draws for the path pipeline.
-    pub path_draws: Vec<PathDraw>,
+    pub(crate) path_draws: Vec<PathDraw>,
     /// Unique clip rectangles for path rendering.
     /// Index 0 is always the fullscreen clip (no clipping).
     /// PathDraw.clip_id indexes into this array.
-    pub path_clips: Vec<RectF>,
+    pub(crate) path_clips: Vec<RectF>,
 
     // ========================================================================
     // Batch Metadata
     // ========================================================================
     /// Draw batches with vertex/index ranges and clip state.
-    pub batches: Vec<DrawBatch>,
+    pub(crate) batches: Vec<DrawBatch>,
     /// Total vertex count (for buffer allocation).
-    pub total_vertices: u32,
+    pub(crate) total_vertices: u32,
     /// Total index count (for buffer allocation).
-    pub total_indices: u32,
+    pub(crate) total_indices: u32,
 
     // ========================================================================
     // Frame Metadata
     // ========================================================================
     /// Clear color for the background.
-    pub clear_color: Color,
+    pub(crate) clear_color: Color,
 }
 
 impl DrawPlan {
-    /// Create an empty DrawPlan.
-    pub fn new() -> Self {
-        Self {
-            primitives: Vec::new(),
-            path_draws: Vec::new(),
-            path_clips: Vec::new(),
-            batches: Vec::new(),
-            total_vertices: 0,
-            total_indices: 0,
-            clear_color: Color::WHITE,
-        }
-    }
-
-    /// Create a DrawPlan with pre-allocated capacity.
-    pub fn with_capacity(primitive_capacity: usize, batch_capacity: usize) -> Self {
-        Self {
-            primitives: Vec::with_capacity(primitive_capacity),
-            path_draws: Vec::new(),
-            path_clips: Vec::new(),
-            batches: Vec::with_capacity(batch_capacity),
-            total_vertices: 0,
-            total_indices: 0,
-            clear_color: Color::WHITE,
-        }
-    }
-
-    /// Get batches for a specific pipeline.
+    /// Get batches for a specific pipeline (read-only access).
     pub fn batches_for_pipeline(&self, pipeline: PipelineId) -> impl Iterator<Item = &DrawBatch> {
         self.batches
             .iter()
@@ -180,11 +154,5 @@ impl DrawPlan {
     /// Check if there are any path draws.
     pub fn has_paths(&self) -> bool {
         !self.path_draws.is_empty()
-    }
-}
-
-impl Default for DrawPlan {
-    fn default() -> Self {
-        Self::new()
     }
 }
