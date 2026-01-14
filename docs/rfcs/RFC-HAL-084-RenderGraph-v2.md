@@ -1,22 +1,27 @@
-# **RFC-HAL-084 — RenderGraph v2 (GPU Pass Orchestration Law)**
+# RFC-HAL-084 — RenderGraph v2 (GPU Pass Orchestration Law)
 
 **RFC-HAL-084**
 **RenderGraph v2 (GPU Pass Orchestration Law)**
 **Author:** Halcyon Architect
-**Status:** Design – Not Implemented
-**Version:** 1.0
+**Status:** Binding
+**Version:** 2.0
 
 **Depends On:**
 
+* RFC-HAL-002 Constitution and Architectural Invariants
 * RFC-HAL-004 WGPU/Winit Integration
 * RFC-HAL-005 Scene Graph
 * RFC-HAL-024 Unified Coordinate Model
 * RFC-HAL-028 Renderer Architecture v1
+* RFC-HAL-030 Presentation Policy and Swapchain Semantics
 * RFC-HAL-040 GPU Resource Lifetime & Pools
 * RFC-HAL-041 Unified Timing & Animation Clock
+* RFC-HAL-045 GPU Triple-Buffer Scene Streaming
 * RFC-HAL-081 The Halcyon Compositor v1
 * RFC-HAL-082 Multi-Window Architecture
 * RFC-HAL-083 Unified SceneGraph Diff Engine v2
+* RFC-HAL-083A SceneCache Dispatch Mandatory Wiring
+* RFC-HAL-150 Compositor Authority and Limits
 
 ---
 
@@ -28,80 +33,446 @@ The formal RenderGraph described in this RFC is not implemented. Rendering is cu
 
 ---
 
-**Implements:**
-A formal **RenderGraph v2** that drives all GPU work in Halcyon:
+## SECTION A — Purpose
 
-1. Pass graph (nodes + edges)
-2. Attachment/resource model (textures, buffers)
-3. Scheduling and execution (topological order)
-4. Integration with SceneGraph, Compositor, and R-series GPU RFCs
-5. Multi-window / multi-swapchain support
-6. Deterministic ordering for shapes, images, text, and effects
+This RFC defines the **binding invariants** and **authority boundaries** for the RenderGraph v2 system.
 
-This is the orchestration law for the GPU side of Halcyon.
+RenderGraph v2 is the **orchestration layer** for all GPU work in Halcyon. It receives compositor output, schedules GPU passes, and submits command buffers. It does not invent, interpret, or modify scene semantics.
 
----
+This document establishes:
 
-## **1. Motivation**
+* What RenderGraph **must do**
+* What RenderGraph **must never do**
+* The **phase separation** that governs all GPU orchestration
+* The **consumption rules** for SceneCache and compositor output
+* The **resource ownership** and lifetime constraints
 
-Current renderer has:
-
-* Implicit render pass order
-* Ad-hoc pipeline creation and binding
-* Weak separation between scene building and GPU work
-* No explicit notion of “graph” or dependencies
-* No standard way to insert new passes (blur, shadows, SDF, etc.)
-
-With compositor (081), diff engine (083), and R-series GPU RFCs, Halcyon now needs a **canonical RenderGraph**:
-
-* deterministic
-* explicit
-* composable
-* multi-window capable
+All implementation must conform to these invariants. Any violation is an architectural breach.
 
 ---
 
-## **2. Goals**
+## SECTION B — Binding Invariants
 
-### **2.1 Primary**
-
-* A single **RenderGraph** abstraction used by all targets
-* Clear pass ordering with explicit dependencies
-* Formal resource model for textures, attachments, and transient buffers
-* Integration with Compositor v1: swapchains as sinks, scene layers as sources
-* Support for multiple windows and surfaces
-
-### **2.2 Secondary**
-
-* Easy injection of extra passes (blur, SDF prepass, drop shadow, etc.)
-* Debug visualization of the graph
-* Deterministic pipeline state creation and reuse
+The following invariants are **law**. They govern all RenderGraph implementation, extension, and modification. Invariants use declarative, testable language. Forbidden behaviors are explicit.
 
 ---
 
-## **3. Architecture Overview**
+### INV-RG-001 — Orchestration Only
 
-High-level flow:
+RenderGraph owns **ordering, dependency resolution, and execution**.
+
+RenderGraph does NOT:
+
+* invent draw data
+* generate geometry
+* create resources from semantics
+* interpret scene meaning
+
+RenderGraph is downstream of all authority. It executes; it does not decide.
+
+---
+
+### INV-RG-002 — Single Consumer of SceneCache
+
+RenderGraph may consume SceneCache **only** during the Build phase.
+
+**Forbidden:**
+
+* Pass executors reading SceneCache directly
+* GPU callbacks accessing SceneCache
+* Any transitive read of SceneCache during Compile or Execute phases
+
+This is enforced transitively from RFC-HAL-083 and RFC-HAL-083A ordering guarantees.
+
+---
+
+### INV-RG-003 — Phase Separation Is Absolute
+
+RenderGraph has exactly **three phases**:
+
+1. **Build** — Pure CPU construction, no GPU objects created
+2. **Compile** — Resource resolution, logical-to-physical binding, no GPU commands
+3. **Execute** — GPU command encoding only
+
+**Invariant constraints:**
+
+* Cross-phase data access is forbidden
+* A pass executor cannot mutate graph structure
+* A pass executor cannot mutate resources
+* Phase boundaries are hard; no "soft" transitions exist
+
+---
+
+### INV-RG-004 — Deterministic Topology
+
+Given identical inputs (SceneCache + FramePlan), RenderGraph topology and pass order MUST be **bit-for-bit identical**.
+
+**Forbidden:**
+
+* Iteration over HashMap or HashSet without deterministic ordering
+* Any source of nondeterminism in graph construction
+* Timestamp-based or random ordering decisions
+
+Topology must be reproducible for debugging and testing.
+
+---
+
+### INV-RG-005 — Explicit Dependency Only
+
+A pass may execute **only** after all declared dependencies have completed.
+
+**Forbidden:**
+
+* Implicit ordering based on registration order
+* "Well-known" pass names that imply ordering
+* Hardcoded sequencing outside the dependency graph
+* Hidden dependencies not declared in the pass node
+
+All ordering must be explicit and inspectable.
+
+---
+
+### INV-RG-006 — No Semantic Authority
+
+RenderGraph does NOT decide **what** is drawn.
+
+RenderGraph decides only **when** and **where** GPU work executes.
+
+This aligns with RFC-HAL-150: RenderGraph is downstream of compositor authority. The compositor provides immutable render intent; RenderGraph schedules its execution.
+
+---
+
+### INV-RG-007 — Resource Ownership Boundary
+
+RenderGraph owns **logical resources only**:
+
+* Attachment descriptors
+* Buffer descriptors
+* Texture descriptors
+
+Physical GPU resources are acquired via RFC-HAL-040 pools during Compile/Execute phases.
+
+**Forbidden:**
+
+* RenderGraph retaining raw `wgpu::*` handles beyond a frame epoch
+* RenderGraph owning GPU memory directly
+* Pass executors storing GPU handles across frames
+
+---
+
+### INV-RG-008 — Resource Lifetime Is Frame-Scoped
+
+All RenderGraph resources are valid for **one frame epoch** unless explicitly marked external (swapchain).
+
+**Forbidden:**
+
+* Stashing GPU resources across frames
+* Caching render targets without explicit lifetime tier assignment (RFC-HAL-040)
+* Assuming resource validity beyond current frame
+
+Resources follow RFC-HAL-040 lifetime tiers. RenderGraph internal resources are Tier 2 (frame-bound) by default.
+
+---
+
+### INV-RG-009 — Swapchains Are Sinks, Never Sources
+
+Swapchain images are **terminal nodes** in the graph.
+
+**Forbidden:**
+
+* Reading from a swapchain attachment
+* Using swapchain as input to any pass
+* Sharing swapchain state between windows
+
+Multi-window graphs have multiple sinks. Each window has exactly one swapchain sink node.
+
+---
+
+### INV-RG-010 — Compositor Contract
+
+RenderGraph consumes compositor output as **immutable render intent**.
+
+**Forbidden:**
+
+* Reordering compositor layers
+* Reinterpreting z-order
+* Applying geometry changes to compositor output
+* Modifying blend modes or opacity not specified by compositor
+* Any operation that would violate INV-COMP-NO-LIES (RFC-HAL-150)
+
+Violation equals compositor authority breach.
+
+---
+
+### INV-RG-011 — No Hidden Passes
+
+Every GPU pass MUST correspond to a RenderGraph node.
+
+**Forbidden:**
+
+* Ad-hoc command encoder usage outside the graph
+* GPU submissions not represented in graph topology
+* "Helper" passes that bypass graph scheduling
+* Direct encoder access from outside pass executors
+
+All GPU work flows through RenderGraph. No exceptions.
+
+---
+
+### INV-RG-012 — Failure Visibility
+
+Graph construction failures MUST cause **hard failure**.
+
+Failure conditions include:
+
+* Cycles in dependency graph
+* Missing dependencies
+* Invalid resource references
+* Duplicate pass names
+* Resource format mismatches
+
+**Forbidden:**
+
+* Silent fallback to degraded behavior
+* Best-effort execution of partial graphs
+* Swallowing errors with default values
+* Continuing execution after structural failure
+
+Failures must be loud, immediate, and debuggable.
+
+---
+
+### INV-RG-013 — Presentation Isolation
+
+Present-mode policy (RFC-HAL-030) is applied **after** graph execution.
+
+**Forbidden:**
+
+* RenderGraph selecting present modes
+* RenderGraph controlling vsync behavior
+* RenderGraph making timing decisions
+* Coupling graph structure to presentation policy
+
+RenderGraph produces command buffers. Presentation layer decides when and how to present.
+
+---
+
+### INV-RG-014 — Triple-Buffer Compatibility
+
+RenderGraph consumes exactly **one immutable SceneFrame** per execution (RFC-HAL-045).
+
+**Invariant constraints:**
+
+* RenderGraph MUST NOT assume synchronization with the UI thread
+* RenderGraph MUST NOT block waiting for scene production
+* RenderGraph MUST treat SceneFrame as frozen/read-only
+* RenderGraph MUST NOT modify SceneFrame contents
+
+This preserves RFC-HAL-045 decoupling between UI and GPU threads.
+
+---
+
+### INV-RG-015 — Pass Executor Isolation
+
+Pass executors receive a **constrained context**.
+
+Pass executors MAY:
+
+* Encode GPU commands
+* Read from bound resources
+* Write to declared output attachments
+
+Pass executors MUST NOT:
+
+* Access graph structure
+* Modify other passes
+* Access SceneCache
+* Create new resources
+* Modify resource bindings
+
+Executors are sandboxed to their declared inputs/outputs.
+
+---
+
+### INV-RG-016 — Extension Rule
+
+Any new behavior requires a **new RFC** and **zero reinterpretation** of these invariants.
+
+New behaviors include:
+
+* Resource aliasing rules
+* Async pass execution
+* Subgraph merging
+* Pass reordering optimizations
+* Cross-frame resource persistence
+
+Extensions must explicitly declare compatibility with all INV-RG-* invariants.
+
+---
+
+## SECTION C — Authority Boundaries
+
+RenderGraph exists in a strict authority hierarchy:
+
+```
+RFC-HAL-002 (Constitution)
+    ↓
+RFC-HAL-150 (Compositor Authority)
+    ↓
+RFC-HAL-083/083A (SceneCache/Diff Engine)
+    ↓
+RFC-HAL-084 (RenderGraph — THIS RFC)
+    ↓
+RFC-HAL-040 (GPU Resource Pools)
+    ↓
+RFC-HAL-030 (Presentation Policy)
+```
+
+RenderGraph:
+
+* Receives authority from compositor (RFC-HAL-150)
+* Consumes SceneCache under RFC-HAL-083A ordering constraints
+* Delegates resource allocation to RFC-HAL-040 pools
+* Defers presentation decisions to RFC-HAL-030
+
+RenderGraph MUST NOT:
+
+* Override compositor decisions
+* Bypass SceneCache consumption rules
+* Manage GPU resources outside the pool system
+* Control presentation timing
+
+---
+
+## SECTION D — Phase Contracts
+
+### D.1 Build Phase
+
+**Trigger:** Frame start, after SceneCache dispatch (RFC-HAL-083A)
+
+**Inputs:**
+
+* SceneCache (read-only snapshot)
+* FramePlan from compositor
+
+**Outputs:**
+
+* Complete RenderGraph topology
+* All passes registered with dependencies
+* All resources declared
+
+**Constraints:**
+
+* Pure CPU operations only
+* No GPU object creation
+* No command encoding
+* SceneCache access permitted ONLY in this phase
+
+### D.2 Compile Phase
+
+**Trigger:** Build phase complete
+
+**Inputs:**
+
+* Frozen RenderGraph topology
+* Resource descriptors
+
+**Outputs:**
+
+* Topologically sorted pass order
+* Physical resources acquired from pools
+* Resource lifetime analysis complete
+
+**Constraints:**
+
+* Graph structure is immutable
+* Resource descriptors are immutable
+* GPU textures/buffers acquired but not written
+* No command encoding
+
+### D.3 Execute Phase
+
+**Trigger:** Compile phase complete
+
+**Inputs:**
+
+* Sorted pass list
+* Bound physical resources
+* Pass executor closures
+
+**Outputs:**
+
+* Command buffers ready for submission
+
+**Constraints:**
+
+* Graph structure is immutable
+* Resource bindings are immutable
+* Only pass executors may encode commands
+* No new resource allocation
+* No SceneCache access
+
+---
+
+## SECTION E — Failure Modes
+
+All failures MUST be explicit. This section enumerates required failure behaviors.
+
+### E.1 Graph Cycle Detected
+
+**Behavior:** Hard panic in debug, error return in release
+
+**Message:** Must include cycle path
+
+### E.2 Missing Dependency
+
+**Behavior:** Hard failure before Compile phase
+
+**Message:** Must name missing pass and dependent pass
+
+### E.3 Resource Not Found
+
+**Behavior:** Hard failure
+
+**Message:** Must name resource and requesting pass
+
+### E.4 Format Mismatch
+
+**Behavior:** Hard failure
+
+**Message:** Must include expected format, actual format, and resource name
+
+### E.5 Invalid Pass Executor Access
+
+**Behavior:** Debug assertion failure
+
+**Condition:** Pass executor attempts forbidden operation (graph mutation, SceneCache access, etc.)
+
+---
+
+## SECTION F — Architecture (Subordinate to Invariants)
+
+The following architecture description is **subordinate** to Section B invariants. Any apparent conflict is resolved in favor of the invariants.
+
+### F.1 High-Level Flow
 
 ```
 SceneGraph + Diff (083)          Timing (041)
               ↓                        ↓
       Compositor v1 (081) aggregates layers
               ↓
-        RenderGraph v2 builds pass graph
+     SceneCache Dispatch (083A)
               ↓
-        GPU execution (WGPU backend)
+        RenderGraph v2 Build Phase
               ↓
-       Swapchain presentation (per window)
+        RenderGraph v2 Compile Phase
+              ↓
+        RenderGraph v2 Execute Phase
+              ↓
+       Swapchain presentation (030)
 ```
 
-The **RenderGraph** is the contract between “logical scene world” and “raw GPU work.”
-
----
-
-## **4. RenderGraph Model**
-
-### **4.1 Core Types**
+### F.2 Core Types
 
 ```rust
 pub struct RenderGraph {
@@ -125,7 +496,7 @@ pub struct RenderPassNode {
 }
 ```
 
-### **4.2 Pass Kinds**
+### F.3 Pass Kinds
 
 ```rust
 pub enum RenderPassKind {
@@ -140,234 +511,130 @@ pub enum RenderPassKind {
 
 ---
 
-## **5. Resource Model**
+## SECTION G — Resource Model (Subordinate to Invariants)
 
-### **5.1 Logical vs Physical**
+### G.1 Logical vs Physical
 
-* Logical resources: declared by RenderGraph (size, format, usage)
-* Physical resources: backed by WGPU textures/buffers via resource pools (040)
+* **Logical resources:** Declared by RenderGraph (size, format, usage)
+* **Physical resources:** Backed by WGPU textures/buffers via RFC-HAL-040 pools
 
-### **5.2 Attachments**
+Logical resources are graph-internal. Physical resources are pool-managed.
+
+### G.2 Attachments
 
 ```rust
 pub struct AttachmentDesc {
-    pub size: AttachmentSize, // Absolute pixels or relative to swapchain
+    pub size: AttachmentSize,
     pub format: TextureFormat,
     pub samples: u32,
     pub clear_color: Option<Color>,
     pub load_op: LoadOp,
     pub store_op: StoreOp,
 }
-```
 
-Used for:
-
-* main color
-* UI overlay
-* intermediate effects
-
-### **5.3 AttachmentSize**
-
-```rust
 pub enum AttachmentSize {
     Absolute { width: u32, height: u32 },
     SwapchainRelative { factor_x: f32, factor_y: f32 },
 }
 ```
 
----
+### G.3 Lifetime Tier Assignment
 
-## **6. Pass Graph Structure**
+Per RFC-HAL-040:
 
-### **6.1 Standard Passes (Single Window)**
-
-Baseline graph for one window:
-
-1. `clear_background`
-2. `scene_opaque` (shapes, images, text, no blending tricks)
-3. `scene_translucent` (alpha-blended layers)
-4. `ui_overlay` (HUD/overlays if separated)
-5. `postprocess` (optional; SDF, blur, color grading)
-6. `composite_to_swapchain`
-
-### **6.2 Dependencies**
-
-Example:
-
-```text
-clear_background → scene_opaque → scene_translucent → ui_overlay → postprocess → composite_to_swapchain
-```
-
-Each pass declares:
-
-* which attachments it reads
-* which attachments it writes
-* explicit `dependencies` array
-
-No hidden ordering.
+| Resource Type | Default Tier | Notes |
+|---------------|--------------|-------|
+| Internal attachments | Tier 2 (frame-bound) | Discarded each frame |
+| Swapchain attachment | Tier 1 (surface-bound) | Managed by presentation layer |
+| Staging buffers | Tier 2 (frame-bound) | Pool-recycled |
 
 ---
 
-## **7. Scheduling and Execution**
-
-### **7.1 Build Phase**
-
-At frame begin:
-
-1. Compositor v1 produces a **FramePlan** (layers, surfaces, targets)
-2. RenderGraphBuilder constructs RenderGraph from FramePlan
-3. Resources and passes are registered; dependencies recorded
-
-### **7.2 Compile Phase**
-
-* Topological sort of passes
-* Resolve resource lifetimes and aliasing (reusing textures where safe)
-* Acquire WGPU textures/buffers from pools (040)
-
-### **7.3 Execute Phase**
-
-For each sorted pass:
-
-1. Begin WGPU encoder commands
-2. Set up appropriate render/compute/transfer pass
-3. Call into **pass executor** closure:
-
-```rust
-type PassExecutor = fn(&mut PassContext);
-
-pub struct RenderPassGraphics {
-    pub attachment: AttachmentHandle,
-    pub depth: Option<AttachmentHandle>,
-    pub executor: PassExecutor,
-}
-```
-
-4. Submit command buffers
-5. At end of frame, present swapchain textures
-
----
-
-## **8. Integration With SceneGraph and Compositor**
-
-### **8.1 SceneGraph Phases**
-
-Diff engine (083) produces:
-
-* draw lists / layers
-* per-layer geometry and text runs
-* per-layer clip stacks
-
-### **8.2 Compositor v1**
-
-Compositor groups layers into:
-
-* Render surfaces
-* Offscreen targets
-* Final window compositions
-
-Each **surface** becomes a subtree in the RenderGraph:
-
-* Offscreen target (attachment)
-* Passes that draw into it
-* Final composition node that blends into main window
-
-### **8.3 R-Series Integration**
-
-R-series defines GPU clip, path, and SDF behavior.
-RenderGraph v2 simply defines **where** those shaders and passes run:
-
-* clip mask generation pass
-* path raster pass
-* text SDF prepass or direct draw
-* postprocess effects
-
----
-
-## **9. Multi-Window Support**
+## SECTION H — Multi-Window Support (Subordinate to Invariants)
 
 Each window has:
 
-* its own swapchain attachment
-* its own root subgraph
+* Its own swapchain attachment (INV-RG-009)
+* Its own root subgraph
+* No shared swapchain state
 
-RenderGraph v2 treats each swapchain as a **sink** node.
+Implementation options (both valid):
 
-Implementation: either
+* One aggregated RenderGraph with multiple sinks
+* One graph per window, executed sequentially
 
-* one aggregated RenderGraph with multiple sinks, or
-* one graph per window, executed sequentially
+Requirements:
 
-The spec only mandates:
-
-* deterministic order per window
-* correct resource aliasing per window
-
----
-
-## **10. Debugging and Tools**
-
-RenderGraph v2 must support:
-
-* textual dump of passes and resources
-* debug UI to inspect pass order and attachments
-* per-pass GPU timing (optional)
-
-This is critical for debugging complex path / SDF pipelines later.
+* Deterministic order per window (INV-RG-004)
+* Correct resource aliasing per window
+* No cross-window resource sharing without explicit declaration
 
 ---
 
-## **11. Testing Matrix**
+## SECTION I — Debugging Requirements
 
-**Graph Tests**
+RenderGraph MUST support:
 
-* cycle detection (should panic or hard-fail)
-* deterministic topological ordering
-* resource lifetime correctness (no use-before-allocate)
+* Textual dump of all passes and resources
+* Dependency graph visualization
+* Per-pass resource binding inspection
+* Failure message with full context
 
-**Rendering Tests**
+Optional:
 
-* simple scene renders identically with and without postprocess passes
-* multi-window: both windows present correct content
-* resizing: attachments resize correctly and graph rebuilds without leaks
+* Debug UI overlay
+* Per-pass GPU timing
 
----
-
-## **12. Implementation Plan**
-
-### **Phase 1 — Core Graph Types**
-
-* RenderGraph, RenderPassNode, RenderResources
-* Node registration and dependency recording
-
-### **Phase 2 — Scheduler & Executor**
-
-* topological sort
-* WGPU integration for graphics/compute/transfer passes
-
-### **Phase 3 — Compositor Integration**
-
-* FramePlan → RenderGraphBuilder
-* surfaces → attachments
-
-### **Phase 4 — Migration of Existing Renderer**
-
-* move current implicit passes into RenderGraph
-* no feature change, only orchestration
-
-### **Phase 5 — Multi-Window Support**
-
-* add swapchain-per-window sinks
-* test with two windows
-
-### **Phase 6 — Debug Tools**
-
-* textual dump
-* optional debug overlay
+Debugging capabilities are required for invariant verification.
 
 ---
 
-## **13. Implementation Notes**
+## SECTION J — Testing Requirements
 
-* RenderGraph v2 is **mandatory** for all future GPU features
-* All R-series GPU RFCs must target this abstraction
-* No one-off passes are allowed to bypass the graph
+### J.1 Graph Invariant Tests
+
+* Cycle detection MUST trigger hard failure
+* Topological ordering MUST be deterministic across runs
+* Resource lifetime correctness MUST be verified
+* Missing dependency MUST trigger hard failure
+
+### J.2 Rendering Tests
+
+* Identical inputs MUST produce identical outputs
+* Multi-window rendering MUST present correct content per window
+* Resize MUST not leak resources or corrupt graph
+
+### J.3 Integration Tests
+
+* SceneCache consumption MUST occur only in Build phase
+* Compositor output MUST be unmodified by RenderGraph
+* Presentation MUST occur after Execute phase
+
+---
+
+## SECTION K — Acceptance Criteria
+
+RFC-HAL-084 is satisfied when:
+
+* [ ] All INV-RG-* invariants are mechanically enforceable
+* [ ] Phase separation is architecturally enforced
+* [ ] SceneCache consumption rules are respected
+* [ ] Compositor authority is never violated
+* [ ] Resource lifetimes follow RFC-HAL-040 tiers
+* [ ] Failures are loud and explicit
+* [ ] Graph topology is deterministic
+* [ ] All GPU work flows through the graph
+
+---
+
+## SECTION L — Authoritative Statements
+
+**AUTH-084-1:** "RenderGraph schedules; it does not decide."
+
+**AUTH-084-2:** "Phases are walls, not guidelines."
+
+**AUTH-084-3:** "Every GPU command has a graph node."
+
+**AUTH-084-4:** "Identical inputs, identical outputs, always."
+
+**AUTH-084-5:** "Failure is information; silence is corruption."
