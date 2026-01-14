@@ -1,0 +1,308 @@
+## **RFC-HAL-085A — Halcyon Shader Suite v2 (Binding)**
+
+**Status:** Binding
+**Supersedes:** RFC-HAL-085 (Historical)
+**Scope:** Renderer / Shader Interface Contracts
+**Audience:** Renderer, GPU, Pipeline authors
+**Non-goals:** Geometry semantics, clipping policy, widget behavior
+
+---
+
+## 1. Purpose
+
+This RFC defines the **authoritative, binding shader contract** for Halcyon **as implemented**, not as aspirational design.
+
+It replaces RFC-HAL-085, which is now historical and non-enforcing.
+
+The goal is to:
+
+* Codify **existing, correct shader behavior**
+* Remove false global invariants
+* Make per-pipeline differences explicit
+* Prevent future accidental breakage
+
+No code changes are implied or required by this RFC.
+
+---
+
+## 2. Authority Boundary
+
+This RFC governs **shader-level contracts only**:
+
+* WGSL module set
+* Entry points
+* Bind group layouts
+* Vertex formats
+* Coordinate space expectations
+* Alpha output rules
+
+This RFC explicitly does **not** govern:
+
+* Geometry generation
+* Clipping semantics
+* Scene graph behavior
+* Widget behavior
+* Visual meaning of primitives
+
+Those are defined elsewhere (e.g. RFC-R-020, RFC-R-021, layout RFCs).
+
+---
+
+## 3. Canonical Shader Modules
+
+The following WGSL modules are canonical and mandatory:
+
+| Module     | Path                                            |
+| ---------- | ----------------------------------------------- |
+| common     | `src/renderer/shaders/common.wgsl`              |
+| rect       | `src/renderer/shaders/rect.wgsl`                |
+| path       | `src/renderer/shaders/path.wgsl`                |
+| text       | `src/renderer/shaders/text.wgsl`                |
+| text_macos | `src/renderer/shaders/text_macos.wgsl`          |
+| image      | `src/renderer/shaders/image.wgsl`               |
+| clip       | `src/renderer/shaders/clip.wgsl`                |
+| debug      | `src/renderer/shaders/debug.wgsl`               |
+| shape      | `src/renderer/shaders/shape.wgsl` (placeholder) |
+
+No module may be removed or repurposed without an RFC amendment.
+
+---
+
+## 4. Entry Point Contract (Binding)
+
+All shader modules MUST expose:
+
+```
+@vertex   fn vs_main(...)
+@fragment fn fs_main(...) -> @location(0) vec4<f32>
+```
+
+Naming and return location are fixed.
+
+---
+
+## 5. Global Uniform Contract (Binding)
+
+### 5.1 Bind Group 0
+
+* `@group(0) @binding(0)` is reserved **exclusively** for `Globals`
+* No other bindings are permitted in group(0)
+
+### 5.2 Globals Layout
+
+The `Globals` uniform buffer is **byte-exact** and fixed at **80 bytes**:
+
+| Field        | Type        | Size         |
+| ------------ | ----------- | ------------ |
+| view_proj    | mat4x4<f32> | 64           |
+| surface_size | vec2<f32>   | 8            |
+| time_seconds | f32         | 4            |
+| flags        | u32         | 4            |
+| **Total**    |             | **80 bytes** |
+
+This layout MUST match Rust exactly.
+
+---
+
+## 6. Pipeline-Specific Contracts (Binding)
+
+There is **no global vertex format**.
+Each pipeline defines its own authoritative interface.
+
+### 6.1 Rect Pipeline (`rect.wgsl`)
+
+**Vertex attributes**
+
+* `@location(0)` position (logical, absolute)
+* `@location(1)` color
+
+**Coordinate transform**
+
+* Shader converts Absolute Logical → NDC using `Globals.view_proj`
+
+**Bind group 1**
+
+* Optional material / rounded-clip UBO
+
+**Alpha**
+
+* Output MUST be premultiplied
+
+---
+
+### 6.2 Path Pipeline (`path.wgsl`)
+
+**Vertex attributes**
+
+* Custom path vertex + instance format
+* Includes transform rows, clip id, stroke flags
+
+This format is **authoritative** and intentionally not shared.
+
+**Coordinate transform**
+
+* Shader converts Absolute Logical → NDC using `Globals.view_proj`
+
+**Bind group 1**
+
+* Storage buffers for path data and clip data (pipeline-specific)
+
+**Alpha**
+
+* Output MUST be premultiplied
+
+---
+
+### 6.3 Text Pipelines (`text.wgsl`, `text_macos.wgsl`)
+
+**Vertex attributes**
+
+* Position
+* UV
+* Color
+* Screen-space UV
+* Downsample / LCD control
+
+**Coordinate transform**
+
+* **CPU provides NDC directly**
+* Shader MUST NOT apply `view_proj` to position
+
+This is intentional and required for LCD/subpixel text.
+
+**Bind group 1**
+
+* atlas texture
+* atlas sampler
+* background texture
+* background sampler
+* text parameter UBO
+
+Exact binding count and order are pipeline-defined.
+
+**Alpha**
+
+* Output MUST be premultiplied
+* Coverage modulation is permitted
+
+---
+
+### 6.4 Image Pipeline (`image.wgsl`)
+
+**Vertex attributes**
+
+* Position
+* UV
+* Color
+
+**Coordinate transform**
+
+* Shader converts Absolute Logical → NDC using `Globals.view_proj`
+
+**Bind group 1**
+
+* texture
+* sampler
+
+**Alpha**
+
+* Output MUST be premultiplied
+* Exact math must be documented if non-trivial
+
+---
+
+### 6.5 Clip Pipeline (`clip.wgsl`)
+
+**Vertex attributes**
+
+* Position
+* UV
+* Color
+
+**Coordinate transform**
+
+* Shader converts Absolute Logical → NDC using `Globals.view_proj`
+
+**Bind group 1**
+
+* mask texture
+* sampler
+
+**Alpha**
+
+* Output MUST be premultiplied
+
+---
+
+### 6.6 Debug Pipeline (`debug.wgsl`)
+
+Used for visualization only.
+
+Standard rect-style semantics apply.
+
+---
+
+### 6.7 Shape Pipeline (`shape.wgsl`)
+
+Placeholder module.
+
+* Entry points must exist
+* No binding guarantees
+* No enforcement until activated
+
+---
+
+## 7. Premultiplied Alpha Rule (Binding)
+
+All fragment shaders MUST output **premultiplied alpha**:
+
+```
+(r * a, g * a, b * a, a)
+```
+
+Pipeline-specific coverage modulation is allowed **only** if the final output remains premultiplied.
+
+Any deviation MUST be explicitly documented in this RFC.
+
+---
+
+## 8. Explicit Non-Invariants
+
+The following are **explicitly not guaranteed**:
+
+* Shared vertex formats across pipelines
+* Uniform bind group(1) layouts
+* Shader-side coordinate transforms for all pipelines
+* Visual semantics of rounding, clipping, or AA
+* Compatibility with historical RFC-HAL-085 rules
+
+---
+
+## 9. Relationship to Other RFCs
+
+* RFC-HAL-085: Historical, non-binding
+* RFC-R-020 / RFC-R-021: Clipping & RoundedRect authority
+* Layout / coordinate RFCs define **what data is fed**, not shader contracts
+
+Shader behavior MUST respect those RFCs but is not defined by them.
+
+---
+
+## 10. Amendment Rules
+
+Any of the following require a new RFC or amendment:
+
+* Changing vertex formats
+* Changing bind group layouts
+* Changing coordinate transform expectations
+* Introducing new shader pipelines
+
+No silent drift is permitted.
+
+---
+
+## 11. Final Status
+
+**RFC-HAL-085A is the sole binding shader contract.**
+RFC-HAL-085 is frozen and historical.
+
