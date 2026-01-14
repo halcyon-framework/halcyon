@@ -415,9 +415,8 @@ pub enum PrimitiveData {
         radius: f32,
     },
     /// Rounded rectangle.
-    /// **DEPRECATED**: This variant is no longer created.
-    /// RoundedRect now routes through the path pipeline as shape-owned geometry.
-    /// Kept for enum exhaustiveness; will be removed in future cleanup.
+    /// RFC-HAL-085: Routes through rect pipeline with shader-based corner AA.
+    /// Shape silhouette is computed in fragment shader, not tessellated geometry.
     RoundedRect {
         rect: RectF,
         color: Color,
@@ -843,26 +842,17 @@ impl Batcher {
 
     /// Add a rounded rectangle primitive.
     ///
-    /// **Architecture (Shape-Owned Silhouette):**
-    /// RoundedRect is shape-owned geometry, NOT clip-defined.
-    /// Uses PathBuilder::rounded_rect for real curved geometry (4 arcs + 4 lines)
-    /// routed through the path pipeline (RFC-R-004).
-    ///
-    /// The clip stack is NOT used for the silhouette - clips may still wrap
-    /// a RoundedRect externally for containment/masking, but never define it.
+    /// RFC-HAL-085: Routes through rect pipeline with shader-based corner AA.
+    /// The fragment shader evaluates SDF for corner rounding, not tessellated geometry.
+    /// RFC-R-021: RoundedRect MUST remain on rect pipeline until path has identical
+    /// per-batch scissor isolation.
     ///
     /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
     pub fn add_rounded_rect(&mut self, rect: RectF, color: Color, radius: f32, z_index: ZIndex) {
-        // Apply scroll offset to position
-        let offset = self.current_scroll();
-        let scrolled_rect = RectF::new(
-            rect.x - offset.0,
-            rect.y - offset.1,
-            rect.width,
-            rect.height,
-        );
+        // RFC-HAL-086 Stage 7: Apply scroll offset (content shifts by -offset)
+        let scrolled_rect = self.apply_scroll_to_rect(rect);
 
-        // DEBUG: Log color values sent to path pipeline (for alpha probe)
+        // DEBUG: Log color values sent to rect pipeline
         #[cfg(debug_assertions)]
         {
             use std::sync::atomic::{AtomicU64, Ordering};
@@ -885,61 +875,20 @@ impl Batcher {
             }
         }
 
-        // Create path geometry with real curves (4 arcs + 4 lines)
-        let path = Path::rounded_rect(
-            scrolled_rect.x,
-            scrolled_rect.y,
-            scrolled_rect.width,
-            scrolled_rect.height,
-            radius,
-        );
-
-        // Tessellate to mesh
-        let mesh = path.to_mesh();
-
-        // DEBUG: Log geometry hash for stability verification
-        #[cfg(debug_assertions)]
-        {
-            use std::hash::{Hash, Hasher};
-            let mut hasher = DefaultHasher::new();
-            // Hash rect + radius (geometry definition)
-            scrolled_rect.x.to_bits().hash(&mut hasher);
-            scrolled_rect.y.to_bits().hash(&mut hasher);
-            scrolled_rect.width.to_bits().hash(&mut hasher);
-            scrolled_rect.height.to_bits().hash(&mut hasher);
-            radius.to_bits().hash(&mut hasher);
-            // Hash mesh stats
-            mesh.vertices.len().hash(&mut hasher);
-            mesh.indices.len().hash(&mut hasher);
-            // Hash first few vertices for stability check
-            for v in mesh.vertices.iter().take(4) {
-                v[0].to_bits().hash(&mut hasher);
-                v[1].to_bits().hash(&mut hasher);
-            }
-            let geom_hash = hasher.finish();
-            tracing::debug!(
-                "[Batcher::add_rounded_rect] rect=({:.1},{:.1},{:.1},{:.1}) r={:.1} | verts={} idx={} hash={:016x} color=({:.2},{:.2},{:.2},{:.2})",
-                scrolled_rect.x,
-                scrolled_rect.y,
-                scrolled_rect.width,
-                scrolled_rect.height,
+        // Route through rect pipeline (same batching as Rect)
+        let clip_state = self.clip_state();
+        let key = DrawBatchKey::rect(clip_state.hash, z_index);
+        let order_key = self.next_order_key();
+        self.primitives.push(FlatPrimitive {
+            key,
+            data: PrimitiveData::RoundedRect {
+                rect: scrolled_rect,
+                color,
                 radius,
-                mesh.vertices.len(),
-                mesh.indices.len(),
-                geom_hash,
-                color.r,
-                color.g,
-                color.b,
-                color.a
-            );
-        }
-
-        // Create PathDraw with fill color
-        let color_arr = [color.r, color.g, color.b, color.a];
-        let path_draw = PathDraw::new(mesh, color_arr, 0); // 0 = fill
-
-        // Route through path pipeline
-        self.add_path(path_draw, z_index);
+            },
+            clip_state,
+            order_key,
+        });
     }
 
     /// Add a rounded border (fill + stroke) via the path pipeline.
@@ -1286,7 +1235,7 @@ impl Batcher {
                 }
             }
             SceneNode::RoundedRect(rounded_node) => {
-                // Shape-owned geometry: routes through path pipeline with real curves
+                // RFC-HAL-085/RFC-R-021: Routes through rect pipeline with shader-based corner AA
                 self.add_rounded_rect(
                     rounded_node.rect,
                     rounded_node.color,
@@ -1666,7 +1615,7 @@ pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
                 (4, 6) // Just the fill rect
             }
         }
-        PrimitiveData::RoundedRect { .. } => (4, 6), // DEPRECATED: dead code, routes through path pipeline
+        PrimitiveData::RoundedRect { .. } => (4, 6), // RFC-HAL-085: Rect pipeline with shader AA
         PrimitiveData::Text { .. } => (0, 0),        // Text handled separately
         PrimitiveData::Image { .. } => (4, 6),       // Same as rect
         // RFC-R-003: Shape primitives (Stage 1 - no geometry yet)

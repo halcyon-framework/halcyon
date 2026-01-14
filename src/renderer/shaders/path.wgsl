@@ -1,18 +1,21 @@
-// Path pipeline shader
+// RFC-HAL-085: Path Pipeline Shader
 // Alpha model: PREMULTIPLIED - all outputs are (r*a, g*a, b*a, a)
 // Blend state: One / OneMinusSrcAlpha (premultiplied alpha blending)
 
-// Globals uniform buffer (group 0, binding 0)
+// RFC-HAL-085 Section 6.1: Canonical Global Uniforms (shared across ALL pipelines)
 struct Globals {
-    viewport_size: vec2<f32>,  // Physical pixel dimensions (width, height)
-    scale_factor: f32,         // DPI scale factor (logical → physical)
-    _padding: f32,
+    view_proj: mat4x4<f32>,     // Absolute Logical → NDC
+    surface_size: vec2<f32>,    // physical pixels
+    time_seconds: f32,          // RFC-HAL-041
+    flags: u32,                 // global debug toggles
 }
 
+// RFC-HAL-085 INV-SHADER-BIND-0: group(0)=Globals binding(0) ONLY
 @group(0) @binding(0)
 var<uniform> globals: Globals;
 
-// Clip rectangles storage buffer (group 1, binding 0)
+// RFC-HAL-085 INV-SHADER-BIND-1: group(1)=pipeline-specific
+// Clip rectangles storage buffer
 struct ClipRect {
     min: vec2<f32>,
     max: vec2<f32>,
@@ -20,6 +23,13 @@ struct ClipRect {
 
 @group(1) @binding(0)
 var<storage, read> clips: array<ClipRect>;
+
+// Helper: get scale factor from view_proj (derived from matrix)
+fn get_scale_factor() -> f32 {
+    // Scale factor is encoded in view_proj[0][0] and surface_size
+    // For 2D ortho: view_proj[0][0] = 2.0 * scale_factor / surface_size.x
+    return globals.view_proj[0][0] * globals.surface_size.x / 2.0;
+}
 
 // Vertex input from PathVertex (buffer 0, per-vertex)
 struct VertexInput {
@@ -64,18 +74,8 @@ fn vs_main(input: VertexInput) -> VertexOutput {
         m10 * local_pos.x + m11 * local_pos.y + m12
     );
 
-    // Logical → physical (apply DPI scale)
-    let physical_pos = logical_pos * globals.scale_factor;
-
-    // Physical → NDC
-    // NDC x: (physical_x / viewport_width) * 2.0 - 1.0
-    // NDC y: 1.0 - (physical_y / viewport_height) * 2.0  (Y-flip for screen coords)
-    let ndc = vec2<f32>(
-        (physical_pos.x / globals.viewport_size.x) * 2.0 - 1.0,
-        1.0 - (physical_pos.y / globals.viewport_size.y) * 2.0
-    );
-
-    out.position = vec4<f32>(ndc, 0.0, 1.0);
+    // RFC-HAL-085: Use view_proj matrix for Logical → NDC transform
+    out.position = globals.view_proj * vec4<f32>(logical_pos, 0.0, 1.0);
     out.color = input.color;
     out.clip_id = input.clip_id;
     out.stroke_flag = input.stroke_flag;

@@ -1,3 +1,23 @@
+// RFC-HAL-085: Text Pipeline Shader (Non-macOS LCD-AA)
+// Alpha model: PREMULTIPLIED - all outputs are (r*a, g*a, b*a, a)
+// Blend state: One / OneMinusSrcAlpha (premultiplied alpha blending)
+
+// RFC-HAL-085 Section 6.1: Canonical Global Uniforms (shared across ALL pipelines)
+struct Globals {
+    view_proj: mat4x4<f32>,     // Absolute Logical → NDC
+    surface_size: vec2<f32>,    // physical pixels
+    time_seconds: f32,          // RFC-HAL-041
+    flags: u32,                 // global debug toggles
+}
+
+// R-010C: Text-specific globals uniform for per-channel LCD subpixel rendering
+struct TextParams {
+    gamma_r: f32,
+    gamma_g: f32,
+    gamma_b: f32,
+    _pad: f32,
+}
+
 struct VertexInput {
     @location(0) position: vec2<f32>,
     @location(1) uv: vec2<f32>,
@@ -14,28 +34,25 @@ struct VSOut {
     @location(3) downsample_u: f32,
 }
 
-// R-010C: Text globals uniform for per-channel LCD subpixel rendering
-struct TextGlobals {
-    gamma_r: f32,
-    gamma_g: f32,
-    gamma_b: f32,
-    _pad: f32,
-}
-
+// RFC-HAL-085 INV-SHADER-BIND-0: group(0)=Globals binding(0) ONLY
 @group(0) @binding(0)
+var<uniform> globals: Globals;
+
+// RFC-HAL-085 INV-SHADER-BIND-1: group(1)=pipeline-specific resources
+@group(1) @binding(0)
 var atlas_tex: texture_2d<f32>;
 
-@group(0) @binding(1)
+@group(1) @binding(1)
 var atlas_sampler: sampler;
 
-@group(0) @binding(2)
+@group(1) @binding(2)
 var bg_tex: texture_2d<f32>;
 
-@group(0) @binding(3)
+@group(1) @binding(3)
 var bg_sampler: sampler;
 
-@group(0) @binding(4)
-var<uniform> text_globals: TextGlobals;
+@group(1) @binding(4)
+var<uniform> text_params: TextParams;
 
 @vertex
 fn vs_main(input: VertexInput) -> VSOut {
@@ -81,9 +98,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let cov_b = right.b;
 
     // Apply per-channel gamma
-    let gamma_r = text_globals.gamma_r;
-    let gamma_g = text_globals.gamma_g;
-    let gamma_b = text_globals.gamma_b;
+    let gamma_r = text_params.gamma_r;
+    let gamma_g = text_params.gamma_g;
+    let gamma_b = text_params.gamma_b;
 
     let cov_r2 = pow(cov_r, 1.0 / gamma_r);
     let cov_g2 = pow(cov_g, 1.0 / gamma_g);

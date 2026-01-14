@@ -1,6 +1,6 @@
 //! Text Rendering Pipeline
 //!
-//! Dedicated pipeline for rendering text using glyph atlas textures.
+//! RFC-HAL-085: Uses shared globals at group(0) and text resources at group(1).
 //!
 //! Platform-specific shader selection:
 //! - macOS: Simple grayscale mask shader (CoreText provides native AA)
@@ -19,75 +19,86 @@ const TEXT_SHADER: &str = include_str!("../shaders/text_macos.wgsl");
 const TEXT_SHADER: &str = include_str!("../shaders/text.wgsl");
 
 /// Text rendering pipeline with bind group layout.
+/// RFC-HAL-085: Uses shared globals at group(0), text resources at group(1).
+/// The globals bind group layout is shared and owned by WgpuRenderer.
 pub struct TextPipeline {
     pub pipeline: wgpu::RenderPipeline,
-    pub bind_group_layout: wgpu::BindGroupLayout,
+    /// RFC-HAL-085: Text-specific resources bind group layout (group 1)
+    pub resources_bind_group_layout: wgpu::BindGroupLayout,
 }
 
 /// Create the text rendering pipeline.
-pub fn create_text_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> TextPipeline {
+/// RFC-HAL-085: Now takes a shared globals layout to ensure consistency.
+pub fn create_text_pipeline(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    globals_bind_group_layout: &wgpu::BindGroupLayout,
+) -> TextPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("Text Shader"),
         source: wgpu::ShaderSource::Wgsl(TEXT_SHADER.into()),
     });
 
-    // Bind group layout with 5 bindings (all platforms, for compatibility)
-    let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("Text Bind Group Layout"),
-        entries: &[
-            // @binding(0) atlas_tex
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
+    // RFC-HAL-085: Text resources bind group layout (group 1)
+    // Contains atlas texture, samplers, bg texture, and text params
+    let resources_bind_group_layout =
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Text Resources Bind Group Layout"),
+            entries: &[
+                // @group(1) @binding(0) atlas_tex
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
                 },
-                count: None,
-            },
-            // @binding(1) atlas_sampler
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-            // @binding(2) bg_tex
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
+                // @group(1) @binding(1) atlas_sampler
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
                 },
-                count: None,
-            },
-            // @binding(3) bg_sampler
-            wgpu::BindGroupLayoutEntry {
-                binding: 3,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-            // @binding(4) text_globals (R-010: gamma uniform)
-            wgpu::BindGroupLayoutEntry {
-                binding: 4,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+                // @group(1) @binding(2) bg_tex
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
                 },
-                count: None,
-            },
-        ],
-    });
+                // @group(1) @binding(3) bg_sampler
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                // @group(1) @binding(4) text_params (gamma uniform)
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
 
+    // RFC-HAL-085: Pipeline uses two bind groups - globals at 0, resources at 1
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("Text Pipeline Layout"),
-        bind_group_layouts: &[&bind_group_layout],
+        bind_group_layouts: &[globals_bind_group_layout, &resources_bind_group_layout],
         push_constant_ranges: &[],
     });
 
@@ -125,6 +136,6 @@ pub fn create_text_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) 
 
     TextPipeline {
         pipeline,
-        bind_group_layout,
+        resources_bind_group_layout,
     }
 }

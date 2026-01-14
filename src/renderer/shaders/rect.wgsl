@@ -1,15 +1,16 @@
-// RFC-R-020 Stage 4+10+12: Uniform definitions
+// RFC-HAL-085: Rect Pipeline Shader
 // Alpha model: PREMULTIPLIED - all outputs are (r*a, g*a, b*a, a)
 // Blend state: One / OneMinusSrcAlpha (premultiplied alpha blending)
-// Note: Struct size must be multiple of 8 (vec2 alignment) = 24 bytes
-struct RectGlobals {
-    viewport_size: vec2<f32>,   // physical
-    scale_factor: f32,          // logical→physical
-    rounded_clip_enabled: f32,  // 1.0 = enabled, 0.0 = disabled
-    aa_radius_logical: f32,     // RFC-R-020 Stage 12: AA radius in logical pixels
-    _padding: f32,              // Alignment padding to 24 bytes
+
+// RFC-HAL-085 Section 6.1: Canonical Global Uniforms (shared across ALL pipelines)
+struct Globals {
+    view_proj: mat4x4<f32>,     // Absolute Logical → NDC
+    surface_size: vec2<f32>,    // physical pixels
+    time_seconds: f32,          // RFC-HAL-041
+    flags: u32,                 // global debug toggles (bit 0 = rounded_clip_enabled)
 }
 
+// RFC-HAL-085 Section 7.2: Pipeline-specific resources at group(1)
 struct RoundedClip {
     rect_logical: vec4<f32>,   // x, y, w, h (logical)
     radii_logical: vec4<f32>,  // tl, tr, bl, br (logical)
@@ -18,9 +19,15 @@ struct RoundedClip {
     inner_max: vec2<f32>,      // safe zone end (local coords)
     outer_min: vec2<f32>,      // AA-expanded rect start (local coords)
     outer_max: vec2<f32>,      // AA-expanded rect end (local coords)
+    aa_radius_logical: f32,    // AA radius in logical pixels
+    _pad0: f32,                // Alignment padding (avoid vec3 which has 16-byte alignment!)
+    _pad1: f32,
+    _pad2: f32,
 }
 
-@group(0) @binding(0) var<uniform> globals: RectGlobals;
+// RFC-HAL-085 INV-SHADER-BIND-0: group(0)=Globals binding(0) ONLY
+@group(0) @binding(0) var<uniform> globals: Globals;
+// RFC-HAL-085 INV-SHADER-BIND-1: group(1)=pipeline-specific
 @group(1) @binding(0) var<uniform> rounded_clip: RoundedClip;
 
 // Rect pipeline is a dumb, batchable quad renderer - NO shape semantics.
@@ -38,32 +45,39 @@ struct VertexOutput {
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
-
-    let logical_pos = input.position;
-    let physical_pos = logical_pos * globals.scale_factor;
-    let ndc = vec2<f32>(
-        (physical_pos.x / globals.viewport_size.x) * 2.0 - 1.0,
-        1.0 - (physical_pos.y / globals.viewport_size.y) * 2.0
-    );
-
-    output.position = vec4<f32>(ndc, 0.0, 1.0);
+    // RFC-HAL-085: Use view_proj matrix for Absolute Logical → NDC transform
+    output.position = globals.view_proj * vec4<f32>(input.position, 0.0, 1.0);
     output.color = input.color;
     return output;
 }
 
+// Helper: check if rounded clipping is enabled via flags bit 0
+fn is_rounded_clip_enabled() -> bool {
+    return (globals.flags & 1u) != 0u;
+}
+
+// Helper: get scale factor from view_proj (derived from matrix)
+fn get_scale_factor() -> f32 {
+    // Scale factor is encoded in view_proj[0][0] and surface_size
+    // For 2D ortho: view_proj[0][0] = 2.0 * scale_factor / surface_size.x
+    return globals.view_proj[0][0] * globals.surface_size.x / 2.0;
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    // RFC-R-020: Global toggle - when disabled, skip all clipping
     // All outputs use premultiplied alpha: (r*a, g*a, b*a, a)
     let c = input.color;
-    if (globals.rounded_clip_enabled < 0.5) {
+
+    // RFC-R-020: Global toggle - when disabled, skip all clipping
+    if (!is_rounded_clip_enabled()) {
         // No rounded clipping - output premultiplied color directly
         return vec4<f32>(c.rgb * c.a, c.a);
     }
 
+    let scale_factor = get_scale_factor();
     let frag_physical = input.position.xy;
-    let frag_logical = frag_physical / globals.scale_factor;
-    let aa = globals.aa_radius_logical;
+    let frag_logical = frag_physical / scale_factor;
+    let aa = rounded_clip.aa_radius_logical;
     let local = frag_logical - rounded_clip.rect_logical.xy;
     let rect_size = rounded_clip.rect_logical.zw;
 

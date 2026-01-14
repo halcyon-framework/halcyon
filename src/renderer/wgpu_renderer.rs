@@ -82,13 +82,8 @@ struct TextGlobalsUniform {
     _pad: f32,
 }
 
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Pod, Zeroable)]
-struct PathGlobalsUniform {
-    viewport_size: [f32; 2],
-    scale_factor: f32,
-    _padding: f32,
-}
+// RFC-HAL-085: PathGlobalsUniform is now replaced by shared Globals struct
+// Path pipeline uses the same Globals as rect pipeline
 
 /// Clip rectangle for path pipeline.
 /// Must match WGSL: struct ClipRect { min: vec2<f32>, max: vec2<f32> }
@@ -100,30 +95,64 @@ struct ClipRectUniform {
 }
 
 // ============================================================================
-// RFC-R-020 Stage 4: Rect Pipeline Uniform Types
+// RFC-HAL-085: Global Uniform Types (Shared Across All Pipelines)
 // ============================================================================
 
-/// Uniform buffer for rect pipeline globals.
-/// Must match WGSL: struct RectGlobals
-/// RFC-R-020 Stage 10+12: Added rounded_clip_enabled toggle and AA radius
+/// RFC-HAL-085 Section 6.1: Canonical Global Uniforms
+/// Must match WGSL: struct Globals
 ///
-/// Note: WGSL struct alignment requires size to be multiple of 8 (due to vec2).
-/// 5 floats = 20 bytes, padded to 24 bytes.
+/// This is shared by ALL pipelines at @group(0) @binding(0).
+/// Total size: 80 bytes (mat4x4=64 + vec2=8 + f32=4 + u32=4)
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
-struct RectGlobalsUniform {
-    viewport_size: [f32; 2],
-    scale_factor: f32,
-    /// RFC-R-020 Stage 10: Global toggle for GPU rounded clipping (1.0 = enabled, 0.0 = disabled)
-    rounded_clip_enabled: f32,
-    /// RFC-R-020 Stage 12: AA radius for rounded clips, in logical pixels. Default = 1.0.
-    rounded_clip_aa_radius: f32,
-    /// Padding to match WGSL struct alignment (24 bytes total)
-    _padding: f32,
+struct Globals {
+    /// Absolute Logical → NDC transform matrix
+    view_proj: [[f32; 4]; 4],
+    /// Physical surface size in pixels
+    surface_size: [f32; 2],
+    /// Frame time in seconds (RFC-HAL-041)
+    time_seconds: f32,
+    /// Global debug flags:
+    /// - bit 0: rounded_clip_enabled
+    flags: u32,
+}
+
+impl Globals {
+    /// Create globals with orthographic projection for 2D UI.
+    ///
+    /// The view_proj matrix converts from logical coordinates (origin top-left, y-down)
+    /// to NDC (origin center, y-up, range -1..1).
+    fn new(
+        logical_width: f32,
+        logical_height: f32,
+        physical_width: f32,
+        physical_height: f32,
+        rounded_clip_enabled: bool,
+    ) -> Self {
+        // Orthographic projection: logical coords → NDC
+        // NDC x = (logical_x / half_width) - 1.0
+        // NDC y = 1.0 - (logical_y / half_height)
+        let view_proj = [
+            [2.0 / logical_width, 0.0, 0.0, 0.0],
+            [0.0, -2.0 / logical_height, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [-1.0, 1.0, 0.0, 1.0],
+        ];
+
+        let flags = if rounded_clip_enabled { 1u32 } else { 0u32 };
+
+        Self {
+            view_proj,
+            surface_size: [physical_width, physical_height],
+            time_seconds: 0.0,
+            flags,
+        }
+    }
 }
 
 /// Rounded clip parameters for rect pipeline.
 /// Must match WGSL: struct RoundedClip
+/// RFC-HAL-085: Pipeline-specific resources at @group(1) @binding(0)
 /// RFC-R-020 Stage 9: Added precomputed corner zone bounds for GPU optimization
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -144,6 +173,10 @@ struct RoundedClipUniform {
     /// RFC-R-020 Stage 9: Precomputed outer bounds end (local coords, AA-expanded)
     /// outer_max = [width + aa, height + aa] where aa = 1.0
     outer_max: [f32; 2],
+    /// RFC-HAL-085: AA radius moved from globals to pipeline-specific
+    aa_radius_logical: f32,
+    /// Alignment padding to reach 80 bytes (WGSL uniform 16-byte alignment)
+    _padding: [f32; 3],
 }
 
 impl RoundedClipUniform {
@@ -188,6 +221,8 @@ impl RoundedClipUniform {
             inner_max,
             outer_min,
             outer_max,
+            aa_radius_logical: aa,
+            _padding: [0.0; 3],
         }
     }
 }
@@ -449,10 +484,10 @@ impl WgpuRenderer {
         let (rect_pipeline, rect_globals_layout, rect_rounded_clip_layout) =
             Self::create_rect_pipeline(&device, surface_format);
 
-        // RFC-R-020 Stage 4: Create rect pipeline uniform buffers and bind groups
+        // RFC-HAL-085: Create shared globals buffer (used by all pipelines)
         let rect_globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Rect Globals Buffer"),
-            size: std::mem::size_of::<RectGlobalsUniform>() as u64,
+            label: Some("Globals Buffer"),
+            size: std::mem::size_of::<Globals>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -501,7 +536,8 @@ impl WgpuRenderer {
         let glyph_atlas = GlyphAtlas::new(&device, 1024, 1024, &mut gpu_arena, frame_epoch);
         // RFC-HAL-040 Stage 7: Capture texture ID before moving glyph_atlas
         let initial_atlas_texture_id = glyph_atlas.texture_id;
-        let text_pipeline = create_text_pipeline(&device, surface_format);
+        // RFC-HAL-085: Text pipeline uses shared globals layout
+        let text_pipeline = create_text_pipeline(&device, surface_format, &rect_globals_layout);
 
         // RFC-HAL-064 Phase 5: Create background prepass texture for LCD-AA compositing
         let (text_bg_texture, text_bg_view) =
@@ -536,7 +572,7 @@ impl WgpuRenderer {
         // RFC-HAL-064 Phase 5: Create text bind group with all 5 bindings
         let text_bind_group = Self::create_text_bind_group(
             &device,
-            &text_pipeline.bind_group_layout,
+            &text_pipeline.resources_bind_group_layout,
             &glyph_atlas,
             &text_bg_view,
             &text_bg_sampler,
@@ -575,9 +611,10 @@ impl WgpuRenderer {
         let path_renderer = PathRenderer::new(&device, &queue, &surface_config);
 
         // Create globals buffer for path rendering
+        // RFC-HAL-085: Path pipeline uses same Globals struct as rect pipeline
         let path_globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Path Globals Buffer"),
-            size: std::mem::size_of::<PathGlobalsUniform>() as u64,
+            size: std::mem::size_of::<Globals>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -869,7 +906,7 @@ impl WgpuRenderer {
             // RFC-HAL-064 Phase 5: Rebuild text bind group with new background view
             self.text_bind_group = Self::create_text_bind_group(
                 &self.device,
-                &self.text_pipeline.bind_group_layout,
+                &self.text_pipeline.resources_bind_group_layout,
                 &self.glyph_atlas,
                 &self.text_bg_view,
                 &self.text_bg_sampler,
@@ -986,8 +1023,12 @@ impl WgpuRenderer {
             }],
         });
 
-        // Rebuild text pipeline with current surface format
-        self.text_pipeline = create_text_pipeline(&self.device, self.surface_config.format);
+        // RFC-HAL-085: Rebuild text pipeline with shared globals layout
+        self.text_pipeline = create_text_pipeline(
+            &self.device,
+            self.surface_config.format,
+            &self.rect_globals_layout,
+        );
 
         // RFC-HAL-064 Phase 5: Recreate BG texture if surface format changed
         // Background texture must match swapchain format for correct sampling
@@ -1004,7 +1045,7 @@ impl WgpuRenderer {
         // (atlas_tex, atlas_sampler, bg_tex, bg_sampler, text_globals)
         self.text_bind_group = Self::create_text_bind_group(
             &self.device,
-            &self.text_pipeline.bind_group_layout,
+            &self.text_pipeline.resources_bind_group_layout,
             &self.glyph_atlas,
             &self.text_bg_view,
             &self.text_bg_sampler,
@@ -1106,23 +1147,18 @@ impl WgpuRenderer {
         // RFC-HAL-040 Stage 7: Validate pipelines before buffer operations
         self.validate_pipelines();
 
-        // Upload rect globals uniform
-        let rect_globals = RectGlobalsUniform {
-            viewport_size: [self.physical_width as f32, self.physical_height as f32],
-            scale_factor: self.scale_factor,
-            rounded_clip_enabled: if self.gpu_rounded_clips_enabled {
-                1.0
-            } else {
-                0.0
-            },
-            rounded_clip_aa_radius: self.rounded_clip_aa_radius,
-            _padding: 0.0,
-        };
-        self.queue.write_buffer(
-            &self.rect_globals_buffer,
-            0,
-            bytemuck::bytes_of(&rect_globals),
+        // RFC-HAL-085: Upload shared globals uniform (used by all pipelines)
+        let logical_width = self.physical_width as f32 / self.scale_factor;
+        let logical_height = self.physical_height as f32 / self.scale_factor;
+        let globals = Globals::new(
+            logical_width,
+            logical_height,
+            self.physical_width as f32,
+            self.physical_height as f32,
+            self.gpu_rounded_clips_enabled,
         );
+        self.queue
+            .write_buffer(&self.rect_globals_buffer, 0, bytemuck::bytes_of(&globals));
 
         // Build vertex/index buffers from flattened primitives
         let (vertices, indices) = self.build_buffers_from_primitives(draw_plan);
@@ -1491,7 +1527,9 @@ impl WgpuRenderer {
             if let (Some(vb), Some(ib)) = (&self.text_vertex_buffer, &self.text_index_buffer) {
                 if !text_quads.is_empty() {
                     render_pass.set_pipeline(&self.text_pipeline.pipeline);
-                    render_pass.set_bind_group(0, &self.text_bind_group, &[]);
+                    // RFC-HAL-085: group(0) = shared Globals, group(1) = text resources
+                    render_pass.set_bind_group(0, &self.rect_globals_bind_group, &[]);
+                    render_pass.set_bind_group(1, &self.text_bind_group, &[]);
                     render_pass.set_vertex_buffer(0, vb.slice(..));
                     render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
 
@@ -1690,10 +1728,15 @@ impl WgpuRenderer {
                         self.add_rect(&right, border_color, &mut vertices, &mut indices);
                     }
                 }
-                PrimitiveData::RoundedRect { rect, color, .. } => {
-                    // DEPRECATED: This branch is dead code.
-                    // RoundedRect now routes through path pipeline (add_rounded_rect -> add_path).
-                    // Kept for enum exhaustiveness; fallback renders as plain rect.
+                PrimitiveData::RoundedRect {
+                    rect,
+                    color,
+                    radius,
+                } => {
+                    // RFC-HAL-085/RFC-R-021: RoundedRect routes through rect pipeline.
+                    // Corner AA is applied via rounded_clip shader when clip matches rect.
+                    // TODO: Per-primitive radius support (currently uses clip-based AA).
+                    let _ = radius; // Radius passed to shader via rounded clip uniform
                     self.add_rect(rect, color, &mut vertices, &mut indices);
                 }
                 PrimitiveData::Text { .. } => {
@@ -2381,7 +2424,7 @@ impl WgpuRenderer {
         // RFC-HAL-064 Phase 5: Recreate bind group with all 5 bindings
         self.text_bind_group = Self::create_text_bind_group(
             &self.device,
-            &self.text_pipeline.bind_group_layout,
+            &self.text_pipeline.resources_bind_group_layout,
             &self.glyph_atlas,
             &self.text_bg_view,
             &self.text_bg_sampler,
@@ -2496,14 +2539,18 @@ impl WgpuRenderer {
     // RFC-R-004: Path Pipeline Uniform Uploads
     // ========================================================================
 
-    /// Upload current viewport size and scale factor to path globals buffer.
-    /// RFC-R-004 Stage 14: Now includes scale_factor for transform pipeline.
+    /// RFC-HAL-085: Upload shared Globals to path globals buffer.
+    /// Uses same Globals struct as rect pipeline for consistency.
     fn upload_path_globals(&self) {
-        let globals = PathGlobalsUniform {
-            viewport_size: [self.physical_width as f32, self.physical_height as f32],
-            scale_factor: self.scale_factor,
-            _padding: 0.0,
-        };
+        let logical_width = self.physical_width as f32 / self.scale_factor;
+        let logical_height = self.physical_height as f32 / self.scale_factor;
+        let globals = Globals::new(
+            logical_width,
+            logical_height,
+            self.physical_width as f32,
+            self.physical_height as f32,
+            self.gpu_rounded_clips_enabled,
+        );
         self.queue
             .write_buffer(&self.path_globals_buffer, 0, bytemuck::bytes_of(&globals));
     }
@@ -2636,16 +2683,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_path_globals_uniform_layout() {
-        let globals = PathGlobalsUniform {
-            viewport_size: [1920.0, 1080.0],
-            scale_factor: 2.0,
-            _padding: 0.0,
-        };
-        assert_eq!(globals.viewport_size, [1920.0, 1080.0]);
-        assert_eq!(globals.scale_factor, 2.0);
-        // Size must match WGSL: vec2<f32> (8) + f32 (4) + f32 (4) = 16 bytes
-        assert_eq!(std::mem::size_of::<PathGlobalsUniform>(), 16);
+    fn test_globals_uniform_layout() {
+        // RFC-HAL-085: Globals struct is shared across all pipelines
+        let globals = Globals::new(960.0, 540.0, 1920.0, 1080.0, true);
+        assert_eq!(globals.surface_size, [1920.0, 1080.0]);
+        assert_eq!(globals.flags, 1);
+        // Size: mat4x4<f32> (64) + vec2<f32> (8) + f32 (4) + u32 (4) = 80 bytes
+        assert_eq!(std::mem::size_of::<Globals>(), 80);
     }
 
     #[test]
