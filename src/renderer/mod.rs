@@ -4,11 +4,17 @@ pub mod gpu_arena;
 pub mod path;
 pub mod path_renderer;
 pub mod pipelines;
+pub mod render_graph;
 pub mod staging_pool;
 pub mod text_vertex;
 pub mod wgpu_renderer;
 
 pub use path_renderer::PathRenderer;
+pub use render_graph::{
+    AttachmentDesc, AttachmentHandle, BoundResources, BufferDesc, BufferHandle, CompiledGraph,
+    GraphError, PassContext, PassExecutor, RenderGraphBuilder, RenderGraphTopology, RenderPassNode,
+    RenderPassNodeId, ResourceDescriptor, ResourceRef,
+};
 
 // ============================================================================
 // RFC-HAL-040 Stage 1: Frame Epoch Model

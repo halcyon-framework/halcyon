@@ -31,6 +31,24 @@ use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 
 // ============================================================================
+// RFC-HAL-084: RenderOutput for Platform-Layer Submission
+// ============================================================================
+
+/// Output from render() containing the command buffer and surface texture.
+///
+/// # INV-RG-013 Compliance
+///
+/// This struct is returned from render() so that the platform layer (main.rs)
+/// can perform submission and presentation. The renderer does NOT call
+/// queue.submit() or surface.present() internally.
+pub struct RenderOutput {
+    /// The command buffer ready for submission.
+    pub command_buffer: wgpu::CommandBuffer,
+    /// The surface texture output to present.
+    pub surface_output: wgpu::SurfaceTexture,
+}
+
+// ============================================================================
 // RFC-R-020 Stage 14: Dynamic Uniform Buffer Constants for Per-Batch Clips
 // ============================================================================
 
@@ -1025,10 +1043,28 @@ impl WgpuRenderer {
         self.window_focused
     }
 
-    pub fn render(&mut self, scene: &SceneGraph) -> Result<(), wgpu::SurfaceError> {
+    /// RFC-HAL-084: Render a frame and return the command buffer for platform submission.
+    ///
+    /// # Returns
+    ///
+    /// - `Ok(Some(RenderOutput))` - Frame rendered, ready for submission
+    /// - `Ok(None)` - Frame skipped (unfocused, timeout, surface error handled)
+    /// - `Err(SurfaceError)` - Fatal error (OutOfMemory)
+    ///
+    /// # INV-RG-013 Compliance
+    ///
+    /// This method does NOT call queue.submit() or surface.present().
+    /// The caller must use the returned RenderOutput to:
+    /// 1. Call queue.submit() with the command buffer
+    /// 2. Call surface_output.present()
+    /// 3. Call renderer.advance_frame() to update epoch
+    pub fn render(
+        &mut self,
+        scene: &SceneGraph,
+    ) -> Result<Option<RenderOutput>, wgpu::SurfaceError> {
         // Skip rendering when unfocused to avoid macOS 1-second throttle
         if !self.window_focused {
-            return Ok(());
+            return Ok(None);
         }
 
         #[cfg(debug_assertions)]
@@ -1038,14 +1074,14 @@ impl WgpuRenderer {
         // - Lost/Outdated: reconfigure surface and skip frame (no panic)
         // - Timeout: skip frame without reconfigure
         // - OutOfMemory: propagate as hard error
-        let output = match self.surface.get_current_texture() {
+        let surface_output = match self.surface.get_current_texture() {
             Ok(output) => output,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                 self.reconfigure_surface();
-                return Ok(());
+                return Ok(None);
             }
             Err(wgpu::SurfaceError::Timeout) => {
-                return Ok(());
+                return Ok(None);
             }
             Err(e @ wgpu::SurfaceError::OutOfMemory) => {
                 return Err(e);
@@ -1079,7 +1115,7 @@ impl WgpuRenderer {
             bytemuck::bytes_of(&rect_globals),
         );
 
-        let view = output
+        let view = surface_output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -1609,23 +1645,45 @@ impl WgpuRenderer {
             }
         }
 
-        self.queue.submit(std::iter::once(encoder.finish()));
-        output.present();
+        // RFC-HAL-039: remember this frame's batch layout for next diff.
+        self.last_batches = Some(frame_batches);
 
+        // RFC-HAL-084: Return command buffer and surface for platform-layer submission
+        // INV-RG-013: RenderGraph does not call queue.submit() or surface.present()
+        Ok(Some(RenderOutput {
+            command_buffer: encoder.finish(),
+            surface_output,
+        }))
+    }
+
+    /// RFC-HAL-084: Advance frame epoch after successful GPU submission.
+    ///
+    /// This MUST be called by the platform layer after:
+    /// 1. queue.submit() with the command buffer
+    /// 2. surface_output.present()
+    ///
+    /// # RFC-HAL-040 Semantics
+    ///
+    /// - Epoch advances exactly once per successful GPU frame
+    /// - Epoch is the canonical source of truth for resource lifetimes
+    /// - Metadata GC runs after epoch advancement
+    pub fn advance_frame(&mut self) {
         // RFC-HAL-040 Stage 1: Advance epoch exactly once per successful GPU frame.
-        // This happens AFTER queue.submit() and output.present() succeed.
-        // The epoch is the canonical source of truth for resource lifetimes.
         self.frame_epoch = self.frame_epoch.next();
 
         // RFC-HAL-040 Stage 3: Run metadata GC after advancing epoch.
         // Removes metadata entries whose destruction epoch has matured.
-        // Actual GPU destruction happens in Stage 4+.
         self.gpu_arena.collect_garbage(self.frame_epoch);
+    }
 
-        // RFC-HAL-039: remember this frame's batch layout for next diff.
-        self.last_batches = Some(frame_batches);
-
-        Ok(())
+    /// RFC-HAL-084: Get access to the GPU queue for platform-layer submission.
+    ///
+    /// # INV-RG-013 Compliance
+    ///
+    /// The platform layer needs queue access to call queue.submit().
+    /// This is intentionally exposed so submission happens outside the renderer.
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
     }
 
     /// RFC-HAL-027: Build vertex and index buffers from flattened primitives.

@@ -1184,9 +1184,21 @@ pub fn run_single_frame(
         )
     };
 
-    // Render
-    if let Err(e) = renderer.render(&scene) {
-        tracing::error!("Render error: {:?}", e);
+    // Render - RFC-HAL-084: Platform-layer submission (INV-RG-013)
+    match renderer.render(&scene) {
+        Ok(Some(output)) => {
+            renderer
+                .queue()
+                .submit(std::iter::once(output.command_buffer));
+            output.surface_output.present();
+            renderer.advance_frame();
+        }
+        Ok(None) => {
+            // Frame skipped
+        }
+        Err(e) => {
+            tracing::error!("Render error: {:?}", e);
+        }
     }
 }
 
@@ -3904,8 +3916,19 @@ impl App {
                                     prev_scene_keys = Some(current_keys);
                                 }
 
-                                if let Err(e) = renderer.render(&scene) {
-                                    tracing::error!("Render error: {:?}", e);
+                                // RFC-HAL-084: Platform-layer submission (INV-RG-013)
+                                match renderer.render(&scene) {
+                                    Ok(Some(output)) => {
+                                        renderer.queue().submit(std::iter::once(output.command_buffer));
+                                        output.surface_output.present();
+                                        renderer.advance_frame();
+                                    }
+                                    Ok(None) => {
+                                        // Frame skipped
+                                    }
+                                    Err(e) => {
+                                        tracing::error!("Render error: {:?}", e);
+                                    }
                                 }
 
                                 ticker.mark_rendered(frame_time.now);

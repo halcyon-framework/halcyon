@@ -185,8 +185,22 @@ fn main() {
                         WinitWindowEvent::RedrawRequested => {
                             // RFC-HAL-045: Get latest frame from swapchain
                             if let Some(frame) = scene_swapchain.latest() {
-                                if let Err(e) = renderer.render(&frame.scene) {
-                                    tracing::error!("Render error: {:?}", e);
+                                // RFC-HAL-084: Platform-layer submission (INV-RG-013)
+                                match renderer.render(&frame.scene) {
+                                    Ok(Some(output)) => {
+                                        // Submit command buffer and present surface
+                                        renderer
+                                            .queue()
+                                            .submit(std::iter::once(output.command_buffer));
+                                        output.surface_output.present();
+                                        renderer.advance_frame();
+                                    }
+                                    Ok(None) => {
+                                        // Frame skipped (unfocused, timeout, etc.)
+                                    }
+                                    Err(e) => {
+                                        tracing::error!("Render error: {:?}", e);
+                                    }
                                 }
                             }
                         }

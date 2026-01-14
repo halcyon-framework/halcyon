@@ -1,0 +1,246 @@
+//! RFC-HAL-084: Pass Execution Context and Compiled Graph
+//!
+//! PassContext provides constrained access to pass executors.
+//! CompiledGraph is the Compile phase output, ready for Execute.
+
+use super::resources::{AttachmentHandle, BufferHandle};
+use super::topology::RenderGraphTopology;
+use crate::core::math::RectF;
+use crate::core::scene::{Color, TextQuad};
+use crate::renderer::batcher::FrameBatches;
+use crate::renderer::pipelines::text_pipeline::TextPipeline;
+use std::collections::HashMap;
+
+/// Per-frame constants available to all pass executors.
+#[derive(Debug, Clone, Copy)]
+pub struct FrameConstants {
+    /// Viewport size in physical pixels.
+    pub viewport_size: [f32; 2],
+    /// Physical width in pixels.
+    pub physical_width: u32,
+    /// Physical height in pixels.
+    pub physical_height: u32,
+    /// Logical width in pixels.
+    pub logical_width: u32,
+    /// Logical height in pixels.
+    pub logical_height: u32,
+    /// Scale factor (physical / logical).
+    pub scale_factor: f32,
+    /// Clear color for render passes.
+    pub clear_color: Color,
+}
+
+impl FrameConstants {
+    /// Convert a logical clip rect to GPU scissor coordinates.
+    ///
+    /// # Arguments
+    /// * `clip` - Optional clip rect in logical coordinates. None = full viewport.
+    ///
+    /// # Returns
+    /// (x, y, width, height) in physical pixels, clamped to render target bounds.
+    pub fn clip_rect_to_scissor(&self, clip: Option<&RectF>) -> (u32, u32, u32, u32) {
+        match clip {
+            Some(rect) => {
+                // RFC-R-001 Stage 3: Debug - input must be finite
+                #[cfg(debug_assertions)]
+                {
+                    debug_assert!(
+                        rect.x.is_finite() && rect.y.is_finite(),
+                        "RFC-R-001: scissor input position must be finite, got ({}, {})",
+                        rect.x,
+                        rect.y
+                    );
+                    debug_assert!(
+                        rect.width.is_finite() && rect.height.is_finite(),
+                        "RFC-R-001: scissor input size must be finite, got ({}, {})",
+                        rect.width,
+                        rect.height
+                    );
+                }
+
+                // Clamp in logical space first
+                let logical_x = rect.x.max(0.0);
+                let logical_y = rect.y.max(0.0);
+                let max_logical_w = (self.logical_width as f32 - logical_x).max(0.0);
+                let max_logical_h = (self.logical_height as f32 - logical_y).max(0.0);
+                let logical_w = rect.width.max(0.0).min(max_logical_w);
+                let logical_h = rect.height.max(0.0).min(max_logical_h);
+
+                // Convert to physical pixels for GPU
+                let sx = (logical_x * self.scale_factor).round().max(0.0) as u32;
+                let sy = (logical_y * self.scale_factor).round().max(0.0) as u32;
+                let sw = (logical_w * self.scale_factor).round().max(1.0) as u32;
+                let sh = (logical_h * self.scale_factor).round().max(1.0) as u32;
+
+                // CRITICAL: Final GPU scissor bounds enforcement.
+                // wgpu REQUIRES scissor rect to be FULLY CONTAINED in render target.
+                let sx = sx.min(self.physical_width.saturating_sub(1));
+                let sy = sy.min(self.physical_height.saturating_sub(1));
+
+                // Clamp size to fit within render target from the clamped position
+                let max_sw = self.physical_width.saturating_sub(sx);
+                let max_sh = self.physical_height.saturating_sub(sy);
+                let sw = sw.min(max_sw).max(1);
+                let sh = sh.min(max_sh).max(1);
+
+                // Debug assertion: verify we did the math right
+                #[cfg(debug_assertions)]
+                {
+                    debug_assert!(
+                        sx + sw <= self.physical_width && sy + sh <= self.physical_height,
+                        "RFC-R-001: scissor rect ({}, {}, {}, {}) exceeds physical bounds ({}, {})",
+                        sx,
+                        sy,
+                        sw,
+                        sh,
+                        self.physical_width,
+                        self.physical_height
+                    );
+                }
+
+                (sx, sy, sw, sh)
+            }
+            None => (0, 0, self.physical_width, self.physical_height),
+        }
+    }
+}
+
+/// Per-frame draw data from the Batcher.
+///
+/// This provides read-only access to batches and related draw information.
+/// Executors use this to know what to draw, but cannot modify it.
+pub struct FrameDrawData<'a> {
+    /// Reference to the frame batches from Batcher.
+    pub frame_batches: &'a FrameBatches,
+    /// Per-batch bind groups (buffer, bind_group) for globals.
+    pub per_batch_globals: &'a [(wgpu::Buffer, wgpu::BindGroup)],
+    /// Mapping from clip state hash to dynamic offset in clip buffer.
+    pub rounded_clip_offsets: &'a HashMap<u64, u32>,
+    /// Text quads for this frame.
+    pub text_quads: &'a [TextQuad],
+}
+
+/// Renderer-owned resources passed to executors.
+///
+/// These are long-lived resources owned by WgpuRenderer, not per-frame.
+/// Executors receive read-only access; they cannot create or destroy.
+///
+/// # Invariant (INV-RG-015)
+///
+/// This does NOT include Device, Queue, Surface, or resource pools.
+/// Only pre-created GPU objects that executors need for encoding.
+pub struct RenderResources<'a> {
+    /// Rect rendering pipeline.
+    pub rect_pipeline: &'a wgpu::RenderPipeline,
+    /// Rounded clip bind group.
+    pub rounded_clip_bind_group: &'a wgpu::BindGroup,
+    /// Path globals bind group.
+    pub path_globals_bind_group: &'a wgpu::BindGroup,
+    /// Path clips bind group.
+    pub path_clips_bind_group: &'a wgpu::BindGroup,
+    /// Path renderer for encoding path draws.
+    pub path_renderer: &'a crate::renderer::PathRenderer,
+    /// Text pipeline (contains the render pipeline).
+    pub text_pipeline: &'a TextPipeline,
+    /// Text bind group (atlas + background texture).
+    pub text_bind_group: &'a wgpu::BindGroup,
+}
+
+/// Read-only view of bound physical resources.
+///
+/// Pass executors can look up bound textures/buffers by handle.
+/// They cannot create, modify, or retain these resources.
+pub struct BoundResources {
+    /// Bound texture views by attachment handle.
+    pub(crate) attachments: HashMap<AttachmentHandle, wgpu::TextureView>,
+    /// Bound buffers by buffer handle.
+    pub(crate) buffers: HashMap<BufferHandle, wgpu::Buffer>,
+}
+
+impl BoundResources {
+    /// Create empty bound resources.
+    pub fn new() -> Self {
+        Self {
+            attachments: HashMap::new(),
+            buffers: HashMap::new(),
+        }
+    }
+
+    /// Get a bound texture view by handle.
+    pub fn get_attachment(&self, handle: AttachmentHandle) -> Option<&wgpu::TextureView> {
+        self.attachments.get(&handle)
+    }
+
+    /// Get a bound buffer by handle.
+    pub fn get_buffer(&self, handle: BufferHandle) -> Option<&wgpu::Buffer> {
+        self.buffers.get(&handle)
+    }
+}
+
+impl Default for BoundResources {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Constrained context provided to pass executors.
+///
+/// # Invariant (INV-RG-015)
+///
+/// This context intentionally does NOT provide:
+/// - `&wgpu::Device` — resource creation belongs in Compile
+/// - `&wgpu::Queue` — submission belongs in platform layer
+/// - `&wgpu::Surface` — presentation belongs in platform layer
+/// - Resource pools — allocation belongs in Compile
+/// - SceneCache — consumed upstream by Batcher
+/// - Graph structure — executors are sandboxed
+pub struct PassContext<'a> {
+    /// Command encoder for GPU command recording.
+    pub encoder: &'a mut wgpu::CommandEncoder,
+    /// Read-only view of bound physical resources (textures, buffers by handle).
+    pub resources: &'a BoundResources,
+    /// Per-frame constants (viewport, scale, clear_color, etc.).
+    pub constants: FrameConstants,
+    /// Per-frame draw data from Batcher.
+    pub draw_data: FrameDrawData<'a>,
+    /// Renderer-owned resources (pipelines, bind groups).
+    pub render_resources: RenderResources<'a>,
+    /// Rect vertex buffer for this frame.
+    pub vertex_buffer: Option<&'a wgpu::Buffer>,
+    /// Rect index buffer for this frame.
+    pub index_buffer: Option<&'a wgpu::Buffer>,
+    /// Text vertex buffer for this frame.
+    pub text_vertex_buffer: Option<&'a wgpu::Buffer>,
+    /// Text index buffer for this frame.
+    pub text_index_buffer: Option<&'a wgpu::Buffer>,
+}
+
+/// The output of RenderGraph::compile().
+///
+/// Contains the topology plus bound physical resources.
+/// Ready for Execute phase.
+pub struct CompiledGraph {
+    /// The graph topology (passes, order, descriptors).
+    pub(crate) topology: RenderGraphTopology,
+    /// Bound physical resources from pools.
+    pub(crate) bound_resources: BoundResources,
+    /// Per-frame constants.
+    pub(crate) constants: FrameConstants,
+}
+
+impl CompiledGraph {
+    /// Get the topology.
+    pub fn topology(&self) -> &RenderGraphTopology {
+        &self.topology
+    }
+
+    /// Get the bound resources.
+    pub fn resources(&self) -> &BoundResources {
+        &self.bound_resources
+    }
+
+    /// Get the frame constants.
+    pub fn constants(&self) -> FrameConstants {
+        self.constants
+    }
+}
