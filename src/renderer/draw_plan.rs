@@ -23,6 +23,7 @@
 //! - INV-RG-002: RenderGraph receives DrawPlan, never SceneGraph/SceneCache
 //! - INV-RG-007: No GPU handles — all data is CPU-only
 
+use crate::compositor::SurfaceStackSnapshot;
 use crate::core::math::RectF;
 use crate::core::scene::Color;
 use crate::renderer::batcher::{DrawBatch, FlatPrimitive, PipelineId};
@@ -134,6 +135,18 @@ pub struct DrawPlan {
     // ========================================================================
     /// Clear color for the background.
     pub(crate) clear_color: Color,
+
+    // ========================================================================
+    // RFC-HAL-081A Phase 1: Compositor Surface Stack
+    // ========================================================================
+    /// Optional compositor surface stack for surface-level composition.
+    ///
+    /// When present, renderer can use this for surface-level z-ordering
+    /// and occlusion. This establishes one-way flow: Compositor → Renderer.
+    ///
+    /// Phase 1: Present for architectural correctness; full surface-isolated
+    /// rendering is Phase 2+ work.
+    pub(crate) surface_stack: Option<SurfaceStackSnapshot>,
 }
 
 impl DrawPlan {

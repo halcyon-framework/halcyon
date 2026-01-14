@@ -22,6 +22,7 @@
 //! - DrawPlan can be constructed without GPU initialization
 //! - Batcher is owned here, not by renderer
 
+use crate::compositor::SurfaceStackSnapshot;
 use crate::core::scene::SceneGraph;
 use crate::renderer::batcher::Batcher;
 use crate::renderer::draw_plan::DrawPlan;
@@ -55,6 +56,36 @@ impl DrawPlanBuilder {
     /// Text quads are NOT built here (they require glyph atlas).
     /// The renderer builds text quads during Compile phase.
     pub fn build(&mut self, scene: &SceneGraph) -> DrawPlan {
+        self.build_with_surfaces(scene, None)
+    }
+
+    /// Build a DrawPlan from a SceneGraph with optional compositor surfaces.
+    ///
+    /// RFC-HAL-081A Phase 1: Renderer-level consumption of compositor surfaces.
+    ///
+    /// # Arguments
+    ///
+    /// * `scene` - The scene graph to build from
+    /// * `surface_stack` - Optional compositor surface stack for surface-level composition
+    ///
+    /// # One-Way Data Flow (INV-COMP-P03, INV-COMP-P04)
+    ///
+    /// This method establishes the Compositor → Renderer data flow:
+    /// - Compositor exposes SurfaceStackSnapshot (via SceneFrame)
+    /// - DrawPlanBuilder consumes it (this method)
+    /// - DrawPlan carries it to renderer
+    /// - Renderer uses it for surface-level composition
+    ///
+    /// # Phase 1 Scope
+    ///
+    /// Surface stack is passed through for architectural correctness.
+    /// Full surface-isolated rendering (each surface as independent submission)
+    /// is Phase 2+ work.
+    pub fn build_with_surfaces(
+        &mut self,
+        scene: &SceneGraph,
+        surface_stack: Option<SurfaceStackSnapshot>,
+    ) -> DrawPlan {
         // RFC-HAL-027: Flatten scene and build batches
         self.batcher.begin_frame();
         self.batcher.flatten_scene(&scene.root);
@@ -71,6 +102,7 @@ impl DrawPlanBuilder {
             total_vertices: frame_batches.total_vertices,
             total_indices: frame_batches.total_indices,
             clear_color: scene.clear_color,
+            surface_stack,
         }
     }
 }

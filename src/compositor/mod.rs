@@ -33,7 +33,9 @@ mod stack;
 mod surface;
 
 pub use stack::{SurfaceStack, SurfaceStackSnapshot};
-pub use surface::{SurfaceDescriptor, SurfaceId, SurfaceVisibility};
+pub use surface::{
+    BaseSurfaceTag, OverlaySurfaceTag, SurfaceDescriptor, SurfaceId, SurfaceRole, SurfaceVisibility,
+};
 
 use crate::core::math::RectF;
 

@@ -1,0 +1,291 @@
+# RFC-HAL-081B — Overlay Surface Integration (Phase 2)
+
+**Status:** Binding
+**Amends:** RFC-HAL-081A (Compositor Enforcement)
+**Scope:** Overlay Surface Contract (compositor-level only)
+**Audience:** Compositor, Renderer, Overlay implementers
+**Depends on:**
+- RFC-HAL-081A (Compositor Enforcement)
+- RFC-HAL-127 (Overlay Stack and Input Capture)
+- RFC-HAL-137 (Overlay Stack Hardening)
+- RFC-HAL-137B (Overlay Focus, Capture, Modal Enforcement)
+- RFC-HAL-150 (Compositor Authority and Limits)
+
+---
+
+## 1. Purpose and Scope
+
+RFC-HAL-081B defines the **surface-level contract** for overlay integration in the compositor.
+
+This RFC addresses ONLY:
+- Surface role classification (Base vs Overlay)
+- Surface provenance (parent-child relationships)
+- Surface lifetime constraints
+- Z-order rules between base and overlay surfaces
+- Integration points with upstream routing
+
+This RFC does NOT address:
+- Widget semantics (overlays are surfaces, NOT widgets)
+- Hit-testing logic (upstream responsibility per RFC-127/137/137B)
+- Input capture implementation (upstream responsibility)
+- Focus management (upstream responsibility)
+- Modal/non-modal behavior (upstream responsibility)
+
+---
+
+## 2. Surface Role Classification
+
+### 2.1 Role Enumeration
+
+Every surface MUST have exactly one role:
+
+| Role | Description |
+|------|-------------|
+| `Base` | Primary content surface. May have overlay children. Default role. |
+| `Overlay` | Auxiliary surface rendered above a parent. MUST have parent surface. |
+
+### 2.2 Role Constraints
+
+**INV-SURF-ROLE-01**
+A surface's role is immutable for its lifetime.
+
+**INV-SURF-ROLE-02**
+Base surfaces MAY exist without a parent.
+
+**INV-SURF-ROLE-03**
+Overlay surfaces MUST have a parent surface.
+
+**INV-SURF-ROLE-04**
+Overlay surfaces CANNOT be parents of other overlays (no overlay nesting at compositor level).
+
+---
+
+## 3. Surface Provenance Rules
+
+### 3.1 Parent-Child Relationship
+
+**INV-PROV-01**
+An overlay surface's `parent_surface` field MUST reference a valid, existing surface.
+
+**INV-PROV-02**
+The parent surface MUST be a `Base` surface.
+
+**INV-PROV-03**
+Parent-child relationships are immutable once established.
+
+**INV-PROV-04**
+Compositor tracks provenance for ordering only; it does NOT interpret provenance semantically.
+
+### 3.2 Provenance Exposure
+
+**INV-PROV-05**
+`SurfaceDescriptor` exposes `parent_surface: Option<SurfaceId>` for upstream routing to inspect.
+
+**INV-PROV-06**
+Upstream routing (per RFC-127/137/137B) uses provenance to determine dismissal scope and capture boundaries.
+
+**INV-PROV-07**
+Compositor MUST NOT use provenance for dismissal, capture, or routing decisions.
+
+---
+
+## 4. Surface Lifetime Rules
+
+### 4.1 Creation
+
+**INV-LIFE-01**
+Base surfaces may be created at any time.
+
+**INV-LIFE-02**
+Overlay surfaces may only be created when their parent surface exists.
+
+**INV-LIFE-03**
+Creating an overlay with a non-existent parent is a STOP condition.
+
+### 4.2 Destruction
+
+**INV-LIFE-04**
+Overlay surfaces MUST be destroyed when their parent surface is destroyed.
+
+**INV-LIFE-05**
+Destroying a base surface with active overlay children MUST cascade-destroy all overlay children.
+
+**INV-LIFE-06**
+Overlay destruction MUST be synchronous with parent destruction (no orphaned overlays).
+
+### 4.3 Lifetime Invariant
+
+**INV-LIFE-07**
+An overlay surface MUST NOT outlive its parent surface. This is a STOP condition (STOP-05 in 081A).
+
+---
+
+## 5. Z-Order Constraints
+
+### 5.1 Base vs Overlay Ordering
+
+**INV-ZORD-01**
+All overlay surfaces MUST render above all base surfaces.
+
+**INV-ZORD-02**
+Overlay z-index MUST be strictly greater than its parent base surface z-index.
+
+**INV-ZORD-03**
+Overlay z-index MUST be strictly greater than all base surface z-indices in the stack.
+
+### 5.2 Overlay-to-Overlay Ordering
+
+**INV-ZORD-04**
+Overlays with the same parent are ordered by their z-index (higher = on top).
+
+**INV-ZORD-05**
+Overlays with different parents follow their respective z-indices without cross-parent constraints.
+
+### 5.3 Z-Index Assignment
+
+**INV-ZORD-06**
+Compositor assigns overlay z-indices from a reserved range above base surfaces.
+
+**INV-ZORD-07**
+Recommended: Base surfaces use z-index range [0, 999]. Overlay surfaces use z-index range [1000, max].
+
+---
+
+## 6. Upstream Routing Integration
+
+### 6.1 Authority Boundary
+
+**INV-ROUTE-01**
+Compositor exposes overlay surfaces via `SurfaceStackSnapshot` (INV-COMP-P03).
+
+**INV-ROUTE-02**
+Upstream routing (RFC-127/137/137B) is SOLE AUTHORITY for:
+- Hit-testing overlay bounds
+- Input capture decisions
+- Modal enforcement
+- Focus trapping
+- Dismissal logic
+
+**INV-ROUTE-03**
+Compositor is READ-ONLY to upstream routing. Routing queries compositor state; compositor never queries routing state.
+
+### 6.2 Surface Descriptor Fields
+
+Overlay integration requires the following fields in `SurfaceDescriptor`:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `surface_role` | `SurfaceRole` | Base or Overlay |
+| `parent_surface` | `Option<SurfaceId>` | Parent for overlays, None for base |
+
+These fields enable upstream routing to make correct decisions without compositor involvement.
+
+---
+
+## 7. Zero Widget Semantics
+
+### 7.1 Compositor-Level Enforcement
+
+**INV-WIDGET-01**
+Overlay surfaces have NO widget semantics at compositor level.
+
+**INV-WIDGET-02**
+Compositor does NOT know or care what widgets render to an overlay surface.
+
+**INV-WIDGET-03**
+Compositor does NOT distinguish tooltip vs dialog vs menu at surface level.
+
+**INV-WIDGET-04**
+Overlay "kind" (Tooltip, Menu, Dialog, etc. per RFC-137) is upstream metadata, NOT compositor state.
+
+### 7.2 Rendering Neutrality
+
+**INV-WIDGET-05**
+Compositor renders overlay surfaces identically to base surfaces (apply bounds, clip, opacity, z-order).
+
+**INV-WIDGET-06**
+Overlay surface content is opaque to compositor (just a scene_key reference).
+
+---
+
+## 8. Stop Conditions (Phase 2)
+
+Implementation MUST HALT immediately if any of the following occur:
+
+| ID | Condition |
+|----|-----------|
+| STOP-P2-01 | Overlay surface created without valid parent surface |
+| STOP-P2-02 | Overlay surface outlives parent surface |
+| STOP-P2-03 | Compositor performs hit-testing on overlay surfaces |
+| STOP-P2-04 | Compositor makes capture/focus/modal decisions |
+| STOP-P2-05 | Overlay surface participates in layout |
+| STOP-P2-06 | Overlay rendering without upstream routing integration |
+| STOP-P2-07 | Compositor interprets overlay kind (Tooltip/Menu/Dialog) |
+| STOP-P2-08 | Overlay z-index assigned below any base surface z-index |
+
+Upon STOP condition: cease implementation, file deviation report, await RFC amendment.
+
+---
+
+## 9. Phase 2 Entry Criteria
+
+Phase 2 (Overlay Surfaces) may begin ONLY when ALL of the following are true:
+
+- [x] Phase 1 complete (Core Surfaces)
+- [x] SceneFrame carries SurfaceStackSnapshot
+- [x] DrawPlanBuilder consumes surface stack
+- [x] Widget paint does not iterate compositor
+- [ ] Upstream routing layer exists (RFC-127/137/137B enforcement points)
+- [ ] SurfaceRole and parent_surface fields added to SurfaceDescriptor
+- [ ] Marker types (BaseSurfaceTag, OverlaySurfaceTag) defined
+
+---
+
+## 10. Phase 2 Completion Criteria
+
+Phase 2 is complete when ALL of the following are true:
+
+- [ ] At least one overlay surface type functional (e.g., tooltip)
+- [ ] INV-SURF-ROLE-* verified
+- [ ] INV-PROV-* verified
+- [ ] INV-LIFE-* verified
+- [ ] INV-ZORD-* verified
+- [ ] INV-ROUTE-* verified
+- [ ] INV-WIDGET-* verified
+- [ ] No STOP-P2-* conditions triggered
+
+---
+
+## 11. Non-Goals
+
+This RFC explicitly does NOT cover:
+
+| Topic | Reason |
+|-------|--------|
+| Overlay widget implementation | Widget layer, not compositor layer |
+| Hit-test algorithms | Upstream routing (RFC-127/137/137B) |
+| Focus management | Upstream routing (RFC-137B) |
+| Modal capture logic | Upstream routing (RFC-137/137B) |
+| Dismissal behavior | Upstream routing (RFC-137) |
+| Overlay animations | Future RFC |
+| Overlay anchoring to widgets | Widget layer concern |
+
+---
+
+## 12. Relationship to Other RFCs
+
+| RFC | Relationship |
+|-----|--------------|
+| RFC-HAL-081A | This RFC amends 081A with overlay surface specifics |
+| RFC-HAL-127 | Upstream authority for overlay stack and input capture |
+| RFC-HAL-137 | Upstream authority for overlay hardening and modal contract |
+| RFC-HAL-137B | Upstream authority for focus/capture enforcement |
+| RFC-HAL-150 | Compositor authority limits (compositor reads, routing decides) |
+
+---
+
+## Revision History
+
+| Date | Change |
+|------|--------|
+| 2026-01 | Initial draft. Phase 2 preparation (no implementation). |
