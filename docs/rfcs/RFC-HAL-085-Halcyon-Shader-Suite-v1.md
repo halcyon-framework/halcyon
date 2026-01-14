@@ -1,367 +1,379 @@
-# **RFC-HAL-085 — Halcyon Shader Suite v1**
+# RFC-HAL-085 — Halcyon Shader Suite v1
 
-**RFC-HAL-085**
-**Halcyon Shader Suite v1**
-**Author:** Halcyon Architect
-**Status:** Partially Implemented
-**Version:** 1.0
-
-**Depends On:**
-
-* RFC-HAL-004 WGPU/Winit Integration
-* RFC-HAL-024 Unified Coordinate Model
-* RFC-HAL-028 Renderer Architecture v1
-* RFC-HAL-040 GPU Resource Lifetime & Pools
-* RFC-HAL-041 Unified Timing & Animation Clock
-* RFC-HAL-066 Unified Glyph Raster Pipeline
-* RFC-HAL-067 Subpixel and SDF Text Rendering v2
-* RFC-HAL-081 The Halcyon Compositor v1
-* RFC-HAL-084 RenderGraph v2
+**Status:** Draft
+**Layer:** Renderer / GPU Substrate
+**Severity:** Structural
+**Enforcement:** Mandatory
+**Related RFCs:** RFC-HAL-002, RFC-HAL-004, RFC-HAL-024, RFC-HAL-028, RFC-HAL-030, RFC-HAL-040, RFC-HAL-083, RFC-HAL-083A, RFC-HAL-084, RFC-HAL-150, RFC-R-020, RFC-R-021
 
 ---
 
-## Implementation Status
+## 1. Problem Statement
 
-**Partially Implemented**
+Halcyon currently has shaders that exist as implementation details rather than an enforced contract:
 
-Existing modules/files:
-- `src/renderer/wgpu_renderer.rs` — Inline WGSL shaders for rect and text pipelines
+* WGSL modules and entry points are not standardized as a suite.
+* Vertex formats vary by pipeline without a single authoritative schema.
+* Bind group layouts are implicit and can drift.
+* Color space and premultiplied alpha rules are partially stated but not enforced.
+* There is no “shader law” that constrains future renderer work (R-series, clips, images, rounded rects, debug passes).
 
-Implemented shaders:
-- Rect shader (basic solid fill)
-- Text shader (grayscale alpha, gamma compensation)
-
-Not yet implemented:
-- Rounded-rect shader (SDF)
-- Border & stroke shader
-- Image shader
-- Clip/Mask shader
-- Debug overlay shader
+This causes silent divergence: new visual features accrete one-off shader conventions, which then break batching, compositing correctness, and RenderGraph phase boundaries.
 
 ---
 
-**Implements:**
-A **canonical shader suite** for Halcyon:
+## 2. Scope
 
-1. Rect/rounded-rect shader
-2. Border & stroke shader
-3. Image (bitmap) shader
-4. Text shader (grayscale + SDF/subpixel hooks)
-5. Clip/Mask shader
-6. Debug overlay shader
+This RFC governs:
 
-Defines:
+* The canonical WGSL shader modules that Halcyon is allowed to use for UI rendering.
+* Vertex formats, bind group layouts, uniforms, and blend contracts for those modules.
+* Mandatory conventions shared across all pipelines (coordinates, color, premultiply).
 
-* WGSL entry points
-* vertex formats
-* uniform blocks
-* blending mode contract
-* color space & premultiplication rules
+This RFC does NOT define:
+
+* RenderGraph topology or pass graph structure (RFC-HAL-084).
+* Compositor behavior beyond “shader-visible” constraints (RFC-HAL-150).
+* Text shaping, paragraph layout, glyph atlas construction (text RFCs).
+* High-level widget semantics (widgets produce scene primitives; this RFC consumes them).
 
 ---
 
-## **1. Motivation**
+## 3. Definitions
 
-Right now:
+**Shader Suite**
+A fixed set of WGSL modules and contracts (entry points, vertex formats, bind groups, uniforms) that all renderer pipelines must use.
 
-* shaders exist as implicit implementations
-* vertex formats differ between passes
-* color space and premultiplication behavior not formalized
-* no single “shader law” for Halcyon
+**Pipeline Family**
+A renderer pipeline bound to a shader module and a contract:
+Rect / Shape / Path / Text / Image / Clip / Debug.
 
-To make the renderer and R-series stable, Halcyon needs a **Shader Suite RFC** that:
+**Globals**
+Uniforms shared by all pipelines that convert Absolute Logical → NDC and carry frame invariants.
 
-* locks WGSL entry points
-* locks vertex layouts
-* locks uniform buffer structures
-* locks blending semantics
+**Material Params**
+Pipeline-specific uniform payload (small, structured) that modifies behavior without changing entry points.
 
----
-
-## **2. Goals**
-
-### **2.1 Primary**
-
-* One canonical set of shader modules
-* Shared vertex format for basic primitives where possible
-* Explicit premultiplied alpha contract
-* Stable color space: linear vs sRGB decisions documented
-* Extendable: text SDF, blur, etc. plug into the same conventions
-
-### **2.2 Secondary**
-
-* Easy hot-reload of shaders in dev builds
-* Debug variant toggles (wireframe, overdraw, SDF visualizer)
+**Premultiplied RGBA**
+Color channels already multiplied by alpha: `rgb = rgb * a`. This is the only allowed blending model for UI.
 
 ---
 
-## **3. Global Conventions**
+## 4. Canonical Module Set
 
-### **3.1 Color Space**
+The shader suite consists of these WGSL modules:
 
-* All **framebuffer operations** happen in **sRGB textures with GPU-side linearization** where appropriate.
-* Internal math in shaders is **linear RGB**.
+* `src/renderer/shaders/common.wgsl` (required shared code)
+* `src/renderer/shaders/rect.wgsl`   (solid + rounded rect + rect border)
+* `src/renderer/shaders/shape.wgsl`  (generic shape fills/strokes when used)
+* `src/renderer/shaders/path.wgsl`   (path renderer / tessellation output consumption)
+* `src/renderer/shaders/text.wgsl`   (glyph atlas sampling; grayscale/subpixel/SDF modes)
+* `src/renderer/shaders/text_macos.wgsl` (platform variant: macOS text path only)
+* `src/renderer/shaders/image.wgsl`  (bitmap sampling; icons; future 9-slice)
+* `src/renderer/shaders/clip.wgsl`   (clip/mask application path)
+* `src/renderer/shaders/debug.wgsl`  (overlays/visualizers; never used for UI semantics)
 
-### **3.2 Premultiplied Alpha**
-
-**All colors passed to shaders are premultiplied RGBA.**
-
-* Vertex colors: premultiplied
-* Text colors: premultiplied
-* Images: stored in premultiplied format (or multiplied on upload)
-
-Blend state defaults:
-
-```text
-src_color = src
-dst_color = 1 - src.a
-src_alpha = 1
-dst_alpha = 1 - src.a
-```
-
-Standard premultiplied alpha blending.
+If a pipeline is needed that is not representable by these modules, this RFC must be amended (or a v2 introduced). No “one-off wgsl in a Rust string” is permitted.
 
 ---
 
-## **4. Vertex Formats**
+## 5. Global Conventions
 
-### **4.1 Basic Quad Vertex**
+### 5.1 Coordinate Convention
 
-Used by rect, image, text:
+**INV-SHADER-COORD-1**
+All CPU-provided positions and rects feeding shaders are in **Absolute Logical** coordinates per RFC-HAL-024.
 
-```wgsl
-struct VertexInput {
-    @location(0) position : vec2<f32>,   // NDC or logical→NDC transformed in vertex shader
-    @location(1) uv       : vec2<f32>,   // for images/text, unused for solid rects
-    @location(2) color    : vec4<f32>,   // premultiplied RGBA
-};
-```
+**INV-SHADER-COORD-2**
+Only the vertex shader is allowed to convert Absolute Logical → NDC, using the canonical `Globals` transform.
 
-### **4.2 Instance Data**
+No pipeline may invent its own coordinate space or apply ad-hoc scaling.
 
-```wgsl
-struct InstanceInput {
-    @location(3) rect      : vec4<f32>,  // x, y, w, h in logical or surface space
-    @location(4) extra0    : vec4<f32>,  // shader-specific (radius, border width, etc.)
-    @location(5) extra1    : vec4<f32>,  // shader-specific (SDF params, etc.)
-};
-```
+### 5.2 Color Space Convention
 
-CPU-side layout matches this per draw type.
+**INV-SHADER-COLOR-1**
+All color math inside shaders is performed in linear space.
+
+**INV-SHADER-COLOR-2**
+The swapchain target is treated as sRGB by the presentation pipeline (RFC-HAL-030). Shader code must not apply double conversions.
+
+If a texture is sRGB, it must be sampled as sRGB (or explicitly linearized once), and never “half-corrected”.
+
+### 5.3 Premultiplied Alpha Convention
+
+**INV-SHADER-ALPHA-1**
+All fragment outputs MUST be premultiplied RGBA.
+
+**INV-SHADER-ALPHA-2**
+All per-vertex/per-instance colors provided to shaders MUST be premultiplied RGBA.
+
+**INV-SHADER-ALPHA-3**
+The default blending model for non-opaque UI primitives is premultiplied source-over:
+
+* color: `src = 1`, `dst = 1 - src.a`
+* alpha: `src = 1`, `dst = 1 - src.a`
+
+Any other blend mode requires an explicit, named contract in this RFC (or a later amendment).
 
 ---
 
-## **5. Uniform Blocks**
+## 6. Canonical GPU Interface
 
-### **5.1 Global Uniforms**
+### 6.1 Global Uniforms (All Pipelines)
+
+**INV-SHADER-UBO-1**
+All pipelines MUST use the same global uniform layout:
 
 ```wgsl
 struct Globals {
-    view_proj      : mat4x4<f32>, // logical→NDC
-    surface_size   : vec2<f32>,   // in physical pixels
-    time_seconds   : f32,         // from RFC-HAL-041
-    pad0           : f32,
+    view_proj    : mat4x4<f32>, // Absolute Logical → NDC
+    surface_size : vec2<f32>,   // physical pixels
+    time_seconds : f32,         // RFC-HAL-041
+    flags        : u32,         // global debug toggles (must not affect semantics)
 };
+
 @group(0) @binding(0)
 var<uniform> u_globals : Globals;
-```
+````
 
-### **5.2 Material/Pass Uniforms**
+No pipeline may change `Globals` layout. Additions require a suite-wide revision.
 
-Per-pass, optional:
+### 6.2 Canonical Vertex Input
+
+The suite supports two canonical data paths. Pipelines MUST choose one and may not invent a third.
+
+**Path A — Instance Rect (UI Quads)**
+Used by rect, image, text, clip application, debug overlays.
 
 ```wgsl
-struct MaterialParams {
-    blur_radius   : f32,
-    gamma         : f32,
-    opacity       : f32,
-    flags         : u32,
+struct QuadVertex {
+    @location(0) local_pos : vec2<f32>, // typically (0..1, 0..1) for quad corners
+    @location(1) uv        : vec2<f32>, // used by image/text, ignored by rect
 };
-@group(0) @binding(1)
-var<uniform> u_material : MaterialParams;
+
+struct QuadInstance {
+    @location(2) rect      : vec4<f32>, // x,y,w,h in Absolute Logical
+    @location(3) color     : vec4<f32>, // premultiplied RGBA
+    @location(4) extra0    : vec4<f32>, // pipeline-specific (radius, border, etc.)
+    @location(5) extra1    : vec4<f32>, // pipeline-specific (glyph params, etc.)
+};
 ```
 
----
-
-## **6. Rect & Rounded-Rect Shader**
-
-### **6.1 Purpose**
-
-Draw:
-
-* solid rects
-* rectangles with corner radius
-* optional border
-
-### **6.2 WGSL Entry Points**
+**Path B — Baked Vertex (Shape/Path Output)**
+Used by shape/path pipelines when geometry is already expanded.
 
 ```wgsl
-@vertex
-fn vs_rect(input: VertexInput, inst: InstanceInput) -> VSOut { ... }
-
-@fragment
-fn fs_rect(in: VSOut) -> @location(0) vec4<f32> { ... }
+struct BakedVertex {
+    @location(0) pos   : vec2<f32>, // Absolute Logical
+    @location(1) uv    : vec2<f32>, // optional
+    @location(2) color : vec4<f32>, // premultiplied RGBA
+    @location(3) extra : vec4<f32>, // optional
+};
 ```
 
-### **6.3 Behavior**
+**INV-SHADER-VERT-1**
+All pipelines MUST use either Path A or Path B exactly as defined above.
 
-* Compute final position from `u_globals.view_proj` and `inst.rect`
-* If rounded: use SDF-like distance inside FS for smooth edges
-* Border: mix inner and border color using thickness from `extra0`
-
----
-
-## **7. Image Shader**
-
-### **7.1 Purpose**
-
-Draw:
-
-* UI images (icons, textures)
-* 9-patch or sliced images (later)
-
-### **7.2 Entry Points**
-
-```wgsl
-@vertex  fn vs_image(input: VertexInput, inst: InstanceInput) -> VSOut { ... }
-@fragment fn fs_image(in: VSOut) -> @location(0) vec4<f32> { ... }
-```
-
-### **7.3 Behavior**
-
-* Sample from `@group(1) @binding(0) texture_2d<f32>` + sampler
-* Convert sRGB → linear, do math, convert back as needed
-* Multiply by vertex color (premultiplied)
-* Respect alpha in texture, assume premultiplied where possible
+**INV-SHADER-VERT-2**
+Any additional attributes beyond `extra0/extra1/extra` are forbidden in v1.
 
 ---
 
-## **8. Text Shader**
+## 7. Bind Group Layouts
 
-### **8.1 Grayscale Path (066)**
+### 7.1 Group 0 — Global
 
-Rasterization:
+**INV-SHADER-BIND-0**
+`@group(0)` is reserved for suite-wide globals only (`Globals` at binding 0). Additional bindings in group 0 are forbidden in v1.
 
-* grayscale R8 atlas
-* coverage in `.r` channel
+### 7.2 Group 1 — Pipeline Resources
 
-Shader behavior:
+**INV-SHADER-BIND-1**
+`@group(1)` is pipeline-specific and must follow one of these layouts:
 
-```wgsl
-coverage = textureSample(u_glyph_atlas, u_sampler, in.uv).r;
-output = in.color * coverage;
-```
+Rect pipeline (`rect.wgsl`):
 
-Assumes `in.color` is premultiplied.
+* `@binding(0)` optional material UBO (radius/border/etc.) OR unused if instance extras suffice.
 
-### **8.2 SDF/Subpixel Extensions (067)**
+Text pipeline (`text.wgsl`):
 
-**SDF mode**:
+* `@binding(0)` glyph atlas texture
+* `@binding(1)` sampler
+* `@binding(2)` optional material UBO (gamma/subpixel flags/etc.)
 
-* `u_material.flags` toggles SDF logic
-* SDF uses distance field gradient to reconstruct sharp edges
-* Smooth outline and inner glow handled by extra parameters
+Image pipeline (`image.wgsl`):
 
-**Subpixel mode**:
+* `@binding(0)` texture
+* `@binding(1)` sampler
 
-* Atlas is RGB (or RGBA)
-* Shader reconstructs coverage per channel
-* Output remains premultiplied
+Clip pipeline (`clip.wgsl`):
 
-Entry points stay the same; behavior switches via flags and atlas format.
+* `@binding(0)` clip mask texture (if mask-based)
+* `@binding(1)` sampler
+  (If using scissor-only, this pipeline may be bypassed; it is still part of the suite contract.)
 
----
+Debug pipeline (`debug.wgsl`):
 
-## **9. Clip / Mask Shader**
-
-Used with R-series clip stack.
-
-### **9.1 Mask Generation**
-
-Compute:
-
-* alpha mask texture for rounded clips or vector shapes
-
-Pixel shader:
-
-* output alpha mask only
-* no color
-
-### **9.2 Mask Application**
-
-Clip-aware passes:
-
-* sample mask texture
-* multiply coverage by mask value
+* May mirror rect pipeline resources; it must never require reading SceneCache or any semantic state.
 
 ---
 
-## **10. Debug Shader**
+## 8. Entry Point Contract
 
-Simple solid-color overlay with:
+Each module must expose stable entry points. Names are binding.
 
-* per-channel visualization (R, G, B, A)
-* heat maps for overdraw or SDF distances
+**INV-SHADER-ENTRY-1**
+Each shader module in the suite MUST provide:
 
-Helps debug RenderGraph and SDF behavior.
+* `@vertex fn vs_main(...) -> ...`
+* `@fragment fn fs_main(...) -> @location(0) vec4<f32>`
 
----
+**INV-SHADER-ENTRY-2**
+Behavior changes (rounded vs square rect, SDF vs grayscale text) MUST be driven by material flags or instance extras, not by swapping entry point names.
 
-## **11. Testing Matrix**
-
-**Rect Shader**
-
-* solid rects at various scales
-* rounded rects at various radii
-* borders with different thickness
-
-**Image Shader**
-
-* sRGB correctness test
-* transparency and alpha edges
-
-**Text Shader**
-
-* grayscale coverage correctness
-* SDF quality across scales
-* subpixel mode visual verification
-
-**Clip Shader**
-
-* mask edges at various scales
-* nested clips
+Platform variants are allowed only where explicitly listed (`text_macos.wgsl`), and must still use `vs_main/fs_main`.
 
 ---
 
-## **12. Implementation Plan**
+## 9. Pipeline-Specific Contracts
 
-### **Phase 1 — Consolidate Existing Shaders**
+### 9.1 Rect Pipeline (`rect.wgsl`)
 
-* Move ad-hoc WGSL into structured modules
-* Align vertex formats and uniforms
+Purpose:
 
-### **Phase 2 — Rect & Image**
+* Solid rectangles
+* Rounded rectangles (SDF-based or analytic; v1 chooses one, but the interface stays stable)
+* Optional rect border / outline in v1
 
-* Implement rect and image shaders with premultiplied contract
+**INV-SHADER-RECT-1**
+Rect pipeline must support:
 
-### **Phase 3 — Text Shader v1**
+* solid fill
+* per-instance corner radius (uniform radius in v1)
+* per-instance opacity via premultiplied color alpha
 
-* Integrate with glyph atlas (066)
-* Support grayscale path
+**INV-SHADER-RECT-2**
+Rounded behavior must not change geometry ownership. Shader only affects coverage inside the already-owned rect.
 
-### **Phase 4 — SDF/Subpixel Hooks**
+### 9.2 Text Pipeline (`text.wgsl`)
 
-* Integrate 067’s path into shader flags and atlas formats
+Purpose:
 
-### **Phase 5 — Clip & Debug**
+* Glyph atlas sampling (grayscale today; hooks for subpixel/SDF as modes)
 
-* Mask generator + application
-* debug visualization
+**INV-SHADER-TEXT-1**
+Text shader output must be: `premultiplied_color * coverage`.
+
+**INV-SHADER-TEXT-2**
+Mode selection (grayscale/subpixel/SDF) must be controlled by material flags. No separate pipelines for each mode in v1 unless batching requires it and it’s declared here as a PipelineKind split.
+
+### 9.3 Image Pipeline (`image.wgsl`)
+
+Purpose:
+
+* Bitmap sampling for icons and images
+
+**INV-SHADER-IMG-1**
+Sampled texel must be treated as premultiplied RGBA at output time. If inputs are not premultiplied, premultiplication must occur exactly once (upload path preferred; shader fallback allowed).
+
+### 9.4 Clip Pipeline (`clip.wgsl`)
+
+Purpose:
+
+* Mask application when scissor is insufficient (rounded clips, nested clips, future clip stack)
+
+**INV-SHADER-CLIP-1**
+Clip shader must only attenuate coverage. It must not modify coordinates, reorder layers, or invent geometry.
+
+### 9.5 Debug Pipeline (`debug.wgsl`)
+
+Purpose:
+
+* Visual inspection only (overdraw heatmap, mask view, atlas view, etc.)
+
+**INV-SHADER-DBG-1**
+Debug rendering must be gated (feature flag or debug build) and must never be required for correct UI output.
 
 ---
 
-## **13. Implementation Notes**
+## 10. Phase Separation Constraints (RenderGraph Compatibility)
 
-* Shader Suite v1 defines **all** baseline shaders used by Halcyon
-* Future specialized shaders must follow these conventions
-* No arbitrary vertex formats per-pass — only documented layouts
+RenderGraph v2 phase walls are law (RFC-HAL-084). Shader suite must not punch holes through them.
+
+**INV-SHADER-PHASE-1**
+Shader modules and pipeline layouts are created at initialization or during an explicit renderer “pipeline build” step that is not the Execute phase.
+
+**INV-SHADER-PHASE-2**
+No shader compilation, pipeline creation, or bind group layout mutation is allowed during Execute (command encoding only).
+
+**INV-SHADER-PHASE-3**
+Shader-visible inputs must come only from the frozen scene/draw plan products of upstream phases (no direct reads of AppState/WidgetTree/SceneCache).
+
+---
+
+## 11. Prohibited Patterns (Explicit)
+
+**FORBIDDEN-SHADER-1**
+Inline WGSL shader strings embedded in Rust code for production pipelines.
+
+**FORBIDDEN-SHADER-2**
+Per-feature bespoke vertex formats outside the canonical schemas (Section 6.2).
+
+**FORBIDDEN-SHADER-3**
+Non-premultiplied output blending for UI primitives.
+
+**FORBIDDEN-SHADER-4**
+Shader paths that “fix” logical bugs visually (violates compositor/render truth; see RFC-HAL-150).
+
+**FORBIDDEN-SHADER-5**
+Debug shader usage for UI semantics (e.g., relying on debug overlay for readability).
+
+---
+
+## 12. Enforcement Strategy
+
+Enforcement must be mechanical, not “remembered”.
+
+### 12.1 Compile-Time / Type Enforcement (Required)
+
+**ENF-SHADER-1**
+Introduce a `PipelineKind` enum that enumerates only the shader suite pipelines. Renderer dispatch must be exhaustive over this enum.
+
+**ENF-SHADER-2**
+Centralize pipeline creation in a single registry with no external constructors.
+
+**ENF-SHADER-3**
+Bind group layouts must be defined once per PipelineKind and reused. No ad-hoc bind group layouts per call site.
+
+### 12.2 Tests (Required)
+
+**ENF-SHADER-TEST-1**
+A test that asserts the expected WGSL module files exist (suite completeness).
+
+**ENF-SHADER-TEST-2**
+A test that asserts vertex buffer layouts match the canonical schemas for each PipelineKind.
+
+**ENF-SHADER-TEST-3**
+A test that asserts blend states for non-opaque pipelines are premultiplied source-over unless explicitly declared otherwise.
+
+---
+
+## 13. Acceptance Criteria
+
+RFC-HAL-085 is satisfied when:
+
+* [ ] The shader suite module set exists at the canonical paths.
+* [ ] All production pipelines use `vs_main/fs_main` entry points from suite modules.
+* [ ] Vertex formats conform to Section 6.2 with no deviations.
+* [ ] Bind group layouts conform to Section 7 with no deviations.
+* [ ] Premultiplied alpha contract is enforced by blend state and test coverage.
+* [ ] Execute phase performs command encoding only (no pipeline/shader creation).
+* [ ] Any new shader/pipeline addition requires an RFC amendment (no silent additions).
+
+---
+
+## 14. Final Statement
+
+The shader suite is a contract, not a convenience layer.
+
+If a visual feature cannot be expressed under this contract, Halcyon does not “just add a shader” — it updates the law first.
