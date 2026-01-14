@@ -43,7 +43,7 @@
 //! - Stable across multiple runs with identical input
 
 use crate::core::math::{Point, RectF};
-use crate::core::scene::{Color, SceneNode, ZIndex};
+use crate::core::scene::{Color, SceneNode, TextBackgroundSpan, ZIndex};
 use crate::renderer::path::{
     Path, PathDebugMode, PathDraw, PathMesh, StrokeCap, StrokeJoin, StrokeParams,
 };
@@ -422,12 +422,15 @@ pub enum PrimitiveData {
         color: Color,
         radius: f32,
     },
-    /// Text placeholder (text handled separately by glyphon)
+    /// Text with optional background spans (selection/caret)
+    /// RFC-EXIT-A1: backgrounds rendered before glyphs via downsample_u sentinel
     Text {
         position: crate::core::math::Point,
         text: String,
         font_size: f32,
         color: Color,
+        /// RFC-EXIT-A1: Background spans for selection/caret (rendered with downsample_u < 0)
+        backgrounds: Vec<TextBackgroundSpan>,
     },
     /// Image quad
     Image { rect: RectF, texture_id: u64 },
@@ -958,17 +961,19 @@ impl Batcher {
         }
     }
 
-    /// Add a text primitive (placeholder - actual text rendering via glyphon)
+    /// Add a text primitive with optional background spans.
     ///
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     /// RFC-R-002: Assigns monotonically increasing order_key.
     /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
+    /// RFC-EXIT-A1: Background spans rendered before glyphs via downsample_u sentinel.
     pub fn add_text(
         &mut self,
         position: crate::core::math::Point,
         text: String,
         font_size: f32,
         color: Color,
+        backgrounds: Vec<TextBackgroundSpan>,
         z_index: ZIndex,
     ) {
         let scrolled_position = self.apply_scroll_to_point(position);
@@ -983,6 +988,7 @@ impl Batcher {
                 text,
                 font_size,
                 color,
+                backgrounds,
             },
             clip_state,
             order_key,
@@ -1244,11 +1250,13 @@ impl Batcher {
                 );
             }
             SceneNode::Text(text_node) => {
+                // RFC-EXIT-A1: Pass backgrounds for selection/caret rendering
                 self.add_text(
                     text_node.position,
                     text_node.text.clone(),
                     text_node.font_size,
                     text_node.color,
+                    text_node.backgrounds.clone(),
                     text_node.z_index,
                 );
             }

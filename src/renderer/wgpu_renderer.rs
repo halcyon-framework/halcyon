@@ -2048,6 +2048,7 @@ impl WgpuRenderer {
                 text,
                 font_size,
                 color,
+                backgrounds,
             } = &prim.data
             {
                 // Get effective clip rect from primitive's clip state
@@ -2056,6 +2057,24 @@ impl WgpuRenderer {
                 } else {
                     Some(prim.clip_state.rect)
                 };
+
+                // RFC-EXIT-A1: Emit background quads FIRST (selection/caret)
+                // Background quads use downsample_u = -1.0 to signal solid color mode
+                for bg in backgrounds {
+                    let bg_rect = RectF::new(
+                        position.x + bg.x_offset,
+                        position.y + bg.y_offset,
+                        bg.width,
+                        bg.height,
+                    );
+                    text_quads.push(TextQuad {
+                        pos: bg_rect,
+                        uv: RectF::new(0.0, 0.0, 1.0, 1.0), // Dummy UV (not used)
+                        color: bg.color,
+                        clip_rect: current_clip,
+                        downsample_u: -1.0, // Sentinel: solid color mode
+                    });
+                }
 
                 // Shape text using TextShaper (rustybuzz)
                 let (glyph_run, glyph_keys) = self.text_engine.shape_with_keys(text, *font_size);

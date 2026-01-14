@@ -65,8 +65,24 @@ fn get_scale_factor() -> f32 {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    // DEBUG: Uncomment to force magenta output for all rects
+    // return vec4<f32>(1.0, 0.0, 1.0, 1.0);
+
     // All outputs use premultiplied alpha: (r*a, g*a, b*a, a)
     let c = input.color;
+
+    // DEBUG: Uncomment to bypass ALL clip logic and force full opacity
+    // If thumb becomes opaque with this line, the clip path is the issue
+    // return vec4<f32>(c.rgb * c.a, c.a);
+
+    // DEBUG: Check if input alpha is correct
+    // If thumb appears transparent, the issue is in vertex color, not shader
+    // Uncomment to force full alpha: let c = vec4<f32>(input.color.rgb, 1.0);
+
+    // DEBUG: Visualize input alpha - green=1.0, red=0.0, yellow=0.5
+    // If scrollbar shows green, input alpha is correct (issue is in shader logic)
+    // If scrollbar shows red/yellow, input alpha is wrong (issue is upstream)
+    // return vec4<f32>(1.0 - c.a, c.a, 0.0, 1.0);
 
     // RFC-R-020: Global toggle - when disabled, skip all clipping
     if (!is_rounded_clip_enabled()) {
@@ -87,19 +103,26 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         discard;
     }
 
+    // Fast-path: if all radii are 0 (no rounding), skip AA entirely
+    // This handles the "no clip" case and rectangular clips efficiently
+    let tl_r = rounded_clip.radii_logical.x;
+    let tr_r = rounded_clip.radii_logical.y;
+    let bl_r = rounded_clip.radii_logical.z;
+    let br_r = rounded_clip.radii_logical.w;
+    let has_rounding = (tl_r > 0.0) || (tr_r > 0.0) || (bl_r > 0.0) || (br_r > 0.0);
+
+    if (!has_rounding) {
+        // No rounding - scissor handles clipping, output full coverage
+        return vec4<f32>(c.rgb * c.a, c.a);
+    }
+
     // Inner safe zone accept - valid: proves coverage=1.0 (>= aa from all boundaries)
     if (local.x >= rounded_clip.inner_min.x && local.x <= rounded_clip.inner_max.x &&
         local.y >= rounded_clip.inner_min.y && local.y <= rounded_clip.inner_max.y) {
         return vec4<f32>(c.rgb * c.a, c.a);
     }
 
-    // RFC-R-020 AA-CLIP-INV-01: Per-corner + straight edge AA
-    // No has_rounding fast-path - all clip edges get AA regardless of radii
-    let tl_r = rounded_clip.radii_logical.x;
-    let tr_r = rounded_clip.radii_logical.y;
-    let bl_r = rounded_clip.radii_logical.z;
-    let br_r = rounded_clip.radii_logical.w;
-
+    // RFC-R-020 AA-CLIP-INV-01: Per-corner + straight edge AA (only when has_rounding)
     var coverage = 1.0;
 
     // Top-left corner zone
