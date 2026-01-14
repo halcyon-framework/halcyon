@@ -3,7 +3,10 @@
 **RFC-HAL-083**
 **Unified SceneGraph Diff Engine v2**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Closed / Complete
+**Closure Phase:** Phase-24
+**Closure Date:** 2026-01-14
+**Implementation State:** Fully implemented and tested
 **Version:** 1.0
 
 **Depends On:**
@@ -293,6 +296,52 @@ RFC-075/081 ensure:
 
 ## **13. Status**
 
-* Draft ready
-* Implements the required sequence for stable, flicker-free, minimal SceneGraph diffing in Halcyon v2
-* Specification clean; no legacy drift
+**Closed / Complete** — All phases through Phase-24 are implemented and tested.
+
+---
+
+## **14. Closure Summary**
+
+RFC-HAL-083 is **frozen**. All implementation phases are complete:
+
+* **Phase-1 through Phase-17**: Core diff engine, identity plumbing, consumer pipeline, dirty tracking
+* **Phase-18**: Cache↔Scene consistency enforcement (debug assertions)
+* **Phase-19**: Typed handle system with generation tracking
+* **Phase-20**: Cache entry ownership split (CpuOnly vs GpuBound)
+* **Phase-21**: Cache mutation surface lockdown
+* **Phase-22**: Explicit cache lifecycle phases (Build / Dispatch / Frozen)
+* **Phase-23**: Read-only dispatch guard
+* **Phase-24**: Stable read snapshot guarantee
+
+Key invariants enforced:
+
+* **Lifecycle enforcement**: Build phase allows mutations; Dispatch/Frozen phases are read-only
+* **Identity plumbing**: All scene nodes carry stable keys; handles are typed and generation-checked
+* **Mutation surface lockdown**: All mutation APIs assert correct phase and ownership
+* **Stable read snapshot**: During Dispatch/Frozen, entry_count and dirty_count are immutable
+* **Debug vs release split**: All assertions are debug-only; release builds have zero overhead
+
+---
+
+## **15. Non-Goals (Post-Closure)**
+
+The following are explicitly **out of scope** for RFC-HAL-083:
+
+* Renderer/GPU integration — belongs in RenderGraph RFCs
+* GPU resource binding or buffer management
+* Advanced compression or batching optimizations
+* Cache eviction or memory pressure policies
+* Any extensions or modifications to this RFC
+
+RFC-HAL-083 is a stable foundation. All future work must happen in new RFCs.
+
+---
+
+## **16. Follow-Up RFCs**
+
+RFC-HAL-083 is consumed by:
+
+* **RFC-HAL-084** (RenderGraph v2) — consumes SceneCache during dispatch
+* Future GPU-side cache RFCs — will bind GPU resources to cache entries
+
+**Ownership rule**: RFC-HAL-083 must not be modified by consuming RFCs. Any required changes to the diff engine or cache model must be proposed as new RFCs with explicit dependency chains.
