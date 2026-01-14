@@ -41,6 +41,8 @@ The compositor MUST NOT:
 | INV-COMP-N08 | MUST NOT transform input events beyond routing |
 | INV-COMP-N09 | MUST NOT hold references to widget state |
 | INV-COMP-N10 | MUST NOT create or destroy widgets |
+| INV-COMP-N11 | MUST NOT perform hit-testing at any level (surface or widget) |
+| INV-COMP-N12 | MUST NOT decide capture, dismissal, focus, or modality; it only exposes ordered surface descriptors |
 
 ---
 
@@ -52,11 +54,11 @@ The compositor MAY ONLY:
 |----|-----------|
 | INV-COMP-P01 | Order surfaces by z-index |
 | INV-COMP-P02 | Composite layers into final output |
-| INV-COMP-P03 | Enforce input routing boundaries between surfaces |
+| INV-COMP-P03 | Expose ordered, inspectable SurfaceStack descriptors for upstream routing (EventFlow / router consumes) |
 | INV-COMP-P04 | Hand off composed output to RenderGraph / swapchain |
 | INV-COMP-P05 | Track surface lifetime (create, destroy, reorder) |
 | INV-COMP-P06 | Apply surface-level occlusion (not widget-level) |
-| INV-COMP-P07 | Route input events to the correct surface |
+| INV-COMP-P07 | Expose surface bounds/clips/transforms for routing correctness; does not execute routing |
 
 Any compositor behavior not listed above is FORBIDDEN.
 
@@ -67,9 +69,9 @@ Any compositor behavior not listed above is FORBIDDEN.
 | ID | Invariant |
 |----|-----------|
 | INV-OVERLAY-01 | Overlays are compositor-owned surfaces, NOT widgets |
-| INV-OVERLAY-02 | Overlay content is rendered by the owning surface's SceneGraph |
+| INV-OVERLAY-02 | Overlay surface renders its own root subtree/SceneGraph; parent surface provides only anchoring/provenance, never rendering ownership |
 | INV-OVERLAY-03 | Overlay lifetime is managed exclusively by the compositor |
-| INV-OVERLAY-04 | Modal overlays MUST capture all input until dismissed |
+| INV-OVERLAY-04 | Modal overlays REQUIRE upstream routing layer to enforce capture per RFC-127/137/137B; compositor only provides ordering + provenance |
 | INV-OVERLAY-05 | Non-modal overlays MUST NOT capture input outside their bounds |
 | INV-OVERLAY-06 | Input capture precedence follows surface z-order (highest first) |
 | INV-OVERLAY-07 | Overlay dismissal MUST release input capture immediately |
@@ -109,7 +111,7 @@ Multi-window implementation is FORBIDDEN until all preconditions are met.
 Phase 1 is complete when ALL of the following are true:
 
 * [ ] Single window with compositor-managed surface stack
-* [ ] INV-COMP-N01 through INV-COMP-N10 verified (no violations)
+* [ ] INV-COMP-N01 through INV-COMP-N12 verified (no violations)
 * [ ] INV-COMP-P01 through INV-COMP-P07 implemented
 * [ ] Base surface renders correctly via RenderGraph
 * [ ] At least one overlay type (tooltip or dropdown) functional
@@ -128,6 +130,7 @@ Implementation MUST HALT immediately if any of the following occur:
 | STOP-05 | Overlay outlives parent surface |
 | STOP-06 | Multi-window work begins before PRE-MW-* satisfied |
 | STOP-07 | Cross-window input routing attempted |
+| STOP-08 | Any compositor code traverses widget tree or calls hit-test APIs (surface or widget) |
 
 Upon STOP condition: cease implementation, file deviation report, await RFC amendment.
 
@@ -142,7 +145,7 @@ This RFC exists to prevent the following failure modes:
 | Compositor becomes layout engine | INV-COMP-N02 |
 | Compositor owns widgets | INV-COMP-N04, INV-COMP-N10 |
 | Overlays treated as widgets | INV-OVERLAY-01 |
-| Input routing bypasses compositor | INV-COMP-P03, INV-COMP-P07 |
+| Compositor performs hit-testing or routing | INV-COMP-N11, INV-COMP-N12, STOP-08 |
 | Premature multi-window implementation | PRE-MW-*, STOP-06 |
 | Cross-window state leakage | INV-MW-02, INV-MW-03, STOP-07 |
 | Unbounded overlay nesting | INV-OVERLAY-08 |
