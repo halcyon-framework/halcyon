@@ -7,6 +7,7 @@ use halcyon::core::event_router::EventRouter;
 use halcyon::core::input_fusion::{InputFusion, KeyChord};
 use halcyon::platform::window::{HalcyonEvent, convert_modifiers, convert_window_event};
 use halcyon::prelude::*;
+use halcyon::renderer::DrawPlanBuilder;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::event::{Event as WinitEvent, StartCause, WindowEvent as WinitWindowEvent};
@@ -28,6 +29,9 @@ fn main() {
         physical_size.width,
         physical_size.height,
     ));
+
+    // RFC-HAL-084: DrawPlanBuilder owns Build phase
+    let mut draw_plan_builder = DrawPlanBuilder::new();
 
     let theme = Theme::dark();
 
@@ -202,7 +206,7 @@ fn main() {
                             }
 
                             // RFC-HAL-042 Phase-2: Canonical layout + paint + render
-                            run_single_frame(&mut widget_tree, root, constraints, &theme, &mut renderer);
+                            run_single_frame(&mut widget_tree, root, constraints, &theme, &mut renderer, &mut draw_plan_builder);
 
                             // RFC-HAL-043: Mark that we actually rendered
                             ticker.mark_rendered(frame_time.now);

@@ -1,5 +1,5 @@
 use crate::core::glyph_quad::{GlyphToQuadParams, build_quad_from_glyph};
-use crate::core::scene::{Color, SceneGraph, SceneNode, TextQuad};
+use crate::core::scene::{Color, TextQuad};
 use crate::platform::backend_text_engine::BackendTextEngine;
 use crate::platform::native_font_backend::NativeFontBackend;
 use wgpu::util::DeviceExt;
@@ -18,14 +18,14 @@ use crate::core::math::RectF;
 use crate::platform::native_font_backend_glyphon::GlyphonBackend;
 use crate::renderer::FrameEpoch;
 use crate::renderer::batcher::{
-    Batcher, FrameBatches, PipelineId, PrimitiveData, primitive_vertex_index_count,
+    FrameBatches, PipelineId, PrimitiveData, primitive_vertex_index_count,
 };
+use crate::renderer::draw_plan::RectVertex;
 use crate::renderer::glyph_atlas::GlyphAtlas;
 use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId};
 use crate::renderer::path_renderer::PathRenderer;
 use crate::renderer::pipelines::path_pipeline::PathVertex;
 use crate::renderer::pipelines::text_pipeline::{TextPipeline, create_text_pipeline};
-use crate::renderer::draw_plan::RectVertex;
 use crate::renderer::staging_pool::StagingBufferPool;
 use crate::renderer::text_vertex::TextVertex;
 use bytemuck::{Pod, Zeroable};
@@ -241,7 +241,6 @@ pub struct WgpuRenderer {
     physical_width: u32,
     physical_height: u32,
     scale_factor: f32,
-    batcher: Batcher,
 
     // RFC-HAL-039: Persistent batched geometry buffers (rect pipeline)
     vertex_buffer: Option<wgpu::Buffer>,
@@ -617,7 +616,6 @@ impl WgpuRenderer {
             physical_width,
             physical_height,
             scale_factor,
-            batcher: Batcher::new(),
             vertex_buffer: None,
             index_buffer: None,
             vertex_capacity: 0,
@@ -1014,62 +1012,11 @@ impl WgpuRenderer {
         self.window_focused
     }
 
-    // ========================================================================
-    // RFC-HAL-084: Build Phase — Scene to DrawPlan
-    // ========================================================================
-
-    /// RFC-HAL-084: Build a DrawPlan from a SceneGraph.
-    ///
-    /// This method consumes the scene and produces all CPU-only data needed for rendering.
-    /// After this call, render() can proceed without any SceneGraph access.
-    ///
-    /// # Build Phase Operations
-    ///
-    /// 1. Flatten scene via Batcher (produces primitives)
-    /// 2. Build batches (groups primitives by render state)
-    /// 3. Collect text quads (using glyph atlas)
-    /// 4. Package everything into DrawPlan
-    ///
-    /// # INV-RG-002 Compliance
-    ///
-    /// This is the ONLY place where SceneGraph is consumed.
-    /// RenderGraph and render() never see SceneGraph directly.
-    pub fn build_draw_plan(&mut self, scene: &SceneGraph) -> crate::renderer::DrawPlan {
-        use crate::renderer::DrawPlan;
-
-        // RFC-HAL-027: Flatten scene and build batches
-        self.batcher.begin_frame();
-        self.batcher.flatten_scene(&scene.root);
-        let frame_batches = self.batcher.build_batches();
-
-        // Collect primitives from batcher
-        let primitives = self.batcher.primitives().to_vec();
-
-        // Collect text quads from text primitives
-        // RFC-R-020: Start with None clip (full viewport)
-        // RFC-HAL-086 Stage 7: Start with (0,0) scroll offset
-        let mut text_quads: Vec<TextQuad> = Vec::new();
-        for node in &scene.root {
-            self.collect_text_quads(node, &mut text_quads, None, (0.0, 0.0));
-        }
-
-        DrawPlan {
-            primitives,
-            text_quads,
-            path_draws: frame_batches.paths.clone(),
-            path_clips: frame_batches.path_clips.clone(),
-            batches: frame_batches.batches.clone(),
-            total_vertices: frame_batches.total_vertices,
-            total_indices: frame_batches.total_indices,
-            clear_color: scene.clear_color,
-        }
-    }
-
     /// RFC-HAL-084: Render a frame and return the command buffer for platform submission.
     ///
     /// # Arguments
     ///
-    /// * `draw_plan` - The DrawPlan produced by `build_draw_plan()`.
+    /// * `draw_plan` - The DrawPlan produced by `DrawPlanBuilder::build()`.
     ///
     /// # Returns
     ///
@@ -1080,7 +1027,7 @@ impl WgpuRenderer {
     /// # INV-RG-002 Compliance
     ///
     /// This method does NOT access SceneGraph or SceneCache.
-    /// All scene data is consumed upstream via `build_draw_plan()`.
+    /// All scene data is consumed upstream via `DrawPlanBuilder`.
     ///
     /// # INV-RG-013 Compliance
     ///
@@ -1234,14 +1181,20 @@ impl WgpuRenderer {
         };
 
         // RFC-HAL-039: update GPU buffers using last frame layout.
-        let update = self.build_gpu_update(self.last_batches.as_ref(), &frame_batches, vertices, indices);
+        let update = self.build_gpu_update(
+            self.last_batches.as_ref(),
+            &frame_batches,
+            vertices,
+            indices,
+        );
         self.apply_gpu_update(update);
 
-        // RFC-HAL-084: Text quads come from DrawPlan (already collected in build_draw_plan)
-        let text_quads = &draw_plan.text_quads;
+        // RFC-HAL-084: Build text quads from primitives (Compile phase)
+        // Text quad building requires glyph atlas (GPU), so it happens here not in DrawPlanBuilder.
+        let text_quads = self.build_text_quads_from_primitives(draw_plan);
 
         // Build text vertex/index buffers
-        let (text_vertices, text_indices) = self.build_text_buffers(text_quads);
+        let (text_vertices, text_indices) = self.build_text_buffers(&text_quads);
         self.update_text_gpu_buffers(&text_vertices, &text_indices);
 
         // RFC-HAL-040 Stage 5: Touch atlas texture if text is being drawn this frame.
@@ -2081,110 +2034,60 @@ impl WgpuRenderer {
         }
     }
 
-    /// RFC-HAL-029 + RFC-R-020: Collect text nodes and convert them to text quads using the glyph atlas.
+    /// RFC-HAL-084: Build text quads from primitives.
     ///
-    /// RFC-R-020: Now tracks effective clip rect (Option<RectF>) for each text quad,
-    /// enabling unified scissor-based clipping consistent with other primitives.
-    ///
-    /// RFC-HAL-086 Stage 7: Also tracks cumulative scroll offset to apply to text positions.
-    fn collect_text_quads(
+    /// This is part of the Compile phase - it requires glyph atlas (GPU).
+    /// Text primitives contain position/text/font_size/color, and this method
+    /// shapes them via text_engine and builds TextQuads with atlas UV coords.
+    fn build_text_quads_from_primitives(
         &mut self,
-        node: &SceneNode,
-        text_quads: &mut Vec<TextQuad>,
-        current_clip: Option<RectF>,
-        scroll_offset: (f32, f32),
-    ) {
-        match node {
-            SceneNode::Text(text_node) => {
-                // RFC-HAL-086 Stage 7: Apply scroll offset to text position (content shifts by -offset)
-                let scrolled_x = text_node.position.x - scroll_offset.0;
-                let scrolled_y = text_node.position.y - scroll_offset.1;
+        draw_plan: &crate::renderer::DrawPlan,
+    ) -> Vec<TextQuad> {
+        let mut text_quads = Vec::new();
 
-                // PHASE 1: Shape text using TextShaper (rustybuzz)
-                // Shape via TextShaper - returns GlyphRun and Vec<GlyphKey>
-                let (glyph_run, glyph_keys) = self
-                    .text_engine
-                    .shape_with_keys(&text_node.text, text_node.font_size);
+        for prim in &draw_plan.primitives {
+            if let PrimitiveData::Text {
+                position,
+                text,
+                font_size,
+                color,
+            } = &prim.data
+            {
+                // Get effective clip rect from primitive's clip state
+                let current_clip = if prim.clip_state.is_none() {
+                    None
+                } else {
+                    Some(prim.clip_state.rect)
+                };
+
+                // Shape text using TextShaper (rustybuzz)
+                let (glyph_run, glyph_keys) = self.text_engine.shape_with_keys(text, *font_size);
 
                 // Get font metrics for baseline calculation
                 let metrics = self
                     .text_engine
                     .backend_mut()
-                    .font_metrics(text_node.font_size, self.scale_factor);
+                    .font_metrics(*font_size, self.scale_factor);
 
                 // RFC-066 Fix: single-snap model - snap origin ONCE here
-                let origin_phys_x = (scrolled_x * self.scale_factor).floor();
-                let origin_phys_y = (scrolled_y * self.scale_factor).floor();
+                let origin_phys_x = (position.x * self.scale_factor).floor();
+                let origin_phys_y = (position.y * self.scale_factor).floor();
 
-                // TEMPORARY LOGGING: Trace Y input (remove after investigation)
-                {
-                    use std::sync::atomic::{AtomicU64, Ordering};
-                    static LOG_COUNT: AtomicU64 = AtomicU64::new(0);
-                    let count = LOG_COUNT.fetch_add(1, Ordering::Relaxed);
-                    if count < 5 {
-                        eprintln!(
-                            "[RENDERER Y INPUT] text='{}', input_y={:.2} (logical), origin_phys_y={:.2} (physical), scale={:.2}, font_size={:.1}, metrics.ascent={:.2}",
-                            &text_node.text[..text_node.text.len().min(20)],
-                            scrolled_y,
-                            origin_phys_y,
-                            self.scale_factor,
-                            text_node.font_size,
-                            metrics.ascent
-                        );
-                    }
-                }
-
-                // RFC-HAL-066: Build quad params once per text node
+                // RFC-HAL-066: Build quad params once per text primitive
                 let quad_params = GlyphToQuadParams {
                     origin_phys_x,
                     origin_phys_y,
                     metrics,
                     scale_factor: self.scale_factor,
-                    color: text_node.color,
+                    color: *color,
                 };
 
-                // RFC-EXIT-A1: Emit background quads BEFORE glyphs
-                // Background spans are rendered as solid color quads (downsample_u = -1.0)
-                // COORDINATE FIX: TextQuad.pos expects LOGICAL coordinates (scaled in build_text_buffers)
-                for bg in &text_node.backgrounds {
-                    text_quads.push(TextQuad {
-                        pos: RectF::new(
-                            scrolled_x + bg.x_offset,
-                            scrolled_y + bg.y_offset,
-                            bg.width,
-                            bg.height,
-                        ),
-                        uv: RectF::new(0.0, 0.0, 0.0, 0.0), // Unused in solid color mode
-                        color: bg.color,
-                        clip_rect: current_clip,
-                        downsample_u: -1.0, // Signal solid color mode to shader
-                    });
-                }
-
-                // PHASE 2: Process each glyph (rasterize if needed, build quads)
+                // Process each glyph (rasterize if needed, build quads)
                 for (glyph, key) in glyph_run.glyphs.iter().zip(glyph_keys.iter()) {
-                    /*
-                    // Check atlas cache first
-                    #[cfg(debug_assertions)]
-                    {
-                        let atlas_hit = self.glyph_atlas.get(key).is_some();
-                        println!(
-                            "ATLAS: lookup glyph_id={} font_id={} -> hit={}",
-                            key.glyph_id, key.font_id, atlas_hit
-                        );
-                    }
-                     */
-
                     let atlas_entry = if let Some(entry) = self.glyph_atlas.get(key) {
                         entry
                     } else {
                         // Rasterize glyph via backend
-                        #[cfg(debug_assertions)]
-                        println!(
-                            "RASTER: glyph_id={} font_id={} -> rasterizing",
-                            key.glyph_id, key.font_id
-                        );
-
                         if let Some(bitmap) = self
                             .text_engine
                             .backend_mut()
@@ -2196,7 +2099,6 @@ impl WgpuRenderer {
                                 self.rasterization_count.set(count + 1);
                             }
 
-                            // RFC-HAL-040 Stage 5: Pass arena/epoch for texture growth tracking
                             // R-010B: 2× oversample for sharper LCD text
                             let oversample = 2.0_f32;
                             let epoch = self.frame_epoch;
@@ -2211,36 +2113,24 @@ impl WgpuRenderer {
                                 &mut self.gpu_arena,
                                 epoch,
                             ) {
-                                // RFC-HAL-040 Stage 7: Detect atlas texture change and invalidate
-                                //
-                                // If the atlas grew and swapped textures, texture_id will differ
-                                // from the last tracked one. We bump pipeline_generation once and
-                                // update last_atlas_texture_id so validate_pipelines() can rebuild
-                                // the text pipeline + bind group before the next draw.
+                                // Detect atlas texture change and invalidate
                                 if self.glyph_atlas.texture_id != self.last_atlas_texture_id {
                                     self.pipeline_generation += 1;
                                     self.last_atlas_texture_id = self.glyph_atlas.texture_id;
                                 }
-
-                                // NOTE: We no longer recreate text_bind_group here.
-                                // validate_pipelines() handles all pipeline/bind group rebuilds
-                                // in a centralized, idempotent way based on pipeline_generation.
                                 entry
                             } else {
-                                continue; // Skip this glyph if atlas insertion failed
+                                continue;
                             }
                         } else {
-                            continue; // Skip if rasterization failed
+                            continue;
                         }
                     };
 
-                    // RFC-HAL-066: Delegate quad building to glyph_quad module
+                    // Build quad from glyph
                     if let Some(glyph_quad) =
                         build_quad_from_glyph(glyph, &atlas_entry, &quad_params)
                     {
-                        // Convert GlyphQuad to TextQuad for renderer
-                        // RFC-R-020: Include clip_rect for unified scissor clipping
-                        // R-010B FIX: Include per-glyph downsample_u
                         text_quads.push(TextQuad {
                             pos: RectF::new(
                                 glyph_quad.x,
@@ -2249,61 +2139,16 @@ impl WgpuRenderer {
                                 glyph_quad.height,
                             ),
                             uv: atlas_entry.uv_rect,
-                            color: text_node.color,
+                            color: *color,
                             clip_rect: current_clip,
                             downsample_u: glyph_quad.downsample_u,
                         });
                     }
                 }
             }
-            SceneNode::Clip(clip_node) => {
-                // RFC-R-020: Compute effective clip as intersection of parent clip and this node's clip
-                // Stage 43 FIX: If clips don't intersect, skip children entirely (they're fully clipped)
-                //
-                // CRITICAL: clip_node.rect is in CONTENT coordinates when inside a ScrollNode,
-                // but parent_clip is in SCREEN coordinates. We must transform clip_node.rect
-                // to screen coordinates before computing intersection.
-                let clip_in_screen_coords = RectF::new(
-                    clip_node.rect.x - scroll_offset.0,
-                    clip_node.rect.y - scroll_offset.1,
-                    clip_node.rect.width,
-                    clip_node.rect.height,
-                );
-
-                let new_clip = match current_clip {
-                    Some(parent_clip) => {
-                        match parent_clip.intersection(&clip_in_screen_coords) {
-                            Some(intersected) => Some(intersected),
-                            None => {
-                                // Clips don't overlap - all children are fully clipped, skip them
-                                return;
-                            }
-                        }
-                    }
-                    None => Some(clip_in_screen_coords),
-                };
-
-                for child in &clip_node.children {
-                    self.collect_text_quads(child, text_quads, new_clip, scroll_offset);
-                }
-            }
-            SceneNode::Layer(layer_node) => {
-                for child in &layer_node.children {
-                    self.collect_text_quads(child, text_quads, current_clip, scroll_offset);
-                }
-            }
-            // RFC-HAL-086 Stage 7: Handle ScrollNode - accumulate scroll offset
-            SceneNode::Scroll(scroll_node) => {
-                let new_scroll = (
-                    scroll_offset.0 + scroll_node.offset.0,
-                    scroll_offset.1 + scroll_node.offset.1,
-                );
-                for child in &scroll_node.children {
-                    self.collect_text_quads(child, text_quads, current_clip, new_scroll);
-                }
-            }
-            _ => {}
         }
+
+        text_quads
     }
 
     /// RFC-HAL-029: Build text vertex and index buffers from text quads.

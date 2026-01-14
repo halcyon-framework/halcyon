@@ -1155,12 +1155,14 @@ pub fn build_scene(
 /// called BEFORE this function. This function handles layout → paint → render only.
 ///
 /// RFC-HAL-044: Now delegates to build_scene for layout/paint, then renders.
+/// RFC-HAL-084: DrawPlanBuilder now owns Build phase (SceneGraph consumption).
 pub fn run_single_frame(
     widget_tree: &mut WidgetTree,
     root: NodeId,
     constraints: Constraints,
     theme: &Theme,
     renderer: &mut WgpuRenderer,
+    draw_plan_builder: &mut crate::renderer::DrawPlanBuilder,
 ) {
     // Build scene (layout + paint)
     // Note: frame_time_ms = 0 since this is a single-frame render without ticker
@@ -1185,7 +1187,7 @@ pub fn run_single_frame(
     };
 
     // RFC-HAL-084: Build phase — consume scene to produce DrawPlan
-    let draw_plan = renderer.build_draw_plan(&scene);
+    let draw_plan = draw_plan_builder.build(&scene);
     // Render - RFC-HAL-084: Platform-layer submission (INV-RG-013)
     match renderer.render(&draw_plan) {
         Ok(Some(output)) => {
@@ -3571,6 +3573,7 @@ impl App {
         use crate::platform::window::{
             HalcyonEvent, Window, convert_modifiers, convert_window_event, create_event_loop,
         };
+        use crate::renderer::DrawPlanBuilder;
         use crate::renderer::wgpu_renderer::WgpuRenderer;
         use std::sync::Arc;
         use std::time::Instant;
@@ -3593,6 +3596,9 @@ impl App {
             physical_size.width,
             physical_size.height,
         ));
+
+        // RFC-HAL-084: DrawPlanBuilder owns Build phase (consumes SceneGraph, produces DrawPlan)
+        let mut draw_plan_builder = DrawPlanBuilder::new();
 
         let theme = self.config.theme.clone();
 
@@ -3919,7 +3925,7 @@ impl App {
                                 }
 
                                 // RFC-HAL-084: Build phase — consume scene to produce DrawPlan
-                                let draw_plan = renderer.build_draw_plan(&scene);
+                                let draw_plan = draw_plan_builder.build(&scene);
                                 // RFC-HAL-084: Platform-layer submission (INV-RG-013)
                                 match renderer.render(&draw_plan) {
                                     Ok(Some(output)) => {

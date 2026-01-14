@@ -12,6 +12,7 @@ use halcyon::core::scene::SceneSwapchain;
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::platform::window::{HalcyonEvent, convert_modifiers, convert_window_event};
 use halcyon::prelude::*;
+use halcyon::renderer::DrawPlanBuilder;
 use halcyon::widgets::screen_host::ScreenHost;
 use std::sync::Arc;
 use std::sync::mpsc;
@@ -38,6 +39,9 @@ fn main() {
         physical_size.width,
         physical_size.height,
     ));
+
+    // RFC-HAL-084: DrawPlanBuilder owns Build phase (consumes SceneGraph, produces DrawPlan)
+    let mut draw_plan_builder = DrawPlanBuilder::new();
 
     // ========================================================================
     // RFC-HAL-044/045: Channel and Swapchain Setup
@@ -186,7 +190,7 @@ fn main() {
                             // RFC-HAL-045: Get latest frame from swapchain
                             if let Some(frame) = scene_swapchain.latest() {
                                 // RFC-HAL-084: Build phase — consume scene to produce DrawPlan
-                                let draw_plan = renderer.build_draw_plan(&frame.scene);
+                                let draw_plan = draw_plan_builder.build(&frame.scene);
                                 // RFC-HAL-084: Platform-layer submission (INV-RG-013)
                                 match renderer.render(&draw_plan) {
                                     Ok(Some(output)) => {

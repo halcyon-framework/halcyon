@@ -24,7 +24,7 @@
 //! - INV-RG-007: No GPU handles — all data is CPU-only
 
 use crate::core::math::RectF;
-use crate::core::scene::{Color, TextQuad};
+use crate::core::scene::Color;
 use crate::renderer::batcher::{ClipState, DrawBatch, DrawBatchKey, FlatPrimitive, PipelineId};
 use crate::renderer::path::PathDraw;
 use bytemuck::{Pod, Zeroable};
@@ -82,9 +82,8 @@ impl RectVertex {
 /// RFC-HAL-084: Build phase output containing all CPU-only data for rendering.
 ///
 /// This is the sole input to the Compile phase. It contains:
-/// - Flattened primitives from scene traversal
+/// - Flattened primitives from scene traversal (includes text info)
 /// - Batch metadata with vertex/index ranges
-/// - Text quads (built from text primitives)
 /// - Path draws
 /// - Clear color
 ///
@@ -92,22 +91,23 @@ impl RectVertex {
 ///
 /// - No GPU handles (wgpu::Buffer, wgpu::Texture, etc.)
 /// - All data is CPU-only and can be freely cloned/moved
+/// - Can be constructed without initializing GPU
 /// - SceneGraph/SceneCache consumption happens upstream to produce this
+///
+/// # Text Rendering
+///
+/// Text quads are NOT stored here. Text info is in `primitives` as
+/// `PrimitiveData::Text`. The renderer builds TextQuads during Compile
+/// phase using the glyph atlas (which requires GPU).
 #[derive(Debug, Clone)]
 pub struct DrawPlan {
     // ========================================================================
     // Primitive Data (from Batcher)
     // ========================================================================
     /// Flattened primitives from scene traversal.
-    /// Used by renderer to build rect vertices.
+    /// Includes PrimitiveData::Text for text rendering.
+    /// Used by renderer to build rect vertices and text quads.
     pub primitives: Vec<FlatPrimitive>,
-
-    // ========================================================================
-    // Text Pipeline Data
-    // ========================================================================
-    /// Text quads for the text pipeline.
-    /// Built from PrimitiveData::Text using glyph atlas.
-    pub text_quads: Vec<TextQuad>,
 
     // ========================================================================
     // Path Pipeline Data
@@ -141,7 +141,6 @@ impl DrawPlan {
     pub fn new() -> Self {
         Self {
             primitives: Vec::new(),
-            text_quads: Vec::new(),
             path_draws: Vec::new(),
             path_clips: Vec::new(),
             batches: Vec::new(),
@@ -155,7 +154,6 @@ impl DrawPlan {
     pub fn with_capacity(primitive_capacity: usize, batch_capacity: usize) -> Self {
         Self {
             primitives: Vec::with_capacity(primitive_capacity),
-            text_quads: Vec::new(),
             path_draws: Vec::new(),
             path_clips: Vec::new(),
             batches: Vec::with_capacity(batch_capacity),
@@ -167,17 +165,16 @@ impl DrawPlan {
 
     /// Get batches for a specific pipeline.
     pub fn batches_for_pipeline(&self, pipeline: PipelineId) -> impl Iterator<Item = &DrawBatch> {
-        self.batches.iter().filter(move |b| b.key.pipeline == pipeline)
+        self.batches
+            .iter()
+            .filter(move |b| b.key.pipeline == pipeline)
     }
 
     /// Check if there are any rect batches.
     pub fn has_rect_batches(&self) -> bool {
-        self.batches.iter().any(|b| b.key.pipeline == PipelineId::Rect)
-    }
-
-    /// Check if there are any text quads.
-    pub fn has_text(&self) -> bool {
-        !self.text_quads.is_empty()
+        self.batches
+            .iter()
+            .any(|b| b.key.pipeline == PipelineId::Rect)
     }
 
     /// Check if there are any path draws.
