@@ -1134,44 +1134,6 @@ impl WgpuRenderer {
         // RFC-R-020 Stage 14: Prepare rounded clips
         let rounded_clip_offsets = self.prepare_rounded_clips(&frame_batches);
 
-        // Create per-batch globals buffers and bind groups
-        let rect_globals_data = RectGlobalsUniform {
-            viewport_size: [self.physical_width as f32, self.physical_height as f32],
-            scale_factor: self.scale_factor,
-            rounded_clip_enabled: if self.gpu_rounded_clips_enabled {
-                1.0
-            } else {
-                0.0
-            },
-            rounded_clip_aa_radius: self.rounded_clip_aa_radius,
-            _padding: 0.0,
-        };
-        let per_batch_globals: Vec<(wgpu::Buffer, wgpu::BindGroup)> = frame_batches
-            .batches
-            .iter()
-            .filter(|b| b.key.pipeline == PipelineId::Rect)
-            .enumerate()
-            .map(|(i, _batch)| {
-                let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some(&format!("Per-Draw Rect Globals {}", i)),
-                    size: std::mem::size_of::<RectGlobalsUniform>() as u64,
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
-                self.queue
-                    .write_buffer(&buffer, 0, bytemuck::bytes_of(&rect_globals_data));
-                let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some(&format!("Per-Draw Rect Globals BG {}", i)),
-                    layout: &self.rect_globals_layout,
-                    entries: &[wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: buffer.as_entire_binding(),
-                    }],
-                });
-                (buffer, bind_group)
-            })
-            .collect();
-
         // Convert clear color to wgpu format
         let clear_color = wgpu::Color {
             r: draw_plan.clear_color.r as f64,
@@ -1188,7 +1150,6 @@ impl WgpuRenderer {
             frame_batches,
             text_quads,
             rounded_clip_offsets,
-            per_batch_globals,
             clear_color,
         }))
     }
@@ -1236,7 +1197,6 @@ impl WgpuRenderer {
         let frame_batches = &compiled.frame_batches;
         let text_quads = &compiled.text_quads;
         let rounded_clip_offsets = &compiled.rounded_clip_offsets;
-        let per_batch_globals = &compiled.per_batch_globals;
         let clear_color = compiled.clear_color;
 
         // ====================================================================
@@ -1266,8 +1226,7 @@ impl WgpuRenderer {
                 bg_pass.set_pipeline(&self.rect_pipeline);
                 bg_pass.set_vertex_buffer(0, vb.slice(..));
                 bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-
-                let mut rect_batch_idx = 0usize;
+                bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[]);
 
                 for batch in frame_batches.batches.iter() {
                     // Skip text batches - background prepass is for non-text only
@@ -1279,20 +1238,6 @@ impl WgpuRenderer {
                     if batch.key.pipeline != PipelineId::Rect {
                         continue;
                     }
-
-                    // DEBUG: Per-draw buffer test - bind fresh buffer for each draw
-                    // DEBUG ASSERT: rect_batch_idx must be valid in per_batch_globals (bg prepass)
-                    #[cfg(debug_assertions)]
-                    debug_assert!(
-                        rect_batch_idx < per_batch_globals.len(),
-                        "DEBUG [bg_pass]: rect_batch_idx ({}) >= per_batch_globals.len() ({}) - bind group mismatch!",
-                        rect_batch_idx,
-                        per_batch_globals.len()
-                    );
-                    if let Some((_buf, bg)) = per_batch_globals.get(rect_batch_idx) {
-                        bg_pass.set_bind_group(0, bg, &[]);
-                    }
-                    rect_batch_idx += 1;
 
                     // RFC-R-020 Stage 14: Use dynamic offset to bind per-batch clip
                     let clip_offset = rounded_clip_offsets
@@ -1383,9 +1328,7 @@ impl WgpuRenderer {
                 render_pass.set_pipeline(&self.rect_pipeline);
                 render_pass.set_vertex_buffer(0, vb.slice(..));
                 render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-
-                // DEBUG: Per-draw buffer test - track rect batch index for per-batch bind group
-                let mut rect_batch_idx = 0usize;
+                render_pass.set_bind_group(0, &self.rect_globals_bind_group, &[]);
 
                 for (batch_idx, batch) in frame_batches.batches.iter().enumerate() {
                     // RFC-R-002 Stage 3: Verify batch ordering invariant
@@ -1403,20 +1346,6 @@ impl WgpuRenderer {
                     if batch.key.pipeline != PipelineId::Rect {
                         continue;
                     }
-
-                    // DEBUG: Per-draw buffer test - bind fresh buffer for each draw
-                    // DEBUG ASSERT: rect_batch_idx must be valid in per_batch_globals
-                    #[cfg(debug_assertions)]
-                    debug_assert!(
-                        rect_batch_idx < per_batch_globals.len(),
-                        "DEBUG: rect_batch_idx ({}) >= per_batch_globals.len() ({}) - bind group mismatch!",
-                        rect_batch_idx,
-                        per_batch_globals.len()
-                    );
-                    if let Some((_buf, bg)) = per_batch_globals.get(rect_batch_idx) {
-                        render_pass.set_bind_group(0, bg, &[]);
-                    }
-                    rect_batch_idx += 1;
 
                     // RFC-R-001 Stage 3: Debug assertion - ClipState/hash must match
                     #[cfg(debug_assertions)]

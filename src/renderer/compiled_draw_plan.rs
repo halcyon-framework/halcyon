@@ -66,13 +66,6 @@ pub struct CompiledDrawPlan {
     pub(crate) rounded_clip_offsets: HashMap<u64, u32>,
 
     // ========================================================================
-    // Per-Batch Resources (created during compile)
-    // ========================================================================
-    /// Per-batch globals buffers and bind groups for rect pipeline.
-    /// Created fresh each frame for isolation.
-    pub(crate) per_batch_globals: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
-
-    // ========================================================================
     // Frame Metadata
     // ========================================================================
     /// Clear color converted to wgpu format.
