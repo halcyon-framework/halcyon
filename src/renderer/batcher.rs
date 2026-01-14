@@ -847,29 +847,31 @@ impl Batcher {
     ///
     /// RFC-HAL-085: Routes through rect pipeline with shader-based corner AA.
     /// The fragment shader evaluates SDF for corner rounding, not tessellated geometry.
-    /// RFC-R-021: RoundedRect MUST remain on rect pipeline until path has identical
-    /// per-batch scissor isolation.
+    /// RFC-HAL-085: RoundedRect routes through path pipeline for actual rounded corners.
+    /// Shader-level rounding removed per RFC-085; CPU tessellation via path is canonical.
     ///
     /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
     pub fn add_rounded_rect(&mut self, rect: RectF, color: Color, radius: f32, z_index: ZIndex) {
         // RFC-HAL-086 Stage 7: Apply scroll offset (content shifts by -offset)
         let scrolled_rect = self.apply_scroll_to_rect(rect);
 
-        // Route through rect pipeline (same batching as Rect)
-        let clip_state = self.clip_state();
-
-        let key = DrawBatchKey::rect(clip_state.hash, z_index);
-        let order_key = self.next_order_key();
-        self.primitives.push(FlatPrimitive {
-            key,
-            data: PrimitiveData::RoundedRect {
-                rect: scrolled_rect,
-                color,
+        // RFC-HAL-085: Route through path pipeline for rounded corners
+        if radius > 0.0 && color.a > 0.001 {
+            let path = Path::rounded_rect(
+                scrolled_rect.x,
+                scrolled_rect.y,
+                scrolled_rect.width,
+                scrolled_rect.height,
                 radius,
-            },
-            clip_state,
-            order_key,
-        });
+            );
+            let mesh = path.to_mesh();
+            let color_arr = [color.r, color.g, color.b, color.a];
+            let path_draw = PathDraw::fill(mesh, color_arr);
+            self.add_path(path_draw, z_index);
+        } else {
+            // No radius or transparent - use rect pipeline
+            self.add_rect(scrolled_rect, color, z_index);
+        }
     }
 
     /// Add a rounded border (fill + stroke) via the path pipeline.
