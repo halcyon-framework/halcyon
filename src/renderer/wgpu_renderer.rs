@@ -25,6 +25,7 @@ use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId};
 use crate::renderer::path_renderer::PathRenderer;
 use crate::renderer::pipelines::path_pipeline::PathVertex;
 use crate::renderer::pipelines::text_pipeline::{TextPipeline, create_text_pipeline};
+use crate::renderer::draw_plan::RectVertex;
 use crate::renderer::staging_pool::StagingBufferPool;
 use crate::renderer::text_vertex::TextVertex;
 use bytemuck::{Pod, Zeroable};
@@ -61,37 +62,7 @@ const MAX_ROUNDED_CLIPS_PER_FRAME: usize = 64;
 /// RoundedClipUniform is 64 bytes, so each slot is padded to 256 bytes.
 const ROUNDED_CLIP_UNIFORM_ALIGNMENT: u64 = 256;
 
-/// Vertex for rectangle rendering.
-/// Rect pipeline is a dumb, batchable quad renderer - NO shape semantics.
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Pod, Zeroable)]
-struct RectVertex {
-    position: [f32; 2],
-    color: [f32; 4],
-}
-
-impl RectVertex {
-    fn desc() -> wgpu::VertexBufferLayout<'static> {
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<RectVertex>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &[
-                // position: vec2<f32> @ location(0)
-                wgpu::VertexAttribute {
-                    offset: 0,
-                    shader_location: 0,
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                // color: vec4<f32> @ location(1)
-                wgpu::VertexAttribute {
-                    offset: 8,
-                    shader_location: 1,
-                    format: wgpu::VertexFormat::Float32x4,
-                },
-            ],
-        }
-    }
-}
+// RectVertex moved to crate::renderer::draw_plan (RFC-HAL-084)
 
 // ============================================================================
 // RFC-R-004: Path Pipeline Uniform Types
@@ -1043,13 +1014,73 @@ impl WgpuRenderer {
         self.window_focused
     }
 
+    // ========================================================================
+    // RFC-HAL-084: Build Phase — Scene to DrawPlan
+    // ========================================================================
+
+    /// RFC-HAL-084: Build a DrawPlan from a SceneGraph.
+    ///
+    /// This method consumes the scene and produces all CPU-only data needed for rendering.
+    /// After this call, render() can proceed without any SceneGraph access.
+    ///
+    /// # Build Phase Operations
+    ///
+    /// 1. Flatten scene via Batcher (produces primitives)
+    /// 2. Build batches (groups primitives by render state)
+    /// 3. Collect text quads (using glyph atlas)
+    /// 4. Package everything into DrawPlan
+    ///
+    /// # INV-RG-002 Compliance
+    ///
+    /// This is the ONLY place where SceneGraph is consumed.
+    /// RenderGraph and render() never see SceneGraph directly.
+    pub fn build_draw_plan(&mut self, scene: &SceneGraph) -> crate::renderer::DrawPlan {
+        use crate::renderer::DrawPlan;
+
+        // RFC-HAL-027: Flatten scene and build batches
+        self.batcher.begin_frame();
+        self.batcher.flatten_scene(&scene.root);
+        let frame_batches = self.batcher.build_batches();
+
+        // Collect primitives from batcher
+        let primitives = self.batcher.primitives().to_vec();
+
+        // Collect text quads from text primitives
+        // RFC-R-020: Start with None clip (full viewport)
+        // RFC-HAL-086 Stage 7: Start with (0,0) scroll offset
+        let mut text_quads: Vec<TextQuad> = Vec::new();
+        for node in &scene.root {
+            self.collect_text_quads(node, &mut text_quads, None, (0.0, 0.0));
+        }
+
+        DrawPlan {
+            primitives,
+            text_quads,
+            path_draws: frame_batches.paths.clone(),
+            path_clips: frame_batches.path_clips.clone(),
+            batches: frame_batches.batches.clone(),
+            total_vertices: frame_batches.total_vertices,
+            total_indices: frame_batches.total_indices,
+            clear_color: scene.clear_color,
+        }
+    }
+
     /// RFC-HAL-084: Render a frame and return the command buffer for platform submission.
+    ///
+    /// # Arguments
+    ///
+    /// * `draw_plan` - The DrawPlan produced by `build_draw_plan()`.
     ///
     /// # Returns
     ///
     /// - `Ok(Some(RenderOutput))` - Frame rendered, ready for submission
     /// - `Ok(None)` - Frame skipped (unfocused, timeout, surface error handled)
     /// - `Err(SurfaceError)` - Fatal error (OutOfMemory)
+    ///
+    /// # INV-RG-002 Compliance
+    ///
+    /// This method does NOT access SceneGraph or SceneCache.
+    /// All scene data is consumed upstream via `build_draw_plan()`.
     ///
     /// # INV-RG-013 Compliance
     ///
@@ -1060,7 +1091,7 @@ impl WgpuRenderer {
     /// 3. Call renderer.advance_frame() to update epoch
     pub fn render(
         &mut self,
-        scene: &SceneGraph,
+        draw_plan: &crate::renderer::DrawPlan,
     ) -> Result<Option<RenderOutput>, wgpu::SurfaceError> {
         // Skip rendering when unfocused to avoid macOS 1-second throttle
         if !self.window_focused {
@@ -1125,10 +1156,8 @@ impl WgpuRenderer {
                 label: Some("Render Encoder"),
             });
 
-        // RFC-HAL-027: Flatten scene and build batches
-        self.batcher.begin_frame();
-        self.batcher.flatten_scene(&scene.root);
-        let frame_batches = self.batcher.build_batches();
+        // RFC-HAL-084: DrawPlan already contains batches and primitives from build_draw_plan()
+        // No scene traversal happens here - all scene consumption is upstream.
 
         // DEBUG: Log batch order stability - must be identical frame-to-frame
         #[cfg(debug_assertions)]
@@ -1141,9 +1170,9 @@ impl WgpuRenderer {
                     "[BATCH-ORDER] Frame {} epoch {}: {} batches",
                     log_count,
                     self.frame_epoch.0,
-                    frame_batches.batches.len()
+                    draw_plan.batches.len()
                 );
-                for (i, b) in frame_batches.batches.iter().enumerate() {
+                for (i, b) in draw_plan.batches.iter().enumerate() {
                     eprintln!(
                         "  [{}] pipeline={:?} z={} clip_hash={} idx={}..{}",
                         i,
@@ -1157,15 +1186,15 @@ impl WgpuRenderer {
             }
         }
 
-        // Build vertex/index buffers from flattened primitives
-        let (mut vertices, indices) = self.build_buffers_from_primitives(&frame_batches);
+        // Build vertex/index buffers from flattened primitives in DrawPlan
+        let (mut vertices, indices) = self.build_buffers_from_primitives(draw_plan);
 
         // DEBUG: Apply per-batch tint to vertex colors for state mismatch detection
         // Tint encodes: batch_idx parity (R), pipeline (G), clip_hash bits (B)
         #[cfg(debug_assertions)]
         {
             let vertex_count = vertices.len();
-            for (batch_idx, batch) in frame_batches.batches.iter().enumerate() {
+            for (batch_idx, batch) in draw_plan.batches.iter().enumerate() {
                 if batch.key.pipeline != PipelineId::Rect {
                     continue; // Only tint rect batches
                 }
@@ -1195,26 +1224,24 @@ impl WgpuRenderer {
             }
         }
 
+        // RFC-HAL-084: Create a temporary FrameBatches for compatibility with existing update logic
+        let frame_batches = FrameBatches {
+            batches: draw_plan.batches.clone(),
+            total_vertices: draw_plan.total_vertices,
+            total_indices: draw_plan.total_indices,
+            paths: draw_plan.path_draws.clone(),
+            path_clips: draw_plan.path_clips.clone(),
+        };
+
         // RFC-HAL-039: update GPU buffers using last frame layout.
-        let update = self.build_gpu_update(
-            self.last_batches.as_ref(),
-            &frame_batches,
-            vertices,
-            indices,
-        );
+        let update = self.build_gpu_update(self.last_batches.as_ref(), &frame_batches, vertices, indices);
         self.apply_gpu_update(update);
 
-        // RFC-HAL-029 + RFC-R-020: Collect text nodes and build text quads using glyph atlas
-        // RFC-R-020: Start with None clip (full viewport) - same semantics as batcher
-        // RFC-HAL-086 Stage 7: Start with (0,0) scroll offset
-        let mut text_quads: Vec<TextQuad> = Vec::new();
-
-        for node in &scene.root {
-            self.collect_text_quads(node, &mut text_quads, None, (0.0, 0.0));
-        }
+        // RFC-HAL-084: Text quads come from DrawPlan (already collected in build_draw_plan)
+        let text_quads = &draw_plan.text_quads;
 
         // Build text vertex/index buffers
-        let (text_vertices, text_indices) = self.build_text_buffers(&text_quads);
+        let (text_vertices, text_indices) = self.build_text_buffers(text_quads);
         self.update_text_gpu_buffers(&text_vertices, &text_indices);
 
         // RFC-HAL-040 Stage 5: Touch atlas texture if text is being drawn this frame.
@@ -1279,12 +1306,12 @@ impl WgpuRenderer {
         // This texture is sampled by the text shader for LCD-AA compositing.
         // ====================================================================
 
-        // Convert scene clear color (from theme.colors.surfaces.base0) to wgpu format
+        // RFC-HAL-084: Clear color comes from DrawPlan
         let clear_color = wgpu::Color {
-            r: scene.clear_color.r as f64,
-            g: scene.clear_color.g as f64,
-            b: scene.clear_color.b as f64,
-            a: scene.clear_color.a as f64,
+            r: draw_plan.clear_color.r as f64,
+            g: draw_plan.clear_color.g as f64,
+            b: draw_plan.clear_color.b as f64,
+            a: draw_plan.clear_color.a as f64,
         };
 
         // DEBUG: Log surface format and clear color for alpha probe
@@ -1297,10 +1324,10 @@ impl WgpuRenderer {
                 tracing::info!(
                     "[ALPHA-PROBE] surface_format={:?} clear_color=({:.4},{:.4},{:.4},{:.4})",
                     self.surface_config.format,
-                    scene.clear_color.r,
-                    scene.clear_color.g,
-                    scene.clear_color.b,
-                    scene.clear_color.a
+                    draw_plan.clear_color.r,
+                    draw_plan.clear_color.g,
+                    draw_plan.clear_color.b,
+                    draw_plan.clear_color.a
                 );
             }
         }
@@ -1709,12 +1736,12 @@ impl WgpuRenderer {
     /// **STOP**. That path is architecturally invalid. See RFC-R-021.
     fn build_buffers_from_primitives(
         &self,
-        frame_batches: &FrameBatches,
+        draw_plan: &crate::renderer::DrawPlan,
     ) -> (Vec<RectVertex>, Vec<u16>) {
-        let mut vertices = Vec::with_capacity(frame_batches.total_vertices as usize);
-        let mut indices = Vec::with_capacity(frame_batches.total_indices as usize);
+        let mut vertices = Vec::with_capacity(draw_plan.total_vertices as usize);
+        let mut indices = Vec::with_capacity(draw_plan.total_indices as usize);
 
-        for (prim_idx, prim) in self.batcher.primitives().iter().enumerate() {
+        for (prim_idx, prim) in draw_plan.primitives.iter().enumerate() {
             // Debug invariant: capture counts before emission
             #[cfg(debug_assertions)]
             let (v_before, i_before) = (vertices.len() as u32, indices.len() as u32);

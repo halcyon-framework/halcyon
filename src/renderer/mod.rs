@@ -1,4 +1,5 @@
 pub mod batcher;
+pub mod draw_plan;
 pub mod glyph_atlas;
 pub mod gpu_arena;
 pub mod path;
@@ -8,6 +9,8 @@ pub mod render_graph;
 pub mod staging_pool;
 pub mod text_vertex;
 pub mod wgpu_renderer;
+
+pub use draw_plan::{DrawPlan, RectVertex};
 
 pub use path_renderer::PathRenderer;
 pub use render_graph::{

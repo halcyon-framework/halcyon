@@ -1184,8 +1184,10 @@ pub fn run_single_frame(
         )
     };
 
+    // RFC-HAL-084: Build phase — consume scene to produce DrawPlan
+    let draw_plan = renderer.build_draw_plan(&scene);
     // Render - RFC-HAL-084: Platform-layer submission (INV-RG-013)
-    match renderer.render(&scene) {
+    match renderer.render(&draw_plan) {
         Ok(Some(output)) => {
             renderer
                 .queue()
@@ -3916,8 +3918,10 @@ impl App {
                                     prev_scene_keys = Some(current_keys);
                                 }
 
+                                // RFC-HAL-084: Build phase — consume scene to produce DrawPlan
+                                let draw_plan = renderer.build_draw_plan(&scene);
                                 // RFC-HAL-084: Platform-layer submission (INV-RG-013)
-                                match renderer.render(&scene) {
+                                match renderer.render(&draw_plan) {
                                     Ok(Some(output)) => {
                                         renderer.queue().submit(std::iter::once(output.command_buffer));
                                         output.surface_output.present();

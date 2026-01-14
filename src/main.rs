@@ -185,8 +185,10 @@ fn main() {
                         WinitWindowEvent::RedrawRequested => {
                             // RFC-HAL-045: Get latest frame from swapchain
                             if let Some(frame) = scene_swapchain.latest() {
+                                // RFC-HAL-084: Build phase — consume scene to produce DrawPlan
+                                let draw_plan = renderer.build_draw_plan(&frame.scene);
                                 // RFC-HAL-084: Platform-layer submission (INV-RG-013)
-                                match renderer.render(&frame.scene) {
+                                match renderer.render(&draw_plan) {
                                     Ok(Some(output)) => {
                                         // Submit command buffer and present surface
                                         renderer

@@ -123,7 +123,7 @@ impl RenderGraphBuilder {
     ///
     /// # Arguments
     ///
-    /// * `_draw_plan` - The DrawPlan from Batcher (SceneCache consumed upstream).
+    /// * `_draw_plan` - The DrawPlan (INV-RG-002: sole input, no SceneCache/SceneGraph).
     ///
     /// # Errors
     ///
@@ -134,7 +134,7 @@ impl RenderGraphBuilder {
     /// - Duplicate pass name
     pub fn build(
         self,
-        _draw_plan: &super::super::batcher::FrameBatches,
+        _draw_plan: &super::super::draw_plan::DrawPlan,
     ) -> Result<RenderGraphTopology, GraphError> {
         // Validate pass names are unique
         // (Already enforced by HashSet, but check for duplicates in passes vec)
