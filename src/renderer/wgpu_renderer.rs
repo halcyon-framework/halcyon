@@ -297,6 +297,16 @@ pub struct WgpuRenderer {
     #[cfg(debug_assertions)]
     rasterization_count: std::cell::Cell<u32>,
 
+    // RFC-HAL-084: Phase ordering enforcement (debug only).
+    // Tracks the epoch at which compile() was last called, and whether render() consumed it.
+    // Invariants:
+    // - compile() must be called before render() in a frame
+    // - render() must not be called twice for the same compile() output
+    #[cfg(debug_assertions)]
+    last_compile_epoch: std::cell::Cell<Option<u64>>,
+    #[cfg(debug_assertions)]
+    compile_consumed: std::cell::Cell<bool>,
+
     // RFC-HAL-040 Stage 1: Frame Epoch — monotonically increasing per successful GPU frame.
     // This is the canonical source of truth for resource lifetimes in later stages of RFC-HAL-040.
     frame_epoch: FrameEpoch,
@@ -646,6 +656,10 @@ impl WgpuRenderer {
             path_clips_capacity: INITIAL_PATH_CLIPS_CAPACITY,
             #[cfg(debug_assertions)]
             rasterization_count: std::cell::Cell::new(0),
+            #[cfg(debug_assertions)]
+            last_compile_epoch: std::cell::Cell::new(None),
+            #[cfg(debug_assertions)]
+            compile_consumed: std::cell::Cell::new(true),
             // RFC-HAL-040: Use arena/epoch created earlier (glyph atlas texture already registered)
             frame_epoch,
             gpu_arena,
@@ -1063,6 +1077,13 @@ impl WgpuRenderer {
         #[cfg(debug_assertions)]
         self.rasterization_count.set(0);
 
+        // RFC-HAL-084: Track compile() invocation for phase ordering enforcement
+        #[cfg(debug_assertions)]
+        {
+            self.last_compile_epoch.set(Some(self.frame_epoch.value()));
+            self.compile_consumed.set(false);
+        }
+
         // RFC-HAL-040 Stage 6: Consistent SurfaceError handling
         let surface_output = match self.surface.get_current_texture() {
             Ok(output) => output,
@@ -1207,6 +1228,29 @@ impl WgpuRenderer {
         //
         // If you need GPU writes, add them to compile(), not here.
         // ====================================================================
+
+        // RFC-HAL-084: Phase ordering enforcement (debug only)
+        // Asserts:
+        // 1. compile() was called for this epoch (prevents render without compile)
+        // 2. render() is not called twice for the same compile output
+        #[cfg(debug_assertions)]
+        {
+            let current_epoch = self.frame_epoch.value();
+            debug_assert!(
+                self.last_compile_epoch.get() == Some(current_epoch),
+                "RFC-HAL-084 VIOLATION: render() called without compile() for epoch {}. \
+                 Last compile was for epoch {:?}",
+                current_epoch,
+                self.last_compile_epoch.get()
+            );
+            debug_assert!(
+                !self.compile_consumed.get(),
+                "RFC-HAL-084 VIOLATION: render() called twice for epoch {}. \
+                 Each compile() output must be consumed exactly once.",
+                current_epoch
+            );
+            self.compile_consumed.set(true);
+        }
 
         let view = compiled
             .surface_output

@@ -36,6 +36,23 @@ use std::collections::HashMap;
 /// CompiledDrawPlan is valid only for the frame it was compiled for.
 /// It holds references to GPU resources that may be reused or invalidated
 /// in subsequent frames.
+///
+/// # Type-Level Enforcement (RFC-HAL-084)
+///
+/// This type is designed to prevent misuse at compile time:
+///
+/// 1. **No Clone**: Contains `wgpu::SurfaceTexture` which is not Clone.
+///    Prevents using the same compiled plan twice.
+///
+/// 2. **Move semantics**: `render()` takes this by value, not reference.
+///    After render(), the CompiledDrawPlan is consumed and cannot be reused.
+///    Using `&CompiledDrawPlan` would allow illegal reuse across frames.
+///
+/// 3. **No public constructor**: All fields are `pub(crate)`.
+///    Only `WgpuRenderer::compile()` can create instances.
+///
+/// 4. **Frame-scoped**: The `surface_output` field ties this to a specific
+///    surface texture acquisition, preventing cross-frame storage.
 pub struct CompiledDrawPlan {
     // ========================================================================
     // Surface State (from compile phase)
