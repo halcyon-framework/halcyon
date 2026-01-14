@@ -3,7 +3,7 @@
 **RFC-HAL-084**
 **RenderGraph v2 (GPU Pass Orchestration Law)**
 **Author:** Halcyon Architect
-**Status:** Binding
+**Status:** Binding — Phase Boundary Enforcement: COMPLETE
 **Version:** 2.0
 
 **Depends On:**
@@ -27,9 +27,17 @@
 
 ## Implementation Status
 
-**Not implemented**
+**Partially implemented — Phase Boundaries Enforced**
 
-The formal RenderGraph described in this RFC is not implemented. Rendering is currently performed in a single render pass.
+The formal RenderGraph pass system is not implemented. However, the critical **Build/Compile/Execute phase separation** is enforced:
+
+* **Build Phase** (`DrawPlanBuilder::build`): CPU-only, produces `DrawPlan`
+* **Compile Phase** (`WgpuRenderer::compile`): All GPU buffer writes
+* **Execute Phase** (`WgpuRenderer::render`): Command encoding only, zero writes
+
+See **Appendix: Phase Enforcement** for Rust mechanisms that enforce these boundaries.
+
+Further work on RenderGraph structure (pass ownership, graph topology) is deferred to RFC-HAL-085+.
 
 ---
 
@@ -638,3 +646,98 @@ RFC-HAL-084 is satisfied when:
 **AUTH-084-4:** "Identical inputs, identical outputs, always."
 
 **AUTH-084-5:** "Failure is information; silence is corruption."
+
+---
+
+## Appendix: Phase Enforcement (Rust Implementation)
+
+Phase boundaries are enforced at the **type level** and through **debug assertions**, not just convention.
+
+### Enforcement Mechanisms
+
+#### 1. Visibility (`pub(crate)`)
+
+Both `DrawPlan` and `CompiledDrawPlan` have all fields marked `pub(crate)`:
+
+```rust
+pub struct DrawPlan {
+    pub(crate) primitives: Vec<FlatPrimitive>,
+    pub(crate) batches: Vec<DrawBatch>,
+    // ... other fields
+}
+```
+
+**Effect:** External code cannot construct these types via struct literals. Only the designated phase owner can create instances.
+
+**Compiler error for external construction:**
+```
+error[E0451]: fields `primitives`, `batches`, ... of struct `DrawPlan` are private
+```
+
+#### 2. Move Semantics (No Clone)
+
+`CompiledDrawPlan` does **not** implement `Clone`:
+
+```rust
+pub struct CompiledDrawPlan {
+    pub(crate) surface_output: wgpu::SurfaceTexture, // Not Clone
+    // ...
+}
+```
+
+**Effect:** `render()` takes `CompiledDrawPlan` by value (move), consuming it. The same compiled plan cannot be rendered twice.
+
+```rust
+pub fn render(&mut self, compiled: CompiledDrawPlan) -> RenderOutput
+//                                 ^^^^^^^^^^^^^^^^ moved, not borrowed
+```
+
+#### 3. No Public Constructors
+
+Neither type exposes `new()` or `Default`:
+
+* `DrawPlan`: Only constructible by `DrawPlanBuilder::build()`
+* `CompiledDrawPlan`: Only constructible by `WgpuRenderer::compile()`
+
+#### 4. Debug Assertions (Phase Ordering)
+
+In debug builds, runtime assertions verify:
+
+```rust
+#[cfg(debug_assertions)]
+debug_assert!(
+    self.last_compile_epoch.get() == Some(current_epoch),
+    "RFC-HAL-084 VIOLATION: render() called without compile()"
+);
+debug_assert!(
+    !self.compile_consumed.get(),
+    "RFC-HAL-084 VIOLATION: render() called twice for same compile()"
+);
+```
+
+### GPU Write Isolation
+
+All GPU writes (`queue.write_buffer`, `create_buffer`, etc.) occur **only** in `compile()`.
+
+`render()` contains:
+* Command encoder creation
+* Pipeline/bind group binding
+* Draw calls
+* **Zero** buffer writes
+
+This is enforced by code structure and documented with explicit comments:
+
+```rust
+// RFC-HAL-084: EXECUTE PHASE — COMMAND ENCODING ONLY
+// INV-COMPILE-003: This function performs ZERO buffer writes.
+```
+
+### Summary Table
+
+| Mechanism | Prevents |
+|-----------|----------|
+| `pub(crate)` fields | External construction |
+| No `Clone` on `CompiledDrawPlan` | Reuse across frames |
+| Move semantics in `render()` | Double consumption |
+| Debug assertions | Wrong phase ordering |
+| Code structure | GPU writes in execute phase |
