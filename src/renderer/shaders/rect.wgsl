@@ -65,8 +65,9 @@ fn get_scale_factor() -> f32 {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    // DEBUG: Uncomment to force magenta output for all rects
-    // return vec4<f32>(1.0, 0.0, 1.0, 1.0);
+    // DEBUG: Force magenta output for all rects to diagnose z-order issues
+    // If scrollbar still appears "transparent", it's occlusion (drawn behind content)
+    return vec4<f32>(1.0, 0.0, 1.0, 1.0);
 
     // All outputs use premultiplied alpha: (r*a, g*a, b*a, a)
     let c = input.color;
