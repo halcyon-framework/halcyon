@@ -193,7 +193,7 @@ Exact binding count and order are pipeline-defined.
 
 * Position
 * UV
-* Color
+* Color (premultiplied tint)
 
 **Coordinate transform**
 
@@ -207,7 +207,27 @@ Exact binding count and order are pipeline-defined.
 **Alpha**
 
 * Output MUST be premultiplied
-* Exact math must be documented if non-trivial
+
+**Premultiplied Modulation Formula (Binding)**
+
+The image pipeline performs multiplicative tinting of a texture by a vertex color.
+Both inputs are premultiplied RGBA. The correct output formula is:
+
+```
+Given:
+  tint = vertex color (premultiplied)
+  tex  = sampled texture (premultiplied)
+
+Output:
+  output.rgb = tint.rgb * tex.rgb
+  output.a   = tint.a * tex.a
+```
+
+This produces a premultiplied result where:
+- Straight RGB = `straight_tint.rgb * straight_tex.rgb`
+- Alpha = `tint.a * tex.a`
+
+**Invariant (INV-IMG-ALPHA-1):** The image pipeline fragment output MUST satisfy the above formula. Any implementation that produces different alpha behavior (e.g., `tint.a * tex.a²`) is non-conformant.
 
 ---
 
