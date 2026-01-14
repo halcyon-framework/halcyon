@@ -3,6 +3,7 @@ pub mod batcher;
 pub mod compiled_draw_plan;
 pub mod draw_plan;
 pub mod draw_plan_builder;
+mod draw_plan_guard;
 pub mod glyph_atlas;
 pub mod gpu_arena;
 pub mod path;
