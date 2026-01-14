@@ -1,64 +1,16 @@
 //! Surface types for the compositor.
 //!
 //! RFC-HAL-081A Phase 1: Core surface descriptors.
-//! RFC-HAL-081B Phase 2 Preparation: Surface role and provenance scaffolding.
+//!
+//! # Phase 1 Frozen Core
+//!
+//! This file contains ONLY Phase 1 concepts. It is frozen after RFC-HAL-081A
+//! finalization. Phase 2 overlay concepts (roles, provenance, marker tags)
+//! are isolated in `surface_role.rs`.
+//!
+//! DO NOT add Phase 2 fields to SurfaceDescriptor or SurfaceState.
 
 use crate::core::math::RectF;
-
-// ============================================================================
-// RFC-HAL-081B: Compile-Time Enforcement Marker Types
-// ============================================================================
-
-/// Marker type for base surfaces.
-///
-/// RFC-HAL-081B: Compile-time enforcement scaffolding.
-/// This type carries no runtime data or behavior. It exists solely to
-/// enable future static separation of overlay vs base surfaces at compile time.
-///
-/// # Usage
-///
-/// ```ignore
-/// fn process_base_surface<T: BaseSurfaceMarker>(surface: T) { ... }
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BaseSurfaceTag;
-
-/// Marker type for overlay surfaces.
-///
-/// RFC-HAL-081B: Compile-time enforcement scaffolding.
-/// This type carries no runtime data or behavior. It exists solely to
-/// enable future static separation of overlay vs base surfaces at compile time.
-///
-/// # Usage
-///
-/// ```ignore
-/// fn process_overlay_surface<T: OverlaySurfaceMarker>(surface: T) { ... }
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OverlaySurfaceTag;
-
-// ============================================================================
-// RFC-HAL-081B: Surface Role Classification
-// ============================================================================
-
-/// Surface role classification.
-///
-/// RFC-HAL-081B: Every surface has exactly one role, immutable for its lifetime.
-///
-/// # Invariants (INV-SURF-ROLE-*)
-///
-/// - INV-SURF-ROLE-01: Role is immutable
-/// - INV-SURF-ROLE-02: Base surfaces may exist without parent
-/// - INV-SURF-ROLE-03: Overlay surfaces MUST have parent
-/// - INV-SURF-ROLE-04: Overlays cannot parent other overlays
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SurfaceRole {
-    /// Primary content surface. May have overlay children. Default role.
-    #[default]
-    Base,
-    /// Auxiliary surface rendered above a parent. MUST have parent surface.
-    Overlay,
-}
 
 /// Unique identifier for a compositor surface.
 ///
@@ -111,11 +63,6 @@ pub enum SurfaceVisibility {
 ///
 /// The scene_key is an opaque u64, not a SceneGraph reference.
 /// The compositor tracks association but does not own scene content.
-///
-/// # RFC-HAL-081B Phase 2 Fields
-///
-/// - `surface_role`: Base or Overlay classification
-/// - `parent_surface`: Provenance for overlay surfaces
 #[derive(Debug, Clone)]
 pub struct SurfaceDescriptor {
     /// Unique surface identifier.
@@ -134,22 +81,6 @@ pub struct SurfaceDescriptor {
     /// Opaque key identifying the scene content for this surface.
     /// The compositor does NOT own the scene; this is just an identifier.
     pub scene_key: u64,
-
-    // ========================================================================
-    // RFC-HAL-081B Phase 2 Preparation: Role and Provenance
-    // ========================================================================
-    /// Surface role classification (Base or Overlay).
-    ///
-    /// RFC-HAL-081B: Immutable for surface lifetime.
-    /// Default: `SurfaceRole::Base` (preserves Phase 1 behavior).
-    pub surface_role: SurfaceRole,
-
-    /// Parent surface for overlay surfaces.
-    ///
-    /// RFC-HAL-081B: Overlay surfaces MUST have a parent (INV-SURF-ROLE-03).
-    /// Base surfaces have `None`. Used by upstream routing for dismissal scope.
-    /// Compositor exposes this but does NOT interpret it (INV-PROV-07).
-    pub parent_surface: Option<SurfaceId>,
 }
 
 impl SurfaceDescriptor {
@@ -190,8 +121,6 @@ impl SurfaceDescriptor {
 ///
 /// This is separate from SurfaceDescriptor to allow mutation
 /// while keeping the public API immutable.
-///
-/// RFC-HAL-081B: Includes role and parent_surface for overlay support.
 #[derive(Debug, Clone)]
 pub(super) struct SurfaceState {
     pub id: SurfaceId,
@@ -201,16 +130,9 @@ pub(super) struct SurfaceState {
     pub visibility: SurfaceVisibility,
     pub opacity: f32,
     pub scene_key: u64,
-    /// RFC-HAL-081B: Surface role (Base or Overlay).
-    pub surface_role: SurfaceRole,
-    /// RFC-HAL-081B: Parent surface for overlays.
-    pub parent_surface: Option<SurfaceId>,
 }
 
 impl SurfaceState {
-    /// Create a new base surface state.
-    ///
-    /// Default role is `Base` with no parent (preserves Phase 1 behavior).
     pub fn new(id: SurfaceId, z_index: i32, bounds: RectF) -> Self {
         Self {
             id,
@@ -220,8 +142,6 @@ impl SurfaceState {
             visibility: SurfaceVisibility::Visible,
             opacity: 1.0,
             scene_key: 0,
-            surface_role: SurfaceRole::Base,
-            parent_surface: None,
         }
     }
 
@@ -234,8 +154,6 @@ impl SurfaceState {
             visibility: self.visibility,
             opacity: self.opacity,
             scene_key: self.scene_key,
-            surface_role: self.surface_role,
-            parent_surface: self.parent_surface,
         }
     }
 }

@@ -28,14 +28,33 @@
 //! - Single window only
 //! - Core surfaces and surface stack
 //! - No overlays, modal, capture, or focus
+//!
+//! # Module Structure
+//!
+//! - `surface.rs`: Phase 1 frozen core (SurfaceId, SurfaceDescriptor, etc.)
+//! - `surface_role.rs`: Phase 2 additive contract (SurfaceRole, provenance, markers)
+//! - `stack.rs`: Surface stack management
 
 mod stack;
 mod surface;
+mod surface_role;
+
+// ============================================================================
+// Phase 1 Exports (Frozen Core)
+// ============================================================================
 
 pub use stack::{SurfaceStack, SurfaceStackSnapshot};
-pub use surface::{
-    BaseSurfaceTag, OverlaySurfaceTag, SurfaceDescriptor, SurfaceId, SurfaceRole, SurfaceVisibility,
-};
+pub use surface::{SurfaceDescriptor, SurfaceId, SurfaceVisibility};
+
+// ============================================================================
+// Phase 2 Exports (Additive Contract - RFC-HAL-081B)
+// ============================================================================
+//
+// These types are scaffolding for Phase 2 overlay integration.
+// They are NOT embedded in Phase 1 structs. They compile but are unused
+// until Phase 2 implementation begins.
+
+pub use surface_role::{BaseSurfaceTag, OverlaySurfaceTag, SurfaceProvenance, SurfaceRole};
 
 use crate::core::math::RectF;
 
