@@ -1916,6 +1916,7 @@ mod scene_text_ownership_tests {
             12.0,
             Color::WHITE,
             0,
+            None,
         );
     }
 
@@ -1934,6 +1935,7 @@ mod scene_text_ownership_tests {
             Color::WHITE,
             vec![],
             0,
+            None,
         );
     }
 

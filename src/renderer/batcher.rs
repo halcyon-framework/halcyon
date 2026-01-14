@@ -2975,6 +2975,7 @@ mod tests {
             is_stroke: false,
             debug: None,
             z_index: 0,
+            key: None,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -3047,6 +3048,7 @@ mod tests {
                     is_stroke: false,
                     debug: None,
                     z_index: 0,
+                    key: None,
                 })
             })
             .collect();
@@ -3109,6 +3111,7 @@ mod tests {
             is_stroke: false,
             debug: None,
             z_index: 0,
+            key: None,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -3200,6 +3203,7 @@ mod tests {
             is_stroke: true, // Stage 16: mark as stroke
             debug: None,
             z_index: 0,
+            key: None,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -3283,6 +3287,7 @@ mod tests {
             is_stroke: false,
             debug: None,
             z_index: 0,
+            key: None,
         };
 
         // Stroke path (identical geometry and color)
@@ -3293,6 +3298,7 @@ mod tests {
             is_stroke: true,
             debug: None,
             z_index: 0,
+            key: None,
         };
 
         let scene_nodes = vec![SceneNode::Path(fill_node), SceneNode::Path(stroke_node)];
@@ -3350,6 +3356,7 @@ mod tests {
             is_stroke: true,
             debug: None,
             z_index: 0,
+            key: None,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -3402,6 +3409,7 @@ mod tests {
             is_stroke: false,
             debug: Some(PathDebugMode::Vertices),
             z_index: 0,
+            key: None,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -3450,6 +3458,7 @@ mod tests {
             is_stroke: false,
             debug: Some(PathDebugMode::Edges),
             z_index: 0,
+            key: None,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -3494,6 +3503,7 @@ mod tests {
             is_stroke: false,
             debug: Some(PathDebugMode::Triangles),
             z_index: 0,
+            key: None,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -3538,6 +3548,7 @@ mod tests {
             is_stroke: false,
             debug: None, // No debug mode
             z_index: 0,
+            key: None,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -3590,6 +3601,7 @@ mod tests {
             is_stroke: false,
             debug: Some(PathDebugMode::None), // Explicit None mode
             z_index: 0,
+            key: None,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -3625,7 +3637,7 @@ mod tests {
         path1.line_to(5.0, 10.0);
         path1.close();
 
-        builder.push_path_debug(path1, Color::WHITE, PathDebugMode::Vertices, 0);
+        builder.push_path_debug(path1, Color::WHITE, PathDebugMode::Vertices, 0, None);
 
         let scene = builder.build();
         assert_eq!(scene.root.len(), 1);
@@ -3652,7 +3664,14 @@ mod tests {
             bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
-        builder2.push_path_with_mesh_debug(path2, mesh, Color::WHITE, PathDebugMode::Triangles, 0);
+        builder2.push_path_with_mesh_debug(
+            path2,
+            mesh,
+            Color::WHITE,
+            PathDebugMode::Triangles,
+            0,
+            None,
+        );
 
         let scene2 = builder2.build();
         assert_eq!(scene2.root.len(), 1);
@@ -3718,6 +3737,7 @@ mod tests {
             is_stroke: false,
             debug: Some(PathDebugMode::Triangles),
             z_index: 0,
+            key: None,
         };
 
         let scene_node = SceneNode::Path(path_node);
@@ -3920,6 +3940,7 @@ mod tests {
             is_stroke: false,
             debug: Some(PathDebugMode::Vertices),
             z_index: 0,
+            key: None,
         };
 
         batcher.flatten_scene(&[SceneNode::Path(path_node)]);

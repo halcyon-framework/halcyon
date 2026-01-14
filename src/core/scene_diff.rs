@@ -2835,12 +2835,10 @@ mod tests {
     }
 
     fn build_scene_with_nodes(nodes: Vec<SceneNode>) -> SceneGraph {
-        SceneGraph {
-            root: nodes,
-            clear_color: Color::BLACK,
-            #[cfg(debug_assertions)]
-            key_widget_map: std::collections::HashMap::new(),
-        }
+        let mut scene = SceneGraph::new();
+        scene.root = nodes;
+        scene.clear_color = Color::BLACK;
+        scene
     }
 
     /// Test: Identical scenes → empty delta
@@ -3831,6 +3829,7 @@ mod tests {
 
     /// Test: assert_delta_applied panics when insert is missing from cache
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-083 Phase-18: Insert key")]
     fn test_phase18_assert_delta_applied_missing_insert() {
         let cache = SceneCache::new();
@@ -3849,6 +3848,7 @@ mod tests {
 
     /// Test: assert_delta_applied panics when removed key is still in cache
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-083 Phase-18: Remove key")]
     fn test_phase18_assert_delta_applied_retained_remove() {
         use crate::core::scene_identity::SceneNodeKind;
@@ -3903,6 +3903,7 @@ mod tests {
 
     /// Test: assert_consistent_with_scene panics for phantom cache entry
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-083 Phase-18: Cache entry")]
     fn test_phase18_assert_consistent_phantom_entry() {
         use crate::core::scene_identity::SceneNodeKind;
@@ -3922,6 +3923,7 @@ mod tests {
 
     /// Test: assert_consistent_with_scene panics for kind mismatch
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "Kind mismatch")]
     fn test_phase18_assert_consistent_kind_mismatch() {
         use crate::core::scene_identity::SceneNodeKind;
@@ -4038,6 +4040,7 @@ mod tests {
 
     /// Test: handle invalidated on remove (debug: panics, release: returns None)
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-083 Phase-19: Stale handle")]
     fn test_phase19_handle_invalidated_on_remove() {
         use crate::core::scene_identity::SceneNodeKind;
@@ -4079,6 +4082,7 @@ mod tests {
 
     /// Test: handle with wrong kind panics (programming error)
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "Kind mismatch")]
     fn test_phase19_handle_kind_mismatch_panics() {
         use crate::core::scene_identity::SceneNodeKind;
@@ -4145,6 +4149,7 @@ mod tests {
 
     /// Test: re-insert after remove creates new generation
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-083 Phase-19: Stale handle")]
     fn test_phase19_reinsert_after_remove_invalidates_old_handle() {
         use crate::core::scene_identity::SceneNodeKind;
@@ -4227,6 +4232,7 @@ mod tests {
 
     /// Test: assert_cpu_only panics for GpuBound entries
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-083 Phase-20")]
     fn test_phase20_assert_cpu_only_panics_gpu_bound() {
         use crate::core::scene_identity::SceneNodeKind;
@@ -4252,6 +4258,7 @@ mod tests {
 
     /// Test: mark_dirty panics for GpuBound entries
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-083 Phase-20")]
     fn test_phase20_mark_dirty_panics_gpu_bound() {
         use crate::core::scene_identity::SceneNodeKind;
@@ -4278,6 +4285,7 @@ mod tests {
 
     /// Test: clear_dirty panics for GpuBound entries
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-083 Phase-20")]
     fn test_phase20_clear_dirty_panics_gpu_bound() {
         use crate::core::scene_identity::SceneNodeKind;
@@ -4360,6 +4368,7 @@ mod tests {
 
     /// Test: begin_frame sets Build phase
     #[test]
+    #[cfg(debug_assertions)]
     fn test_phase22_begin_frame_sets_build() {
         let mut cache = SceneCache::new();
 
@@ -4377,6 +4386,7 @@ mod tests {
 
     /// Test: enter_dispatch sets Dispatch phase
     #[test]
+    #[cfg(debug_assertions)]
     fn test_phase22_enter_dispatch_sets_dispatch() {
         let mut cache = SceneCache::new();
 
@@ -4390,6 +4400,7 @@ mod tests {
 
     /// Test: end_frame sets Frozen phase
     #[test]
+    #[cfg(debug_assertions)]
     fn test_phase22_end_frame_sets_frozen() {
         let mut cache = SceneCache::new();
 
@@ -4403,6 +4414,7 @@ mod tests {
 
     /// Test: Mutations work in Build phase
     #[test]
+    #[cfg(debug_assertions)]
     fn test_phase22_mutations_allowed_in_build() {
         use crate::core::scene_identity::SceneNodeKind;
 
@@ -4436,6 +4448,7 @@ mod tests {
 
     /// Test: insert panics in Frozen phase
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-083 Phase-22")]
     fn test_phase22_insert_panics_frozen() {
         use crate::core::scene_identity::SceneNodeKind;
@@ -4449,6 +4462,7 @@ mod tests {
 
     /// Test: insert panics in Dispatch phase
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-083 Phase-22")]
     fn test_phase22_insert_panics_dispatch() {
         use crate::core::scene_identity::SceneNodeKind;
@@ -4462,6 +4476,7 @@ mod tests {
 
     /// Test: remove panics in Frozen phase
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-083 Phase-22")]
     fn test_phase22_remove_panics_frozen() {
         use crate::core::scene_identity::SceneNodeKind;
@@ -4477,6 +4492,7 @@ mod tests {
 
     /// Test: mark_dirty panics in Frozen phase
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-083 Phase-22")]
     fn test_phase22_mark_dirty_panics_frozen() {
         use crate::core::scene_identity::SceneNodeKind;
@@ -4492,6 +4508,7 @@ mod tests {
 
     /// Test: clear_all_dirty panics in Frozen phase
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-083 Phase-22")]
     fn test_phase22_clear_all_dirty_panics_frozen() {
         use crate::core::scene_identity::SceneNodeKind;
@@ -4508,6 +4525,7 @@ mod tests {
 
     /// Test: insert_with_handle panics in Frozen phase
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-083 Phase-22")]
     fn test_phase22_insert_with_handle_panics_frozen() {
         use crate::core::scene_identity::SceneNodeKind;
@@ -4521,6 +4539,7 @@ mod tests {
 
     /// Test: Full lifecycle transition chain
     #[test]
+    #[cfg(debug_assertions)]
     fn test_phase22_lifecycle_chain() {
         let mut cache = SceneCache::new();
 
@@ -4538,21 +4557,14 @@ mod tests {
 
     /// Test: dispatch_cache_operations manages lifecycle
     #[test]
+    #[cfg(debug_assertions)]
     fn test_phase22_dispatch_manages_lifecycle() {
-        use crate::core::scene_identity::SceneNodeKind;
-
         let mut cache = SceneCache::new();
         let mut consumers = CacheConsumers::new();
 
         // Create a scene with keyed nodes
-        let mut scene = SceneGraph::new();
         let key = SceneNodeKey::new(1);
-        scene.push_rect(
-            RectF::new(0.0, 0.0, 100.0, 100.0),
-            Color::WHITE,
-            0,
-            Some(key),
-        );
+        let scene = build_scene_with_nodes(vec![make_rect_node(Some(key))]);
 
         let delta = SceneDelta {
             inserts: vec![key],
@@ -4584,22 +4596,15 @@ mod tests {
 
     /// Test: Multiple frames with lifecycle
     #[test]
+    #[cfg(debug_assertions)]
     fn test_phase22_multiple_frames() {
-        use crate::core::scene_identity::SceneNodeKind;
-
         let mut cache = SceneCache::new();
         let mut consumers = CacheConsumers::new();
         consumers.register(Box::new(BasicCacheConsumer::default()));
 
         // Frame 1: insert key1
         let key1 = SceneNodeKey::new(1);
-        let mut scene1 = SceneGraph::new();
-        scene1.push_rect(
-            RectF::new(0.0, 0.0, 100.0, 100.0),
-            Color::WHITE,
-            0,
-            Some(key1),
-        );
+        let scene1 = build_scene_with_nodes(vec![make_rect_node(Some(key1))]);
         let delta1 = SceneDelta {
             inserts: vec![key1],
             removes: vec![],
@@ -4618,19 +4623,8 @@ mod tests {
 
         // Frame 2: insert key2, keep key1
         let key2 = SceneNodeKey::new(2);
-        let mut scene2 = SceneGraph::new();
-        scene2.push_rect(
-            RectF::new(0.0, 0.0, 100.0, 100.0),
-            Color::WHITE,
-            0,
-            Some(key1),
-        );
-        scene2.push_rect(
-            RectF::new(0.0, 0.0, 50.0, 50.0),
-            Color::WHITE,
-            0,
-            Some(key2),
-        );
+        let scene2 =
+            build_scene_with_nodes(vec![make_rect_node(Some(key1)), make_rect_node(Some(key2))]);
         let delta2 = SceneDelta {
             inserts: vec![key2],
             removes: vec![],
@@ -4649,13 +4643,7 @@ mod tests {
         assert!(cache.contains(key2));
 
         // Frame 3: remove key1
-        let mut scene3 = SceneGraph::new();
-        scene3.push_rect(
-            RectF::new(0.0, 0.0, 50.0, 50.0),
-            Color::WHITE,
-            0,
-            Some(key2),
-        );
+        let scene3 = build_scene_with_nodes(vec![make_rect_node(Some(key2))]);
         let delta3 = SceneDelta {
             inserts: vec![],
             removes: vec![key1],
@@ -4680,6 +4668,7 @@ mod tests {
 
     /// Test: Read-only accessor works in Dispatch phase
     #[test]
+    #[cfg(debug_assertions)]
     fn test_phase23_read_only_in_dispatch() {
         use crate::core::scene_identity::SceneNodeKind;
 
@@ -4706,6 +4695,7 @@ mod tests {
 
     /// Test: get_by_handle works in Dispatch phase
     #[test]
+    #[cfg(debug_assertions)]
     fn test_phase23_handle_read_in_dispatch() {
         use crate::core::scene_identity::SceneNodeKind;
 
@@ -4727,6 +4717,7 @@ mod tests {
 
     /// Test: Read-only access works in Frozen phase (for inspection)
     #[test]
+    #[cfg(debug_assertions)]
     fn test_phase23_read_allowed_in_frozen() {
         use crate::core::scene_identity::SceneNodeKind;
 
@@ -4734,6 +4725,7 @@ mod tests {
         let key = SceneNodeKey::new(1);
 
         cache.insert(key, SceneNodeKind::Rect);
+        cache.enter_dispatch(); // Phase-24: Must capture snapshot before Frozen
         cache.end_frame();
         assert_eq!(cache.phase(), CacheLifecyclePhase::Frozen);
 
@@ -4745,6 +4737,7 @@ mod tests {
 
     /// Test: get_mut panics in Dispatch phase
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-083 Phase-22")]
     fn test_phase23_get_mut_panics_dispatch() {
         use crate::core::scene_identity::SceneNodeKind;
@@ -4761,6 +4754,7 @@ mod tests {
 
     /// Test: get_by_handle_mut panics in Dispatch phase
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-083 Phase-22")]
     fn test_phase23_get_by_handle_mut_panics_dispatch() {
         use crate::core::scene_identity::SceneNodeKind;
@@ -4880,18 +4874,14 @@ mod tests {
     /// Test: dispatch_cache_operations asserts snapshot at end
     #[test]
     fn test_phase24_dispatch_asserts_snapshot() {
-        use crate::core::scene_identity::SceneNodeKind;
-
-        let mut scene = SceneGraph::new();
-        scene.push_rect(
-            crate::core::math::RectF::new(0.0, 0.0, 100.0, 100.0),
-            Color::WHITE,
-            0,
-            Some(SceneNodeKey::new(1)),
-        );
-
-        let mut prev_scene = SceneGraph::new();
-        let delta = diff_scene_graphs(&prev_scene, &scene);
+        // Use an empty scene/delta to test snapshot assertion without triggering
+        // Phase-18 delta checks
+        let scene = build_scene_with_nodes(vec![]);
+        let delta = SceneDelta {
+            inserts: vec![],
+            removes: vec![],
+            updates: vec![],
+        };
 
         let mut cache = SceneCache::new();
         let mut consumers = CacheConsumers::new();
@@ -4906,7 +4896,7 @@ mod tests {
         );
 
         // Cache is now frozen with snapshot verified
-        assert_eq!(cache.entry_count(), 0); // No consumer inserted anything
+        assert_eq!(cache.entry_count(), 0);
     }
 
     /// Test: Full frame cycle with snapshot verification
