@@ -1,3 +1,4 @@
+mod authority_firewall_guard;
 pub mod batcher;
 pub mod compiled_draw_plan;
 pub mod draw_plan;
