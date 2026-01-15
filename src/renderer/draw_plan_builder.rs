@@ -55,8 +55,25 @@ impl DrawPlanBuilder {
     /// This method does not require GPU initialization.
     /// Text quads are NOT built here (they require glyph atlas).
     /// The renderer builds text quads during Compile phase.
-    pub fn build(&mut self, scene: &SceneGraph) -> DrawPlan {
-        self.build_with_surfaces(scene, None)
+    ///
+    /// # RFC-HAL-081A Phase-1 Deprecation
+    ///
+    /// **WARNING**: This method is deprecated for production use after Phase-1.
+    /// Use `build_with_surfaces()` instead to include compositor surfaces.
+    /// Debug builds will panic if this method is called after Phase-1.
+    pub fn build(&mut self, _scene: &SceneGraph) -> DrawPlan {
+        // RFC-HAL-081A Phase-1 Contract Enforcement:
+        // After Phase-1, the legacy non-compositor path is forbidden in production.
+        // Use build_with_surfaces() to include compositor surface stack.
+        #[cfg(debug_assertions)]
+        panic!(
+            "RFC-HAL-081 Phase-1 violation: DrawPlanBuilder::build() called without compositor surfaces. \
+             After Phase-1, use build_with_surfaces() to include compositor surface stack. \
+             The non-compositor rendering path is now illegal."
+        );
+
+        #[cfg(not(debug_assertions))]
+        self.build_with_surfaces(_scene, None)
     }
 
     /// Build a DrawPlan from a SceneGraph with optional compositor surfaces.

@@ -2023,6 +2023,17 @@ pub fn run_ui_loop<F>(
         // RFC-HAL-081 Phase 1: Include compositor surface stack in frame
         let surface_snapshot = compositor.snapshot();
         let frame = SceneFrame::with_surfaces(frame_time.now, frame_id, scene, surface_snapshot);
+
+        // RFC-HAL-081A Phase-1 Contract Enforcement: Compositor path is mandatory.
+        // After Phase-1, all frames MUST include compositor surface stack.
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            frame.surface_stack.is_some(),
+            "RFC-HAL-081 Phase-1 violation: SceneFrame created without compositor surface_stack. \
+             After Phase-1, rendering without compositor is illegal. \
+             Use SceneFrame::with_surfaces() to include compositor surfaces."
+        );
+
         frame_id += 1;
 
         // RFC-HAL-045: Publish to triple-buffer swapchain

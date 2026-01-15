@@ -54,9 +54,13 @@ mod tests {
     /// - total_vertices, total_indices, clear_color, surface_stack
     #[test]
     fn draw_plan_abi_frozen() {
+        use crate::compositor::Compositor;
+
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
-        let plan = builder.build(&scene);
+        // RFC-HAL-081A: Use build_with_surfaces() - compositor path is mandatory
+        let compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        let plan = builder.build_with_surfaces(&scene, Some(compositor.snapshot()));
 
         // Exhaustive destructuring - compile fails if fields added/removed
         let DrawPlan {
@@ -123,27 +127,38 @@ mod tests {
         assert_send_sync::<Option<SurfaceStackSnapshot>>();
     }
 
-    /// Verify DrawPlanBuilder produces consistent output.
+    /// Verify DrawPlanBuilder::build_with_surfaces() produces correct output.
     ///
-    /// build() and build_with_surfaces() should populate all fields.
+    /// RFC-HAL-081A: After Phase-1, build_with_surfaces() is the canonical path.
     #[test]
-    fn draw_plan_builder_parity() {
+    fn draw_plan_builder_with_surfaces() {
         use crate::compositor::Compositor;
 
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
 
-        // build() without surfaces
-        let plan1 = builder.build(&scene);
-        assert!(plan1.surface_stack.is_none());
-
-        // build_with_surfaces() with surfaces
+        // build_with_surfaces() with surfaces - mandatory path after Phase-1
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
         let snapshot = compositor.snapshot();
 
-        let plan2 = builder.build_with_surfaces(&scene, Some(snapshot));
-        assert!(plan2.surface_stack.is_some());
+        let plan = builder.build_with_surfaces(&scene, Some(snapshot));
+        assert!(plan.surface_stack.is_some());
+    }
+
+    /// RFC-HAL-081A: Verify build() panics in debug builds after Phase-1.
+    ///
+    /// The legacy non-compositor path is now forbidden. This test verifies
+    /// that build() correctly panics with RFC-HAL-081 violation message.
+    #[test]
+    #[should_panic(expected = "RFC-HAL-081 Phase-1 violation")]
+    #[cfg(debug_assertions)]
+    fn draw_plan_builder_legacy_panics() {
+        let mut builder = DrawPlanBuilder::new();
+        let scene = SceneGraph::new();
+
+        // This should panic - legacy path is forbidden after Phase-1
+        let _ = builder.build(&scene);
     }
 
     // ========================================================================
@@ -206,13 +221,17 @@ mod tests {
     /// call in tests without GPU. But we can verify the types are correct.
     #[test]
     fn build_compile_boundary_types() {
+        use crate::compositor::Compositor;
+
         // DrawPlan is the input to compile phase
         fn takes_draw_plan(_plan: DrawPlan) {}
 
         // DrawPlanBuilder produces DrawPlan
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
-        let plan: DrawPlan = builder.build(&scene);
+        // RFC-HAL-081A: Use build_with_surfaces() - compositor path is mandatory
+        let compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        let plan: DrawPlan = builder.build_with_surfaces(&scene, Some(compositor.snapshot()));
 
         // DrawPlan can be passed to compile phase (by value)
         takes_draw_plan(plan);
@@ -226,9 +245,13 @@ mod tests {
     /// DrawPlan should not contain any wgpu types directly.
     #[test]
     fn draw_plan_no_gpu_types() {
+        use crate::compositor::Compositor;
+
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
-        let plan = builder.build(&scene);
+        // RFC-HAL-081A: Use build_with_surfaces() - compositor path is mandatory
+        let compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        let plan = builder.build_with_surfaces(&scene, Some(compositor.snapshot()));
 
         // Access all public/crate-visible fields to verify they're CPU types
         // If any GPU types were added, the Send + Sync test would fail

@@ -1115,6 +1115,17 @@ impl WgpuRenderer {
             return Ok(None);
         }
 
+        // RFC-HAL-081A Phase-1 Contract Enforcement: Compositor path is mandatory.
+        // After Phase-1, all DrawPlans MUST include compositor surface stack.
+        #[cfg(debug_assertions)]
+        if draw_plan.surface_stack.is_none() {
+            panic!(
+                "RFC-HAL-081 Phase-1 violation: DrawPlan rendered without compositor surface_stack. \
+                 After Phase-1, rendering without compositor is illegal. \
+                 Use DrawPlanBuilder::build_with_surfaces() to include compositor surfaces."
+            );
+        }
+
         // RFC-HAL-081 Phase 1: Log compositor surface stack for verification
         // This confirms the compositor → SceneFrame → DrawPlan → Renderer pipeline works.
         if let Some(ref stack) = draw_plan.surface_stack {
