@@ -1,0 +1,2096 @@
+mod forbidden;
+mod guard;
+
+use crate::core::math::{Point, RectF};
+use crate::core::widget_tree::NodeId;
+use crate::utils::id::TreeWidgetId;
+
+// ============================================================================
+// RFC-HAL-009: Event Types
+// ============================================================================
+
+/// Modifier keys state
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Modifiers {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub meta: bool,
+}
+
+/// Pointer button types
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerButton {
+    Primary,   // Left mouse button
+    Secondary, // Right mouse button
+    Auxiliary, // Middle mouse button
+}
+
+// ============================================================================
+// RFC-HAL-128 Stage 7: Pointer Type (INV-S7-P1)
+// ============================================================================
+
+/// RFC-HAL-128 Stage 7: Explicit pointer type.
+///
+/// INV-S7-P1: Every PointerEvent MUST carry an explicit PointerType.
+/// Defaulting to Mouse, inferring from device, or omitting is FORBIDDEN.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PointerType {
+    /// Physical mouse device
+    Mouse,
+    /// Touch screen input
+    Touch,
+    /// Stylus/pen input
+    Pen,
+}
+
+impl PointerType {
+    /// RFC-HAL-128 Stage 7 INV-PT2: Legality is Static.
+    ///
+    /// Gesture legality = (PointerType, GestureKind, optional GestureAxis).
+    /// No widget state, focus, capture, or runtime context involved.
+    ///
+    /// Legality Matrix:
+    /// - Mouse → { Drag, Scroll, Resize, Select, Custom }
+    /// - Touch → { Scroll, Drag, Pinch, Swipe }
+    /// - Pen   → { Draw, Drag, Select }
+    ///
+    /// INV-PT5: Mouse backward compatibility - Custom always allowed for Mouse.
+    pub fn is_gesture_legal(self, gesture: GestureKind) -> bool {
+        match self {
+            PointerType::Mouse => matches!(
+                gesture,
+                GestureKind::Drag
+                    | GestureKind::Scroll
+                    | GestureKind::Resize
+                    | GestureKind::Select
+                    | GestureKind::Custom
+            ),
+            PointerType::Touch => matches!(
+                gesture,
+                GestureKind::Scroll | GestureKind::Drag | GestureKind::Pinch | GestureKind::Swipe
+            ),
+            PointerType::Pen => {
+                matches!(
+                    gesture,
+                    GestureKind::Draw | GestureKind::Drag | GestureKind::Select
+                )
+            }
+        }
+    }
+
+    /// RFC-HAL-128 Stage 7 INV-S7-P3: Primary Gesture Per Pointer Type.
+    ///
+    /// Each PointerType has exactly one primary gesture:
+    /// - Mouse → Drag
+    /// - Touch → Scroll
+    /// - Pen   → Draw
+    ///
+    /// Only one primary gesture may commit per session.
+    /// Secondary gestures cannot override a primary once eligible.
+    pub fn primary_gesture(self) -> GestureKind {
+        match self {
+            PointerType::Mouse => GestureKind::Drag,
+            PointerType::Touch => GestureKind::Scroll,
+            PointerType::Pen => GestureKind::Draw,
+        }
+    }
+
+    /// RFC-HAL-128 Stage 7: Check if a gesture is the primary for this pointer type.
+    pub fn is_primary_gesture(self, gesture: GestureKind) -> bool {
+        self.primary_gesture() == gesture
+    }
+}
+
+/// Pointer event kinds
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PointerEventKind {
+    Down,
+    Up,
+    Move,
+    Scroll {
+        delta_x: f32,
+        delta_y: f32,
+    },
+    DoubleClick,
+    TripleClick,
+    /// RFC-HAL-128: Drag started (pointer moved beyond threshold while button held).
+    /// INV-LV-RESIZE-ACTIVATION: Resize activation MUST happen via DragStart, not PointerMove.
+    DragStart,
+}
+
+/// Pointer event with both global and local positions
+///
+/// RFC-HAL-079: Every PointerEvent MUST carry a PointerId.
+/// RFC-HAL-128 Stage 7 INV-S7-P1: Every PointerEvent MUST carry an explicit pointer_type.
+#[derive(Debug, Clone)]
+pub struct PointerEvent {
+    /// RFC-HAL-079: Stable pointer identity, persistent from down to up.
+    /// For mouse input, always PointerId::MOUSE.
+    pub id: PointerId,
+    pub global_pos: (f32, f32), // root/window space
+    pub local_pos: (f32, f32),  // widget-local space
+    pub kind: PointerEventKind,
+    pub button: Option<PointerButton>, // for Down/Up/DoubleClick; None for Move/Scroll
+    pub modifiers: Modifiers,
+    /// RFC-HAL-128 Stage 7 INV-S7-P1: Explicit pointer type (REQUIRED)
+    pub pointer_type: PointerType,
+}
+
+/// Key codes (simplified for now, can be extended)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KeyCode {
+    Character(char),
+    Enter,
+    Tab,
+    Backspace,
+    Delete,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Escape,
+    Space,
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+    // Modifier keys - needed so event_router can track modifier state changes
+    Shift,
+    Control,
+    Alt,
+    Meta,
+}
+
+/// Keyboard event
+#[derive(Debug, Clone)]
+pub struct KeyEvent {
+    pub key_code: KeyCode,
+    pub is_down: bool,
+    pub is_repeat: bool,
+    pub modifiers: Modifiers,
+    pub text: Option<String>, // non-empty for text input chars
+}
+
+/// Focus events
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusEvent {
+    /// Window gained focus
+    FocusGained,
+    /// Window lost focus
+    FocusLost,
+    /// RFC-HAL-038: Widget gained keyboard focus
+    WidgetFocusGained(TreeWidgetId),
+    /// RFC-HAL-038: Widget lost keyboard focus
+    WidgetFocusLost(TreeWidgetId),
+}
+
+/// Window events
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WindowEvent {
+    Resized { width: u32, height: u32 },
+    CloseRequested,
+    ScaleFactorChanged { scale_factor: f32 },
+}
+
+/// All event types
+#[derive(Debug, Clone)]
+pub enum Event {
+    Pointer(PointerEvent),
+    Key(KeyEvent),
+    Focus(FocusEvent),
+    Window(WindowEvent),
+    /// RFC-HAL-033 Phase 2: Direct text input event (no synthetic KeyEvent)
+    Text(TextInputEvent),
+    /// RFC-HAL-055 Stage 1.1: IME composition event
+    Ime(ImeEvent),
+}
+
+/// RFC-HAL-033 Phase 2: Text input event (internal routing, not synthesized from KeyEvent)
+#[derive(Debug, Clone)]
+pub struct TextInputEvent {
+    /// The text that was entered
+    pub text: String,
+    /// Keyboard modifiers at time of input
+    pub modifiers: Modifiers,
+}
+
+/// RFC-HAL-055 Stage 1.1: IME composition events
+#[derive(Debug, Clone)]
+pub enum ImeEvent {
+    /// IME composition started or updated (pre-edit text)
+    PreEdit {
+        /// Current composition text (may be empty on start)
+        text: String,
+        /// Cursor position within composition (byte offset, or None)
+        cursor: Option<usize>,
+    },
+    /// IME composition committed (final text to insert)
+    Commit {
+        /// The committed text to insert
+        text: String,
+    },
+    /// IME composition cancelled (discard pre-edit)
+    Cancel,
+}
+
+// ============================================================================
+// RFC-HAL-009: Event Phases
+// ============================================================================
+
+/// Event propagation phase (Capture → Target → Bubble)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventPhase {
+    Capture, // Root to target
+    Target,  // At target widget
+    Bubble,  // Target to root
+}
+
+// ============================================================================
+// RFC-HAL-079: Input Pipeline Phases
+// ============================================================================
+
+/// RFC-HAL-079: Four-phase input pipeline.
+///
+/// Events flow through these phases in strict order:
+/// 1. PreHitTest - Global filters, coalescing, prediction (before hit-test)
+/// 2. HitTest - Tree walk to find target widget
+/// 3. Routing - Capture/Target/Bubble dispatch to widgets
+/// 4. PostProcess - Gesture resolution, cleanup (placeholder today)
+///
+/// INV-079-PHASE-ORDER: Phases MUST execute in order; no skipping.
+/// INV-079-NO-DISPATCH-PREHITTEST: Widget dispatch forbidden during PreHitTest/HitTest.
+/// INV-079-NO-HITTEST-ROUTING: Hit-test forbidden during Routing/PostProcess.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputPipelinePhase {
+    /// Global filters, coalescing, prediction (before hit-test).
+    /// No widget dispatch allowed in this phase.
+    PreHitTest,
+    /// Tree walk to find target widget.
+    /// No widget dispatch allowed in this phase.
+    HitTest,
+    /// Capture/Target/Bubble dispatch to widgets.
+    /// Widget event handlers run in this phase.
+    Routing,
+    /// Gesture resolution, cleanup.
+    /// PostProcess is a placeholder today; gesture arena is Phase-3 (not yet started).
+    PostProcess,
+}
+
+// ============================================================================
+// RFC-HAL-079: Capture Modes
+// ============================================================================
+
+/// RFC-HAL-079: Capture mode for pointer events.
+///
+/// Determines how capture behaves when the pointer moves.
+///
+/// INV-PC-MODE-EXPLICIT: Capture mode is set explicitly, never implicitly.
+/// INV-PC-MODE-HARD-PRIORITY: Hard capture always takes priority over Soft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CaptureMode {
+    /// Widget receives all pointer events regardless of position.
+    /// Released only on: pointer-up, explicit cancel, widget destruction.
+    /// This is the default and existing behavior.
+    Hard,
+    /// Widget receives events first IF pointer still intersects bounds.
+    /// Auto-released when pointer exits widget bounds (uses current layout rect).
+    /// Entry is explicit (on PointerDown or activation), never on hover.
+    Soft,
+}
+
+impl Default for CaptureMode {
+    fn default() -> Self {
+        CaptureMode::Hard
+    }
+}
+
+// ============================================================================
+// RFC-HAL-009: Hit-Testing
+// ============================================================================
+
+/// Hit test result
+#[derive(Debug, Clone)]
+pub struct HitTestResult {
+    pub widget_id: TreeWidgetId,
+    pub local_pos: (f32, f32),
+    pub absolute_bounds: (f32, f32, f32, f32), // (x, y, width, height)
+}
+
+// ============================================================================
+// RFC-HAL-009: Focus Manager
+// ============================================================================
+
+/// Focus manager - tracks which widget has keyboard focus
+/// RFC-HAL-038: Extended with request_focus/clear_focus for lifecycle management
+/// RFC-HAL-038 Stage 2: Extended with focus_chain for Tab navigation
+/// RFC-HAL-038 Stage 3: Extended with focus_scope_stack for hybrid scopes
+/// RFC-HAL-038 Stage 10: Extended with last_focused_before_deactivate for auto-restore
+pub struct FocusManager {
+    focused: Option<TreeWidgetId>,
+    /// RFC-HAL-038 Stage 2: Ordered list of focusable widgets (DFS order)
+    focus_chain: Vec<TreeWidgetId>,
+    /// RFC-HAL-038 Stage 3: Stack of active focus scope roots (innermost on top)
+    focus_scope_stack: Vec<NodeId>,
+    /// RFC-HAL-038 Stage 10: Remember focus before window deactivation for auto-restore
+    last_focused_before_deactivate: Option<TreeWidgetId>,
+}
+
+impl FocusManager {
+    pub fn new() -> Self {
+        Self {
+            focused: None,
+            focus_chain: Vec::new(),
+            focus_scope_stack: Vec::new(),
+            last_focused_before_deactivate: None,
+        }
+    }
+
+    pub fn focused(&self) -> Option<TreeWidgetId> {
+        self.focused
+    }
+
+    pub fn set_focus(&mut self, new_focus: Option<TreeWidgetId>) {
+        self.focused = new_focus;
+    }
+
+    /// RFC-HAL-038: Check if a specific widget is currently focused.
+    pub fn is_focused(&self, id: TreeWidgetId) -> bool {
+        self.focused == Some(id)
+    }
+
+    /// RFC-HAL-038: Request focus for a widget.
+    ///
+    /// Returns (old_focus, new_focus) tuple for the caller to handle lifecycle.
+    /// - If already focused on this widget, returns (None, None) (no change)
+    /// - If changing focus, returns (old_id, new_id) so caller can call on_blur/on_focus
+    ///
+    /// Note: Caller (EventRouter) is responsible for calling on_blur on old widget
+    /// and on_focus on new widget, as well as emitting FocusEvent variants.
+    pub fn request_focus(
+        &mut self,
+        id: TreeWidgetId,
+    ) -> (Option<TreeWidgetId>, Option<TreeWidgetId>) {
+        if self.focused == Some(id) {
+            // Already focused, no change
+            (None, None)
+        } else {
+            let old = self.focused;
+            self.focused = Some(id);
+            (old, Some(id))
+        }
+    }
+
+    /// RFC-HAL-038: Clear focus from the currently focused widget.
+    ///
+    /// Returns the previously focused widget ID (if any) so caller can handle lifecycle.
+    /// Caller (EventRouter) is responsible for calling on_blur on the old widget.
+    pub fn clear_focus(&mut self) -> Option<TreeWidgetId> {
+        self.focused.take()
+    }
+
+    // ========================================================================
+    // RFC-HAL-038 Stage 10: Focus Memory for Auto-Restore
+    // ========================================================================
+
+    /// RFC-HAL-038 Stage 10: Remember the focused widget before window deactivation.
+    ///
+    /// Called when window loses focus to store the currently focused widget
+    /// for potential restoration when window regains focus.
+    pub fn remember_focus(&mut self, id: TreeWidgetId) {
+        self.last_focused_before_deactivate = Some(id);
+    }
+
+    /// RFC-HAL-038 Stage 10: Take the last focused widget for restoration.
+    ///
+    /// Returns and clears the stored focus memory. Called during window activation
+    /// to attempt focus restoration. Returns None if no focus was remembered.
+    pub fn take_last_focus(&mut self) -> Option<TreeWidgetId> {
+        self.last_focused_before_deactivate.take()
+    }
+
+    /// RFC-HAL-038 Stage 10: Check if there's a remembered focus to restore.
+    pub fn has_remembered_focus(&self) -> bool {
+        self.last_focused_before_deactivate.is_some()
+    }
+
+    // ========================================================================
+    // RFC-HAL-038 Stage 3: Focus Scopes
+    // ========================================================================
+
+    /// RFC-HAL-038 Stage 3: Push a new active focus scope.
+    ///
+    /// When a scope is active, Tab navigation is constrained to focusable
+    /// widgets within that scope's subtree. Scopes can be nested; the
+    /// innermost (most recently pushed) scope wins.
+    ///
+    /// Call this when opening a modal, dropdown, or other overlay that
+    /// should trap focus.
+    pub fn push_scope(&mut self, root: NodeId) {
+        self.focus_scope_stack.push(root);
+    }
+
+    /// RFC-HAL-038 Stage 3: Pop the active focus scope.
+    ///
+    /// Returns the popped scope root (if any). When a scope is popped,
+    /// Tab navigation returns to the parent scope (or global if no
+    /// scopes remain).
+    ///
+    /// Call this when closing a modal or overlay.
+    pub fn pop_scope(&mut self) -> Option<NodeId> {
+        self.focus_scope_stack.pop()
+    }
+
+    /// RFC-HAL-038 Stage 3: Get the currently active focus scope root.
+    ///
+    /// Returns None if no scope is active (global Tab navigation).
+    /// Returns Some(NodeId) for the innermost active scope root.
+    pub fn active_scope(&self) -> Option<NodeId> {
+        self.focus_scope_stack.last().copied()
+    }
+
+    /// RFC-HAL-038 Stage 4: Get the number of active focus scopes.
+    ///
+    /// Returns 0 when no scopes are active (global Tab navigation).
+    pub fn scope_depth(&self) -> usize {
+        self.focus_scope_stack.len()
+    }
+
+    /// RFC-HAL-038 Stage 3: Check if the currently focused widget is inside a scope.
+    ///
+    /// Used to determine if focus should be cleared when a scope is popped.
+    pub fn is_focused_in_scope(
+        &self,
+        tree: &crate::core::widget_tree::WidgetTree,
+        scope_root: NodeId,
+    ) -> bool {
+        if let Some(focused_id) = self.focused {
+            // Find the NodeId for the focused widget
+            if let Some(focused_node_id) = tree.find_node_by_widget_id(focused_id) {
+                // Check if focused_node_id is a descendant of scope_root
+                return tree.is_descendant(focused_node_id, scope_root);
+            }
+        }
+        false
+    }
+
+    // ========================================================================
+    // RFC-HAL-038 Stage 2: Tab Navigation
+    // ========================================================================
+
+    /// RFC-HAL-038 Stage 2: Rebuild the focus chain from the widget tree.
+    ///
+    /// Performs a DFS traversal of the tree, collecting all focusable widgets
+    /// in traversal order. If the currently focused widget is no longer in
+    /// the tree, focus is cleared.
+    ///
+    /// RFC-HAL-038 Stage 3: If an active focus scope exists, uses that as
+    /// the root instead of the provided root. This constrains Tab navigation
+    /// to the scope's subtree.
+    ///
+    /// Call this before Tab navigation or after tree structure changes.
+    pub fn rebuild_focus_chain(
+        &mut self,
+        tree: &crate::core::widget_tree::WidgetTree,
+        root: NodeId,
+    ) {
+        // RFC-HAL-038 Stage 3: Use active scope as root if present
+        let effective_root = self.active_scope().unwrap_or(root);
+
+        self.focus_chain.clear();
+        self.collect_focusables_dfs(tree, effective_root);
+
+        // If current focused widget is no longer in chain, clear focus
+        if let Some(focused_id) = self.focused {
+            if !self.focus_chain.contains(&focused_id) {
+                self.focused = None;
+            }
+        }
+    }
+
+    /// DFS helper to collect focusable widgets
+    fn collect_focusables_dfs(
+        &mut self,
+        tree: &crate::core::widget_tree::WidgetTree,
+        node_id: NodeId,
+    ) {
+        if let Some(node) = tree.node(node_id) {
+            // Check if this widget is focusable
+            if node.widget.focusable() {
+                self.focus_chain.push(node.id);
+            }
+
+            // Recurse into children
+            let children = tree.children(node_id);
+            for child_id in children {
+                self.collect_focusables_dfs(tree, child_id);
+            }
+        }
+    }
+
+    /// RFC-HAL-038 Stage 2: Get the next focusable widget for Tab navigation.
+    ///
+    /// Returns the next widget ID in the focus chain, or None if:
+    /// - The focus chain is empty
+    ///
+    /// Behavior:
+    /// - If no widget is focused: returns the first focusable widget
+    /// - If focused widget is in chain: returns the next widget (with wrap-around)
+    /// - If only one focusable widget: returns that widget (no-op but valid)
+    pub fn tab_next(&self) -> Option<TreeWidgetId> {
+        if self.focus_chain.is_empty() {
+            return None;
+        }
+
+        match self.focused {
+            None => {
+                // No focus: return first focusable
+                self.focus_chain.first().copied()
+            }
+            Some(current_id) => {
+                // Find current index and compute next with wrap
+                if let Some(idx) = self.focus_chain.iter().position(|&id| id == current_id) {
+                    let next_idx = (idx + 1) % self.focus_chain.len();
+                    Some(self.focus_chain[next_idx])
+                } else {
+                    // Current not in chain (shouldn't happen after rebuild), return first
+                    self.focus_chain.first().copied()
+                }
+            }
+        }
+    }
+
+    /// RFC-HAL-038 Stage 2: Get the previous focusable widget for Shift+Tab navigation.
+    ///
+    /// Returns the previous widget ID in the focus chain, or None if:
+    /// - The focus chain is empty
+    ///
+    /// Behavior:
+    /// - If no widget is focused: returns the last focusable widget
+    /// - If focused widget is in chain: returns the previous widget (with wrap-around)
+    /// - If only one focusable widget: returns that widget (no-op but valid)
+    pub fn tab_prev(&self) -> Option<TreeWidgetId> {
+        if self.focus_chain.is_empty() {
+            return None;
+        }
+
+        match self.focused {
+            None => {
+                // No focus: return last focusable
+                self.focus_chain.last().copied()
+            }
+            Some(current_id) => {
+                // Find current index and compute prev with wrap
+                if let Some(idx) = self.focus_chain.iter().position(|&id| id == current_id) {
+                    let prev_idx = if idx == 0 {
+                        self.focus_chain.len() - 1
+                    } else {
+                        idx - 1
+                    };
+                    Some(self.focus_chain[prev_idx])
+                } else {
+                    // Current not in chain, return last
+                    self.focus_chain.last().copied()
+                }
+            }
+        }
+    }
+
+    /// RFC-HAL-038 Stage 2: Get the current focus chain (for testing/debugging).
+    pub fn focus_chain(&self) -> &[TreeWidgetId] {
+        &self.focus_chain
+    }
+
+    // ========================================================================
+    // INV-FOCUS-VIEWPORT-ENTRY: Viewport-Aware TAB Focus Entry
+    // ========================================================================
+    //
+    // When focus is entered via TAB (no widget currently focused), the target
+    // MUST be the first *visible* focusable widget in the active viewport.
+    // Tree order MUST NOT be used for initial TAB focus.
+    //
+    // INV-FOCUS-COORDSPACE: Visibility checks MUST use screen-space rectangles.
+    // - Viewport = window bounds (root's absolute_paint_rect)
+    // - Candidate screen_rect = absolute_paint_rect - cumulative_scroll_offset
+    //
+    // Visual order = sort by y (top-to-bottom), then x (left-to-right).
+    // ========================================================================
+
+    /// INV-FOCUS-VIEWPORT-ENTRY: Get the first visible focusable widget for TAB entry.
+    ///
+    /// Collects focusable widgets whose **screen-space rect** intersects the viewport.
+    /// Screen-space rect = absolute_paint_rect translated by cumulative scroll offset.
+    ///
+    /// Sorts them by visual order (y then x), and returns the first (or last for reverse).
+    ///
+    /// Returns None if no visible focusable widgets exist.
+    pub fn first_visible_focusable(
+        &self,
+        tree: &crate::core::widget_tree::WidgetTree,
+        search_root: NodeId,
+        viewport: RectF,
+        reverse: bool,
+    ) -> Option<TreeWidgetId> {
+        let mut visible_focusables: Vec<(TreeWidgetId, RectF, NodeId)> = Vec::new();
+
+        // Collect focusable widgets that intersect the viewport (in screen space)
+        Self::collect_visible_focusables_screen_space(
+            tree,
+            search_root,
+            viewport,
+            &mut visible_focusables,
+        );
+
+        if visible_focusables.is_empty() {
+            return None;
+        }
+
+        // Sort by visual order: primary y (top-to-bottom), secondary x (left-to-right)
+        // Use screen_rect for sorting (already in screen space)
+        visible_focusables.sort_by(|a, b| {
+            let y_cmp =
+                a.1.y
+                    .partial_cmp(&b.1.y)
+                    .unwrap_or(std::cmp::Ordering::Equal);
+            if y_cmp == std::cmp::Ordering::Equal {
+                a.1.x
+                    .partial_cmp(&b.1.x)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            } else {
+                y_cmp
+            }
+        });
+
+        if reverse {
+            visible_focusables.last().map(|(id, _, _)| *id)
+        } else {
+            visible_focusables.first().map(|(id, _, _)| *id)
+        }
+    }
+
+    /// DFS helper to collect focusable widgets that intersect the viewport in SCREEN SPACE.
+    ///
+    /// INV-FOCUS-COORDSPACE: Computes screen_rect = absolute_paint_rect - scroll_offset
+    /// so that visibility check compares rects in the same coordinate space.
+    fn collect_visible_focusables_screen_space(
+        tree: &crate::core::widget_tree::WidgetTree,
+        node_id: NodeId,
+        viewport: RectF,
+        result: &mut Vec<(TreeWidgetId, RectF, NodeId)>,
+    ) {
+        if let Some(node) = tree.node(node_id) {
+            // Get content-space rect (RFC-HAL-141: use getter for private geometry field)
+            let content_rect = tree
+                .get_absolute_paint_rect(node_id)
+                .unwrap_or(RectF::zero());
+
+            // Compute screen-space rect by subtracting cumulative scroll offset
+            // Screen position = content position - scroll offset
+            let (scroll_x, scroll_y) = tree.cumulative_scroll_offset(node_id);
+            let screen_rect = RectF::new(
+                content_rect.x - scroll_x,
+                content_rect.y - scroll_y,
+                content_rect.width,
+                content_rect.height,
+            );
+
+            // Check if this widget is focusable AND visible in viewport (screen space)
+            if node.widget.focusable() && rects_intersect(screen_rect, viewport) {
+                result.push((node.id, screen_rect, node_id));
+            }
+
+            // Recurse into children
+            let children = tree.children(node_id);
+            for child_id in children {
+                Self::collect_visible_focusables_screen_space(tree, child_id, viewport, result);
+            }
+        }
+    }
+}
+
+/// Check if two rectangles intersect.
+fn rects_intersect(a: RectF, b: RectF) -> bool {
+    a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
+}
+
+impl Default for FocusManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ============================================================================
+// RFC-HAL-009: Pointer Capture
+// ============================================================================
+
+/// Pointer capture - for drag operations
+pub struct PointerCapture {
+    pub captured_widget: Option<TreeWidgetId>,
+    pub button: Option<PointerButton>,
+}
+
+impl PointerCapture {
+    pub fn new() -> Self {
+        Self {
+            captured_widget: None,
+            button: None,
+        }
+    }
+
+    pub fn capture(&mut self, widget_id: TreeWidgetId, button: PointerButton) {
+        self.captured_widget = Some(widget_id);
+        self.button = Some(button);
+    }
+
+    pub fn release(&mut self) {
+        self.captured_widget = None;
+        self.button = None;
+    }
+
+    pub fn is_captured_by(&self, widget_id: TreeWidgetId) -> bool {
+        self.captured_widget == Some(widget_id)
+    }
+
+    pub fn is_captured(&self) -> bool {
+        self.captured_widget.is_some()
+    }
+}
+
+impl Default for PointerCapture {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ============================================================================
+// RFC-HAL-128: Pointer Capture Manager
+// ============================================================================
+
+/// RFC-HAL-128: Unique identifier for a pointer stream.
+///
+/// Mouse = single pointer (id 0).
+/// Touch/stylus may produce multiple pointers (future extension).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct PointerId(pub u64);
+
+impl PointerId {
+    /// The primary mouse pointer (always id 0).
+    pub const MOUSE: PointerId = PointerId(0);
+}
+
+/// RFC-HAL-128: Error returned when capture request fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureError {
+    /// Another widget already holds capture for this pointer (INV-PC2).
+    AlreadyCaptured { by: TreeWidgetId },
+}
+
+/// RFC-HAL-128: Pointer Capture Manager
+///
+/// Provides global, per-pointer capture tracking with the following invariants:
+///
+/// INV-PC1 — Explicit Capture Only
+///   Pointer capture occurs ONLY via explicit request.
+///   PointerDown alone MUST NOT capture.
+///
+/// INV-PC2 — Per-Pointer Exclusivity
+///   At most one widget may capture a PointerId.
+///
+/// INV-PC3 — Capture Lifetime
+///   Capture ends ONLY on:
+///     - pointer up
+///     - explicit cancel
+///     - widget destruction
+///     - RFC-HAL-079: soft capture auto-releases when pointer exits bounds
+///
+/// INV-PC6 — Guaranteed Pointer-Up Delivery
+///   If a widget captures a pointer, it MUST receive pointer-up,
+///   even if pointer leaves window bounds.
+///
+/// RFC-HAL-079: CaptureMode support (Soft vs Hard).
+/// INV-PC-MODE-EXPLICIT: Capture mode is set explicitly, never implicitly.
+/// INV-PC-MODE-HARD-PRIORITY: Hard capture always takes priority over Soft.
+///
+pub struct PointerCaptureManager {
+    /// Per-pointer capture state: PointerId -> (capturing widget, mode)
+    captures: std::collections::HashMap<PointerId, CaptureEntry>,
+}
+
+/// RFC-HAL-079: Internal capture entry storing widget and mode.
+#[derive(Debug, Clone, Copy)]
+struct CaptureEntry {
+    widget_id: TreeWidgetId,
+    mode: CaptureMode,
+}
+
+impl PointerCaptureManager {
+    pub fn new() -> Self {
+        Self {
+            captures: std::collections::HashMap::new(),
+        }
+    }
+
+    /// Request capture for a pointer by a widget.
+    ///
+    /// INV-PC1: Capture is explicit only - this is the sole entry point.
+    /// INV-PC2: Returns error if another widget already has capture.
+    /// RFC-HAL-079: Mode defaults to Hard for backward compatibility.
+    ///
+    /// Returns `Ok(())` on success, `Err(CaptureError::AlreadyCaptured)` if
+    /// another widget holds capture for this pointer.
+    pub fn request_capture(
+        &mut self,
+        pointer_id: PointerId,
+        widget_id: TreeWidgetId,
+    ) -> Result<(), CaptureError> {
+        self.request_capture_with_mode(pointer_id, widget_id, CaptureMode::Hard)
+    }
+
+    /// RFC-HAL-079: Request capture with explicit mode.
+    ///
+    /// INV-PC1: Capture is explicit only - this is the sole entry point.
+    /// INV-PC2: Returns error if another widget already has capture.
+    /// INV-PC-MODE-EXPLICIT: Mode is explicitly specified.
+    ///
+    /// Returns `Ok(())` on success, `Err(CaptureError::AlreadyCaptured)` if
+    /// another widget holds capture for this pointer.
+    pub fn request_capture_with_mode(
+        &mut self,
+        pointer_id: PointerId,
+        widget_id: TreeWidgetId,
+        mode: CaptureMode,
+    ) -> Result<(), CaptureError> {
+        // INV-PC2: Check if already captured by another widget
+        if let Some(existing) = self.captures.get(&pointer_id) {
+            if existing.widget_id != widget_id {
+                return Err(CaptureError::AlreadyCaptured {
+                    by: existing.widget_id,
+                });
+            }
+            // Already captured by same widget - no-op success
+            return Ok(());
+        }
+
+        // INV-PC1: Explicit capture granted
+        self.captures
+            .insert(pointer_id, CaptureEntry { widget_id, mode });
+        tracing::debug!(
+            "RFC-HAL-128: Widget {:?} captured pointer {:?} (mode={:?})",
+            widget_id.0,
+            pointer_id.0,
+            mode
+        );
+        Ok(())
+    }
+
+    /// Release capture for a pointer by the owning widget.
+    ///
+    /// INV-PC3: Explicit release is one way capture ends.
+    ///
+    /// Only succeeds if the widget currently holds the capture.
+    /// If another widget holds capture, or no capture exists, this is a no-op.
+    pub fn release_capture(&mut self, pointer_id: PointerId, widget_id: TreeWidgetId) {
+        if let Some(existing) = self.captures.get(&pointer_id) {
+            if existing.widget_id == widget_id {
+                self.captures.remove(&pointer_id);
+                tracing::debug!(
+                    "RFC-HAL-128: Widget {:?} released pointer {:?}",
+                    widget_id.0,
+                    pointer_id.0
+                );
+            }
+        }
+    }
+
+    /// Cancel capture for a pointer unconditionally.
+    ///
+    /// INV-PC3: Explicit cancel is one way capture ends.
+    ///
+    /// Used for:
+    /// - Pointer up events (automatic release)
+    /// - ESC cancellation
+    /// - Widget destruction
+    pub fn cancel_capture(&mut self, pointer_id: PointerId) {
+        if let Some(entry) = self.captures.remove(&pointer_id) {
+            tracing::debug!(
+                "RFC-HAL-128: Cancelled capture for pointer {:?} (was {:?})",
+                pointer_id.0,
+                entry.widget_id.0
+            );
+        }
+    }
+
+    /// Query which widget currently captures a pointer.
+    ///
+    /// Returns `None` if the pointer is not captured.
+    pub fn current_capture(&self, pointer_id: PointerId) -> Option<TreeWidgetId> {
+        self.captures.get(&pointer_id).map(|e| e.widget_id)
+    }
+
+    /// RFC-HAL-079: Query capture with mode info.
+    ///
+    /// Returns `None` if the pointer is not captured.
+    pub fn current_capture_with_mode(
+        &self,
+        pointer_id: PointerId,
+    ) -> Option<(TreeWidgetId, CaptureMode)> {
+        self.captures
+            .get(&pointer_id)
+            .map(|e| (e.widget_id, e.mode))
+    }
+
+    /// Check if a pointer is currently captured.
+    pub fn is_captured(&self, pointer_id: PointerId) -> bool {
+        self.captures.contains_key(&pointer_id)
+    }
+
+    /// Check if a specific widget holds capture for a pointer.
+    pub fn is_captured_by(&self, pointer_id: PointerId, widget_id: TreeWidgetId) -> bool {
+        self.captures
+            .get(&pointer_id)
+            .map(|e| e.widget_id == widget_id)
+            .unwrap_or(false)
+    }
+
+    /// Release all captures held by a specific widget.
+    ///
+    /// INV-PC3: Widget destruction releases captures.
+    ///
+    /// Called when a widget is removed from the tree.
+    pub fn release_all_for_widget(&mut self, widget_id: TreeWidgetId) {
+        self.captures.retain(|pointer_id, entry| {
+            if entry.widget_id == widget_id {
+                tracing::debug!(
+                    "RFC-HAL-128: Widget {:?} destruction released pointer {:?}",
+                    widget_id.0,
+                    pointer_id.0
+                );
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    /// RFC-HAL-128 Stage 6: Get all currently active (captured) pointer IDs.
+    ///
+    /// Used by `cancel_all_pointer_sessions` and other multi-pointer operations
+    /// to iterate over all active pointers without hardcoding PointerId::MOUSE.
+    pub fn active_pointers(&self) -> Vec<PointerId> {
+        self.captures.keys().copied().collect()
+    }
+
+    /// RFC-HAL-079: Check and auto-release soft captures that pointer has exited.
+    ///
+    /// Called during PointerMove processing.
+    ///
+    /// CRITICAL: Queries CURRENT layout rect from tree, never uses cached bounds.
+    /// This ensures correctness after layout rebuilds.
+    ///
+    /// Returns true if a soft capture was released.
+    pub fn check_soft_capture_exit(
+        &mut self,
+        pointer_id: PointerId,
+        pointer_pos: (f32, f32),
+        tree: &crate::core::widget_tree::WidgetTree,
+    ) -> bool {
+        // Check if there's a soft capture for this pointer
+        let should_release = if let Some(entry) = self.captures.get(&pointer_id) {
+            if entry.mode == CaptureMode::Soft {
+                // Query CURRENT layout rect from tree (not cached)
+                if let Some(node_id) = tree.find_node_by_widget_id(entry.widget_id) {
+                    if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
+                        // Check if pointer is outside widget bounds
+                        let (px, py) = pointer_pos;
+                        let inside = px >= abs_rect.x
+                            && px < abs_rect.x + abs_rect.width
+                            && py >= abs_rect.y
+                            && py < abs_rect.y + abs_rect.height;
+                        !inside
+                    } else {
+                        // Widget has no bounds - release
+                        true
+                    }
+                } else {
+                    // Widget not in tree anymore - release
+                    true
+                }
+            } else {
+                // Hard capture - don't auto-release
+                false
+            }
+        } else {
+            // No capture
+            false
+        };
+
+        if should_release {
+            if let Some(entry) = self.captures.remove(&pointer_id) {
+                tracing::debug!(
+                    "RFC-HAL-079: Soft capture auto-released for widget {:?} (pointer {:?} exited bounds)",
+                    entry.widget_id.0,
+                    pointer_id.0
+                );
+            }
+            true
+        } else {
+            false
+        }
+    }
+}
+
+impl Default for PointerCaptureManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ============================================================================
+// RFC-HAL-128 Stage 2: Gesture Candidate Registration
+// RFC-HAL-128 Stage 2.1: Session-scoped gesture identity
+// ============================================================================
+
+/// RFC-HAL-128 Stage 2.1: Unique identifier for a gesture session.
+///
+/// A session begins on PointerDown and ends on PointerUp/cancel.
+/// All candidate IDs within a session share this session ID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GestureSessionId(pub u64);
+
+/// RFC-HAL-128 Stage 2.1: Unique identifier for a gesture candidate.
+///
+/// Composed of session ID + local counter within the session.
+/// Non-reused within a single pointer-down session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GestureCandidateId {
+    pub session: GestureSessionId,
+    pub local: u32,
+}
+
+/// RFC-HAL-128 Stage 2: Kind of gesture a candidate represents.
+///
+/// INV-GA1: Candidates declare their kind on registration.
+/// RFC-HAL-128 Stage 7: Extended with pointer-type-specific gestures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GestureKind {
+    /// Drag gesture (content drag, tree reorder, etc.)
+    Drag,
+    /// Resize gesture (resize handles, column resizers) - Mouse only
+    Resize,
+    /// Scroll gesture (scroll containers, pan)
+    Scroll,
+    /// Custom gesture (widget-specific)
+    Custom,
+    /// RFC-HAL-128 Stage 7: Selection gesture (text selection, marquee) - Mouse/Pen
+    Select,
+    /// RFC-HAL-128 Stage 7: Two-finger pinch gesture - Touch only
+    Pinch,
+    /// RFC-HAL-128 Stage 7: Swipe gesture - Touch only
+    Swipe,
+    /// RFC-HAL-128 Stage 7: Drawing gesture - Pen only
+    Draw,
+}
+
+/// RFC-HAL-128 Stage 2: Axis constraint for gesture candidates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GestureAxis {
+    /// Gesture is constrained to horizontal movement
+    Horizontal,
+    /// Gesture is constrained to vertical movement
+    Vertical,
+    /// Gesture can move in any direction
+    Any,
+}
+
+/// RFC-HAL-128 Stage 2: A registered gesture candidate.
+///
+/// INV-GA1: Candidates are registered on pointer-down.
+/// INV-GA2: No capture or side-effects occur until commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GestureCandidate {
+    /// Unique identifier for this candidate
+    pub candidate_id: GestureCandidateId,
+    /// Widget that registered this candidate
+    pub widget_id: TreeWidgetId,
+    /// Type of gesture
+    pub kind: GestureKind,
+    /// Optional axis constraint
+    pub axis: Option<GestureAxis>,
+    /// Priority hint for arbitration (NOT USED IN STAGE 2)
+    /// Reserved for Stage 3: gesture arbitration
+    pub priority_hint: u8,
+}
+
+impl GestureCandidate {
+    /// RFC-HAL-128 Stage 2.1: Create a new gesture candidate with explicit ID.
+    ///
+    /// IDs are generated by GestureRegistry, not by this constructor.
+    /// INV-GA1: Registration is non-exclusive and local.
+    pub fn new_with_id(id: GestureCandidateId, widget_id: TreeWidgetId, kind: GestureKind) -> Self {
+        Self {
+            candidate_id: id,
+            widget_id,
+            kind,
+            axis: None,
+            priority_hint: 0,
+        }
+    }
+
+    /// RFC-HAL-128 Stage 2.1: Create a new gesture candidate with axis constraint and explicit ID.
+    pub fn with_axis_with_id(
+        id: GestureCandidateId,
+        widget_id: TreeWidgetId,
+        kind: GestureKind,
+        axis: GestureAxis,
+    ) -> Self {
+        Self {
+            candidate_id: id,
+            widget_id,
+            kind,
+            axis: Some(axis),
+            priority_hint: 0,
+        }
+    }
+}
+
+/// RFC-HAL-128 Stage 2.1: Internal session state for gesture tracking.
+/// RFC-HAL-128 Stage 3: Extended with committed field for arbitration.
+/// RFC-HAL-128 Stage 7: Extended with pointer_type for semantic binding.
+struct GestureSession {
+    id: GestureSessionId,
+    /// RFC-HAL-128 Stage 7: The pointer type for this session (INV-S7-P6 isolation).
+    pointer_type: PointerType,
+    next_local: u32,
+    candidates: Vec<GestureCandidate>,
+    /// RFC-HAL-128 Stage 3: The committed gesture (if any).
+    /// INV-GA3: At most one gesture may commit per session.
+    committed: Option<GestureCandidateId>,
+    /// RFC-HAL-128 Stage 3 Fix: Frame-scoped commit queue.
+    /// Commit requests are collected during dispatch and resolved once per pointer.
+    pending_commits: Vec<GestureCandidateId>,
+}
+
+/// RFC-HAL-128 Stage 2.1: Registry for gesture candidates with session-scoped IDs.
+///
+/// Provides per-pointer storage of registered candidates with session management.
+/// A session begins on pointer-down and ends on pointer-up or cancel.
+///
+/// INV-GA1: Registration on pointer-down, no capture occurs.
+pub struct GestureRegistry {
+    sessions: std::collections::HashMap<PointerId, GestureSession>,
+    next_session_id: u64,
+}
+
+impl GestureRegistry {
+    pub fn new() -> Self {
+        Self {
+            sessions: std::collections::HashMap::new(),
+            next_session_id: 1,
+        }
+    }
+
+    /// RFC-HAL-128 Stage 2.1: Create/replace the active session for this pointer.
+    /// RFC-HAL-128 Stage 7: Now requires pointer_type for semantic binding (INV-S7-P1).
+    ///
+    /// Must be called on PointerDown before any registrations.
+    pub fn begin_session(
+        &mut self,
+        pointer_id: PointerId,
+        pointer_type: PointerType,
+    ) -> GestureSessionId {
+        // If a session already exists (e.g., lost PointerUp or rapid clicks), clear it first.
+        // This is more robust than asserting - real-world scenarios can have orphaned sessions.
+        if self.sessions.contains_key(&pointer_id) {
+            self.clear_candidates(pointer_id);
+        }
+
+        let sid = GestureSessionId(self.next_session_id);
+        self.next_session_id += 1;
+
+        self.sessions.insert(
+            pointer_id,
+            GestureSession {
+                id: sid,
+                pointer_type, // RFC-HAL-128 Stage 7: Store pointer type for legality checks
+                next_local: 0,
+                candidates: Vec::new(),
+                committed: None, // RFC-HAL-128 Stage 3: No committed gesture initially
+                pending_commits: Vec::new(), // RFC-HAL-128 Stage 3 Fix: Empty commit queue
+            },
+        );
+
+        tracing::debug!(
+            "RFC-HAL-128 Stage 7: Began gesture session {:?} for pointer {:?} (type {:?})",
+            sid.0,
+            pointer_id.0,
+            pointer_type
+        );
+
+        sid
+    }
+
+    /// Clear all candidates for a pointer (ends the session).
+    ///
+    /// Called on pointer-up or cancel.
+    pub fn clear_candidates(&mut self, pointer_id: PointerId) {
+        if let Some(session) = self.sessions.remove(&pointer_id) {
+            tracing::debug!(
+                "RFC-HAL-128 Stage 2.1: Cleared session {:?} with {} candidates for pointer {:?}",
+                session.id.0,
+                session.candidates.len(),
+                pointer_id.0
+            );
+        }
+    }
+
+    /// Check if any candidates are registered for a pointer.
+    pub fn has_candidates(&self, pointer_id: PointerId) -> bool {
+        self.sessions
+            .get(&pointer_id)
+            .map(|s| !s.candidates.is_empty())
+            .unwrap_or(false)
+    }
+
+    /// Get all candidates for a pointer.
+    pub fn candidates(&self, pointer_id: PointerId) -> &[GestureCandidate] {
+        self.sessions
+            .get(&pointer_id)
+            .map(|s| s.candidates.as_slice())
+            .unwrap_or(&[])
+    }
+
+    /// RFC-HAL-128 Stage 2.1: Get the session ID for a pointer.
+    pub fn session_id(&self, pointer_id: PointerId) -> Option<GestureSessionId> {
+        self.sessions.get(&pointer_id).map(|s| s.id)
+    }
+
+    /// RFC-HAL-128 Stage 2.1: Register a candidate request, generating the ID.
+    /// RFC-HAL-128 Stage 7 INV-PT3: Reject on Registration.
+    ///
+    /// INV-GA1: Registration is non-exclusive; multiple widgets may register.
+    /// INV-GA2: No capture or side-effects occur from registration.
+    /// INV-PT2: Legality is static (PointerType, GestureKind).
+    /// INV-PT3: Illegal gestures rejected at registration. No panics. No side effects.
+    /// INV-PT4: Arbiter sees only legal candidates.
+    ///
+    /// Panics if called without an active session (enforces INV-GA1 structurally).
+    /// Returns false and does NOT register if gesture is illegal for the pointer type.
+    pub fn register_candidate_request(
+        &mut self,
+        pointer_id: PointerId,
+        widget_id: TreeWidgetId,
+        kind: GestureKind,
+        axis: Option<GestureAxis>,
+    ) -> bool {
+        let session = self
+            .sessions
+            .get_mut(&pointer_id)
+            .expect("GestureRegistry: register_candidate_request without active session");
+
+        // RFC-HAL-128 Stage 7 INV-PT3: Reject on Registration
+        // Illegal gestures rejected silently. No panics. Session remains valid.
+        if !session.pointer_type.is_gesture_legal(kind) {
+            tracing::warn!(
+                "RFC-HAL-128 Stage 7 INV-PT3: REJECTED illegal gesture {:?} for pointer type {:?} (widget {:?})",
+                kind,
+                session.pointer_type,
+                widget_id.0
+            );
+            return false;
+        }
+
+        let id = GestureCandidateId {
+            session: session.id,
+            local: session.next_local,
+        };
+        session.next_local += 1;
+
+        let candidate = match axis {
+            Some(a) => GestureCandidate::with_axis_with_id(id, widget_id, kind, a),
+            None => GestureCandidate::new_with_id(id, widget_id, kind),
+        };
+
+        tracing::debug!(
+            "RFC-HAL-128 Stage 7: Registered gesture candidate session={:?} local={} for pointer {:?} (type {:?}, widget {:?}, kind {:?})",
+            id.session.0,
+            id.local,
+            pointer_id.0,
+            session.pointer_type,
+            widget_id.0,
+            kind
+        );
+
+        session.candidates.push(candidate);
+        true
+    }
+
+    /// RFC-HAL-128 Stage 7: Get the pointer type for an active session.
+    ///
+    /// Returns None if no session exists for this pointer.
+    pub fn session_pointer_type(&self, pointer_id: PointerId) -> Option<PointerType> {
+        self.sessions.get(&pointer_id).map(|s| s.pointer_type)
+    }
+
+    // ========================================================================
+    // RFC-HAL-128 Stage 3 Fix: Frame-scoped commit queue methods
+    // ========================================================================
+
+    /// RFC-HAL-128 Stage 3 Fix: Queue a commit request for later resolution.
+    ///
+    /// Commit requests are collected during event dispatch and resolved once
+    /// per pointer after all widgets have processed the event.
+    pub fn push_commit_request(&mut self, pointer_id: PointerId, candidate_id: GestureCandidateId) {
+        let session = self.sessions.get_mut(&pointer_id);
+        debug_assert!(
+            session.is_some(),
+            "push_commit_request: no active session for pointer"
+        );
+        if let Some(session) = session {
+            session.pending_commits.push(candidate_id);
+        }
+    }
+
+    /// RFC-HAL-128 Stage 3 Fix: Take and clear all pending commit requests.
+    ///
+    /// Called once per pointer after event dispatch to resolve commits.
+    pub fn take_commit_requests(&mut self, pointer_id: PointerId) -> Vec<GestureCandidateId> {
+        self.sessions
+            .get_mut(&pointer_id)
+            .map(|s| std::mem::take(&mut s.pending_commits))
+            .unwrap_or_default()
+    }
+
+    /// RFC-HAL-128 Stage 3 Fix: Retain only the winning candidate.
+    ///
+    /// INV-GA7: Losers are structurally removed from the registry.
+    /// After this call, candidates(pointer_id) returns exactly one candidate.
+    pub fn retain_only_winner(&mut self, pointer_id: PointerId, winner: GestureCandidateId) {
+        if let Some(session) = self.sessions.get_mut(&pointer_id) {
+            debug_assert!(
+                session.candidates.iter().any(|c| c.candidate_id == winner),
+                "retain_only_winner: winner not found in candidates"
+            );
+            session.candidates.retain(|c| c.candidate_id == winner);
+        }
+    }
+}
+
+impl Default for GestureRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ============================================================================
+// RFC-HAL-128 Stage 4: Cancellation Reasons
+// ============================================================================
+
+/// RFC-HAL-128 Stage 4: Reason for gesture/capture cancellation.
+///
+/// Used by `cancel_pointer_session` to track why a session was cancelled.
+/// INV-PC4, INV-PC5, INV-PC7, INV-GA-CANCEL apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CancellationReason {
+    /// User pressed Escape key (INV-PC4)
+    Escape,
+    /// Overlay took over input (INV-PC7 - RFC-HAL-127)
+    OverlayTakeover,
+    /// Widget was destroyed while holding capture/gesture
+    WidgetDestroyed,
+    /// System-initiated cancel (e.g., window lost focus)
+    SystemCancel,
+}
+
+// ============================================================================
+// RFC-HAL-128 Stage 3: Gesture Arbitration & Commit
+// ============================================================================
+
+/// RFC-HAL-128 Stage 3: Error returned when gesture commit fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GestureCommitError {
+    /// INV-GA3: Another gesture already committed for this pointer.
+    AlreadyCommitted { winner: GestureCandidateId },
+    /// Candidate not found in registry (stale or invalid ID).
+    CandidateNotFound,
+    /// No active session for this pointer.
+    NoActiveSession,
+}
+
+/// RFC-HAL-128 Stage 3: Result of a successful gesture commit.
+#[derive(Debug, Clone)]
+pub struct GestureCommitResult {
+    /// The winning candidate that committed.
+    pub winner: GestureCandidateId,
+    /// Widget that owns the winning gesture.
+    pub winner_widget: TreeWidgetId,
+    /// Candidates that were cancelled as a result of this commit.
+    pub cancelled: Vec<GestureCandidateId>,
+}
+
+/// RFC-HAL-128 Stage 3: Gesture Arbiter
+/// RFC-HAL-128 Stage 7: Updated with pointer-type-aware arbitration.
+///
+/// Provides deterministic gesture arbitration with the following invariants:
+///
+/// INV-GA3 — Single Winner Rule
+///   For a given PointerId, at most one gesture may commit.
+///
+/// INV-GA4 — Deterministic Priority Resolution (Stage 7 update)
+///   RFC-HAL-128 Stage 7 INV-S7-P4: If multiple candidates request commit, order is:
+///   1. PointerType (implicit - all candidates in session share same type)
+///   2. Primary Gesture (the primary gesture for this PointerType wins)
+///   3. Axis Compatibility (not yet implemented)
+///   4. Movement Distance / Threshold (not yet implemented)
+///   5. Time (only if strictly needed) (not yet implemented)
+///
+/// INV-GA5 — Explicit Commit Only
+///   A gesture commits only if candidate explicitly requests commit.
+///   Implicit commit is FORBIDDEN.
+///
+/// INV-GA6 — Commit Causes Capture
+///   On commit, pointer is captured exactly once by the committing widget.
+///
+/// INV-GA7 — Losers Are Cancelled
+///   On commit, all non-winning candidates are cancelled and can never revive.
+///
+/// INV-S7-P7 — No Semantic Fallbacks
+///   If a gesture cannot be legally committed, the session resolves to no commit.
+///   Auto-downgrade, guessing intent, and "best effort" commits are FORBIDDEN.
+pub struct GestureArbiter;
+
+impl GestureArbiter {
+    /// RFC-HAL-128 Stage 3: Create a new arbiter (stateless).
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// RFC-HAL-128 Stage 7 INV-S7-P4: Get priority for a gesture kind relative to pointer type.
+    ///
+    /// Lower number = higher priority.
+    /// Primary gesture for the pointer type gets priority 0.
+    /// Secondary gestures get priority 1+.
+    ///
+    /// INV-S7-P3: Only one primary gesture may commit per session.
+    fn kind_priority_for_pointer(pointer_type: PointerType, kind: GestureKind) -> u8 {
+        // Primary gesture always wins (priority 0)
+        if pointer_type.is_primary_gesture(kind) {
+            return 0;
+        }
+        // Secondary gestures: assign stable priority based on kind
+        match kind {
+            GestureKind::Resize => 1,
+            GestureKind::Drag => 2,
+            GestureKind::Scroll => 3,
+            GestureKind::Select => 4,
+            GestureKind::Pinch => 5,
+            GestureKind::Swipe => 6,
+            GestureKind::Draw => 7,
+            GestureKind::Custom => 8,
+        }
+    }
+
+    /// RFC-HAL-128 Stage 3: Attempt to commit a gesture.
+    ///
+    /// INV-GA5: Commit only happens when explicitly requested.
+    /// INV-GA3: If another gesture already committed, returns error.
+    /// INV-GA4: If multiple requests in same frame, highest priority wins.
+    /// INV-GA7: Losing candidates are cancelled.
+    ///
+    /// On success, returns GestureCommitResult with winner and cancelled candidates.
+    /// Caller (EventRouter) is responsible for:
+    /// - INV-GA6: Capturing pointer for the winning widget
+    /// - Removing cancelled candidates from registry
+    pub fn try_commit(
+        &self,
+        registry: &mut GestureRegistry,
+        pointer_id: PointerId,
+        candidate_id: GestureCandidateId,
+    ) -> Result<GestureCommitResult, GestureCommitError> {
+        // INV-GA3: Check if already committed
+        if let Some(winner) = registry.committed_gesture(pointer_id) {
+            return Err(GestureCommitError::AlreadyCommitted { winner });
+        }
+
+        // Check session exists
+        let session = registry
+            .sessions
+            .get(&pointer_id)
+            .ok_or(GestureCommitError::NoActiveSession)?;
+
+        // Find the requesting candidate
+        let requesting_candidate = session
+            .candidates
+            .iter()
+            .find(|c| c.candidate_id == candidate_id)
+            .ok_or(GestureCommitError::CandidateNotFound)?;
+
+        let winner_widget = requesting_candidate.widget_id;
+        let winner_kind = requesting_candidate.kind;
+
+        // Collect all other candidates to cancel (INV-GA7)
+        let cancelled: Vec<GestureCandidateId> = session
+            .candidates
+            .iter()
+            .filter(|c| c.candidate_id != candidate_id)
+            .map(|c| c.candidate_id)
+            .collect();
+
+        tracing::debug!(
+            "RFC-HAL-128 Stage 3: Gesture commit - winner={:?}/{} (kind={:?}), cancelled={}",
+            candidate_id.session.0,
+            candidate_id.local,
+            winner_kind,
+            cancelled.len()
+        );
+
+        // Mark as committed in registry
+        registry.mark_committed(pointer_id, candidate_id);
+
+        Ok(GestureCommitResult {
+            winner: candidate_id,
+            winner_widget,
+            cancelled,
+        })
+    }
+
+    /// RFC-HAL-128 Stage 7 INV-S7-P4: Resolve multiple simultaneous commit requests.
+    ///
+    /// Given a list of candidates requesting commit and the pointer type, returns
+    /// the highest priority one using deterministic arbitration order:
+    /// 1. Primary gesture for pointer type wins
+    /// 2. Then secondary gestures by stable kind order
+    ///
+    /// INV-S7-P4: Same input → same committed gesture, ALWAYS.
+    ///
+    /// Returns None if the list is empty.
+    pub fn resolve_priority<'a>(
+        &self,
+        candidates: &'a [&GestureCandidate],
+        pointer_type: PointerType,
+    ) -> Option<&'a GestureCandidate> {
+        candidates
+            .iter()
+            .copied()
+            .min_by_key(|c| Self::kind_priority_for_pointer(pointer_type, c.kind))
+    }
+}
+
+impl Default for GestureArbiter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GestureRegistry {
+    /// RFC-HAL-128 Stage 3: Check if a gesture has committed for this pointer.
+    pub fn committed_gesture(&self, pointer_id: PointerId) -> Option<GestureCandidateId> {
+        self.sessions.get(&pointer_id).and_then(|s| s.committed)
+    }
+
+    /// RFC-HAL-128 Stage 3: Check if pointer has an active committed gesture.
+    pub fn is_committed(&self, pointer_id: PointerId) -> bool {
+        self.sessions
+            .get(&pointer_id)
+            .map(|s| s.committed.is_some())
+            .unwrap_or(false)
+    }
+
+    /// RFC-HAL-128 Stage 3: Mark a candidate as committed.
+    ///
+    /// Called by GestureArbiter after successful commit.
+    /// INV-GA3: Only one gesture may commit per session.
+    fn mark_committed(&mut self, pointer_id: PointerId, candidate_id: GestureCandidateId) {
+        if let Some(session) = self.sessions.get_mut(&pointer_id) {
+            debug_assert!(
+                session.committed.is_none(),
+                "GestureRegistry: mark_committed called but session already has committed gesture"
+            );
+            session.committed = Some(candidate_id);
+        }
+    }
+
+    /// RFC-HAL-128 Stage 3: Get a candidate by ID.
+    pub fn get_candidate(
+        &self,
+        pointer_id: PointerId,
+        candidate_id: GestureCandidateId,
+    ) -> Option<&GestureCandidate> {
+        self.sessions
+            .get(&pointer_id)
+            .and_then(|s| s.candidates.iter().find(|c| c.candidate_id == candidate_id))
+    }
+
+    /// RFC-HAL-128 Stage 3: Get candidate by widget ID (for commit request lookup).
+    pub fn get_candidate_for_widget(
+        &self,
+        pointer_id: PointerId,
+        widget_id: TreeWidgetId,
+    ) -> Option<&GestureCandidate> {
+        self.sessions
+            .get(&pointer_id)
+            .and_then(|s| s.candidates.iter().find(|c| c.widget_id == widget_id))
+    }
+
+    /// RFC-HAL-128 Stage 4: Check if a session exists for this pointer.
+    ///
+    /// Used to verify INV-PC4 (Escape cancels everything) post-conditions.
+    pub fn has_session(&self, pointer_id: PointerId) -> bool {
+        self.sessions.contains_key(&pointer_id)
+    }
+
+    // ========================================================================
+    // RFC-HAL-128 Stage 5: Widget Lifecycle Safety
+    // ========================================================================
+
+    /// RFC-HAL-128 Stage 5 INV-WL1: Remove all candidates for a specific widget.
+    ///
+    /// Called when a widget is destroyed while holding gesture candidates.
+    /// Returns true if any candidates were removed.
+    ///
+    /// ORDERING: We must clear committed and pending_commits BEFORE removing
+    /// candidates, because those lookups need the candidate list intact.
+    pub fn remove_candidates_for_widget(&mut self, widget_id: TreeWidgetId) -> bool {
+        let mut any_removed = false;
+        for session in self.sessions.values_mut() {
+            // Step 1: Collect candidate IDs for this widget BEFORE removal
+            let widget_candidate_ids: Vec<GestureCandidateId> = session
+                .candidates
+                .iter()
+                .filter(|c| c.widget_id == widget_id)
+                .map(|c| c.candidate_id)
+                .collect();
+
+            if widget_candidate_ids.is_empty() {
+                continue;
+            }
+
+            any_removed = true;
+
+            // Step 2: Clear committed if it belonged to this widget
+            if let Some(committed_id) = session.committed {
+                if widget_candidate_ids.contains(&committed_id) {
+                    session.committed = None;
+                    tracing::debug!(
+                        "RFC-HAL-128 Stage 5: Cleared committed gesture for destroyed widget {:?}",
+                        widget_id.0
+                    );
+                }
+            }
+
+            // Step 3: Clear pending commits for this widget
+            let pending_before = session.pending_commits.len();
+            session
+                .pending_commits
+                .retain(|id| !widget_candidate_ids.contains(id));
+            if session.pending_commits.len() < pending_before {
+                tracing::debug!(
+                    "RFC-HAL-128 Stage 5: Cleared {} pending commits for destroyed widget {:?}",
+                    pending_before - session.pending_commits.len(),
+                    widget_id.0
+                );
+            }
+
+            // Step 4: NOW remove the candidates
+            let before = session.candidates.len();
+            session.candidates.retain(|c| c.widget_id != widget_id);
+            tracing::debug!(
+                "RFC-HAL-128 Stage 5: Removed {} candidates for destroyed widget {:?}",
+                before - session.candidates.len(),
+                widget_id.0
+            );
+        }
+        any_removed
+    }
+
+    /// RFC-HAL-128 Stage 5 INV-WL2: Check if any session has candidates for a widget.
+    ///
+    /// Used to verify no dangling widget IDs after destruction.
+    pub fn has_candidate_for_widget(&self, widget_id: TreeWidgetId) -> bool {
+        self.sessions
+            .values()
+            .any(|s| s.candidates.iter().any(|c| c.widget_id == widget_id))
+    }
+
+    /// RFC-HAL-128 Stage 5: Get all pointers with sessions for a specific widget.
+    ///
+    /// Returns PointerIds that have gesture candidates or committed gestures for the widget.
+    pub fn pointers_for_widget(&self, widget_id: TreeWidgetId) -> Vec<PointerId> {
+        self.sessions
+            .iter()
+            .filter_map(|(pid, session)| {
+                if session.candidates.iter().any(|c| c.widget_id == widget_id) {
+                    Some(*pid)
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// RFC-HAL-128 Stage 6: Get all currently active pointer IDs with sessions.
+    ///
+    /// Used by `cancel_all_pointer_sessions` and other multi-pointer operations
+    /// to iterate over all active pointers without hardcoding PointerId::MOUSE.
+    pub fn active_pointers(&self) -> Vec<PointerId> {
+        self.sessions.keys().copied().collect()
+    }
+}
+
+// ============================================================================
+// RFC-HAL-009: Double-Click Detection
+// ============================================================================
+
+use std::time::Instant;
+
+/// Click tracker for double-click detection
+pub struct ClickTracker {
+    last_click_time: Option<Instant>,
+    last_click_pos: Option<(f32, f32)>,
+    last_button: Option<PointerButton>,
+    threshold_time_ms: u128,
+    threshold_distance: f32,
+}
+
+impl ClickTracker {
+    pub fn new() -> Self {
+        Self {
+            last_click_time: None,
+            last_click_pos: None,
+            last_button: None,
+            threshold_time_ms: 250,
+            threshold_distance: 4.0,
+        }
+    }
+
+    /// Check if a Down event should be classified as DoubleClick
+    pub fn check_double_click(&mut self, button: PointerButton, pos: (f32, f32)) -> bool {
+        let now = Instant::now();
+
+        if let (Some(last_time), Some(last_pos), Some(last_btn)) =
+            (self.last_click_time, self.last_click_pos, self.last_button)
+        {
+            if last_btn == button {
+                let time_diff = now.duration_since(last_time).as_millis();
+                let dx = pos.0 - last_pos.0;
+                let dy = pos.1 - last_pos.1;
+                let distance = (dx * dx + dy * dy).sqrt();
+
+                if time_diff < self.threshold_time_ms && distance < self.threshold_distance {
+                    // Reset tracker after double-click
+                    self.last_click_time = None;
+                    self.last_click_pos = None;
+                    self.last_button = None;
+                    return true;
+                }
+            }
+        }
+
+        // Record this click
+        self.last_click_time = Some(now);
+        self.last_click_pos = Some(pos);
+        self.last_button = Some(button);
+        false
+    }
+}
+
+impl Default for ClickTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ============================================================================
+// RFC-HAL-033: Raw Input Types
+// ============================================================================
+
+/// Device type for pointer input
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PointerDevice {
+    Mouse,
+    Touchpad,
+}
+
+impl Default for PointerDevice {
+    fn default() -> Self {
+        Self::Mouse
+    }
+}
+
+/// Button state for raw input events (pressed vs released)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RawButtonState {
+    Pressed,
+    Released,
+}
+
+/// Key state for raw input events
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyState {
+    Down,
+    Up,
+}
+
+/// Wheel delta for scroll events
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WheelDelta {
+    Lines(f32, f32),
+    Pixels(f32, f32),
+}
+
+/// Unique identifier for registered shortcuts
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ShortcutId(pub u32);
+
+/// Scope for shortcut matching
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShortcutScope {
+    Global,
+    FocusedWidget,
+    WidgetTree(TreeWidgetId),
+}
+
+/// Raw input event from platform layer (pre-fusion)
+#[derive(Debug, Clone)]
+pub enum RawInputEvent {
+    PointerMoved {
+        time: Instant,
+        device: PointerDevice,
+        position: Point,
+        delta: (f32, f32),
+    },
+    PointerButton {
+        time: Instant,
+        device: PointerDevice,
+        button: PointerButton,
+        state: RawButtonState,
+        position: Point,
+    },
+    PointerWheel {
+        time: Instant,
+        device: PointerDevice,
+        delta: WheelDelta,
+        position: Point,
+    },
+    Key {
+        time: Instant,
+        key_code: KeyCode,
+        state: KeyState,
+        repeat: bool,
+        modifiers: Modifiers,
+    },
+    TextInput {
+        time: Instant,
+        text: String,
+        modifiers: Modifiers,
+    },
+    FocusChanged {
+        time: Instant,
+        focused: bool,
+    },
+    /// RFC-HAL-044: Window resize event for constraint updates
+    Resize {
+        width: f32,
+        height: f32,
+    },
+}
+
+// ============================================================================
+// RFC-HAL-033: Fused Event Types
+// ============================================================================
+
+/// Source of scroll events
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollSource {
+    Wheel,
+    Touchpad,
+}
+
+/// Current state of pointer buttons
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PointerButtonsState {
+    pub primary: bool,
+    pub secondary: bool,
+    pub auxiliary: bool,
+}
+
+impl PointerButtonsState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set(&mut self, button: PointerButton, pressed: bool) {
+        match button {
+            PointerButton::Primary => self.primary = pressed,
+            PointerButton::Secondary => self.secondary = pressed,
+            PointerButton::Auxiliary => self.auxiliary = pressed,
+        }
+    }
+
+    pub fn is_pressed(&self, button: PointerButton) -> bool {
+        match button {
+            PointerButton::Primary => self.primary,
+            PointerButton::Secondary => self.secondary,
+            PointerButton::Auxiliary => self.auxiliary,
+        }
+    }
+
+    pub fn any_pressed(&self) -> bool {
+        self.primary || self.secondary || self.auxiliary
+    }
+}
+
+/// Fused input events (post-fusion, ready for routing)
+#[derive(Debug, Clone)]
+pub enum FusedInputEvent {
+    // Pointer events
+    PointerMove {
+        time: Instant,
+        pos: Point,
+        delta: (f32, f32),
+        device: PointerDevice,
+        buttons: PointerButtonsState,
+    },
+    PointerDown {
+        time: Instant,
+        pos: Point,
+        device: PointerDevice,
+        button: PointerButton,
+        click_count: u8, // 1=single, 2=double, 3=triple
+    },
+    PointerUp {
+        time: Instant,
+        pos: Point,
+        device: PointerDevice,
+        button: PointerButton,
+    },
+    DragStart {
+        time: Instant,
+        origin: Point,
+        button: PointerButton,
+    },
+    DragUpdate {
+        time: Instant,
+        origin: Point,
+        current: Point,
+        delta: (f32, f32),
+        button: PointerButton,
+    },
+    DragEnd {
+        time: Instant,
+        origin: Point,
+        current: Point,
+        button: PointerButton,
+        cancelled: bool,
+    },
+    Scroll {
+        time: Instant,
+        pos: Point,
+        delta: (f32, f32), // logical pixels, normalized
+        source: ScrollSource,
+    },
+
+    // Keyboard / shortcuts
+    KeyDown {
+        time: Instant,
+        key_code: KeyCode,
+        modifiers: Modifiers,
+        repeat: bool,
+    },
+    KeyUp {
+        time: Instant,
+        key_code: KeyCode,
+        modifiers: Modifiers,
+    },
+    TextInput {
+        time: Instant,
+        text: String,
+        modifiers: Modifiers,
+    },
+    Shortcut {
+        time: Instant,
+        id: ShortcutId,
+        scope: ShortcutScope,
+    },
+
+    // Focus + synthetic
+    FocusChanged {
+        time: Instant,
+        focused: bool,
+    },
+    Tick {
+        time: Instant,
+        dt: std::time::Duration,
+    },
+
+    /// RFC-HAL-044: Window resize event for viewport updates
+    /// INV-RESIZE-SIGNAL-1: Every resize must be delivered to active Screen
+    Resize {
+        width: f32,
+        height: f32,
+    },
+}
+
+// ============================================================================
+// Scroll Intent Pipeline
+// ============================================================================
+
+/// Scroll alignment strategy for reveal operations.
+///
+/// Determines how an item or rect is positioned within the viewport
+/// when scrolling to reveal it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollAlign {
+    /// Scroll minimum amount to make item fully visible.
+    /// - If item is above viewport: align top
+    /// - If item is below viewport: align bottom
+    /// - If already visible: no scroll
+    Nearest,
+    /// Align item to the top of the viewport.
+    Start,
+    /// Align item to the bottom of the viewport.
+    End,
+    /// Center item in the viewport.
+    Center,
+}
+
+impl Default for ScrollAlign {
+    fn default() -> Self {
+        Self::Nearest
+    }
+}
+
+/// Scroll intent for programmatic scroll requests.
+///
+/// Widgets request scroll intents; ScrollArea resolves them.
+/// This decouples scroll logic from widget implementation.
+///
+/// INV-SCROLL-INTENT-1: Widgets never mutate scroll position directly.
+/// INV-SCROLL-INTENT-2: Intents contain no pixel offsets or viewport math.
+/// INV-SCROLL-INTENT-3: Resolution happens once per frame, after layout.
+#[derive(Debug, Clone)]
+pub enum ScrollIntent {
+    /// Reveal a logical item by index.
+    /// Used by List and other item-based containers.
+    RevealIndex {
+        logical_index: usize,
+        align: ScrollAlign,
+    },
+    /// Reveal a rect in content coordinates.
+    /// Used for cursor visibility in text fields, etc.
+    RevealRect {
+        rect: crate::core::math::RectF,
+        align: ScrollAlign,
+    },
+}
