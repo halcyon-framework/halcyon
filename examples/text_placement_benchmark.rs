@@ -22,7 +22,7 @@ use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameConte
 use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::layout::{Alignment, Constraints, LayoutResult};
 use halcyon::core::math::{RectF, Size};
-use halcyon::core::scene::Color;
+use halcyon::core::paint::Color;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
 use halcyon::prelude::*;

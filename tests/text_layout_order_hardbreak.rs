@@ -3,7 +3,7 @@
 // These tests verify that after layout, run ranges are in increasing document order.
 // If runs are produced in reverse order (e.g., [598..620] before [1..21]), these tests FAIL.
 
-use halcyon::core::scene::Color;
+use halcyon::core::paint::Color;
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::widgets::text_layout_cache::TextLayoutCache;
 use std::ops::Range;

@@ -5,7 +5,7 @@
 use halcyon::core::app::{Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::math::RectF;
-use halcyon::core::scene::Color;
+use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::widgets::label::Label;
 
