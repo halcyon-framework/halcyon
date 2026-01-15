@@ -365,6 +365,17 @@ pub struct DrawBatch {
 }
 
 impl DrawBatch {
+    /// Create a new batch with default scene_key=1.
+    ///
+    /// # RFC-HAL-081A: Legacy Constructor
+    ///
+    /// **WARNING**: This constructor uses an implicit scene_key=1 default.
+    /// For production code, prefer `with_scene_key()` which makes the
+    /// compositor surface association explicit.
+    ///
+    /// This constructor is retained for test compatibility. New code should
+    /// always use `with_scene_key()` to ensure scene_key flows from the
+    /// compositor, not from hardcoded defaults.
     pub fn new(
         id: DrawBatchId,
         key: DrawBatchKey,
@@ -379,13 +390,16 @@ impl DrawBatch {
             index_range,
             clip_state,
             // RFC-HAL-081A Phase-1: Default to scene_key=1 (base surface)
+            // WARNING: This default will be removed in Phase-2. Use with_scene_key() instead.
             scene_key: 1,
         }
     }
 
     /// Create a new batch with explicit scene_key.
     ///
-    /// RFC-HAL-081A: Used when scene_key differs from the Phase-1 default.
+    /// RFC-HAL-081A: Preferred constructor for production code.
+    /// The scene_key identifies which compositor surface this batch belongs to.
+    /// This makes the compositor → renderer data flow explicit.
     pub fn with_scene_key(
         id: DrawBatchId,
         key: DrawBatchKey,
@@ -577,6 +591,10 @@ pub struct Batcher {
     /// RFC-R-004 Stage 13: Ordered list of unique clip rects for path rendering.
     /// Index corresponds to clip_id. Index 0 is fullscreen (placeholder).
     path_clip_rects: Vec<RectF>,
+    /// RFC-HAL-081A: Current compositor surface scene_key.
+    /// All batches and path draws created during this frame will be tagged with this key.
+    /// Phase-1 default: 1 (base surface). Use set_scene_key() to change.
+    current_scene_key: u64,
 }
 
 impl Batcher {
@@ -593,6 +611,8 @@ impl Batcher {
             path_draws: Vec::new(),
             path_clip_registry: HashMap::new(),
             path_clip_rects: Vec::new(),
+            // RFC-HAL-081A Phase-1: Default to base surface
+            current_scene_key: 1,
         }
     }
 
@@ -610,6 +630,26 @@ impl Batcher {
         self.path_draws.clear();
         self.path_clip_registry.clear();
         self.path_clip_rects.clear();
+        // RFC-HAL-081A Phase-1: Reset to default base surface
+        self.current_scene_key = 1;
+    }
+
+    /// RFC-HAL-081A: Set the compositor surface scene_key for this frame.
+    ///
+    /// All batches and path draws created after this call will be tagged with
+    /// the given scene_key. Call this after begin_frame() and before flatten_scene().
+    ///
+    /// # Phase-1 Scope
+    ///
+    /// Phase-1 supports only scene_key=1 (base surface). This method exists
+    /// for architectural correctness and Phase-2+ multi-surface support.
+    pub fn set_scene_key(&mut self, scene_key: u64) {
+        self.current_scene_key = scene_key;
+    }
+
+    /// RFC-HAL-081A: Get the current compositor surface scene_key.
+    pub fn current_scene_key(&self) -> u64 {
+        self.current_scene_key
     }
 
     /// RFC-R-001: Push a clip region onto the stack.
@@ -1194,6 +1234,8 @@ impl Batcher {
         self.next_path_order += 1;
         // Stage 19: Ensure bounds is synced from mesh (defensive, constructor already sets this)
         path_draw.bounds = path_draw.mesh.bounds;
+        // RFC-HAL-081A: Assign scene_key from batcher's current context
+        path_draw.scene_key = self.current_scene_key;
         self.path_draws.push(path_draw);
     }
 
@@ -1495,11 +1537,13 @@ impl Batcher {
 
                 // Start new batch
                 // RFC-R-001 Stage 2: Use ClipState from primitive
+                // RFC-HAL-081A: Pass current_scene_key for compositor routing
                 current_batch = Some(BatchBuilder::new(
                     prim.key.clone(),
                     prim.clip_state,
                     vertex_offset,
                     index_offset,
+                    self.current_scene_key,
                 ));
             }
 
@@ -1562,6 +1606,7 @@ impl Default for Batcher {
 /// Helper for building a single batch
 ///
 /// RFC-R-001 Stage 2: Uses ClipState instead of Option<RectF>.
+/// RFC-HAL-081A: Carries scene_key for compositor surface routing.
 struct BatchBuilder {
     key: DrawBatchKey,
     clip_state: ClipState,
@@ -1569,10 +1614,18 @@ struct BatchBuilder {
     index_start: u32,
     vertex_count: u32,
     index_count: u32,
+    /// RFC-HAL-081A: Compositor surface scene_key for this batch.
+    scene_key: u64,
 }
 
 impl BatchBuilder {
-    fn new(key: DrawBatchKey, clip_state: ClipState, vertex_start: u32, index_start: u32) -> Self {
+    fn new(
+        key: DrawBatchKey,
+        clip_state: ClipState,
+        vertex_start: u32,
+        index_start: u32,
+        scene_key: u64,
+    ) -> Self {
         Self {
             key,
             clip_state,
@@ -1580,6 +1633,7 @@ impl BatchBuilder {
             index_start,
             vertex_count: 0,
             index_count: 0,
+            scene_key,
         }
     }
 
@@ -1593,12 +1647,14 @@ impl BatchBuilder {
             return None;
         }
 
-        Some(DrawBatch::new(
+        // RFC-HAL-081A: Use with_scene_key to explicitly pass scene_key
+        Some(DrawBatch::with_scene_key(
             id,
             self.key,
             BufferRange::new(self.vertex_start, self.vertex_count),
             BufferRange::new(self.index_start, self.index_count),
             self.clip_state,
+            self.scene_key,
         ))
     }
 }

@@ -168,7 +168,9 @@ fn main() {
                         WinitWindowEvent::RedrawRequested => {
                             if let Some(frame) = scene_swapchain.latest() {
                                 // RFC-HAL-084: Build phase
-                                let draw_plan = draw_plan_builder.build(&frame.scene);
+                                // RFC-HAL-081A: Pass compositor surface stack for surface-ordered rendering
+                                let draw_plan = draw_plan_builder
+                                    .build_with_surfaces(&frame.scene, frame.surface_stack.clone());
                                 // RFC-HAL-084: Compile phase
                                 match renderer.compile(&draw_plan) {
                                     Ok(Some(compiled)) => {

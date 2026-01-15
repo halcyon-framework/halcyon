@@ -499,9 +499,21 @@ pub struct PathDraw {
 
 impl PathDraw {
     /// Create a new PathDraw with identity transform and no clip.
-    /// RFC-R-004 Stage 18: z_index and insertion_order default to 0 (assigned by batcher).
-    /// RFC-R-004 Stage 19: bounds copied from mesh.bounds.
-    /// RFC-HAL-081A Phase-1: scene_key defaults to 1 (base surface).
+    ///
+    /// # Field Assignment
+    ///
+    /// - `z_index` and `insertion_order` default to 0 (assigned by batcher via `add_path()`)
+    /// - `bounds` copied from mesh.bounds
+    /// - `scene_key` defaults to 1 (base surface) - **overwritten by batcher**
+    ///
+    /// # RFC-HAL-081A: scene_key Flow
+    ///
+    /// **NOTE**: The `scene_key` field is set by `Batcher::add_path()` from the
+    /// batcher's `current_scene_key`. The default value here (1) is a fallback
+    /// for direct construction, but production code should always go through
+    /// the batcher which sets scene_key from the compositor.
+    ///
+    /// The scene_key default will be removed or made explicit in Phase-2.
     pub fn new(mesh: PathMesh, color: [f32; 4], stroke_flag: u32) -> Self {
         let bounds = mesh.bounds;
         Self {
@@ -514,7 +526,9 @@ impl PathDraw {
             z_index: 0,
             insertion_order: 0,
             bounds,
-            scene_key: 1, // RFC-HAL-081A Phase-1 default
+            // RFC-HAL-081A Phase-1: Default to scene_key=1 (base surface)
+            // WARNING: Overwritten by Batcher::add_path(). Do not rely on this default.
+            scene_key: 1,
         }
     }
 

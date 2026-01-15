@@ -1187,8 +1187,16 @@ pub fn run_single_frame(
         )
     };
 
+    // RFC-HAL-081A: Create minimal compositor for single-frame render
+    // Phase-1 requires surface_stack to be present.
+    let viewport = RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height);
+    let mut compositor = crate::compositor::Compositor::new(viewport);
+    let base_surface = compositor.create_surface(0, viewport);
+    compositor.set_surface_scene_key(base_surface, 1);
+    let surface_stack = compositor.snapshot();
+
     // RFC-HAL-084: Build phase — consume scene to produce DrawPlan
-    let draw_plan = draw_plan_builder.build(&scene);
+    let draw_plan = draw_plan_builder.build_with_surfaces(&scene, Some(surface_stack));
     // RFC-HAL-084: Compile phase — GPU buffer uploads
     match renderer.compile(&draw_plan) {
         Ok(Some(compiled)) => {
@@ -3691,6 +3699,12 @@ impl App {
         // RFC-HAL-078 Stage 3: Engine-owned storage for active layout transitions
         // RFC-HAL-078 FIX: Now mutable since binding happens inside build_scene
         let mut active_layout_transitions = ActiveLayoutTransitions::new();
+        // RFC-HAL-081A: Create compositor for surface-ordered rendering
+        // Phase-1: Single base surface covering viewport with scene_key=1
+        let viewport_rect = RectF::new(0.0, 0.0, self.config.width, self.config.height);
+        let mut compositor = crate::compositor::Compositor::new(viewport_rect);
+        let base_surface = compositor.create_surface(0, viewport_rect);
+        compositor.set_surface_scene_key(base_surface, 1);
         // RFC-HAL-083 Phase-4: Identity-only snapshot for scene diff (no heavy data)
         // Only used in debug builds for diff logging.
         #[cfg(debug_assertions)]
@@ -3771,6 +3785,10 @@ impl App {
                             }
                             WinitWindowEvent::Resized(size) => {
                                 renderer.resize(size.width, size.height);
+                                // RFC-HAL-081A: Update compositor viewport on resize
+                                let logical_w = size.width as f32 / scale_factor;
+                                let logical_h = size.height as f32 / scale_factor;
+                                compositor.set_viewport(RectF::new(0.0, 0.0, logical_w, logical_h));
                                 ticker.notify_reason(FrameReason::Forced);
                                 window.request_redraw();
                             }
@@ -3987,7 +4005,9 @@ impl App {
                                 }
 
                                 // RFC-HAL-084: Build phase — consume scene to produce DrawPlan
-                                let draw_plan = draw_plan_builder.build(&scene);
+                                // RFC-HAL-081A: Pass compositor surface stack for surface-ordered rendering
+                                let surface_stack = compositor.snapshot();
+                                let draw_plan = draw_plan_builder.build_with_surfaces(&scene, Some(surface_stack));
                                 // RFC-HAL-084: Compile phase — GPU buffer uploads
                                 match renderer.compile(&draw_plan) {
                                     Ok(Some(compiled)) => {
