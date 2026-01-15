@@ -16,7 +16,7 @@ use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameConte
 use halcyon::core::event::{Event, EventPhase, FusedInputEvent};
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{RectF, Size};
-use halcyon::core::paint::Color;
+use halcyon::core::paint::{Color, RoundedCorners};
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
 use halcyon::prelude::Label;
@@ -125,24 +125,37 @@ impl Widget for AlphaProbeWidget {
 
         // Bottom-left: white @ 0.20 alpha (should match top-left)
         let rect_bl = RectF::new(PADDING, row2_y, RECT_SIZE, RECT_SIZE);
-        cx.scene
-            .push_rounded_rect(rect_bl, white_20, radius, 1, cx.scene_key);
+        cx.scene.push_rounded_rect(
+            rect_bl,
+            white_20,
+            RoundedCorners::uniform(radius),
+            1,
+            cx.scene_key,
+        );
 
         // Bottom-right: gray @ 0.50 alpha (should match top-right)
         let rect_br = RectF::new(PADDING + RECT_SIZE + GAP, row2_y, RECT_SIZE, RECT_SIZE);
-        cx.scene
-            .push_rounded_rect(rect_br, gray_50, radius, 1, cx.scene_key);
-
-        // Labels (probe API per RFC-HAL-159)
-        let label_y = row2_y + RECT_SIZE + 20.0;
-        cx.scene.push_text_probe(
-            halcyon::core::math::Point::new(PADDING, label_y),
-            "If bottom row is darker -> bug".to_string(),
-            14.0,
-            Color::WHITE,
-            2,
+        cx.scene.push_rounded_rect(
+            rect_br,
+            gray_50,
+            RoundedCorners::uniform(radius),
+            1,
             cx.scene_key,
         );
+
+        // Labels (probe API per RFC-HAL-159)
+        #[cfg(debug_assertions)]
+        {
+            let label_y = row2_y + RECT_SIZE + 20.0;
+            cx.scene.push_text_probe(
+                (PADDING, label_y),
+                "If bottom row is darker -> bug",
+                14.0,
+                Color::WHITE,
+                2,
+                cx.scene_key,
+            );
+        }
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {

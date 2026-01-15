@@ -217,37 +217,40 @@ impl Widget for CompositorDemoWidget {
         // correctness enforced by RFC-HAL-081A Phase 1 Finalization.
 
         // Label showing compositor info
-        cx.scene.push_text_probe(
-            halcyon::core::math::Point::new(20.0, 20.0),
-            format!(
-                "Compositor: {} surfaces | Blue z=0, Red z=10 | Widget uses stored props",
-                self.compositor.surface_count()
-            ),
-            14.0,
-            Color::WHITE,
-            100,
-            cx.scene_key,
-        );
+        #[cfg(debug_assertions)]
+        {
+            cx.scene.push_text_probe(
+                (20.0, 20.0),
+                &format!(
+                    "Compositor: {} surfaces | Blue z=0, Red z=10 | Widget uses stored props",
+                    self.compositor.surface_count()
+                ),
+                14.0,
+                Color::WHITE,
+                100,
+                cx.scene_key,
+            );
 
-        // Explanation text
-        cx.scene.push_text_probe(
-            halcyon::core::math::Point::new(20.0, 450.0),
-            "Red should appear ON TOP of blue where they overlap".to_string(),
-            14.0,
-            Color::from_srgb(0.7, 0.7, 0.7, 1.0),
-            100,
-            cx.scene_key,
-        );
+            // Explanation text
+            cx.scene.push_text_probe(
+                (20.0, 450.0),
+                "Red should appear ON TOP of blue where they overlap",
+                14.0,
+                Color::from_srgb(0.7, 0.7, 0.7, 1.0),
+                100,
+                cx.scene_key,
+            );
 
-        // Architecture note
-        cx.scene.push_text_probe(
-            halcyon::core::math::Point::new(20.0, 470.0),
-            "Phase 1 Finalization: Widget does NOT iterate compositor during paint".to_string(),
-            12.0,
-            Color::from_srgb(0.5, 0.5, 0.5, 1.0),
-            100,
-            cx.scene_key,
-        );
+            // Architecture note
+            cx.scene.push_text_probe(
+                (20.0, 470.0),
+                "Phase 1 Finalization: Widget does NOT iterate compositor during paint",
+                12.0,
+                Color::from_srgb(0.5, 0.5, 0.5, 1.0),
+                100,
+                cx.scene_key,
+            );
+        }
     }
 
     fn handle_event(

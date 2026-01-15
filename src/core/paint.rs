@@ -339,4 +339,23 @@ pub trait PaintSink {
 
     /// Clear current painting widget.
     fn clear_current_painting_widget(&mut self);
+
+    // ========================================================================
+    // Debug / Probe Drawing (debug-only)
+    // ========================================================================
+
+    /// Debug-only text probe for overlays, diagnostics, and instrumentation.
+    ///
+    /// This is the PaintSink equivalent of SceneBuilder::push_text_probe().
+    /// Available only in debug builds. Use for FPS counters, debug HUDs, etc.
+    #[cfg(any(debug_assertions, feature = "widget-demo"))]
+    fn push_text_probe(
+        &mut self,
+        position: (f32, f32),
+        text: &str,
+        font_size: f32,
+        color: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    );
 }

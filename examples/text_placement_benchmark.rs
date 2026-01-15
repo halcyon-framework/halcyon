@@ -22,7 +22,7 @@ use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameConte
 use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::layout::{Alignment, Constraints, LayoutResult};
 use halcyon::core::math::{RectF, Size};
-use halcyon::core::paint::Color;
+use halcyon::core::paint::{Color, RoundedCorners};
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
 use halcyon::prelude::*;
@@ -294,7 +294,7 @@ impl Widget for InspectorRow {
                 cx.scene.push_rounded_rect(
                     control_rect,
                     t.colors.accents.primary,
-                    t.geometry.button.radius,
+                    RoundedCorners::uniform(t.geometry.button.radius),
                     2,
                     cx.scene_key,
                 );
@@ -315,16 +315,15 @@ impl Widget for InspectorRow {
                 cx.scene.push_rounded_rect(
                     control_rect,
                     t.colors.surfaces.content,
-                    t.geometry.text_field.radius,
+                    RoundedCorners::uniform(t.geometry.text_field.radius),
                     2,
                     cx.scene_key,
                 );
-                cx.scene.push_border_rect(
+                cx.scene.push_border_rounded_rect(
                     control_rect,
-                    Color::TRANSPARENT,
                     t.colors.borders.default,
                     1.0,
-                    t.geometry.text_field.radius,
+                    RoundedCorners::uniform(t.geometry.text_field.radius),
                     3,
                     cx.scene_key,
                 );
@@ -351,7 +350,7 @@ impl Widget for InspectorRow {
                 cx.scene.push_rounded_rect(
                     tag_rect,
                     t.colors.accents.primary,
-                    control_height / 2.0,
+                    RoundedCorners::uniform(control_height / 2.0),
                     2,
                     cx.scene_key,
                 );
@@ -395,26 +394,12 @@ impl Widget for InspectorRow {
             let magenta = Color::from_srgb(1.0, 0.0, 1.0, 0.4);
 
             // Draw label bounds
-            cx.scene.push_border_rect(
-                label_rect,
-                Color::TRANSPARENT,
-                cyan,
-                1.0,
-                0.0,
-                50,
-                cx.scene_key,
-            );
+            cx.scene
+                .push_border_rect(label_rect, cyan, 1.0, 50, cx.scene_key);
 
             // Draw control bounds
-            cx.scene.push_border_rect(
-                control_rect,
-                Color::TRANSPARENT,
-                cyan,
-                1.0,
-                0.0,
-                50,
-                cx.scene_key,
-            );
+            cx.scene
+                .push_border_rect(control_rect, cyan, 1.0, 50, cx.scene_key);
 
             // Draw text baseline for label (green line)
             // label_baseline_y is now computed directly from compute_control_text_baseline_y

@@ -12,7 +12,7 @@ use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameConte
 use halcyon::core::event::{Event, EventPhase, FusedInputEvent, KeyCode};
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
-use halcyon::core::paint::Color;
+use halcyon::core::paint::{Color, RoundedCorners};
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
 use halcyon::prelude::Label;
@@ -145,19 +145,16 @@ impl ParityWidget {
             };
             let rect = RectF::new(path_x, y, RECT_SIZE, RECT_SIZE);
             cx.scene
-                .push_rounded_rect(rect, color, 0.0, 1, cx.scene_key);
+                .push_rounded_rect(rect, color, RoundedCorners::uniform(0.0), 1, cx.scene_key);
         }
 
         // Label below (probe API per RFC-HAL-159)
-        let label_y = y + RECT_SIZE + 5.0;
-        cx.scene.push_text_probe(
-            Point::new(x, label_y),
-            label.to_string(),
-            12.0,
-            Color::WHITE,
-            2,
-            cx.scene_key,
-        );
+        #[cfg(debug_assertions)]
+        {
+            let label_y = y + RECT_SIZE + 5.0;
+            cx.scene
+                .push_text_probe((x, label_y), label, 12.0, Color::WHITE, 2, cx.scene_key);
+        }
     }
 }
 
@@ -263,24 +260,27 @@ impl Widget for ParityWidget {
         );
 
         // Mode indicator and instructions (probe API per RFC-HAL-159)
-        let mode_text = format!("Mode: {} | Frame: {}", mode.name(), frame);
-        cx.scene.push_text_probe(
-            Point::new(PADDING, 560.0),
-            mode_text,
-            14.0,
-            Color::WHITE,
-            3,
-            cx.scene_key,
-        );
+        #[cfg(debug_assertions)]
+        {
+            let mode_text = format!("Mode: {} | Frame: {}", mode.name(), frame);
+            cx.scene.push_text_probe(
+                (PADDING, 560.0),
+                &mode_text,
+                14.0,
+                Color::WHITE,
+                3,
+                cx.scene_key,
+            );
 
-        cx.scene.push_text_probe(
-            Point::new(PADDING, 580.0),
-            "Space=cycle mode".to_string(),
-            12.0,
-            Color::from_srgb(0.6, 0.6, 0.6, 1.0),
-            3,
-            cx.scene_key,
-        );
+            cx.scene.push_text_probe(
+                (PADDING, 580.0),
+                "Space=cycle mode",
+                12.0,
+                Color::from_srgb(0.6, 0.6, 0.6, 1.0),
+                3,
+                cx.scene_key,
+            );
+        }
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {

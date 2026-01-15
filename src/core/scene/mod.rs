@@ -2119,6 +2119,27 @@ impl PaintSink for SceneBuilder {
         #[cfg(debug_assertions)]
         self.clear_current_painting_widget();
     }
+
+    #[cfg(any(debug_assertions, feature = "widget-demo"))]
+    fn push_text_probe(
+        &mut self,
+        position: (f32, f32),
+        text: &str,
+        font_size: f32,
+        color: paint::Color,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        // Forward to SceneBuilder::push_text_probe
+        self.push_text_probe(
+            Point::new(position.0, position.1),
+            text.to_string(),
+            font_size,
+            color.into(),
+            z_index,
+            key,
+        );
+    }
 }
 
 // ============================================================================

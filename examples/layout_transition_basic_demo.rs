@@ -17,6 +17,7 @@ use halcyon::core::event::{
 };
 use halcyon::core::layout::{Constraints, FlexParams, LayoutResult};
 use halcyon::core::math::{RectF, Size};
+use halcyon::core::paint::{Color, RoundedCorners};
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
 use halcyon::prelude::*;
@@ -280,15 +281,14 @@ impl Widget for ToggleButton {
             Color::from_srgb(0.3, 0.6, 0.9, 1.0)
         };
         cx.scene
-            .push_rounded_rect(rect, color, 4.0, 2, cx.scene_key);
+            .push_rounded_rect(rect, color, RoundedCorners::uniform(4.0), 2, cx.scene_key);
 
         // Draw border
-        cx.scene.push_border_rect(
+        cx.scene.push_border_rounded_rect(
             rect,
-            Color::from_srgb(0.0, 0.0, 0.0, 0.0),
             Color::from_srgb(0.1, 0.3, 0.5, 1.0),
             2.0,
-            4.0,
+            RoundedCorners::uniform(4.0),
             3,
             cx.scene_key,
         );
@@ -422,16 +422,20 @@ impl Widget for CollapsiblePanel {
         } else {
             Color::from_srgb(0.3, 0.3, 0.3, 1.0)
         };
-        cx.scene
-            .push_rounded_rect(rect, bg_color, 4.0, 2, cx.scene_key);
+        cx.scene.push_rounded_rect(
+            rect,
+            bg_color,
+            RoundedCorners::uniform(4.0),
+            2,
+            cx.scene_key,
+        );
 
         // Draw border
-        cx.scene.push_border_rect(
+        cx.scene.push_border_rounded_rect(
             rect,
-            Color::from_srgb(0.0, 0.0, 0.0, 0.0),
             Color::from_srgb(0.4, 0.6, 0.5, 1.0),
             2.0,
-            4.0,
+            RoundedCorners::uniform(4.0),
             3,
             cx.scene_key,
         );

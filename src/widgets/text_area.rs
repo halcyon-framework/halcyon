@@ -346,6 +346,18 @@ impl TextArea {
         );
     }
 
+    /// Reset caret to visible on user activity.
+    /// Called from event handlers (NOT paint phase) - no guard needed.
+    fn reset_caret_blink_on_activity(&self, cx: &EventContext) {
+        if self.focused {
+            delegate::reset_caret_blink(
+                &self.blink_last_ms,
+                &self.blink_caret_visible,
+                cx.frame_time_ms(),
+            );
+        }
+    }
+
     pub fn with_text(mut self, text: impl Into<String>) -> Self {
         self.state.document.set_text(text);
         self
@@ -1654,8 +1666,13 @@ impl Widget for TextArea {
                 t.typography.caret_thickness,
                 caret_h,
             );
-            cx.scene
-                .push_rect(caret_rect, t.colors.accents.primary, 0, cx.scene_key);
+            // Caret must be above background (z=1), use LAYER_CONTENT for proper visibility
+            cx.scene.push_rect(
+                caret_rect,
+                t.colors.accents.primary,
+                crate::core::paint::LAYER_CONTENT,
+                cx.scene_key,
+            );
         }
 
         // End clip
@@ -1673,7 +1690,8 @@ impl Widget for TextArea {
             return false;
         }
 
-        self.update_caret_blink(cx, 530);
+        // Reset caret to visible on any user activity (event phase, not paint phase)
+        self.reset_caret_blink_on_activity(cx);
 
         // RFC-HAL-108 §13: Centralized policy enforcement (focused Key/Text only)
         if self.focused && matches!(event, Event::Key(_) | Event::Text(_)) {
@@ -2502,7 +2520,7 @@ impl Widget for TextArea {
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
         self.hover = true;
-        self.update_caret_blink(cx, 530);
+        self.reset_caret_blink_on_activity(cx);
     }
 
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {

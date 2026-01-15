@@ -32,11 +32,10 @@ use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameConte
 use halcyon::core::event::{Event, EventPhase, FusedInputEvent};
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
-use halcyon::core::paint::Color;
+use halcyon::core::paint::{Color, RoundedCorners};
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
 use halcyon::prelude::Label;
-use halcyon::renderer::path::Path;
 use halcyon::utils::id::WidgetInternalId;
 
 // Layout constants
@@ -135,47 +134,63 @@ impl OpacityReferenceWidget {
             1 => {
                 // Row B: RoundedRect (path pipeline with radius)
                 let radius = 8.0;
-                cx.scene
-                    .push_rounded_rect(cell_rect, fg_color, radius, 2, cx.scene_key);
+                cx.scene.push_rounded_rect(
+                    cell_rect,
+                    fg_color,
+                    RoundedCorners::uniform(radius),
+                    2,
+                    cx.scene_key,
+                );
             }
             2 => {
-                // Row C: Path (explicit filled path)
-                let path = Path::rounded_rect(x, y, CELL_SIZE, CELL_SIZE, 0.0);
-                cx.scene.push_path(path, fg_color, 2, cx.scene_key);
+                // Row C: Path (zero-radius rounded rect = square via path pipeline)
+                cx.scene.push_rounded_rect(
+                    cell_rect,
+                    fg_color,
+                    RoundedCorners::uniform(0.0),
+                    2,
+                    cx.scene_key,
+                );
             }
             3 => {
                 // Row D: Text glyphs - fill entire cell with text
                 // Use large text to fill the cell area (probe API per RFC-HAL-159)
-                let text = "ABC";
-                let font_size = 32.0;
-                let text_y = y + CELL_SIZE / 2.0 - font_size / 2.0;
-                let text_x = x + 8.0;
-                cx.scene.push_text_probe(
-                    Point::new(text_x, text_y),
-                    text.to_string(),
-                    font_size,
-                    fg_color,
-                    2,
-                    cx.scene_key,
-                );
+                #[cfg(debug_assertions)]
+                {
+                    let text = "ABC";
+                    let font_size = 32.0;
+                    let text_y = y + CELL_SIZE / 2.0 - font_size / 2.0;
+                    let text_x = x + 8.0;
+                    cx.scene.push_text_probe(
+                        (text_x, text_y),
+                        text,
+                        font_size,
+                        fg_color,
+                        2,
+                        cx.scene_key,
+                    );
+                }
             }
             _ => {}
         }
 
         // Draw alpha label inside each cell (probe API per RFC-HAL-159)
-        let label = format!("a={:.2}", alpha);
-        let label_y = y + CELL_SIZE - 14.0;
-        let label_x = x + 4.0;
-        // Label uses the same alpha as the cell content
-        let label_color = Color::from_srgb(1.0, 1.0, 1.0, alpha);
-        cx.scene.push_text_probe(
-            Point::new(label_x, label_y),
-            label,
-            11.0,
-            label_color,
-            3,
-            cx.scene_key,
-        );
+        #[cfg(debug_assertions)]
+        {
+            let label = format!("a={:.2}", alpha);
+            let label_y = y + CELL_SIZE - 14.0;
+            let label_x = x + 4.0;
+            // Label uses the same alpha as the cell content
+            let label_color = Color::from_srgb(1.0, 1.0, 1.0, alpha);
+            cx.scene.push_text_probe(
+                (label_x, label_y),
+                &label,
+                11.0,
+                label_color,
+                3,
+                cx.scene_key,
+            );
+        }
     }
 }
 
@@ -205,35 +220,28 @@ impl Widget for OpacityReferenceWidget {
         cx.scene.push_rect(rect, bg_color, 0, cx.scene_key);
 
         // Column headers and row labels (probe API per RFC-HAL-159)
-        // Column headers (alpha values)
-        for (col, &alpha) in ALPHA_LEVELS.iter().enumerate() {
-            let x = PADDING + ROW_LABEL_WIDTH + col as f32 * (CELL_SIZE + CELL_GAP);
-            let y = PADDING;
-            let header = format!("a={:.2}", alpha);
-            cx.scene.push_text_probe(
-                Point::new(x, y),
-                header,
-                12.0,
-                Color::WHITE,
-                1,
-                cx.scene_key,
-            );
-        }
+        #[cfg(debug_assertions)]
+        {
+            // Column headers (alpha values)
+            for (col, &alpha) in ALPHA_LEVELS.iter().enumerate() {
+                let x = PADDING + ROW_LABEL_WIDTH + col as f32 * (CELL_SIZE + CELL_GAP);
+                let y = PADDING;
+                let header = format!("a={:.2}", alpha);
+                cx.scene
+                    .push_text_probe((x, y), &header, 12.0, Color::WHITE, 1, cx.scene_key);
+            }
 
-        // Row labels
-        for (row, &name) in ROW_NAMES.iter().enumerate() {
-            let x = PADDING;
-            let y =
-                PADDING + COL_HEADER_HEIGHT + row as f32 * (CELL_SIZE + CELL_GAP) + CELL_SIZE / 2.0
+            // Row labels
+            for (row, &name) in ROW_NAMES.iter().enumerate() {
+                let x = PADDING;
+                let y = PADDING
+                    + COL_HEADER_HEIGHT
+                    + row as f32 * (CELL_SIZE + CELL_GAP)
+                    + CELL_SIZE / 2.0
                     - 6.0;
-            cx.scene.push_text_probe(
-                Point::new(x, y),
-                name.to_string(),
-                12.0,
-                Color::WHITE,
-                1,
-                cx.scene_key,
-            );
+                cx.scene
+                    .push_text_probe((x, y), name, 12.0, Color::WHITE, 1, cx.scene_key);
+            }
         }
 
         // Draw all cells
@@ -244,23 +252,26 @@ impl Widget for OpacityReferenceWidget {
         }
 
         // Footer with test description (probe API per RFC-HAL-159)
-        let footer_y = rect.height - 40.0;
-        cx.scene.push_text_probe(
-            Point::new(PADDING, footer_y),
-            "All rows should appear identical at each alpha level.".to_string(),
-            12.0,
-            Color::WHITE,
-            1,
-            cx.scene_key,
-        );
-        cx.scene.push_text_probe(
-            Point::new(PADDING, footer_y + 16.0),
-            "Mismatch = alpha handling bug in that pipeline.".to_string(),
-            12.0,
-            Color::from_srgb(0.8, 0.8, 0.8, 1.0),
-            1,
-            cx.scene_key,
-        );
+        #[cfg(debug_assertions)]
+        {
+            let footer_y = rect.height - 40.0;
+            cx.scene.push_text_probe(
+                (PADDING, footer_y),
+                "All rows should appear identical at each alpha level.",
+                12.0,
+                Color::WHITE,
+                1,
+                cx.scene_key,
+            );
+            cx.scene.push_text_probe(
+                (PADDING, footer_y + 16.0),
+                "Mismatch = alpha handling bug in that pipeline.",
+                12.0,
+                Color::from_srgb(0.8, 0.8, 0.8, 1.0),
+                1,
+                cx.scene_key,
+            );
+        }
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
