@@ -34,7 +34,9 @@
 
 pub mod builder;
 pub mod executor;
+mod forbidden;
 pub mod graph;
+mod guard;
 pub mod pass;
 pub mod passes;
 pub mod resources;
