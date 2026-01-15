@@ -1,3 +1,6 @@
+mod forbidden;
+mod guard;
+
 use crate::compositor::SurfaceStackSnapshot;
 use crate::core::math::{Point, RectF};
 use crate::core::scene_identity::{SceneNodeKey, SceneNodeKind};
