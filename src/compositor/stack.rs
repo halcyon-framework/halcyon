@@ -2,6 +2,7 @@
 //!
 //! RFC-HAL-081A Phase 1: Ordered surface stack.
 
+use super::phase::{Phase, Phase1, Phased, assert_phase1_surface_count};
 use super::surface::{SurfaceDescriptor, SurfaceId, SurfaceState, SurfaceVisibility};
 use crate::core::math::RectF;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -111,9 +112,18 @@ impl SurfaceStack {
     /// Get a snapshot of the surface stack for rendering.
     ///
     /// The snapshot is an immutable, ordered list of surface descriptors.
-    pub fn snapshot(&self) -> SurfaceStackSnapshot {
+    ///
+    /// # Phase-1 Enforcement
+    ///
+    /// Returns `SurfaceStackSnapshot<Phase1>`, which enforces the single-surface
+    /// constraint at the type level. Phase-2 will require a different method.
+    pub fn snapshot(&self) -> SurfaceStackSnapshot<Phase1> {
+        // RFC-HAL-081A: Enforce Phase-1 single-surface constraint
+        assert_phase1_surface_count(self.surfaces.len());
+
         SurfaceStackSnapshot {
             surfaces: self.surfaces.iter().map(|s| s.to_descriptor()).collect(),
+            _phase: Phased::new(),
         }
     }
 
@@ -158,17 +168,28 @@ impl SurfaceStack {
 /// This is the primary interface for downstream consumers
 /// (DrawPlanBuilder, EventFlow router).
 ///
+/// # Phase Parameterization
+///
+/// The `P` type parameter encodes the compositor phase at the type level:
+/// - `SurfaceStackSnapshot<Phase1>`: Single-surface constraint enforced
+/// - `SurfaceStackSnapshot<Phase2>`: Multi-surface support (future)
+///
+/// This prevents accidental Phase-2 code from compiling without explicit
+/// introduction of the Phase2 marker type.
+///
 /// # INV-COMP-P03 Compliance
 ///
 /// The snapshot provides "ordered, inspectable SurfaceStack descriptors"
 /// that upstream systems consume without compositor involvement in
 /// the actual routing or rendering execution.
 #[derive(Debug, Clone)]
-pub struct SurfaceStackSnapshot {
+pub struct SurfaceStackSnapshot<P: Phase = Phase1> {
     surfaces: Vec<SurfaceDescriptor>,
+    /// Phase marker for compile-time enforcement.
+    _phase: Phased<P>,
 }
 
-impl SurfaceStackSnapshot {
+impl<P: Phase> SurfaceStackSnapshot<P> {
     /// Iterate over surfaces in z-order (lowest first).
     pub fn iter(&self) -> impl Iterator<Item = &SurfaceDescriptor> {
         self.surfaces.iter()
@@ -205,9 +226,14 @@ impl SurfaceStackSnapshot {
     pub fn as_slice(&self) -> &[SurfaceDescriptor] {
         &self.surfaces
     }
+
+    /// Get the phase name for debugging.
+    pub fn phase_name(&self) -> &'static str {
+        P::NAME
+    }
 }
 
-impl<'a> IntoIterator for &'a SurfaceStackSnapshot {
+impl<'a, P: Phase> IntoIterator for &'a SurfaceStackSnapshot<P> {
     type Item = &'a SurfaceDescriptor;
     type IntoIter = std::slice::Iter<'a, SurfaceDescriptor>;
 

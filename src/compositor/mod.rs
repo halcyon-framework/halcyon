@@ -36,6 +36,7 @@
 //! - `stack.rs`: Surface stack management
 
 mod authority_firewall_guard;
+mod phase;
 mod phase1_guard;
 mod stack;
 mod surface;
@@ -45,6 +46,7 @@ mod surface_role;
 // Phase 1 Exports (Frozen Core)
 // ============================================================================
 
+pub use phase::{AssertPhase1, Phase, Phase1, Phased, assert_phase1_surface_count};
 pub use stack::{SurfaceStack, SurfaceStackSnapshot};
 pub use surface::{SurfaceDescriptor, SurfaceId, SurfaceVisibility};
 

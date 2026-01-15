@@ -27,7 +27,7 @@
 //! - INV-COMP-P04: Surface stack is authoritative for draw order
 //! - Surface stack is MANDATORY after Phase-1 (not optional)
 
-use crate::compositor::SurfaceStackSnapshot;
+use crate::compositor::{Phase, Phase1, Phased, SurfaceStackSnapshot};
 use crate::core::scene::TextQuad;
 use crate::renderer::batcher::FrameBatches;
 use std::collections::HashMap;
@@ -36,6 +36,14 @@ use std::collections::HashMap;
 ///
 /// This is produced by `WgpuRenderer::compile()` and consumed by `WgpuRenderer::render()`.
 /// Contains all the GPU-side state needed to encode draw commands.
+///
+/// # Phase Parameterization (RFC-HAL-081A)
+///
+/// The `P` type parameter encodes the compositor phase at the type level:
+/// - `CompiledDrawPlan<Phase1>`: Single-surface constraint enforced
+/// - `CompiledDrawPlan<Phase2>`: Multi-surface support (future)
+///
+/// This prevents Phase-2 code from accidentally using Phase-1 compiled plans.
 ///
 /// # Lifetime
 ///
@@ -59,7 +67,10 @@ use std::collections::HashMap;
 ///
 /// 4. **Frame-scoped**: The `surface_output` field ties this to a specific
 ///    surface texture acquisition, preventing cross-frame storage.
-pub struct CompiledDrawPlan {
+///
+/// 5. **Phase-scoped**: The phase parameter ensures Phase-1 plans can't be
+///    accidentally used with Phase-2 rendering logic.
+pub struct CompiledDrawPlan<P: Phase = Phase1> {
     // ========================================================================
     // Surface State (from compile phase)
     // ========================================================================
@@ -103,10 +114,15 @@ pub struct CompiledDrawPlan {
     /// After Phase-1, all rendering MUST iterate surfaces in stack order.
     ///
     /// This is NOT optional - it's mandatory after RFC-HAL-081A Phase-1.
-    pub(crate) surface_stack: SurfaceStackSnapshot,
+    /// The phase parameter `P` is propagated from the snapshot.
+    pub(crate) surface_stack: SurfaceStackSnapshot<P>,
+
+    /// Phase marker for compile-time enforcement.
+    /// Zero-cost abstraction - PhantomData adds no runtime overhead.
+    pub(crate) _phase: Phased<P>,
 }
 
-impl CompiledDrawPlan {
+impl<P: Phase> CompiledDrawPlan<P> {
     /// Check if there are any rect batches to render.
     pub fn has_rect_batches(&self) -> bool {
         use crate::renderer::batcher::PipelineId;

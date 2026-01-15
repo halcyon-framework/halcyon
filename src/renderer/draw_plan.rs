@@ -23,7 +23,7 @@
 //! - INV-RG-002: RenderGraph receives DrawPlan, never SceneGraph/SceneCache
 //! - INV-RG-007: No GPU handles — all data is CPU-only
 
-use crate::compositor::SurfaceStackSnapshot;
+use crate::compositor::{Phase, Phase1, SurfaceStackSnapshot};
 use crate::core::math::RectF;
 use crate::core::scene::Color;
 use crate::renderer::batcher::{DrawBatch, FlatPrimitive, PipelineId};
@@ -100,8 +100,14 @@ impl RectVertex {
 /// Text quads are NOT stored here. Text info is in `primitives` as
 /// `PrimitiveData::Text`. The renderer builds TextQuads during Compile
 /// phase using the glyph atlas (which requires GPU).
+///
+/// # Phase Parameterization (RFC-HAL-081A)
+///
+/// The `P` type parameter encodes the compositor phase at the type level:
+/// - `DrawPlan<Phase1>`: Single-surface constraint enforced
+/// - `DrawPlan<Phase2>`: Multi-surface support (future)
 #[derive(Debug, Clone)]
-pub struct DrawPlan {
+pub struct DrawPlan<P: Phase = Phase1> {
     // ========================================================================
     // Primitive Data (from Batcher)
     // ========================================================================
@@ -146,10 +152,12 @@ pub struct DrawPlan {
     ///
     /// Phase 1: Present for architectural correctness; full surface-isolated
     /// rendering is Phase 2+ work.
-    pub(crate) surface_stack: Option<SurfaceStackSnapshot>,
+    ///
+    /// The phase parameter `P` is propagated from the DrawPlanBuilder.
+    pub(crate) surface_stack: Option<SurfaceStackSnapshot<P>>,
 }
 
-impl DrawPlan {
+impl<P: Phase> DrawPlan<P> {
     /// Get batches for a specific pipeline (read-only access).
     pub fn batches_for_pipeline(&self, pipeline: PipelineId) -> impl Iterator<Item = &DrawBatch> {
         self.batches

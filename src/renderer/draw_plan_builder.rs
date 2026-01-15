@@ -22,24 +22,35 @@
 //! - DrawPlan can be constructed without GPU initialization
 //! - Batcher is owned here, not by renderer
 
-use crate::compositor::SurfaceStackSnapshot;
+use crate::compositor::{Phase, Phase1, SurfaceStackSnapshot};
 use crate::core::scene::SceneGraph;
 use crate::renderer::batcher::Batcher;
 use crate::renderer::draw_plan::DrawPlan;
+use std::marker::PhantomData;
 
 /// RFC-HAL-084: Build phase entry point.
 ///
 /// Owns the Batcher and produces DrawPlan from SceneGraph.
 /// This is the sole consumer of scene data in the render pipeline.
-pub struct DrawPlanBuilder {
+///
+/// # Phase Parameterization (RFC-HAL-081A)
+///
+/// The `P` type parameter encodes the compositor phase at the type level:
+/// - `DrawPlanBuilder<Phase1>`: Produces Phase-1 compatible DrawPlans
+/// - `DrawPlanBuilder<Phase2>`: Multi-surface support (future)
+///
+/// This prevents Phase-2 code from accidentally using Phase-1 builders.
+pub struct DrawPlanBuilder<P: Phase = Phase1> {
     batcher: Batcher,
+    _phase: PhantomData<P>,
 }
 
-impl DrawPlanBuilder {
+impl<P: Phase> DrawPlanBuilder<P> {
     /// Create a new DrawPlanBuilder.
     pub fn new() -> Self {
         Self {
             batcher: Batcher::new(),
+            _phase: PhantomData,
         }
     }
 
@@ -61,7 +72,7 @@ impl DrawPlanBuilder {
     /// **WARNING**: This method is deprecated for production use after Phase-1.
     /// Use `build_with_surfaces()` instead to include compositor surfaces.
     /// Debug builds will panic if this method is called after Phase-1.
-    pub fn build(&mut self, _scene: &SceneGraph) -> DrawPlan {
+    pub fn build(&mut self, _scene: &SceneGraph) -> DrawPlan<P> {
         // RFC-HAL-081A Phase-1 Contract Enforcement:
         // After Phase-1, the legacy non-compositor path is forbidden in production.
         // Use build_with_surfaces() to include compositor surface stack.
@@ -98,11 +109,16 @@ impl DrawPlanBuilder {
     /// Surface stack is passed through for architectural correctness.
     /// Full surface-isolated rendering (each surface as independent submission)
     /// is Phase 2+ work.
+    ///
+    /// # Phase Parameterization
+    ///
+    /// The phase parameter `P` flows through from the builder to the
+    /// surface stack and output DrawPlan, ensuring type-level consistency.
     pub fn build_with_surfaces(
         &mut self,
         scene: &SceneGraph,
-        surface_stack: Option<SurfaceStackSnapshot>,
-    ) -> DrawPlan {
+        surface_stack: Option<SurfaceStackSnapshot<P>>,
+    ) -> DrawPlan<P> {
         // RFC-HAL-027: Flatten scene and build batches
         self.batcher.begin_frame();
 
@@ -137,7 +153,7 @@ impl DrawPlanBuilder {
     }
 }
 
-impl Default for DrawPlanBuilder {
+impl<P: Phase> Default for DrawPlanBuilder<P> {
     fn default() -> Self {
         Self::new()
     }
