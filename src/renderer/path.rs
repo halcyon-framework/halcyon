@@ -465,6 +465,7 @@ pub struct PathMesh {
 ///
 /// RFC-R-004 Stage 18: Added z_index and insertion_order for deterministic ordering.
 /// RFC-R-004 Stage 19: Added bounds for debug visualizations and future heuristics.
+/// RFC-HAL-081A Phase-1: Added scene_key for compositor surface routing.
 /// Sort key: (z_index ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)
 #[derive(Debug, Clone)]
 pub struct PathDraw {
@@ -490,12 +491,17 @@ pub struct PathDraw {
     /// RFC-R-004 Stage 19: Axis-aligned bounding box of the mesh.
     /// Copied from PathMesh.bounds for debug visualizations and future heuristics.
     pub bounds: RectF,
+    /// RFC-HAL-081A Phase-1: Compositor surface scene_key this path belongs to.
+    /// Used for surface-ordered submission (INV-COMP-P04).
+    /// Phase-1 default: 1 (base surface).
+    pub scene_key: u64,
 }
 
 impl PathDraw {
     /// Create a new PathDraw with identity transform and no clip.
     /// RFC-R-004 Stage 18: z_index and insertion_order default to 0 (assigned by batcher).
     /// RFC-R-004 Stage 19: bounds copied from mesh.bounds.
+    /// RFC-HAL-081A Phase-1: scene_key defaults to 1 (base surface).
     pub fn new(mesh: PathMesh, color: [f32; 4], stroke_flag: u32) -> Self {
         let bounds = mesh.bounds;
         Self {
@@ -508,6 +514,7 @@ impl PathDraw {
             z_index: 0,
             insertion_order: 0,
             bounds,
+            scene_key: 1, // RFC-HAL-081A Phase-1 default
         }
     }
 

@@ -344,6 +344,7 @@ impl BufferRange {
 /// A single draw batch - represents one GPU draw call
 ///
 /// RFC-R-001 Stage 2: Uses ClipState as the single source of truth for clip info.
+/// RFC-HAL-081A Phase-1: scene_key identifies which compositor surface this batch belongs to.
 #[derive(Debug, Clone)]
 pub struct DrawBatch {
     /// Unique ID for this batch
@@ -357,6 +358,10 @@ pub struct DrawBatch {
     /// RFC-R-001 Stage 2: ClipState snapshot for this batch.
     /// Invariant: clip_state.hash == key.clip_hash
     pub clip_state: ClipState,
+    /// RFC-HAL-081A Phase-1: Compositor surface scene_key this batch belongs to.
+    /// Used for surface-ordered submission (INV-COMP-P04).
+    /// Phase-1 default: 1 (base surface).
+    pub scene_key: u64,
 }
 
 impl DrawBatch {
@@ -373,6 +378,29 @@ impl DrawBatch {
             vertex_range,
             index_range,
             clip_state,
+            // RFC-HAL-081A Phase-1: Default to scene_key=1 (base surface)
+            scene_key: 1,
+        }
+    }
+
+    /// Create a new batch with explicit scene_key.
+    ///
+    /// RFC-HAL-081A: Used when scene_key differs from the Phase-1 default.
+    pub fn with_scene_key(
+        id: DrawBatchId,
+        key: DrawBatchKey,
+        vertex_range: BufferRange,
+        index_range: BufferRange,
+        clip_state: ClipState,
+        scene_key: u64,
+    ) -> Self {
+        Self {
+            id,
+            key,
+            vertex_range,
+            index_range,
+            clip_state,
+            scene_key,
         }
     }
 }

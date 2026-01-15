@@ -21,7 +21,7 @@
 //! CompiledDrawPlan (Compile phase output):
 //! - GPU-ready data with wgpu handles
 //! - NOT Send (wgpu::SurfaceTexture is frame-scoped)
-//! - Contains: surface_output, frame_batches, text_quads, clip_offsets, clear_color
+//! - Contains: surface_output, frame_batches, text_quads, clip_offsets, clear_color, surface_stack
 //!
 //! # How Violations Are Caught
 //!
@@ -168,6 +168,9 @@ mod tests {
     // Note: CompiledDrawPlan cannot be instantiated in tests without GPU.
     // We verify its structure through documentation and type-level checks.
     // The exhaustive destructuring guard is in the renderer itself.
+    //
+    // RFC-HAL-081A: CompiledDrawPlan now includes surface_stack for
+    // surface-ordered rendering (INV-COMP-P04).
 
     /// Verify CompiledDrawPlan is NOT Send.
     ///
@@ -202,6 +205,7 @@ mod tests {
         // - Vec<TextQuad> (24 bytes)
         // - HashMap<u64, u32> (48 bytes)
         // - wgpu::Color (32 bytes)
+        // - SurfaceStackSnapshot (~24 bytes, RFC-HAL-081A)
         // Allow generous headroom for platform variation
         assert!(
             size <= 512,

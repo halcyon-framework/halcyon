@@ -21,7 +21,13 @@
 //! - INV-COMPILE-002: Compile phase performs all buffer uploads and resource binding
 //! - INV-COMPILE-003: Execute phase only encodes commands, no buffer writes
 //! - INV-COMPILE-004: CompiledDrawPlan is valid only for the frame it was compiled for
+//!
+//! # RFC-HAL-081A Phase-1 Invariants
+//!
+//! - INV-COMP-P04: Surface stack is authoritative for draw order
+//! - Surface stack is MANDATORY after Phase-1 (not optional)
 
+use crate::compositor::SurfaceStackSnapshot;
 use crate::core::scene::TextQuad;
 use crate::renderer::batcher::FrameBatches;
 use std::collections::HashMap;
@@ -87,6 +93,17 @@ pub struct CompiledDrawPlan {
     // ========================================================================
     /// Clear color converted to wgpu format.
     pub(crate) clear_color: wgpu::Color,
+
+    // ========================================================================
+    // RFC-HAL-081A Phase-1: Compositor Surface Stack (Ordering Authority)
+    // ========================================================================
+    /// Compositor surface stack for surface-ordered rendering.
+    ///
+    /// INV-COMP-P04: The surface stack is authoritative for draw order.
+    /// After Phase-1, all rendering MUST iterate surfaces in stack order.
+    ///
+    /// This is NOT optional - it's mandatory after RFC-HAL-081A Phase-1.
+    pub(crate) surface_stack: SurfaceStackSnapshot,
 }
 
 impl CompiledDrawPlan {
