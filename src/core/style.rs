@@ -123,7 +123,7 @@ impl FocusStyle {
 
     /// Render focus ring.
     ///
-    /// StrokeRect: uses `push_border_rect` at `layer`.
+    /// StrokeRect: uses `push_border_rounded_rect` at `layer` with rounding.
     /// FillExpandedRect: expands rect by `expansion`, uses `push_rounded_rect` at `z`.
     pub fn paint(&self, sink: &mut dyn PaintSink, rect: RectF) {
         match self {
@@ -133,12 +133,15 @@ impl FocusStyle {
                 radius,
                 layer,
             } => {
-                // PaintSink.push_border_rect is simpler - draws border only
-                // For rounded border, need to draw rect edges manually or use rounded rect approach
-                // For now, draw a simple border
-                sink.push_border_rect(rect, *color, *thickness, *layer, None);
-                // Note: This loses rounding. For proper rounded focus ring, would need
-                // a push_rounded_border_rect method or 2-rect inset approach.
+                // Use push_border_rounded_rect for proper rounded focus ring
+                sink.push_border_rounded_rect(
+                    rect,
+                    *color,
+                    *thickness,
+                    RoundedCorners::uniform(*radius),
+                    *layer,
+                    None,
+                );
             }
             Self::FillExpandedRect {
                 expansion,

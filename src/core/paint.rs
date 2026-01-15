@@ -12,7 +12,7 @@
 //!
 //! This creates a one-way dependency: widget → paint ← scene
 
-use crate::core::math::{Point, RectF};
+use crate::core::math::RectF;
 use crate::core::scene_identity::SceneNodeKey;
 use crate::core::text_engine::GlyphRun;
 
@@ -163,6 +163,31 @@ impl RoundedCorners {
     pub fn is_zero(&self) -> bool {
         self.tl == 0.0 && self.tr == 0.0 && self.bl == 0.0 && self.br == 0.0
     }
+
+    /// Check if all corners have the same radius (uniform).
+    pub fn is_uniform(&self) -> bool {
+        self.tl == self.tr && self.tr == self.bl && self.bl == self.br
+    }
+
+    /// Get the uniform radius if all corners are the same, else None.
+    pub fn uniform_radius(&self) -> Option<f32> {
+        if self.is_uniform() {
+            Some(self.tl)
+        } else {
+            None
+        }
+    }
+
+    /// Apply inset to all corners (for 2-rect border technique).
+    /// Each corner radius is reduced by `inset`, clamped to 0.
+    pub fn inset(&self, inset: f32) -> Self {
+        Self {
+            tl: (self.tl - inset).max(0.0),
+            tr: (self.tr - inset).max(0.0),
+            bl: (self.bl - inset).max(0.0),
+            br: (self.br - inset).max(0.0),
+        }
+    }
 }
 
 impl Default for RoundedCorners {
@@ -270,6 +295,20 @@ pub trait PaintSink {
         &mut self,
         rect: RectF,
         color: Color,
+        corners: RoundedCorners,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    );
+
+    /// Push a rounded border rectangle (outline only, with corner radii).
+    ///
+    /// This is the rounded equivalent of `push_border_rect`. Uses 2-rect inset
+    /// technique: outer border rect + inner fill rect (transparent for outline-only).
+    fn push_border_rounded_rect(
+        &mut self,
+        rect: RectF,
+        color: Color,
+        border_width: f32,
         corners: RoundedCorners,
         z_index: ZIndex,
         key: Option<SceneNodeKey>,

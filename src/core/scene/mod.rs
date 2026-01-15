@@ -2022,10 +2022,66 @@ impl PaintSink for SceneBuilder {
         z_index: paint::ZIndex,
         key: Option<SceneNodeKey>,
     ) {
-        // Extract uniform radius (use tl as representative)
-        // For non-uniform corners, SceneBuilder would need per-corner support
-        let radius = corners.tl;
+        // Proper handling of corners:
+        // - Uniform corners → pass single radius to SceneBuilder
+        // - Non-uniform corners → log warning in debug, use max radius as fallback
+        //   (SceneBuilder only supports uniform radius currently)
+        let radius = if let Some(r) = corners.uniform_radius() {
+            r
+        } else {
+            #[cfg(debug_assertions)]
+            tracing::warn!(
+                "push_rounded_rect: non-uniform corners not supported, using max radius. \
+                 corners: tl={}, tr={}, bl={}, br={}",
+                corners.tl,
+                corners.tr,
+                corners.bl,
+                corners.br
+            );
+            corners.tl.max(corners.tr).max(corners.bl).max(corners.br)
+        };
         self.push_rounded_rect(rect, color.into(), radius, z_index, key);
+    }
+
+    fn push_border_rounded_rect(
+        &mut self,
+        rect: RectF,
+        color: paint::Color,
+        border_width: f32,
+        corners: paint::RoundedCorners,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        // Proper handling of corners:
+        // - Uniform corners → pass single radius to SceneBuilder.push_border_rect
+        // - Non-uniform corners → log warning in debug, use max radius as fallback
+        let radius = if let Some(r) = corners.uniform_radius() {
+            r
+        } else {
+            #[cfg(debug_assertions)]
+            tracing::warn!(
+                "push_border_rounded_rect: non-uniform corners not supported, using max radius. \
+                 corners: tl={}, tr={}, bl={}, br={}",
+                corners.tl,
+                corners.tr,
+                corners.bl,
+                corners.br
+            );
+            corners.tl.max(corners.tr).max(corners.bl).max(corners.br)
+        };
+        // Map to SceneBuilder's 7-param push_border_rect with:
+        // - transparent fill (border-only)
+        // - color as border_color
+        // - extracted radius
+        self.push_border_rect(
+            rect,
+            Color::TRANSPARENT,
+            color.into(),
+            border_width,
+            radius,
+            z_index,
+            key,
+        );
     }
 
     fn push_text_with_backgrounds(
