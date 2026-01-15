@@ -44,9 +44,7 @@
 
 use crate::core::math::{Point, RectF};
 use crate::core::scene::{Color, SceneNode, TextBackgroundSpan, ZIndex};
-use crate::renderer::path::{
-    Path, PathDebugMode, PathDraw, PathMesh, StrokeCap, StrokeJoin, StrokeParams,
-};
+use crate::renderer::path::{Path, PathDebugMode, PathDraw};
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -874,11 +872,11 @@ impl Batcher {
         }
     }
 
-    /// Add a rounded border (fill + stroke) via the path pipeline.
+    /// Add a rounded border (fill + ring border) via the path pipeline.
     ///
     /// INV-BORDER-GEOMETRY-01: Border visuals conform to shape geometry.
-    /// Renders as: fill (if not transparent) + stroke (if border_width > 0).
-    /// Uses path tessellation for correct rounded geometry.
+    /// Renders as: fill (if not transparent) + ring border (outer - inner rounded rect).
+    /// Uses ring mesh triangulation for correct border geometry without seams.
     pub fn add_rounded_border(
         &mut self,
         rect: RectF,
@@ -897,45 +895,32 @@ impl Batcher {
             rect.height,
         );
 
-        // Create the rounded rect path
-        let path = Path::rounded_rect(
-            scrolled_rect.x,
-            scrolled_rect.y,
-            scrolled_rect.width,
-            scrolled_rect.height,
-            radius,
-        );
-
         // Draw fill if not transparent
         if fill_color.a > 0.001 {
+            let path = Path::rounded_rect(
+                scrolled_rect.x,
+                scrolled_rect.y,
+                scrolled_rect.width,
+                scrolled_rect.height,
+                radius,
+            );
             let mesh = path.to_mesh();
             let color_arr = [fill_color.r, fill_color.g, fill_color.b, fill_color.a];
             let path_draw = PathDraw::fill(mesh, color_arr);
             self.add_path(path_draw, z_index);
         }
 
-        // Draw stroke if border is visible
+        // Draw border as ring (outer - inner rounded rect) if visible
+        // This renders the border as a single filled shape, avoiding seams from stroke approach
         if border_color.a > 0.001 && border_width > 0.0 {
-            let params = StrokeParams {
-                width: border_width,
-                join: StrokeJoin::Round, // Round joins for smooth corners
-                cap: StrokeCap::Butt,    // Butt cap (closed path, caps don't matter)
-                miter_limit: 4.0,
-            };
-            if let Some(stroke_mesh) = path.build_stroke_mesh(params) {
+            if let Some(ring_mesh) = Path::build_ring_mesh(scrolled_rect, radius, border_width) {
                 let color_arr = [
                     border_color.r,
                     border_color.g,
                     border_color.b,
                     border_color.a,
                 ];
-                // Convert StrokeMesh to PathMesh for PathDraw
-                let path_mesh = PathMesh {
-                    vertices: stroke_mesh.vertices,
-                    indices: stroke_mesh.indices,
-                    bounds: stroke_mesh.bounds,
-                };
-                let path_draw = PathDraw::stroke(path_mesh, color_arr);
+                let path_draw = PathDraw::fill(ring_mesh, color_arr);
                 self.add_path(path_draw, z_index);
             }
         }

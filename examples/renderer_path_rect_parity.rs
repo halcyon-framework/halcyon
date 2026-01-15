@@ -149,7 +149,7 @@ impl ParityWidget {
         }
 
         // Label below (probe API per RFC-HAL-159)
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "widget-demo"))]
         {
             let label_y = y + RECT_SIZE + 5.0;
             cx.scene
@@ -260,7 +260,7 @@ impl Widget for ParityWidget {
         );
 
         // Mode indicator and instructions (probe API per RFC-HAL-159)
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "widget-demo"))]
         {
             let mode_text = format!("Mode: {} | Frame: {}", mode.name(), frame);
             cx.scene.push_text_probe(

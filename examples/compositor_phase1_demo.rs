@@ -217,7 +217,7 @@ impl Widget for CompositorDemoWidget {
         // correctness enforced by RFC-HAL-081A Phase 1 Finalization.
 
         // Label showing compositor info
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "widget-demo"))]
         {
             cx.scene.push_text_probe(
                 (20.0, 20.0),

@@ -250,6 +250,149 @@ impl Path {
         path.close();
         path
     }
+
+    /// Build a ring (annulus) mesh for rounded borders.
+    ///
+    /// Creates a mesh representing the area between an outer rounded rect and
+    /// an inner rounded rect (inset by border_width). This renders borders as
+    /// a single filled shape rather than a centered stroke.
+    ///
+    /// # Arguments
+    /// * `rect` - The outer bounding rectangle
+    /// * `radius` - Corner radius for the outer rounded rect
+    /// * `border_width` - Width of the border (inset from outer to inner)
+    ///
+    /// # Returns
+    /// A PathMesh representing the ring shape, or None if border_width >= radius
+    /// or the border would be degenerate.
+    pub fn build_ring_mesh(rect: RectF, radius: f32, border_width: f32) -> Option<PathMesh> {
+        // Validate inputs
+        if border_width <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 {
+            return None;
+        }
+
+        // Clamp outer radius
+        let max_radius = (rect.width.min(rect.height) / 2.0).max(0.0);
+        let outer_radius = radius.clamp(0.0, max_radius);
+
+        // Inner rect is inset by border_width
+        let inner_x = rect.x + border_width;
+        let inner_y = rect.y + border_width;
+        let inner_w = rect.width - 2.0 * border_width;
+        let inner_h = rect.height - 2.0 * border_width;
+
+        // Check for degenerate inner rect
+        if inner_w <= 0.0 || inner_h <= 0.0 {
+            // Border is too thick - fill the entire outer rect instead
+            let outer_path =
+                Path::rounded_rect(rect.x, rect.y, rect.width, rect.height, outer_radius);
+            return Some(outer_path.to_mesh());
+        }
+
+        // Inner radius is reduced by border_width (but not below 0)
+        let inner_radius = (outer_radius - border_width).max(0.0);
+
+        // Create and flatten both contours
+        let outer_path = Path::rounded_rect(rect.x, rect.y, rect.width, rect.height, outer_radius);
+        let inner_path = Path::rounded_rect(inner_x, inner_y, inner_w, inner_h, inner_radius);
+
+        let outer_verts = outer_path.flatten();
+        let inner_verts = inner_path.flatten();
+
+        // Need at least 3 vertices in each contour
+        if outer_verts.len() < 3 || inner_verts.len() < 3 {
+            return None;
+        }
+
+        // Triangulate the ring between the two contours
+        triangulate_ring(&outer_verts, &inner_verts)
+    }
+}
+
+/// Triangulate a ring (annulus) between two closed contours.
+///
+/// Both contours should wind in the same direction (CW or CCW from the same starting point).
+/// The outer contour forms the outside of the ring, inner forms the hole.
+///
+/// Uses a greedy approach to create triangles connecting the two contours,
+/// advancing along whichever contour has the smaller angle increment.
+fn triangulate_ring(outer: &[[f32; 2]], inner: &[[f32; 2]]) -> Option<PathMesh> {
+    let n_outer = outer.len();
+    let n_inner = inner.len();
+
+    if n_outer < 3 || n_inner < 3 {
+        return None;
+    }
+
+    // Combine vertices: outer first, then inner
+    let mut vertices = Vec::with_capacity(n_outer + n_inner);
+    vertices.extend_from_slice(outer);
+    vertices.extend_from_slice(inner);
+
+    // Inner vertices start at index n_outer
+    let inner_offset = n_outer as u32;
+
+    // Create triangles using a simple approach:
+    // Walk both contours, creating triangles that connect them.
+    // For each edge on the outer contour, create triangles to the inner contour.
+    let mut indices = Vec::with_capacity((n_outer + n_inner) * 3);
+
+    let mut i_outer = 0usize;
+    let mut i_inner = 0usize;
+    let mut triangles_created = 0usize;
+    let max_triangles = n_outer + n_inner;
+
+    // Create initial triangle
+    while triangles_created < max_triangles {
+        let o0 = i_outer % n_outer;
+        let o1 = (i_outer + 1) % n_outer;
+        let i0 = i_inner % n_inner;
+        let i1 = (i_inner + 1) % n_inner;
+
+        // Decide whether to advance outer or inner based on which creates better triangles.
+        // Use a simple heuristic: advance the one with more remaining vertices proportionally.
+        let outer_remaining = n_outer - i_outer;
+        let inner_remaining = n_inner - i_inner;
+
+        if outer_remaining == 0 && inner_remaining == 0 {
+            break;
+        }
+
+        // Prefer advancing the contour with more remaining vertices
+        let advance_outer = if inner_remaining == 0 {
+            true
+        } else if outer_remaining == 0 {
+            false
+        } else {
+            // Advance the one with higher ratio of remaining to total
+            (outer_remaining * n_inner) >= (inner_remaining * n_outer)
+        };
+
+        if advance_outer {
+            // Triangle: O[i], O[i+1], I[j]
+            indices.push(o0 as u32);
+            indices.push(o1 as u32);
+            indices.push(inner_offset + i0 as u32);
+            i_outer += 1;
+        } else {
+            // Triangle: O[i], I[j], I[j+1]
+            indices.push(o0 as u32);
+            indices.push(inner_offset + i0 as u32);
+            indices.push(inner_offset + i1 as u32);
+            i_inner += 1;
+        }
+
+        triangles_created += 1;
+    }
+
+    // Compute bounds from all vertices
+    let bounds = compute_bounds(&vertices);
+
+    Some(PathMesh {
+        vertices,
+        indices,
+        bounds,
+    })
 }
 
 // ============================================================================

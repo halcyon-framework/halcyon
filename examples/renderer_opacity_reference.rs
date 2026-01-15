@@ -155,7 +155,7 @@ impl OpacityReferenceWidget {
             3 => {
                 // Row D: Text glyphs - fill entire cell with text
                 // Use large text to fill the cell area (probe API per RFC-HAL-159)
-                #[cfg(debug_assertions)]
+                #[cfg(any(debug_assertions, feature = "widget-demo"))]
                 {
                     let text = "ABC";
                     let font_size = 32.0;
@@ -175,7 +175,7 @@ impl OpacityReferenceWidget {
         }
 
         // Draw alpha label inside each cell (probe API per RFC-HAL-159)
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "widget-demo"))]
         {
             let label = format!("a={:.2}", alpha);
             let label_y = y + CELL_SIZE - 14.0;
@@ -220,7 +220,7 @@ impl Widget for OpacityReferenceWidget {
         cx.scene.push_rect(rect, bg_color, 0, cx.scene_key);
 
         // Column headers and row labels (probe API per RFC-HAL-159)
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "widget-demo"))]
         {
             // Column headers (alpha values)
             for (col, &alpha) in ALPHA_LEVELS.iter().enumerate() {
@@ -252,7 +252,7 @@ impl Widget for OpacityReferenceWidget {
         }
 
         // Footer with test description (probe API per RFC-HAL-159)
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "widget-demo"))]
         {
             let footer_y = rect.height - 40.0;
             cx.scene.push_text_probe(
