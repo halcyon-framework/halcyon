@@ -72,29 +72,30 @@ impl<P: Phase> DrawPlanBuilder<P> {
     /// **WARNING**: This method is deprecated for production use after Phase-1.
     /// Use `build_with_surfaces()` instead to include compositor surfaces.
     /// Debug builds will panic if this method is called after Phase-1.
+    #[deprecated(
+        since = "0.1.0",
+        note = "RFC-HAL-081A Phase-1 forbidden: use build_with_surfaces() with mandatory SurfaceStackSnapshot"
+    )]
+    #[allow(unused_variables)]
     pub fn build(&mut self, _scene: &SceneGraph) -> DrawPlan<P> {
         // RFC-HAL-081A Phase-1 Contract Enforcement:
-        // After Phase-1, the legacy non-compositor path is forbidden in production.
-        // Use build_with_surfaces() to include compositor surface stack.
-        #[cfg(debug_assertions)]
+        // This method is FORBIDDEN in Phase-1. The compositor path is mandatory.
+        // Use build_with_surfaces() with a SurfaceStackSnapshot.
         panic!(
-            "RFC-HAL-081 Phase-1 violation: DrawPlanBuilder::build() called without compositor surfaces. \
-             After Phase-1, use build_with_surfaces() to include compositor surface stack. \
-             The non-compositor rendering path is now illegal."
+            "RFC-HAL-081A Phase-1 violation: DrawPlanBuilder::build() is forbidden. \
+             Use build_with_surfaces() with mandatory SurfaceStackSnapshot<Phase1>. \
+             The non-compositor rendering path no longer exists."
         );
-
-        #[cfg(not(debug_assertions))]
-        self.build_with_surfaces(_scene, None)
     }
 
-    /// Build a DrawPlan from a SceneGraph with optional compositor surfaces.
+    /// Build a DrawPlan from a SceneGraph with compositor surfaces.
     ///
     /// RFC-HAL-081A Phase 1: Renderer-level consumption of compositor surfaces.
     ///
     /// # Arguments
     ///
     /// * `scene` - The scene graph to build from
-    /// * `surface_stack` - Optional compositor surface stack for surface-level composition
+    /// * `surface_stack` - Compositor surface stack (MANDATORY in Phase-1)
     ///
     /// # One-Way Data Flow (INV-COMP-P03, INV-COMP-P04)
     ///
@@ -104,11 +105,10 @@ impl<P: Phase> DrawPlanBuilder<P> {
     /// - DrawPlan carries it to renderer
     /// - Renderer uses it for surface-level composition
     ///
-    /// # Phase 1 Scope
+    /// # Phase-1 Enforcement
     ///
-    /// Surface stack is passed through for architectural correctness.
-    /// Full surface-isolated rendering (each surface as independent submission)
-    /// is Phase 2+ work.
+    /// Surface stack is MANDATORY. There is no Option - the compositor path
+    /// is the only valid path in Phase-1.
     ///
     /// # Phase Parameterization
     ///
@@ -117,21 +117,19 @@ impl<P: Phase> DrawPlanBuilder<P> {
     pub fn build_with_surfaces(
         &mut self,
         scene: &SceneGraph,
-        surface_stack: Option<SurfaceStackSnapshot<P>>,
+        surface_stack: SurfaceStackSnapshot<P>,
     ) -> DrawPlan<P> {
         // RFC-HAL-027: Flatten scene and build batches
         self.batcher.begin_frame();
 
-        // RFC-HAL-081A: Set scene_key from compositor surface stack (if provided).
+        // RFC-HAL-081A: Set scene_key from compositor surface stack.
         // Phase-1: Extract scene_key from the base surface (should be 1).
         // This makes the source of scene_key explicit - it comes from the compositor,
         // not from hardcoded defaults in the renderer.
-        if let Some(ref stack) = surface_stack {
-            // Find the visible base surface and use its scene_key
-            // Phase-1: There should be exactly one visible surface with scene_key=1
-            if let Some(base_surface) = stack.iter().find(|s| s.is_visible()) {
-                self.batcher.set_scene_key(base_surface.scene_key);
-            }
+        // Find the visible base surface and use its scene_key
+        // Phase-1: There should be exactly one visible surface with scene_key=1
+        if let Some(base_surface) = surface_stack.iter().find(|s| s.is_visible()) {
+            self.batcher.set_scene_key(base_surface.scene_key);
         }
 
         self.batcher.flatten_scene(&scene.root);

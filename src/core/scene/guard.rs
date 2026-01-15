@@ -145,8 +145,8 @@ mod tests {
 
     /// SCENEFRAME FIELD FIREWALL: All field types must be NoForbiddenScene.
     ///
-    /// Note: SceneFrame contains Option<SurfaceStackSnapshot>, but that's allowed
-    /// because SceneFrame is the designated carrier. We verify SceneGraph itself
+    /// Note: SceneFrame contains SurfaceStackSnapshot (MANDATORY in Phase-1), but that's
+    /// allowed because SceneFrame is the designated carrier. We verify SceneGraph itself
     /// does not contain compositor types.
     #[test]
     fn scene_frame_fields_no_forbidden() {
@@ -154,7 +154,7 @@ mod tests {
         // - build_time: Instant
         // - frame_id: u64
         // - scene: SceneGraph
-        // - surface_stack: Option<SurfaceStackSnapshot> (compositor carrier - allowed in Frame)
+        // - surface_stack: SurfaceStackSnapshot (compositor carrier - MANDATORY, allowed in Frame)
 
         assert_no_forbidden::<Instant>();
         assert_no_forbidden::<u64>();

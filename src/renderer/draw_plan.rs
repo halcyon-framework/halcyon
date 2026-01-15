@@ -143,18 +143,16 @@ pub struct DrawPlan<P: Phase = Phase1> {
     pub(crate) clear_color: Color,
 
     // ========================================================================
-    // RFC-HAL-081A Phase 1: Compositor Surface Stack
+    // RFC-HAL-081A Phase 1: Compositor Surface Stack (MANDATORY)
     // ========================================================================
-    /// Optional compositor surface stack for surface-level composition.
+    /// Compositor surface stack for surface-level composition.
     ///
-    /// When present, renderer can use this for surface-level z-ordering
-    /// and occlusion. This establishes one-way flow: Compositor → Renderer.
+    /// RFC-HAL-081A Phase-1: This field is MANDATORY, not optional.
+    /// All rendering must go through the compositor path.
     ///
-    /// Phase 1: Present for architectural correctness; full surface-isolated
-    /// rendering is Phase 2+ work.
-    ///
-    /// The phase parameter `P` is propagated from the DrawPlanBuilder.
-    pub(crate) surface_stack: Option<SurfaceStackSnapshot<P>>,
+    /// The phase parameter `P` is propagated from the DrawPlanBuilder,
+    /// ensuring type-level enforcement of phase constraints.
+    pub(crate) surface_stack: SurfaceStackSnapshot<P>,
 }
 
 impl<P: Phase> DrawPlan<P> {

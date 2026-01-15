@@ -60,7 +60,7 @@ mod tests {
         let scene = SceneGraph::new();
         // RFC-HAL-081A: Use build_with_surfaces() - compositor path is mandatory
         let compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let plan = builder.build_with_surfaces(&scene, Some(compositor.snapshot()));
+        let plan = builder.build_with_surfaces(&scene, compositor.snapshot());
 
         // Exhaustive destructuring - compile fails if fields added/removed
         let DrawPlan {
@@ -89,7 +89,7 @@ mod tests {
         // - Vec<DrawBatch> (24 bytes)
         // - u32 x2 (8 bytes)
         // - Color (16 bytes)
-        // - Option<SurfaceStackSnapshot> (~24 bytes)
+        // - SurfaceStackSnapshot (~24 bytes) - MANDATORY in Phase-1
         // Allow generous headroom
         assert!(
             size <= 256,
@@ -124,7 +124,7 @@ mod tests {
         assert_send_sync::<Vec<DrawBatch>>();
         assert_send_sync::<u32>();
         assert_send_sync::<Color>();
-        assert_send_sync::<Option<SurfaceStackSnapshot>>();
+        assert_send_sync::<SurfaceStackSnapshot>(); // MANDATORY in Phase-1
     }
 
     /// Verify DrawPlanBuilder::build_with_surfaces() produces correct output.
@@ -142,8 +142,9 @@ mod tests {
         compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
         let snapshot = compositor.snapshot();
 
-        let plan = builder.build_with_surfaces(&scene, Some(snapshot));
-        assert!(plan.surface_stack.is_some());
+        let plan = builder.build_with_surfaces(&scene, snapshot);
+        // RFC-HAL-081A: surface_stack is mandatory (not Option), verify it has data
+        assert!(!plan.surface_stack.is_empty());
     }
 
     /// RFC-HAL-081A: Verify build() panics in debug builds after Phase-1.
@@ -235,7 +236,7 @@ mod tests {
         let scene = SceneGraph::new();
         // RFC-HAL-081A: Use build_with_surfaces() - compositor path is mandatory
         let compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let plan: DrawPlan = builder.build_with_surfaces(&scene, Some(compositor.snapshot()));
+        let plan: DrawPlan = builder.build_with_surfaces(&scene, compositor.snapshot());
 
         // DrawPlan can be passed to compile phase (by value)
         takes_draw_plan(plan);
@@ -255,7 +256,7 @@ mod tests {
         let scene = SceneGraph::new();
         // RFC-HAL-081A: Use build_with_surfaces() - compositor path is mandatory
         let compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let plan = builder.build_with_surfaces(&scene, Some(compositor.snapshot()));
+        let plan = builder.build_with_surfaces(&scene, compositor.snapshot());
 
         // Access all public/crate-visible fields to verify they're CPU types
         // If any GPU types were added, the Send + Sync test would fail

@@ -1,5 +1,7 @@
 //! Surface stack management for the compositor.
 //!
+//! **RFC-HAL-081A Phase-1 is frozen. Bug fixes only.**
+//!
 //! RFC-HAL-081A Phase 1: Ordered surface stack.
 
 use super::phase::{Phase, Phase1, Phased, assert_phase1_surface_count};

@@ -1115,22 +1115,13 @@ impl WgpuRenderer {
             return Ok(None);
         }
 
-        // RFC-HAL-081A Phase-1 Contract Enforcement: Compositor path is mandatory.
-        // After Phase-1, all DrawPlans MUST include compositor surface stack.
-        #[cfg(debug_assertions)]
-        if draw_plan.surface_stack.is_none() {
-            panic!(
-                "RFC-HAL-081 Phase-1 violation: DrawPlan rendered without compositor surface_stack. \
-                 After Phase-1, rendering without compositor is illegal. \
-                 Use DrawPlanBuilder::build_with_surfaces() to include compositor surfaces."
-            );
-        }
-
-        // RFC-HAL-081 Phase 1: Log compositor surface stack for verification
-        // This confirms the compositor → SceneFrame → DrawPlan → Renderer pipeline works.
-        if let Some(ref stack) = draw_plan.surface_stack {
-            tracing::trace!("RFC-HAL-081: Rendering with {} surfaces", stack.len());
-        }
+        // RFC-HAL-081A Phase-1: Surface stack is MANDATORY (not Option).
+        // The type system now enforces this - DrawPlan<P> carries SurfaceStackSnapshot<P> directly.
+        tracing::trace!(
+            "RFC-HAL-081A: Rendering with {} surfaces (phase: {})",
+            draw_plan.surface_stack.len(),
+            draw_plan.surface_stack.phase_name()
+        );
 
         #[cfg(debug_assertions)]
         self.rasterization_count.set(0);
@@ -1231,12 +1222,9 @@ impl WgpuRenderer {
         // Remember batch layout for next frame diff
         self.last_batches = Some(frame_batches.clone());
 
-        // RFC-HAL-081A Phase-1: Extract surface stack (guaranteed Some by earlier assertion)
-        // The surface stack is authoritative for draw order (INV-COMP-P04).
-        let surface_stack = draw_plan
-            .surface_stack
-            .clone()
-            .expect("RFC-HAL-081 Phase-1: surface_stack must be present (checked earlier)");
+        // RFC-HAL-081A Phase-1: Surface stack is authoritative for draw order (INV-COMP-P04).
+        // No Option unwrapping needed - the type system guarantees it's present.
+        let surface_stack = draw_plan.surface_stack.clone();
 
         Ok(Some(CompiledDrawPlan {
             surface_output,

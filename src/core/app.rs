@@ -1196,7 +1196,7 @@ pub fn run_single_frame(
     let surface_stack = compositor.snapshot();
 
     // RFC-HAL-084: Build phase — consume scene to produce DrawPlan
-    let draw_plan = draw_plan_builder.build_with_surfaces(&scene, Some(surface_stack));
+    let draw_plan = draw_plan_builder.build_with_surfaces(&scene, surface_stack);
     // RFC-HAL-084: Compile phase — GPU buffer uploads
     match renderer.compile(&draw_plan) {
         Ok(Some(compiled)) => {
@@ -2028,19 +2028,9 @@ pub fn run_ui_loop<F>(
 
         // 11. Create and publish SceneFrame to swapchain (RFC-HAL-045)
         // RFC-HAL-041: Use frame_time.now for scene timestamp
-        // RFC-HAL-081 Phase 1: Include compositor surface stack in frame
+        // RFC-HAL-081A Phase-1: surface_stack is MANDATORY (type system enforces this)
         let surface_snapshot = compositor.snapshot();
-        let frame = SceneFrame::with_surfaces(frame_time.now, frame_id, scene, surface_snapshot);
-
-        // RFC-HAL-081A Phase-1 Contract Enforcement: Compositor path is mandatory.
-        // After Phase-1, all frames MUST include compositor surface stack.
-        #[cfg(debug_assertions)]
-        debug_assert!(
-            frame.surface_stack.is_some(),
-            "RFC-HAL-081 Phase-1 violation: SceneFrame created without compositor surface_stack. \
-             After Phase-1, rendering without compositor is illegal. \
-             Use SceneFrame::with_surfaces() to include compositor surfaces."
-        );
+        let frame = SceneFrame::new(frame_time.now, frame_id, scene, surface_snapshot);
 
         frame_id += 1;
 
@@ -4007,7 +3997,7 @@ impl App {
                                 // RFC-HAL-084: Build phase — consume scene to produce DrawPlan
                                 // RFC-HAL-081A: Pass compositor surface stack for surface-ordered rendering
                                 let surface_stack = compositor.snapshot();
-                                let draw_plan = draw_plan_builder.build_with_surfaces(&scene, Some(surface_stack));
+                                let draw_plan = draw_plan_builder.build_with_surfaces(&scene, surface_stack);
                                 // RFC-HAL-084: Compile phase — GPU buffer uploads
                                 match renderer.compile(&draw_plan) {
                                     Ok(Some(compiled)) => {

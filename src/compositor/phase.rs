@@ -1,5 +1,7 @@
 //! RFC-HAL-081A: Phase Marker Types for Compile-Time Contract Enforcement
 //!
+//! **RFC-HAL-081A Phase-1 is frozen. Bug fixes only.**
+//!
 //! These marker types encode the compositor's implementation phase at the type level.
 //! They provide compile-time guarantees that Phase-2 cannot be accidentally half-implemented.
 //!

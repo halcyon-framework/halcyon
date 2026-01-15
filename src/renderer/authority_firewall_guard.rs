@@ -57,30 +57,32 @@ mod tests {
 
     /// Verify DrawPlanBuilder does not expose compositor mutators.
     ///
-    /// DrawPlanBuilder.build_with_surfaces() takes Option<SurfaceStackSnapshot>,
-    /// which is an IMMUTABLE snapshot. It does NOT take &mut Compositor or
-    /// any compositor mutator.
+    /// RFC-HAL-081A Phase-1: build_with_surfaces() takes SurfaceStackSnapshot directly
+    /// (MANDATORY, not Option). This is an IMMUTABLE snapshot. It does NOT take
+    /// &mut Compositor or any compositor mutator.
     ///
     /// If this signature changes to accept mutable compositor state,
     /// the architectural boundary is violated.
     #[test]
     fn draw_plan_builder_uses_only_snapshot() {
-        use crate::compositor::SurfaceStackSnapshot;
+        use crate::compositor::{Compositor, SurfaceStackSnapshot};
+        use crate::core::math::RectF;
         use crate::core::scene::SceneGraph;
 
-        // Verify the signature accepts Option<SurfaceStackSnapshot> (immutable)
+        // Verify the signature accepts SurfaceStackSnapshot (immutable, mandatory)
         // NOT &mut Compositor, NOT SurfaceStack, NOT any mutator
         let mut builder = DrawPlanBuilder::new();
 
         // Create a minimal scene for testing
         let scene = SceneGraph::new();
 
-        // build() takes no compositor data
-        let _plan1: DrawPlan = builder.build(&scene);
+        // RFC-HAL-081A Phase-1: build() is deprecated and panics
+        // Only build_with_surfaces() is valid
 
-        // build_with_surfaces() takes Option<SurfaceStackSnapshot> (immutable)
-        let snapshot: Option<SurfaceStackSnapshot> = None;
-        let _plan2: DrawPlan = builder.build_with_surfaces(&scene, snapshot);
+        // build_with_surfaces() takes SurfaceStackSnapshot (immutable, mandatory)
+        let compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        let snapshot: SurfaceStackSnapshot = compositor.snapshot();
+        let _plan: DrawPlan = builder.build_with_surfaces(&scene, snapshot);
 
         // If the signature changes to require mutable compositor access,
         // this test will fail to compile.

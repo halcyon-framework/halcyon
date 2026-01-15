@@ -8,17 +8,17 @@
 //!
 //! 1. Exhaustive pattern matching on SceneFrame fields (compile-time)
 //! 2. Size assertions to detect hidden fields (test-time)
-//! 3. Constructor parity tests (new/with_surfaces match field set)
+//! 3. Constructor parity tests (new() matches field set)
 //! 4. Authority firewall via trait bounds (Send + Sync + 'static)
 //!
-//! # SceneFrame Contract (RFC-HAL-044)
+//! # SceneFrame Contract (RFC-HAL-044 + RFC-HAL-081A)
 //!
 //! SceneFrame is the ONLY cross-layer payload from core → renderer.
 //! It carries:
 //! - build_time: Instant (frame timing metadata)
 //! - frame_id: u64 (monotonic frame counter)
 //! - scene: SceneGraph (scene graph snapshot)
-//! - surface_stack: Option<SurfaceStackSnapshot> (compositor surfaces, RFC-HAL-081A)
+//! - surface_stack: SurfaceStackSnapshot (compositor surfaces, MANDATORY in Phase-1)
 //!
 //! # Forbidden Content (STOP conditions)
 //!
@@ -56,7 +56,12 @@ mod tests {
     /// - build_time, frame_id, scene, surface_stack
     #[test]
     fn scene_frame_abi_frozen() {
-        let frame = SceneFrame::new(Instant::now(), 0, SceneGraph::new());
+        use crate::compositor::Compositor;
+        use crate::core::math::RectF;
+
+        // RFC-HAL-081A Phase-1: surface_stack is mandatory
+        let compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        let frame = SceneFrame::new(Instant::now(), 0, SceneGraph::new(), compositor.snapshot());
 
         // Exhaustive destructuring - compile fails if fields added/removed
         let SceneFrame {
@@ -78,7 +83,7 @@ mod tests {
         // - Instant (16 bytes typically)
         // - u64 (8 bytes)
         // - SceneGraph (contains Vec + Color + HashMap in debug)
-        // - Option<SurfaceStackSnapshot> (contains Vec)
+        // - SurfaceStackSnapshot (contains Vec + PhantomData)
         // Allow generous headroom for platform variation
         assert!(
             size <= 512,
@@ -89,27 +94,10 @@ mod tests {
 
     /// Constructor parity: SceneFrame::new() covers all required fields.
     ///
+    /// RFC-HAL-081A Phase-1: surface_stack is now MANDATORY (not Option).
     /// If a field is added but not initialized in new(), this will fail.
     #[test]
     fn scene_frame_new_parity() {
-        let now = Instant::now();
-        let frame = SceneFrame::new(now, 42, SceneGraph::new());
-
-        // Verify all fields are accessible after construction
-        let _t: Instant = frame.build_time;
-        let _id: u64 = frame.frame_id;
-        let _scene: &SceneGraph = &frame.scene;
-        let _stack: &Option<SurfaceStackSnapshot> = &frame.surface_stack;
-
-        // new() should set surface_stack to None
-        assert!(frame.surface_stack.is_none());
-    }
-
-    /// Constructor parity: SceneFrame::with_surfaces() covers all required fields.
-    ///
-    /// If a field is added but not initialized in with_surfaces(), this will fail.
-    #[test]
-    fn scene_frame_with_surfaces_parity() {
         use crate::compositor::Compositor;
         use crate::core::math::RectF;
 
@@ -118,16 +106,16 @@ mod tests {
         compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
         let snapshot = compositor.snapshot();
 
-        let frame = SceneFrame::with_surfaces(now, 42, SceneGraph::new(), snapshot);
+        let frame = SceneFrame::new(now, 42, SceneGraph::new(), snapshot);
 
         // Verify all fields are accessible after construction
         let _t: Instant = frame.build_time;
         let _id: u64 = frame.frame_id;
         let _scene: &SceneGraph = &frame.scene;
-        let _stack: &Option<SurfaceStackSnapshot> = &frame.surface_stack;
+        let _stack: &SurfaceStackSnapshot = &frame.surface_stack;
 
-        // with_surfaces() should set surface_stack to Some
-        assert!(frame.surface_stack.is_some());
+        // RFC-HAL-081A Phase-1: surface_stack is mandatory, verify it has data
+        assert!(!frame.surface_stack.is_empty());
     }
 
     // ========================================================================
@@ -179,26 +167,26 @@ mod tests {
         compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
         let snapshot = compositor.snapshot();
 
-        let frame = SceneFrame::with_surfaces(now, 123, SceneGraph::new(), snapshot);
+        let frame = SceneFrame::new(now, 123, SceneGraph::new(), snapshot);
 
         // All field types must be from allowed modules:
         // - std::time::Instant (Rust stdlib)
         // - u64 (primitive)
         // - SceneGraph (crate::core::scene - allowed)
-        // - Option<SurfaceStackSnapshot> (crate::compositor - allowed, immutable)
+        // - SurfaceStackSnapshot (crate::compositor - allowed, immutable, MANDATORY)
 
         // Type annotations prove the types are what we expect
         let _: Instant = frame.build_time;
         let _: u64 = frame.frame_id;
         let _: SceneGraph = frame.scene;
-        let _: Option<SurfaceStackSnapshot> = frame.surface_stack;
+        let _: SurfaceStackSnapshot = frame.surface_stack;
 
         // If any of these types change, this test will fail to compile.
     }
 
     /// Structural test: SceneFrame does not expose compositor mutators.
     ///
-    /// SceneFrame contains Option<SurfaceStackSnapshot> which is IMMUTABLE.
+    /// SceneFrame contains SurfaceStackSnapshot which is IMMUTABLE.
     /// It does NOT contain &mut Compositor, SurfaceStack, or any mutator.
     #[test]
     fn scene_frame_is_read_only_for_compositor() {
@@ -208,27 +196,23 @@ mod tests {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
 
-        let frame =
-            SceneFrame::with_surfaces(Instant::now(), 1, SceneGraph::new(), compositor.snapshot());
+        let frame = SceneFrame::new(Instant::now(), 1, SceneGraph::new(), compositor.snapshot());
 
-        // SceneFrame only provides read access to surface data
-        if let Some(ref snapshot) = frame.surface_stack {
-            // Iteration is read-only
-            for descriptor in snapshot.iter() {
-                // All reads are allowed
-                let _id: SurfaceId = descriptor.id;
-                let _z: i32 = descriptor.z_index;
-                let _bounds: RectF = descriptor.bounds;
-                let _clip: Option<RectF> = descriptor.clip;
-                let _vis: SurfaceVisibility = descriptor.visibility;
-                let _opacity: f32 = descriptor.opacity;
-                let _key: u64 = descriptor.scene_key;
+        // SceneFrame only provides read access to surface data (mandatory snapshot)
+        // Iteration is read-only
+        for descriptor in frame.surface_stack.iter() {
+            // All reads are allowed
+            let _id: SurfaceId = descriptor.id;
+            let _z: i32 = descriptor.z_index;
+            let _bounds: RectF = descriptor.bounds;
+            let _clip: Option<RectF> = descriptor.clip;
+            let _vis: SurfaceVisibility = descriptor.visibility;
+            let _opacity: f32 = descriptor.opacity;
+            let _key: u64 = descriptor.scene_key;
 
-                // There are NO mutation methods available through SceneFrame
-                // The following would be compile errors if attempted:
-                // - frame.surface_stack.as_mut() // Option is not mut
-                // - descriptor.bounds = ... // SurfaceDescriptor has no &mut access
-            }
+            // There are NO mutation methods available through SceneFrame
+            // The following would be compile errors if attempted:
+            // - descriptor.bounds = ... // SurfaceDescriptor has no &mut access
         }
     }
 
@@ -246,8 +230,7 @@ mod tests {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
 
-        let frame =
-            SceneFrame::with_surfaces(Instant::now(), 1, SceneGraph::new(), compositor.snapshot());
+        let frame = SceneFrame::new(Instant::now(), 1, SceneGraph::new(), compositor.snapshot());
 
         // A complete frame has:
         // 1. Timing metadata (for latency tracking)
@@ -259,9 +242,8 @@ mod tests {
         // 3. Scene content (what to render)
         assert!(frame.scene.root.is_empty()); // Empty scene for this test
 
-        // 4. Surface ordering (how to composite)
-        assert!(frame.surface_stack.is_some());
-        assert_eq!(frame.surface_stack.as_ref().unwrap().len(), 1);
+        // 4. Surface ordering (how to composite) - RFC-HAL-081A Phase-1: MANDATORY
+        assert_eq!(frame.surface_stack.len(), 1);
 
         // No other data is needed. If it were, it should be added to SceneFrame
         // through RFC amendment, not by creating a parallel payload struct.
