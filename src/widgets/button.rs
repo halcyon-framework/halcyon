@@ -281,8 +281,15 @@ impl Widget for Button {
                     ButtonState::Hovered => cx.theme.colors.controls.border_hover,
                     _ => cx.theme.colors.controls.border,
                 };
-                // PaintSink.push_border_rect: simplified signature (no fill, no radius)
-                cx.scene.push_border_rect(rect, border_color, 1.0, 2, None);
+                // PaintSink.push_border_rounded_rect: border with matching corner radius
+                cx.scene.push_border_rounded_rect(
+                    rect,
+                    border_color,
+                    1.0,
+                    RoundedCorners::uniform(radius),
+                    2,
+                    None,
+                );
 
                 // RFC-HAL-038: Draw focus ring AFTER background
                 // Clean white outline - visible against dark button, doesn't interfere with states
@@ -290,10 +297,11 @@ impl Widget for Button {
                 // INV-PAINT-LAYERS-FOCUS: Focus ring uses LAYER_FOCUS to ensure it renders
                 // above widget content but below scrollbars and system overlays.
                 if self.focused {
-                    cx.scene.push_border_rect(
+                    cx.scene.push_border_rounded_rect(
                         rect,
                         cx.theme.colors.borders.focus,
                         1.5,
+                        RoundedCorners::uniform(radius),
                         LAYER_FOCUS,
                         None,
                     );
