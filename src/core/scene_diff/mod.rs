@@ -167,6 +167,9 @@
 //! - No GPU cache or buffer reuse
 //! - No production consumers (requires Phase-9+)
 
+mod forbidden;
+mod guard;
+
 use crate::core::scene::{SceneGraph, SceneNode};
 use crate::core::scene_identity::{SceneNodeKey, SceneNodeKind};
 
