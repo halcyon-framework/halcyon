@@ -10,7 +10,7 @@ use crate::core::layout::{
 };
 use crate::core::math::{RectF, Size};
 #[cfg(not(feature = "style-stack-experimental"))]
-use crate::core::scene::{Color, LAYER_FOCUS};
+use crate::core::paint::{Color, LAYER_FOCUS, RoundedCorners};
 use crate::core::scene_identity::SceneNodeKey;
 #[cfg(feature = "style-stack-experimental")]
 use crate::core::style::{DecorationStack, DecorationState, FocusStyle, HoverStyle};
@@ -267,8 +267,13 @@ impl Widget for Button {
                 // RFC-HAL-083: Only the primary primitive gets the scene key.
                 // Sub-primitives (border, overlays) use None to avoid duplicate keys.
                 let radius = cx.theme.geometry.button.radius;
-                cx.scene
-                    .push_rounded_rect(rect, bg_color, radius, 2, cx.scene_key);
+                cx.scene.push_rounded_rect(
+                    rect,
+                    bg_color,
+                    RoundedCorners::uniform(radius),
+                    2,
+                    cx.scene_key,
+                );
 
                 // Draw 1px border for edge definition (structural affordance)
                 // Border color varies by state for subtle feedback
@@ -276,15 +281,8 @@ impl Widget for Button {
                     ButtonState::Hovered => cx.theme.colors.controls.border_hover,
                     _ => cx.theme.colors.controls.border,
                 };
-                cx.scene.push_border_rect(
-                    rect,
-                    Color::TRANSPARENT, // No fill, border only
-                    border_color,
-                    1.0, // 1 logical pixel (maps to 1-2 physical depending on DPI)
-                    radius,
-                    2,    // Same z as background
-                    None, // RFC-HAL-083: sub-primitive, no key
-                );
+                // PaintSink.push_border_rect: simplified signature (no fill, no radius)
+                cx.scene.push_border_rect(rect, border_color, 1.0, 2, None);
 
                 // RFC-HAL-038: Draw focus ring AFTER background
                 // Clean white outline - visible against dark button, doesn't interfere with states
@@ -294,12 +292,10 @@ impl Widget for Button {
                 if self.focused {
                     cx.scene.push_border_rect(
                         rect,
-                        Color::TRANSPARENT,
                         cx.theme.colors.borders.focus,
                         1.5,
-                        cx.theme.geometry.button.radius,
                         LAYER_FOCUS,
-                        None, // RFC-HAL-083: sub-primitive, no key
+                        None,
                     );
                 }
 
@@ -315,7 +311,7 @@ impl Widget for Button {
                     cx.scene.push_rounded_rect(
                         rect,
                         overlay_color,
-                        cx.theme.geometry.button.radius,
+                        RoundedCorners::uniform(cx.theme.geometry.button.radius),
                         3,
                         None, // RFC-HAL-083: sub-primitive, no key
                     );
@@ -335,7 +331,7 @@ impl Widget for Button {
                     cx.scene.push_rounded_rect(
                         rect,
                         overlay_color,
-                        cx.theme.geometry.button.radius,
+                        RoundedCorners::uniform(cx.theme.geometry.button.radius),
                         3,
                         None, // RFC-HAL-083: sub-primitive, no key
                     );

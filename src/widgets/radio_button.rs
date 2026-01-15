@@ -3,6 +3,7 @@
 
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
+use crate::core::paint::RoundedCorners;
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState, FocusStyle};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -142,8 +143,13 @@ impl RadioButton {
                 dot_size,
             );
             let dot_radius = dot_size * geom.checkmark_leg_ratio;
-            cx.scene
-                .push_rounded_rect(dot_rect, dot_color, dot_radius, 4, None);
+            cx.scene.push_rounded_rect(
+                dot_rect,
+                dot_color,
+                RoundedCorners::uniform(dot_radius),
+                4,
+                None,
+            );
         }
     }
 }

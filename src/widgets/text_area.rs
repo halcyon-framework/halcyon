@@ -79,7 +79,7 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
-use crate::core::scene::{LAYER_SCROLLBAR, TextBackgroundSpan};
+use crate::core::paint::{LAYER_SCROLLBAR, RoundedCorners, TextBackgroundSpan};
 use crate::core::scroll_container::ScrollContainer;
 use crate::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor};
 use crate::core::text_edit_delegate as delegate;
@@ -1209,7 +1209,7 @@ impl TextArea {
             cx.scene.push_rounded_rect(
                 abs_thumb,
                 thumb_color,
-                corner_radius,
+                RoundedCorners::uniform(corner_radius),
                 LAYER_SCROLLBAR,
                 cx.scene_key,
             );
@@ -1237,7 +1237,7 @@ impl TextArea {
             cx.scene.push_rounded_rect(
                 abs_thumb,
                 thumb_color,
-                corner_radius,
+                RoundedCorners::uniform(corner_radius),
                 LAYER_SCROLLBAR,
                 cx.scene_key,
             );
@@ -1491,8 +1491,13 @@ impl Widget for TextArea {
         } else {
             t.colors.borders.default
         };
-        cx.scene
-            .push_rounded_rect(rect, border_color, geom.radius, 0, None);
+        cx.scene.push_rounded_rect(
+            rect,
+            border_color,
+            RoundedCorners::uniform(geom.radius),
+            0,
+            None,
+        );
 
         // Background (inset by border width to avoid overlap)
         let bg_color = t.colors.surfaces.content;
@@ -1506,7 +1511,7 @@ impl Widget for TextArea {
         cx.scene.push_rounded_rect(
             inset_rect,
             bg_color,
-            (geom.radius - border_w).max(0.0),
+            RoundedCorners::uniform((geom.radius - border_w).max(0.0)),
             1,
             cx.scene_key,
         );
@@ -1642,29 +1647,15 @@ impl Widget for TextArea {
             let caret_top = caret_y - scroll_y;
             let caret_h = self.caret_height();
 
-            // Caret rendered via TextEngine with empty text and caret as background
-            let caret_background = vec![TextBackgroundSpan {
-                x_offset: 0.0,
-                y_offset: 0.0,
-                width: t.typography.caret_thickness,
-                height: caret_h,
-                color: t.colors.accents.primary,
-            }];
-
-            // Push empty text with caret background - backgrounds will render,
-            // no glyphs since text is empty
-            cx.scene.push_text_with_backgrounds(
-                Point::new(
-                    text_viewport.x + caret_x - scroll_x,
-                    text_viewport.y + caret_top,
-                ),
-                String::new(),
-                font_size,
-                t.colors.accents.primary, // Color doesn't matter for empty text
-                caret_background,
-                0,
-                cx.scene_key,
+            // Caret rendered as a simple rect
+            let caret_rect = RectF::new(
+                text_viewport.x + caret_x - scroll_x,
+                text_viewport.y + caret_top,
+                t.typography.caret_thickness,
+                caret_h,
             );
+            cx.scene
+                .push_rect(caret_rect, t.colors.accents.primary, 0, cx.scene_key);
         }
 
         // End clip

@@ -38,8 +38,8 @@
 // ============================================================================
 
 use crate::core::editing::ClusterBoundary;
+use crate::core::paint::Color;
 use crate::core::paragraph::{LayoutParams, Line, Paragraph, ParagraphLayoutEngine};
-use crate::core::scene::Color;
 use crate::core::text_engine::TextEngine;
 
 /// Cached text layout data for efficient rendering and hit-testing.

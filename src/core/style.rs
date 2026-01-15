@@ -7,7 +7,7 @@
 // - DecorationStack: ordered application of style primitives
 
 use crate::core::math::RectF;
-use crate::core::scene::{Color, LAYER_FOCUS, SceneBuilder};
+use crate::core::paint::{Color, LAYER_FOCUS, PaintSink, RoundedCorners};
 
 // ============================================================================
 // BorderStyle: 2-rect inset border technique
@@ -43,9 +43,15 @@ impl BorderStyle {
     /// Render border using 2-rect inset technique.
     ///
     /// Draws outer rect with `border_color`, inner rect with `fill_color`.
-    pub fn paint(&self, scene: &mut SceneBuilder, rect: RectF, fill_color: Color, z_index: u32) {
+    pub fn paint(&self, sink: &mut dyn PaintSink, rect: RectF, fill_color: Color, z_index: u32) {
         // Outer rect (border)
-        scene.push_rounded_rect(rect, self.color, self.radius, z_index, None);
+        sink.push_rounded_rect(
+            rect,
+            self.color,
+            RoundedCorners::uniform(self.radius),
+            z_index,
+            None,
+        );
 
         // Inner rect (fill) - inset by thickness
         let inner_rect = RectF::new(
@@ -55,7 +61,13 @@ impl BorderStyle {
             (rect.height - 2.0 * self.thickness).max(0.0),
         );
         let inner_radius = (self.radius - self.inset_radius_delta).max(0.0);
-        scene.push_rounded_rect(inner_rect, fill_color, inner_radius, z_index + 1, None);
+        sink.push_rounded_rect(
+            inner_rect,
+            fill_color,
+            RoundedCorners::uniform(inner_radius),
+            z_index + 1,
+            None,
+        );
     }
 }
 
@@ -113,7 +125,7 @@ impl FocusStyle {
     ///
     /// StrokeRect: uses `push_border_rect` at `layer`.
     /// FillExpandedRect: expands rect by `expansion`, uses `push_rounded_rect` at `z`.
-    pub fn paint(&self, scene: &mut SceneBuilder, rect: RectF) {
+    pub fn paint(&self, sink: &mut dyn PaintSink, rect: RectF) {
         match self {
             Self::StrokeRect {
                 thickness,
@@ -121,15 +133,12 @@ impl FocusStyle {
                 radius,
                 layer,
             } => {
-                scene.push_border_rect(
-                    rect,
-                    Color::TRANSPARENT,
-                    *color,
-                    *thickness,
-                    *radius,
-                    *layer,
-                    None,
-                );
+                // PaintSink.push_border_rect is simpler - draws border only
+                // For rounded border, need to draw rect edges manually or use rounded rect approach
+                // For now, draw a simple border
+                sink.push_border_rect(rect, *color, *thickness, *layer, None);
+                // Note: This loses rounding. For proper rounded focus ring, would need
+                // a push_rounded_border_rect method or 2-rect inset approach.
             }
             Self::FillExpandedRect {
                 expansion,
@@ -143,7 +152,13 @@ impl FocusStyle {
                     rect.width + expansion + expansion,
                     rect.height + expansion + expansion,
                 );
-                scene.push_rounded_rect(expanded, *color, *radius, *z, None);
+                sink.push_rounded_rect(
+                    expanded,
+                    *color,
+                    RoundedCorners::uniform(*radius),
+                    *z,
+                    None,
+                );
             }
         }
     }
@@ -174,7 +189,7 @@ impl HoverStyle {
     ///
     /// `hover_t`: Animation value [0.0, 1.0] from hover animation.
     /// Uses quadratic ramp and straight-alpha white (shader premultiplies).
-    pub fn paint(&self, scene: &mut SceneBuilder, rect: RectF, hover_t: f32, z_index: u32) {
+    pub fn paint(&self, sink: &mut dyn PaintSink, rect: RectF, hover_t: f32, z_index: u32) {
         if hover_t <= 0.001 {
             return;
         }
@@ -184,7 +199,13 @@ impl HoverStyle {
         let alpha = hover_t * hover_t * self.max_alpha;
         let overlay_color = Color::from_srgb(1.0, 1.0, 1.0, alpha); // White overlay (straight)
 
-        scene.push_rounded_rect(rect, overlay_color, self.radius, z_index, None);
+        sink.push_rounded_rect(
+            rect,
+            overlay_color,
+            RoundedCorners::uniform(self.radius),
+            z_index,
+            None,
+        );
     }
 }
 
@@ -265,7 +286,7 @@ impl DecorationStack {
     /// reorder them. Focus style determines its own z/layer target.
     pub fn paint(
         &self,
-        scene: &mut SceneBuilder,
+        sink: &mut dyn PaintSink,
         rect: RectF,
         state: DecorationState,
         base_z: u32,
@@ -276,23 +297,29 @@ impl DecorationStack {
         // 1. Background
         if let Some(border) = &self.border {
             // Use border's 2-rect technique
-            border.paint(scene, rect, self.background, base_z);
+            border.paint(sink, rect, self.background, base_z);
         } else {
             // Simple background rect
-            scene.push_rounded_rect(rect, self.background, self.radius, base_z, None);
+            sink.push_rounded_rect(
+                rect,
+                self.background,
+                RoundedCorners::uniform(self.radius),
+                base_z,
+                None,
+            );
         }
 
         // 2. Hover overlay (above background, below focus)
         if state.draw_hover {
             if let Some(hover) = &self.hover {
-                hover.paint(scene, rect, state.hover_t, base_z + 1);
+                hover.paint(sink, rect, state.hover_t, base_z + 1);
             }
         }
 
         // 3. Focus ring (z/layer determined by FocusStyle variant)
         if state.focused {
             if let Some(focus) = &self.focus {
-                focus.paint(scene, rect);
+                focus.paint(sink, rect);
             }
         }
     }

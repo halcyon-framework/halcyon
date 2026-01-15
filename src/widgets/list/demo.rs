@@ -22,7 +22,7 @@ use std::rc::Rc;
 use crate::core::input_projection::LogicalItemId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::scene::Color;
+use crate::core::paint::Color;
 use crate::core::text_engine::{draw_text_debug_overlay, text_top_y_in_rect};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -217,15 +217,9 @@ impl Widget for VirtualizedSlot {
 
         // Step 4: Draw thin focus outline
         if ui_state.focused {
-            cx.scene.push_border_rect(
-                rect,
-                Color::TRANSPARENT,
-                cx.theme.colors.borders.focus,
-                1.0,
-                0.0,
-                1,
-                cx.scene_key,
-            );
+            // PaintSink.push_border_rect: simplified signature (border-only)
+            cx.scene
+                .push_border_rect(rect, cx.theme.colors.borders.focus, 1.0, 1, cx.scene_key);
         }
 
         // Step 5: Draw selection indicator stripe (active selection only)

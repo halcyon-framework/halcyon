@@ -45,7 +45,7 @@
 // =============================================================================
 
 use crate::core::math::RectF;
-use crate::core::scene::Color;
+use crate::core::paint::Color;
 use crate::core::theme::ColorSpec;
 
 // =============================================================================

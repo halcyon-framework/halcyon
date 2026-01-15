@@ -40,7 +40,7 @@ use std::any::{Any, TypeId};
 use std::cell::Cell;
 
 use crate::core::math::Point;
-use crate::core::scene::Color;
+use crate::core::paint::Color;
 
 // ============================================================================
 // Debug Phase Tracking (ANIM-INV-4)

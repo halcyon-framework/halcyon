@@ -5,7 +5,7 @@ use crate::core::layout::{
     Margins, compute_box_model, shrink_constraints,
 };
 use crate::core::math::{RectF, Size};
-use crate::core::scene::Color;
+use crate::core::paint::Color;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;

@@ -1145,14 +1145,12 @@ impl WidgetTree {
         grid.rebuild(viewport, &self.hit_test_nodes);
     }
 
-    /// RFC-HAL-086 Stage 8: Extract overlay hit regions from scene graph.
+    /// Set overlay hit regions directly from paint-collected data.
     ///
-    /// Called after paint_tree() to populate overlay_hit_regions from
-    /// ScrollbarV and ScrollbarH SceneNodes. These are checked first
-    /// in hit_test() to make scrollbars hit-testable.
-    pub fn set_overlay_hit_regions_from_scene(&mut self, scene: &crate::core::scene::SceneGraph) {
-        self.overlay_hit_regions.clear();
-        Self::collect_overlay_regions(&scene.root, &mut self.overlay_hit_regions);
+    /// Called after paint_tree() with regions collected during paint.
+    /// Widgets register these via PaintContext::register_overlay_hit_region().
+    pub fn set_overlay_hit_regions(&mut self, regions: Vec<OverlayHitRegion>) {
+        self.overlay_hit_regions = regions;
 
         // RFC-HAL-087 Stage 2: Verify all overlay regions have valid tree IDs
         #[cfg(debug_assertions)]
@@ -1162,42 +1160,6 @@ impl WidgetTree {
                     "Overlay region contains invalid TreeWidgetId({})",
                     region.widget_id.0
                 ));
-            }
-        }
-    }
-
-    /// Recursively collect overlay regions from SceneNodes
-    fn collect_overlay_regions(
-        nodes: &[crate::core::scene::SceneNode],
-        out: &mut Vec<OverlayHitRegion>,
-    ) {
-        use crate::core::scene::SceneNode;
-        for node in nodes {
-            match node {
-                SceneNode::ScrollbarV(sb) => {
-                    out.push(OverlayHitRegion {
-                        abs_rect: sb.track_abs_rect,
-                        owner_abs_rect: sb.owner_abs_rect,
-                        widget_id: sb.widget_id,
-                    });
-                }
-                SceneNode::ScrollbarH(sb) => {
-                    out.push(OverlayHitRegion {
-                        abs_rect: sb.track_abs_rect,
-                        owner_abs_rect: sb.owner_abs_rect,
-                        widget_id: sb.widget_id,
-                    });
-                }
-                SceneNode::Clip(clip) => {
-                    Self::collect_overlay_regions(&clip.children, out);
-                }
-                SceneNode::Layer(layer) => {
-                    Self::collect_overlay_regions(&layer.children, out);
-                }
-                SceneNode::Scroll(scroll) => {
-                    Self::collect_overlay_regions(&scroll.children, out);
-                }
-                _ => {}
             }
         }
     }
@@ -2824,6 +2786,7 @@ mod tests {
     // RFC-HAL-088 Stage 5: SceneGraph Clip Node Tests
     // ========================================================================
 
+    use crate::core::paint::{Color, PaintSink, TextBackgroundSpan};
     use crate::core::scene::SceneNode;
     use crate::core::text_engine::{GlyphRun, TextEngine, TextMetrics};
     use crate::core::theme::Theme;
@@ -2862,8 +2825,8 @@ mod tests {
             _run: &GlyphRun,
             _x: f32,
             _y: f32,
-            _color: crate::core::scene::Color,
-            _builder: &mut crate::core::scene::SceneBuilder,
+            _color: Color,
+            _sink: &mut dyn PaintSink,
         ) {
         }
 
@@ -2872,9 +2835,9 @@ mod tests {
             _run: &GlyphRun,
             _x: f32,
             _y: f32,
-            _color: crate::core::scene::Color,
-            _backgrounds: Vec<crate::core::scene::TextBackgroundSpan>,
-            _builder: &mut crate::core::scene::SceneBuilder,
+            _color: Color,
+            _backgrounds: Vec<TextBackgroundSpan>,
+            _sink: &mut dyn PaintSink,
         ) {
         }
     }
@@ -2958,7 +2921,7 @@ mod tests {
         let timeline = crate::core::animation::Timeline::new();
         // RFC-HAL-145: Empty interpolated rects (no active transitions in this test)
         let interpolated_rects = std::collections::HashMap::new();
-        let scene = crate::core::app::paint_tree(
+        let (scene, _overlay_regions) = crate::core::app::paint_tree(
             &tree,
             root,
             &theme,
@@ -3014,7 +2977,7 @@ mod tests {
         let timeline = crate::core::animation::Timeline::new();
         // RFC-HAL-145: Empty interpolated rects (no active transitions in this test)
         let interpolated_rects = std::collections::HashMap::new();
-        let scene = crate::core::app::paint_tree(
+        let (scene, _overlay_regions) = crate::core::app::paint_tree(
             &tree,
             root,
             &theme,
@@ -3083,7 +3046,7 @@ mod tests {
         let timeline = crate::core::animation::Timeline::new();
         // RFC-HAL-145: Empty interpolated rects (no active transitions in this test)
         let interpolated_rects = std::collections::HashMap::new();
-        let scene = crate::core::app::paint_tree(
+        let (scene, _overlay_regions) = crate::core::app::paint_tree(
             &tree,
             root,
             &theme,
@@ -3149,7 +3112,7 @@ mod tests {
         let timeline = crate::core::animation::Timeline::new();
         // RFC-HAL-145: Empty interpolated rects (no active transitions in this test)
         let interpolated_rects = std::collections::HashMap::new();
-        let scene = crate::core::app::paint_tree(
+        let (scene, _overlay_regions) = crate::core::app::paint_tree(
             &tree,
             root,
             &theme,

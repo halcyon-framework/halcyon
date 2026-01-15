@@ -3,6 +3,7 @@ mod guard;
 
 use crate::compositor::SurfaceStackSnapshot;
 use crate::core::math::{Point, RectF};
+use crate::core::paint::{self, PaintSink};
 use crate::core::scene_identity::{SceneNodeKey, SceneNodeKind};
 use crate::utils::id::TreeWidgetId;
 use std::cell::UnsafeCell;
@@ -368,6 +369,44 @@ impl Color {
             g: g * a,
             b: b * a,
             a,
+        }
+    }
+}
+
+// ============================================================================
+// Conversions from paint:: types (PaintSink bridge)
+// ============================================================================
+
+impl From<paint::Color> for Color {
+    fn from(c: paint::Color) -> Self {
+        Self {
+            r: c.r,
+            g: c.g,
+            b: c.b,
+            a: c.a,
+        }
+    }
+}
+
+impl From<paint::RoundedCorners> for RoundedCorners {
+    fn from(rc: paint::RoundedCorners) -> Self {
+        Self {
+            tl: rc.tl,
+            tr: rc.tr,
+            bl: rc.bl,
+            br: rc.br,
+        }
+    }
+}
+
+impl From<paint::TextBackgroundSpan> for TextBackgroundSpan {
+    fn from(span: paint::TextBackgroundSpan) -> Self {
+        Self {
+            x_offset: span.x_offset,
+            y_offset: span.y_offset,
+            width: span.width,
+            height: span.height,
+            color: span.color.into(),
         }
     }
 }
@@ -1918,6 +1957,110 @@ impl SceneBuilder {
 impl Default for SceneBuilder {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+// ============================================================================
+// PaintSink Implementation (widget→scene bridge)
+// ============================================================================
+
+impl PaintSink for SceneBuilder {
+    fn begin_clip(&mut self, rect: RectF, rounded: Option<paint::RoundedCorners>) {
+        self.begin_clip(rect, rounded.map(|r| r.into()));
+    }
+
+    fn end_clip(&mut self) {
+        self.end_clip();
+    }
+
+    fn begin_scroll(&mut self, offset: (f32, f32)) {
+        self.begin_scroll(offset);
+    }
+
+    fn end_scroll(&mut self) {
+        self.end_scroll();
+    }
+
+    fn push_rect(
+        &mut self,
+        rect: RectF,
+        color: paint::Color,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        self.push_rect(rect, color.into(), z_index, key);
+    }
+
+    fn push_border_rect(
+        &mut self,
+        rect: RectF,
+        color: paint::Color,
+        border_width: f32,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        // Map to SceneBuilder's 7-param push_border_rect with:
+        // - transparent fill (border-only)
+        // - color as border_color
+        // - 0.0 radius (no rounding)
+        self.push_border_rect(
+            rect,
+            Color::TRANSPARENT,
+            color.into(),
+            border_width,
+            0.0,
+            z_index,
+            key,
+        );
+    }
+
+    fn push_rounded_rect(
+        &mut self,
+        rect: RectF,
+        color: paint::Color,
+        corners: paint::RoundedCorners,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        // Extract uniform radius (use tl as representative)
+        // For non-uniform corners, SceneBuilder would need per-corner support
+        let radius = corners.tl;
+        self.push_rounded_rect(rect, color.into(), radius, z_index, key);
+    }
+
+    fn push_text_with_backgrounds(
+        &mut self,
+        run: &crate::core::text_engine::GlyphRun,
+        x: f32,
+        y: f32,
+        color: paint::Color,
+        backgrounds: Vec<paint::TextBackgroundSpan>,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        let scene_backgrounds: Vec<TextBackgroundSpan> =
+            backgrounds.into_iter().map(|b| b.into()).collect();
+        self.push_text_with_backgrounds(
+            Point::new(x, y),
+            run.text.clone(),
+            run.font_size,
+            color.into(),
+            scene_backgrounds,
+            z_index,
+            key,
+        );
+    }
+
+    fn set_current_painting_widget(&mut self, widget_id: u64) {
+        #[cfg(debug_assertions)]
+        self.set_current_painting_widget(widget_id);
+        #[cfg(not(debug_assertions))]
+        let _ = widget_id;
+    }
+
+    fn clear_current_painting_widget(&mut self) {
+        #[cfg(debug_assertions)]
+        self.clear_current_painting_widget();
     }
 }
 

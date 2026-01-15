@@ -7,7 +7,7 @@ use crate::core::event::{FusedInputEvent, KeyCode};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::overlay_root::DismissPolicy;
-use crate::core::scene::Color;
+use crate::core::paint::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;

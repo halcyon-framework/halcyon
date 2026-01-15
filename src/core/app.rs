@@ -1116,7 +1116,7 @@ pub fn build_scene(
     // RFC-HAL-145: Paint uses pre-computed interpolated rects, no rect authority active.
     // RFC-HAL-146: Paint phase authority permits visual state mutations (animation reads, caret blink).
     // INV-PAINT-NO-RECT-MUTATE: Paint phase may not mutate rects under any authority.
-    let scene = {
+    let (scene, overlay_hit_regions) = {
         let _paint_authority = PaintAuthorityGuard::enter();
         paint_tree(
             widget_tree,
@@ -1134,8 +1134,8 @@ pub fn build_scene(
     #[cfg(debug_assertions)]
     crate::core::animation::debug_mark_layout_ended();
 
-    // RFC-HAL-086 Stage 8: Extract overlay hit regions from scene for hit-testing
-    widget_tree.set_overlay_hit_regions_from_scene(&scene);
+    // RFC-HAL-086 Stage 8: Set overlay hit regions from paint-collected data
+    widget_tree.set_overlay_hit_regions(overlay_hit_regions);
 
     // RFC-HAL-087 Stage 2: Verify tree consistency after scene build
     #[cfg(debug_assertions)]
@@ -1447,11 +1447,14 @@ pub fn paint_tree(
     frame_time_ms: u64,
     timeline: &crate::core::animation::Timeline,
     interpolated_rects: &InterpolatedVisualRects,
-) -> SceneGraph {
+) -> (SceneGraph, Vec<crate::core::widget_tree::OverlayHitRegion>) {
     let mut scene_builder = SceneBuilder::new();
 
     // Set clear color from theme (fixes black background issue)
-    scene_builder.set_clear_color(theme.colors.surfaces.base0);
+    scene_builder.set_clear_color(theme.colors.surfaces.base0.into());
+
+    // Collect overlay hit regions during paint (scrollbars, etc.)
+    let mut overlay_hit_regions = Vec::new();
 
     let mut cx = PaintContext::new(
         tree,
@@ -1461,13 +1464,14 @@ pub fn paint_tree(
         frame_time_ms,
         timeline,
         interpolated_rects,
+        &mut overlay_hit_regions,
     );
 
     // RFC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
     // RFC-HAL-035: Start with ancestor_dirty=false; root determines its own dirtiness
     paint_node(root, &mut cx, false);
 
-    scene_builder.build()
+    (scene_builder.build(), overlay_hit_regions)
 }
 
 /// THE HALCYON COORDINATE MODEL - RFC-HAL-024 Stage 7
@@ -1631,13 +1635,44 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
         #[cfg(debug_assertions)]
         if std::env::var("HALCYON_DEBUG_CLIPS").is_ok() {
             // Draw colored outline for clip rect (z-order 100 to appear on top)
-            let outline_color = crate::core::scene::Color::from_srgb(1.0, 0.0, 1.0, 0.8); // Magenta
-            cx.scene.push_border_rect(
-                abs_clip,
-                crate::core::scene::Color::TRANSPARENT,
+            // Using 4 edge rectangles since PaintSink has simplified push_border_rect
+            let outline_color = crate::core::paint::Color::from_srgb(1.0, 0.0, 1.0, 0.8); // Magenta
+            let bw = 2.0; // border width
+            // Top edge
+            cx.scene.push_rect(
+                RectF::new(abs_clip.x, abs_clip.y, abs_clip.width, bw),
                 outline_color,
-                2.0,
-                0.0,
+                100,
+                cx.scene_key,
+            );
+            // Bottom edge
+            cx.scene.push_rect(
+                RectF::new(
+                    abs_clip.x,
+                    abs_clip.y + abs_clip.height - bw,
+                    abs_clip.width,
+                    bw,
+                ),
+                outline_color,
+                100,
+                cx.scene_key,
+            );
+            // Left edge
+            cx.scene.push_rect(
+                RectF::new(abs_clip.x, abs_clip.y, bw, abs_clip.height),
+                outline_color,
+                100,
+                cx.scene_key,
+            );
+            // Right edge
+            cx.scene.push_rect(
+                RectF::new(
+                    abs_clip.x + abs_clip.width - bw,
+                    abs_clip.y,
+                    bw,
+                    abs_clip.height,
+                ),
+                outline_color,
                 100,
                 cx.scene_key,
             );

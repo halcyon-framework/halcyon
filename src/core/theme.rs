@@ -1,4 +1,4 @@
-use crate::core::scene::Color;
+use crate::core::paint::Color;
 use crate::core::style::StyleSpec;
 
 // ============================================================================

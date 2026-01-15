@@ -1,12 +1,21 @@
+// ============================================================================
+// Widget Authority Firewall Modules
+// ============================================================================
+
+pub mod forbidden;
+pub mod guard;
+
+// ============================================================================
+
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::scene::SceneBuilder;
+use crate::core::paint::{Color, PaintSink, RoundedCorners};
 use crate::core::scene_identity::SceneNodeKey;
 use crate::core::scroll_container::ScrollContainer;
 use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
-use crate::core::widget_tree::WidgetTree;
+use crate::core::widget_tree::{OverlayHitRegion, WidgetTree};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use std::any::Any;
 
@@ -334,7 +343,7 @@ impl<'a> LayoutContext<'a> {
 /// Context provided during paint phase
 pub struct PaintContext<'a> {
     pub tree: &'a WidgetTree,
-    pub scene: &'a mut SceneBuilder,
+    pub scene: &'a mut dyn PaintSink,
     pub theme: &'a Theme,
     pub text_engine: &'a mut dyn TextEngine,
     /// RFC-HAL-101 Stage-4C: Frame time in milliseconds for caret blinking
@@ -345,6 +354,9 @@ pub struct PaintContext<'a> {
     /// Computed under TransitionAuthority BEFORE paint begins.
     /// LT-INV-31: Interpolation is paint-only (read-only access here).
     interpolated_rects: &'a crate::core::layout_transition::InterpolatedVisualRects,
+    /// Overlay hit regions collected during paint (scrollbars, etc.)
+    /// Widgets register these directly instead of extracting from scene.
+    overlay_hit_regions: &'a mut Vec<OverlayHitRegion>,
     // ========================================================================
     // RFC-HAL-083 Phase-2/10: Identity Plumbing (FROZEN)
     //
@@ -352,7 +364,7 @@ pub struct PaintContext<'a> {
     // explicit RFC-HAL-083 Phase-3.
     //
     // - Identity is WIDGET-OWNED ONLY. PaintContext just passes it through.
-    // - SceneBuilder NEVER invents identity.
+    // - PaintSink NEVER invents identity.
     // - `scene_key == None` means ephemeral nodes (recreated every frame).
     // - Phase-10: Identity scopes must not be nested or cross-widget.
     // ========================================================================
@@ -367,12 +379,13 @@ pub struct PaintContext<'a> {
 impl<'a> PaintContext<'a> {
     pub fn new(
         tree: &'a WidgetTree,
-        scene: &'a mut SceneBuilder,
+        scene: &'a mut dyn PaintSink,
         theme: &'a Theme,
         text_engine: &'a mut dyn TextEngine,
         frame_time_ms: u64,
         timeline: &'a crate::core::animation::Timeline,
         interpolated_rects: &'a crate::core::layout_transition::InterpolatedVisualRects,
+        overlay_hit_regions: &'a mut Vec<OverlayHitRegion>,
     ) -> Self {
         Self {
             tree,
@@ -382,10 +395,19 @@ impl<'a> PaintContext<'a> {
             frame_time_ms,
             timeline,
             interpolated_rects,
+            overlay_hit_regions,
             scene_key: None,
             #[cfg(debug_assertions)]
             scene_key_active: false,
         }
+    }
+
+    /// Register an overlay hit region (scrollbars, etc.) during paint.
+    ///
+    /// Widgets call this to register hit-testable overlays directly,
+    /// avoiding scene→widget_tree backflow.
+    pub fn register_overlay_hit_region(&mut self, region: OverlayHitRegion) {
+        self.overlay_hit_regions.push(region);
     }
 
     /// RFC-HAL-083: Temporarily set a scene node key for all push_* calls within `f`.
@@ -890,7 +912,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Returns None for no rounding (fast scissor path)
     /// Returns Some(RoundedCorners) for GPU-based rounded clipping
     /// Only called when clip_bounds() returns Some(_)
-    fn clip_bounds_rounded(&self) -> Option<crate::core::scene::RoundedCorners> {
+    fn clip_bounds_rounded(&self) -> Option<RoundedCorners> {
         None
     }
 
@@ -964,7 +986,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Return text info if this widget displays text
     /// Returns (text, font_size, color) for widgets like Label
     /// Used by Button to paint text with proper centering
-    fn text_info(&self) -> Option<(&str, f32, crate::core::scene::Color)> {
+    fn text_info(&self) -> Option<(&str, f32, Color)> {
         None
     }
 

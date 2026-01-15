@@ -16,6 +16,7 @@ pub mod layout;
 pub mod layout_transition;
 pub mod math;
 pub mod overlay_root;
+pub mod paint;
 pub mod paragraph;
 pub mod rect_authority;
 pub mod scene;

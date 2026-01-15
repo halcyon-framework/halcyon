@@ -1,5 +1,5 @@
 use crate::core::math::RectF;
-use crate::core::scene::{Color, SceneBuilder, TextBackgroundSpan};
+use crate::core::paint::{Color, PaintSink, TextBackgroundSpan};
 use crate::core::text_shaper::TextShaper;
 
 /// A single shaped glyph with position information
@@ -242,7 +242,7 @@ pub trait TextEngine {
     /// Draw a shaped glyph run into the scene graph
     /// x, y specify the top-left origin position (not baseline).
     /// Baseline-origin semantics will be introduced in the typography overhaul.
-    fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, builder: &mut SceneBuilder);
+    fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, sink: &mut dyn PaintSink);
 
     /// RFC-EXIT-A1: Draw a shaped glyph run with background spans.
     ///
@@ -258,7 +258,7 @@ pub trait TextEngine {
         y: f32,
         color: Color,
         backgrounds: Vec<TextBackgroundSpan>,
-        builder: &mut SceneBuilder,
+        sink: &mut dyn PaintSink,
     );
 
     /// Optional access to the underlying TextShaper implementation.
@@ -306,7 +306,7 @@ pub fn text_debug_enabled() -> bool {
 /// * `metrics` - Font metrics used for placement (ascent, descent)
 /// * `layer` - Z-layer for overlay (should be above text)
 pub fn draw_text_debug_overlay(
-    scene: &mut SceneBuilder,
+    sink: &mut dyn PaintSink,
     control_rect: RectF,
     text_top_y: f32,
     baseline_y: f32,
@@ -321,19 +321,49 @@ pub fn draw_text_debug_overlay(
     let green = Color::from_srgb(0.0, 1.0, 0.0, 0.8);
     let magenta = Color::from_srgb(1.0, 0.0, 1.0, 0.6);
 
-    // Control rect bounds (cyan border)
-    scene.push_border_rect(
-        control_rect,
-        Color::TRANSPARENT,
+    // Control rect bounds (cyan border) - draw as 4 edge rects
+    let bw = 1.0; // border width
+    // Top edge
+    sink.push_rect(
+        RectF::new(control_rect.x, control_rect.y, control_rect.width, bw),
         cyan,
-        1.0,
-        0.0,
+        layer,
+        None,
+    );
+    // Bottom edge
+    sink.push_rect(
+        RectF::new(
+            control_rect.x,
+            control_rect.y + control_rect.height - bw,
+            control_rect.width,
+            bw,
+        ),
+        cyan,
+        layer,
+        None,
+    );
+    // Left edge
+    sink.push_rect(
+        RectF::new(control_rect.x, control_rect.y, bw, control_rect.height),
+        cyan,
+        layer,
+        None,
+    );
+    // Right edge
+    sink.push_rect(
+        RectF::new(
+            control_rect.x + control_rect.width - bw,
+            control_rect.y,
+            bw,
+            control_rect.height,
+        ),
+        cyan,
         layer,
         None,
     );
 
     // Baseline (green line)
-    scene.push_rect(
+    sink.push_rect(
         RectF::new(control_rect.x, baseline_y, control_rect.width, 1.0),
         green,
         layer + 1,
@@ -341,7 +371,7 @@ pub fn draw_text_debug_overlay(
     );
 
     // Glyph box top (magenta line) - derived from text_top_y
-    scene.push_rect(
+    sink.push_rect(
         RectF::new(control_rect.x, text_top_y, control_rect.width, 1.0),
         magenta,
         layer,
@@ -350,7 +380,7 @@ pub fn draw_text_debug_overlay(
 
     // Glyph box bottom (magenta line) - baseline + descent
     let glyph_bottom_y = baseline_y + metrics.descent;
-    scene.push_rect(
+    sink.push_rect(
         RectF::new(control_rect.x, glyph_bottom_y, control_rect.width, 1.0),
         magenta,
         layer,

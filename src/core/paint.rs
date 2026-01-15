@@ -1,0 +1,303 @@
+//! Paint Abstraction Layer
+//!
+//! This module defines scene-agnostic types and traits for widget painting.
+//! Widgets depend on this module, NOT on `core::scene`. The scene module
+//! implements `PaintSink` to bridge widgets to the actual scene graph.
+//!
+//! # Authority Contract
+//!
+//! - Widgets import `core::paint` for all painting operations
+//! - `core::scene` imports `core::paint` and implements `PaintSink`
+//! - Widgets NEVER import `core::scene` directly
+//!
+//! This creates a one-way dependency: widget → paint ← scene
+
+use crate::core::math::{Point, RectF};
+use crate::core::scene_identity::SceneNodeKey;
+use crate::core::text_engine::GlyphRun;
+
+// ============================================================================
+// COLOR (owned by paint, not scene)
+// ============================================================================
+
+/// Convert a single channel from sRGB to linear space.
+#[inline]
+pub fn srgb_to_linear(s: f32) -> f32 {
+    if s <= 0.04045 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Decode hex value to sRGB floats [0-1].
+#[inline]
+pub const fn decode_hex_srgb(hex: u32) -> [f32; 3] {
+    [
+        ((hex >> 16) & 0xFF) as f32 / 255.0,
+        ((hex >> 8) & 0xFF) as f32 / 255.0,
+        (hex & 0xFF) as f32 / 255.0,
+    ]
+}
+
+/// Color in LINEAR RGBA format (0.0-1.0 range)
+///
+/// **COLOR SPACE CONTRACT**: All Color values are stored in LINEAR space.
+/// Use `from_hex` or `from_srgb` for UI/theme colors (they convert from sRGB).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Color {
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub a: f32,
+}
+
+impl Color {
+    /// Create color from hex value (interpreted as sRGB, converted to linear).
+    #[inline]
+    pub fn from_hex(hex: u32) -> Self {
+        let [r, g, b] = decode_hex_srgb(hex);
+        Self {
+            r: srgb_to_linear(r),
+            g: srgb_to_linear(g),
+            b: srgb_to_linear(b),
+            a: 1.0,
+        }
+    }
+
+    /// Create color from sRGB components (converted to linear).
+    #[inline]
+    pub fn from_srgb(r: f32, g: f32, b: f32, a: f32) -> Self {
+        Self {
+            r: srgb_to_linear(r),
+            g: srgb_to_linear(g),
+            b: srgb_to_linear(b),
+            a,
+        }
+    }
+
+    /// Create color from linear RGBA components (no conversion).
+    #[inline]
+    pub const fn from_linear(r: f32, g: f32, b: f32, a: f32) -> Self {
+        Self { r, g, b, a }
+    }
+
+    /// Create a fully transparent color.
+    pub const TRANSPARENT: Self = Self {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 0.0,
+    };
+
+    /// Create a fully opaque white.
+    pub const WHITE: Self = Self {
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
+        a: 1.0,
+    };
+
+    /// Create a fully opaque black.
+    pub const BLACK: Self = Self {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 1.0,
+    };
+
+    /// Return a copy with modified alpha.
+    #[inline]
+    pub fn with_alpha(self, a: f32) -> Self {
+        Self { a, ..self }
+    }
+
+    /// Premultiply alpha into RGB channels.
+    #[inline]
+    pub fn premultiply(self) -> Self {
+        Self {
+            r: self.r * self.a,
+            g: self.g * self.a,
+            b: self.b * self.a,
+            a: self.a,
+        }
+    }
+}
+
+impl Default for Color {
+    fn default() -> Self {
+        Self::TRANSPARENT
+    }
+}
+
+// ============================================================================
+// ROUNDED CORNERS (owned by paint, not scene)
+// ============================================================================
+
+/// Rounded corner radii for rectangles.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RoundedCorners {
+    pub tl: f32, // top-left
+    pub tr: f32, // top-right
+    pub bl: f32, // bottom-left
+    pub br: f32, // bottom-right
+}
+
+impl RoundedCorners {
+    /// Create uniform rounded corners (all corners same radius).
+    pub fn uniform(radius: f32) -> Self {
+        Self {
+            tl: radius,
+            tr: radius,
+            bl: radius,
+            br: radius,
+        }
+    }
+
+    /// Create rounded corners with individual radii.
+    pub fn new(tl: f32, tr: f32, bl: f32, br: f32) -> Self {
+        Self { tl, tr, bl, br }
+    }
+
+    /// Check if all corners are zero (no rounding).
+    pub fn is_zero(&self) -> bool {
+        self.tl == 0.0 && self.tr == 0.0 && self.bl == 0.0 && self.br == 0.0
+    }
+}
+
+impl Default for RoundedCorners {
+    fn default() -> Self {
+        Self {
+            tl: 0.0,
+            tr: 0.0,
+            bl: 0.0,
+            br: 0.0,
+        }
+    }
+}
+
+// ============================================================================
+// TEXT BACKGROUND SPAN (owned by paint, not scene)
+// ============================================================================
+
+/// Background span for text rendering (selection, highlights, etc.)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextBackgroundSpan {
+    /// X offset from text position (logical pixels)
+    pub x_offset: f32,
+    /// Y offset from text position (logical pixels)
+    pub y_offset: f32,
+    /// Width of background span (logical pixels)
+    pub width: f32,
+    /// Height of background span (logical pixels)
+    pub height: f32,
+    /// Background color
+    pub color: Color,
+}
+
+// ============================================================================
+// Z-INDEX (owned by paint, not scene)
+// ============================================================================
+
+/// Z-ordering index for paint operations.
+pub type ZIndex = u32;
+
+// ============================================================================
+// LAYER CONSTANTS (owned by paint, not scene)
+// ============================================================================
+
+/// Layer for normal content (widgets, backgrounds).
+pub const LAYER_CONTENT: ZIndex = 2;
+
+/// Layer for focus rings (above content).
+pub const LAYER_FOCUS: ZIndex = 5;
+
+/// Layer for scrollbars (above focus rings).
+pub const LAYER_SCROLLBAR: ZIndex = 7;
+
+/// Layer for overlays (tooltips, modals, dropdowns).
+pub const LAYER_OVERLAY: ZIndex = 10;
+
+// ============================================================================
+// PAINT SINK TRAIT
+// ============================================================================
+
+/// Scene-agnostic interface for widget painting operations.
+///
+/// Widgets call these methods through `PaintContext.sink`. The actual
+/// implementation lives in `core::scene` (SceneBuilder implements PaintSink).
+///
+/// This trait exists to break the dependency cycle:
+/// - Widgets need to paint → they use PaintSink
+/// - SceneBuilder implements PaintSink → it can receive widget paint calls
+/// - Widgets never import SceneBuilder directly
+pub trait PaintSink {
+    // ========================================================================
+    // Clip/Scroll Stack Management
+    // ========================================================================
+
+    /// Begin a clip region. Must be paired with `end_clip`.
+    fn begin_clip(&mut self, rect: RectF, rounded: Option<RoundedCorners>);
+
+    /// End the current clip region.
+    fn end_clip(&mut self);
+
+    /// Begin a scroll offset. Must be paired with `end_scroll`.
+    fn begin_scroll(&mut self, offset: (f32, f32));
+
+    /// End the current scroll offset.
+    fn end_scroll(&mut self);
+
+    // ========================================================================
+    // Primitive Drawing
+    // ========================================================================
+
+    /// Push a solid rectangle.
+    fn push_rect(&mut self, rect: RectF, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>);
+
+    /// Push a border rectangle (outline only).
+    fn push_border_rect(
+        &mut self,
+        rect: RectF,
+        color: Color,
+        border_width: f32,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    );
+
+    /// Push a rounded rectangle.
+    fn push_rounded_rect(
+        &mut self,
+        rect: RectF,
+        color: Color,
+        corners: RoundedCorners,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    );
+
+    // ========================================================================
+    // Text Drawing
+    // ========================================================================
+
+    /// Push text with background spans (for selection, caret, highlights).
+    fn push_text_with_backgrounds(
+        &mut self,
+        run: &GlyphRun,
+        x: f32,
+        y: f32,
+        color: Color,
+        backgrounds: Vec<TextBackgroundSpan>,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    );
+
+    // ========================================================================
+    // Debug/Identity Hooks
+    // ========================================================================
+
+    /// Set current painting widget for debug tracking.
+    fn set_current_painting_widget(&mut self, widget_id: u64);
+
+    /// Clear current painting widget.
+    fn clear_current_painting_widget(&mut self);
+}

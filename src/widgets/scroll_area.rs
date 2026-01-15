@@ -33,14 +33,14 @@ use crate::core::deferred_wiring::{Deferred, DeferredWiring};
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
-use crate::core::scene::LAYER_SCROLLBAR;
+use crate::core::paint::{LAYER_SCROLLBAR, RoundedCorners};
 use crate::core::scroll_container::{HorizontalScrollLink, ScrollContainer};
 use crate::core::scroll_link::ScrollAxis;
 use crate::core::scroll_state::{
     AnchorId, AnchorResolver, ScrollAnchor, ScrollGroupId, ScrollState,
 };
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
+use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::scrollbar::{ScrollbarH, ScrollbarV};
 
@@ -1427,7 +1427,7 @@ impl Widget for ScrollArea {
     }
 
     /// RFC-R-020 Stage 6: Disabled for now (pipeline validated, no forced rounding)
-    fn clip_bounds_rounded(&self) -> Option<crate::core::scene::RoundedCorners> {
+    fn clip_bounds_rounded(&self) -> Option<crate::core::paint::RoundedCorners> {
         None
     }
 
@@ -1566,15 +1566,19 @@ impl ScrollArea {
                 scroll_y,
             );
 
-            // Hit rect for scene overlay - offset by inset to align with content
+            // Hit rect for overlay - offset by inset to align with content
             let abs_hit = RectF::new(
                 rect.x + layout.hit_rect.x,
                 rect.y + inset + layout.hit_rect.y,
                 layout.hit_rect.width,
                 layout.hit_rect.height,
             );
-            cx.scene
-                .push_scrollbar_v(abs_hit, rect, tree_widget_id, cx.scene_key);
+            // Register overlay hit region directly (no scene backflow)
+            cx.register_overlay_hit_region(OverlayHitRegion {
+                abs_rect: abs_hit,
+                owner_abs_rect: rect,
+                widget_id: tree_widget_id,
+            });
 
             // Convert thumb to absolute coords for rendering - offset by inset
             let abs_thumb = RectF::new(
@@ -1588,7 +1592,7 @@ impl ScrollArea {
             cx.scene.push_rounded_rect(
                 abs_thumb,
                 thumb_color,
-                corner_radius,
+                RoundedCorners::uniform(corner_radius),
                 LAYER_SCROLLBAR,
                 cx.scene_key,
             );
@@ -1612,15 +1616,19 @@ impl ScrollArea {
                 scroll_x,
             );
 
-            // Hit rect for scene overlay - offset by inset to align with content
+            // Hit rect for overlay - offset by inset to align with content
             let abs_hit = RectF::new(
                 rect.x + inset + layout.hit_rect.x,
                 rect.y + inset + layout.hit_rect.y,
                 layout.hit_rect.width,
                 layout.hit_rect.height,
             );
-            cx.scene
-                .push_scrollbar_h(abs_hit, rect, tree_widget_id, cx.scene_key);
+            // Register overlay hit region directly (no scene backflow)
+            cx.register_overlay_hit_region(OverlayHitRegion {
+                abs_rect: abs_hit,
+                owner_abs_rect: rect,
+                widget_id: tree_widget_id,
+            });
 
             // Convert thumb to absolute coords for rendering - offset by inset
             let abs_thumb = RectF::new(
@@ -1634,7 +1642,7 @@ impl ScrollArea {
             cx.scene.push_rounded_rect(
                 abs_thumb,
                 thumb_color,
-                corner_radius,
+                RoundedCorners::uniform(corner_radius),
                 LAYER_SCROLLBAR,
                 cx.scene_key,
             );

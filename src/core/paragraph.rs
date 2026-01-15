@@ -16,7 +16,7 @@
 //! for all text layout needs. The legacy `LineBreaker` in `text_linebreaker.rs`
 //! is deprecated.
 
-use crate::core::scene::Color;
+use crate::core::paint::Color;
 use crate::core::text_engine::TextMetrics;
 use crate::core::text_shaper::{ShapedCluster, TextShaper};
 use crate::platform::font_manager::{

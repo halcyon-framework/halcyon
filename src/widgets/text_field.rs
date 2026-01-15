@@ -33,7 +33,7 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
-use crate::core::scene::TextBackgroundSpan;
+use crate::core::paint::TextBackgroundSpan;
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::text_edit_delegate as delegate;
 use crate::core::text_edit_policy::{
@@ -761,42 +761,26 @@ impl Widget for TextField {
 
             // Draw caret even when empty (for empty field with focus)
             if self.focused && self.blink_caret_visible.get() {
-                let caret_background = vec![TextBackgroundSpan {
-                    x_offset: 0.0,
-                    y_offset: 0.0,
-                    width: t.typography.caret_thickness,
-                    height: caret_height,
-                    color: t.colors.accents.primary,
-                }];
-                cx.scene.push_text_with_backgrounds(
-                    Point::new(text_viewport.x, text_top_y),
-                    String::new(),
-                    font_size,
-                    t.colors.accents.primary,
-                    caret_background,
-                    0,
-                    cx.scene_key,
+                let caret_rect = RectF::new(
+                    text_viewport.x,
+                    text_top_y,
+                    t.typography.caret_thickness,
+                    caret_height,
                 );
+                cx.scene
+                    .push_rect(caret_rect, t.colors.accents.primary, 0, cx.scene_key);
             }
         } else {
             // No text and no placeholder - just draw caret if focused
             if self.focused && self.blink_caret_visible.get() {
-                let caret_background = vec![TextBackgroundSpan {
-                    x_offset: 0.0,
-                    y_offset: 0.0,
-                    width: t.typography.caret_thickness,
-                    height: caret_height,
-                    color: t.colors.accents.primary,
-                }];
-                cx.scene.push_text_with_backgrounds(
-                    Point::new(text_viewport.x, text_top_y),
-                    String::new(),
-                    font_size,
-                    t.colors.accents.primary,
-                    caret_background,
-                    0,
-                    cx.scene_key,
+                let caret_rect = RectF::new(
+                    text_viewport.x,
+                    text_top_y,
+                    t.typography.caret_thickness,
+                    caret_height,
                 );
+                cx.scene
+                    .push_rect(caret_rect, t.colors.accents.primary, 0, cx.scene_key);
             }
         }
 
