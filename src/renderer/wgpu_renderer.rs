@@ -1115,6 +1115,12 @@ impl WgpuRenderer {
             return Ok(None);
         }
 
+        // RFC-HAL-081 Phase 1: Log compositor surface stack for verification
+        // This confirms the compositor → SceneFrame → DrawPlan → Renderer pipeline works.
+        if let Some(ref stack) = draw_plan.surface_stack {
+            tracing::trace!("RFC-HAL-081: Rendering with {} surfaces", stack.len());
+        }
+
         #[cfg(debug_assertions)]
         self.rasterization_count.set(0);
 

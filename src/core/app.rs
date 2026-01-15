@@ -1,3 +1,4 @@
+use crate::compositor::Compositor;
 use crate::core::event::{FusedInputEvent, RawInputEvent};
 use crate::core::event_router::EventRouter;
 use crate::core::input_fusion::InputFusion;
@@ -1821,6 +1822,12 @@ pub fn run_ui_loop<F>(
     // RFC-HAL-078 Stage 2: Engine-owned storage for active layout transitions
     // RFC-HAL-078 FIX: Candidate collection buffer now local to build_scene
     let mut active_layout_transitions = ActiveLayoutTransitions::new();
+    // RFC-HAL-081 Phase 1: Single-window compositor for surface ordering
+    let viewport_rect = RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height);
+    let mut compositor = Compositor::new(viewport_rect);
+    // Create base surface covering the viewport (scene_key 1 = main scene content)
+    let base_surface = compositor.create_surface(0, viewport_rect);
+    compositor.set_surface_scene_key(base_surface, 1);
 
     loop {
         // 1. Drain all available RawInputEvents, handle resize
@@ -1832,6 +1839,10 @@ pub fn run_ui_loop<F>(
                     // RFC-HAL-044: Handle resize events to update constraints
                     if let RawInputEvent::Resize { width, height } = &raw_event {
                         constraints = Constraints::loose(Size::new(*width, *height));
+                        // RFC-HAL-081 Phase 1: Update compositor viewport and base surface
+                        let new_viewport = RectF::new(0.0, 0.0, *width, *height);
+                        compositor.set_viewport(new_viewport);
+                        compositor.set_surface_bounds(base_surface, new_viewport);
                     }
                     input_fusion.process_raw(raw_event, &mut fused_events);
                 }
@@ -2009,7 +2020,9 @@ pub fn run_ui_loop<F>(
 
         // 11. Create and publish SceneFrame to swapchain (RFC-HAL-045)
         // RFC-HAL-041: Use frame_time.now for scene timestamp
-        let frame = SceneFrame::new(frame_time.now, frame_id, scene);
+        // RFC-HAL-081 Phase 1: Include compositor surface stack in frame
+        let surface_snapshot = compositor.snapshot();
+        let frame = SceneFrame::with_surfaces(frame_time.now, frame_id, scene, surface_snapshot);
         frame_id += 1;
 
         // RFC-HAL-045: Publish to triple-buffer swapchain

@@ -190,7 +190,9 @@ fn main() {
                             // RFC-HAL-045: Get latest frame from swapchain
                             if let Some(frame) = scene_swapchain.latest() {
                                 // RFC-HAL-084: Build phase — consume scene to produce DrawPlan
-                                let draw_plan = draw_plan_builder.build(&frame.scene);
+                                // RFC-HAL-081: Pass compositor surface stack for renderer consumption
+                                let draw_plan = draw_plan_builder
+                                    .build_with_surfaces(&frame.scene, frame.surface_stack.clone());
                                 // RFC-HAL-084: Compile phase — GPU buffer uploads
                                 match renderer.compile(&draw_plan) {
                                     Ok(Some(compiled)) => {
