@@ -1902,8 +1902,9 @@ impl SceneBuilder {
         // Release-grade allowlist: ONLY layout-owned text paths
         // Examples and debug overlays MUST use push_text_probe (debug-only API)
         let is_authorized = file_normalized.contains("text_engine") // TextEngine impls
-            || file_normalized.contains("/widgets/")                 // Widget internals
-            || file_normalized.contains("widgets/"); // Normalized path
+            || file_normalized.contains("/widgets/")                // Widget internals
+            || file_normalized.contains("widgets/")                 // Normalized path
+            || file_normalized.contains("scene/mod"); // PaintSink bridge (calls from PaintSink impl)
 
         if !is_authorized {
             panic!(
