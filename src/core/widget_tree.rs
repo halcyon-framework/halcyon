@@ -957,6 +957,11 @@ impl WidgetTree {
     /// Mark a node as needing layout, propagating dirty flag up to ancestors
     /// RFC-HAL-026 Rule 4: Upward propagation stops at already-dirty ancestor or root
     pub fn mark_layout_dirty(&mut self, node_id: NodeId) {
+        // HAL_AUDIT_INVALIDATION: Track invalidation calls
+        crate::core::app::profiler_inc_invalidation(
+            crate::core::rect_authority::is_layout_authority_active(),
+        );
+
         // Get the node and mark it dirty, capturing parent for propagation
         let parent_id = match self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
             None => return,

@@ -184,6 +184,10 @@ mod resize_profiler {
         pub layout_time_us: u64,
         pub text_time_us: u64,
         pub frames: u32,
+        /// HAL_AUDIT_INVALIDATION: count of mark_layout_dirty calls
+        pub invalidation_count: u32,
+        /// HAL_AUDIT_INVALIDATION: count of invalidations while LayoutAuthorityGuard held
+        pub invalidation_during_layout: u32,
         last_report: Option<Instant>,
     }
 
@@ -203,7 +207,7 @@ mod resize_profiler {
                     eprintln!(
                         "[HAL_PROFILE_RESIZE] fps={:.0} resize_ev={} mouse_ev={} layout_pass={} \
                          wrap_calls={} child_calls={} relayout_calls={} text_calls={} \
-                         layout_ms={:.1} text_ms={:.1}",
+                         layout_ms={:.1} text_ms={:.1} inval={} inval_in_layout={}",
                         fps,
                         self.resize_events,
                         self.mouse_move_events,
@@ -214,6 +218,8 @@ mod resize_profiler {
                         self.text_measure_calls,
                         self.layout_time_us as f32 / 1000.0,
                         self.text_time_us as f32 / 1000.0,
+                        self.invalidation_count,
+                        self.invalidation_during_layout,
                     );
                     // Reset counters
                     self.resize_events = 0;
@@ -226,6 +232,8 @@ mod resize_profiler {
                     self.layout_time_us = 0;
                     self.text_time_us = 0;
                     self.frames = 0;
+                    self.invalidation_count = 0;
+                    self.invalidation_during_layout = 0;
                     self.last_report = Some(now);
                     return true;
                 }
@@ -306,11 +314,24 @@ mod resize_profiler {
             });
         }
     }
+
+    /// HAL_AUDIT_INVALIDATION: Track layout invalidation calls
+    pub fn inc_invalidation(during_layout: bool) {
+        if is_enabled() {
+            COUNTERS.with(|c| {
+                let mut counters = c.borrow_mut();
+                counters.invalidation_count += 1;
+                if during_layout {
+                    counters.invalidation_during_layout += 1;
+                }
+            });
+        }
+    }
 }
 
 pub use resize_profiler::{
     add_layout_time_us as profiler_add_layout_time_us,
-    add_text_time_us as profiler_add_text_time_us,
+    add_text_time_us as profiler_add_text_time_us, inc_invalidation as profiler_inc_invalidation,
     inc_layout_child_call as profiler_inc_layout_child_call,
     inc_layout_pass as profiler_inc_layout_pass,
     inc_layout_wrap_call as profiler_inc_layout_wrap_call,
