@@ -270,6 +270,34 @@ impl SurfaceStack {
             .unwrap_or(false)
     }
 
+    /// RFC-HAL-081C: Get the parent surface of an overlay.
+    ///
+    /// Returns `Some(parent_id)` if `id` is an overlay surface.
+    /// Returns `None` if `id` is a base surface or does not exist.
+    pub(super) fn overlay_parent(&self, id: SurfaceId) -> Option<SurfaceId> {
+        self.get_state(id).and_then(|s| s.parent_surface)
+    }
+
+    /// RFC-HAL-081C: Get all overlay children of a base surface.
+    ///
+    /// Returns overlay IDs in ascending z-index order (matching stack ordering).
+    /// Returns empty if `parent` does not exist or is not a base surface.
+    pub(super) fn overlays_of(&self, parent: SurfaceId) -> Vec<SurfaceId> {
+        // Verify parent exists and is a base surface
+        let parent_state = match self.get_state(parent) {
+            Some(s) if s.is_base() => s,
+            _ => return Vec::new(),
+        };
+        let _ = parent_state; // Used only for validation
+
+        // Collect overlays with this parent, already sorted by z_index
+        self.surfaces
+            .iter()
+            .filter(|s| s.parent_surface == Some(parent))
+            .map(|s| s.id)
+            .collect()
+    }
+
     /// Get a surface state by ID (internal use).
     ///
     /// For external consumers, use `snapshot()` to get immutable descriptors.

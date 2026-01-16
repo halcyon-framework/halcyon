@@ -229,6 +229,68 @@ impl Compositor {
     pub fn get_surface(&self, id: SurfaceId) -> Option<SurfaceDescriptor> {
         self.stack.get_state(id).map(|s| s.to_descriptor())
     }
+
+    // ========================================================================
+    // RFC-HAL-081C: Overlay Surface API
+    // ========================================================================
+
+    /// Create an overlay surface attached to a parent base surface.
+    ///
+    /// RFC-HAL-081C: Overlay surfaces are compositor-internal and do not
+    /// appear in renderer-facing snapshots.
+    ///
+    /// # Arguments
+    ///
+    /// * `parent` - ID of the parent base surface
+    /// * `z_index` - Z-order for the overlay (MUST be > parent's z_index)
+    /// * `bounds` - Surface bounds in logical coordinates
+    /// * `scene_key` - Scene key identifying content
+    ///
+    /// # Returns
+    ///
+    /// `Some(SurfaceId)` on success, `None` if:
+    /// - Parent does not exist
+    /// - Parent is an overlay (only base surfaces can be parents)
+    /// - z_index <= parent's z_index
+    ///
+    /// # Authority Boundary
+    ///
+    /// This method provides surface lifecycle only. No input/capture/focus/modal
+    /// semantics (RFC-HAL-150 boundary).
+    pub fn create_overlay_surface(
+        &mut self,
+        parent: SurfaceId,
+        z_index: i32,
+        bounds: RectF,
+        scene_key: SceneKey,
+    ) -> Option<SurfaceId> {
+        self.stack
+            .create_overlay_surface(z_index, bounds, scene_key.get(), parent)
+    }
+
+    /// Get the parent surface of an overlay.
+    ///
+    /// RFC-HAL-081C: Read-only query for overlay provenance.
+    ///
+    /// # Returns
+    ///
+    /// - `Some(parent_id)` if `id` is an overlay surface
+    /// - `None` if `id` is a base surface or does not exist
+    pub fn overlay_parent(&self, id: SurfaceId) -> Option<SurfaceId> {
+        self.stack.overlay_parent(id)
+    }
+
+    /// Get all overlay children of a base surface.
+    ///
+    /// RFC-HAL-081C: Read-only query for overlay enumeration.
+    ///
+    /// # Returns
+    ///
+    /// Overlay IDs in ascending z-index order.
+    /// Empty if `parent` does not exist or is not a base surface.
+    pub fn overlays_of(&self, parent: SurfaceId) -> Vec<SurfaceId> {
+        self.stack.overlays_of(parent)
+    }
 }
 
 // ============================================================================
@@ -318,5 +380,217 @@ mod tests {
         // Now id1 (10) should come before id2 (20)
         assert_eq!(surfaces[0].id, id1);
         assert_eq!(surfaces[1].id, id2);
+    }
+
+    // ========================================================================
+    // RFC-HAL-081C: Compositor Overlay API Tests
+    // ========================================================================
+
+    /// RFC-HAL-081C: Overlay creation succeeds with valid parent.
+    #[test]
+    fn compositor_create_overlay_surface_success() {
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+
+        // Create base surface
+        let base_id =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+
+        // Create overlay via new API
+        let overlay_id = compositor.create_overlay_surface(
+            base_id,
+            100,
+            RectF::new(10.0, 10.0, 200.0, 100.0),
+            SceneKey::new(2),
+        );
+
+        assert!(overlay_id.is_some(), "Overlay creation should succeed");
+        let overlay_id = overlay_id.unwrap();
+
+        // Verify overlay exists and has correct parent
+        assert!(compositor.has_surface(overlay_id));
+        assert_eq!(compositor.overlay_parent(overlay_id), Some(base_id));
+
+        // Verify base has no parent (it's a base surface)
+        assert_eq!(compositor.overlay_parent(base_id), None);
+    }
+
+    /// RFC-HAL-081C: Overlay creation rejects nonexistent parent.
+    #[test]
+    fn compositor_create_overlay_surface_rejects_nonexistent_parent() {
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+
+        // Create and destroy a surface to get a stale ID
+        let temp_id =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
+        compositor.destroy_surface(temp_id);
+
+        // Try to create overlay with nonexistent parent
+        let result = compositor.create_overlay_surface(
+            temp_id,
+            100,
+            RectF::new(0.0, 0.0, 100.0, 100.0),
+            SceneKey::new(2),
+        );
+
+        assert!(
+            result.is_none(),
+            "Overlay with nonexistent parent must return None"
+        );
+    }
+
+    /// RFC-HAL-081C: Overlay creation rejects overlay as parent.
+    #[test]
+    fn compositor_create_overlay_surface_rejects_overlay_parent() {
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+
+        // Create base and overlay
+        let base_id =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        let overlay_id = compositor
+            .create_overlay_surface(
+                base_id,
+                100,
+                RectF::new(0.0, 0.0, 100.0, 100.0),
+                SceneKey::new(2),
+            )
+            .unwrap();
+
+        // Try to create overlay with overlay as parent
+        let result = compositor.create_overlay_surface(
+            overlay_id,
+            200,
+            RectF::new(0.0, 0.0, 50.0, 50.0),
+            SceneKey::new(3),
+        );
+
+        assert!(
+            result.is_none(),
+            "Overlay with overlay parent must return None"
+        );
+    }
+
+    /// RFC-HAL-081C: Overlay creation rejects z_index <= parent.
+    #[test]
+    fn compositor_create_overlay_surface_rejects_low_z() {
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+
+        // Create base with z=100
+        let base_id =
+            compositor.create_surface(100, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+
+        // Try overlay with z=100 (equal)
+        let result1 = compositor.create_overlay_surface(
+            base_id,
+            100,
+            RectF::new(0.0, 0.0, 100.0, 100.0),
+            SceneKey::new(2),
+        );
+        assert!(
+            result1.is_none(),
+            "Overlay with z_index == parent must return None"
+        );
+
+        // Try overlay with z=50 (less)
+        let result2 = compositor.create_overlay_surface(
+            base_id,
+            50,
+            RectF::new(0.0, 0.0, 100.0, 100.0),
+            SceneKey::new(3),
+        );
+        assert!(
+            result2.is_none(),
+            "Overlay with z_index < parent must return None"
+        );
+    }
+
+    /// RFC-HAL-081C: overlays_of returns children sorted by z-index.
+    #[test]
+    fn compositor_overlays_of_returns_sorted_by_z() {
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+
+        // Create base with z=0
+        let base_id =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+
+        // Create overlays in non-sorted order: z=30, z=10, z=20
+        let overlay_z30 = compositor
+            .create_overlay_surface(
+                base_id,
+                30,
+                RectF::new(0.0, 0.0, 100.0, 100.0),
+                SceneKey::new(2),
+            )
+            .unwrap();
+        let overlay_z10 = compositor
+            .create_overlay_surface(
+                base_id,
+                10,
+                RectF::new(0.0, 0.0, 100.0, 100.0),
+                SceneKey::new(3),
+            )
+            .unwrap();
+        let overlay_z20 = compositor
+            .create_overlay_surface(
+                base_id,
+                20,
+                RectF::new(0.0, 0.0, 100.0, 100.0),
+                SceneKey::new(4),
+            )
+            .unwrap();
+
+        // overlays_of must return in z-index order: z=10, z=20, z=30
+        let overlays = compositor.overlays_of(base_id);
+        assert_eq!(overlays.len(), 3);
+        assert_eq!(overlays[0], overlay_z10, "First overlay should be z=10");
+        assert_eq!(overlays[1], overlay_z20, "Second overlay should be z=20");
+        assert_eq!(overlays[2], overlay_z30, "Third overlay should be z=30");
+    }
+
+    /// RFC-HAL-081C: Destroying base cascades to all overlays.
+    #[test]
+    fn compositor_destroy_base_cascades_to_overlays() {
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+
+        // Create base with overlays
+        let base_id =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        let overlay1 = compositor
+            .create_overlay_surface(
+                base_id,
+                10,
+                RectF::new(0.0, 0.0, 100.0, 100.0),
+                SceneKey::new(2),
+            )
+            .unwrap();
+        let overlay2 = compositor
+            .create_overlay_surface(
+                base_id,
+                20,
+                RectF::new(0.0, 0.0, 100.0, 100.0),
+                SceneKey::new(3),
+            )
+            .unwrap();
+
+        assert_eq!(compositor.surface_count(), 3);
+
+        // Destroy base
+        let destroyed = compositor.destroy_surface(base_id);
+        assert!(destroyed);
+
+        // All surfaces should be gone
+        assert!(!compositor.has_surface(base_id), "Base should be destroyed");
+        assert!(
+            !compositor.has_surface(overlay1),
+            "Overlay1 should be cascade-destroyed"
+        );
+        assert!(
+            !compositor.has_surface(overlay2),
+            "Overlay2 should be cascade-destroyed"
+        );
+        assert_eq!(compositor.surface_count(), 0);
+
+        // overlay_parent returns None for destroyed surfaces
+        assert_eq!(compositor.overlay_parent(overlay1), None);
+        assert_eq!(compositor.overlay_parent(overlay2), None);
     }
 }
