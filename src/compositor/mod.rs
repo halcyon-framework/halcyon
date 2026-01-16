@@ -180,9 +180,9 @@ impl Compositor {
     ///
     /// # INV-COMP-N05 Compliance
     ///
-    /// The scene_key is an opaque u64 identifier, not a reference to
+    /// The scene_key is a typed `SceneKey` (non-zero u64), not a reference to
     /// SceneGraph nodes. Ownership remains with the scene producer.
-    pub fn set_surface_scene_key(&mut self, id: SurfaceId, scene_key: u64) {
+    pub fn set_surface_scene_key(&mut self, id: SurfaceId, scene_key: SceneKey) {
         self.stack.set_scene_key(id, scene_key);
     }
 
@@ -198,6 +198,15 @@ impl Compositor {
     /// but does not execute routing or rendering.
     pub fn snapshot(&self) -> SurfaceStackSnapshot {
         self.stack.snapshot()
+    }
+
+    /// Test-only snapshot that bypasses contract enforcement.
+    ///
+    /// Allows testing multi-surface ordering/visibility logic without
+    /// triggering the single-surface contract assertion.
+    #[cfg(test)]
+    pub fn snapshot_unchecked(&self) -> SurfaceStackSnapshot {
+        self.stack.snapshot_unchecked()
     }
 
     /// Get the number of surfaces in the stack.
@@ -272,11 +281,13 @@ mod tests {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
 
         // Create surfaces with different z-indices (all share same scene_key for single-surface test)
+        // Note: Uses snapshot_unchecked() to test multi-surface ordering logic
+        // without triggering single-surface contract enforcement
         let id1 = compositor.create_surface(10, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
         let id2 = compositor.create_surface(5, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
         let id3 = compositor.create_surface(15, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
 
-        let snapshot = compositor.snapshot();
+        let snapshot = compositor.snapshot_unchecked();
         let surfaces: Vec<_> = snapshot.iter().collect();
 
         // Should be ordered by z-index: id2 (5), id1 (10), id3 (15)
@@ -290,13 +301,15 @@ mod tests {
     fn test_compositor_z_index_update() {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
 
+        // Note: Uses snapshot_unchecked() to test multi-surface z-index logic
+        // without triggering single-surface contract enforcement
         let id1 = compositor.create_surface(10, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
         let id2 = compositor.create_surface(5, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
 
         // Change id2's z-index to be higher than id1
         compositor.set_surface_z_index(id2, 20);
 
-        let snapshot = compositor.snapshot();
+        let snapshot = compositor.snapshot_unchecked();
         let surfaces: Vec<_> = snapshot.iter().collect();
 
         // Now id1 (10) should come before id2 (20)

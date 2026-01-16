@@ -46,7 +46,7 @@ use std::num::NonZeroU64;
 /// let key = SceneKey::new(1);
 ///
 /// // Use the constant for base surface
-/// compositor.set_surface_scene_key(surface_id, SceneKey::BASE.get());
+/// compositor.set_surface_scene_key(surface_id, SceneKey::BASE);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SceneKey(NonZeroU64);

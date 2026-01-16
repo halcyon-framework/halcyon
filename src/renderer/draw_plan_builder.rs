@@ -62,39 +62,6 @@ impl<P: Contract> DrawPlanBuilder<P> {
 // ============================================================================
 
 impl<P: AssertBaseContract> DrawPlanBuilder<P> {
-    /// Build a DrawPlan from a SceneGraph.
-    ///
-    /// # INV-RG-002 Compliance
-    ///
-    /// This is the ONLY place where SceneGraph is consumed.
-    /// The returned DrawPlan contains no scene references.
-    ///
-    /// # No GPU Required
-    ///
-    /// This method does not require GPU initialization.
-    /// Text quads are NOT built here (they require glyph atlas).
-    /// The renderer builds text quads during Compile phase.
-    ///
-    /// # RFC-HAL-081A Deprecation
-    ///
-    /// **WARNING**: This method is deprecated. Use `build_with_surfaces()` instead
-    /// to include compositor surfaces. Debug builds will panic if called.
-    #[deprecated(
-        since = "0.1.0",
-        note = "RFC-HAL-081A: use build_with_surfaces() with mandatory SurfaceStackSnapshot"
-    )]
-    #[allow(unused_variables)]
-    pub fn build(&mut self, _scene: &SceneGraph) -> DrawPlan<P> {
-        // RFC-HAL-081A Contract Enforcement:
-        // This method is FORBIDDEN. The compositor path is mandatory.
-        // Use build_with_surfaces() with a SurfaceStackSnapshot.
-        panic!(
-            "RFC-HAL-081A violation: DrawPlanBuilder::build() is forbidden. \
-             Use build_with_surfaces() with mandatory SurfaceStackSnapshot. \
-             The non-compositor rendering path no longer exists."
-        );
-    }
-
     /// Build a DrawPlan from a SceneGraph with compositor surfaces.
     ///
     /// # RFC-HAL-081A Current Contract
@@ -131,9 +98,6 @@ impl<P: AssertBaseContract> DrawPlanBuilder<P> {
         scene: &SceneGraph,
         surface_stack: SurfaceStackSnapshot<P>,
     ) -> DrawPlan<P> {
-        // RFC-HAL-027: Flatten scene and build batches
-        self.batcher.begin_frame();
-
         // RFC-HAL-081A: Validate single visible surface
         // The scene_key MUST come from the compositor, not from defaults.
         #[cfg(debug_assertions)]
@@ -148,7 +112,7 @@ impl<P: AssertBaseContract> DrawPlanBuilder<P> {
             );
         }
 
-        // RFC-HAL-081A: Set scene_key from compositor surface stack.
+        // RFC-HAL-081A: Extract scene_key from compositor surface stack.
         // This makes the source of scene_key explicit - it comes from the compositor,
         // not from hardcoded defaults in the renderer.
         let base_surface = surface_stack
@@ -158,7 +122,9 @@ impl<P: AssertBaseContract> DrawPlanBuilder<P> {
         // Convert raw u64 to typed SceneKey with explicit compositor boundary check
         let scene_key = SceneKey::try_new(base_surface.scene_key)
             .expect("RFC-HAL-081A violation: compositor provided scene_key = 0");
-        self.batcher.set_scene_key(scene_key);
+
+        // RFC-HAL-081A: begin_frame requires scene_key - mandatory by construction
+        self.batcher.begin_frame(scene_key);
 
         self.batcher.flatten_scene(&scene.root);
         let frame_batches = self.batcher.build_batches();

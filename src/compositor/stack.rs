@@ -2,7 +2,9 @@
 //!
 //! RFC-HAL-081A: Ordered surface stack (frozen contract).
 
-use super::contract::{BaseContract, Contract, Contracted, assert_base_contract_surface_count};
+use super::contract::{
+    BaseContract, Contract, Contracted, SceneKey, assert_base_contract_surface_count,
+};
 use super::surface::{SurfaceDescriptor, SurfaceId, SurfaceState, SurfaceVisibility};
 use crate::core::math::RectF;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -109,9 +111,9 @@ impl SurfaceStack {
     }
 
     /// Set the scene key for a surface.
-    pub fn set_scene_key(&mut self, id: SurfaceId, scene_key: u64) {
+    pub fn set_scene_key(&mut self, id: SurfaceId, scene_key: SceneKey) {
         if let Some(idx) = self.find_index(id) {
-            self.surfaces[idx].scene_key = scene_key;
+            self.surfaces[idx].scene_key = scene_key.get();
         }
     }
 
@@ -127,6 +129,19 @@ impl SurfaceStack {
         // RFC-HAL-081A: Enforce single-surface constraint
         assert_base_contract_surface_count(self.surfaces.len());
 
+        SurfaceStackSnapshot {
+            surfaces: self.surfaces.iter().map(|s| s.to_descriptor()).collect(),
+            _phase: Contracted::new(),
+        }
+    }
+
+    /// Test-only snapshot that bypasses contract enforcement.
+    ///
+    /// This allows testing the SurfaceStack's internal ordering and visibility
+    /// logic with multiple surfaces, which is valid for the data structure
+    /// even though production code enforces single-surface contract.
+    #[cfg(test)]
+    pub fn snapshot_unchecked(&self) -> SurfaceStackSnapshot<BaseContract> {
         SurfaceStackSnapshot {
             surfaces: self.surfaces.iter().map(|s| s.to_descriptor()).collect(),
             _phase: Contracted::new(),
@@ -257,11 +272,13 @@ mod tests {
         let mut stack = SurfaceStack::new();
 
         // scene_key=1 is the base surface key
+        // Note: Uses snapshot_unchecked() to test multi-surface ordering logic
+        // without triggering single-surface contract enforcement
         let id1 = stack.create_surface(10, RectF::new(0.0, 0.0, 100.0, 100.0), 1);
         let id2 = stack.create_surface(5, RectF::new(0.0, 0.0, 100.0, 100.0), 1);
         let id3 = stack.create_surface(15, RectF::new(0.0, 0.0, 100.0, 100.0), 1);
 
-        let snapshot = stack.snapshot();
+        let snapshot = stack.snapshot_unchecked();
         let surfaces: Vec<_> = snapshot.iter().collect();
 
         // Should be in z-order: 5, 10, 15
@@ -277,12 +294,14 @@ mod tests {
     fn test_surface_visibility_filter() {
         let mut stack = SurfaceStack::new();
 
+        // Note: Uses snapshot_unchecked() to test multi-surface visibility logic
+        // without triggering single-surface contract enforcement
         let id1 = stack.create_surface(1, RectF::new(0.0, 0.0, 100.0, 100.0), 1);
         let id2 = stack.create_surface(2, RectF::new(0.0, 0.0, 100.0, 100.0), 1);
 
         stack.set_visibility(id1, SurfaceVisibility::Hidden);
 
-        let snapshot = stack.snapshot();
+        let snapshot = stack.snapshot_unchecked();
         let visible: Vec<_> = snapshot.visible().collect();
 
         assert_eq!(visible.len(), 1);

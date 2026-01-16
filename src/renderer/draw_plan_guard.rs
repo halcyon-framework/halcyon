@@ -152,23 +152,10 @@ mod tests {
         assert!(!plan.surface_stack.is_empty());
     }
 
-    /// RFC-HAL-081A: Verify build() panics in debug builds.
-    ///
-    /// The legacy non-compositor path is now forbidden. This test verifies
-    /// that build() correctly panics with RFC-HAL-081A violation message.
-    #[test]
-    #[should_panic(expected = "RFC-HAL-081A violation")]
-    #[cfg(debug_assertions)]
-    fn draw_plan_builder_legacy_panics() {
-        use crate::compositor::BaseContract;
-
-        let mut builder = DrawPlanBuilder::<BaseContract>::new();
-        let scene = SceneGraph::new();
-
-        // This should panic - legacy path is forbidden per RFC-HAL-081A
-        #[allow(deprecated)]
-        let _ = builder.build(&scene);
-    }
+    // NOTE: Previous test `draw_plan_builder_legacy_panics` was removed because
+    // the legacy `build()` method no longer exists. RFC-HAL-081A enforcement is now
+    // by construction: only `build_with_surfaces()` exists, making the non-compositor
+    // path unrepresentable at the API level.
 
     // ========================================================================
     // CompiledDrawPlan ABI Freeze (compile-time field enumeration)
