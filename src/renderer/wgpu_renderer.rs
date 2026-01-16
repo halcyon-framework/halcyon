@@ -1239,7 +1239,7 @@ impl WgpuRenderer {
             rounded_clip_offsets,
             clear_color,
             surface_stack,
-            _phase: crate::compositor::Phased::new(),
+            _phase: crate::compositor::Contracted::new(),
         }))
     }
 

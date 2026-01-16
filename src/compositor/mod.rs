@@ -46,7 +46,10 @@ mod surface_role;
 // Current Contract Exports (Frozen Core)
 // ============================================================================
 
-pub use contract::{AssertPhase1, Phase, Phase1, Phased, SceneKey, assert_phase1_surface_count};
+pub use contract::{
+    AssertBaseContract, BaseContract, Contract, Contracted, SceneKey,
+    assert_base_contract_surface_count,
+};
 pub use stack::SurfaceStackSnapshot;
 pub use surface::{SurfaceDescriptor, SurfaceId, SurfaceVisibility};
 

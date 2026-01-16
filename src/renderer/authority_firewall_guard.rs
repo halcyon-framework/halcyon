@@ -249,39 +249,39 @@ mod tests {
         }
     }
 
-    /// RFC-HAL-081A Enforcement Test: Verify Phase1 is the current contract.
+    /// RFC-HAL-081A Enforcement Test: Verify BaseContract is the current contract.
     ///
-    /// This test verifies Phase1 constants are correct.
+    /// This test verifies BaseContract constants are correct.
     #[test]
-    fn phase1_is_current_contract() {
-        use crate::compositor::{Phase, Phase1};
+    fn base_contract_is_current_contract() {
+        use crate::compositor::{BaseContract, Contract};
 
-        // Verify Phase1 constants - NAME is contract-focused, not type name
-        assert_eq!(Phase1::NAME, "current-contract");
-        assert_eq!(Phase1::MAX_SURFACES, 1);
+        // Verify BaseContract constants - NAME is contract-focused, not type name
+        assert_eq!(BaseContract::NAME, "current-contract");
+        assert_eq!(BaseContract::MAX_SURFACES, 1);
     }
 
-    /// RFC-HAL-081A: Verify DrawPlanBuilder requires AssertPhase1 for build methods.
+    /// RFC-HAL-081A: Verify DrawPlanBuilder requires AssertBaseContract for build methods.
     ///
     /// This test documents that build_with_surfaces() requires current contract.
-    /// The test compiles only if Phase1 satisfies AssertPhase1.
+    /// The test compiles only if BaseContract satisfies AssertBaseContract.
     #[test]
     fn draw_plan_builder_requires_current_contract() {
-        use crate::compositor::{AssertPhase1, Compositor, Phase1, SceneKey};
+        use crate::compositor::{AssertBaseContract, BaseContract, Compositor, SceneKey};
         use crate::core::math::RectF;
         use crate::core::scene::SceneGraph;
 
-        // Compile-time assertion: Phase1 must satisfy AssertPhase1
-        fn _assert_phase1_is_assert_phase1<P: AssertPhase1>() {}
-        _assert_phase1_is_assert_phase1::<Phase1>();
+        // Compile-time assertion: BaseContract must satisfy AssertBaseContract
+        fn _assert_base_contract_is_assert_base_contract<P: AssertBaseContract>() {}
+        _assert_base_contract_is_assert_base_contract::<BaseContract>();
 
-        // Verify build_with_surfaces works with Phase1 (current contract)
-        let mut builder = DrawPlanBuilder::<Phase1>::new();
+        // Verify build_with_surfaces works with BaseContract (current contract)
+        let mut builder = DrawPlanBuilder::<BaseContract>::new();
         let scene = SceneGraph::new();
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let _surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
-        // This compiles because DrawPlanBuilder<Phase1>::build_with_surfaces requires AssertPhase1
+        // This compiles because DrawPlanBuilder<BaseContract>::build_with_surfaces requires AssertBaseContract
         let _plan = builder.build_with_surfaces(&scene, compositor.snapshot());
     }
 }

@@ -25,7 +25,7 @@
 //! - INV-RG-002: RenderGraph receives DrawPlan, never SceneGraph/SceneCache
 //! - INV-RG-007: No GPU handles — all data is CPU-only
 
-use crate::compositor::{Phase, Phase1, SurfaceStackSnapshot};
+use crate::compositor::{BaseContract, Contract, SurfaceStackSnapshot};
 use crate::core::math::RectF;
 use crate::core::scene::Color;
 use crate::renderer::batcher::{DrawBatch, FlatPrimitive, PipelineId};
@@ -106,11 +106,11 @@ impl RectVertex {
 /// # Contract Parameterization (RFC-HAL-081A)
 ///
 /// The `P` type parameter encodes the compositor contract at the type level:
-/// - `DrawPlan<Phase1>`: Single-surface constraint enforced
+/// - `DrawPlan<BaseContract>`: Single-surface constraint enforced
 ///
 /// Multi-surface composition would require a different contract marker type.
 #[derive(Debug, Clone)]
-pub struct DrawPlan<P: Phase = Phase1> {
+pub struct DrawPlan<P: Contract = BaseContract> {
     // ========================================================================
     // Primitive Data (from Batcher)
     // ========================================================================
@@ -164,7 +164,7 @@ pub struct DrawPlan<P: Phase = Phase1> {
     pub(crate) surface_stack: SurfaceStackSnapshot<P>,
 }
 
-impl<P: Phase> DrawPlan<P> {
+impl<P: Contract> DrawPlan<P> {
     /// Get batches for a specific pipeline (read-only access).
     pub fn batches_for_pipeline(&self, pipeline: PipelineId) -> impl Iterator<Item = &DrawBatch> {
         self.batches

@@ -27,7 +27,7 @@
 //! - INV-COMP-P04: Surface stack is authoritative for draw order
 //! - Surface stack is MANDATORY (not optional)
 
-use crate::compositor::{Phase, Phase1, Phased, SurfaceStackSnapshot};
+use crate::compositor::{BaseContract, Contract, Contracted, SurfaceStackSnapshot};
 use crate::core::scene::TextQuad;
 use crate::renderer::batcher::FrameBatches;
 use std::collections::HashMap;
@@ -40,7 +40,7 @@ use std::collections::HashMap;
 /// # Contract Parameterization (RFC-HAL-081A)
 ///
 /// The `P` type parameter encodes the compositor contract at the type level:
-/// - `CompiledDrawPlan<Phase1>`: Single-surface constraint enforced
+/// - `CompiledDrawPlan<BaseContract>`: Single-surface constraint enforced
 ///
 /// Multi-surface composition would require a different contract marker type.
 /// This prevents incompatible code from accidentally using the wrong compiled plans.
@@ -70,7 +70,7 @@ use std::collections::HashMap;
 ///
 /// 5. **Contract-scoped**: The contract parameter ensures plans can't be
 ///    accidentally used with incompatible rendering logic.
-pub struct CompiledDrawPlan<P: Phase = Phase1> {
+pub struct CompiledDrawPlan<P: Contract = BaseContract> {
     // ========================================================================
     // Surface State (from compile phase)
     // ========================================================================
@@ -119,10 +119,10 @@ pub struct CompiledDrawPlan<P: Phase = Phase1> {
 
     /// Phase marker for compile-time enforcement.
     /// Zero-cost abstraction - PhantomData adds no runtime overhead.
-    pub(crate) _phase: Phased<P>,
+    pub(crate) _phase: Contracted<P>,
 }
 
-impl<P: Phase> CompiledDrawPlan<P> {
+impl<P: Contract> CompiledDrawPlan<P> {
     /// Check if there are any rect batches to render.
     pub fn has_rect_batches(&self) -> bool {
         use crate::renderer::batcher::PipelineId;

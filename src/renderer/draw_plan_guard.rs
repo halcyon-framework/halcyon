@@ -160,9 +160,9 @@ mod tests {
     #[should_panic(expected = "RFC-HAL-081A violation")]
     #[cfg(debug_assertions)]
     fn draw_plan_builder_legacy_panics() {
-        use crate::compositor::Phase1;
+        use crate::compositor::BaseContract;
 
-        let mut builder = DrawPlanBuilder::<Phase1>::new();
+        let mut builder = DrawPlanBuilder::<BaseContract>::new();
         let scene = SceneGraph::new();
 
         // This should panic - legacy path is forbidden per RFC-HAL-081A

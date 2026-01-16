@@ -21,7 +21,7 @@
 //!
 //! ```ignore
 //! // Current compositor contract:
-//! let snapshot: SurfaceStackSnapshot<Phase1> = compositor.snapshot();
+//! let snapshot: SurfaceStackSnapshot<BaseContract> = compositor.snapshot();
 //! ```
 
 use std::marker::PhantomData;
@@ -102,7 +102,7 @@ impl std::fmt::Display for SceneKey {
 /// Sealed trait for compositor contract markers.
 ///
 /// This trait is sealed to prevent external implementation.
-pub trait Phase: private::Sealed {
+pub trait Contract: private::Sealed {
     /// Human-readable name for debug output.
     const NAME: &'static str;
 
@@ -112,7 +112,7 @@ pub trait Phase: private::Sealed {
 
 mod private {
     pub trait Sealed {}
-    impl Sealed for super::Phase1 {}
+    impl Sealed for super::BaseContract {}
 }
 
 // ============================================================================
@@ -130,14 +130,14 @@ mod private {
 ///
 /// # Compile-Time Guarantees
 ///
-/// Types parameterized with `Phase1` cannot:
+/// Types parameterized with `BaseContract` cannot:
 /// - Create multiple surfaces (enforced at type boundary)
 /// - Use multi-surface routing APIs (they don't exist)
 /// - Accidentally drift into unsupported behavior
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Phase1;
+pub struct BaseContract;
 
-impl Phase for Phase1 {
+impl Contract for BaseContract {
     const NAME: &'static str = "current-contract";
     const MAX_SURFACES: usize = 1;
 }
@@ -151,10 +151,10 @@ impl Phase for Phase1 {
 /// Use this in function bounds to restrict APIs to the current contract:
 ///
 /// ```ignore
-/// fn current_contract_only<P: AssertPhase1>() { ... }
+/// fn current_contract_only<P: AssertBaseContract>() { ... }
 /// ```
-pub trait AssertPhase1: Phase {}
-impl AssertPhase1 for Phase1 {}
+pub trait AssertBaseContract: Contract {}
+impl AssertBaseContract for BaseContract {}
 
 /// Runtime assertion for single-surface invariant.
 ///
@@ -162,15 +162,15 @@ impl AssertPhase1 for Phase1 {}
 ///
 /// Panics in debug builds if surface_count > 1.
 #[inline]
-pub fn assert_phase1_surface_count(surface_count: usize) {
+pub fn assert_base_contract_surface_count(surface_count: usize) {
     #[cfg(debug_assertions)]
     {
         debug_assert!(
-            surface_count <= Phase1::MAX_SURFACES,
+            surface_count <= BaseContract::MAX_SURFACES,
             "RFC-HAL-081A violation: {} surfaces created, but current contract allows at most {}. \
              Multi-surface composition is not supported under current contract.",
             surface_count,
-            Phase1::MAX_SURFACES
+            BaseContract::MAX_SURFACES
         );
     }
     let _ = surface_count; // Suppress unused warning in release builds
@@ -191,16 +191,16 @@ pub fn assert_phase1_surface_count(surface_count: usize) {
 ///
 /// ```ignore
 /// pub struct CompiledDrawPlan<P: Phase> {
-///     _phase: Phased<P>,
+///     _base_contract: BaseContract<P>,
 ///     // ... other fields
 /// }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Phased<P: Phase> {
+pub struct Contracted<P: Contract> {
     _marker: PhantomData<P>,
 }
 
-impl<P: Phase> Phased<P> {
+impl<P: Contract> Contracted<P> {
     /// Create a new contract marker.
     #[inline]
     pub const fn new() -> Self {
@@ -222,7 +222,7 @@ impl<P: Phase> Phased<P> {
     }
 }
 
-impl<P: Phase> Default for Phased<P> {
+impl<P: Contract> Default for Contracted<P> {
     fn default() -> Self {
         Self::new()
     }
@@ -233,14 +233,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn phase1_constants() {
-        assert_eq!(Phase1::NAME, "current-contract");
-        assert_eq!(Phase1::MAX_SURFACES, 1);
+    fn base_contract_constants() {
+        assert_eq!(BaseContract::NAME, "current-contract");
+        assert_eq!(BaseContract::MAX_SURFACES, 1);
     }
 
     #[test]
     fn phased_marker() {
-        let marker: Phased<Phase1> = Phased::new();
+        let marker: Contracted<BaseContract> = Contracted::new();
         assert_eq!(marker.phase_name(), "current-contract");
         assert_eq!(marker.max_surfaces(), 1);
     }
@@ -248,14 +248,14 @@ mod tests {
     #[test]
     fn assert_single_surface() {
         // Should not panic
-        assert_phase1_surface_count(0);
-        assert_phase1_surface_count(1);
+        assert_base_contract_surface_count(0);
+        assert_base_contract_surface_count(1);
     }
 
     #[test]
     #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-081A violation")]
     fn assert_rejects_multiple_surfaces() {
-        assert_phase1_surface_count(2);
+        assert_base_contract_surface_count(2);
     }
 }

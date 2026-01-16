@@ -22,7 +22,9 @@
 //! - DrawPlan can be constructed without GPU initialization
 //! - Batcher is owned here, not by renderer
 
-use crate::compositor::{AssertPhase1, Phase, Phase1, SceneKey, SurfaceStackSnapshot};
+use crate::compositor::{
+    AssertBaseContract, BaseContract, Contract, SceneKey, SurfaceStackSnapshot,
+};
 use crate::core::scene::SceneGraph;
 use crate::renderer::batcher::Batcher;
 use crate::renderer::draw_plan::DrawPlan;
@@ -36,16 +38,16 @@ use std::marker::PhantomData;
 /// # Contract Parameterization (RFC-HAL-081A)
 ///
 /// The `P` type parameter encodes the compositor contract at the type level:
-/// - `DrawPlanBuilder<Phase1>`: Produces current-contract compatible DrawPlans
+/// - `DrawPlanBuilder<BaseContract>`: Produces current-contract compatible DrawPlans
 ///
 /// Multi-surface composition would require a different contract marker type.
 /// This prevents unsupported multi-surface code from compiling.
-pub struct DrawPlanBuilder<P: Phase = Phase1> {
+pub struct DrawPlanBuilder<P: Contract = BaseContract> {
     batcher: Batcher,
     _phase: PhantomData<P>,
 }
 
-impl<P: Phase> DrawPlanBuilder<P> {
+impl<P: Contract> DrawPlanBuilder<P> {
     /// Create a new DrawPlanBuilder.
     pub fn new() -> Self {
         Self {
@@ -56,10 +58,10 @@ impl<P: Phase> DrawPlanBuilder<P> {
 }
 
 // ============================================================================
-// RFC-HAL-081A Current Contract APIs (require AssertPhase1 bound)
+// RFC-HAL-081A Current Contract APIs (require AssertBaseContract bound)
 // ============================================================================
 
-impl<P: AssertPhase1> DrawPlanBuilder<P> {
+impl<P: AssertBaseContract> DrawPlanBuilder<P> {
     /// Build a DrawPlan from a SceneGraph.
     ///
     /// # INV-RG-002 Compliance
@@ -97,7 +99,7 @@ impl<P: AssertPhase1> DrawPlanBuilder<P> {
     ///
     /// # RFC-HAL-081A Current Contract
     ///
-    /// This method requires `P: AssertPhase1` because it assumes single-surface
+    /// This method requires `P: AssertBaseContract` because it assumes single-surface
     /// rendering. Multi-surface support would require a different API and contract.
     ///
     /// RFC-HAL-081A: Renderer-level consumption of compositor surfaces.
@@ -177,7 +179,7 @@ impl<P: AssertPhase1> DrawPlanBuilder<P> {
     }
 }
 
-impl<P: Phase> Default for DrawPlanBuilder<P> {
+impl<P: Contract> Default for DrawPlanBuilder<P> {
     fn default() -> Self {
         Self::new()
     }
