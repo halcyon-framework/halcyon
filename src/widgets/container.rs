@@ -172,4 +172,9 @@ impl Widget for Container {
     fn debug_type_name(&self) -> &'static str {
         "Container"
     }
+
+    fn height_stable(&self) -> bool {
+        // Container with fixed_height won't change height when width changes
+        self.fixed_height.is_some()
+    }
 }

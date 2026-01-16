@@ -683,6 +683,14 @@ impl WidgetTree {
             .unwrap_or(false)
     }
 
+    /// Check if a widget's height is stable under width constraint changes.
+    /// Used by Flex wrap to skip redundant relayout passes.
+    pub fn height_stable(&self, node_id: NodeId) -> bool {
+        self.node(node_id)
+            .map(|n| n.widget.height_stable())
+            .unwrap_or(false)
+    }
+
     /// RFC-HAL-088 Stage 3: Set overflow mode for a node.
     /// Controls whether this node clips its children during hit-testing and painting.
     pub fn set_overflow(&mut self, node_id: NodeId, overflow: OverflowMode) {

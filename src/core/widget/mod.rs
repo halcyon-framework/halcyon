@@ -959,6 +959,23 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         false
     }
 
+    /// Layout optimization: whether this widget's height is stable under width constraint changes.
+    ///
+    /// When true, the Flex wrap layout can skip relayout passes for this widget if only
+    /// width constraints changed. This is safe for widgets whose height doesn't depend on width:
+    /// - Fixed-height containers (Container::with_height)
+    /// - Buttons with fixed-height labels
+    /// - Most non-text widgets
+    ///
+    /// When false (default), the widget is re-laid out when width constraints change,
+    /// which is necessary for text that might reflow.
+    ///
+    /// Widgets should only return true if they guarantee their layout height won't change
+    /// when given a different width constraint with the same height constraint.
+    fn height_stable(&self) -> bool {
+        false
+    }
+
     /// Optional: called once when widget node is first inserted into the tree
     fn on_mount(&mut self) {}
 

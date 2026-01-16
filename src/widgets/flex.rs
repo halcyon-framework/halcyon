@@ -141,7 +141,10 @@ fn size_from_axes(main: f32, cross: f32, axis: Axis) -> Size {
 /// Per-child flex item data
 struct FlexItem {
     node: NodeId,
+    /// Main-axis size used for flex calculation (basis or measured)
     base_main: f32,
+    /// Original measured main-axis size (before basis override)
+    measured_main: f32,
     cross: f32,
     final_main: f32,
     grow: f32,
@@ -205,6 +208,7 @@ impl Flex {
             items.push(FlexItem {
                 node: child_id,
                 base_main,
+                measured_main,
                 cross: measured_cross,
                 final_main: base_main,
                 grow: flex.grow,
@@ -464,6 +468,7 @@ impl Flex {
             measured_items.push(FlexItem {
                 node: child_id,
                 base_main,
+                measured_main,
                 cross: measured_cross,
                 final_main: base_main,
                 grow: flex.grow,
@@ -715,13 +720,101 @@ impl Flex {
 
         // Second layout pass: re-layout children with tight width, loose height.
         // This allows children with fixed height (e.g., Container.with_height(50)) to compute their own height.
+        //
+        // OPTIMIZATION: Skip relayout when we can prove the result would be identical.
+        //
+        // Pass 1 constraints: (0, max_width, 0, max_height) - loose
+        // Pass 2 constraints: (rect.width, rect.width, 0, INFINITY) - tight width, unbounded height
+        //
+        // Skip conditions:
+        // 1. Width unchanged AND height unconstrained (provably safe):
+        //    measured_main == final_main AND cross_max_space was INFINITY
+        //    → Both passes have identical effective constraints
+        //
+        // 2. Height-stable widget (checked contract):
+        //    Widget declares height_stable() = true AND height was unconstrained
+        //    → Debug builds verify the claim; release builds trust it
+        let cross_unconstrained = cross_max_space.is_infinite();
+
+        // HAL_DEBUG_FLEX_WRAP: Track relayout stats
+        let mut relayout_skipped = 0u32;
+        let mut relayout_performed = 0u32;
+
         for line in &lines {
             for it in &line.items {
+                let width_unchanged = (it.measured_main - it.final_main).abs() < 0.001;
+                let is_height_stable = cx.tree.height_stable(it.node);
+
+                // Condition 1: Width unchanged AND height unconstrained (provably safe)
+                let skip_constraint_equal = cross_unconstrained && width_unchanged;
+
+                // Condition 2: Height-stable opt-in (checked in debug builds)
+                let skip_height_stable =
+                    cross_unconstrained && is_height_stable && !width_unchanged;
+
+                if skip_constraint_equal {
+                    // Provably safe: constraints are identical
+                    relayout_skipped += 1;
+                    continue;
+                }
+
+                if skip_height_stable {
+                    // Height-stable opt-in: verify in debug builds
+                    #[cfg(debug_assertions)]
+                    {
+                        // Capture height before verification relayout
+                        let height_before =
+                            cx.tree.get_rect(it.node).map(|r| r.height).unwrap_or(0.0);
+                        let widget_type = cx
+                            .tree
+                            .node(it.node)
+                            .map(|n| n.widget.debug_type_name())
+                            .unwrap_or("Unknown");
+
+                        // Do the relayout to verify height_stable claim
+                        if let Some(rect) = cx.tree.get_rect(it.node) {
+                            let constraints =
+                                Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY);
+                            cx.relayout_child_with_constraints(it.node, constraints);
+                        }
+
+                        // Check height didn't change
+                        let height_after =
+                            cx.tree.get_rect(it.node).map(|r| r.height).unwrap_or(0.0);
+                        let height_delta = (height_after - height_before).abs();
+
+                        assert!(
+                            height_delta < 0.001,
+                            "height_stable() contract violated: {} (NodeId {:?}) changed height by {:.3} \
+                             (before={:.1}, after={:.1}) when width constraint changed. \
+                             Remove height_stable() override from this widget.",
+                            widget_type,
+                            it.node,
+                            height_delta,
+                            height_before,
+                            height_after
+                        );
+                    }
+
+                    relayout_skipped += 1;
+                    continue;
+                }
+
+                // Must relayout: constraints might produce different result
                 if let Some(rect) = cx.tree.get_rect(it.node) {
                     let constraints = Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY);
                     cx.relayout_child_with_constraints(it.node, constraints);
+                    relayout_performed += 1;
                 }
             }
+        }
+
+        // HAL_DEBUG_FLEX_WRAP: Log relayout optimization stats
+        if debug_flex_wrap && (relayout_skipped > 0 || relayout_performed > 0) {
+            eprintln!(
+                "[HAL_DEBUG_FLEX_WRAP]   relayout: skipped={} performed={}",
+                relayout_skipped, relayout_performed
+            );
         }
 
         // ---------- 4.5) UPDATE LINE HEIGHTS AFTER SECOND PASS ----------
