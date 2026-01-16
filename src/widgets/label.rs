@@ -108,6 +108,10 @@ impl Widget for Label {
         false
     }
 
+    fn debug_type_name(&self) -> &'static str {
+        "Label"
+    }
+
     fn text_info(&self) -> Option<(&str, f32, Color)> {
         // Returns resolved font size from last layout (theme-aware)
         Some((

@@ -664,4 +664,8 @@ impl Widget for Button {
         self.pressed_t.set(0.0);
         self.pressed_anim.set(None);
     }
+
+    fn debug_type_name(&self) -> &'static str {
+        "Button"
+    }
 }

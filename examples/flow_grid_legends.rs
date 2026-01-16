@@ -7,6 +7,10 @@ use halcyon::core::layout::FlexParams;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
 use halcyon::replace_widget;
+use std::sync::Mutex;
+
+// HAL_DEBUG_LEGEND_PROBE: Track specific button NodeIds for debugging
+static TRACKED_BUTTONS: Mutex<Vec<(String, NodeId)>> = Mutex::new(Vec::new());
 
 fn main() {
     tracing_subscriber::fmt()
@@ -83,6 +87,33 @@ impl Screen for FlowGridLegendsScreen {
 
         // Wire ScrollArea to use padded_root as its content
         replace_widget!(tree, scroll_area, ScrollArea::new(padded_root));
+
+        // HAL_DEBUG_LEGEND_PROBE: Track main layout nodes
+        if std::env::var_os("HAL_DEBUG_LEGEND_PROBE").is_some() {
+            if let Ok(mut tracked) = TRACKED_BUTTONS.lock() {
+                tracked.push(("scroll_area".to_string(), scroll_area));
+                tracked.push(("padded_root".to_string(), padded_root));
+                tracked.push(("main_column".to_string(), main_column));
+            }
+        }
+
+        // HAL_DEBUG_LEGEND_PROBE: Print tracked button info after build
+        if std::env::var_os("HAL_DEBUG_LEGEND_PROBE").is_some() {
+            eprintln!("\n[HAL_DEBUG_LEGEND_PROBE] === Tracked nodes after build ===");
+            if let Ok(tracked) = TRACKED_BUTTONS.lock() {
+                for (name, node_id) in tracked.iter() {
+                    if let Some(rect) = cx.tree.get_rect(*node_id) {
+                        eprintln!(
+                            "[HAL_DEBUG_LEGEND_PROBE] {} node={:?} local_rect=({:.1},{:.1},{:.1},{:.1})",
+                            name, node_id, rect.x, rect.y, rect.width, rect.height
+                        );
+                    }
+                    // Note: absolute_paint_rect not yet computed at build time
+                }
+            }
+            eprintln!("[HAL_DEBUG_LEGEND_PROBE] (absolute_paint_rect computed after layout)");
+            eprintln!("[HAL_DEBUG_LEGEND_PROBE] === End tracked nodes ===\n");
+        }
 
         &mut self.placeholder
     }
@@ -167,6 +198,15 @@ fn build_section2(tree: &mut WidgetTree, parent: NodeId) {
         },
     );
 
+    // HAL_DEBUG_LEGEND_PROBE: Track legend_a and grid_a for overlap analysis
+    if std::env::var_os("HAL_DEBUG_LEGEND_PROBE").is_some() {
+        if let Ok(mut tracked) = TRACKED_BUTTONS.lock() {
+            tracked.push(("legend_a".to_string(), legend_a));
+            tracked.push(("grid_a".to_string(), grid_a));
+            tracked.push(("h_row".to_string(), h_row));
+        }
+    }
+
     // Legend B
     let legend_b = tree.add_child(h_row, Box::new(Legend::new(NodeId(0), "Grid B")), None, 0);
 
@@ -192,6 +232,14 @@ fn build_section2(tree: &mut WidgetTree, parent: NodeId) {
             basis: 200.0,
         },
     );
+
+    // HAL_DEBUG_LEGEND_PROBE: Track legend_b and grid_b for overlap analysis
+    if std::env::var_os("HAL_DEBUG_LEGEND_PROBE").is_some() {
+        if let Ok(mut tracked) = TRACKED_BUTTONS.lock() {
+            tracked.push(("legend_b".to_string(), legend_b));
+            tracked.push(("grid_b".to_string(), grid_b));
+        }
+    }
 }
 
 fn build_section3(tree: &mut WidgetTree, parent: NodeId) {
@@ -269,10 +317,19 @@ fn build_section3(tree: &mut WidgetTree, parent: NodeId) {
         outer_legend,
         Legend::new(v_stack, "Section 3 - Nested")
     );
+
+    // HAL_DEBUG_LEGEND_PROBE: Track Section 3's outer_legend for overlap analysis
+    if std::env::var_os("HAL_DEBUG_LEGEND_PROBE").is_some() {
+        if let Ok(mut tracked) = TRACKED_BUTTONS.lock() {
+            tracked.push(("section3_outer_legend".to_string(), outer_legend));
+            tracked.push(("section3_v_stack".to_string(), v_stack));
+        }
+    }
 }
 
 fn add_grid_item(tree: &mut WidgetTree, parent: NodeId, text: &str, id: usize) {
     let text_owned = text.to_string();
+    let text_for_tracking = text.to_string();
     let container = tree.add_child(parent, Box::new(Container::new(NodeId(0), 0.0)), None, 0);
 
     let button = tree.add_child(
@@ -299,4 +356,13 @@ fn add_grid_item(tree: &mut WidgetTree, parent: NodeId, text: &str, id: usize) {
         container,
         Container::new(button, 0.0).with_height(32.0)
     );
+
+    // HAL_DEBUG_LEGEND_PROBE: Track A6, B12 buttons and their containers
+    if text_for_tracking == "A6" || text_for_tracking == "B12" {
+        if let Ok(mut tracked) = TRACKED_BUTTONS.lock() {
+            tracked.push((format!("{}_button", text_for_tracking), button));
+            tracked.push((format!("{}_container", text_for_tracking), container));
+            tracked.push((format!("{}_label", text_for_tracking), label));
+        }
+    }
 }

@@ -1400,6 +1400,10 @@ impl Widget for ScrollArea {
         true
     }
 
+    fn debug_type_name(&self) -> &'static str {
+        "ScrollArea"
+    }
+
     fn clip_bounds(&self) -> Option<RectF> {
         // RFC-HAL-086 Stage 6: Return viewport bounds relative to self.
         // paint_node() converts to absolute coordinates and wraps children in ClipNode.

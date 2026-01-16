@@ -886,4 +886,8 @@ impl Widget for Flex {
     fn id(&self) -> WidgetInternalId {
         self.id
     }
+
+    fn debug_type_name(&self) -> &'static str {
+        "Flex"
+    }
 }

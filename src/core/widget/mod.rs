@@ -901,6 +901,11 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         true
     }
 
+    /// Debug: Return widget type name for diagnostic logging
+    fn debug_type_name(&self) -> &'static str {
+        "Widget"
+    }
+
     /// Return clip bounds if this widget needs its children clipped
     /// Bounds are relative to the widget's own coordinate space (0,0 = top-left)
     /// Used by ScrollArea to clip scrolling content to viewport

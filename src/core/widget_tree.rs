@@ -1681,6 +1681,27 @@ impl WidgetTree {
             return None;
         }
 
+        // HAL_DEBUG_HIT: Log nodes that pass containment check
+        if std::env::var_os("HAL_DEBUG_HIT").is_some() {
+            let widget_type = node.widget.debug_type_name();
+            let viewport = node.viewport;
+            eprintln!(
+                "[HAL_DEBUG_HIT] PASS node={:?} type={} abs_rect=({:.1},{:.1},{:.1},{:.1}) viewport=({:.1},{:.1},{:.1},{:.1}) z={} hit_testable={}",
+                node_id,
+                widget_type,
+                abs_rect.x,
+                abs_rect.y,
+                abs_rect.width,
+                abs_rect.height,
+                viewport.x,
+                viewport.y,
+                viewport.width,
+                viewport.height,
+                node.z_order,
+                node.widget.hit_testable()
+            );
+        }
+
         // Add to path (use actual widget rect, not clipped viewport)
         path.push((node_id, abs_rect));
 
@@ -1729,6 +1750,44 @@ impl WidgetTree {
         // RFC-HAL-086 Stage 7: local_pos is in content coordinates relative to abs_rect
         let local_x = content_x - abs_rect.x;
         let local_y = content_y - abs_rect.y;
+
+        // HAL_DEBUG_HIT: Log the winning hit node
+        if std::env::var_os("HAL_DEBUG_HIT").is_some() {
+            let widget_type = node.widget.debug_type_name();
+            eprintln!(
+                "[HAL_DEBUG_HIT] *** WINNER *** node={:?} type={} abs_rect=({:.1},{:.1},{:.1},{:.1}) local=({:.1},{:.1})",
+                node_id,
+                widget_type,
+                abs_rect.x,
+                abs_rect.y,
+                abs_rect.width,
+                abs_rect.height,
+                local_x,
+                local_y
+            );
+            // Print full path
+            eprintln!("[HAL_DEBUG_HIT] Path to root:");
+            for (i, (pid, prect)) in path.iter().enumerate() {
+                let pnode = self.node(*pid);
+                let ptype = pnode.map(|n| n.widget.debug_type_name()).unwrap_or("?");
+                eprintln!(
+                    "  [{}] node={:?} type={} rect=({:.1},{:.1},{:.1},{:.1})",
+                    i, pid, ptype, prect.x, prect.y, prect.width, prect.height
+                );
+            }
+        }
+
+        // HAL_DEBUG_HIT_TRACE_NODE: Detailed trace for specific node
+        if let Ok(trace_id) = std::env::var("HAL_DEBUG_HIT_TRACE_NODE") {
+            if let Ok(id) = trace_id.parse::<usize>() {
+                if node_id.0 == id {
+                    eprintln!(
+                        "[HAL_DEBUG_HIT_TRACE_NODE] Target node {:?} is the WINNER",
+                        node_id
+                    );
+                }
+            }
+        }
 
         Some(HitTestResult {
             widget_id: node.id,
