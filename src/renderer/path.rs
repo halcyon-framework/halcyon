@@ -491,9 +491,11 @@ pub struct PathDraw {
     /// RFC-R-004 Stage 19: Axis-aligned bounding box of the mesh.
     /// Copied from PathMesh.bounds for debug visualizations and future heuristics.
     pub bounds: RectF,
-    /// RFC-HAL-081A Phase-1: Compositor surface scene_key this path belongs to.
+    /// RFC-HAL-081A: Compositor surface scene_key this path belongs to.
     /// Used for surface-ordered submission (INV-COMP-P04).
-    /// Phase-1 default: 1 (base surface).
+    ///
+    /// **Invariant**: This field is set by `Batcher::add_path()` from the
+    /// compositor snapshot. The constructor sets it to 0 (invalid/unset).
     pub scene_key: u64,
 }
 
@@ -504,16 +506,13 @@ impl PathDraw {
     ///
     /// - `z_index` and `insertion_order` default to 0 (assigned by batcher via `add_path()`)
     /// - `bounds` copied from mesh.bounds
-    /// - `scene_key` defaults to 1 (base surface) - **overwritten by batcher**
+    /// - `scene_key` set to 0 (unset) - **MUST be set by batcher**
     ///
     /// # RFC-HAL-081A: scene_key Flow
     ///
-    /// **NOTE**: The `scene_key` field is set by `Batcher::add_path()` from the
-    /// batcher's `current_scene_key`. The default value here (1) is a fallback
-    /// for direct construction, but production code should always go through
-    /// the batcher which sets scene_key from the compositor.
-    ///
-    /// The scene_key default will be removed or made explicit in Phase-2.
+    /// **INVARIANT**: The `scene_key` field MUST be set by `Batcher::add_path()` from
+    /// the compositor snapshot. The constructor sets it to 0 (invalid/unset).
+    /// Direct construction without going through the batcher is only valid for tests.
     pub fn new(mesh: PathMesh, color: [f32; 4], stroke_flag: u32) -> Self {
         let bounds = mesh.bounds;
         Self {
@@ -526,9 +525,8 @@ impl PathDraw {
             z_index: 0,
             insertion_order: 0,
             bounds,
-            // RFC-HAL-081A Phase-1: Default to scene_key=1 (base surface)
-            // WARNING: Overwritten by Batcher::add_path(). Do not rely on this default.
-            scene_key: 1,
+            // RFC-HAL-081A: Set to 0 (unset) - Batcher::add_path() sets the real value
+            scene_key: 0,
         }
     }
 

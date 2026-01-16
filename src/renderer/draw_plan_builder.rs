@@ -122,15 +122,28 @@ impl<P: Phase> DrawPlanBuilder<P> {
         // RFC-HAL-027: Flatten scene and build batches
         self.batcher.begin_frame();
 
+        // RFC-HAL-081A Phase-1 Strictness: Validate single visible surface
+        // The scene_key MUST come from the compositor, not from defaults.
+        #[cfg(debug_assertions)]
+        {
+            let visible_surfaces: Vec<_> =
+                surface_stack.iter().filter(|s| s.is_visible()).collect();
+            assert!(
+                visible_surfaces.len() == 1,
+                "RFC-HAL-081A Phase-1 violation: Expected exactly 1 visible surface, found {}. \
+                 Phase-1 enforces single-surface rendering.",
+                visible_surfaces.len()
+            );
+        }
+
         // RFC-HAL-081A: Set scene_key from compositor surface stack.
-        // Phase-1: Extract scene_key from the base surface (should be 1).
         // This makes the source of scene_key explicit - it comes from the compositor,
         // not from hardcoded defaults in the renderer.
-        // Find the visible base surface and use its scene_key
-        // Phase-1: There should be exactly one visible surface with scene_key=1
-        if let Some(base_surface) = surface_stack.iter().find(|s| s.is_visible()) {
-            self.batcher.set_scene_key(base_surface.scene_key);
-        }
+        let base_surface = surface_stack
+            .iter()
+            .find(|s| s.is_visible())
+            .expect("RFC-HAL-081A Phase-1 violation: No visible surface in stack");
+        self.batcher.set_scene_key(base_surface.scene_key);
 
         self.batcher.flatten_scene(&scene.root);
         let frame_batches = self.batcher.build_batches();

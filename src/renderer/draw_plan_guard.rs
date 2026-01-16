@@ -59,7 +59,10 @@ mod tests {
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
         // RFC-HAL-081A: Use build_with_surfaces() - compositor path is mandatory
-        let compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        // Phase-1 requires exactly 1 visible surface with explicit scene_key
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0));
+        compositor.set_surface_scene_key(surface_id, 1);
         let plan = builder.build_with_surfaces(&scene, compositor.snapshot());
 
         // Exhaustive destructuring - compile fails if fields added/removed
@@ -138,8 +141,10 @@ mod tests {
         let scene = SceneGraph::new();
 
         // build_with_surfaces() with surfaces - mandatory path after Phase-1
+        // Phase-1 requires exactly 1 visible surface with explicit scene_key
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
+        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
+        compositor.set_surface_scene_key(surface_id, 1);
         let snapshot = compositor.snapshot();
 
         let plan = builder.build_with_surfaces(&scene, snapshot);
@@ -235,7 +240,10 @@ mod tests {
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
         // RFC-HAL-081A: Use build_with_surfaces() - compositor path is mandatory
-        let compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        // Phase-1 requires exactly 1 visible surface with explicit scene_key
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0));
+        compositor.set_surface_scene_key(surface_id, 1);
         let plan: DrawPlan = builder.build_with_surfaces(&scene, compositor.snapshot());
 
         // DrawPlan can be passed to compile phase (by value)
@@ -255,7 +263,10 @@ mod tests {
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
         // RFC-HAL-081A: Use build_with_surfaces() - compositor path is mandatory
-        let compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        // Phase-1 requires exactly 1 visible surface with explicit scene_key
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0));
+        compositor.set_surface_scene_key(surface_id, 1);
         let plan = builder.build_with_surfaces(&scene, compositor.snapshot());
 
         // Access all public/crate-visible fields to verify they're CPU types

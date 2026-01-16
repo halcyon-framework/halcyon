@@ -80,7 +80,10 @@ mod tests {
         // Only build_with_surfaces() is valid
 
         // build_with_surfaces() takes SurfaceStackSnapshot (immutable, mandatory)
-        let compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        // RFC-HAL-081A: Must have exactly one visible surface with explicit scene_key
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0));
+        compositor.set_surface_scene_key(surface_id, 1);
         let snapshot: SurfaceStackSnapshot = compositor.snapshot();
         let _plan: DrawPlan = builder.build_with_surfaces(&scene, snapshot);
 
@@ -146,10 +149,11 @@ mod tests {
         };
         use crate::core::math::RectF;
 
-        // Create compositor and surfaces (simulating upstream preparation)
+        // Create compositor and surface (simulating upstream preparation)
+        // RFC-HAL-081A Phase-1: Only ONE surface allowed
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
-        compositor.create_surface(10, RectF::new(50.0, 50.0, 200.0, 200.0));
+        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
+        compositor.set_surface_scene_key(surface_id, 1);
 
         // Take snapshot (this is what SceneFrame carries to renderer)
         let snapshot: SurfaceStackSnapshot = compositor.snapshot();
@@ -172,5 +176,77 @@ mod tests {
         // len() is also read-only
         let _count: usize = snapshot.len();
         let _empty: bool = snapshot.is_empty();
+    }
+
+    /// RFC-HAL-081A Phase-1: Verify scene_key flows from compositor to batches.
+    ///
+    /// This guard test ensures the scene_key plumbing is explicit:
+    /// 1. scene_key is set on compositor surface (not defaulted)
+    /// 2. scene_key flows through snapshot to DrawPlanBuilder
+    /// 3. scene_key appears in DrawPlan batches (not hardcoded to 1)
+    ///
+    /// If scene_key defaults are reintroduced, this test will catch it.
+    #[test]
+    fn scene_key_flows_from_compositor_to_batches() {
+        use crate::compositor::Compositor;
+        use crate::core::math::RectF;
+        use crate::core::scene::{Color, PrimitiveNode, SceneGraph, SceneNode};
+
+        // Use a non-default scene_key to prove it's not hardcoded
+        const TEST_SCENE_KEY: u64 = 42;
+
+        // Step 1: Create compositor with surface that has explicit scene_key
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0));
+        compositor.set_surface_scene_key(surface_id, TEST_SCENE_KEY);
+        let snapshot = compositor.snapshot();
+
+        // Verify the snapshot carries the scene_key
+        let surface = snapshot
+            .iter()
+            .next()
+            .expect("snapshot should have surface");
+        assert_eq!(
+            surface.scene_key, TEST_SCENE_KEY,
+            "Snapshot must carry explicit scene_key from compositor"
+        );
+
+        // Step 2: Build DrawPlan with a scene that has some content
+        let mut scene = SceneGraph::new();
+        scene
+            .root
+            .children
+            .push(SceneNode::Primitive(PrimitiveNode::Rect {
+                bounds: RectF::new(10.0, 10.0, 100.0, 100.0),
+                color: Color::rgba(255, 0, 0, 255),
+                border_radius: 0.0,
+            }));
+
+        let mut builder = DrawPlanBuilder::new();
+        let plan = builder.build_with_surfaces(&scene, snapshot);
+
+        // Step 3: Verify batches carry the compositor's scene_key
+        assert!(
+            !plan.batches.is_empty(),
+            "DrawPlan should have batches from the scene content"
+        );
+        for batch in &plan.batches {
+            assert_eq!(
+                batch.scene_key, TEST_SCENE_KEY,
+                "Batch scene_key must come from compositor, not default to 1. \
+                 Found scene_key={}, expected={}",
+                batch.scene_key, TEST_SCENE_KEY
+            );
+        }
+
+        // Step 4: Also verify path draws if present get compositor's scene_key
+        for path_draw in &plan.path_draws {
+            assert_eq!(
+                path_draw.scene_key, TEST_SCENE_KEY,
+                "PathDraw scene_key must come from compositor. \
+                 Found scene_key={}, expected={}",
+                path_draw.scene_key, TEST_SCENE_KEY
+            );
+        }
     }
 }

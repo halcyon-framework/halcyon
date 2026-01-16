@@ -365,42 +365,11 @@ pub struct DrawBatch {
 }
 
 impl DrawBatch {
-    /// Create a new batch with default scene_key=1.
-    ///
-    /// # RFC-HAL-081A: Legacy Constructor
-    ///
-    /// **WARNING**: This constructor uses an implicit scene_key=1 default.
-    /// For production code, prefer `with_scene_key()` which makes the
-    /// compositor surface association explicit.
-    ///
-    /// This constructor is retained for test compatibility. New code should
-    /// always use `with_scene_key()` to ensure scene_key flows from the
-    /// compositor, not from hardcoded defaults.
-    pub fn new(
-        id: DrawBatchId,
-        key: DrawBatchKey,
-        vertex_range: BufferRange,
-        index_range: BufferRange,
-        clip_state: ClipState,
-    ) -> Self {
-        Self {
-            id,
-            key,
-            vertex_range,
-            index_range,
-            clip_state,
-            // RFC-HAL-081A Phase-1: Default to scene_key=1 (base surface)
-            // WARNING: This default will be removed in Phase-2. Use with_scene_key() instead.
-            scene_key: 1,
-        }
-    }
-
     /// Create a new batch with explicit scene_key.
     ///
-    /// RFC-HAL-081A: Preferred constructor for production code.
-    /// The scene_key identifies which compositor surface this batch belongs to.
-    /// This makes the compositor → renderer data flow explicit.
-    pub fn with_scene_key(
+    /// RFC-HAL-081A: The scene_key MUST come from the compositor snapshot.
+    /// There is no default - the caller must provide the scene_key explicitly.
+    pub fn new(
         id: DrawBatchId,
         key: DrawBatchKey,
         vertex_range: BufferRange,
@@ -593,8 +562,11 @@ pub struct Batcher {
     path_clip_rects: Vec<RectF>,
     /// RFC-HAL-081A: Current compositor surface scene_key.
     /// All batches and path draws created during this frame will be tagged with this key.
-    /// Phase-1 default: 1 (base surface). Use set_scene_key() to change.
-    current_scene_key: u64,
+    ///
+    /// **Phase-1 Strictness**: This is `None` until explicitly set via `set_scene_key()`.
+    /// Any attempt to create batches/draws while unset is a contract violation.
+    /// The scene_key MUST come from the compositor snapshot, not from defaults.
+    current_scene_key: Option<u64>,
 }
 
 impl Batcher {
@@ -611,8 +583,8 @@ impl Batcher {
             path_draws: Vec::new(),
             path_clip_registry: HashMap::new(),
             path_clip_rects: Vec::new(),
-            // RFC-HAL-081A Phase-1: Default to base surface
-            current_scene_key: 1,
+            // RFC-HAL-081A: No default scene_key - must be explicitly set from compositor
+            current_scene_key: None,
         }
     }
 
@@ -630,8 +602,8 @@ impl Batcher {
         self.path_draws.clear();
         self.path_clip_registry.clear();
         self.path_clip_rects.clear();
-        // RFC-HAL-081A Phase-1: Reset to default base surface
-        self.current_scene_key = 1;
+        // RFC-HAL-081A: Reset to unset - must be explicitly set from compositor before use
+        self.current_scene_key = None;
     }
 
     /// RFC-HAL-081A: Set the compositor surface scene_key for this frame.
@@ -639,17 +611,36 @@ impl Batcher {
     /// All batches and path draws created after this call will be tagged with
     /// the given scene_key. Call this after begin_frame() and before flatten_scene().
     ///
-    /// # Phase-1 Scope
+    /// # Phase-1 Strictness
     ///
-    /// Phase-1 supports only scene_key=1 (base surface). This method exists
-    /// for architectural correctness and Phase-2+ multi-surface support.
+    /// This method MUST be called before any batches or path draws are created.
+    /// The scene_key must come from the compositor snapshot, not from defaults.
     pub fn set_scene_key(&mut self, scene_key: u64) {
-        self.current_scene_key = scene_key;
+        self.current_scene_key = Some(scene_key);
     }
 
     /// RFC-HAL-081A: Get the current compositor surface scene_key.
-    pub fn current_scene_key(&self) -> u64 {
+    ///
+    /// Returns `None` if scene_key has not been set for this frame.
+    /// Use `require_scene_key()` to get the key with panic on unset.
+    pub fn current_scene_key(&self) -> Option<u64> {
         self.current_scene_key
+    }
+
+    /// RFC-HAL-081A: Get the current scene_key, panicking if unset.
+    ///
+    /// # Panics
+    ///
+    /// Panics with RFC-HAL-081A violation message if scene_key has not been
+    /// set for this frame via `set_scene_key()`.
+    fn require_scene_key(&self) -> u64 {
+        self.current_scene_key.unwrap_or_else(|| {
+            panic!(
+                "RFC-HAL-081A Phase-1 violation: Attempted to create batch/draw without scene_key. \
+                 The scene_key must be explicitly set from the compositor snapshot via \
+                 set_scene_key() before any batches or path draws are created."
+            )
+        })
     }
 
     /// RFC-R-001: Push a clip region onto the stack.
@@ -1234,8 +1225,8 @@ impl Batcher {
         self.next_path_order += 1;
         // Stage 19: Ensure bounds is synced from mesh (defensive, constructor already sets this)
         path_draw.bounds = path_draw.mesh.bounds;
-        // RFC-HAL-081A: Assign scene_key from batcher's current context
-        path_draw.scene_key = self.current_scene_key;
+        // RFC-HAL-081A: Assign scene_key from batcher's validated compositor context
+        path_draw.scene_key = self.require_scene_key();
         self.path_draws.push(path_draw);
     }
 
@@ -1537,13 +1528,13 @@ impl Batcher {
 
                 // Start new batch
                 // RFC-R-001 Stage 2: Use ClipState from primitive
-                // RFC-HAL-081A: Pass current_scene_key for compositor routing
+                // RFC-HAL-081A: Pass validated scene_key from compositor
                 current_batch = Some(BatchBuilder::new(
                     prim.key.clone(),
                     prim.clip_state,
                     vertex_offset,
                     index_offset,
-                    self.current_scene_key,
+                    self.require_scene_key(),
                 ));
             }
 
@@ -1647,8 +1638,8 @@ impl BatchBuilder {
             return None;
         }
 
-        // RFC-HAL-081A: Use with_scene_key to explicitly pass scene_key
-        Some(DrawBatch::with_scene_key(
+        // RFC-HAL-081A: scene_key comes from compositor, passed through BatchBuilder
+        Some(DrawBatch::new(
             id,
             self.key,
             BufferRange::new(self.vertex_start, self.vertex_count),
@@ -1709,6 +1700,7 @@ mod tests {
     fn test_batcher_clip_stack() {
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         assert!(batcher.current_clip().is_none());
 
@@ -1733,6 +1725,7 @@ mod tests {
     fn test_batcher_batching() {
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Add multiple rects with same z-index and no clipping
         batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
@@ -1751,6 +1744,7 @@ mod tests {
     fn test_batcher_clip_breaks_batch() {
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Add rect without clip
         batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
@@ -1779,6 +1773,7 @@ mod tests {
     fn test_batcher_z_order_breaks_batch() {
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
         batcher.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 1); // Different z
@@ -1833,6 +1828,7 @@ mod tests {
     fn test_batcher_clip_state_lifecycle() {
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Initially no clip state
         let state0 = batcher.clip_state();
@@ -1876,7 +1872,9 @@ mod tests {
         let mut batcher2 = Batcher::new();
 
         batcher1.begin_frame();
+        batcher1.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
         batcher2.begin_frame();
+        batcher2.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         let clip1 = RectF::new(10.0, 20.0, 100.0, 200.0);
         let clip2 = RectF::new(30.0, 40.0, 50.0, 60.0);
@@ -1894,6 +1892,7 @@ mod tests {
     fn test_batcher_empty_intersection_produces_zero_rect() {
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Push a clip that doesn't intersect
         let clip1 = RectF::new(0.0, 0.0, 100.0, 100.0);
@@ -1916,6 +1915,7 @@ mod tests {
         // Test that primitive.clip_state.hash == primitive.key.clip_hash
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Add primitive without clip
         batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
@@ -1957,6 +1957,7 @@ mod tests {
         // Test that clip_state is captured at primitive insertion time
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         let clip1 = RectF::new(0.0, 0.0, 100.0, 100.0);
         let clip2 = RectF::new(10.0, 10.0, 50.0, 50.0);
@@ -1991,7 +1992,9 @@ mod tests {
         let mut batcher2 = Batcher::new();
 
         batcher1.begin_frame();
+        batcher1.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
         batcher2.begin_frame();
+        batcher2.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Identical sequence on both batchers
         batcher1.push_clip(clip1, None);
@@ -2026,6 +2029,7 @@ mod tests {
         // Test that DrawBatch gets ClipState from first primitive
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         let clip1 = RectF::new(0.0, 0.0, 100.0, 100.0);
         batcher.push_clip(clip1, None);
@@ -2053,6 +2057,7 @@ mod tests {
         // RFC-R-001 Stage 4: Verify all batch invariants hold after build
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Mix of clipped and unclipped primitives
         batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
@@ -2114,6 +2119,7 @@ mod tests {
         // RFC-R-002: Identical primitives with same Z should preserve insertion order
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Add 5 rects with same Z, same clip - should be batched together
         // After sorting, order_key should determine order (which equals insertion order)
@@ -2155,6 +2161,7 @@ mod tests {
         // RFC-R-002: Primitives with different Z must be sorted by Z first, then order_key
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Add primitives in non-Z-order: z=2, z=0, z=1, z=0, z=2
         // Insertion order: 0, 1, 2, 3, 4
@@ -2209,6 +2216,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // All primitives: same clip (none), same pipeline (rect), same color
         // Only difference is z_layer
@@ -2269,6 +2277,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Create a complex scene with mixed z-layers, clips, and pipelines
         // Insertion order deliberately scrambled to test sorting
@@ -2357,6 +2366,7 @@ mod tests {
         // Test 1: Different positions, same keys → same batch order
         let mut batcher1 = Batcher::new();
         batcher1.begin_frame();
+        batcher1.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
         batcher1.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
         batcher1.add_rect(RectF::new(100.0, 100.0, 10.0, 10.0), Color::WHITE, 1);
         batcher1.add_rect(RectF::new(200.0, 200.0, 10.0, 10.0), Color::WHITE, 2);
@@ -2364,6 +2374,7 @@ mod tests {
 
         let mut batcher2 = Batcher::new();
         batcher2.begin_frame();
+        batcher2.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
         // Completely different positions, same z-layers
         batcher2.add_rect(RectF::new(999.0, 999.0, 50.0, 50.0), Color::WHITE, 0);
         batcher2.add_rect(RectF::new(0.0, 0.0, 1.0, 1.0), Color::WHITE, 1);
@@ -2386,6 +2397,7 @@ mod tests {
         // Test 2: Scrambled insertion order with same keys → same final batch order
         let mut batcher3 = Batcher::new();
         batcher3.begin_frame();
+        batcher3.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
         // Insert in order: z=0, z=1, z=2
         batcher3.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
         batcher3.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 1);
@@ -2394,6 +2406,7 @@ mod tests {
 
         let mut batcher4 = Batcher::new();
         batcher4.begin_frame();
+        batcher4.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
         // Insert in scrambled order: z=2, z=0, z=1
         batcher4.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 2);
         batcher4.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
@@ -2412,6 +2425,7 @@ mod tests {
         // Test 3: Verify batch sequence is monotonically non-decreasing by key
         let mut batcher5 = Batcher::new();
         batcher5.begin_frame();
+        batcher5.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
         // Complex scrambled insertion
         batcher5.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 5);
         batcher5.add_rect(RectF::new(10.0, 0.0, 10.0, 10.0), Color::WHITE, 1);
@@ -2463,6 +2477,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Create a simple triangle mesh
         let mesh = PathMesh {
@@ -2486,6 +2501,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Create two meshes
         let mesh1 = PathMesh {
@@ -2522,11 +2538,13 @@ mod tests {
 
         // Empty frame - no paths
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
         let frame1 = batcher.build_batches();
         assert!(!frame1.has_paths());
 
         // Frame with paths
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
             indices: vec![0, 1, 2],
@@ -2543,6 +2561,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Add only paths, no rects
         let mesh = PathMesh {
@@ -2566,6 +2585,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Add rects
         batcher.add_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0);
@@ -2633,6 +2653,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // No clip active - path should get clip_id = 0
         let mesh = PathMesh {
@@ -2655,6 +2676,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Push a clip region
         batcher.push_clip(RectF::new(10.0, 20.0, 100.0, 200.0), None);
@@ -2682,6 +2704,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         let mesh1 = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
@@ -2726,6 +2749,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
@@ -2759,6 +2783,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         let mesh1 = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
@@ -2900,6 +2925,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         let mesh = PathMesh {
             vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
@@ -2965,6 +2991,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Create a path with a non-white color
         let mut path = Path::new();
@@ -3030,6 +3057,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Create three paths with different colors
         let colors = [
@@ -3096,6 +3124,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Create a path with pre-computed mesh
         let mut path = Path::new();
@@ -3165,6 +3194,7 @@ mod tests {
         // Flatten and verify
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
         batcher.flatten_scene(&scene.root);
 
         let frame = batcher.build_batches();
@@ -3193,6 +3223,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Create a path with is_stroke = true
         let mut path = Path::new();
@@ -3251,6 +3282,7 @@ mod tests {
         // Flatten and verify
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
         batcher.flatten_scene(&scene.root);
 
         let frame = batcher.build_batches();
@@ -3272,6 +3304,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Create identical paths, one fill, one stroke
         let create_path = || {
@@ -3341,6 +3374,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Create a path with pre-computed mesh and is_stroke = true
         let mut path = Path::new();
@@ -3394,6 +3428,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Create a triangle mesh with 3 vertices
         let mut path = Path::new();
@@ -3442,6 +3477,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Create a square with 4 vertices (5 points including close)
         let mesh = PathMesh {
@@ -3488,6 +3524,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Create a single triangle mesh
         let mesh = PathMesh {
@@ -3533,6 +3570,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Create a path with debug = None
         let mesh = PathMesh {
@@ -3586,6 +3624,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Create a path with debug = Some(PathDebugMode::None)
         let mesh = PathMesh {
@@ -3721,6 +3760,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Create a mesh with 2 triangles (a square)
         let mesh = PathMesh {
@@ -3816,6 +3856,7 @@ mod tests {
         let create_scene = || {
             let mut batcher = Batcher::new();
             batcher.begin_frame();
+            batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
             let mesh = PathMesh {
                 vertices: vec![[0.0, 0.0], [10.0, 0.0], [5.0, 10.0]],
@@ -3870,6 +3911,7 @@ mod tests {
         // Create scene with forward order
         let mut batcher1 = Batcher::new();
         batcher1.begin_frame();
+        batcher1.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
         batcher1.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0]), 0);
         batcher1.add_path(PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0]), 1);
         batcher1.add_path(PathDraw::fill(mesh.clone(), [0.0, 0.0, 1.0, 1.0]), 2);
@@ -3878,6 +3920,7 @@ mod tests {
         // Create scene with reverse input order (same z values)
         let mut batcher2 = Batcher::new();
         batcher2.begin_frame();
+        batcher2.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
         batcher2.add_path(PathDraw::fill(mesh.clone(), [0.0, 0.0, 1.0, 1.0]), 2);
         batcher2.add_path(PathDraw::fill(mesh.clone(), [0.0, 1.0, 0.0, 1.0]), 1);
         batcher2.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0]), 0);
@@ -3906,6 +3949,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Add stroke before fill at same z_index
         batcher.add_path(PathDraw::stroke(mesh.clone(), [0.0, 1.0, 0.0, 1.0]), 0);
@@ -3925,6 +3969,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Create path with debug overlay
         let mesh = PathMesh {
@@ -3979,6 +4024,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Add normal path
         batcher.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0]), 0);
@@ -4011,6 +4057,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Add three paths with identical z, clip, stroke, debug
         // Only insertion order should differ
@@ -4043,6 +4090,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Create PathDraw with default z_index=0, pass z=5 to add_path
         let path_draw = PathDraw::fill(mesh, [1.0, 1.0, 1.0, 1.0]);
@@ -4070,6 +4118,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Add path with no clip (clip_id = 0)
         batcher.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0]), 0);
@@ -4124,6 +4173,7 @@ mod tests {
         // Add to batcher and build
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
         batcher.add_path(path_draw, 0);
         let frame = batcher.build_batches();
 
@@ -4177,6 +4227,7 @@ mod tests {
         // z=2 (red, bounds1), z=0 (green, bounds2), z=1 (blue, bounds3)
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
         batcher.add_path(PathDraw::fill(mesh1, [1.0, 0.0, 0.0, 1.0]), 2); // z=2, bounds1
         batcher.add_path(PathDraw::fill(mesh2, [0.0, 1.0, 0.0, 1.0]), 0); // z=0, bounds2
         batcher.add_path(PathDraw::fill(mesh3, [0.0, 0.0, 1.0, 1.0]), 1); // z=1, bounds3
@@ -4236,6 +4287,7 @@ mod tests {
 
         let mut batcher = Batcher::new();
         batcher.begin_frame();
+        batcher.set_scene_key(1); // RFC-HAL-081A: Explicit scene_key required
 
         // Add a regular path
         batcher.add_path(PathDraw::fill(mesh.clone(), [1.0, 0.0, 0.0, 1.0]), 0);
