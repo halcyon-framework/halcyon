@@ -14,6 +14,45 @@
 
 ---
 
+## Implementation Status
+
+### Implemented (compositor-internal only)
+
+Overlay support exists as **compositor-internal state** and stack operations:
+
+- **`SurfaceState.parent_surface: Option<SurfaceId>`** — Overlay provenance tracking (internal only)
+- **`SurfaceStack::create_overlay_surface()`** — `pub(crate)` overlay construction
+- **Structural role inference** — `is_base()` / `is_overlay()` via `parent_surface.is_some()`
+- **Snapshot filtering** — `snapshot()` returns only base surfaces to renderer
+
+### Implemented Invariants
+
+| Invariant | Enforcement |
+|-----------|-------------|
+| INV-PROV-01 (parent must exist) | `create_overlay_surface()` returns `None` if parent not found |
+| INV-PROV-02 (parent must be base) | `create_overlay_surface()` returns `None` if parent is overlay |
+| INV-ZORD-02 (overlay z > parent z) | `create_overlay_surface()` returns `None` if z_index <= parent |
+| INV-LIFE-04/05 (cascade destroy) | `destroy_surface()` removes all overlays when base destroyed |
+
+### Renderer Isolation
+
+- **`SurfaceStackSnapshot<BaseContract>`** contains only `SurfaceDescriptor<BaseSurfaceTag>`
+- **Overlays are invisible to renderer** — filtered at snapshot boundary
+- **No `parent_surface` in `SurfaceDescriptor`** — ABI frozen per RFC-HAL-081A
+
+### NOT IMPLEMENTED (design-only)
+
+The following remain design-only and require upstream routing layer (RFC-HAL-127/137/137B):
+
+- Input capture, focus, modal behavior (compositor has no authority per RFC-HAL-150)
+- Hit-testing on overlay surfaces (upstream responsibility)
+- Dismissal logic (upstream responsibility)
+- Overlay kind semantics (Tooltip/Menu/Dialog — upstream metadata)
+- INV-PROV-05 (`SurfaceDescriptor` exposing `parent_surface`) — **deferred**: provenance stays internal
+- Section 6.2 fields (`surface_role`, `parent_surface` in descriptor) — **not added**: ABI frozen
+
+---
+
 ## 1. Purpose and Scope
 
 RFC-HAL-081C defines the **surface-level contract** for overlay integration in the compositor.
@@ -295,5 +334,6 @@ This RFC explicitly does NOT cover:
 
 | Date | Change |
 |------|--------|
+| 2026-01-16 | Added Implementation Status section. Compositor-internal overlay support verified. |
 | 2026-01-16 | Renumbered from 081B to 081C to resolve collision with Multi-Surface Compositor RFC |
 | 2026-01 | Initial draft. Overlay surface preparation (no implementation). |

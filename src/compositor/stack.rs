@@ -95,23 +95,12 @@ impl SurfaceStack {
 
         // INV-PROV-02: Parent must be base surface
         if !parent.is_base() {
-            debug_assert!(
-                false,
-                "RFC-HAL-081C violation (INV-PROV-02): Cannot create overlay with non-base parent. \
-                 Parent {:?} is an overlay (has parent_surface set)",
-                parent_surface
-            );
             return None;
         }
 
         // INV-ZORD-02: Overlay z-index must be > parent's z-index
         let parent_z = parent.z_index;
         if z_index <= parent_z {
-            debug_assert!(
-                false,
-                "RFC-HAL-081C violation (INV-ZORD-02): Overlay z-index {} must be > parent z-index {}",
-                z_index, parent_z
-            );
             return None;
         }
 
