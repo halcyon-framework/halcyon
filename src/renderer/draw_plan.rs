@@ -152,6 +152,12 @@ pub struct DrawPlan<P: Phase = Phase1> {
     ///
     /// The phase parameter `P` is propagated from the DrawPlanBuilder,
     /// ensuring type-level enforcement of phase constraints.
+    ///
+    /// # Phase-1 Structural Freeze (RFC-HAL-081A)
+    ///
+    /// This field is `SurfaceStackSnapshot<P>`, NOT `Option<SurfaceStackSnapshot<P>>`.
+    /// The type system enforces that surface_stack is always present.
+    /// There is no escape path that allows `None`.
     pub(crate) surface_stack: SurfaceStackSnapshot<P>,
 }
 

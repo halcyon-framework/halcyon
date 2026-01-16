@@ -1123,6 +1123,29 @@ impl WgpuRenderer {
             draw_plan.surface_stack.phase_name()
         );
 
+        // RFC-HAL-081A Phase-1: Validate scene_key integrity at compile boundary.
+        // Every batch and path draw must have a valid scene_key (not 0).
+        // scene_key=0 means "unset" which indicates a routing violation.
+        #[cfg(debug_assertions)]
+        {
+            for (i, batch) in draw_plan.batches.iter().enumerate() {
+                debug_assert!(
+                    batch.scene_key != 0,
+                    "RFC-HAL-081A Phase-1 violation: DrawBatch[{}] has scene_key=0 (unset). \
+                     All batches must have explicit scene_key from compositor snapshot.",
+                    i
+                );
+            }
+            for (i, path_draw) in draw_plan.path_draws.iter().enumerate() {
+                debug_assert!(
+                    path_draw.scene_key != 0,
+                    "RFC-HAL-081A Phase-1 violation: PathDraw[{}] has scene_key=0 (unset). \
+                     All path draws must have explicit scene_key from compositor snapshot.",
+                    i
+                );
+            }
+        }
+
         #[cfg(debug_assertions)]
         self.rasterization_count.set(0);
 
@@ -1333,6 +1356,29 @@ impl WgpuRenderer {
                 "RFC-HAL-081 Phase-1 violation: No visible surface with scene_key=1 (base surface). \
                  Phase-1 requires exactly one base surface covering the viewport."
             );
+        }
+
+        // RFC-HAL-081A Phase-1: Validate scene_key integrity at execute boundary.
+        // Every batch and path draw must have a valid scene_key (not 0).
+        // Redundant with compile-time check by design (defense in depth).
+        #[cfg(debug_assertions)]
+        {
+            for (i, batch) in compiled.frame_batches.batches.iter().enumerate() {
+                debug_assert!(
+                    batch.scene_key != 0,
+                    "RFC-HAL-081A Phase-1 violation: DrawBatch[{}] has scene_key=0 at execute boundary. \
+                     All batches must have explicit scene_key from compositor snapshot.",
+                    i
+                );
+            }
+            for (i, path_draw) in compiled.frame_batches.paths.iter().enumerate() {
+                debug_assert!(
+                    path_draw.scene_key != 0,
+                    "RFC-HAL-081A Phase-1 violation: PathDraw[{}] has scene_key=0 at execute boundary. \
+                     All path draws must have explicit scene_key from compositor snapshot.",
+                    i
+                );
+            }
         }
 
         // Collect valid scene_keys from surface stack for authority validation

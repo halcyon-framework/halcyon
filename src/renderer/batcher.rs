@@ -588,8 +588,14 @@ impl Batcher {
         }
     }
 
-    /// Clear state for a new frame
-    pub fn begin_frame(&mut self) {
+    /// Clear state for a new frame.
+    ///
+    /// # RFC-HAL-081A Phase-1 Visibility
+    ///
+    /// This method is `pub(super)` to enforce that only `DrawPlanBuilder`
+    /// (within the renderer module) can drive the batcher lifecycle.
+    /// External code must go through the compositor → DrawPlanBuilder path.
+    pub(super) fn begin_frame(&mut self) {
         self.primitives.clear();
         self.clip_stack.clear();
         self.current_clip_state = ClipState::none();
@@ -615,7 +621,13 @@ impl Batcher {
     ///
     /// This method MUST be called before any batches or path draws are created.
     /// The scene_key must come from the compositor snapshot, not from defaults.
-    pub fn set_scene_key(&mut self, scene_key: u64) {
+    ///
+    /// # RFC-HAL-081A Phase-1 Visibility
+    ///
+    /// This method is `pub(super)` to enforce that only `DrawPlanBuilder`
+    /// (within the renderer module) can set scene_key. External code must
+    /// provide scene_key via compositor snapshot.
+    pub(super) fn set_scene_key(&mut self, scene_key: u64) {
         self.current_scene_key = Some(scene_key);
     }
 
@@ -1230,8 +1242,14 @@ impl Batcher {
         self.path_draws.push(path_draw);
     }
 
-    /// Flatten a scene graph into primitives
-    pub fn flatten_scene(&mut self, nodes: &[SceneNode]) {
+    /// Flatten a scene graph into primitives.
+    ///
+    /// # RFC-HAL-081A Phase-1 Visibility
+    ///
+    /// This method is `pub(super)` to enforce that only `DrawPlanBuilder`
+    /// (within the renderer module) can drive scene flattening. External code
+    /// must go through the compositor → DrawPlanBuilder path.
+    pub(super) fn flatten_scene(&mut self, nodes: &[SceneNode]) {
         for node in nodes {
             self.flatten_node(node);
         }
@@ -4327,5 +4345,55 @@ mod tests {
         // Debug rects (from push_path_debug) are primitive-level overlays,
         // they don't become additional PathDraw entries. Bounds field is purely data storage.
         // The debug_rects batch contains the primitive debug overlays, not path-level bounds boxes.
+    }
+
+    /// RFC-HAL-081A Phase-1 Negative Test: Verify panic when scene_key is not set.
+    ///
+    /// This test exists to prevent regression. If someone removes the scene_key
+    /// validation, this test will fail (it will NOT panic as expected).
+    ///
+    /// # Purpose
+    ///
+    /// Ensures that the batcher enforces scene_key setting before any batches
+    /// or path draws can be created. The scene_key MUST come from the compositor
+    /// snapshot via DrawPlanBuilder, not from implicit defaults.
+    #[test]
+    #[should_panic(expected = "RFC-HAL-081A Phase-1 violation")]
+    fn test_scene_key_required_panics_without_set() {
+        use crate::core::scene::Color;
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+        // INTENTIONALLY NOT calling set_scene_key() - this should cause a panic
+
+        // Try to add a rect primitive - this should panic because scene_key is unset
+        batcher.add_rect(RectF::new(0.0, 0.0, 100.0, 100.0), Color::WHITE, 0);
+
+        // If we get here, the test fails (panic was expected)
+    }
+
+    /// RFC-HAL-081A Phase-1 Negative Test: Verify panic when adding path without scene_key.
+    ///
+    /// Same as above but for path draws specifically.
+    #[test]
+    #[should_panic(expected = "RFC-HAL-081A Phase-1 violation")]
+    fn test_scene_key_required_panics_for_path_without_set() {
+        use crate::renderer::path::{PathDraw, PathMesh};
+
+        let bounds = RectF::new(0.0, 0.0, 100.0, 100.0);
+        let mesh = PathMesh {
+            vertices: vec![[0.0, 0.0], [100.0, 0.0], [50.0, 100.0]],
+            indices: vec![0, 1, 2],
+            bounds,
+        };
+
+        let mut batcher = Batcher::new();
+        batcher.begin_frame();
+        // INTENTIONALLY NOT calling set_scene_key() - this should cause a panic
+
+        // Try to add a path - this should panic because scene_key is unset
+        batcher.add_path(PathDraw::fill(mesh, [1.0, 0.0, 0.0, 1.0]), 0);
+
+        // If we get here, the test fails (panic was expected)
     }
 }
