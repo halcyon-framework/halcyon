@@ -234,6 +234,8 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
 
 impl<B: NativeFontBackend> TextEngine for BackendTextEngine<B> {
     fn measure(&mut self, text: &str, font_size: f32) -> (f32, f32) {
+        // HAL_PROFILE_RESIZE: Count text measure calls
+        crate::core::app::profiler_inc_text_measure_call();
         let (run, _, _) = self.shape_internal(text, font_size);
         (run.width, run.height)
     }

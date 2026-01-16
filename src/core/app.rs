@@ -94,6 +94,36 @@ fn debug_increment_frame() -> u64 {
     })
 }
 
+// ============================================================================
+// SINGLE-LAYOUT-PER-FRAME INVARIANT ENFORCEMENT
+// ============================================================================
+thread_local! {
+    /// Count of layout_tree calls in current frame
+    static LAYOUT_TREE_CALLS_THIS_FRAME: Cell<u32> = const { Cell::new(0) };
+    /// Current frame number for tracking
+    static CURRENT_FRAME_NUMBER: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Called at start of each frame to reset layout_tree call counter
+fn frame_begin_layout_tracking() {
+    LAYOUT_TREE_CALLS_THIS_FRAME.with(|c| c.set(0));
+    CURRENT_FRAME_NUMBER.with(|c| c.set(c.get() + 1));
+}
+
+/// Called at start of layout_tree to count and assert single-call invariant
+fn layout_tree_call_enter() -> u32 {
+    LAYOUT_TREE_CALLS_THIS_FRAME.with(|c| {
+        let count = c.get() + 1;
+        c.set(count);
+        count
+    })
+}
+
+/// Get current layout_tree call count for this frame
+fn layout_tree_calls_this_frame() -> u32 {
+    LAYOUT_TREE_CALLS_THIS_FRAME.with(|c| c.get())
+}
+
 /// DEBUG: Get current layout epoch for stamping/checking.
 #[cfg(debug_assertions)]
 #[inline]
@@ -132,6 +162,302 @@ pub fn stamp_subtree_epoch(tree: &mut WidgetTree, node_id: NodeId) {
 #[inline]
 pub fn is_anchor_resolution_active() -> bool {
     ANCHOR_RESOLUTION_ACTIVE.with(|f| f.get())
+}
+
+// ============================================================================
+// HAL_PROFILE_RESIZE: Performance counters for resize analysis
+// ============================================================================
+mod resize_profiler {
+    use super::*;
+    use std::cell::RefCell;
+    use std::time::Instant;
+
+    #[derive(Default)]
+    pub struct ResizeCounters {
+        pub resize_events: u32,
+        pub mouse_move_events: u32,
+        pub layout_passes: u32,
+        pub layout_wrap_calls: u32,
+        pub layout_child_calls: u32,
+        pub relayout_child_calls: u32,
+        pub text_measure_calls: u32,
+        pub layout_time_us: u64,
+        pub text_time_us: u64,
+        pub frames: u32,
+        last_report: Option<Instant>,
+    }
+
+    impl ResizeCounters {
+        pub fn new() -> Self {
+            Self {
+                last_report: Some(Instant::now()),
+                ..Default::default()
+            }
+        }
+
+        pub fn maybe_report(&mut self) -> bool {
+            let now = Instant::now();
+            if let Some(last) = self.last_report {
+                if now.duration_since(last).as_secs_f32() >= 1.0 {
+                    let fps = self.frames as f32;
+                    eprintln!(
+                        "[HAL_PROFILE_RESIZE] fps={:.0} resize_ev={} mouse_ev={} layout_pass={} \
+                         wrap_calls={} child_calls={} relayout_calls={} text_calls={} \
+                         layout_ms={:.1} text_ms={:.1}",
+                        fps,
+                        self.resize_events,
+                        self.mouse_move_events,
+                        self.layout_passes,
+                        self.layout_wrap_calls,
+                        self.layout_child_calls,
+                        self.relayout_child_calls,
+                        self.text_measure_calls,
+                        self.layout_time_us as f32 / 1000.0,
+                        self.text_time_us as f32 / 1000.0,
+                    );
+                    // Reset counters
+                    self.resize_events = 0;
+                    self.mouse_move_events = 0;
+                    self.layout_passes = 0;
+                    self.layout_wrap_calls = 0;
+                    self.layout_child_calls = 0;
+                    self.relayout_child_calls = 0;
+                    self.text_measure_calls = 0;
+                    self.layout_time_us = 0;
+                    self.text_time_us = 0;
+                    self.frames = 0;
+                    self.last_report = Some(now);
+                    return true;
+                }
+            }
+            false
+        }
+    }
+
+    thread_local! {
+        pub static COUNTERS: RefCell<ResizeCounters> = RefCell::new(ResizeCounters::new());
+    }
+
+    pub fn is_enabled() -> bool {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ENABLED.get_or_init(|| std::env::var_os("HAL_PROFILE_RESIZE").is_some())
+    }
+
+    pub fn inc_resize_event() {
+        if is_enabled() {
+            COUNTERS.with(|c| c.borrow_mut().resize_events += 1);
+        }
+    }
+
+    pub fn inc_mouse_move_event() {
+        if is_enabled() {
+            COUNTERS.with(|c| c.borrow_mut().mouse_move_events += 1);
+        }
+    }
+
+    pub fn inc_layout_pass() {
+        if is_enabled() {
+            COUNTERS.with(|c| c.borrow_mut().layout_passes += 1);
+        }
+    }
+
+    pub fn inc_layout_wrap_call() {
+        if is_enabled() {
+            COUNTERS.with(|c| c.borrow_mut().layout_wrap_calls += 1);
+        }
+    }
+
+    pub fn inc_layout_child_call() {
+        if is_enabled() {
+            COUNTERS.with(|c| c.borrow_mut().layout_child_calls += 1);
+        }
+    }
+
+    pub fn inc_relayout_child_call() {
+        if is_enabled() {
+            COUNTERS.with(|c| c.borrow_mut().relayout_child_calls += 1);
+        }
+    }
+
+    pub fn inc_text_measure_call() {
+        if is_enabled() {
+            COUNTERS.with(|c| c.borrow_mut().text_measure_calls += 1);
+        }
+    }
+
+    pub fn add_layout_time_us(us: u64) {
+        if is_enabled() {
+            COUNTERS.with(|c| c.borrow_mut().layout_time_us += us);
+        }
+    }
+
+    pub fn add_text_time_us(us: u64) {
+        if is_enabled() {
+            COUNTERS.with(|c| c.borrow_mut().text_time_us += us);
+        }
+    }
+
+    pub fn inc_frame() {
+        if is_enabled() {
+            COUNTERS.with(|c| {
+                let mut counters = c.borrow_mut();
+                counters.frames += 1;
+                counters.maybe_report();
+            });
+        }
+    }
+}
+
+pub use resize_profiler::{
+    add_layout_time_us as profiler_add_layout_time_us,
+    add_text_time_us as profiler_add_text_time_us,
+    inc_layout_child_call as profiler_inc_layout_child_call,
+    inc_layout_pass as profiler_inc_layout_pass,
+    inc_layout_wrap_call as profiler_inc_layout_wrap_call,
+    inc_mouse_move_event as profiler_inc_mouse_move_event,
+    inc_relayout_child_call as profiler_inc_relayout_child_call,
+    inc_resize_event as profiler_inc_resize_event,
+    inc_text_measure_call as profiler_inc_text_measure_call,
+};
+
+// ============================================================================
+// HAL_DUMP_LAYOUT / HAL_ASSERT_CONTAINMENT: Layout analysis tools
+// ============================================================================
+
+fn is_dump_layout_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("HAL_DUMP_LAYOUT").is_some())
+}
+
+fn is_assert_containment_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("HAL_ASSERT_CONTAINMENT").is_some())
+}
+
+/// Dump layout snapshot for tracked nodes (throttled to once per second)
+pub fn dump_layout_snapshot(tree: &WidgetTree, root: NodeId) {
+    if !is_dump_layout_enabled() {
+        return;
+    }
+
+    static LAST_DUMP: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    let now = Instant::now();
+    {
+        let mut last = LAST_DUMP.lock().unwrap();
+        if let Some(t) = *last {
+            if now.duration_since(t).as_secs_f32() < 1.0 {
+                return;
+            }
+        }
+        *last = Some(now);
+    }
+
+    eprintln!("\n[HAL_DUMP_LAYOUT] === Layout Snapshot ===");
+    dump_node_recursive(tree, root, 0);
+    eprintln!("[HAL_DUMP_LAYOUT] === End Snapshot ===\n");
+}
+
+fn dump_node_recursive(tree: &WidgetTree, node_id: NodeId, depth: usize) {
+    let indent = "  ".repeat(depth);
+    if let Some(node) = tree.node(node_id) {
+        let type_name = node.widget.debug_type_name();
+        if let Some(rect) = tree.get_rect(node_id) {
+            let abs_rect = tree
+                .get_absolute_paint_rect(node_id)
+                .unwrap_or(RectF::zero());
+            eprintln!(
+                "[HAL_DUMP_LAYOUT] {}{} {:?} rect=({:.1},{:.1},{:.1},{:.1}) abs=({:.1},{:.1},{:.1},{:.1})",
+                indent,
+                type_name,
+                node_id,
+                rect.x,
+                rect.y,
+                rect.width,
+                rect.height,
+                abs_rect.x,
+                abs_rect.y,
+                abs_rect.width,
+                abs_rect.height
+            );
+        }
+    }
+
+    for child_id in tree.children(node_id) {
+        dump_node_recursive(tree, child_id, depth + 1);
+    }
+}
+
+/// Assert containment: every child must be fully contained by its parent rect
+pub fn assert_containment(tree: &WidgetTree, root: NodeId) {
+    if !is_assert_containment_enabled() {
+        return;
+    }
+
+    check_containment_recursive(tree, root);
+}
+
+fn check_containment_recursive(tree: &WidgetTree, node_id: NodeId) {
+    let parent_rect = match tree.get_rect(node_id) {
+        Some(r) => r,
+        None => return,
+    };
+    let parent_type = tree
+        .node(node_id)
+        .map(|n| n.widget.debug_type_name())
+        .unwrap_or("Unknown");
+
+    const EPSILON: f32 = 0.5;
+
+    for child_id in tree.children(node_id) {
+        if let Some(child_rect) = tree.get_rect(child_id) {
+            let child_type = tree
+                .node(child_id)
+                .map(|n| n.widget.debug_type_name())
+                .unwrap_or("Unknown");
+
+            // Check each edge
+            let violations = [
+                (child_rect.x < -EPSILON, "left"),
+                (child_rect.y < -EPSILON, "top"),
+                (
+                    child_rect.x + child_rect.width > parent_rect.width + EPSILON,
+                    "right",
+                ),
+                (
+                    child_rect.y + child_rect.height > parent_rect.height + EPSILON,
+                    "bottom",
+                ),
+            ];
+
+            for (violated, edge) in violations {
+                if violated {
+                    eprintln!(
+                        "\n[HAL_ASSERT_CONTAINMENT] VIOLATION: {} edge\n\
+                         Parent: {} {:?} rect=({:.1},{:.1},{:.1},{:.1})\n\
+                         Child:  {} {:?} rect=({:.1},{:.1},{:.1},{:.1})\n",
+                        edge,
+                        parent_type,
+                        node_id,
+                        0.0,
+                        0.0,
+                        parent_rect.width,
+                        parent_rect.height,
+                        child_type,
+                        child_id,
+                        child_rect.x,
+                        child_rect.y,
+                        child_rect.width,
+                        child_rect.height
+                    );
+                    // Only report first violation
+                    return;
+                }
+            }
+        }
+
+        // Recurse into children
+        check_containment_recursive(tree, child_id);
+    }
 }
 
 // ============================================================================
@@ -1039,8 +1365,14 @@ pub fn build_scene(
     // All rect mutations must happen within this scope.
     let _layout_authority = LayoutAuthorityGuard::enter();
 
-    // 1. Layout
+    // 1. Layout (with profiling)
+    let layout_start = std::time::Instant::now();
     layout_tree(widget_tree, root, constraints, theme, text_engine);
+    resize_profiler::add_layout_time_us(layout_start.elapsed().as_micros() as u64);
+
+    // HAL_DUMP_LAYOUT / HAL_ASSERT_CONTAINMENT: Post-layout analysis
+    dump_layout_snapshot(widget_tree, root);
+    assert_containment(widget_tree, root);
 
     // 2. Post-layout input projection population (RFC-HAL-131C)
     post_layout_populate_input_projections(widget_tree);
@@ -1258,6 +1590,25 @@ pub fn layout_tree(
     theme: &Theme,
     text_engine: &mut dyn TextEngine,
 ) -> Size {
+    // SINGLE-LAYOUT-PER-FRAME INVARIANT: Count and assert
+    let call_count = layout_tree_call_enter();
+    resize_profiler::inc_layout_pass(); // Track in profiler
+
+    // Assert single layout per frame (violations indicate scheduler bug)
+    if call_count > 1 {
+        eprintln!(
+            "[LAYOUT_INVARIANT_VIOLATION] layout_tree called {} times this frame! \
+             This should be exactly 1. Check for secondary layout triggers.",
+            call_count
+        );
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            call_count == 1,
+            "SINGLE-LAYOUT-PER-FRAME INVARIANT VIOLATED: layout_tree called {} times",
+            call_count
+        );
+    }
+
     // DEBUG: Increment layout epoch for paint-without-layout detection
     #[cfg(debug_assertions)]
     increment_layout_epoch();
@@ -3740,9 +4091,44 @@ impl App {
             consumers
         };
 
+        // Resize event coalescing: store pending resize, process once per frame
+        // This eliminates the 100-200+ resize events/second on Linux during resize
+        let mut pending_resize: Option<winit::dpi::PhysicalSize<u32>> = None;
+
+        // Linux resize burst pacing: cap frame rate to 60Hz during active resize
+        // to prevent compositor starvation that causes jank
+        #[cfg(target_os = "linux")]
+        let mut last_resize_time: Option<Instant> = None;
+        #[cfg(target_os = "linux")]
+        let mut in_resize_burst: bool = false;
+        #[cfg(target_os = "linux")]
+        let mut next_frame_tick: Option<Instant> = None;
+        #[cfg(target_os = "linux")]
+        const RESIZE_BURST_THRESHOLD_MS: u64 = 50; // Events <50ms apart = burst
+        #[cfg(target_os = "linux")]
+        const RESIZE_BURST_EXIT_MS: u64 = 150; // Exit burst after 150ms idle
+        #[cfg(target_os = "linux")]
+        const RESIZE_FRAME_INTERVAL_MS: u64 = 16; // ~60Hz cap during resize
+
         event_loop
             .run(move |event, elwt| {
-                elwt.set_control_flow(ControlFlow::Wait);
+                // Default to Wait, but resize burst on Linux uses WaitUntil
+                #[cfg(not(target_os = "linux"))]
+                {
+                    elwt.set_control_flow(ControlFlow::Wait);
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    if in_resize_burst {
+                        if let Some(tick) = next_frame_tick {
+                            elwt.set_control_flow(ControlFlow::WaitUntil(tick));
+                        } else {
+                            elwt.set_control_flow(ControlFlow::Wait);
+                        }
+                    } else {
+                        elwt.set_control_flow(ControlFlow::Wait);
+                    }
+                }
 
                 match event {
                     WinitEvent::WindowEvent {
@@ -3772,6 +4158,7 @@ impl App {
 
                         // Handle cursor movement
                         if let WinitWindowEvent::CursorMoved { position, .. } = &win_event {
+                            resize_profiler::inc_mouse_move_event();
                             let new_pos = (
                                 position.x as f32 / scale_factor,
                                 position.y as f32 / scale_factor,
@@ -3803,26 +4190,63 @@ impl App {
                                 elwt.exit();
                             }
                             WinitWindowEvent::Resized(size) => {
-                                renderer.resize(size.width, size.height);
-                                // RFC-HAL-081A: Update compositor viewport on resize
-                                let logical_w = size.width as f32 / scale_factor;
-                                let logical_h = size.height as f32 / scale_factor;
-                                compositor.set_viewport(RectF::new(0.0, 0.0, logical_w, logical_h));
+                                // Resize event coalescing: store pending size, process once per frame
+                                resize_profiler::inc_resize_event();
+                                pending_resize = Some(size);
                                 ticker.notify_reason(FrameReason::Forced);
-                                window.request_redraw();
 
-                                // HAL_DEBUG_RESIZE_LAYOUT: Log resize event
-                                if std::env::var_os("HAL_DEBUG_RESIZE_LAYOUT").is_some() {
-                                    eprintln!(
-                                        "[HAL_DEBUG_RESIZE_LAYOUT] Resized: logical=({:.1},{:.1})",
-                                        logical_w, logical_h
-                                    );
+                                // Linux: detect resize burst and enable frame pacing
+                                #[cfg(target_os = "linux")]
+                                {
+                                    let now = Instant::now();
+                                    let entering_burst = if let Some(last) = last_resize_time {
+                                        now.duration_since(last).as_millis() < RESIZE_BURST_THRESHOLD_MS as u128
+                                    } else {
+                                        false
+                                    };
+                                    last_resize_time = Some(now);
+
+                                    if entering_burst || in_resize_burst {
+                                        in_resize_burst = true;
+                                        // Schedule next frame tick at 60Hz interval
+                                        let interval = Duration::from_millis(RESIZE_FRAME_INTERVAL_MS);
+                                        next_frame_tick = Some(now + interval);
+                                        // Don't request_redraw immediately; WaitUntil will trigger it
+                                    } else {
+                                        // First resize event, process immediately
+                                        window.request_redraw();
+                                    }
+                                }
+                                #[cfg(not(target_os = "linux"))]
+                                {
+                                    window.request_redraw();
                                 }
                             }
                             WinitWindowEvent::RedrawRequested => {
                                 // Stage 42G: Reset continuous frames flag at start of each frame.
                                 // INV-42G-3: Widgets must re-request if still needed.
                                 event_router.reset_continuous_frames_request();
+
+                                // SINGLE-LAYOUT-PER-FRAME: Reset layout_tree call counter
+                                frame_begin_layout_tracking();
+
+                                // Process coalesced resize events (once per frame)
+                                // This reduces 100-200+ resize events/second to 1 per frame
+                                if let Some(size) = pending_resize.take() {
+                                    renderer.resize(size.width, size.height);
+                                    // RFC-HAL-081A: Update compositor viewport on resize
+                                    let logical_w = size.width as f32 / scale_factor;
+                                    let logical_h = size.height as f32 / scale_factor;
+                                    compositor.set_viewport(RectF::new(0.0, 0.0, logical_w, logical_h));
+
+                                    // HAL_DEBUG_RESIZE_LAYOUT: Log resize event
+                                    if std::env::var_os("HAL_DEBUG_RESIZE_LAYOUT").is_some() {
+                                        eprintln!(
+                                            "[HAL_DEBUG_RESIZE_LAYOUT] Resized: logical=({:.1},{:.1})",
+                                            logical_w, logical_h
+                                        );
+                                    }
+                                }
 
                                 let physical_size = window.inner_size();
                                 let scale = renderer.scale_factor();
@@ -4069,6 +4493,9 @@ impl App {
                                 }
 
                                 ticker.mark_rendered(frame_time.now);
+
+                                // HAL_PROFILE_RESIZE: Count completed frames
+                                resize_profiler::inc_frame();
                             }
                             _ => {}
                         }
@@ -4077,6 +4504,44 @@ impl App {
                         window.request_redraw();
                     }
                     WinitEvent::AboutToWait => {
+                        // Linux resize burst pacing: check for burst exit and manage frame timing
+                        #[cfg(target_os = "linux")]
+                        {
+                            let now = Instant::now();
+
+                            // Check if resize burst should exit (no resize event in 150ms)
+                            if in_resize_burst {
+                                if let Some(last) = last_resize_time {
+                                    if now.duration_since(last).as_millis()
+                                        >= RESIZE_BURST_EXIT_MS as u128
+                                    {
+                                        // Exit resize burst, return to normal mode
+                                        in_resize_burst = false;
+                                        next_frame_tick = None;
+                                        // Process any final pending resize
+                                        if pending_resize.is_some() {
+                                            window.request_redraw();
+                                        }
+                                    }
+                                }
+                            }
+
+                            // During resize burst, pace frames at 60Hz
+                            if in_resize_burst {
+                                if let Some(tick) = next_frame_tick {
+                                    if now >= tick {
+                                        // Time to render a frame
+                                        window.request_redraw();
+                                        // Schedule next tick
+                                        let interval = Duration::from_millis(RESIZE_FRAME_INTERVAL_MS);
+                                        next_frame_tick = Some(now + interval);
+                                    }
+                                }
+                                // Don't fall through to normal redraw logic during burst
+                                return;
+                            }
+                        }
+
                         // Stage 42G: Request redraw if focused OR if continuous frames requested.
                         // INV-42G-3: Active resize triggers continuous frames independent of focus.
                         if renderer.is_focused() || event_router.continuous_frames_requested() {

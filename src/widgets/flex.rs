@@ -10,6 +10,47 @@ use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 
+// ============================================================================
+// HAL_DEBUG_WRAP_TRANSITION: Track wrap behavior during resize
+// Only logs when width actually changes (not every frame)
+// ============================================================================
+#[cfg(debug_assertions)]
+mod wrap_transition_debug {
+    use std::cell::RefCell;
+
+    thread_local! {
+        /// Track previous main_max per widget ID to detect width changes
+        static PREV_MAIN_MAX: RefCell<std::collections::HashMap<u64, f32>> =
+            RefCell::new(std::collections::HashMap::new());
+        /// Count layout_wrap calls this frame
+        static WRAP_CALL_COUNT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    pub fn check_width_change(widget_id: u64, main_max: f32) -> Option<f32> {
+        PREV_MAIN_MAX.with(|map| {
+            let mut map = map.borrow_mut();
+            let prev = map.get(&widget_id).copied();
+            map.insert(widget_id, main_max);
+            match prev {
+                Some(p) if (p - main_max).abs() > 0.5 => Some(p),
+                _ => None,
+            }
+        })
+    }
+
+    pub fn increment_wrap_call() -> u32 {
+        WRAP_CALL_COUNT.with(|c| {
+            let n = c.get() + 1;
+            c.set(n);
+            n
+        })
+    }
+
+    pub fn reset_wrap_call_count() {
+        WRAP_CALL_COUNT.with(|c| c.set(0));
+    }
+}
+
 /// Flex layout container
 pub struct Flex {
     id: WidgetInternalId,
@@ -406,6 +447,9 @@ impl Flex {
         constraints: Constraints,
         children: &[NodeId],
     ) -> LayoutResult {
+        // HAL_PROFILE_RESIZE: Count layout_wrap calls
+        crate::core::app::profiler_inc_layout_wrap_call();
+
         // Same box model setup as in layout_no_wrap
         let margin = Margins::zero();
         let border = Borders::none();
@@ -540,6 +584,38 @@ impl Flex {
                 lines.len(),
                 lines.iter().map(|l| l.items.len()).collect::<Vec<_>>()
             );
+        }
+
+        // HAL_DEBUG_WRAP_TRANSITION: Log only when width changes (resize detection)
+        #[cfg(debug_assertions)]
+        if std::env::var_os("HAL_DEBUG_WRAP_TRANSITION").is_some() {
+            let widget_id = self.id.raw();
+            let call_num = wrap_transition_debug::increment_wrap_call();
+
+            if let Some(prev_main) =
+                wrap_transition_debug::check_width_change(widget_id, main_max_space)
+            {
+                let items_per_line: Vec<usize> = lines.iter().map(|l| l.items.len()).collect();
+                let total_cross: f32 = lines.iter().map(|l| l.cross_max).sum::<f32>()
+                    + if lines.len() > 1 {
+                        self.spacing * (lines.len() as f32 - 1.0)
+                    } else {
+                        0.0
+                    };
+
+                eprintln!(
+                    "[WRAP_TRANSITION] call={} children={} width: {:.1} -> {:.1} (delta={:.1}) \
+                     lines={} items_per_line={:?} cross_total={:.1}",
+                    call_num,
+                    children.len(),
+                    prev_main,
+                    main_max_space,
+                    main_max_space - prev_main,
+                    lines.len(),
+                    items_per_line,
+                    total_cross
+                );
+            }
         }
 
         // ---------- 3) FLEX DISTRIBUTION PER LINE ----------

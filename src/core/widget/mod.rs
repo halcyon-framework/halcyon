@@ -94,6 +94,9 @@ impl<'a> LayoutContext<'a> {
             return cached_size;
         }
 
+        // HAL_PROFILE_RESIZE: Count layout_child calls (not skipped)
+        crate::core::app::profiler_inc_layout_child_call();
+
         // Take widget out of tree
         let (mut widget, children, rect) = match self.tree.take_widget(child_id) {
             Some(data) => data,
@@ -163,6 +166,9 @@ impl<'a> LayoutContext<'a> {
         child_id: crate::core::widget_tree::NodeId,
         constraints: Constraints,
     ) -> LayoutResult {
+        // HAL_PROFILE_RESIZE: Count layout_child_full calls
+        crate::core::app::profiler_inc_layout_child_call();
+
         // Take widget out of tree
         let (mut widget, children, rect) = match self.tree.take_widget(child_id) {
             Some(data) => data,
@@ -235,6 +241,9 @@ impl<'a> LayoutContext<'a> {
         child_id: crate::core::widget_tree::NodeId,
         size: crate::core::math::Size,
     ) {
+        // HAL_PROFILE_RESIZE: Count relayout calls
+        crate::core::app::profiler_inc_relayout_child_call();
+
         // Get existing rect for position
         let old_rect = match self.tree.get_rect(child_id) {
             Some(r) => r,
@@ -289,6 +298,9 @@ impl<'a> LayoutContext<'a> {
         child_id: crate::core::widget_tree::NodeId,
         constraints: Constraints,
     ) {
+        // HAL_PROFILE_RESIZE: Count relayout calls
+        crate::core::app::profiler_inc_relayout_child_call();
+
         // Get existing rect for position
         let old_rect = match self.tree.get_rect(child_id) {
             Some(r) => r,
