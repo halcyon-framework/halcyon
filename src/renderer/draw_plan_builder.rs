@@ -98,6 +98,21 @@ impl<P: AssertBaseContract> DrawPlanBuilder<P> {
         scene: &SceneGraph,
         surface_stack: SurfaceStackSnapshot<P>,
     ) -> DrawPlan<P> {
+        // ====================================================================
+        // RFC-HAL-081A SceneKey Invariant Chain (FROZEN)
+        // ====================================================================
+        //
+        // Data flow: Compositor → snapshot → SceneKey → begin_frame → batches
+        //
+        // 1. Compositor owns surface creation with explicit SceneKey
+        // 2. Compositor.snapshot() produces SurfaceStackSnapshot
+        // 3. This method extracts SceneKey from visible surface
+        // 4. Batcher.begin_frame(scene_key) receives it (mandatory)
+        // 5. All batches are tagged with the compositor-provided SceneKey
+        //
+        // This chain ensures SceneKey is NEVER defaulted or invented by renderer.
+        // ====================================================================
+
         // RFC-HAL-081A: Validate single visible surface
         // The scene_key MUST come from the compositor, not from defaults.
         #[cfg(debug_assertions)]

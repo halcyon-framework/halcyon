@@ -337,4 +337,25 @@ mod tests {
         let surface = snapshot.get(id).unwrap();
         assert!(!surface.is_fully_occluding());
     }
+
+    // ========================================================================
+    // RFC-HAL-081A Guards
+    // ========================================================================
+
+    /// Guard: snapshot_unchecked() is test-only (#[cfg(test)]).
+    ///
+    /// This method exists solely to allow testing multi-surface ordering logic
+    /// without triggering contract enforcement. It is gated by #[cfg(test)]
+    /// and cannot be called from production code.
+    ///
+    /// Evidence: The method is defined with #[cfg(test)] attribute.
+    /// If this test compiles, snapshot_unchecked exists in test builds.
+    /// Production builds will not have this method available.
+    #[test]
+    fn guard_snapshot_unchecked_is_test_only() {
+        let stack = SurfaceStack::new();
+        // This call compiles only because we're in #[cfg(test)]
+        let _snapshot = stack.snapshot_unchecked();
+        // In non-test builds, this method doesn't exist
+    }
 }

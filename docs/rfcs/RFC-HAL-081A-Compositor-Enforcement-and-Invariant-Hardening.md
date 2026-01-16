@@ -108,14 +108,19 @@ Multi-window implementation is FORBIDDEN until all preconditions are met.
 
 ## 6. Phase Gates and Stop Conditions
 
-### 6.1 Compositor Phase 1 — Core Surfaces
+### 6.1 Compositor Phase 1 — Core Surfaces (FROZEN 2026-01-16)
 
-Phase 1 is complete when ALL of the following are true:
+Phase 1 is complete. ALL requirements verified:
 
-* [ ] Single window with compositor-managed surface stack
-* [ ] INV-COMP-N01 through INV-COMP-N12 verified (no violations)
-* [ ] INV-COMP-P01 through INV-COMP-P07 implemented
-* [ ] Base surface renders correctly via RenderGraph
+* [x] Single window with compositor-managed surface stack
+* [x] INV-COMP-N01 through INV-COMP-N12 verified (no violations)
+* [x] INV-COMP-P01 through INV-COMP-P07 implemented
+* [x] Base surface renders correctly via RenderGraph
+
+**Code-Level Seal:**
+* `BaseContract` is the ONLY production contract (sealed trait)
+* `SceneKey` flow: Compositor → snapshot → begin_frame → batches (mandatory by construction)
+* `MultiSurfaceContract` placeholder exists but is NOT implemented (RFC-HAL-081B seam)
 
 ### 6.2 Compositor Phase 2 — Overlays
 

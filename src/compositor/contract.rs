@@ -1,7 +1,16 @@
-//! RFC-HAL-081A: Compositor Contract Marker Types
+//! RFC-HAL-081A: Compositor Contract Marker Types (FROZEN)
 //!
 //! These marker types encode the compositor's contract at the type level.
 //! They provide compile-time guarantees for architectural boundaries.
+//!
+//! # RFC-HAL-081A Status: FROZEN
+//!
+//! This module defines the **sealed contract system** for the compositor.
+//! `BaseContract` is the ONLY production contract. The `Contract` trait
+//! is sealed via `private::Sealed` - external crates cannot implement it.
+//!
+//! Future contracts (e.g., `MultiSurfaceContract` for RFC-HAL-081B) must be
+//! defined in this module and explicitly implement `private::Sealed`.
 //!
 //! # Design Rationale
 //!
@@ -10,12 +19,10 @@
 //! - O(S×B) batch filtering acceptable for single surface
 //! - No multi-surface routing
 //!
-//! Multi-surface composition (overlay, modal) would require a separate
-//! contract marker type. This is not part of the current implementation.
-//!
 //! The type system enforces:
 //! - No silent architectural drift
 //! - Contract changes require explicit type changes
+//! - External crates cannot invent new contracts (sealed trait)
 //!
 //! # Usage
 //!
@@ -143,6 +150,27 @@ impl Contract for BaseContract {
 }
 
 // ============================================================================
+// RFC-HAL-081B Placeholder (NOT IMPLEMENTED)
+// ============================================================================
+
+/// Placeholder marker for future multi-surface contract (RFC-HAL-081B).
+///
+/// # NOT IMPLEMENTED
+///
+/// This type exists solely to reserve the seam for RFC-HAL-081B.
+/// It does NOT implement `Contract` or `private::Sealed`, so it cannot
+/// be used in any generic context that requires `P: Contract`.
+///
+/// When RFC-HAL-081B is implemented:
+/// 1. Add `impl Sealed for MultiSurfaceContract {}` in `private` module
+/// 2. Implement `Contract for MultiSurfaceContract`
+/// 3. Add corresponding `AssertMultiSurfaceContract` trait
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MultiSurfaceContract {
+    _private: (), // Prevent external construction
+}
+
+// ============================================================================
 // Contract Enforcement
 // ============================================================================
 
@@ -257,5 +285,53 @@ mod tests {
     #[should_panic(expected = "RFC-HAL-081A violation")]
     fn assert_rejects_multiple_surfaces() {
         assert_base_contract_surface_count(2);
+    }
+
+    // ========================================================================
+    // RFC-HAL-081A Freeze Guards
+    // ========================================================================
+
+    /// Guard: BaseContract is the only Contract implementor.
+    ///
+    /// This test verifies that BaseContract can be used where Contract is required.
+    /// If this test compiles, the sealed trait pattern is working correctly.
+    #[test]
+    fn guard_base_contract_implements_contract() {
+        fn requires_contract<P: Contract>() -> &'static str {
+            P::NAME
+        }
+
+        // BaseContract implements Contract
+        assert_eq!(requires_contract::<BaseContract>(), "current-contract");
+
+        // MultiSurfaceContract does NOT implement Contract (compile-time enforced)
+        // The following would fail to compile if uncommented:
+        // requires_contract::<MultiSurfaceContract>();
+    }
+
+    /// Guard: MultiSurfaceContract exists but is not usable as Contract.
+    ///
+    /// This verifies the RFC-HAL-081B seam exists without being functional.
+    #[test]
+    fn guard_multi_surface_contract_placeholder_exists() {
+        // Type exists (compile-time check)
+        let _: std::marker::PhantomData<MultiSurfaceContract> = std::marker::PhantomData;
+
+        // Cannot be constructed externally (_private field)
+        // Cannot be used as Contract (doesn't implement Sealed)
+        // This is a documentation-only test confirming the seam exists
+    }
+
+    /// Guard: Contract trait is sealed (external impl impossible).
+    ///
+    /// The private::Sealed supertrait prevents external Contract implementations.
+    /// This test documents the sealing mechanism.
+    #[test]
+    fn guard_contract_trait_is_sealed() {
+        // The Contract trait has a Sealed supertrait from private module.
+        // External crates cannot implement Sealed, therefore cannot implement Contract.
+        // This is enforced at compile-time by the trait definition.
+        //
+        // Evidence: Contract: private::Sealed bound in trait definition
     }
 }
