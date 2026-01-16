@@ -4470,8 +4470,11 @@ mod tests {
         batcher.begin_frame();
         // INTENTIONALLY NOT calling set_scene_key() - this should cause a panic
 
-        // Try to add a rect primitive - this should panic because scene_key is unset
+        // Add a rect primitive (this doesn't require scene_key yet)
         batcher.add_rect(RectF::new(0.0, 0.0, 100.0, 100.0), Color::WHITE, 0);
+
+        // build_batches() requires scene_key to be set - this should panic
+        let _ = batcher.build_batches();
 
         // If we get here, the test fails (panic was expected)
     }

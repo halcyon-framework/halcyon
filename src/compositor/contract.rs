@@ -91,6 +91,12 @@ impl SceneKey {
     }
 }
 
+impl std::fmt::Display for SceneKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 // ============================================================================
 // Phase Marker Traits
 // ============================================================================

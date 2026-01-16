@@ -51,10 +51,21 @@ mod tests {
     use super::super::resources::{AttachmentHandle, BufferHandle};
     use super::super::topology::RenderGraphTopology;
 
+    use crate::compositor::{Compositor, SceneKey};
+    use crate::core::math::RectF;
     use crate::core::scene::{Color, SceneGraph};
     use crate::renderer::draw_plan::DrawPlan;
     use crate::renderer::draw_plan_builder::DrawPlanBuilder;
     use std::collections::HashMap;
+
+    /// Helper to create a DrawPlan via compositor path (RFC-HAL-081A mandatory).
+    fn make_draw_plan() -> DrawPlan {
+        let scene = SceneGraph::new();
+        let mut plan_builder = DrawPlanBuilder::new();
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        plan_builder.build_with_surfaces(&scene, compositor.snapshot())
+    }
 
     // ========================================================================
     // ABI Freeze Guards (compile-time field enumeration)
@@ -72,10 +83,8 @@ mod tests {
     /// Exhaustive destructuring catches field additions at compile time.
     #[test]
     fn render_graph_topology_abi_frozen() {
-        let mut builder = RenderGraphBuilder::new();
-        let scene = SceneGraph::new();
-        let mut plan_builder = DrawPlanBuilder::new();
-        let plan = plan_builder.build(&scene);
+        let builder = RenderGraphBuilder::new();
+        let plan = make_draw_plan();
         let topology = builder.build(&plan).unwrap();
 
         // Exhaustive destructuring - compile fails if fields added/removed
@@ -91,10 +100,8 @@ mod tests {
     /// Exhaustive destructuring catches field additions at compile time.
     #[test]
     fn compiled_graph_abi_frozen() {
-        let mut builder = RenderGraphBuilder::new();
-        let scene = SceneGraph::new();
-        let mut plan_builder = DrawPlanBuilder::new();
-        let plan = plan_builder.build(&scene);
+        let builder = RenderGraphBuilder::new();
+        let plan = make_draw_plan();
         let topology = builder.build(&plan).unwrap();
 
         let constants = FrameConstants {
@@ -442,11 +449,9 @@ mod tests {
     /// This enforces the one-way dependency at the type level.
     #[test]
     fn render_graph_consumes_draw_plan_only() {
-        let scene = SceneGraph::new();
-        let mut plan_builder = DrawPlanBuilder::new();
-        let plan: DrawPlan = plan_builder.build(&scene);
+        let plan: DrawPlan = make_draw_plan();
 
-        let mut graph_builder = RenderGraphBuilder::new();
+        let graph_builder = RenderGraphBuilder::new();
 
         // RenderGraphBuilder.build() takes &DrawPlan
         // NOT SceneFrame, NOT SceneGraph, NOT Compositor
@@ -461,11 +466,9 @@ mod tests {
     /// No scene/compositor data reaches this point.
     #[test]
     fn render_graph_compile_takes_topology_only() {
-        let scene = SceneGraph::new();
-        let mut plan_builder = DrawPlanBuilder::new();
-        let plan = plan_builder.build(&scene);
+        let plan = make_draw_plan();
 
-        let mut graph_builder = RenderGraphBuilder::new();
+        let graph_builder = RenderGraphBuilder::new();
         let topology: RenderGraphTopology = graph_builder.build(&plan).unwrap();
 
         let constants = FrameConstants {

@@ -160,10 +160,13 @@ mod tests {
     #[should_panic(expected = "RFC-HAL-081A violation")]
     #[cfg(debug_assertions)]
     fn draw_plan_builder_legacy_panics() {
-        let mut builder = DrawPlanBuilder::new();
+        use crate::compositor::Phase1;
+
+        let mut builder = DrawPlanBuilder::<Phase1>::new();
         let scene = SceneGraph::new();
 
         // This should panic - legacy path is forbidden per RFC-HAL-081A
+        #[allow(deprecated)]
         let _ = builder.build(&scene);
     }
 
@@ -184,10 +187,12 @@ mod tests {
     /// and must not cross thread boundaries. This is intentional.
     #[test]
     fn compiled_draw_plan_is_not_send() {
+        #[allow(unused_imports)]
         use crate::renderer::CompiledDrawPlan;
 
         // CompiledDrawPlan should NOT be Send because it contains GPU resources
         // This is a negative assertion - we verify the type system prevents misuse
+        #[allow(dead_code)]
         fn is_send<T: Send>() {}
 
         // The following would fail to compile if uncommented:

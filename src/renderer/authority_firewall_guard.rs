@@ -120,8 +120,8 @@ mod tests {
     fn renderer_exports_are_clean() {
         // These are the public exports from renderer (from mod.rs)
         use crate::renderer::{
-            BakedVertex, CompiledDrawPlan, DrawPlan, DrawPlanBuilder, FrameEpoch, PathRenderer,
-            QuadInstance, QuadVertex, RectVertex,
+            BakedVertex, CompiledDrawPlan, DrawPlan, DrawPlanBuilder, FrameEpoch, QuadInstance,
+            QuadVertex, RectVertex,
         };
 
         // All renderer types should be CPU-safe and not entangled with compositor
@@ -145,8 +145,7 @@ mod tests {
     #[test]
     fn renderer_can_iterate_snapshot_read_only() {
         use crate::compositor::{
-            Compositor, SceneKey, SurfaceDescriptor, SurfaceId, SurfaceStackSnapshot,
-            SurfaceVisibility,
+            Compositor, SceneKey, SurfaceId, SurfaceStackSnapshot, SurfaceVisibility,
         };
         use crate::core::math::RectF;
 
@@ -191,7 +190,7 @@ mod tests {
     fn scene_key_flows_from_compositor_to_batches() {
         use crate::compositor::{Compositor, SceneKey};
         use crate::core::math::RectF;
-        use crate::core::scene::{Color, PrimitiveNode, SceneGraph, SceneNode};
+        use crate::core::scene::{Color, RectNode, SceneGraph, SceneNode};
 
         // Use a non-default scene_key to prove it's not hardcoded
         let test_scene_key = SceneKey::new(42);
@@ -215,14 +214,12 @@ mod tests {
 
         // Step 2: Build DrawPlan with a scene that has some content
         let mut scene = SceneGraph::new();
-        scene
-            .root
-            .children
-            .push(SceneNode::Primitive(PrimitiveNode::Rect {
-                bounds: RectF::new(10.0, 10.0, 100.0, 100.0),
-                color: Color::rgba(255, 0, 0, 255),
-                border_radius: 0.0,
-            }));
+        scene.root.push(SceneNode::Rect(RectNode {
+            rect: RectF::new(10.0, 10.0, 100.0, 100.0),
+            color: Color::from_srgb(1.0, 0.0, 0.0, 1.0),
+            z_index: 0,
+            key: None,
+        }));
 
         let mut builder = DrawPlanBuilder::new();
         let plan = builder.build_with_surfaces(&scene, snapshot);
@@ -234,24 +231,20 @@ mod tests {
         );
         for batch in &plan.batches {
             assert_eq!(
-                batch.scene_key,
-                test_scene_key.get(),
+                batch.scene_key, test_scene_key,
                 "Batch scene_key must come from compositor, not default to 1. \
                  Found scene_key={}, expected={}",
-                batch.scene_key,
-                test_scene_key.get()
+                batch.scene_key, test_scene_key
             );
         }
 
         // Step 4: Also verify path draws if present get compositor's scene_key
         for path_draw in &plan.path_draws {
             assert_eq!(
-                path_draw.scene_key,
-                test_scene_key.get(),
+                path_draw.scene_key, test_scene_key,
                 "PathDraw scene_key must come from compositor. \
                  Found scene_key={}, expected={}",
-                path_draw.scene_key,
-                test_scene_key.get()
+                path_draw.scene_key, test_scene_key
             );
         }
     }
@@ -271,27 +264,24 @@ mod tests {
     /// RFC-HAL-081A: Verify DrawPlanBuilder requires AssertPhase1 for build methods.
     ///
     /// This test documents that build_with_surfaces() requires current contract.
-    /// If the AssertPhase1 bound is removed, this test should be updated.
+    /// The test compiles only if Phase1 satisfies AssertPhase1.
     #[test]
     fn draw_plan_builder_requires_current_contract() {
         use crate::compositor::{AssertPhase1, Compositor, Phase1, SceneKey};
         use crate::core::math::RectF;
         use crate::core::scene::SceneGraph;
 
-        // This function only compiles if DrawPlanBuilder<P>::build_with_surfaces
-        // requires P: AssertPhase1
-        fn build_requires_assert_phase1<P: AssertPhase1>() {
-            let mut builder = DrawPlanBuilder::<P>::new();
-            let scene = SceneGraph::new();
-            let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-            let _surface_id =
-                compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
-            // This line would fail to compile if build_with_surfaces didn't require AssertPhase1
-            // because the snapshot is SurfaceStackSnapshot<Phase1> which requires Phase1: AssertPhase1
-            let _plan = builder.build_with_surfaces(&scene, compositor.snapshot());
-        }
+        // Compile-time assertion: Phase1 must satisfy AssertPhase1
+        fn _assert_phase1_is_assert_phase1<P: AssertPhase1>() {}
+        _assert_phase1_is_assert_phase1::<Phase1>();
 
-        // Call with Phase1 - should compile
-        build_requires_assert_phase1::<Phase1>();
+        // Verify build_with_surfaces works with Phase1 (current contract)
+        let mut builder = DrawPlanBuilder::<Phase1>::new();
+        let scene = SceneGraph::new();
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        let _surface_id =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        // This compiles because DrawPlanBuilder<Phase1>::build_with_surfaces requires AssertPhase1
+        let _plan = builder.build_with_surfaces(&scene, compositor.snapshot());
     }
 }
