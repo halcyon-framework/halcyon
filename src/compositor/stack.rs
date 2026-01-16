@@ -2,6 +2,7 @@
 //!
 //! RFC-HAL-081A: Ordered surface stack (frozen contract).
 //! RFC-HAL-081B: Type-level surface role separation.
+//! RFC-HAL-081C: Overlay surface support.
 
 use super::contract::{
     BaseContract, Contract, Contracted, SceneKey, assert_base_contract_surface_count,
@@ -43,7 +44,7 @@ impl SurfaceStack {
         Self::default()
     }
 
-    /// Create a new surface and add it to the stack.
+    /// Create a new base surface and add it to the stack.
     ///
     /// The stack will be re-sorted to maintain z-order.
     ///
@@ -61,16 +62,93 @@ impl SurfaceStack {
         id
     }
 
+    /// RFC-HAL-081C: Create a new overlay surface and add it to the stack.
+    ///
+    /// # Arguments
+    ///
+    /// * `z_index` - Z-order for the overlay (MUST be > parent's z_index)
+    /// * `bounds` - Surface bounds in logical coordinates
+    /// * `scene_key` - Scene key identifying content (must be non-zero)
+    /// * `parent_surface` - ID of the parent base surface
+    ///
+    /// # Returns
+    ///
+    /// `Some(SurfaceId)` if created successfully, `None` if parent doesn't exist
+    /// or parent is not a base surface.
+    ///
+    /// # Invariants
+    ///
+    /// - INV-SURF-ROLE-03: Overlay surfaces MUST have parent
+    /// - INV-PROV-01: Parent surface MUST exist
+    /// - INV-PROV-02: Parent surface MUST be a Base surface
+    /// - INV-ZORD-02: Overlay z-index MUST be > parent's z-index
+    pub(crate) fn create_overlay_surface(
+        &mut self,
+        z_index: i32,
+        bounds: RectF,
+        scene_key: u64,
+        parent_surface: SurfaceId,
+    ) -> Option<SurfaceId> {
+        // INV-PROV-01: Parent must exist
+        let parent_idx = self.find_index(parent_surface)?;
+        let parent = &self.surfaces[parent_idx];
+
+        // INV-PROV-02: Parent must be base surface
+        if !parent.is_base() {
+            #[cfg(debug_assertions)]
+            panic!(
+                "RFC-HAL-081C violation (INV-PROV-02): Cannot create overlay with non-base parent. \
+                 Parent {:?} is an overlay (has parent_surface set)",
+                parent_surface
+            );
+            #[cfg(not(debug_assertions))]
+            return None;
+        }
+
+        // INV-ZORD-02: Overlay z-index must be > parent's z-index
+        let parent_z = parent.z_index;
+        if z_index <= parent_z {
+            #[cfg(debug_assertions)]
+            panic!(
+                "RFC-HAL-081C violation (INV-ZORD-02): Overlay z-index {} must be > parent z-index {}",
+                z_index, parent_z
+            );
+            #[cfg(not(debug_assertions))]
+            return None;
+        }
+
+        let id = next_surface_id();
+        let state = SurfaceState::new_overlay(id, z_index, bounds, scene_key, parent_surface);
+        self.surfaces.push(state);
+        self.needs_sort = true;
+        self.ensure_sorted();
+        Some(id)
+    }
+
     /// Remove a surface from the stack.
+    ///
+    /// If removing a base surface, all its overlay children are also removed
+    /// (RFC-HAL-081C INV-LIFE-04, INV-LIFE-05).
     ///
     /// Returns `true` if the surface was found and removed.
     pub fn destroy_surface(&mut self, id: SurfaceId) -> bool {
         if let Some(idx) = self.find_index(id) {
-            self.surfaces.remove(idx);
-            true
-        } else {
-            false
+            let is_base = self.surfaces[idx].is_base();
+
+            // RFC-HAL-081C INV-LIFE-04/05: Cascade-destroy overlay children
+            if is_base {
+                // Remove all overlays that have this surface as parent
+                self.surfaces
+                    .retain(|s| s.parent_surface != Some(id) || s.is_base());
+            }
+
+            // Now remove the surface itself (find_index again since indices may have shifted)
+            if let Some(idx) = self.find_index(id) {
+                self.surfaces.remove(idx);
+                return true;
+            }
         }
+        false
     }
 
     /// Update a surface's z-index.
@@ -121,18 +199,32 @@ impl SurfaceStack {
 
     /// Get a snapshot of the surface stack for rendering.
     ///
-    /// The snapshot is an immutable, ordered list of surface descriptors.
+    /// The snapshot is an immutable, ordered list of BASE surface descriptors only.
+    /// Overlay surfaces are filtered out (RFC-HAL-081C: renderer invisibility).
     ///
     /// # Contract Enforcement
     ///
     /// Returns `SurfaceStackSnapshot<BaseContract>`, which enforces the single-surface
     /// constraint at the type level. Multi-surface would require a different method.
+    ///
+    /// # Renderer Isolation (RFC-HAL-081C)
+    ///
+    /// This method returns ONLY base surfaces. Overlay surfaces are compositor-internal
+    /// and MUST NOT reach the renderer. This is the enforcement point for
+    /// renderer invisibility.
     pub fn snapshot(&self) -> SurfaceStackSnapshot<BaseContract> {
-        // RFC-HAL-081A: Enforce single-surface constraint
-        assert_base_contract_surface_count(self.surfaces.len());
+        // RFC-HAL-081A: Enforce single-surface constraint (on base surfaces only)
+        let base_count = self.base_surface_count();
+        assert_base_contract_surface_count(base_count);
 
+        // RFC-HAL-081C: Filter to base surfaces only
         SurfaceStackSnapshot {
-            surfaces: self.surfaces.iter().map(|s| s.to_descriptor()).collect(),
+            surfaces: self
+                .surfaces
+                .iter()
+                .filter(|s| s.is_base())
+                .map(|s| s.to_descriptor())
+                .collect(),
             _phase: Contracted::new(),
         }
     }
@@ -142,17 +234,35 @@ impl SurfaceStack {
     /// This allows testing the SurfaceStack's internal ordering and visibility
     /// logic with multiple surfaces, which is valid for the data structure
     /// even though production code enforces single-surface contract.
+    ///
+    /// Note: Still filters to base surfaces only for type safety.
     #[cfg(test)]
     pub fn snapshot_unchecked(&self) -> SurfaceStackSnapshot<BaseContract> {
         SurfaceStackSnapshot {
-            surfaces: self.surfaces.iter().map(|s| s.to_descriptor()).collect(),
+            surfaces: self
+                .surfaces
+                .iter()
+                .filter(|s| s.is_base())
+                .map(|s| s.to_descriptor())
+                .collect(),
             _phase: Contracted::new(),
         }
     }
 
-    /// Get the number of surfaces.
+    /// Get the total number of surfaces (base + overlay).
     pub fn len(&self) -> usize {
         self.surfaces.len()
+    }
+
+    /// RFC-HAL-081C: Get the number of base surfaces.
+    pub fn base_surface_count(&self) -> usize {
+        self.surfaces.iter().filter(|s| s.is_base()).count()
+    }
+
+    /// RFC-HAL-081C: Get the number of overlay surfaces.
+    #[allow(dead_code)] // Will be used in future 081C tasks
+    pub(super) fn overlay_count(&self) -> usize {
+        self.surfaces.iter().filter(|s| s.is_overlay()).count()
     }
 
     /// Check if the stack is empty.
@@ -163,6 +273,14 @@ impl SurfaceStack {
     /// Check if a surface exists in the stack.
     pub fn contains(&self, id: SurfaceId) -> bool {
         self.find_index(id).is_some()
+    }
+
+    /// RFC-HAL-081C: Check if a surface is a base surface.
+    #[allow(dead_code)] // Will be used in future 081C tasks
+    pub(super) fn is_base_surface(&self, id: SurfaceId) -> bool {
+        self.find_index(id)
+            .map(|idx| self.surfaces[idx].is_base())
+            .unwrap_or(false)
     }
 
     /// Get a surface state by ID (internal use).
@@ -178,6 +296,10 @@ impl SurfaceStack {
     }
 
     /// Ensure the stack is sorted by z_index.
+    ///
+    /// Ordering: surfaces are sorted by z_index ascending.
+    /// Base surfaces naturally come before overlays due to INV-ZORD-02
+    /// (overlay z-index > parent z-index).
     fn ensure_sorted(&mut self) {
         if self.needs_sort {
             self.surfaces.sort_by_key(|s| s.z_index);
@@ -365,5 +487,194 @@ mod tests {
         // This call compiles only because we're in #[cfg(test)]
         let _snapshot = stack.snapshot_unchecked();
         // In non-test builds, this method doesn't exist
+    }
+
+    // ========================================================================
+    // RFC-HAL-081C Overlay Tests
+    // ========================================================================
+
+    /// RFC-HAL-081C: Overlay surface creation.
+    ///
+    /// Verifies overlay surfaces can be created with valid parent.
+    #[test]
+    fn test_overlay_surface_creation() {
+        let mut stack = SurfaceStack::new();
+
+        // Create base surface
+        let base_id = stack.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), 1);
+
+        // Create overlay with valid parent and higher z-index
+        let overlay_id =
+            stack.create_overlay_surface(100, RectF::new(10.0, 10.0, 200.0, 100.0), 2, base_id);
+
+        assert!(
+            overlay_id.is_some(),
+            "Overlay creation should succeed with valid parent"
+        );
+        let overlay_id = overlay_id.unwrap();
+
+        // Verify counts
+        assert_eq!(stack.len(), 2); // Total surfaces
+        assert_eq!(stack.base_surface_count(), 1);
+        assert_eq!(stack.overlay_count(), 1);
+
+        // Verify overlay state
+        let overlay_state = stack.get_state(overlay_id).unwrap();
+        assert!(overlay_state.is_overlay());
+        assert_eq!(overlay_state.parent_surface, Some(base_id));
+    }
+
+    /// RFC-HAL-081C: Overlay surfaces are invisible to renderer snapshots.
+    ///
+    /// Verifies snapshot() returns only base surfaces, not overlays.
+    #[test]
+    fn test_overlay_invisible_to_snapshot() {
+        let mut stack = SurfaceStack::new();
+
+        // Create base surface
+        let base_id = stack.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), 1);
+
+        // Create overlay
+        let _overlay_id =
+            stack.create_overlay_surface(100, RectF::new(10.0, 10.0, 200.0, 100.0), 2, base_id);
+
+        // Snapshot should only contain base surface
+        let snapshot = stack.snapshot();
+        assert_eq!(
+            snapshot.len(),
+            1,
+            "Snapshot should contain only base surfaces"
+        );
+        assert_eq!(snapshot.iter().next().unwrap().id, base_id);
+    }
+
+    /// RFC-HAL-081C INV-PROV-02: Cannot create overlay with non-base parent.
+    #[test]
+    #[cfg(not(debug_assertions))] // In debug, this panics; in release, returns None
+    fn test_overlay_rejects_non_base_parent() {
+        let mut stack = SurfaceStack::new();
+
+        let base_id = stack.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), 1);
+        let overlay1_id =
+            stack.create_overlay_surface(100, RectF::new(0.0, 0.0, 100.0, 100.0), 2, base_id);
+        let overlay1_id = overlay1_id.unwrap();
+
+        // Try to create overlay with overlay parent (should fail)
+        let result =
+            stack.create_overlay_surface(200, RectF::new(0.0, 0.0, 50.0, 50.0), 3, overlay1_id);
+
+        assert!(
+            result.is_none(),
+            "Creating overlay with overlay parent should fail"
+        );
+    }
+
+    /// RFC-HAL-081C INV-ZORD-02: Overlay z-index must be > parent z-index.
+    #[test]
+    #[cfg(not(debug_assertions))] // In debug, this panics; in release, returns None
+    fn test_overlay_rejects_low_z_index() {
+        let mut stack = SurfaceStack::new();
+
+        let base_id = stack.create_surface(100, RectF::new(0.0, 0.0, 800.0, 600.0), 1);
+
+        // Try to create overlay with z-index <= parent (should fail)
+        let result =
+            stack.create_overlay_surface(50, RectF::new(0.0, 0.0, 100.0, 100.0), 2, base_id);
+
+        assert!(
+            result.is_none(),
+            "Creating overlay with z-index <= parent should fail"
+        );
+    }
+
+    /// RFC-HAL-081C INV-PROV-01: Overlay requires existing parent.
+    #[test]
+    fn test_overlay_rejects_nonexistent_parent() {
+        let mut stack = SurfaceStack::new();
+
+        // Create and destroy a surface to get a stale ID
+        let temp_id = stack.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), 1);
+        stack.destroy_surface(temp_id);
+
+        // Try to create overlay with non-existent parent
+        let result =
+            stack.create_overlay_surface(100, RectF::new(0.0, 0.0, 100.0, 100.0), 2, temp_id);
+
+        assert!(
+            result.is_none(),
+            "Creating overlay with non-existent parent should fail"
+        );
+    }
+
+    /// RFC-HAL-081C INV-LIFE-04/05: Destroying base cascades to overlays.
+    #[test]
+    fn test_destroy_base_cascades_to_overlays() {
+        let mut stack = SurfaceStack::new();
+
+        // Create base with two overlays
+        let base_id = stack.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), 1);
+        let overlay1_id =
+            stack.create_overlay_surface(100, RectF::new(0.0, 0.0, 100.0, 100.0), 2, base_id);
+        let overlay2_id =
+            stack.create_overlay_surface(200, RectF::new(0.0, 0.0, 100.0, 100.0), 3, base_id);
+
+        assert!(overlay1_id.is_some());
+        assert!(overlay2_id.is_some());
+        assert_eq!(stack.len(), 3);
+
+        // Destroy base surface
+        let destroyed = stack.destroy_surface(base_id);
+        assert!(destroyed);
+
+        // All surfaces should be gone
+        assert_eq!(
+            stack.len(),
+            0,
+            "Destroying base should cascade to all overlays"
+        );
+        assert!(!stack.contains(base_id));
+        assert!(!stack.contains(overlay1_id.unwrap()));
+        assert!(!stack.contains(overlay2_id.unwrap()));
+    }
+
+    /// RFC-HAL-081C: Destroying overlay does not affect base.
+    #[test]
+    fn test_destroy_overlay_preserves_base() {
+        let mut stack = SurfaceStack::new();
+
+        let base_id = stack.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), 1);
+        let overlay_id = stack
+            .create_overlay_surface(100, RectF::new(0.0, 0.0, 100.0, 100.0), 2, base_id)
+            .unwrap();
+
+        // Destroy only overlay
+        let destroyed = stack.destroy_surface(overlay_id);
+        assert!(destroyed);
+
+        // Base should remain
+        assert_eq!(stack.len(), 1);
+        assert!(stack.contains(base_id));
+        assert!(!stack.contains(overlay_id));
+    }
+
+    /// RFC-HAL-081C: Base surface state has parent_surface=None.
+    ///
+    /// Note: SurfaceDescriptor does NOT have parent_surface (ABI frozen).
+    /// Overlay provenance is internal to compositor only.
+    #[test]
+    fn test_base_state_has_no_parent() {
+        let mut stack = SurfaceStack::new();
+        let base_id = stack.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), 1);
+
+        let state = stack.get_state(base_id).unwrap();
+
+        assert!(
+            state.is_base(),
+            "Base surface state should have parent_surface=None"
+        );
+        assert!(
+            state.parent_surface.is_none(),
+            "Base surface should have no parent"
+        );
     }
 }

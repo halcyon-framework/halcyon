@@ -2,6 +2,7 @@
 //!
 //! RFC-HAL-081A: Core surface descriptors.
 //! RFC-HAL-081B: Surface role type parameter (type-level only, no runtime change).
+//! RFC-HAL-081C: Overlay surface support (compositor-internal only).
 //!
 //! # Type-Level Extension (RFC-HAL-081B)
 //!
@@ -9,15 +10,22 @@
 //! Under `BaseContract`, only `SurfaceDescriptor<BaseSurfaceTag>` is constructible.
 //! The default type parameter preserves backward compatibility.
 //!
+//! # Overlay Extension (RFC-HAL-081C)
+//!
+//! `SurfaceState` tracks `parent_surface` for overlay support.
+//! Overlay-ness is inferred structurally: `parent_surface.is_some()` = overlay.
+//! `SurfaceDescriptor` is UNCHANGED - no runtime fields added.
+//! Overlay provenance exists only in compositor-internal state.
+//!
 //! # Field Freeze (RFC-HAL-081A)
 //!
-//! DO NOT add new runtime fields to SurfaceDescriptor or SurfaceState.
+//! DO NOT add new runtime fields to SurfaceDescriptor.
 //! Type parameters are permitted; new data fields are not.
 
 use crate::core::math::RectF;
 use std::marker::PhantomData;
 
-use super::surface_role::{BaseSurfaceTag, SurfaceRole};
+use super::surface_role::{BaseSurfaceTag, OverlaySurfaceTag, SurfaceRole};
 
 /// Unique identifier for a compositor surface.
 ///
@@ -140,6 +148,12 @@ impl<R: SurfaceRole> SurfaceDescriptor<R> {
 /// This is separate from SurfaceDescriptor to allow mutation
 /// while keeping the public API immutable.
 ///
+/// # RFC-HAL-081C Extension
+///
+/// Added `parent_surface` field for overlay support.
+/// Overlay-ness is structurally inferred: `parent_surface.is_some()` = overlay.
+/// No runtime role enum - role is determined by construction path.
+///
 /// ABI FREEZE (RFC-HAL-081A)
 /// Any structural change requires a new RFC and a new module.
 #[derive(Debug, Clone)]
@@ -151,10 +165,13 @@ pub(super) struct SurfaceState {
     pub visibility: SurfaceVisibility,
     pub opacity: f32,
     pub scene_key: u64,
+    /// RFC-HAL-081C: Parent surface for overlays. None for base surfaces.
+    /// Overlay-ness is structurally inferred: Some(_) = overlay, None = base.
+    pub parent_surface: Option<SurfaceId>,
 }
 
 impl SurfaceState {
-    /// Create a new SurfaceState with explicit scene_key.
+    /// Create a new base SurfaceState with explicit scene_key.
     ///
     /// # Contract
     ///
@@ -172,13 +189,96 @@ impl SurfaceState {
             visibility: SurfaceVisibility::Visible,
             opacity: 1.0,
             scene_key,
+            parent_surface: None,
         }
+    }
+
+    /// RFC-HAL-081C: Create a new overlay SurfaceState.
+    ///
+    /// # Contract
+    ///
+    /// - `scene_key` must be non-zero
+    /// - `parent_surface` must reference a valid base surface (caller responsibility)
+    /// - `z_index` must be greater than parent's z_index (caller responsibility)
+    ///
+    /// # Invariants
+    ///
+    /// - INV-SURF-ROLE-03: Overlay surfaces MUST have parent
+    /// - INV-PROV-02: Parent surface MUST be a Base surface (enforced by caller)
+    pub(super) fn new_overlay(
+        id: SurfaceId,
+        z_index: i32,
+        bounds: RectF,
+        scene_key: u64,
+        parent_surface: SurfaceId,
+    ) -> Self {
+        debug_assert!(
+            scene_key != 0,
+            "SurfaceState scene_key must be non-zero. Use SceneKey type to enforce this."
+        );
+        Self {
+            id,
+            z_index,
+            bounds,
+            clip: None,
+            visibility: SurfaceVisibility::Visible,
+            opacity: 1.0,
+            scene_key,
+            parent_surface: Some(parent_surface),
+        }
+    }
+
+    /// Check if this is a base surface.
+    ///
+    /// Structurally inferred: base surfaces have no parent.
+    #[inline]
+    pub fn is_base(&self) -> bool {
+        self.parent_surface.is_none()
+    }
+
+    /// Check if this is an overlay surface.
+    ///
+    /// Structurally inferred: overlay surfaces have a parent.
+    #[inline]
+    pub fn is_overlay(&self) -> bool {
+        self.parent_surface.is_some()
     }
 
     /// Convert to a base surface descriptor.
     ///
-    /// Under current contract, all surfaces are base surfaces.
+    /// # Panics (debug builds)
+    ///
+    /// Panics if called on an overlay surface. Use `to_overlay_descriptor()` instead.
     pub fn to_descriptor(&self) -> SurfaceDescriptor<BaseSurfaceTag> {
+        debug_assert!(
+            self.is_base(),
+            "to_descriptor() called on overlay surface. Use to_overlay_descriptor() instead."
+        );
+        SurfaceDescriptor {
+            id: self.id,
+            z_index: self.z_index,
+            bounds: self.bounds,
+            clip: self.clip,
+            visibility: self.visibility,
+            opacity: self.opacity,
+            scene_key: self.scene_key,
+            _role: PhantomData,
+        }
+    }
+
+    /// RFC-HAL-081C: Convert to an overlay surface descriptor.
+    ///
+    /// This method is compositor-internal only. Overlay descriptors
+    /// MUST NOT reach renderer code.
+    ///
+    /// # Panics (debug builds)
+    ///
+    /// Panics if called on a base surface. Use `to_descriptor()` instead.
+    pub(super) fn to_overlay_descriptor(&self) -> SurfaceDescriptor<OverlaySurfaceTag> {
+        debug_assert!(
+            self.is_overlay(),
+            "to_overlay_descriptor() called on base surface. Use to_descriptor() instead."
+        );
         SurfaceDescriptor {
             id: self.id,
             z_index: self.z_index,

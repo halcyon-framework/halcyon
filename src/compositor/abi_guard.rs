@@ -1,7 +1,7 @@
-//! RFC-HAL-081A ABI Guard
+//! RFC-HAL-081A/081C ABI Guard
 //!
 //! This module provides compile-time enforcement that compositor
-//! structs remain frozen. Any structural change to SurfaceDescriptor or
+//! structs remain consistent. Any structural change to SurfaceDescriptor or
 //! SurfaceState will cause compilation or test failures.
 //!
 //! # Enforcement Mechanism
@@ -16,6 +16,11 @@
 //! - `error[E0027]: pattern does not mention field `new_field``
 //!
 //! This is mechanical enforcement, not review-based.
+//!
+//! # RFC-HAL-081C Extension
+//!
+//! SurfaceDescriptor: UNCHANGED (ABI frozen, no new runtime fields)
+//! SurfaceState: Added parent_surface for overlay provenance (internal only)
 
 #[cfg(test)]
 mod tests {
@@ -24,7 +29,7 @@ mod tests {
     use super::super::{Compositor, SceneKey};
     use crate::core::math::RectF;
 
-    /// ABI GUARD: SurfaceDescriptor field set is frozen.
+    /// ABI GUARD: SurfaceDescriptor field set.
     ///
     /// This test uses exhaustive destructuring. If ANY field is added to
     /// SurfaceDescriptor, this test will FAIL TO COMPILE with:
@@ -33,8 +38,11 @@ mod tests {
     /// Allowed fields (RFC-HAL-081A + RFC-HAL-081B):
     /// - id, z_index, bounds, clip, visibility, opacity, scene_key
     /// - _role (PhantomData, type-level only, zero runtime size)
+    ///
+    /// RFC-HAL-081C: SurfaceDescriptor is UNCHANGED (ABI frozen).
+    /// Overlay provenance exists only in compositor-internal SurfaceState.
     #[test]
-    fn surface_descriptor_abi_frozen() {
+    fn surface_descriptor_abi_guard() {
         // Obtain SurfaceId through Compositor (no visibility widening)
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let surface_id =
@@ -62,12 +70,19 @@ mod tests {
         );
     }
 
-    /// ABI GUARD: SurfaceState field set is frozen.
+    /// ABI GUARD: SurfaceState field set.
     ///
     /// Same mechanism as SurfaceDescriptor guard.
     /// Uses module-relative access to SurfaceState (pub(super) visibility).
+    ///
+    /// Allowed fields (RFC-HAL-081A + RFC-HAL-081C):
+    /// - id, z_index, bounds, clip, visibility, opacity, scene_key
+    /// - parent_surface (RFC-HAL-081C: overlay provenance, internal only)
+    ///
+    /// Note: Overlay-ness is structurally inferred via parent_surface.is_some().
+    /// No runtime role enum - role is determined by construction path.
     #[test]
-    fn surface_state_abi_frozen() {
+    fn surface_state_abi_guard() {
         // Obtain SurfaceId through Compositor
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let surface_id =
@@ -90,9 +105,10 @@ mod tests {
             visibility: _,
             opacity: _,
             scene_key: _,
+            parent_surface: _,
         } = state;
 
-        // Size assertion as secondary guard
+        // Size assertion as secondary guard (increased for parent_surface)
         let size = std::mem::size_of::<SurfaceState>();
         assert!(
             size <= 128,
@@ -101,9 +117,13 @@ mod tests {
         );
     }
 
-    /// Verify SurfaceDescriptor and SurfaceState have identical field sets.
+    /// Verify SurfaceDescriptor and SurfaceState have consistent field mapping.
     ///
-    /// Invariant: SurfaceState.to_descriptor() must be a 1:1 mapping.
+    /// Invariant: SurfaceState.to_descriptor() must produce consistent values.
+    ///
+    /// RFC-HAL-081C: SurfaceState.parent_surface is NOT in SurfaceDescriptor.
+    /// Overlay provenance exists only in compositor-internal state.
+    /// SurfaceDescriptor is renderer-facing and remains ABI frozen.
     #[test]
     fn descriptor_state_field_parity() {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
@@ -126,5 +146,8 @@ mod tests {
         assert_eq!(state.visibility, descriptor.visibility);
         assert_eq!(state.opacity, descriptor.opacity);
         assert_eq!(state.scene_key, descriptor.scene_key);
+
+        // Note: state.parent_surface is NOT compared - it's compositor-internal only.
+        // SurfaceDescriptor does not expose overlay provenance (ABI frozen).
     }
 }
