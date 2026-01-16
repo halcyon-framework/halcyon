@@ -224,10 +224,21 @@ impl Compositor {
 
     /// Get a surface descriptor by ID.
     ///
-    /// Returns `None` if the surface does not exist.
+    /// Returns `None` if the surface does not exist OR if it is an overlay surface.
     /// Note: This creates a temporary descriptor. For batch access, use `snapshot()`.
+    ///
+    /// # Overlay Isolation (RFC-HAL-081C)
+    ///
+    /// This method returns ONLY base surface descriptors. Overlay surfaces
+    /// are not accessible through this path - use `overlay_parent()` and
+    /// `overlays_of()` for explicit overlay queries.
     pub fn get_surface(&self, id: SurfaceId) -> Option<SurfaceDescriptor> {
-        self.stack.get_state(id).map(|s| s.to_descriptor())
+        // RFC-HAL-081C: Filter to base surfaces only (matches snapshot() contract).
+        // Overlay queries must use explicit overlay API (overlay_parent, overlays_of).
+        self.stack
+            .get_state(id)
+            .filter(|s| s.is_base())
+            .map(|s| s.to_descriptor())
     }
 
     // ========================================================================
@@ -276,6 +287,13 @@ impl Compositor {
     ///
     /// - `Some(parent_id)` if `id` is an overlay surface
     /// - `None` if `id` is a base surface or does not exist
+    ///
+    /// # Explicit Overlay Visibility
+    ///
+    /// This method (and `overlays_of`) is the ONLY public path through which
+    /// overlay surfaces are visible. All other read APIs (`snapshot`, `get_surface`)
+    /// filter overlays out. Upstream routing code should use these methods for
+    /// overlay-aware decisions.
     pub fn overlay_parent(&self, id: SurfaceId) -> Option<SurfaceId> {
         self.stack.overlay_parent(id)
     }
@@ -288,6 +306,13 @@ impl Compositor {
     ///
     /// Overlay IDs in ascending z-index order.
     /// Empty if `parent` does not exist or is not a base surface.
+    ///
+    /// # Explicit Overlay Visibility
+    ///
+    /// This method (and `overlay_parent`) is the ONLY public path through which
+    /// overlay surfaces are visible. All other read APIs (`snapshot`, `get_surface`)
+    /// filter overlays out. Upstream routing code should use these methods for
+    /// overlay-aware decisions.
     pub fn overlays_of(&self, parent: SurfaceId) -> Vec<SurfaceId> {
         self.stack.overlays_of(parent)
     }
@@ -592,5 +617,160 @@ mod tests {
         // overlay_parent returns None for destroyed surfaces
         assert_eq!(compositor.overlay_parent(overlay1), None);
         assert_eq!(compositor.overlay_parent(overlay2), None);
+    }
+
+    // ========================================================================
+    // RFC-HAL-081C: Snapshot & Query Hardening Tests
+    // ========================================================================
+
+    /// INVARIANT: No snapshot path ever returns overlay surfaces.
+    ///
+    /// This test creates base + overlays via Compositor API and verifies
+    /// that ALL snapshot-producing APIs exclude overlays.
+    ///
+    /// Fails loudly if someone accidentally removes overlay filtering.
+    #[test]
+    fn compositor_snapshot_never_contains_overlays() {
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+
+        // Create base surface
+        let base_id =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+
+        // Create multiple overlays
+        let overlay1 = compositor
+            .create_overlay_surface(
+                base_id,
+                10,
+                RectF::new(0.0, 0.0, 100.0, 100.0),
+                SceneKey::new(2),
+            )
+            .unwrap();
+        let overlay2 = compositor
+            .create_overlay_surface(
+                base_id,
+                20,
+                RectF::new(0.0, 0.0, 100.0, 100.0),
+                SceneKey::new(3),
+            )
+            .unwrap();
+        let overlay3 = compositor
+            .create_overlay_surface(
+                base_id,
+                30,
+                RectF::new(0.0, 0.0, 100.0, 100.0),
+                SceneKey::new(4),
+            )
+            .unwrap();
+
+        // Verify stack has all 4 surfaces
+        assert_eq!(
+            compositor.surface_count(),
+            4,
+            "Expected 1 base + 3 overlays"
+        );
+
+        // --- Test snapshot_unchecked() ---
+        let snapshot = compositor.snapshot_unchecked();
+        let snapshot_ids: Vec<_> = snapshot.iter().map(|s| s.id).collect();
+        assert_eq!(
+            snapshot_ids.len(),
+            1,
+            "INVARIANT VIOLATION: snapshot_unchecked() must contain only base surface"
+        );
+        assert!(
+            snapshot_ids.contains(&base_id),
+            "INVARIANT VIOLATION: snapshot must contain base"
+        );
+        assert!(
+            !snapshot_ids.contains(&overlay1),
+            "INVARIANT VIOLATION: snapshot contains overlay1"
+        );
+        assert!(
+            !snapshot_ids.contains(&overlay2),
+            "INVARIANT VIOLATION: snapshot contains overlay2"
+        );
+        assert!(
+            !snapshot_ids.contains(&overlay3),
+            "INVARIANT VIOLATION: snapshot contains overlay3"
+        );
+
+        // --- Test snapshot() via visible() ---
+        let visible_ids: Vec<_> = snapshot.visible().map(|s| s.id).collect();
+        assert!(
+            !visible_ids.contains(&overlay1),
+            "INVARIANT VIOLATION: visible() contains overlay"
+        );
+
+        // --- Test snapshot() via iter_top_down() ---
+        let top_down_ids: Vec<_> = snapshot.iter_top_down().map(|s| s.id).collect();
+        assert!(
+            !top_down_ids.contains(&overlay1),
+            "INVARIANT VIOLATION: iter_top_down() contains overlay"
+        );
+
+        // --- Test snapshot() via get() ---
+        assert!(
+            snapshot.get(overlay1).is_none(),
+            "INVARIANT VIOLATION: snapshot.get() returned overlay"
+        );
+        assert!(
+            snapshot.get(overlay2).is_none(),
+            "INVARIANT VIOLATION: snapshot.get() returned overlay"
+        );
+    }
+
+    /// INVARIANT: get_surface() returns None for overlay surfaces.
+    ///
+    /// Overlays are not accessible through get_surface() - the returned
+    /// SurfaceDescriptor has no parent_surface field (ABI frozen), so
+    /// returning an overlay descriptor would misrepresent its role.
+    ///
+    /// Explicit overlay queries must use overlay_parent() and overlays_of().
+    #[test]
+    fn compositor_get_surface_returns_descriptor_without_parent() {
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+
+        // Create base surface
+        let base_id =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+
+        // Create overlay
+        let overlay_id = compositor
+            .create_overlay_surface(
+                base_id,
+                100,
+                RectF::new(10.0, 10.0, 200.0, 100.0),
+                SceneKey::new(2),
+            )
+            .unwrap();
+
+        // Verify overlay exists
+        assert!(compositor.has_surface(overlay_id), "Overlay must exist");
+
+        // --- Test: get_surface() returns base descriptor ---
+        let base_desc = compositor.get_surface(base_id);
+        assert!(
+            base_desc.is_some(),
+            "get_surface() must return base surface descriptor"
+        );
+        let base_desc = base_desc.unwrap();
+        assert_eq!(base_desc.id, base_id);
+        // SurfaceDescriptor has no parent_surface field (ABI frozen)
+        // The type SurfaceDescriptor<BaseSurfaceTag> proves it's a base surface
+
+        // --- Test: get_surface() returns None for overlay ---
+        let overlay_desc = compositor.get_surface(overlay_id);
+        assert!(
+            overlay_desc.is_none(),
+            "INVARIANT VIOLATION: get_surface() must return None for overlay surfaces"
+        );
+
+        // --- Test: overlay is still accessible via explicit API ---
+        assert_eq!(
+            compositor.overlay_parent(overlay_id),
+            Some(base_id),
+            "Overlay must be accessible via overlay_parent()"
+        );
     }
 }

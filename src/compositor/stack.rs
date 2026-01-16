@@ -204,7 +204,12 @@ impl SurfaceStack {
         let base_count = self.base_surface_count();
         assert_base_contract_surface_count(base_count);
 
-        // RFC-HAL-081C: Filter to base surfaces only
+        // OVERLAY ISOLATION BOUNDARY (RFC-HAL-081C)
+        // ==========================================
+        // The filter below is the ONLY barrier preventing overlay surfaces from
+        // reaching the renderer. If you remove or weaken this filter, overlays
+        // will leak into SurfaceStackSnapshot and violate renderer invisibility.
+        // Test: invariant_snapshot_contains_only_base_surfaces
         SurfaceStackSnapshot {
             surfaces: self
                 .surfaces
@@ -225,6 +230,8 @@ impl SurfaceStack {
     /// Note: Still filters to base surfaces only for type safety.
     #[cfg(test)]
     pub fn snapshot_unchecked(&self) -> SurfaceStackSnapshot<BaseContract> {
+        // OVERLAY ISOLATION BOUNDARY (same as snapshot())
+        // This filter must match snapshot() - overlays never in snapshots.
         SurfaceStackSnapshot {
             surfaces: self
                 .surfaces
@@ -274,6 +281,10 @@ impl SurfaceStack {
     ///
     /// Returns `Some(parent_id)` if `id` is an overlay surface.
     /// Returns `None` if `id` is a base surface or does not exist.
+    ///
+    /// EXPLICIT OVERLAY VISIBILITY: This method (and overlays_of) is the ONLY
+    /// path through which overlay provenance is exposed. All other read APIs
+    /// (snapshot, get_surface) filter overlays out. Do not add new paths.
     pub(super) fn overlay_parent(&self, id: SurfaceId) -> Option<SurfaceId> {
         self.get_state(id).and_then(|s| s.parent_surface)
     }
@@ -282,6 +293,10 @@ impl SurfaceStack {
     ///
     /// Returns overlay IDs in ascending z-index order (matching stack ordering).
     /// Returns empty if `parent` does not exist or is not a base surface.
+    ///
+    /// EXPLICIT OVERLAY VISIBILITY: This method (and overlay_parent) is the ONLY
+    /// path through which overlay enumeration is exposed. All other read APIs
+    /// (snapshot, get_surface) filter overlays out. Do not add new paths.
     pub(super) fn overlays_of(&self, parent: SurfaceId) -> Vec<SurfaceId> {
         // Verify parent exists and is a base surface
         let parent_state = match self.get_state(parent) {

@@ -1,6 +1,6 @@
 # RFC-HAL-081C — Overlay Surface Integration
 
-**Status:** Binding
+**Status:** Compositor-Complete (upstream routing pending)
 **Extends:** RFC-HAL-081A (Compositor Enforcement, frozen base)
 **Scope:** Overlay Surface Contract (compositor-level only)
 **Audience:** Compositor, Renderer, Overlay implementers
@@ -39,6 +39,33 @@ Overlay support exists as **compositor-internal state** and stack operations:
 - **`SurfaceStackSnapshot<BaseContract>`** contains only `SurfaceDescriptor<BaseSurfaceTag>`
 - **Overlays are invisible to renderer** — filtered at snapshot boundary
 - **No `parent_surface` in `SurfaceDescriptor`** — ABI frozen per RFC-HAL-081A
+
+### Query Hardening (Snapshot & Read Paths)
+
+| Read Path | Overlay Visibility |
+|-----------|-------------------|
+| `Compositor::snapshot()` | Excluded (base only) |
+| `Compositor::snapshot_unchecked()` | Excluded (test-only, base only) |
+| `Compositor::get_surface()` | Returns `None` for overlays |
+| `Compositor::has_surface()` | Bool only (no data leak) |
+| `Compositor::overlay_parent()` | **Explicit overlay API** |
+| `Compositor::overlays_of()` | **Explicit overlay API** |
+
+Overlay visibility is **explicit and exclusive** — only `overlay_parent()` and `overlays_of()` expose overlay information.
+
+### Hard Authority Boundaries (RFC-HAL-150)
+
+The compositor has **NO** authority over:
+- Input routing
+- Capture semantics
+- Focus management
+- Modal behavior
+- Hit-testing
+
+The renderer has **NO** knowledge of:
+- Overlay surfaces
+- Parent-child relationships
+- Surface roles
 
 ### NOT IMPLEMENTED (design-only)
 
@@ -334,6 +361,7 @@ This RFC explicitly does NOT cover:
 
 | Date | Change |
 |------|--------|
+| 2026-01-16 | **COMPOSITOR CLOSURE**. All compositor-layer overlay work complete. Query hardening verified. No further compositor changes without new RFC. |
 | 2026-01-16 | Added Implementation Status section. Compositor-internal overlay support verified. |
 | 2026-01-16 | Renumbered from 081B to 081C to resolve collision with Multi-Surface Compositor RFC |
 | 2026-01 | Initial draft. Overlay surface preparation (no implementation). |
