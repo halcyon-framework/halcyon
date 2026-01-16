@@ -1,6 +1,8 @@
 # RFC-HAL-081A — Compositor Enforcement and Invariant Hardening
 
-**Status:** Binding
+**Status:** Binding (Phase-1 Frozen)
+**Freeze Date:** 2026-01-16
+**Amendment Policy:** Bug fixes and clarifications only. No new authority or relaxed constraints without RFC amendment.
 **Amends:** RFC-HAL-081 (Compositor v1)
 **Scope:** Compositor / Overlay / Multi-Window Enforcement
 **Audience:** Compositor, Renderer, Window, Overlay implementers

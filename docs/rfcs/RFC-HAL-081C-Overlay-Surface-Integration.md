@@ -1,11 +1,12 @@
-# RFC-HAL-081B — Overlay Surface Integration (Phase 2)
+# RFC-HAL-081C — Overlay Surface Integration
 
 **Status:** Binding
-**Amends:** RFC-HAL-081A (Compositor Enforcement)
+**Extends:** RFC-HAL-081A (Compositor Enforcement, frozen base)
 **Scope:** Overlay Surface Contract (compositor-level only)
 **Audience:** Compositor, Renderer, Overlay implementers
 **Depends on:**
-- RFC-HAL-081A (Compositor Enforcement)
+- RFC-HAL-081A (Compositor Enforcement, Phase-1 frozen)
+- RFC-HAL-081B (Multi-Surface Compositor, batching/renderer contracts)
 - RFC-HAL-127 (Overlay Stack and Input Capture)
 - RFC-HAL-137 (Overlay Stack Hardening)
 - RFC-HAL-137B (Overlay Focus, Capture, Modal Enforcement)
@@ -15,7 +16,7 @@
 
 ## 1. Purpose and Scope
 
-RFC-HAL-081B defines the **surface-level contract** for overlay integration in the compositor.
+RFC-HAL-081C defines the **surface-level contract** for overlay integration in the compositor.
 
 This RFC addresses ONLY:
 - Surface role classification (Base vs Overlay)
@@ -30,6 +31,8 @@ This RFC does NOT address:
 - Input capture implementation (upstream responsibility)
 - Focus management (upstream responsibility)
 - Modal/non-modal behavior (upstream responsibility)
+- Batching/renderer contracts (see RFC-HAL-081B)
+- Scene-key partitioning (see RFC-HAL-081B)
 
 ---
 
@@ -208,42 +211,43 @@ Overlay surface content is opaque to compositor (just a scene_key reference).
 
 ---
 
-## 8. Stop Conditions (Phase 2)
+## 8. Stop Conditions
 
 Implementation MUST HALT immediately if any of the following occur:
 
 | ID | Condition |
 |----|-----------|
-| STOP-P2-01 | Overlay surface created without valid parent surface |
-| STOP-P2-02 | Overlay surface outlives parent surface |
-| STOP-P2-03 | Compositor performs hit-testing on overlay surfaces |
-| STOP-P2-04 | Compositor makes capture/focus/modal decisions |
-| STOP-P2-05 | Overlay surface participates in layout |
-| STOP-P2-06 | Overlay rendering without upstream routing integration |
-| STOP-P2-07 | Compositor interprets overlay kind (Tooltip/Menu/Dialog) |
-| STOP-P2-08 | Overlay z-index assigned below any base surface z-index |
+| STOP-081C-01 | Overlay surface created without valid parent surface |
+| STOP-081C-02 | Overlay surface outlives parent surface |
+| STOP-081C-03 | Compositor performs hit-testing on overlay surfaces |
+| STOP-081C-04 | Compositor makes capture/focus/modal decisions |
+| STOP-081C-05 | Overlay surface participates in layout |
+| STOP-081C-06 | Overlay rendering without upstream routing integration |
+| STOP-081C-07 | Compositor interprets overlay kind (Tooltip/Menu/Dialog) |
+| STOP-081C-08 | Overlay z-index assigned below any base surface z-index |
 
 Upon STOP condition: cease implementation, file deviation report, await RFC amendment.
 
 ---
 
-## 9. Phase 2 Entry Criteria
+## 9. Entry Criteria
 
-Phase 2 (Overlay Surfaces) may begin ONLY when ALL of the following are true:
+Overlay surface integration may begin ONLY when ALL of the following are true:
 
-- [x] Phase 1 complete (Core Surfaces)
+- [x] Phase 1 complete (Core Surfaces, RFC-HAL-081A)
 - [x] SceneFrame carries SurfaceStackSnapshot
 - [x] DrawPlanBuilder consumes surface stack
 - [x] Widget paint does not iterate compositor
+- [ ] RFC-HAL-081B multi-surface batching implemented
 - [ ] Upstream routing layer exists (RFC-127/137/137B enforcement points)
 - [ ] SurfaceRole and parent_surface fields added to SurfaceDescriptor
 - [ ] Marker types (BaseSurfaceTag, OverlaySurfaceTag) defined
 
 ---
 
-## 10. Phase 2 Completion Criteria
+## 10. Completion Criteria
 
-Phase 2 is complete when ALL of the following are true:
+Overlay surface integration is complete when ALL of the following are true:
 
 - [ ] At least one overlay surface type functional (e.g., tooltip)
 - [ ] INV-SURF-ROLE-* verified
@@ -252,7 +256,7 @@ Phase 2 is complete when ALL of the following are true:
 - [ ] INV-ZORD-* verified
 - [ ] INV-ROUTE-* verified
 - [ ] INV-WIDGET-* verified
-- [ ] No STOP-P2-* conditions triggered
+- [ ] No STOP-081C-* conditions triggered
 
 ---
 
@@ -269,6 +273,8 @@ This RFC explicitly does NOT cover:
 | Dismissal behavior | Upstream routing (RFC-137) |
 | Overlay animations | Future RFC |
 | Overlay anchoring to widgets | Widget layer concern |
+| Batching/renderer contracts | RFC-HAL-081B |
+| Scene-key partitioning | RFC-HAL-081B |
 
 ---
 
@@ -276,7 +282,8 @@ This RFC explicitly does NOT cover:
 
 | RFC | Relationship |
 |-----|--------------|
-| RFC-HAL-081A | This RFC amends 081A with overlay surface specifics |
+| RFC-HAL-081A | Phase-1 enforcement (frozen); 081C extends with overlay specifics |
+| RFC-HAL-081B | Multi-surface compositor contracts (batching, scene_key, renderer) |
 | RFC-HAL-127 | Upstream authority for overlay stack and input capture |
 | RFC-HAL-137 | Upstream authority for overlay hardening and modal contract |
 | RFC-HAL-137B | Upstream authority for focus/capture enforcement |
@@ -288,4 +295,5 @@ This RFC explicitly does NOT cover:
 
 | Date | Change |
 |------|--------|
-| 2026-01 | Initial draft. Phase 2 preparation (no implementation). |
+| 2026-01-16 | Renumbered from 081B to 081C to resolve collision with Multi-Surface Compositor RFC |
+| 2026-01 | Initial draft. Overlay surface preparation (no implementation). |

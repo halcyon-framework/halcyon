@@ -1,12 +1,31 @@
 # **RFC-HAL-081 — The Halcyon Compositor v1 (Surfaces, Layers, Overlays, Modal System)**
 
+---
+
+## STATUS: DEPRECATED (historical reference only)
+
+All active contracts are defined in:
+- **RFC-HAL-081A** — Phase-1 Enforcement (frozen)
+- **RFC-HAL-081B** — Multi-Surface Compositor (batching, renderer, scene_key)
+- **RFC-HAL-081C** — Overlay Surface Integration (roles, provenance, lifetime)
+
+This document is retained for historical context and design archaeology only.
+Do NOT cite this RFC for invariants, rules, or guarantees.
+
+---
+
 **RFC-HAL-081**
 **Halcyon Compositor v1 — Surfaces, Layers, Overlays, Modal System**
 **Author:** Halcyon Architect
-**Status:** Design – Not Implemented
+**Status:** DEPRECATED — Historical Reference Only
 **Version:** 1.0
 
-**Depends On:**
+**Superseded By:**
+- RFC-HAL-081A (Phase-1 Enforcement)
+- RFC-HAL-081B (Multi-Surface Compositor)
+- RFC-HAL-081C (Overlay Surface Integration)
+
+**Original Dependencies:**
 
 * RFC-HAL-005 Scene Graph
 * RFC-HAL-009 Event Routing v2
@@ -26,9 +45,9 @@
 
 ## Implementation Status
 
-**Not implemented**
+**DEPRECATED** — This RFC is superseded by 081A/081B/081C.
 
-The multi-surface compositor described in this RFC is not implemented. Currently only a flat scene graph is used.
+The original v1 vision is preserved below for historical reference.
 
 ---
 
