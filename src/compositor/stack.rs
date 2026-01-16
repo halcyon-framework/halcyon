@@ -673,4 +673,191 @@ mod tests {
             "Base surface should have no parent"
         );
     }
+
+    // ========================================================================
+    // RFC-HAL-081C Invariant Guards
+    // ========================================================================
+
+    /// INVARIANT: Overlay z-index is always greater than parent's z-index.
+    ///
+    /// For any base surface B and its overlays O₁…Oₙ in the sorted stack:
+    /// z_index(B) < z_index(Oᵢ) must hold.
+    ///
+    /// This test fails if ordering logic is accidentally changed.
+    #[test]
+    fn invariant_overlay_z_order_greater_than_parent() {
+        let mut stack = SurfaceStack::new();
+
+        // Create base surface at z=50
+        let base_id = stack.create_surface(50, RectF::new(0.0, 0.0, 800.0, 600.0), 1);
+
+        // Create multiple overlays with z > 50
+        let overlay1 = stack
+            .create_overlay_surface(100, RectF::new(0.0, 0.0, 100.0, 100.0), 2, base_id)
+            .expect("overlay1 creation must succeed");
+        let overlay2 = stack
+            .create_overlay_surface(150, RectF::new(0.0, 0.0, 100.0, 100.0), 3, base_id)
+            .expect("overlay2 creation must succeed");
+        let overlay3 = stack
+            .create_overlay_surface(75, RectF::new(0.0, 0.0, 100.0, 100.0), 4, base_id)
+            .expect("overlay3 creation must succeed");
+
+        // Get base z-index
+        let base_z = stack.get_state(base_id).unwrap().z_index;
+
+        // INVARIANT: Every overlay's z-index must be > base's z-index
+        for overlay_id in [overlay1, overlay2, overlay3] {
+            let overlay_state = stack.get_state(overlay_id).unwrap();
+            assert!(
+                overlay_state.is_overlay(),
+                "Surface {:?} must be an overlay",
+                overlay_id
+            );
+            assert!(
+                overlay_state.z_index > base_z,
+                "INVARIANT VIOLATION: Overlay {:?} z_index {} must be > parent z_index {}",
+                overlay_id,
+                overlay_state.z_index,
+                base_z
+            );
+        }
+    }
+
+    /// INVARIANT: Snapshot contains only base surfaces, never overlays.
+    ///
+    /// SurfaceStackSnapshot<BaseContract> must filter out all overlay surfaces,
+    /// regardless of how many exist in the stack.
+    ///
+    /// This is independent verification of snapshot isolation.
+    #[test]
+    fn invariant_snapshot_contains_only_base_surfaces() {
+        let mut stack = SurfaceStack::new();
+
+        // Create base surface
+        let base_id = stack.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), 1);
+
+        // Create multiple overlays
+        let overlay1 = stack
+            .create_overlay_surface(10, RectF::new(0.0, 0.0, 100.0, 100.0), 2, base_id)
+            .unwrap();
+        let overlay2 = stack
+            .create_overlay_surface(20, RectF::new(0.0, 0.0, 100.0, 100.0), 3, base_id)
+            .unwrap();
+        let overlay3 = stack
+            .create_overlay_surface(30, RectF::new(0.0, 0.0, 100.0, 100.0), 4, base_id)
+            .unwrap();
+
+        // Stack has 4 surfaces total
+        assert_eq!(stack.len(), 4, "Stack should have 1 base + 3 overlays");
+
+        // Take snapshot
+        let snapshot = stack.snapshot();
+
+        // INVARIANT: Snapshot must contain exactly 1 surface (the base)
+        assert_eq!(
+            snapshot.len(),
+            1,
+            "INVARIANT VIOLATION: Snapshot must contain only base surfaces, found {}",
+            snapshot.len()
+        );
+
+        // INVARIANT: The single surface must be the base, not any overlay
+        let snapshot_ids: Vec<_> = snapshot.iter().map(|s| s.id).collect();
+        assert!(
+            snapshot_ids.contains(&base_id),
+            "INVARIANT VIOLATION: Snapshot must contain base surface"
+        );
+        assert!(
+            !snapshot_ids.contains(&overlay1),
+            "INVARIANT VIOLATION: Snapshot must not contain overlay1"
+        );
+        assert!(
+            !snapshot_ids.contains(&overlay2),
+            "INVARIANT VIOLATION: Snapshot must not contain overlay2"
+        );
+        assert!(
+            !snapshot_ids.contains(&overlay3),
+            "INVARIANT VIOLATION: Snapshot must not contain overlay3"
+        );
+    }
+
+    /// INVARIANT: Destruction does not reorder unrelated surfaces.
+    ///
+    /// - Destroying an overlay must not reorder remaining base surfaces.
+    /// - Destroying a base must remove its overlays without reordering unrelated bases.
+    #[test]
+    fn invariant_destruction_preserves_unrelated_order() {
+        let mut stack = SurfaceStack::new();
+
+        // Create two independent base surfaces with different z-indices
+        // Using snapshot_unchecked to bypass single-surface contract for this test
+        let base1 = stack.create_surface(10, RectF::new(0.0, 0.0, 100.0, 100.0), 1);
+        let base2 = stack.create_surface(50, RectF::new(0.0, 0.0, 100.0, 100.0), 2);
+
+        // Create overlays for base1
+        let overlay1a = stack
+            .create_overlay_surface(20, RectF::new(0.0, 0.0, 50.0, 50.0), 3, base1)
+            .unwrap();
+        let overlay1b = stack
+            .create_overlay_surface(30, RectF::new(0.0, 0.0, 50.0, 50.0), 4, base1)
+            .unwrap();
+
+        // Create overlay for base2
+        let overlay2a = stack
+            .create_overlay_surface(60, RectF::new(0.0, 0.0, 50.0, 50.0), 5, base2)
+            .unwrap();
+
+        // Verify initial state: 5 surfaces total
+        assert_eq!(stack.len(), 5);
+
+        // Record base2's z-index before any destruction
+        let base2_z_before = stack.get_state(base2).unwrap().z_index;
+
+        // --- Test 1: Destroying overlay does not reorder bases ---
+        stack.destroy_surface(overlay1a);
+        assert_eq!(stack.len(), 4, "One overlay removed");
+
+        // base2 must retain its z-index
+        let base2_z_after = stack.get_state(base2).unwrap().z_index;
+        assert_eq!(
+            base2_z_before, base2_z_after,
+            "INVARIANT VIOLATION: Destroying overlay1a changed base2's z-index"
+        );
+
+        // base2's overlay must still exist
+        assert!(
+            stack.contains(overlay2a),
+            "INVARIANT VIOLATION: Destroying overlay1a removed unrelated overlay2a"
+        );
+
+        // --- Test 2: Destroying base removes its overlays, not unrelated surfaces ---
+        stack.destroy_surface(base1);
+
+        // base1 and its remaining overlay (overlay1b) should be gone
+        assert!(!stack.contains(base1), "base1 should be destroyed");
+        assert!(
+            !stack.contains(overlay1b),
+            "overlay1b should be cascade-destroyed"
+        );
+
+        // base2 and its overlay must remain
+        assert!(
+            stack.contains(base2),
+            "INVARIANT VIOLATION: Destroying base1 removed unrelated base2"
+        );
+        assert!(
+            stack.contains(overlay2a),
+            "INVARIANT VIOLATION: Destroying base1 removed unrelated overlay2a"
+        );
+
+        // base2's z-index must be unchanged
+        let base2_z_final = stack.get_state(base2).unwrap().z_index;
+        assert_eq!(
+            base2_z_before, base2_z_final,
+            "INVARIANT VIOLATION: Destroying base1 changed base2's z-index"
+        );
+
+        // Final state: 2 surfaces (base2 + overlay2a)
+        assert_eq!(stack.len(), 2);
+    }
 }
