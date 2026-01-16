@@ -1125,28 +1125,9 @@ impl WgpuRenderer {
             draw_plan.surface_stack.phase_name()
         );
 
-        // RFC-HAL-081A: Validate scene_key integrity at compile boundary.
-        // Every batch and path draw must have a valid scene_key (not 0).
-        // scene_key=0 means "unset" which indicates a routing violation.
-        #[cfg(debug_assertions)]
-        {
-            for (i, batch) in draw_plan.batches.iter().enumerate() {
-                debug_assert!(
-                    batch.scene_key != 0,
-                    "RFC-HAL-081A violation: DrawBatch[{}] has scene_key=0 (unset). \
-                     All batches must have explicit scene_key from compositor snapshot.",
-                    i
-                );
-            }
-            for (i, path_draw) in draw_plan.path_draws.iter().enumerate() {
-                debug_assert!(
-                    path_draw.scene_key != 0,
-                    "RFC-HAL-081A violation: PathDraw[{}] has scene_key=0 (unset). \
-                     All path draws must have explicit scene_key from compositor snapshot.",
-                    i
-                );
-            }
-        }
+        // RFC-HAL-081A: scene_key integrity is now enforced by SceneKey type at compile-time.
+        // SceneKey wraps NonZeroU64, making it impossible for scene_key to be 0.
+        // No runtime validation needed - the type system guarantees non-zero.
 
         #[cfg(debug_assertions)]
         self.rasterization_count.set(0);
@@ -1360,29 +1341,7 @@ impl WgpuRenderer {
             );
         }
 
-        // RFC-HAL-081A: Validate scene_key integrity at execute boundary.
-        // Every batch and path draw must have a valid scene_key (not 0).
-        // Redundant with compile-time check by design (defense in depth).
-        #[cfg(debug_assertions)]
-        {
-            for (i, batch) in compiled.frame_batches.batches.iter().enumerate() {
-                debug_assert!(
-                    batch.scene_key != 0,
-                    "RFC-HAL-081A violation: DrawBatch[{}] has scene_key=0 at execute boundary. \
-                     All batches must have explicit scene_key from compositor snapshot.",
-                    i
-                );
-            }
-            for (i, path_draw) in compiled.frame_batches.paths.iter().enumerate() {
-                debug_assert!(
-                    path_draw.scene_key != 0,
-                    "RFC-HAL-081A violation: PathDraw[{}] has scene_key=0 at execute boundary. \
-                     All path draws must have explicit scene_key from compositor snapshot.",
-                    i
-                );
-            }
-        }
-
+        // RFC-HAL-081A: scene_key integrity is now enforced by SceneKey type.
         // Collect valid scene_keys from surface stack for authority validation
         let valid_scene_keys: std::collections::HashSet<u64> =
             surface_stack.iter().map(|s| s.scene_key).collect();
@@ -1413,22 +1372,24 @@ impl WgpuRenderer {
         #[cfg(debug_assertions)]
         {
             for batch in frame_batches.batches.iter() {
-                if !valid_scene_keys.contains(&batch.scene_key) {
+                if !valid_scene_keys.contains(&batch.scene_key.get()) {
                     panic!(
                         "RFC-HAL-081A violation: DrawBatch references scene_key {} \
                          which is not present in surface_stack. \
                          Valid scene_keys: {:?}",
-                        batch.scene_key, valid_scene_keys
+                        batch.scene_key.get(),
+                        valid_scene_keys
                     );
                 }
             }
             for path in frame_batches.paths.iter() {
-                if !valid_scene_keys.contains(&path.scene_key) {
+                if !valid_scene_keys.contains(&path.scene_key.get()) {
                     panic!(
                         "RFC-HAL-081A violation: PathDraw references scene_key {} \
                          which is not present in surface_stack. \
                          Valid scene_keys: {:?}",
-                        path.scene_key, valid_scene_keys
+                        path.scene_key.get(),
+                        valid_scene_keys
                     );
                 }
             }
@@ -1487,7 +1448,7 @@ impl WgpuRenderer {
 
                     for batch in frame_batches.batches.iter() {
                         // RFC-HAL-081A: Filter by scene_key
-                        if batch.scene_key != target_scene_key {
+                        if batch.scene_key.get() != target_scene_key {
                             continue;
                         }
 
@@ -1527,7 +1488,7 @@ impl WgpuRenderer {
                 bg_pass.set_scissor_rect(0, 0, self.physical_width, self.physical_height);
                 for (idx, path) in frame_batches.paths.iter().enumerate() {
                     // RFC-HAL-081A: Filter by scene_key
-                    if path.scene_key != target_scene_key {
+                    if path.scene_key.get() != target_scene_key {
                         continue;
                     }
 
@@ -1621,7 +1582,8 @@ impl WgpuRenderer {
                         .iter()
                         .enumerate()
                         .filter(|(_, b)| {
-                            b.key.pipeline == PipelineId::Rect && b.scene_key == target_scene_key
+                            b.key.pipeline == PipelineId::Rect
+                                && b.scene_key.get() == target_scene_key
                         })
                         .collect();
 
@@ -1630,7 +1592,7 @@ impl WgpuRenderer {
                         .paths
                         .iter()
                         .enumerate()
-                        .filter(|(_, p)| p.scene_key == target_scene_key)
+                        .filter(|(_, p)| p.scene_key.get() == target_scene_key)
                         .map(|(i, _)| i)
                         .collect();
 

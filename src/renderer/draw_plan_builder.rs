@@ -22,7 +22,7 @@
 //! - DrawPlan can be constructed without GPU initialization
 //! - Batcher is owned here, not by renderer
 
-use crate::compositor::{AssertPhase1, Phase, Phase1, SurfaceStackSnapshot};
+use crate::compositor::{AssertPhase1, Phase, Phase1, SceneKey, SurfaceStackSnapshot};
 use crate::core::scene::SceneGraph;
 use crate::renderer::batcher::Batcher;
 use crate::renderer::draw_plan::DrawPlan;
@@ -153,7 +153,10 @@ impl<P: AssertPhase1> DrawPlanBuilder<P> {
             .iter()
             .find(|s| s.is_visible())
             .expect("RFC-HAL-081A violation: No visible surface in stack");
-        self.batcher.set_scene_key(base_surface.scene_key);
+        // Convert raw u64 to typed SceneKey with explicit compositor boundary check
+        let scene_key = SceneKey::try_new(base_surface.scene_key)
+            .expect("RFC-HAL-081A violation: compositor provided scene_key = 0");
+        self.batcher.set_scene_key(scene_key);
 
         self.batcher.flatten_scene(&scene.root);
         let frame_batches = self.batcher.build_batches();

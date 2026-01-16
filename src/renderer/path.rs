@@ -8,6 +8,7 @@
 //!
 //! CPU-only - no GPU code, batching, or renderer integration.
 
+use crate::compositor::SceneKey;
 use crate::core::math::RectF;
 use crate::renderer::pipelines::path_pipeline::PathInstance;
 
@@ -493,10 +494,8 @@ pub struct PathDraw {
     pub bounds: RectF,
     /// RFC-HAL-081A: Compositor surface scene_key this path belongs to.
     /// Used for surface-ordered submission (INV-COMP-P04).
-    ///
-    /// **Invariant**: This field is set by `Batcher::add_path()` from the
-    /// compositor snapshot. The constructor sets it to 0 (invalid/unset).
-    pub scene_key: u64,
+    /// Typed as SceneKey to guarantee non-zero.
+    pub scene_key: SceneKey,
 }
 
 impl PathDraw {
@@ -506,14 +505,13 @@ impl PathDraw {
     ///
     /// - `z_index` and `insertion_order` default to 0 (assigned by batcher via `add_path()`)
     /// - `bounds` copied from mesh.bounds
-    /// - `scene_key` set to 0 (unset) - **MUST be set by batcher**
+    /// - `scene_key` required at construction (typed as SceneKey, guaranteed non-zero)
     ///
     /// # RFC-HAL-081A: scene_key Flow
     ///
-    /// **INVARIANT**: The `scene_key` field MUST be set by `Batcher::add_path()` from
-    /// the compositor snapshot. The constructor sets it to 0 (invalid/unset).
-    /// Direct construction without going through the batcher is only valid for tests.
-    pub fn new(mesh: PathMesh, color: [f32; 4], stroke_flag: u32) -> Self {
+    /// The scene_key MUST come from the compositor snapshot. Typed SceneKey
+    /// ensures no sentinel (0) values can be used.
+    pub fn new(mesh: PathMesh, color: [f32; 4], stroke_flag: u32, scene_key: SceneKey) -> Self {
         let bounds = mesh.bounds;
         Self {
             mesh,
@@ -525,19 +523,18 @@ impl PathDraw {
             z_index: 0,
             insertion_order: 0,
             bounds,
-            // RFC-HAL-081A: Set to 0 (unset) - Batcher::add_path() sets the real value
-            scene_key: 0,
+            scene_key,
         }
     }
 
     /// Create a fill PathDraw.
-    pub fn fill(mesh: PathMesh, color: [f32; 4]) -> Self {
-        Self::new(mesh, color, 0)
+    pub fn fill(mesh: PathMesh, color: [f32; 4], scene_key: SceneKey) -> Self {
+        Self::new(mesh, color, 0, scene_key)
     }
 
     /// Create a stroke PathDraw.
-    pub fn stroke(mesh: PathMesh, color: [f32; 4]) -> Self {
-        Self::new(mesh, color, 1)
+    pub fn stroke(mesh: PathMesh, color: [f32; 4], scene_key: SceneKey) -> Self {
+        Self::new(mesh, color, 1, scene_key)
     }
 
     /// Set the transform.
