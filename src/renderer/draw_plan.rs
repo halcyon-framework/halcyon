@@ -1,6 +1,6 @@
 //! RFC-HAL-084: DrawPlan — Build Phase Output
 //!
-//! RFC-HAL-081A Phase-1 frozen. Bug fixes only.
+//! RFC-HAL-081A: DrawPlan (frozen contract).
 //!
 //! DrawPlan is the CPU-only output of the Build phase. It contains all the
 //! data needed for rendering without any GPU handles.
@@ -103,11 +103,11 @@ impl RectVertex {
 /// `PrimitiveData::Text`. The renderer builds TextQuads during Compile
 /// phase using the glyph atlas (which requires GPU).
 ///
-/// # Phase Parameterization (RFC-HAL-081A)
+/// # Contract Parameterization (RFC-HAL-081A)
 ///
-/// The `P` type parameter encodes the compositor phase at the type level:
+/// The `P` type parameter encodes the compositor contract at the type level:
 /// - `DrawPlan<Phase1>`: Single-surface constraint enforced
-/// - `DrawPlan<Phase2>`: Multi-surface support (future)
+/// - Future contracts: Multi-surface support (not implemented)
 #[derive(Debug, Clone)]
 pub struct DrawPlan<P: Phase = Phase1> {
     // ========================================================================
@@ -145,17 +145,17 @@ pub struct DrawPlan<P: Phase = Phase1> {
     pub(crate) clear_color: Color,
 
     // ========================================================================
-    // RFC-HAL-081A Phase 1: Compositor Surface Stack (MANDATORY)
+    // RFC-HAL-081A: Compositor Surface Stack (MANDATORY)
     // ========================================================================
     /// Compositor surface stack for surface-level composition.
     ///
-    /// RFC-HAL-081A Phase-1: This field is MANDATORY, not optional.
+    /// RFC-HAL-081A: This field is MANDATORY, not optional.
     /// All rendering must go through the compositor path.
     ///
-    /// The phase parameter `P` is propagated from the DrawPlanBuilder,
-    /// ensuring type-level enforcement of phase constraints.
+    /// The contract parameter `P` is propagated from the DrawPlanBuilder,
+    /// ensuring type-level enforcement of contract constraints.
     ///
-    /// # Phase-1 Structural Freeze (RFC-HAL-081A)
+    /// # Structural Freeze (RFC-HAL-081A)
     ///
     /// This field is `SurfaceStackSnapshot<P>`, NOT `Option<SurfaceStackSnapshot<P>>`.
     /// The type system enforces that surface_stack is always present.

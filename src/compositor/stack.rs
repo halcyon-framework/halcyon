@@ -1,8 +1,6 @@
 //! Surface stack management for the compositor.
 //!
-//! **RFC-HAL-081A Phase-1 is frozen. Bug fixes only.**
-//!
-//! RFC-HAL-081A Phase 1: Ordered surface stack.
+//! RFC-HAL-081A: Ordered surface stack (frozen contract).
 
 use super::phase::{Phase, Phase1, Phased, assert_phase1_surface_count};
 use super::surface::{SurfaceDescriptor, SurfaceId, SurfaceState, SurfaceVisibility};
@@ -115,12 +113,12 @@ impl SurfaceStack {
     ///
     /// The snapshot is an immutable, ordered list of surface descriptors.
     ///
-    /// # Phase-1 Enforcement
+    /// # Contract Enforcement
     ///
     /// Returns `SurfaceStackSnapshot<Phase1>`, which enforces the single-surface
-    /// constraint at the type level. Phase-2 will require a different method.
+    /// constraint at the type level. Future RFC will require a different method.
     pub fn snapshot(&self) -> SurfaceStackSnapshot<Phase1> {
-        // RFC-HAL-081A: Enforce Phase-1 single-surface constraint
+        // RFC-HAL-081A: Enforce single-surface constraint
         assert_phase1_surface_count(self.surfaces.len());
 
         SurfaceStackSnapshot {
@@ -170,14 +168,14 @@ impl SurfaceStack {
 /// This is the primary interface for downstream consumers
 /// (DrawPlanBuilder, EventFlow router).
 ///
-/// # Phase Parameterization
+/// # Contract Parameterization
 ///
-/// The `P` type parameter encodes the compositor phase at the type level:
+/// The `P` type parameter encodes the compositor contract at the type level:
 /// - `SurfaceStackSnapshot<Phase1>`: Single-surface constraint enforced
-/// - `SurfaceStackSnapshot<Phase2>`: Multi-surface support (future)
+/// - Future contracts: Multi-surface support (not implemented)
 ///
-/// This prevents accidental Phase-2 code from compiling without explicit
-/// introduction of the Phase2 marker type.
+/// This prevents unsupported multi-surface code from compiling without explicit
+/// introduction of new contract marker types.
 ///
 /// # INV-COMP-P03 Compliance
 ///

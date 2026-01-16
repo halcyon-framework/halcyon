@@ -59,7 +59,7 @@ mod tests {
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
         // RFC-HAL-081A: Use build_with_surfaces() - compositor path is mandatory
-        // Phase-1 requires exactly 1 visible surface with explicit scene_key
+        // Current contract requires exactly 1 visible surface with explicit scene_key
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0));
         compositor.set_surface_scene_key(surface_id, 1);
@@ -92,7 +92,7 @@ mod tests {
         // - Vec<DrawBatch> (24 bytes)
         // - u32 x2 (8 bytes)
         // - Color (16 bytes)
-        // - SurfaceStackSnapshot (~24 bytes) - MANDATORY in Phase-1
+        // - SurfaceStackSnapshot (~24 bytes) - MANDATORY per RFC-HAL-081A
         // Allow generous headroom
         assert!(
             size <= 256,
@@ -127,12 +127,12 @@ mod tests {
         assert_send_sync::<Vec<DrawBatch>>();
         assert_send_sync::<u32>();
         assert_send_sync::<Color>();
-        assert_send_sync::<SurfaceStackSnapshot>(); // MANDATORY in Phase-1
+        assert_send_sync::<SurfaceStackSnapshot>(); // MANDATORY per RFC-HAL-081A
     }
 
     /// Verify DrawPlanBuilder::build_with_surfaces() produces correct output.
     ///
-    /// RFC-HAL-081A: After Phase-1, build_with_surfaces() is the canonical path.
+    /// RFC-HAL-081A: build_with_surfaces() is the canonical path.
     #[test]
     fn draw_plan_builder_with_surfaces() {
         use crate::compositor::Compositor;
@@ -140,8 +140,8 @@ mod tests {
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
 
-        // build_with_surfaces() with surfaces - mandatory path after Phase-1
-        // Phase-1 requires exactly 1 visible surface with explicit scene_key
+        // build_with_surfaces() with surfaces - mandatory path per RFC-HAL-081A
+        // Current contract requires exactly 1 visible surface with explicit scene_key
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
         compositor.set_surface_scene_key(surface_id, 1);
@@ -152,18 +152,18 @@ mod tests {
         assert!(!plan.surface_stack.is_empty());
     }
 
-    /// RFC-HAL-081A: Verify build() panics in debug builds after Phase-1.
+    /// RFC-HAL-081A: Verify build() panics in debug builds.
     ///
     /// The legacy non-compositor path is now forbidden. This test verifies
-    /// that build() correctly panics with RFC-HAL-081 violation message.
+    /// that build() correctly panics with RFC-HAL-081A violation message.
     #[test]
-    #[should_panic(expected = "RFC-HAL-081 Phase-1 violation")]
+    #[should_panic(expected = "RFC-HAL-081A violation")]
     #[cfg(debug_assertions)]
     fn draw_plan_builder_legacy_panics() {
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
 
-        // This should panic - legacy path is forbidden after Phase-1
+        // This should panic - legacy path is forbidden per RFC-HAL-081A
         let _ = builder.build(&scene);
     }
 
@@ -240,7 +240,7 @@ mod tests {
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
         // RFC-HAL-081A: Use build_with_surfaces() - compositor path is mandatory
-        // Phase-1 requires exactly 1 visible surface with explicit scene_key
+        // Current contract requires exactly 1 visible surface with explicit scene_key
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0));
         compositor.set_surface_scene_key(surface_id, 1);
@@ -263,7 +263,7 @@ mod tests {
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
         // RFC-HAL-081A: Use build_with_surfaces() - compositor path is mandatory
-        // Phase-1 requires exactly 1 visible surface with explicit scene_key
+        // Current contract requires exactly 1 visible surface with explicit scene_key
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0));
         compositor.set_surface_scene_key(surface_id, 1);

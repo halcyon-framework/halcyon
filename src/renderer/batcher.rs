@@ -344,7 +344,7 @@ impl BufferRange {
 /// A single draw batch - represents one GPU draw call
 ///
 /// RFC-R-001 Stage 2: Uses ClipState as the single source of truth for clip info.
-/// RFC-HAL-081A Phase-1: scene_key identifies which compositor surface this batch belongs to.
+/// RFC-HAL-081A: scene_key identifies which compositor surface this batch belongs to.
 #[derive(Debug, Clone)]
 pub struct DrawBatch {
     /// Unique ID for this batch
@@ -358,9 +358,9 @@ pub struct DrawBatch {
     /// RFC-R-001 Stage 2: ClipState snapshot for this batch.
     /// Invariant: clip_state.hash == key.clip_hash
     pub clip_state: ClipState,
-    /// RFC-HAL-081A Phase-1: Compositor surface scene_key this batch belongs to.
+    /// RFC-HAL-081A: Compositor surface scene_key this batch belongs to.
     /// Used for surface-ordered submission (INV-COMP-P04).
-    /// Phase-1 default: 1 (base surface).
+    /// Default: 1 (base surface).
     pub scene_key: u64,
 }
 
@@ -563,7 +563,7 @@ pub struct Batcher {
     /// RFC-HAL-081A: Current compositor surface scene_key.
     /// All batches and path draws created during this frame will be tagged with this key.
     ///
-    /// **Phase-1 Strictness**: This is `None` until explicitly set via `set_scene_key()`.
+    /// **Contract Strictness**: This is `None` until explicitly set via `set_scene_key()`.
     /// Any attempt to create batches/draws while unset is a contract violation.
     /// The scene_key MUST come from the compositor snapshot, not from defaults.
     current_scene_key: Option<u64>,
@@ -590,7 +590,7 @@ impl Batcher {
 
     /// Clear state for a new frame.
     ///
-    /// # RFC-HAL-081A Phase-1 Visibility
+    /// # RFC-HAL-081A Visibility
     ///
     /// This method is `pub(super)` to enforce that only `DrawPlanBuilder`
     /// (within the renderer module) can drive the batcher lifecycle.
@@ -617,12 +617,12 @@ impl Batcher {
     /// All batches and path draws created after this call will be tagged with
     /// the given scene_key. Call this after begin_frame() and before flatten_scene().
     ///
-    /// # Phase-1 Strictness
+    /// # Contract Strictness
     ///
     /// This method MUST be called before any batches or path draws are created.
     /// The scene_key must come from the compositor snapshot, not from defaults.
     ///
-    /// # RFC-HAL-081A Phase-1 Visibility
+    /// # RFC-HAL-081A Visibility
     ///
     /// This method is `pub(super)` to enforce that only `DrawPlanBuilder`
     /// (within the renderer module) can set scene_key. External code must
@@ -648,7 +648,7 @@ impl Batcher {
     fn require_scene_key(&self) -> u64 {
         self.current_scene_key.unwrap_or_else(|| {
             panic!(
-                "RFC-HAL-081A Phase-1 violation: Attempted to create batch/draw without scene_key. \
+                "RFC-HAL-081A violation: Attempted to create batch/draw without scene_key. \
                  The scene_key must be explicitly set from the compositor snapshot via \
                  set_scene_key() before any batches or path draws are created."
             )
@@ -1244,7 +1244,7 @@ impl Batcher {
 
     /// Flatten a scene graph into primitives.
     ///
-    /// # RFC-HAL-081A Phase-1 Visibility
+    /// # RFC-HAL-081A Visibility
     ///
     /// This method is `pub(super)` to enforce that only `DrawPlanBuilder`
     /// (within the renderer module) can drive scene flattening. External code
@@ -4347,7 +4347,7 @@ mod tests {
         // The debug_rects batch contains the primitive debug overlays, not path-level bounds boxes.
     }
 
-    /// RFC-HAL-081A Phase-1 Negative Test: Verify panic when scene_key is not set.
+    /// RFC-HAL-081A Negative Test: Verify panic when scene_key is not set.
     ///
     /// This test exists to prevent regression. If someone removes the scene_key
     /// validation, this test will fail (it will NOT panic as expected).
@@ -4358,7 +4358,7 @@ mod tests {
     /// or path draws can be created. The scene_key MUST come from the compositor
     /// snapshot via DrawPlanBuilder, not from implicit defaults.
     #[test]
-    #[should_panic(expected = "RFC-HAL-081A Phase-1 violation")]
+    #[should_panic(expected = "RFC-HAL-081A violation")]
     fn test_scene_key_required_panics_without_set() {
         use crate::core::scene::Color;
 
@@ -4372,11 +4372,11 @@ mod tests {
         // If we get here, the test fails (panic was expected)
     }
 
-    /// RFC-HAL-081A Phase-1 Negative Test: Verify panic when adding path without scene_key.
+    /// RFC-HAL-081A Negative Test: Verify panic when adding path without scene_key.
     ///
     /// Same as above but for path draws specifically.
     #[test]
-    #[should_panic(expected = "RFC-HAL-081A Phase-1 violation")]
+    #[should_panic(expected = "RFC-HAL-081A violation")]
     fn test_scene_key_required_panics_for_path_without_set() {
         use crate::renderer::path::{PathDraw, PathMesh};
 

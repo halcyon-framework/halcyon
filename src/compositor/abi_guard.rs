@@ -1,6 +1,6 @@
-//! RFC-HAL-081A Phase 1 ABI Guard
+//! RFC-HAL-081A ABI Guard
 //!
-//! This module provides compile-time enforcement that Phase 1 compositor
+//! This module provides compile-time enforcement that compositor
 //! structs remain frozen. Any structural change to SurfaceDescriptor or
 //! SurfaceState will cause compilation or test failures.
 //!
@@ -24,7 +24,7 @@ mod tests {
     use super::super::surface::{SurfaceDescriptor, SurfaceState, SurfaceVisibility};
     use crate::core::math::RectF;
 
-    /// PHASE-1 ABI GUARD: SurfaceDescriptor field set is frozen.
+    /// ABI GUARD: SurfaceDescriptor field set is frozen.
     ///
     /// This test uses exhaustive destructuring. If ANY field is added to
     /// SurfaceDescriptor, this test will FAIL TO COMPILE with:
@@ -33,7 +33,7 @@ mod tests {
     /// Allowed fields (RFC-HAL-081A):
     /// - id, z_index, bounds, clip, visibility, opacity, scene_key
     #[test]
-    fn phase1_surface_descriptor_abi_frozen() {
+    fn surface_descriptor_abi_frozen() {
         // Obtain SurfaceId through Compositor (no visibility widening)
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
@@ -54,17 +54,17 @@ mod tests {
         let size = std::mem::size_of::<SurfaceDescriptor>();
         assert!(
             size <= 128,
-            "SurfaceDescriptor size changed unexpectedly: {} bytes. Phase 1 ABI violation?",
+            "SurfaceDescriptor size changed unexpectedly: {} bytes. ABI violation?",
             size
         );
     }
 
-    /// PHASE-1 ABI GUARD: SurfaceState field set is frozen.
+    /// ABI GUARD: SurfaceState field set is frozen.
     ///
     /// Same mechanism as SurfaceDescriptor guard.
     /// Uses module-relative access to SurfaceState (pub(super) visibility).
     #[test]
-    fn phase1_surface_state_abi_frozen() {
+    fn surface_state_abi_frozen() {
         // Obtain SurfaceId through Compositor
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
@@ -87,16 +87,16 @@ mod tests {
         let size = std::mem::size_of::<SurfaceState>();
         assert!(
             size <= 128,
-            "SurfaceState size changed unexpectedly: {} bytes. Phase 1 ABI violation?",
+            "SurfaceState size changed unexpectedly: {} bytes. ABI violation?",
             size
         );
     }
 
     /// Verify SurfaceDescriptor and SurfaceState have identical field sets.
     ///
-    /// Phase 1 invariant: SurfaceState.to_descriptor() must be a 1:1 mapping.
+    /// Invariant: SurfaceState.to_descriptor() must be a 1:1 mapping.
     #[test]
-    fn phase1_descriptor_state_field_parity() {
+    fn descriptor_state_field_parity() {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let surface_id = compositor.create_surface(10, RectF::new(1.0, 2.0, 3.0, 4.0));
 

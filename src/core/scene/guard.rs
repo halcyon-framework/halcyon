@@ -145,7 +145,7 @@ mod tests {
 
     /// SCENEFRAME FIELD FIREWALL: All field types must be NoForbiddenScene.
     ///
-    /// Note: SceneFrame contains SurfaceStackSnapshot (MANDATORY in Phase-1), but that's
+    /// Note: SceneFrame contains SurfaceStackSnapshot (MANDATORY per RFC-HAL-081A), but that's
     /// allowed because SceneFrame is the designated carrier. We verify SceneGraph itself
     /// does not contain compositor types.
     #[test]

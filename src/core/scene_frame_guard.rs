@@ -18,7 +18,7 @@
 //! - build_time: Instant (frame timing metadata)
 //! - frame_id: u64 (monotonic frame counter)
 //! - scene: SceneGraph (scene graph snapshot)
-//! - surface_stack: SurfaceStackSnapshot (compositor surfaces, MANDATORY in Phase-1)
+//! - surface_stack: SurfaceStackSnapshot (compositor surfaces, MANDATORY per RFC-HAL-081A)
 //!
 //! # Forbidden Content (STOP conditions)
 //!
@@ -59,7 +59,7 @@ mod tests {
         use crate::compositor::Compositor;
         use crate::core::math::RectF;
 
-        // RFC-HAL-081A Phase-1: surface_stack is mandatory
+        // RFC-HAL-081A: surface_stack is mandatory
         let compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let frame = SceneFrame::new(Instant::now(), 0, SceneGraph::new(), compositor.snapshot());
 
@@ -94,7 +94,7 @@ mod tests {
 
     /// Constructor parity: SceneFrame::new() covers all required fields.
     ///
-    /// RFC-HAL-081A Phase-1: surface_stack is now MANDATORY (not Option).
+    /// RFC-HAL-081A: surface_stack is now MANDATORY (not Option).
     /// If a field is added but not initialized in new(), this will fail.
     #[test]
     fn scene_frame_new_parity() {
@@ -114,7 +114,7 @@ mod tests {
         let _scene: &SceneGraph = &frame.scene;
         let _stack: &SurfaceStackSnapshot = &frame.surface_stack;
 
-        // RFC-HAL-081A Phase-1: surface_stack is mandatory, verify it has data
+        // RFC-HAL-081A: surface_stack is mandatory, verify it has data
         assert!(!frame.surface_stack.is_empty());
     }
 
@@ -242,7 +242,7 @@ mod tests {
         // 3. Scene content (what to render)
         assert!(frame.scene.root.is_empty()); // Empty scene for this test
 
-        // 4. Surface ordering (how to composite) - RFC-HAL-081A Phase-1: MANDATORY
+        // 4. Surface ordering (how to composite) - RFC-HAL-081A: MANDATORY
         assert_eq!(frame.surface_stack.len(), 1);
 
         // No other data is needed. If it were, it should be added to SceneFrame

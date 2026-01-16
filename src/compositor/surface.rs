@@ -1,23 +1,23 @@
 //! Surface types for the compositor.
 //!
-//! RFC-HAL-081A Phase 1: Core surface descriptors.
+//! RFC-HAL-081A: Core surface descriptors.
 //!
-//! # Phase 1 Frozen Core
+//! # Frozen Core
 //!
-//! This file contains ONLY Phase 1 concepts. It is frozen after RFC-HAL-081A
-//! finalization. Phase 2 overlay concepts (roles, provenance, marker tags)
+//! This file contains the current compositor contract. It is frozen after RFC-HAL-081A
+//! finalization. Future overlay concepts (roles, provenance, marker tags per RFC-HAL-081C)
 //! are isolated in `surface_role.rs`.
 //!
-//! DO NOT add Phase 2 fields to SurfaceDescriptor or SurfaceState.
+//! DO NOT add future RFC fields to SurfaceDescriptor or SurfaceState.
 //!
-//! ## PHASE-1 ABI FREEZE (RFC-HAL-081A)
+//! ## ABI FREEZE (RFC-HAL-081A)
 //!
 //! Any structural change to SurfaceDescriptor or SurfaceState requires:
 //! 1. A new RFC amendment
 //! 2. A new module (not modification of this file)
-//! 3. Update to phase1_guard.rs tests
+//! 3. Update to abi_guard.rs tests
 //!
-//! The field sets below are mechanically enforced by `phase1_guard.rs`.
+//! The field sets below are mechanically enforced by `abi_guard.rs`.
 
 use crate::core::math::RectF;
 
@@ -73,7 +73,7 @@ pub enum SurfaceVisibility {
 /// The scene_key is an opaque u64, not a SceneGraph reference.
 /// The compositor tracks association but does not own scene content.
 ///
-/// PHASE-1 ABI FREEZE (RFC-HAL-081A)
+/// ABI FREEZE (RFC-HAL-081A)
 /// Any structural change requires a new RFC and a new module.
 #[derive(Debug, Clone)]
 pub struct SurfaceDescriptor {
@@ -134,7 +134,7 @@ impl SurfaceDescriptor {
 /// This is separate from SurfaceDescriptor to allow mutation
 /// while keeping the public API immutable.
 ///
-/// PHASE-1 ABI FREEZE (RFC-HAL-081A)
+/// ABI FREEZE (RFC-HAL-081A)
 /// Any structural change requires a new RFC and a new module.
 #[derive(Debug, Clone)]
 pub(super) struct SurfaceState {

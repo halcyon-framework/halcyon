@@ -1,4 +1,4 @@
-// RFC-HAL-081A Phase-1 frozen. Bug fixes only.
+// RFC-HAL-081A: Renderer (frozen contract).
 
 use crate::core::glyph_quad::{GlyphToQuadParams, build_quad_from_glyph};
 use crate::core::scene::{Color, TextQuad};
@@ -1117,7 +1117,7 @@ impl WgpuRenderer {
             return Ok(None);
         }
 
-        // RFC-HAL-081A Phase-1: Surface stack is MANDATORY (not Option).
+        // RFC-HAL-081A: Surface stack is MANDATORY (not Option).
         // The type system now enforces this - DrawPlan<P> carries SurfaceStackSnapshot<P> directly.
         tracing::trace!(
             "RFC-HAL-081A: Rendering with {} surfaces (phase: {})",
@@ -1125,7 +1125,7 @@ impl WgpuRenderer {
             draw_plan.surface_stack.phase_name()
         );
 
-        // RFC-HAL-081A Phase-1: Validate scene_key integrity at compile boundary.
+        // RFC-HAL-081A: Validate scene_key integrity at compile boundary.
         // Every batch and path draw must have a valid scene_key (not 0).
         // scene_key=0 means "unset" which indicates a routing violation.
         #[cfg(debug_assertions)]
@@ -1133,7 +1133,7 @@ impl WgpuRenderer {
             for (i, batch) in draw_plan.batches.iter().enumerate() {
                 debug_assert!(
                     batch.scene_key != 0,
-                    "RFC-HAL-081A Phase-1 violation: DrawBatch[{}] has scene_key=0 (unset). \
+                    "RFC-HAL-081A violation: DrawBatch[{}] has scene_key=0 (unset). \
                      All batches must have explicit scene_key from compositor snapshot.",
                     i
                 );
@@ -1141,7 +1141,7 @@ impl WgpuRenderer {
             for (i, path_draw) in draw_plan.path_draws.iter().enumerate() {
                 debug_assert!(
                     path_draw.scene_key != 0,
-                    "RFC-HAL-081A Phase-1 violation: PathDraw[{}] has scene_key=0 (unset). \
+                    "RFC-HAL-081A violation: PathDraw[{}] has scene_key=0 (unset). \
                      All path draws must have explicit scene_key from compositor snapshot.",
                     i
                 );
@@ -1247,7 +1247,7 @@ impl WgpuRenderer {
         // Remember batch layout for next frame diff
         self.last_batches = Some(frame_batches.clone());
 
-        // RFC-HAL-081A Phase-1: Surface stack is authoritative for draw order (INV-COMP-P04).
+        // RFC-HAL-081A: Surface stack is authoritative for draw order (INV-COMP-P04).
         // No Option unwrapping needed - the type system guarantees it's present.
         let surface_stack = draw_plan.surface_stack.clone();
 
@@ -1328,26 +1328,26 @@ impl WgpuRenderer {
         }
 
         // ====================================================================
-        // RFC-HAL-081A Phase-1: Surface Stack Authority Enforcement
+        // RFC-HAL-081A: Surface Stack Authority Enforcement
         //
         // INV-COMP-P04: The compositor surface stack is authoritative for
-        // draw order. After Phase-1, rendering MUST iterate surfaces in
-        // stack order, not raw batch order.
+        // draw order. Rendering MUST iterate surfaces in stack order, not
+        // raw batch order.
         //
         // Implementation: Build scene_key → batch index mapping, then iterate
         // surfaces in stack order and submit batches per surface.
         // ====================================================================
         let surface_stack = &compiled.surface_stack;
 
-        // Phase-1 Hard Guard: surface_stack must not be empty
+        // Contract Guard: surface_stack must not be empty
         #[cfg(debug_assertions)]
         debug_assert!(
             !surface_stack.is_empty(),
-            "RFC-HAL-081 Phase-1 violation: surface_stack is empty. \
+            "RFC-HAL-081A violation: surface_stack is empty. \
              Compositor must provide at least one surface for rendering."
         );
 
-        // Phase-1 Hard Guard: Must have a visible surface with scene_key=1
+        // Contract Guard: Must have a visible surface with scene_key=1
         #[cfg(debug_assertions)]
         {
             let has_base_surface = surface_stack
@@ -1355,12 +1355,12 @@ impl WgpuRenderer {
                 .any(|s| s.scene_key == 1 && s.is_visible());
             debug_assert!(
                 has_base_surface,
-                "RFC-HAL-081 Phase-1 violation: No visible surface with scene_key=1 (base surface). \
-                 Phase-1 requires exactly one base surface covering the viewport."
+                "RFC-HAL-081A violation: No visible surface with scene_key=1 (base surface). \
+                 Current contract requires exactly one base surface covering the viewport."
             );
         }
 
-        // RFC-HAL-081A Phase-1: Validate scene_key integrity at execute boundary.
+        // RFC-HAL-081A: Validate scene_key integrity at execute boundary.
         // Every batch and path draw must have a valid scene_key (not 0).
         // Redundant with compile-time check by design (defense in depth).
         #[cfg(debug_assertions)]
@@ -1368,7 +1368,7 @@ impl WgpuRenderer {
             for (i, batch) in compiled.frame_batches.batches.iter().enumerate() {
                 debug_assert!(
                     batch.scene_key != 0,
-                    "RFC-HAL-081A Phase-1 violation: DrawBatch[{}] has scene_key=0 at execute boundary. \
+                    "RFC-HAL-081A violation: DrawBatch[{}] has scene_key=0 at execute boundary. \
                      All batches must have explicit scene_key from compositor snapshot.",
                     i
                 );
@@ -1376,7 +1376,7 @@ impl WgpuRenderer {
             for (i, path_draw) in compiled.frame_batches.paths.iter().enumerate() {
                 debug_assert!(
                     path_draw.scene_key != 0,
-                    "RFC-HAL-081A Phase-1 violation: PathDraw[{}] has scene_key=0 at execute boundary. \
+                    "RFC-HAL-081A violation: PathDraw[{}] has scene_key=0 at execute boundary. \
                      All path draws must have explicit scene_key from compositor snapshot.",
                     i
                 );
@@ -1459,14 +1459,13 @@ impl WgpuRenderer {
                 occlusion_query_set: None,
             });
 
-            // RFC-HAL-081A Phase-1 NOTE:
+            // RFC-HAL-081A: Single-surface rendering only.
             // This surface→batch filtering is O(S×B) by design.
-            // Phase-2 MUST replace this with pre-partitioned per-surface buckets.
-            // Any attempt to optimize this in Phase-1 is forbidden.
+            // Future multi-surface support (RFC-HAL-081B) requires pre-partitioned per-surface buckets.
             #[cfg(debug_assertions)]
             debug_assert!(
-                surface_stack.len() <= 1 || cfg!(feature = "phase2"),
-                "RFC-HAL-081A: Multiple surfaces without Phase-2 routing is forbidden."
+                surface_stack.len() <= 1,
+                "RFC-HAL-081A: Multiple surfaces not supported. Current contract enforces single surface."
             );
 
             // RFC-HAL-081A: Surface-ordered submission
@@ -1594,14 +1593,13 @@ impl WgpuRenderer {
             // the batcher. The surface ordering provides the outer z-grouping.
             // ================================================================
 
-            // RFC-HAL-081A Phase-1 NOTE:
+            // RFC-HAL-081A: Single-surface rendering only.
             // This surface→batch filtering is O(S×B) by design.
-            // Phase-2 MUST replace this with pre-partitioned per-surface buckets.
-            // Any attempt to optimize this in Phase-1 is forbidden.
+            // Future multi-surface support (RFC-HAL-081B) requires pre-partitioned per-surface buckets.
             #[cfg(debug_assertions)]
             debug_assert!(
-                surface_stack.len() <= 1 || cfg!(feature = "phase2"),
-                "RFC-HAL-081A: Multiple surfaces without Phase-2 routing is forbidden."
+                surface_stack.len() <= 1,
+                "RFC-HAL-081A: Multiple surfaces not supported. Current contract enforces single surface."
             );
 
             // RFC-HAL-081A: Iterate surfaces in z-order (lowest to highest)

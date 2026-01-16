@@ -1,4 +1,4 @@
-//! RFC-HAL-081 Phase 1: Compositor Core Surfaces
+//! RFC-HAL-081A: Compositor Core Surfaces
 //!
 //! This module implements the compositor subsystem under RFC-HAL-081A enforcement.
 //!
@@ -23,7 +23,7 @@
 //! - Apply surface-level occlusion (INV-COMP-P06)
 //! - Expose bounds/clips/transforms (INV-COMP-P07)
 //!
-//! # Phase 1 Scope
+//! # Current Contract Scope
 //!
 //! - Single window only
 //! - Core surfaces and surface stack
@@ -31,37 +31,37 @@
 //!
 //! # Module Structure
 //!
-//! - `surface.rs`: Phase 1 frozen core (SurfaceId, SurfaceDescriptor, etc.)
-//! - `surface_role.rs`: Phase 2 additive contract (SurfaceRole, provenance, markers)
+//! - `surface.rs`: Frozen core (SurfaceId, SurfaceDescriptor, etc.)
+//! - `surface_role.rs`: Future RFC additive contract (SurfaceRole, provenance, markers)
 //! - `stack.rs`: Surface stack management
 
+mod abi_guard;
 mod authority_firewall_guard;
 mod phase;
-mod phase1_guard;
 mod stack;
 mod surface;
 mod surface_role;
 
 // ============================================================================
-// Phase 1 Exports (Frozen Core)
+// Current Contract Exports (Frozen Core)
 // ============================================================================
 
 pub use phase::{AssertPhase1, Phase, Phase1, Phased, assert_phase1_surface_count};
 pub use stack::SurfaceStackSnapshot;
 pub use surface::{SurfaceDescriptor, SurfaceId, SurfaceVisibility};
 
-// RFC-HAL-081A Phase-1 Lockdown: SurfaceStack is pub(crate) only.
+// RFC-HAL-081A Lockdown: SurfaceStack is pub(crate) only.
 // External code must go through Compositor → snapshot() path.
 // The only way to get renderable surface data is via SurfaceStackSnapshot.
 pub(crate) use stack::SurfaceStack;
 
 // ============================================================================
-// Phase 2 Exports (Additive Contract - RFC-HAL-081B)
+// Future RFC Exports (Additive Contract - RFC-HAL-081C)
 // ============================================================================
 //
-// These types are scaffolding for Phase 2 overlay integration.
-// They are NOT embedded in Phase 1 structs. They compile but are unused
-// until Phase 2 implementation begins.
+// These types are scaffolding for future overlay integration.
+// They are NOT embedded in current contract structs. They compile but are unused
+// until future RFC implementation begins.
 
 pub use surface_role::{BaseSurfaceTag, OverlaySurfaceTag, SurfaceProvenance, SurfaceRole};
 
@@ -69,7 +69,7 @@ use crate::core::math::RectF;
 
 /// Compositor state for a single window.
 ///
-/// RFC-HAL-081A Phase 1: Core surfaces only.
+/// RFC-HAL-081A: Core surfaces only.
 /// Manages an ordered stack of surfaces for composition.
 ///
 /// # Invariants

@@ -20,7 +20,7 @@ use std::time::Instant;
 /// This struct is sent from the UI thread to the platform thread via a channel.
 /// It contains only CPU-side data - no GPU handles or wgpu types.
 ///
-/// RFC-HAL-081A Phase-1: SceneFrame with MANDATORY compositor surface stack.
+/// RFC-HAL-081A: SceneFrame with MANDATORY compositor surface stack.
 #[derive(Debug)]
 pub struct SceneFrame {
     /// When this frame was built (for latency tracking)
@@ -29,13 +29,13 @@ pub struct SceneFrame {
     pub frame_id: u64,
     /// The scene graph to render
     pub scene: SceneGraph,
-    /// RFC-HAL-081A Phase-1: Compositor surface stack (MANDATORY).
+    /// RFC-HAL-081A: Compositor surface stack (MANDATORY).
     ///
     /// The renderer uses this for surface-level composition.
     /// Widgets push scene content; renderer consumes surfaces for ordering.
     /// This establishes the one-way data flow: Compositor → Renderer.
     ///
-    /// Phase-1: This field is mandatory, not optional. The compositor path
+    /// This field is mandatory, not optional. The compositor path
     /// is the only valid path.
     pub surface_stack: SurfaceStackSnapshot,
 }
@@ -43,7 +43,7 @@ pub struct SceneFrame {
 impl SceneFrame {
     /// Create a new scene frame with compositor surface stack.
     ///
-    /// RFC-HAL-081A Phase-1: surface_stack is MANDATORY.
+    /// RFC-HAL-081A: surface_stack is MANDATORY.
     pub fn new(
         build_time: Instant,
         frame_id: u64,

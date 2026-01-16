@@ -22,10 +22,10 @@
 //! - INV-COMPILE-003: Execute phase only encodes commands, no buffer writes
 //! - INV-COMPILE-004: CompiledDrawPlan is valid only for the frame it was compiled for
 //!
-//! # RFC-HAL-081A Phase-1 Invariants
+//! # RFC-HAL-081A Current Contract Invariants
 //!
 //! - INV-COMP-P04: Surface stack is authoritative for draw order
-//! - Surface stack is MANDATORY after Phase-1 (not optional)
+//! - Surface stack is MANDATORY (not optional)
 
 use crate::compositor::{Phase, Phase1, Phased, SurfaceStackSnapshot};
 use crate::core::scene::TextQuad;
@@ -37,13 +37,13 @@ use std::collections::HashMap;
 /// This is produced by `WgpuRenderer::compile()` and consumed by `WgpuRenderer::render()`.
 /// Contains all the GPU-side state needed to encode draw commands.
 ///
-/// # Phase Parameterization (RFC-HAL-081A)
+/// # Contract Parameterization (RFC-HAL-081A)
 ///
-/// The `P` type parameter encodes the compositor phase at the type level:
+/// The `P` type parameter encodes the compositor contract at the type level:
 /// - `CompiledDrawPlan<Phase1>`: Single-surface constraint enforced
-/// - `CompiledDrawPlan<Phase2>`: Multi-surface support (future)
+/// - Future contracts: Multi-surface support (not implemented)
 ///
-/// This prevents Phase-2 code from accidentally using Phase-1 compiled plans.
+/// This prevents incompatible code from accidentally using the wrong compiled plans.
 ///
 /// # Lifetime
 ///
@@ -68,8 +68,8 @@ use std::collections::HashMap;
 /// 4. **Frame-scoped**: The `surface_output` field ties this to a specific
 ///    surface texture acquisition, preventing cross-frame storage.
 ///
-/// 5. **Phase-scoped**: The phase parameter ensures Phase-1 plans can't be
-///    accidentally used with Phase-2 rendering logic.
+/// 5. **Contract-scoped**: The contract parameter ensures plans can't be
+///    accidentally used with incompatible rendering logic.
 pub struct CompiledDrawPlan<P: Phase = Phase1> {
     // ========================================================================
     // Surface State (from compile phase)
@@ -106,15 +106,15 @@ pub struct CompiledDrawPlan<P: Phase = Phase1> {
     pub(crate) clear_color: wgpu::Color,
 
     // ========================================================================
-    // RFC-HAL-081A Phase-1: Compositor Surface Stack (Ordering Authority)
+    // RFC-HAL-081A: Compositor Surface Stack (Ordering Authority)
     // ========================================================================
     /// Compositor surface stack for surface-ordered rendering.
     ///
     /// INV-COMP-P04: The surface stack is authoritative for draw order.
-    /// After Phase-1, all rendering MUST iterate surfaces in stack order.
+    /// All rendering MUST iterate surfaces in stack order.
     ///
-    /// This is NOT optional - it's mandatory after RFC-HAL-081A Phase-1.
-    /// The phase parameter `P` is propagated from the snapshot.
+    /// This is NOT optional - it's mandatory per RFC-HAL-081A.
+    /// The contract parameter `P` is propagated from the snapshot.
     pub(crate) surface_stack: SurfaceStackSnapshot<P>,
 
     /// Phase marker for compile-time enforcement.

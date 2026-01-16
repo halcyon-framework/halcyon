@@ -1,25 +1,25 @@
-//! RFC-HAL-081A Phase-1: Compositor Single-Surface Demo
+//! RFC-HAL-081A: Compositor Single-Surface Demo
 //!
-//! **RFC-HAL-081A Phase-1 is frozen. Bug fixes only.**
+//! **RFC-HAL-081A is the frozen compositor contract.**
 //!
-//! This example demonstrates the Phase-1 compositor with correct architecture:
-//! - Single base surface (Phase-1 constraint: exactly 1 surface)
+//! This example demonstrates the compositor with correct architecture:
+//! - Single base surface (current contract: exactly 1 surface)
 //! - Widget stores surface properties from creation (NOT iterating during paint)
 //! - Compositor snapshot flows to renderer via SceneFrame (one-way data flow)
 //! - No input routing, capture, or focus logic in compositor
 //!
-//! # RFC-HAL-081A Phase-1 Constraints
+//! # RFC-HAL-081A Contract Constraints
 //!
-//! Phase-1 enforces single-surface rendering:
+//! Current contract enforces single-surface rendering:
 //! - Maximum 1 surface (enforced at type level and runtime)
-//! - Multi-surface composition requires Phase-2 (not yet implemented)
+//! - Multi-surface composition requires future RFC implementation (081B)
 //! - Compositor snapshot is MANDATORY for all rendering paths
 //!
 //! # Architectural Correctness
 //!
 //! - Widget creates base surface at construction, stores ID and properties
 //! - Widget pushes scene content using stored properties (NOT by iterating)
-//! - Compositor exposes SurfaceStackSnapshot<Phase1> for renderer consumption
+//! - Compositor exposes SurfaceStackSnapshot for renderer consumption
 //! - One-way data flow: Compositor → SceneFrame → DrawPlanBuilder → Renderer
 //!
 //! # Visual Result
@@ -40,22 +40,22 @@ use halcyon::prelude::Label;
 use halcyon::utils::id::WidgetInternalId;
 
 fn main() {
-    println!("=== RFC-HAL-081A Phase-1: Compositor Single-Surface Demo ===");
+    println!("=== RFC-HAL-081A: Compositor Single-Surface Demo ===");
     println!();
-    println!("This demo shows Phase-1 compositor with single-surface constraint.");
+    println!("This demo shows compositor with single-surface constraint.");
     println!();
     println!("Expected result:");
-    println!("  - Single compositor surface (Phase-1 constraint)");
+    println!("  - Single compositor surface (current contract)");
     println!("  - Blue rectangle at top-left");
     println!("  - Red rectangle overlapping, on top (via scene z-index)");
     println!();
-    println!("Phase-1 constraints:");
+    println!("Current contract constraints:");
     println!("  - Exactly 1 surface allowed");
     println!("  - Compositor snapshot MANDATORY");
     println!("  - Z-ordering via scene primitives");
     println!("================================================");
 
-    let app = App::new(AppConfig::new("Compositor Phase 1 Demo").with_size(600.0, 500.0));
+    let app = App::new(AppConfig::new("Compositor Single Surface Demo").with_size(600.0, 500.0));
     app.run(CompositorDemoScreen::new());
 }
 
@@ -82,7 +82,7 @@ impl Screen for CompositorDemoScreen {
     }
 }
 
-/// RFC-HAL-081A Phase 1 Finalization: Widget stores surface info from creation.
+/// RFC-HAL-081A: Widget stores surface info from creation.
 ///
 /// Architectural correctness:
 /// - Widget creates surfaces at construction (stores IDs and properties)
@@ -92,7 +92,7 @@ struct CompositorDemoWidget {
     id: WidgetInternalId,
     compositor: Compositor,
     // Surface properties stored from creation (widget does NOT iterate during paint)
-    // RFC-HAL-081A Phase-1: Only ONE surface allowed
+    // Current contract: Only ONE surface allowed
     // These fields demonstrate architectural correctness - widget stores surface info
     #[allow(dead_code)]
     base_surface_id: SurfaceId,
@@ -107,24 +107,24 @@ impl CompositorDemoWidget {
         let viewport = RectF::new(0.0, 0.0, 600.0, 500.0);
         let mut compositor = Compositor::new(viewport);
 
-        // RFC-HAL-081A Phase-1: Create exactly ONE surface
-        // Multi-surface composition requires Phase-2
+        // RFC-HAL-081A: Create exactly ONE surface
+        // Multi-surface composition requires future RFC implementation
 
-        // Base surface: covers viewport (single surface for Phase-1)
+        // Base surface: covers viewport (single surface for current contract)
         let base_bounds = RectF::new(0.0, 0.0, 600.0, 500.0);
         let base_z = 0;
         let base_surface = compositor.create_surface(base_z, base_bounds);
         compositor.set_surface_scene_key(base_surface, 1); // Scene key for all content
 
         println!();
-        println!("Compositor initialized (Phase-1 single-surface):");
+        println!("Compositor initialized (single-surface):");
         println!("  - Base surface (z=0): {:?}", base_surface);
         println!("  - Surface count: {}", compositor.surface_count());
 
         // Demonstrate snapshot API (INV-COMP-P03) - at construction, not paint
         let snapshot = compositor.snapshot();
         println!();
-        println!("Surface stack snapshot (Phase-1: exactly 1 surface):");
+        println!("Surface stack snapshot (exactly 1 surface):");
         for (i, surface) in snapshot.iter().enumerate() {
             println!(
                 "  [{}] id={:?}, z={}, bounds={:?}, scene_key={}",
@@ -167,10 +167,10 @@ impl Widget for CompositorDemoWidget {
     }
 
     fn paint(&self, cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-081A Phase-1:
+        // RFC-HAL-081A:
         // Widget pushes content using STORED surface properties, NOT by iterating compositor.
         // Compositor snapshot flows to renderer separately (via SceneFrame).
-        // Phase-1: Single surface, z-ordering via scene primitive z-index.
+        // Single surface, z-ordering via scene primitive z-index.
 
         // Dark background
         let bg_rect = RectF::new(0.0, 0.0, 600.0, 500.0);
@@ -187,8 +187,8 @@ impl Widget for CompositorDemoWidget {
         let red_rect = RectF::new(150.0, 150.0, 200.0, 200.0);
         cx.scene.push_rect(red_rect, red, 2, cx.scene_key);
 
-        // NOTE: Phase-1 uses single compositor surface; z-ordering is via scene primitives.
-        // Phase-2 will add multi-surface composition for overlay, modal, etc.
+        // NOTE: Single compositor surface; z-ordering is via scene primitives.
+        // Future RFC (081B) will add multi-surface composition for overlay, modal, etc.
         // Widget does NOT iterate compositor during paint - this is architectural correctness.
 
         // Label showing compositor info
@@ -197,7 +197,7 @@ impl Widget for CompositorDemoWidget {
             cx.scene.push_text_probe(
                 (20.0, 20.0),
                 &format!(
-                    "Phase-1: {} surface | Z-order via scene primitives | Compositor snapshot mandatory",
+                    "Single surface ({}) | Z-order via scene primitives | Compositor snapshot mandatory",
                     self.compositor.surface_count()
                 ),
                 14.0,
@@ -219,7 +219,7 @@ impl Widget for CompositorDemoWidget {
             // Architecture note
             cx.scene.push_text_probe(
                 (20.0, 470.0),
-                "Phase 1 Finalization: Widget does NOT iterate compositor during paint",
+                "RFC-HAL-081A: Widget does NOT iterate compositor during paint",
                 12.0,
                 Color::from_srgb(0.5, 0.5, 0.5, 1.0),
                 100,

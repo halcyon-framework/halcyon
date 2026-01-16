@@ -33,13 +33,13 @@ use std::marker::PhantomData;
 /// Owns the Batcher and produces DrawPlan from SceneGraph.
 /// This is the sole consumer of scene data in the render pipeline.
 ///
-/// # Phase Parameterization (RFC-HAL-081A)
+/// # Contract Parameterization (RFC-HAL-081A)
 ///
-/// The `P` type parameter encodes the compositor phase at the type level:
-/// - `DrawPlanBuilder<Phase1>`: Produces Phase-1 compatible DrawPlans
-/// - `DrawPlanBuilder<Phase2>`: Multi-surface support (future)
+/// The `P` type parameter encodes the compositor contract at the type level:
+/// - `DrawPlanBuilder<Phase1>`: Produces current-contract compatible DrawPlans
+/// - Future contracts: Multi-surface support (not implemented)
 ///
-/// This prevents Phase-2 code from accidentally using Phase-1 builders.
+/// This prevents unsupported multi-surface code from compiling.
 pub struct DrawPlanBuilder<P: Phase = Phase1> {
     batcher: Batcher,
     _phase: PhantomData<P>,
@@ -56,7 +56,7 @@ impl<P: Phase> DrawPlanBuilder<P> {
 }
 
 // ============================================================================
-// RFC-HAL-081A Phase-1 Only APIs (require AssertPhase1 bound)
+// RFC-HAL-081A Current Contract APIs (require AssertPhase1 bound)
 // ============================================================================
 
 impl<P: AssertPhase1> DrawPlanBuilder<P> {
@@ -73,40 +73,39 @@ impl<P: AssertPhase1> DrawPlanBuilder<P> {
     /// Text quads are NOT built here (they require glyph atlas).
     /// The renderer builds text quads during Compile phase.
     ///
-    /// # RFC-HAL-081A Phase-1 Deprecation
+    /// # RFC-HAL-081A Deprecation
     ///
-    /// **WARNING**: This method is deprecated for production use after Phase-1.
-    /// Use `build_with_surfaces()` instead to include compositor surfaces.
-    /// Debug builds will panic if this method is called after Phase-1.
+    /// **WARNING**: This method is deprecated. Use `build_with_surfaces()` instead
+    /// to include compositor surfaces. Debug builds will panic if called.
     #[deprecated(
         since = "0.1.0",
-        note = "RFC-HAL-081A Phase-1 forbidden: use build_with_surfaces() with mandatory SurfaceStackSnapshot"
+        note = "RFC-HAL-081A: use build_with_surfaces() with mandatory SurfaceStackSnapshot"
     )]
     #[allow(unused_variables)]
     pub fn build(&mut self, _scene: &SceneGraph) -> DrawPlan<P> {
-        // RFC-HAL-081A Phase-1 Contract Enforcement:
-        // This method is FORBIDDEN in Phase-1. The compositor path is mandatory.
+        // RFC-HAL-081A Contract Enforcement:
+        // This method is FORBIDDEN. The compositor path is mandatory.
         // Use build_with_surfaces() with a SurfaceStackSnapshot.
         panic!(
-            "RFC-HAL-081A Phase-1 violation: DrawPlanBuilder::build() is forbidden. \
-             Use build_with_surfaces() with mandatory SurfaceStackSnapshot<Phase1>. \
+            "RFC-HAL-081A violation: DrawPlanBuilder::build() is forbidden. \
+             Use build_with_surfaces() with mandatory SurfaceStackSnapshot. \
              The non-compositor rendering path no longer exists."
         );
     }
 
     /// Build a DrawPlan from a SceneGraph with compositor surfaces.
     ///
-    /// # RFC-HAL-081A Phase-1 Only
+    /// # RFC-HAL-081A Current Contract
     ///
     /// This method requires `P: AssertPhase1` because it assumes single-surface
-    /// rendering. Phase-2 will require a different API for multi-surface support.
+    /// rendering. Future RFC will require a different API for multi-surface support.
     ///
-    /// RFC-HAL-081A Phase 1: Renderer-level consumption of compositor surfaces.
+    /// RFC-HAL-081A: Renderer-level consumption of compositor surfaces.
     ///
     /// # Arguments
     ///
     /// * `scene` - The scene graph to build from
-    /// * `surface_stack` - Compositor surface stack (MANDATORY in Phase-1)
+    /// * `surface_stack` - Compositor surface stack (MANDATORY)
     ///
     /// # One-Way Data Flow (INV-COMP-P03, INV-COMP-P04)
     ///
@@ -116,14 +115,14 @@ impl<P: AssertPhase1> DrawPlanBuilder<P> {
     /// - DrawPlan carries it to renderer
     /// - Renderer uses it for surface-level composition
     ///
-    /// # Phase-1 Enforcement
+    /// # Contract Enforcement
     ///
     /// Surface stack is MANDATORY. There is no Option - the compositor path
-    /// is the only valid path in Phase-1.
+    /// is the only valid path.
     ///
-    /// # Phase Parameterization
+    /// # Contract Parameterization
     ///
-    /// The phase parameter `P` flows through from the builder to the
+    /// The contract parameter `P` flows through from the builder to the
     /// surface stack and output DrawPlan, ensuring type-level consistency.
     pub fn build_with_surfaces(
         &mut self,
@@ -133,7 +132,7 @@ impl<P: AssertPhase1> DrawPlanBuilder<P> {
         // RFC-HAL-027: Flatten scene and build batches
         self.batcher.begin_frame();
 
-        // RFC-HAL-081A Phase-1 Strictness: Validate single visible surface
+        // RFC-HAL-081A: Validate single visible surface
         // The scene_key MUST come from the compositor, not from defaults.
         #[cfg(debug_assertions)]
         {
@@ -141,8 +140,8 @@ impl<P: AssertPhase1> DrawPlanBuilder<P> {
                 surface_stack.iter().filter(|s| s.is_visible()).collect();
             assert!(
                 visible_surfaces.len() == 1,
-                "RFC-HAL-081A Phase-1 violation: Expected exactly 1 visible surface, found {}. \
-                 Phase-1 enforces single-surface rendering.",
+                "RFC-HAL-081A violation: Expected exactly 1 visible surface, found {}. \
+                 Current contract enforces single-surface rendering.",
                 visible_surfaces.len()
             );
         }
@@ -153,7 +152,7 @@ impl<P: AssertPhase1> DrawPlanBuilder<P> {
         let base_surface = surface_stack
             .iter()
             .find(|s| s.is_visible())
-            .expect("RFC-HAL-081A Phase-1 violation: No visible surface in stack");
+            .expect("RFC-HAL-081A violation: No visible surface in stack");
         self.batcher.set_scene_key(base_surface.scene_key);
 
         self.batcher.flatten_scene(&scene.root);

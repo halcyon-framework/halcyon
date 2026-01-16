@@ -1,4 +1,4 @@
-//! RFC-HAL-081A Phase 1: Surface Stack Ordering Authority Demo
+//! RFC-HAL-081A: Surface Stack Ordering Authority Demo
 //!
 //! This demo proves that the compositor surface stack is authoritative for
 //! draw submission order (INV-COMP-P04).
@@ -9,10 +9,10 @@
 //! 2. Batches are filtered by scene_key - each surface's content renders in order
 //! 3. Debug guards prevent invalid configurations
 //!
-//! # Phase-1 Constraints
+//! # Current Contract Constraints
 //!
-//! Phase-1 uses a single base surface (scene_key=1) covering the viewport.
-//! Multi-scene_key routing is Phase-2+ scope.
+//! Current contract uses a single base surface (scene_key=1) covering the viewport.
+//! Multi-scene_key routing is future RFC scope (not implemented).
 //!
 //! # Visual Result
 //!
@@ -21,7 +21,7 @@
 //! - Green (z=5) in middle
 //! - Blue (z=10) at top-right
 //!
-//! All content belongs to scene_key=1 (base surface) in Phase-1.
+//! All content belongs to scene_key=1 (base surface) per current contract.
 //! The z-ordering within the surface determines draw order.
 //!
 //! # Run with:
@@ -41,7 +41,7 @@ use halcyon::prelude::Label;
 use halcyon::utils::id::WidgetInternalId;
 
 fn main() {
-    println!("=== RFC-HAL-081A Phase 1: Surface Stack Ordering Authority Demo ===");
+    println!("=== RFC-HAL-081A: Surface Stack Ordering Authority Demo ===");
     println!();
     println!("This demo proves surface stack is authoritative for draw order.");
     println!();
@@ -52,7 +52,7 @@ fn main() {
     println!("  - Blue (z=10) at top-right, on top of green");
     println!();
     println!("INV-COMP-P04: Surface stack order is authoritative.");
-    println!("All content belongs to scene_key=1 (Phase-1 base surface).");
+    println!("All content belongs to scene_key=1 (base surface).");
     println!();
     println!("Debug guards enforced:");
     println!("  - surface_stack must not be empty");
@@ -89,7 +89,7 @@ impl Screen for SurfaceOrderDemoScreen {
 
 /// Demo widget showing surface-ordered rendering.
 ///
-/// Phase-1: Single base surface (scene_key=1) with z-ordered content.
+/// Current contract: Single base surface (scene_key=1) with z-ordered content.
 struct SurfaceOrderDemoWidget {
     id: WidgetInternalId,
     compositor: Compositor,
@@ -101,7 +101,7 @@ impl SurfaceOrderDemoWidget {
         let viewport = RectF::new(0.0, 0.0, 700.0, 500.0);
         let mut compositor = Compositor::new(viewport);
 
-        // Phase-1: Single base surface covering viewport with scene_key=1
+        // Current contract: Single base surface covering viewport with scene_key=1
         let base_surface = compositor.create_surface(0, viewport);
         compositor.set_surface_scene_key(base_surface, 1);
 
@@ -126,7 +126,7 @@ impl SurfaceOrderDemoWidget {
         }
         println!();
         println!("INV-COMP-P04: Renderer will iterate surfaces in this order.");
-        println!("Phase-1: All content routes through scene_key=1.");
+        println!("Current contract: All content routes through scene_key=1.");
 
         Self {
             id: WidgetInternalId::new(),
@@ -183,7 +183,7 @@ impl Widget for SurfaceOrderDemoWidget {
         // Info text
         cx.scene.push_text_probe(
             (20.0, 30.0),
-            "RFC-HAL-081A Phase 1: Surface Stack Ordering Authority",
+            "RFC-HAL-081A: Surface Stack Ordering Authority",
             16.0,
             Color::WHITE,
             100,
@@ -239,7 +239,7 @@ impl Widget for SurfaceOrderDemoWidget {
         // Explanation
         cx.scene.push_text_probe(
             (20.0, 470.0),
-            "Phase-1: Renderer iterates surfaces in stack order, filters batches by scene_key",
+            "Current contract: Renderer iterates surfaces in stack order, filters batches by scene_key",
             12.0,
             Color::from_srgb(0.5, 0.5, 0.5, 1.0),
             100,

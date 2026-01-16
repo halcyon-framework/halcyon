@@ -465,7 +465,7 @@ pub struct PathMesh {
 ///
 /// RFC-R-004 Stage 18: Added z_index and insertion_order for deterministic ordering.
 /// RFC-R-004 Stage 19: Added bounds for debug visualizations and future heuristics.
-/// RFC-HAL-081A Phase-1: Added scene_key for compositor surface routing.
+/// RFC-HAL-081A: Added scene_key for compositor surface routing.
 /// Sort key: (z_index ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)
 #[derive(Debug, Clone)]
 pub struct PathDraw {

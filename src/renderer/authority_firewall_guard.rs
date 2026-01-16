@@ -57,7 +57,7 @@ mod tests {
 
     /// Verify DrawPlanBuilder does not expose compositor mutators.
     ///
-    /// RFC-HAL-081A Phase-1: build_with_surfaces() takes SurfaceStackSnapshot directly
+    /// RFC-HAL-081A: build_with_surfaces() takes SurfaceStackSnapshot directly
     /// (MANDATORY, not Option). This is an IMMUTABLE snapshot. It does NOT take
     /// &mut Compositor or any compositor mutator.
     ///
@@ -76,7 +76,7 @@ mod tests {
         // Create a minimal scene for testing
         let scene = SceneGraph::new();
 
-        // RFC-HAL-081A Phase-1: build() is deprecated and panics
+        // RFC-HAL-081A: build() is deprecated and panics
         // Only build_with_surfaces() is valid
 
         // build_with_surfaces() takes SurfaceStackSnapshot (immutable, mandatory)
@@ -109,7 +109,7 @@ mod tests {
         //
         // These are pub(super) and cannot be imported from renderer.
         // If someone changes visibility to pub(crate), the guard tests
-        // in compositor/phase1_guard.rs will catch it.
+        // in compositor/abi_guard.rs will catch it.
     }
 
     /// Verify renderer public API does not re-export compositor internals.
@@ -150,7 +150,7 @@ mod tests {
         use crate::core::math::RectF;
 
         // Create compositor and surface (simulating upstream preparation)
-        // RFC-HAL-081A Phase-1: Only ONE surface allowed
+        // RFC-HAL-081A: Only ONE surface allowed
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
         compositor.set_surface_scene_key(surface_id, 1);
@@ -178,7 +178,7 @@ mod tests {
         let _empty: bool = snapshot.is_empty();
     }
 
-    /// RFC-HAL-081A Phase-1: Verify scene_key flows from compositor to batches.
+    /// RFC-HAL-081A: Verify scene_key flows from compositor to batches.
     ///
     /// This guard test ensures the scene_key plumbing is explicit:
     /// 1. scene_key is set on compositor surface (not defaulted)
@@ -250,31 +250,24 @@ mod tests {
         }
     }
 
-    /// RFC-HAL-081A Phase-1 Enforcement Test: Verify Phase1 is the only phase.
+    /// RFC-HAL-081A Enforcement Test: Verify Phase1 is the current contract.
     ///
-    /// Phase-2 requires the `phase2` cargo feature to exist. Without it,
-    /// any code referencing Phase2 fails to compile. This test verifies
-    /// Phase1 constants are correct.
-    ///
-    /// The real kill switch is the cfg feature gate in phase.rs.
+    /// This test verifies Phase1 constants are correct.
     #[test]
-    fn phase1_is_only_phase() {
+    fn phase1_is_current_contract() {
         use crate::compositor::{Phase, Phase1};
 
         // Verify Phase1 constants
         assert_eq!(Phase1::NAME, "Phase1");
         assert_eq!(Phase1::MAX_SURFACES, 1);
-
-        // Phase2 does not exist without `--features phase2`
-        // This is enforced at compile time, not runtime
     }
 
     /// RFC-HAL-081A: Verify DrawPlanBuilder requires AssertPhase1 for build methods.
     ///
-    /// This test documents that build_with_surfaces() is Phase-1 only.
+    /// This test documents that build_with_surfaces() requires current contract.
     /// If the AssertPhase1 bound is removed, this test should be updated.
     #[test]
-    fn draw_plan_builder_requires_phase1_bound() {
+    fn draw_plan_builder_requires_current_contract() {
         use crate::compositor::{AssertPhase1, Compositor, Phase1};
         use crate::core::math::RectF;
         use crate::core::scene::SceneGraph;
