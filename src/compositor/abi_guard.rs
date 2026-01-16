@@ -30,8 +30,9 @@ mod tests {
     /// SurfaceDescriptor, this test will FAIL TO COMPILE with:
     /// `error[E0027]: pattern does not mention field `<new_field>``
     ///
-    /// Allowed fields (RFC-HAL-081A):
+    /// Allowed fields (RFC-HAL-081A + RFC-HAL-081B):
     /// - id, z_index, bounds, clip, visibility, opacity, scene_key
+    /// - _role (PhantomData, type-level only, zero runtime size)
     #[test]
     fn surface_descriptor_abi_frozen() {
         // Obtain SurfaceId through Compositor (no visibility widening)
@@ -49,6 +50,7 @@ mod tests {
             visibility: _,
             opacity: _,
             scene_key: _,
+            _role: _,
         } = descriptor;
 
         // Size assertion as secondary guard

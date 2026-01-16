@@ -53,6 +53,9 @@ pub use contract::{
 pub use stack::SurfaceStackSnapshot;
 pub use surface::{SurfaceDescriptor, SurfaceId, SurfaceVisibility};
 
+// RFC-HAL-081B: Surface role type exports (type-level enforcement)
+pub use surface_role::{BaseSurfaceTag, OverlaySurfaceTag, SurfaceRole};
+
 // RFC-HAL-081A Lockdown: SurfaceStack is pub(crate) only.
 // External code must go through Compositor → snapshot() path.
 // The only way to get renderable surface data is via SurfaceStackSnapshot.
@@ -66,7 +69,7 @@ pub(crate) use stack::SurfaceStack;
 // They are NOT embedded in current contract structs. They compile but are unused
 // until future RFC implementation begins.
 
-pub use surface_role::{BaseSurfaceTag, OverlaySurfaceTag, SurfaceProvenance, SurfaceRole};
+pub use surface_role::{SurfaceProvenance, SurfaceRoleKind};
 
 use crate::core::math::RectF;
 

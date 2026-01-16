@@ -1,25 +1,23 @@
 //! Surface types for the compositor.
 //!
 //! RFC-HAL-081A: Core surface descriptors.
+//! RFC-HAL-081B: Surface role type parameter (type-level only, no runtime change).
 //!
-//! # Frozen Core
+//! # Type-Level Extension (RFC-HAL-081B)
 //!
-//! This file contains the current compositor contract. It is frozen after RFC-HAL-081A
-//! finalization. Future overlay concepts (roles, provenance, marker tags per RFC-HAL-081C)
-//! are isolated in `surface_role.rs`.
+//! `SurfaceDescriptor<R>` carries a surface role marker at the type level.
+//! Under `BaseContract`, only `SurfaceDescriptor<BaseSurfaceTag>` is constructible.
+//! The default type parameter preserves backward compatibility.
 //!
-//! DO NOT add future RFC fields to SurfaceDescriptor or SurfaceState.
+//! # Field Freeze (RFC-HAL-081A)
 //!
-//! ## ABI FREEZE (RFC-HAL-081A)
-//!
-//! Any structural change to SurfaceDescriptor or SurfaceState requires:
-//! 1. A new RFC amendment
-//! 2. A new module (not modification of this file)
-//! 3. Update to abi_guard.rs tests
-//!
-//! The field sets below are mechanically enforced by `abi_guard.rs`.
+//! DO NOT add new runtime fields to SurfaceDescriptor or SurfaceState.
+//! Type parameters are permitted; new data fields are not.
 
 use crate::core::math::RectF;
+use std::marker::PhantomData;
+
+use super::surface_role::{BaseSurfaceTag, SurfaceRole};
 
 /// Unique identifier for a compositor surface.
 ///
@@ -60,6 +58,14 @@ pub enum SurfaceVisibility {
 /// It contains only the information needed for composition and routing,
 /// without any widget or scene ownership.
 ///
+/// # Type Parameter (RFC-HAL-081B)
+///
+/// The `R` parameter encodes the surface role at the type level:
+/// - `SurfaceDescriptor<BaseSurfaceTag>` - Base surface (default)
+/// - `SurfaceDescriptor<OverlaySurfaceTag>` - Overlay surface (requires MultiSurfaceContract)
+///
+/// Under `BaseContract`, only `BaseSurfaceTag` surfaces are visible to the renderer.
+///
 /// # INV-COMP-P03 Compliance
 ///
 /// SurfaceDescriptor is the "ordered, inspectable SurfaceStack descriptor"
@@ -72,11 +78,8 @@ pub enum SurfaceVisibility {
 ///
 /// The scene_key is an opaque u64, not a SceneGraph reference.
 /// The compositor tracks association but does not own scene content.
-///
-/// ABI FREEZE (RFC-HAL-081A)
-/// Any structural change requires a new RFC and a new module.
 #[derive(Debug, Clone)]
-pub struct SurfaceDescriptor {
+pub struct SurfaceDescriptor<R: SurfaceRole = BaseSurfaceTag> {
     /// Unique surface identifier.
     pub id: SurfaceId,
     /// Z-order index (higher = on top).
@@ -93,9 +96,12 @@ pub struct SurfaceDescriptor {
     /// Opaque key identifying the scene content for this surface.
     /// The compositor does NOT own the scene; this is just an identifier.
     pub scene_key: u64,
+    /// Role marker (zero-size, compile-time only).
+    /// pub(crate) to allow ABI guard exhaustive destructuring.
+    pub(crate) _role: PhantomData<R>,
 }
 
-impl SurfaceDescriptor {
+impl<R: SurfaceRole> SurfaceDescriptor<R> {
     /// Check if this surface is visible and should participate in composition.
     pub fn is_visible(&self) -> bool {
         self.visibility == SurfaceVisibility::Visible && self.opacity > 0.0
@@ -169,7 +175,10 @@ impl SurfaceState {
         }
     }
 
-    pub fn to_descriptor(&self) -> SurfaceDescriptor {
+    /// Convert to a base surface descriptor.
+    ///
+    /// Under current contract, all surfaces are base surfaces.
+    pub fn to_descriptor(&self) -> SurfaceDescriptor<BaseSurfaceTag> {
         SurfaceDescriptor {
             id: self.id,
             z_index: self.z_index,
@@ -178,6 +187,7 @@ impl SurfaceState {
             visibility: self.visibility,
             opacity: self.opacity,
             scene_key: self.scene_key,
+            _role: PhantomData,
         }
     }
 }

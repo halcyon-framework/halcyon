@@ -1,11 +1,13 @@
 //! Surface stack management for the compositor.
 //!
 //! RFC-HAL-081A: Ordered surface stack (frozen contract).
+//! RFC-HAL-081B: Type-level surface role separation.
 
 use super::contract::{
     BaseContract, Contract, Contracted, SceneKey, assert_base_contract_surface_count,
 };
 use super::surface::{SurfaceDescriptor, SurfaceId, SurfaceState, SurfaceVisibility};
+use super::surface_role::BaseSurfaceTag;
 use crate::core::math::RectF;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -198,6 +200,11 @@ impl SurfaceStack {
 /// This prevents unsupported multi-surface code from compiling without explicit
 /// introduction of new contract marker types.
 ///
+/// # Surface Role (RFC-HAL-081B)
+///
+/// Under `BaseContract`, all surfaces are `SurfaceDescriptor<BaseSurfaceTag>`.
+/// Overlay surfaces (`OverlaySurfaceTag`) require `MultiSurfaceContract`.
+///
 /// # INV-COMP-P03 Compliance
 ///
 /// The snapshot provides "ordered, inspectable SurfaceStack descriptors"
@@ -205,25 +212,26 @@ impl SurfaceStack {
 /// the actual routing or rendering execution.
 #[derive(Debug, Clone)]
 pub struct SurfaceStackSnapshot<P: Contract = BaseContract> {
-    surfaces: Vec<SurfaceDescriptor>,
+    /// Base surfaces (always present under any contract).
+    surfaces: Vec<SurfaceDescriptor<BaseSurfaceTag>>,
     /// Phase marker for compile-time enforcement.
     _phase: Contracted<P>,
 }
 
 impl<P: Contract> SurfaceStackSnapshot<P> {
-    /// Iterate over surfaces in z-order (lowest first).
-    pub fn iter(&self) -> impl Iterator<Item = &SurfaceDescriptor> {
+    /// Iterate over base surfaces in z-order (lowest first).
+    pub fn iter(&self) -> impl Iterator<Item = &SurfaceDescriptor<BaseSurfaceTag>> {
         self.surfaces.iter()
     }
 
-    /// Iterate over surfaces in reverse z-order (highest first).
+    /// Iterate over base surfaces in reverse z-order (highest first).
     ///
     /// Useful for hit-testing (by upstream systems, not compositor).
-    pub fn iter_top_down(&self) -> impl Iterator<Item = &SurfaceDescriptor> {
+    pub fn iter_top_down(&self) -> impl Iterator<Item = &SurfaceDescriptor<BaseSurfaceTag>> {
         self.surfaces.iter().rev()
     }
 
-    /// Get the number of surfaces.
+    /// Get the number of base surfaces.
     pub fn len(&self) -> usize {
         self.surfaces.len()
     }
@@ -233,18 +241,18 @@ impl<P: Contract> SurfaceStackSnapshot<P> {
         self.surfaces.is_empty()
     }
 
-    /// Get visible surfaces only.
-    pub fn visible(&self) -> impl Iterator<Item = &SurfaceDescriptor> {
+    /// Get visible base surfaces only.
+    pub fn visible(&self) -> impl Iterator<Item = &SurfaceDescriptor<BaseSurfaceTag>> {
         self.surfaces.iter().filter(|s| s.is_visible())
     }
 
-    /// Get a surface by ID.
-    pub fn get(&self, id: SurfaceId) -> Option<&SurfaceDescriptor> {
+    /// Get a base surface by ID.
+    pub fn get(&self, id: SurfaceId) -> Option<&SurfaceDescriptor<BaseSurfaceTag>> {
         self.surfaces.iter().find(|s| s.id == id)
     }
 
-    /// Get a slice of all surfaces.
-    pub fn as_slice(&self) -> &[SurfaceDescriptor] {
+    /// Get a slice of all base surfaces.
+    pub fn as_slice(&self) -> &[SurfaceDescriptor<BaseSurfaceTag>] {
         &self.surfaces
     }
 
@@ -255,8 +263,8 @@ impl<P: Contract> SurfaceStackSnapshot<P> {
 }
 
 impl<'a, P: Contract> IntoIterator for &'a SurfaceStackSnapshot<P> {
-    type Item = &'a SurfaceDescriptor;
-    type IntoIter = std::slice::Iter<'a, SurfaceDescriptor>;
+    type Item = &'a SurfaceDescriptor<BaseSurfaceTag>;
+    type IntoIter = std::slice::Iter<'a, SurfaceDescriptor<BaseSurfaceTag>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.surfaces.iter()

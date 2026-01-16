@@ -1,23 +1,41 @@
-//! RFC-HAL-081B: Surface role and provenance scaffolding.
+//! RFC-HAL-081B: Surface role typing and provenance scaffolding.
 //!
-//! # Design-Only Contract (Not Implemented)
+//! # Type-Level Surface Role Enforcement
 //!
-//! This file contains ONLY overlay design concepts. These types are
-//! compile-time scaffolding for future overlay integration. They are
-//! NOT embedded in current contract structs (SurfaceDescriptor, SurfaceState).
+//! This module provides compile-time separation between base and overlay surfaces.
+//! The `SurfaceRole` trait is sealed - only `BaseSurfaceTag` and `OverlaySurfaceTag`
+//! can implement it.
 //!
-//! Overlay concepts (design-only):
-//! - SurfaceRole (Base vs Overlay classification)
-//! - Surface provenance (parent-child relationships)
-//! - Compile-time marker tags for static separation
+//! # Design
 //!
-//! # Architectural Boundary
+//! Surface role is encoded at the type level via marker types:
+//! - `BaseSurfaceTag` - Primary content surfaces
+//! - `OverlaySurfaceTag` - Auxiliary surfaces rendered above parent
 //!
-//! Current contract (`surface.rs`) is frozen. Overlay types live here and
-//! will be composed with current types when overlay implementation begins,
-//! NOT by embedding fields into current contract structs.
+//! Under `BaseContract` (RFC-HAL-081A), only `BaseSurfaceTag` surfaces are
+//! constructible and visible to the renderer. Overlay support requires
+//! `MultiSurfaceContract` (RFC-HAL-081B).
 
 use super::SurfaceId;
+
+// ============================================================================
+// Sealed SurfaceRole Trait
+// ============================================================================
+
+/// Sealed trait for surface role markers.
+///
+/// This trait is sealed - only `BaseSurfaceTag` and `OverlaySurfaceTag`
+/// can implement it. External crates cannot create new surface roles.
+pub trait SurfaceRole: private::SealedRole + Copy + Clone + Default {
+    /// Human-readable name for debug output.
+    const NAME: &'static str;
+}
+
+mod private {
+    pub trait SealedRole {}
+    impl SealedRole for super::BaseSurfaceTag {}
+    impl SealedRole for super::OverlaySurfaceTag {}
+}
 
 // ============================================================================
 // Compile-Time Enforcement Marker Types
@@ -25,37 +43,32 @@ use super::SurfaceId;
 
 /// Marker type for base surfaces.
 ///
-/// RFC-HAL-081B: Compile-time enforcement scaffolding.
-/// This type carries no runtime data or behavior. It exists solely to
-/// enable future static separation of overlay vs base surfaces at compile time.
-///
-/// # Usage
-///
-/// ```ignore
-/// fn process_base_surface<T: BaseSurfaceMarker>(surface: T) { ... }
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// RFC-HAL-081B: Compile-time enforcement for base surfaces.
+/// Under `BaseContract`, only base surfaces are constructible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BaseSurfaceTag;
+
+impl SurfaceRole for BaseSurfaceTag {
+    const NAME: &'static str = "base";
+}
 
 /// Marker type for overlay surfaces.
 ///
-/// RFC-HAL-081B: Compile-time enforcement scaffolding.
-/// This type carries no runtime data or behavior. It exists solely to
-/// enable future static separation of overlay vs base surfaces at compile time.
-///
-/// # Usage
-///
-/// ```ignore
-/// fn process_overlay_surface<T: OverlaySurfaceMarker>(surface: T) { ... }
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// RFC-HAL-081B: Compile-time enforcement for overlay surfaces.
+/// Under `BaseContract`, overlay surfaces are NOT constructible.
+/// Requires `MultiSurfaceContract` (not yet implemented).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct OverlaySurfaceTag;
+
+impl SurfaceRole for OverlaySurfaceTag {
+    const NAME: &'static str = "overlay";
+}
 
 // ============================================================================
 // Surface Role Classification
 // ============================================================================
 
-/// Surface role classification.
+/// Surface role classification (runtime enum).
 ///
 /// RFC-HAL-081B: Every surface has exactly one role, immutable for its lifetime.
 ///
@@ -66,12 +79,13 @@ pub struct OverlaySurfaceTag;
 /// - INV-SURF-ROLE-03: Overlay surfaces MUST have parent
 /// - INV-SURF-ROLE-04: Overlays cannot parent other overlays
 ///
-/// # Future Overlay Usage (Not Implemented)
+/// # Note
 ///
-/// This enum is NOT embedded in SurfaceDescriptor. It will be used in
-/// a separate overlay-aware wrapper or extension when overlay support is implemented.
+/// This enum is for runtime introspection. For compile-time type-level
+/// role enforcement, use `BaseSurfaceTag` / `OverlaySurfaceTag` with
+/// the `SurfaceRole` trait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SurfaceRole {
+pub enum SurfaceRoleKind {
     /// Primary content surface. May have overlay children. Default role.
     #[default]
     Base,
@@ -98,7 +112,7 @@ pub enum SurfaceRole {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SurfaceProvenance {
     /// The role of this surface.
-    pub role: SurfaceRole,
+    pub role: SurfaceRoleKind,
     /// Parent surface for overlay surfaces. None for base surfaces.
     pub parent_surface: Option<SurfaceId>,
 }
@@ -107,7 +121,7 @@ impl SurfaceProvenance {
     /// Create provenance for a base surface (no parent).
     pub fn base() -> Self {
         Self {
-            role: SurfaceRole::Base,
+            role: SurfaceRoleKind::Base,
             parent_surface: None,
         }
     }
@@ -115,19 +129,19 @@ impl SurfaceProvenance {
     /// Create provenance for an overlay surface with required parent.
     pub fn overlay(parent: SurfaceId) -> Self {
         Self {
-            role: SurfaceRole::Overlay,
+            role: SurfaceRoleKind::Overlay,
             parent_surface: Some(parent),
         }
     }
 
     /// Check if this is a base surface.
     pub fn is_base(&self) -> bool {
-        self.role == SurfaceRole::Base
+        self.role == SurfaceRoleKind::Base
     }
 
     /// Check if this is an overlay surface.
     pub fn is_overlay(&self) -> bool {
-        self.role == SurfaceRole::Overlay
+        self.role == SurfaceRoleKind::Overlay
     }
 }
 
