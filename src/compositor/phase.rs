@@ -1,6 +1,6 @@
 //! RFC-HAL-081A: Phase Marker Types for Compile-Time Contract Enforcement
 //!
-//! **RFC-HAL-081A Phase-1 is frozen. Bug fixes only.**
+//! RFC-HAL-081A Phase-1 frozen. Bug fixes only.
 //!
 //! These marker types encode the compositor's implementation phase at the type level.
 //! They provide compile-time guarantees that Phase-2 cannot be accidentally half-implemented.
@@ -182,32 +182,35 @@ impl<P: Phase> Default for Phased<P> {
 }
 
 // ============================================================================
-// Future Phase-2 Placeholder (Compile Barrier)
+// Future Phase-2 (Compile-Time Kill Switch)
 // ============================================================================
+//
+// Phase2 requires the `phase2` cargo feature. To enable:
+// 1. Add `phase2 = []` to [features] in Cargo.toml
+// 2. Uncomment the code below
+// 3. Build with `cargo build --features phase2`
+//
+// Without the feature, Phase2 does not exist and cannot be referenced.
+// This is the compile-time tripwire preventing accidental Phase-2 work.
 
-// NOTE: Phase2 is intentionally NOT implemented.
-// When Phase-2 work begins, uncomment and implement:
+// #[cfg(feature = "phase2")]
+// mod phase2_impl {
+//     use super::*;
 //
-// /// Phase-2 compositor marker type.
-// ///
-// /// # RFC-HAL-081B Phase-2 Capabilities
-// ///
-// /// - Multiple surfaces with distinct scene_keys
-// /// - Pre-bucketed batches per surface
-// /// - Overlay and modal surface support
-// /// - Different routing logic
-// ///
-// #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-// pub struct Phase2;
+//     /// Phase-2 compositor marker type.
+//     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+//     pub struct Phase2;
 //
-// impl Phase for Phase2 {
-//     const NAME: &'static str = "Phase2";
-//     const MAX_SURFACES: usize = usize::MAX;
+//     impl Phase for Phase2 {
+//         const NAME: &'static str = "Phase2";
+//         const MAX_SURFACES: usize = usize::MAX;
+//     }
+//
+//     impl private::Sealed for Phase2 {}
 // }
 //
-// mod private {
-//     impl Sealed for super::Phase2 {}
-// }
+// #[cfg(feature = "phase2")]
+// pub use phase2_impl::Phase2;
 
 #[cfg(test)]
 mod tests {

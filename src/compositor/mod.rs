@@ -47,8 +47,13 @@ mod surface_role;
 // ============================================================================
 
 pub use phase::{AssertPhase1, Phase, Phase1, Phased, assert_phase1_surface_count};
-pub use stack::{SurfaceStack, SurfaceStackSnapshot};
+pub use stack::SurfaceStackSnapshot;
 pub use surface::{SurfaceDescriptor, SurfaceId, SurfaceVisibility};
+
+// RFC-HAL-081A Phase-1 Lockdown: SurfaceStack is pub(crate) only.
+// External code must go through Compositor → snapshot() path.
+// The only way to get renderable surface data is via SurfaceStackSnapshot.
+pub(crate) use stack::SurfaceStack;
 
 // ============================================================================
 // Phase 2 Exports (Additive Contract - RFC-HAL-081B)

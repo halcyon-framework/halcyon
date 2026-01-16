@@ -22,7 +22,7 @@
 //! - DrawPlan can be constructed without GPU initialization
 //! - Batcher is owned here, not by renderer
 
-use crate::compositor::{Phase, Phase1, SurfaceStackSnapshot};
+use crate::compositor::{AssertPhase1, Phase, Phase1, SurfaceStackSnapshot};
 use crate::core::scene::SceneGraph;
 use crate::renderer::batcher::Batcher;
 use crate::renderer::draw_plan::DrawPlan;
@@ -53,7 +53,13 @@ impl<P: Phase> DrawPlanBuilder<P> {
             _phase: PhantomData,
         }
     }
+}
 
+// ============================================================================
+// RFC-HAL-081A Phase-1 Only APIs (require AssertPhase1 bound)
+// ============================================================================
+
+impl<P: AssertPhase1> DrawPlanBuilder<P> {
     /// Build a DrawPlan from a SceneGraph.
     ///
     /// # INV-RG-002 Compliance
@@ -89,6 +95,11 @@ impl<P: Phase> DrawPlanBuilder<P> {
     }
 
     /// Build a DrawPlan from a SceneGraph with compositor surfaces.
+    ///
+    /// # RFC-HAL-081A Phase-1 Only
+    ///
+    /// This method requires `P: AssertPhase1` because it assumes single-surface
+    /// rendering. Phase-2 will require a different API for multi-surface support.
     ///
     /// RFC-HAL-081A Phase 1: Renderer-level consumption of compositor surfaces.
     ///

@@ -1,5 +1,7 @@
 //! RFC-HAL-084: DrawPlan — Build Phase Output
 //!
+//! RFC-HAL-081A Phase-1 frozen. Bug fixes only.
+//!
 //! DrawPlan is the CPU-only output of the Build phase. It contains all the
 //! data needed for rendering without any GPU handles.
 //!

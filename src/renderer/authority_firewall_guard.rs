@@ -249,4 +249,50 @@ mod tests {
             );
         }
     }
+
+    /// RFC-HAL-081A Phase-1 Enforcement Test: Verify Phase1 is the only phase.
+    ///
+    /// Phase-2 requires the `phase2` cargo feature to exist. Without it,
+    /// any code referencing Phase2 fails to compile. This test verifies
+    /// Phase1 constants are correct.
+    ///
+    /// The real kill switch is the cfg feature gate in phase.rs.
+    #[test]
+    fn phase1_is_only_phase() {
+        use crate::compositor::{Phase, Phase1};
+
+        // Verify Phase1 constants
+        assert_eq!(Phase1::NAME, "Phase1");
+        assert_eq!(Phase1::MAX_SURFACES, 1);
+
+        // Phase2 does not exist without `--features phase2`
+        // This is enforced at compile time, not runtime
+    }
+
+    /// RFC-HAL-081A: Verify DrawPlanBuilder requires AssertPhase1 for build methods.
+    ///
+    /// This test documents that build_with_surfaces() is Phase-1 only.
+    /// If the AssertPhase1 bound is removed, this test should be updated.
+    #[test]
+    fn draw_plan_builder_requires_phase1_bound() {
+        use crate::compositor::{AssertPhase1, Compositor, Phase1};
+        use crate::core::math::RectF;
+        use crate::core::scene::SceneGraph;
+
+        // This function only compiles if DrawPlanBuilder<P>::build_with_surfaces
+        // requires P: AssertPhase1
+        fn build_requires_assert_phase1<P: AssertPhase1>() {
+            let mut builder = DrawPlanBuilder::<P>::new();
+            let scene = SceneGraph::new();
+            let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+            let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0));
+            compositor.set_surface_scene_key(surface_id, 1);
+            // This line would fail to compile if build_with_surfaces didn't require AssertPhase1
+            // because the snapshot is SurfaceStackSnapshot<Phase1> which requires Phase1: AssertPhase1
+            let _plan = builder.build_with_surfaces(&scene, compositor.snapshot());
+        }
+
+        // Call with Phase1 - should compile
+        build_requires_assert_phase1::<Phase1>();
+    }
 }

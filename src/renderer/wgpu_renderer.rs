@@ -1,3 +1,5 @@
+// RFC-HAL-081A Phase-1 frozen. Bug fixes only.
+
 use crate::core::glyph_quad::{GlyphToQuadParams, build_quad_from_glyph};
 use crate::core::scene::{Color, TextQuad};
 use crate::platform::backend_text_engine::BackendTextEngine;
