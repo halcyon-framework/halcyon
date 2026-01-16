@@ -412,6 +412,19 @@ impl Flex {
         let main_max_space = main_max(&content_constraints, self.axis);
         let cross_max_space = cross_max(&content_constraints, self.axis);
 
+        // HAL_DEBUG_FLEX_WRAP: Log wrap layout entry
+        let debug_flex_wrap = std::env::var_os("HAL_DEBUG_FLEX_WRAP").is_some();
+
+        if debug_flex_wrap {
+            eprintln!(
+                "[HAL_DEBUG_FLEX_WRAP] layout_wrap: axis={:?} children={} main_max={:.1} cross_max={:.1}",
+                self.axis,
+                children.len(),
+                main_max_space,
+                cross_max_space
+            );
+        }
+
         // ---------- 1) MEASURE ALL CHILDREN ----------
         // Use loose constraints so children report their natural size
         // (needed for flex distribution and alignment to work properly)
@@ -513,6 +526,15 @@ impl Flex {
 
         if !current.items.is_empty() {
             lines.push(current);
+        }
+
+        // HAL_DEBUG_FLEX_WRAP: Log line grouping result
+        if debug_flex_wrap {
+            eprintln!(
+                "[HAL_DEBUG_FLEX_WRAP]   lines={} items_per_line={:?}",
+                lines.len(),
+                lines.iter().map(|l| l.items.len()).collect::<Vec<_>>()
+            );
         }
 
         // ---------- 3) FLEX DISTRIBUTION PER LINE ----------
@@ -843,6 +865,17 @@ impl Flex {
         let full_content = size_from_axes(final_main, updated_cross_total, self.axis);
         let full_bm = compute_box_model(full_content, margin, border, padding);
         let full_content_size = full_bm.size;
+
+        // HAL_DEBUG_FLEX_WRAP: Log final sizes
+        if debug_flex_wrap {
+            eprintln!(
+                "[HAL_DEBUG_FLEX_WRAP]   final_size=({:.1},{:.1}) cross_size_final={:.1} updated_cross_total={:.1}",
+                constrained_size.width,
+                constrained_size.height,
+                cross_size_final,
+                updated_cross_total
+            );
+        }
 
         LayoutResult::new(constrained_size, full_content_size)
     }

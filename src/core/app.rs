@@ -66,6 +66,34 @@ thread_local! {
     static LAYOUT_EPOCH: Cell<u64> = const { Cell::new(0) };
 }
 
+// ============================================================================
+// HAL_DEBUG_RESIZE_LAYOUT: Track layout passes per frame during resize
+// ============================================================================
+thread_local! {
+    static LAYOUT_PASS_COUNT: Cell<u32> = const { Cell::new(0) };
+    static FRAME_COUNT: Cell<u64> = const { Cell::new(0) };
+}
+
+fn debug_increment_layout_pass() {
+    LAYOUT_PASS_COUNT.with(|c| c.set(c.get() + 1));
+}
+
+fn debug_reset_layout_pass_count() -> u32 {
+    LAYOUT_PASS_COUNT.with(|c| {
+        let count = c.get();
+        c.set(0);
+        count
+    })
+}
+
+fn debug_increment_frame() -> u64 {
+    FRAME_COUNT.with(|c| {
+        let frame = c.get() + 1;
+        c.set(frame);
+        frame
+    })
+}
+
 /// DEBUG: Get current layout epoch for stamping/checking.
 #[cfg(debug_assertions)]
 #[inline]
@@ -1277,6 +1305,9 @@ fn layout_node(
             return cached_size;
         }
     }
+
+    // HAL_DEBUG_RESIZE_LAYOUT: Count layout passes
+    debug_increment_layout_pass();
 
     // RFC-HAL-026: Remember size before layout for change detection
     // RFC-HAL-141: Use getter for private geometry field
@@ -3779,6 +3810,14 @@ impl App {
                                 compositor.set_viewport(RectF::new(0.0, 0.0, logical_w, logical_h));
                                 ticker.notify_reason(FrameReason::Forced);
                                 window.request_redraw();
+
+                                // HAL_DEBUG_RESIZE_LAYOUT: Log resize event
+                                if std::env::var_os("HAL_DEBUG_RESIZE_LAYOUT").is_some() {
+                                    eprintln!(
+                                        "[HAL_DEBUG_RESIZE_LAYOUT] Resized: logical=({:.1},{:.1})",
+                                        logical_w, logical_h
+                                    );
+                                }
                             }
                             WinitWindowEvent::RedrawRequested => {
                                 // Stage 42G: Reset continuous frames flag at start of each frame.
@@ -3947,6 +3986,21 @@ impl App {
                                     &mut active_layout_transitions,
                                     pending_focus_reveal,
                                 );
+
+                                // HAL_DEBUG_RESIZE_LAYOUT: Log frame stats after build_scene
+                                if std::env::var_os("HAL_DEBUG_RESIZE_LAYOUT").is_some() {
+                                    let layout_passes = debug_reset_layout_pass_count();
+                                    let frame_num = debug_increment_frame();
+                                    if layout_passes > 0 {
+                                        eprintln!(
+                                            "[HAL_DEBUG_RESIZE_LAYOUT] Frame {} layout_passes={} size=({:.1},{:.1})",
+                                            frame_num,
+                                            layout_passes,
+                                            logical_w,
+                                            logical_h
+                                        );
+                                    }
+                                }
 
                                 // ============================================================
                                 // RFC-HAL-083 Phase-4: Scene Diff at UI→Render Handoff
