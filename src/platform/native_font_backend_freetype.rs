@@ -2,6 +2,14 @@
 //!
 //! Per RFC-HAL-065, this backend performs RASTERIZATION ONLY.
 //! All text shaping is handled by TextShaper (rustybuzz).
+//!
+//! # CRITICAL INVARIANT
+//!
+//! Glyph IDs are only valid for the font that produced them.
+//!
+//! The rasterizer MUST use the exact same font bytes as the shaper (rustybuzz).
+//! Using a different font (e.g., system DejaVu vs embedded Inter) will corrupt
+//! all text because glyph ID mappings differ between fonts.
 
 use crate::core::text_engine::TextMetrics;
 use crate::platform::native_font_backend::{GlyphBitmap, GlyphFormat, NativeFontBackend};
@@ -10,12 +18,16 @@ use crate::renderer::glyph_atlas::{GlyphKey, GlyphMetrics};
 use freetype::bitmap::PixelMode;
 use freetype::face::LoadFlag;
 use freetype::{Face, Library};
+use std::sync::Arc;
 
 /// Linux/Unix FreeType implementation of `NativeFontBackend`.
 pub struct FreeTypeBackend {
     _lib: Library,
     face: Face,
     font_id: u64,
+    /// Owned font data - must outlive the Face.
+    /// FreeType Face references this memory.
+    _font_data: Option<Arc<Vec<u8>>>,
 }
 
 impl std::fmt::Debug for FreeTypeBackend {
@@ -27,36 +39,26 @@ impl std::fmt::Debug for FreeTypeBackend {
 }
 
 impl FreeTypeBackend {
-    pub fn new() -> Self {
-        let lib = Library::init().expect("FreeType: failed to init Library");
+    /// Create a FreeTypeBackend from font data bytes.
+    ///
+    /// The `font_data` must be the same bytes used by the shaper.
+    pub fn new(font_data: Arc<Vec<u8>>, font_id: u64) -> Option<Self> {
+        let lib = Library::init().ok()?;
+        let face = lib.new_memory_face(font_data.to_vec(), 0).ok()?;
 
-        // TODO: replace with RFC-HAL-051 font resolution
-        let path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
-        let face = lib
-            .new_face(path, 0)
-            .unwrap_or_else(|e| panic!("FreeType: failed to load {}: {:?}", path, e));
+        #[cfg(debug_assertions)]
+        eprintln!(
+            "[FREETYPE] font_id={} data_len={}",
+            font_id,
+            font_data.len()
+        );
 
-        let font_id = Self::hash_font_name("DejaVuSans");
-
-        Self {
+        Some(Self {
             _lib: lib,
             face,
             font_id,
-        }
-    }
-
-    fn hash_font_name(name: &str) -> u64 {
-        use std::collections::hash_map::DefaultHasher;
-        use std::hash::{Hash, Hasher};
-        let mut h = DefaultHasher::new();
-        name.hash(&mut h);
-        h.finish()
-    }
-}
-
-impl Default for FreeTypeBackend {
-    fn default() -> Self {
-        Self::new()
+            _font_data: Some(font_data),
+        })
     }
 }
 

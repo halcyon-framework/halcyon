@@ -594,14 +594,16 @@ impl WgpuRenderer {
         let shaper = Arc::new(shaper);
 
         // Create backend from the SAME font data (ensures glyph ID match)
+        // CRITICAL: Glyph IDs are font-specific. Shaper and rasterizer MUST use identical bytes.
         #[cfg(target_os = "macos")]
         let backend = CoreTextBackend::new_from_data(font_data.clone(), font_id)
             .unwrap_or_else(|| CoreTextBackend::new()); // Fallback to system font
         #[cfg(target_os = "windows")]
-        let backend = DirectWriteBackend::new_from_data(font_data, font_id)
+        let backend = DirectWriteBackend::new_from_data(font_data.clone(), font_id)
             .unwrap_or_else(|| DirectWriteBackend::new()); // Fallback to system font
         #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
-        let backend = FreeTypeBackend::new(); // TODO: FreeTypeBackend::new_from_data
+        let backend =
+            FreeTypeBackend::new(font_data.clone(), font_id).expect("FreeType: failed to init");
         #[cfg(target_arch = "wasm32")]
         let backend = GlyphonBackend::new();
 

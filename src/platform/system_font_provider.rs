@@ -17,7 +17,7 @@ use crate::platform::font_manager::FontWeight;
 use std::sync::Arc;
 
 /// Bundled legacy font (Inter-Regular) for fallback when OS font discovery fails.
-static EMBEDDED_INTER_FONT: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
+static EMBEDDED_INTER_FONT: &[u8] = include_bytes!("../../assets/fonts/InterVariable.ttf");
 
 /// Descriptor for a system font, containing all metadata and raw font data.
 #[derive(Clone)]
