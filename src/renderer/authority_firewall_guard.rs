@@ -256,8 +256,8 @@ mod tests {
     fn phase1_is_current_contract() {
         use crate::compositor::{Phase, Phase1};
 
-        // Verify Phase1 constants
-        assert_eq!(Phase1::NAME, "Phase1");
+        // Verify Phase1 constants - NAME is contract-focused, not type name
+        assert_eq!(Phase1::NAME, "current-contract");
         assert_eq!(Phase1::MAX_SURFACES, 1);
     }
 

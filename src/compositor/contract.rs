@@ -138,7 +138,7 @@ mod private {
 pub struct Phase1;
 
 impl Phase for Phase1 {
-    const NAME: &'static str = "Phase1";
+    const NAME: &'static str = "current-contract";
     const MAX_SURFACES: usize = 1;
 }
 
@@ -234,14 +234,14 @@ mod tests {
 
     #[test]
     fn phase1_constants() {
-        assert_eq!(Phase1::NAME, "Phase1");
+        assert_eq!(Phase1::NAME, "current-contract");
         assert_eq!(Phase1::MAX_SURFACES, 1);
     }
 
     #[test]
     fn phased_marker() {
         let marker: Phased<Phase1> = Phased::new();
-        assert_eq!(marker.phase_name(), "Phase1");
+        assert_eq!(marker.phase_name(), "current-contract");
         assert_eq!(marker.max_surfaces(), 1);
     }
 
