@@ -1,6 +1,7 @@
 # RFC-HAL-081B: Multi-Surface Compositor (Phase-2 Design)
 
-**Status:** Draft
+**Status:** Type-Level Complete (Implementation Design-Only)
+**Freeze Date:** 2026-01-16
 **Author:** Design Document
 **Date:** 2026-01-16
 **Depends On:** RFC-HAL-081A (Phase-1, frozen)
@@ -16,7 +17,24 @@ changes, renderer contract, and compile-time boundaries without modifying any Ph
 - This RFC (081B) covers: batching, scene_key partitioning, renderer contracts
 - Overlay surface contract (roles, provenance, lifetime, z-order) is defined in RFC-HAL-081C
 
-Phase-1 remains frozen. This document is design-only.
+Phase-1 remains frozen.
+
+## Implementation Status
+
+**Type-Level Preparation (COMPLETE):**
+- `SurfaceRole` sealed trait with `BaseSurfaceTag` and `OverlaySurfaceTag` implementations
+- `SurfaceDescriptor<R: SurfaceRole>` generic parameter (default=BaseSurfaceTag)
+- `SurfaceStackSnapshot` typed to expose only `BaseSurfaceTag` surfaces under BaseContract
+- ABI guard updated to enforce exhaustive field destructuring
+- Overlay types exist as markers but are unconstructible in renderer paths
+
+**Behavior Implementation (DESIGN-ONLY):**
+- Multi-surface batching: NOT IMPLEMENTED
+- Scene-key partitioning: NOT IMPLEMENTED
+- Partitioned DrawPlan: NOT IMPLEMENTED
+- Phase2 contract marker: NOT IMPLEMENTED
+
+The behavior sections below remain design documentation for future implementation.
 
 ---
 
