@@ -37,7 +37,7 @@
 
 mod abi_guard;
 mod authority_firewall_guard;
-mod phase;
+mod contract;
 mod stack;
 mod surface;
 mod surface_role;
@@ -46,7 +46,7 @@ mod surface_role;
 // Current Contract Exports (Frozen Core)
 // ============================================================================
 
-pub use phase::{AssertPhase1, Phase, Phase1, Phased, assert_phase1_surface_count};
+pub use contract::{AssertPhase1, Phase, Phase1, Phased, assert_phase1_surface_count};
 pub use stack::SurfaceStackSnapshot;
 pub use surface::{SurfaceDescriptor, SurfaceId, SurfaceVisibility};
 

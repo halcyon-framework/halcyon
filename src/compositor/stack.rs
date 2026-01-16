@@ -2,7 +2,7 @@
 //!
 //! RFC-HAL-081A: Ordered surface stack (frozen contract).
 
-use super::phase::{Phase, Phase1, Phased, assert_phase1_surface_count};
+use super::contract::{Phase, Phase1, Phased, assert_phase1_surface_count};
 use super::surface::{SurfaceDescriptor, SurfaceId, SurfaceState, SurfaceVisibility};
 use crate::core::math::RectF;
 use std::sync::atomic::{AtomicU64, Ordering};

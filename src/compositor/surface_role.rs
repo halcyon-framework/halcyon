@@ -1,21 +1,21 @@
-//! RFC-HAL-081B Phase 2: Surface role and provenance scaffolding.
+//! RFC-HAL-081B: Surface role and provenance scaffolding.
 //!
-//! # Phase 2 Additive Contract
+//! # Design-Only Contract (Not Implemented)
 //!
-//! This file contains ONLY Phase 2 overlay concepts. These types are
+//! This file contains ONLY overlay design concepts. These types are
 //! compile-time scaffolding for future overlay integration. They are
-//! NOT embedded in Phase 1 core structs (SurfaceDescriptor, SurfaceState).
+//! NOT embedded in current contract structs (SurfaceDescriptor, SurfaceState).
 //!
-//! Phase 2 concepts:
+//! Overlay concepts (design-only):
 //! - SurfaceRole (Base vs Overlay classification)
 //! - Surface provenance (parent-child relationships)
 //! - Compile-time marker tags for static separation
 //!
 //! # Architectural Boundary
 //!
-//! Phase 1 core (`surface.rs`) is frozen. Phase 2 types live here and
-//! will be composed with Phase 1 types when overlay implementation begins,
-//! NOT by embedding fields into Phase 1 structs.
+//! Current contract (`surface.rs`) is frozen. Overlay types live here and
+//! will be composed with current types when overlay implementation begins,
+//! NOT by embedding fields into current contract structs.
 
 use super::SurfaceId;
 
@@ -66,10 +66,10 @@ pub struct OverlaySurfaceTag;
 /// - INV-SURF-ROLE-03: Overlay surfaces MUST have parent
 /// - INV-SURF-ROLE-04: Overlays cannot parent other overlays
 ///
-/// # Phase 2 Usage
+/// # Future Overlay Usage (Not Implemented)
 ///
 /// This enum is NOT embedded in SurfaceDescriptor. It will be used in
-/// a separate overlay-aware wrapper or extension when Phase 2 begins.
+/// a separate overlay-aware wrapper or extension when overlay support is implemented.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SurfaceRole {
     /// Primary content surface. May have overlay children. Default role.
@@ -87,7 +87,7 @@ pub enum SurfaceRole {
 ///
 /// RFC-HAL-081B: Tracks parent-child relationships for overlays.
 /// This is NOT embedded in SurfaceDescriptor. It will be stored separately
-/// or in an overlay-specific extension type when Phase 2 begins.
+/// or in an overlay-specific extension type when overlay support is implemented.
 ///
 /// # Invariants (INV-PROV-*)
 ///
