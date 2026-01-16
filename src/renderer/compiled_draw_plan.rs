@@ -41,8 +41,8 @@ use std::collections::HashMap;
 ///
 /// The `P` type parameter encodes the compositor contract at the type level:
 /// - `CompiledDrawPlan<Phase1>`: Single-surface constraint enforced
-/// - Future contracts: Multi-surface support (not implemented)
 ///
+/// Multi-surface composition would require a different contract marker type.
 /// This prevents incompatible code from accidentally using the wrong compiled plans.
 ///
 /// # Lifetime

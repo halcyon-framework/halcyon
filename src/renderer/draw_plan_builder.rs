@@ -37,8 +37,8 @@ use std::marker::PhantomData;
 ///
 /// The `P` type parameter encodes the compositor contract at the type level:
 /// - `DrawPlanBuilder<Phase1>`: Produces current-contract compatible DrawPlans
-/// - Future contracts: Multi-surface support (not implemented)
 ///
+/// Multi-surface composition would require a different contract marker type.
 /// This prevents unsupported multi-surface code from compiling.
 pub struct DrawPlanBuilder<P: Phase = Phase1> {
     batcher: Batcher,
@@ -98,7 +98,7 @@ impl<P: AssertPhase1> DrawPlanBuilder<P> {
     /// # RFC-HAL-081A Current Contract
     ///
     /// This method requires `P: AssertPhase1` because it assumes single-surface
-    /// rendering. Future RFC will require a different API for multi-surface support.
+    /// rendering. Multi-surface support would require a different API and contract.
     ///
     /// RFC-HAL-081A: Renderer-level consumption of compositor surfaces.
     ///

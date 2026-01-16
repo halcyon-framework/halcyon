@@ -107,7 +107,8 @@ impl RectVertex {
 ///
 /// The `P` type parameter encodes the compositor contract at the type level:
 /// - `DrawPlan<Phase1>`: Single-surface constraint enforced
-/// - Future contracts: Multi-surface support (not implemented)
+///
+/// Multi-surface composition would require a different contract marker type.
 #[derive(Debug, Clone)]
 pub struct DrawPlan<P: Phase = Phase1> {
     // ========================================================================

@@ -10,10 +10,8 @@
 //! - O(S×B) batch filtering acceptable for single surface
 //! - No multi-surface routing
 //!
-//! Future RFC designs (RFC-HAL-081B, not implemented) describe:
-//! - Multiple surfaces
-//! - Pre-bucketed batches per surface
-//! - Different routing logic
+//! Multi-surface composition (overlay, modal) would require a separate
+//! contract marker type. This is not part of the current implementation.
 //!
 //! The type system enforces:
 //! - No silent architectural drift
@@ -170,7 +168,7 @@ pub fn assert_phase1_surface_count(surface_count: usize) {
         debug_assert!(
             surface_count <= Phase1::MAX_SURFACES,
             "RFC-HAL-081A violation: {} surfaces created, but current contract allows at most {}. \
-             Multi-surface composition requires future RFC implementation.",
+             Multi-surface composition is not supported under current contract.",
             surface_count,
             Phase1::MAX_SURFACES
         );

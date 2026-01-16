@@ -122,7 +122,7 @@ impl SurfaceStack {
     /// # Contract Enforcement
     ///
     /// Returns `SurfaceStackSnapshot<Phase1>`, which enforces the single-surface
-    /// constraint at the type level. Future RFC will require a different method.
+    /// constraint at the type level. Multi-surface would require a different method.
     pub fn snapshot(&self) -> SurfaceStackSnapshot<Phase1> {
         // RFC-HAL-081A: Enforce single-surface constraint
         assert_phase1_surface_count(self.surfaces.len());
@@ -178,8 +178,8 @@ impl SurfaceStack {
 ///
 /// The `P` type parameter encodes the compositor contract at the type level:
 /// - `SurfaceStackSnapshot<Phase1>`: Single-surface constraint enforced
-/// - Future contracts: Multi-surface support (not implemented)
 ///
+/// Multi-surface composition would require a different contract marker type.
 /// This prevents unsupported multi-surface code from compiling without explicit
 /// introduction of new contract marker types.
 ///
