@@ -725,7 +725,10 @@ impl Flex {
             updated_cross_total += self.spacing * (lines.len() as f32 - 1.0);
         }
 
-        let cross_size_final = updated_cross_total.min(cross_max_space);
+        // INV-FLEX-CONTAINMENT: Cross size must contain all children.
+        // Don't clamp below child extent, but respect min constraint.
+        let cross_min_space = cross_min(&content_constraints, self.axis);
+        let cross_size_final = updated_cross_total.max(cross_min_space);
 
         // Re-position children with updated line heights
         let mut cross_cursor = 0.0;
@@ -830,12 +833,11 @@ impl Flex {
             line_final_mains.into_iter().fold(0.0, f32::max) // widest line
         };
 
-        // RFC-HAL-131A INV-EXTENT-1: Report true content extent for scroll projection.
-        // `size` = constrained to viewport (what we render as)
-        // `content_size` = full wrapped extent (what ScrollArea needs)
-        let constrained_content = size_from_axes(final_main, cross_size_final, self.axis);
-        let constrained_bm = compute_box_model(constrained_content, margin, border, padding);
-        let constrained_size = constraints.constrain(constrained_bm.size);
+        // INV-FLEX-CONTAINMENT: Size must fully contain all children.
+        // Don't clamp cross axis below child extent even if it exceeds constraints.
+        let content = size_from_axes(final_main, cross_size_final, self.axis);
+        let bm = compute_box_model(content, margin, border, padding);
+        let constrained_size = bm.size;
 
         // Full content size uses unclamped cross dimension
         let full_content = size_from_axes(final_main, updated_cross_total, self.axis);
